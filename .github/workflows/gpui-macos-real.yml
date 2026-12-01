@@ -1,5 +1,4 @@
-
-name: Real macOS GPUI Hermes Svelte Solid windows
+name: Real macOS GPUI live Hermes Svelte Solid windows
 on:
   workflow_dispatch:
   push:
@@ -11,7 +10,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  macos-real-window:
+  macos-live-hermes-window:
     runs-on: macos-15
     timeout-minutes: 85
     steps:
@@ -24,60 +23,160 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: real-ibex2-hermes-framework-benchmarks
-          run-id: 45199793980
+          name: live-svelte-solid-hermes-jsi-rust-scene
+          run-id: 45295492997
           github-token: ${{ github.token }}
-          path: results/hermes
+          path: results/live-hermes
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: '1.97.0'
           cache: false
-      - name: Install actual Hermes-scene GPUI view and verify source JSON
+      - name: Install live Hermes GPUI view and validate HBC artifacts
         run: |
+          set -euo pipefail
           cp platforms/native/bench_view.rs .zed-source/crates/gpui/examples/hello_world.rs
-          test -s results/hermes/svelte.json
-          test -s results/hermes/solid.json
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('.zed-source/crates/gpui/Cargo.toml')
+          content = manifest.read_text()
+          dependency = 'gpui-hermes-live-spike = { path = "../../../crates/hermes-gpui-spike" }\n'
+          marker = '[dev-dependencies]\n'
+          if dependency not in content:
+              if marker not in content:
+                  raise SystemExit('GPUI Cargo.toml has no dev-dependencies section')
+              content = content.replace(marker, marker + dependency, 1)
+              manifest.write_text(content)
+          PY
+          hbc_dir=results/live-hermes/crates/hermes-gpui-spike/target
+          test -s "$hbc_dir/bootstrap.hbc"
+          test -s "$hbc_dir/click.hbc"
+          test -s "$hbc_dir/svelte.hbc"
+          test -s "$hbc_dir/solid.hbc"
+          realpath .zed-source/crates/gpui/../../../crates/hermes-gpui-spike
           uname -m
           xcodebuild -version
-      - name: Compile official GPUI native executable
+      - name: Compile official GPUI app with embedded Hermes and JSI bridge (release)
         working-directory: .zed-source
         env:
           CARGO_BUILD_JOBS: '3'
-        run: cargo build -p gpui --example hello_world
+        run: |
+          sudo pmset -a displaysleep 0 sleep 0 disksleep 0 || true
+          caffeinate -u -t 5 || true
+          cargo build -p gpui --example hello_world --release
       - name: Install PNG pixel inspection
         run: python3 -m pip install --user --break-system-packages --quiet Pillow
-      - name: Actually open macOS windows, capture desktop, verify rendered pixels
+      - name: Run real framework HBC in GPUI windows and verify live JSI render callbacks
         shell: bash
         run: |
           set -euo pipefail
+          sudo pmset -a displaysleep 0 sleep 0 disksleep 0 || true
+          caffeinate -u -t 5 || true
+          caffeinate -d -i -u -t 600 &
+          caff_pid=$!
           mkdir -p results/macos-gpui
-          exe="$GITHUB_WORKSPACE/.zed-source/target/debug/examples/hello_world"
+          exe="$GITHUB_WORKSPACE/.zed-source/target/release/examples/hello_world"
+          hbc_dir="$GITHUB_WORKSPACE/results/live-hermes/crates/hermes-gpui-spike/target"
           test -x "$exe"
           for f in svelte solid; do
-            export HERMES_BENCH_JSON="$GITHUB_WORKSPACE/results/hermes/$f.json"
+            caffeinate -u -t 2 || true
+            export HERMES_FRAMEWORK="$f"
+            export HERMES_BOOTSTRAP_HBC="$hbc_dir/bootstrap.hbc"
+            export HERMES_CLICK_HBC="$hbc_dir/click.hbc"
+            export HERMES_FRAMEWORK_HBC="$hbc_dir/$f.hbc"
             "$exe" > "results/macos-gpui/$f-runtime.log" 2>&1 &
             pid=$!
-            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            trap 'kill "$pid" "$caff_pid" 2>/dev/null || true' EXIT
             ready=false
-            for i in $(seq 1 35); do
+            for i in $(seq 1 45); do
               if grep -q GPUI_WINDOW_CREATED "results/macos-gpui/$f-runtime.log"; then ready=true; break; fi
               if ! kill -0 "$pid" 2>/dev/null; then break; fi
               sleep 1
             done
             cat "results/macos-gpui/$f-runtime.log"
-            [[ "$ready" == true ]] || { echo "GPUI macOS failed to open window for $f"; exit 1; }
-            grep -q "GPUI_IMPORTED_HERMES_SCENE_OK:$f" "results/macos-gpui/$f-runtime.log"
-            sleep 5
+            [[ "$ready" == true ]] || { echo "GPUI macOS failed to open live Hermes window for $f"; exit 1; }
+            grep -q "GPUI_LIVE_HERMES_VM_READY:$f" "results/macos-gpui/$f-runtime.log"
+            for frame in $(seq 1 60); do
+              if grep -q "GPUI_REPLAY_BENCH_PASS:$f" "results/macos-gpui/$f-runtime.log"; then break; fi
+              if ! kill -0 "$pid" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            python3 tools/extract-gpui-replay.py --log "results/macos-gpui/$f-runtime.log" --framework "$f" --platform macos --out "results/macos-gpui/$f-metrics.json"
             screencapture -x "results/macos-gpui/$f.png"
             python3 platforms/native/verify-macos-image.py "results/macos-gpui/$f.png"
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
-            trap - EXIT
+            trap 'kill "$caff_pid" 2>/dev/null || true' EXIT
           done
-          echo GPUI_MACOS_TWO_REAL_WINDOWS_PASS
+          kill "$caff_pid" 2>/dev/null || true
+          echo GPUI_MACOS_LIVE_HERMES_TWO_WINDOWS_PASS
+      - name: Compile debug package binary after release verification
+        working-directory: .zed-source
+        env:
+          CARGO_BUILD_JOBS: '3'
+        run: cargo build -p gpui --example hello_world
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gpui-macos-svelte-solid-real-window-evidence
+          name: gpui-macos-live-hermes-svelte-solid-evidence
           path: results/macos-gpui/
+          retention-days: 14
+      - name: Stage runnable macOS live-Hermes debug package
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=results/macos-live-hermes-package-debug
+          hbc_dir=results/live-hermes/crates/hermes-gpui-spike/target
+          rm -rf "$pkg"
+          mkdir -p "$pkg/hbc"
+          cp .zed-source/target/debug/examples/hello_world "$pkg/hello_world"
+          chmod +x "$pkg/hello_world"
+          cp "$hbc_dir/bootstrap.hbc" "$hbc_dir/click.hbc" "$hbc_dir/svelte.hbc" "$hbc_dir/solid.hbc" "$pkg/hbc/"
+          cat > "$pkg/run.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          FRAMEWORK="${1:-svelte}"
+          export HERMES_FRAMEWORK="$FRAMEWORK"
+          export HERMES_BOOTSTRAP_HBC="$DIR/hbc/bootstrap.hbc"
+          export HERMES_CLICK_HBC="$DIR/hbc/click.hbc"
+          export HERMES_FRAMEWORK_HBC="$DIR/hbc/${FRAMEWORK}.hbc"
+          exec "$DIR/hello_world"
+          SH
+          chmod +x "$pkg/run.sh"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: gpui-macos-live-hermes-package-debug
+          path: results/macos-live-hermes-package-debug/
+          retention-days: 14
+      - name: Stage runnable macOS live-Hermes release package
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=results/macos-live-hermes-package-release
+          hbc_dir=results/live-hermes/crates/hermes-gpui-spike/target
+          rm -rf "$pkg"
+          mkdir -p "$pkg/hbc"
+          cp .zed-source/target/release/examples/hello_world "$pkg/hello_world"
+          chmod +x "$pkg/hello_world"
+          cp "$hbc_dir/bootstrap.hbc" "$hbc_dir/click.hbc" "$hbc_dir/svelte.hbc" "$hbc_dir/solid.hbc" "$pkg/hbc/"
+          cat > "$pkg/run.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          FRAMEWORK="${1:-svelte}"
+          export HERMES_FRAMEWORK="$FRAMEWORK"
+          export HERMES_BOOTSTRAP_HBC="$DIR/hbc/bootstrap.hbc"
+          export HERMES_CLICK_HBC="$DIR/hbc/click.hbc"
+          export HERMES_FRAMEWORK_HBC="$DIR/hbc/${FRAMEWORK}.hbc"
+          exec "$DIR/hello_world"
+          SH
+          chmod +x "$pkg/run.sh"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: gpui-macos-live-hermes-package-release
+          path: results/macos-live-hermes-package-release/
           retention-days: 14
