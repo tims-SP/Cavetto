@@ -134,12 +134,12 @@ impl Render for LiveHermesView {
             .text_color(foreground)
             .flex()
             .flex_col()
-            .p_4()
+            .p_6()
             .gap_1()
             .child(div().text_xl().child(format!("Live Hermes + GPUI Mobile: {FRAMEWORK}")))
             .child(div().text_lg().child(counter))
             .child(div().child(clicks))
-            .child(div().child(format!("48 live scene rows / theme: {theme}")))
+            .child(div().child(format!("48 scene rows | theme: {theme}")))
             .child(
                 div()
                     .flex()
@@ -184,9 +184,26 @@ pub fn open_main_window(cx: &mut App) {
 
     let executor = cx.background_executor().clone();
     cx.spawn(async move |async_cx| {
-        executor.timer(Duration::from_millis(300)).await;
+        let mut initial_rendered = false;
+        for _ in 0..500 {
+            if stats.borrow().render_callbacks >= 1 {
+                initial_rendered = true;
+                break;
+            }
+            let _ = window_handle.update(async_cx, |_, window, cx| {
+                cx.notify();
+                window.refresh();
+            });
+            executor.timer(Duration::from_millis(20)).await;
+        }
+        assert!(
+            initial_rendered,
+            "{} mobile GPUI window did not complete initial render within 10 seconds",
+            std::env::consts::OS,
+        );
+        executor.timer(Duration::from_millis(100)).await;
         stats.borrow_mut().driver_start = Some(Instant::now());
-        for _ in 0..120 {
+        for update_index in 0..120 {
             executor.timer(Duration::from_millis(16)).await;
             let pending = {
                 let mut engine = runtime.borrow_mut();
@@ -197,6 +214,7 @@ pub fn open_main_window(cx: &mut App) {
                     .take_pending_at()
                     .expect("JSI gpuiEmit did not deliver a mobile mutation batch")
             };
+            let expected_samples = stats.borrow().render_lag_us.len() + 1;
             window_handle
                 .update(async_cx, |view, window, cx| {
                     {
@@ -208,6 +226,20 @@ pub fn open_main_window(cx: &mut App) {
                     window.refresh();
                 })
                 .expect("update mobile GPUI root window from live Hermes mutation");
+            let mut observed = false;
+            for _ in 0..1500 {
+                executor.timer(Duration::from_millis(2)).await;
+                if stats.borrow().render_lag_us.len() >= expected_samples {
+                    observed = true;
+                    break;
+                }
+            }
+            assert!(
+                observed,
+                "{} mobile GPUI did not render live Hermes update {} within 3 seconds",
+                std::env::consts::OS,
+                update_index + 1,
+            );
         }
 
         executor.timer(Duration::from_millis(300)).await;
@@ -217,9 +249,11 @@ pub fn open_main_window(cx: &mut App) {
         let measured = stats.borrow();
         let mut samples = measured.render_lag_us.clone();
         samples.sort_unstable();
+        let build_profile = if cfg!(debug_assertions) { "debug" } else { "release" };
         let result = serde_json::json!({
             "schema":"gpui-render-replay/v1",
             "platform":std::env::consts::OS,
+            "build_profile":build_profile,
             "framework":FRAMEWORK,
             "driver":"gpui-mobile-timer-repeated-framework-click-hbc",
             "source":"live-Hermes-HBC-in-process",

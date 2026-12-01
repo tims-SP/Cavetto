@@ -88,7 +88,7 @@ impl Render for BenchView {
             .child(div().text_xl().child(format!("Live Hermes + GPUI : {}",self.framework)))
             .child(div().text_lg().child(counter))
             .child(div().child(clicks))
-            .child(div().child(format!("48 live scene rows / theme: {}",theme)))
+            .child(div().child(format!("48 scene rows | theme: {}",theme)))
             .child(div().flex().flex_col().gap_1().children(rows.into_iter().map(|row|{
                 div().h(px(15.)).text_sm().child(row)
             })))
@@ -126,7 +126,28 @@ fn main(){
         println!("GPUI_WINDOW_CREATED");
         let executor=cx.background_executor().clone();
         cx.spawn(async move|async_cx|{
-            executor.timer(Duration::from_millis(300)).await;
+            // Ensure the initial frame has rendered (and macOS DisplayLink has
+            // been primed) before starting the 120-update benchmark loop.
+            let mut initial_rendered = false;
+            for _ in 0..250 {
+                if stats.borrow().actual_render_calls >= 1 {
+                    initial_rendered = true;
+                    break;
+                }
+                let _ = window_handle.update(async_cx, |_, window, cx| {
+                    cx.notify();
+                    window.refresh();
+                });
+                #[cfg(target_os = "macos")]
+                async_cx.refresh();
+                executor.timer(Duration::from_millis(20)).await;
+            }
+            assert!(
+                initial_rendered,
+                "{} GPUI window did not complete initial render within 5 seconds",
+                std::env::consts::OS,
+            );
+            executor.timer(Duration::from_millis(100)).await;
             stats.borrow_mut().driver_start=Some(Instant::now());
             for _update_index in 0..120 {
                 executor.timer(Duration::from_millis(16)).await;
@@ -135,12 +156,9 @@ fn main(){
                     engine.eval_hbc(&click_hbc).expect("execute persistent framework click HBC");
                     engine.take_pending_at().expect("JSI gpuiEmit did not deliver a mutation batch")
                 };
-                // A virtual macOS display can coalesce repeated WindowHandle
-                // refreshes while its display-link is idle. Wait for the *new*
-                // pending mutation to be observed in a real Render callback
-                // before issuing the next HBC event. The frame request itself
-                // remains in Render::render, where GPUI permits that API.
-                #[cfg(target_os = "macos")]
+                // Wait for each pending mutation to be observed in a real Render
+                // callback before issuing the next HBC event so Linux/Windows/macOS
+                // all record deterministic 120/120 update-to-Render samples.
                 let expected_samples = stats.borrow().render_lag_us.len() + 1;
                 window_handle.update(async_cx,|view,window,cx|{
                     {
@@ -152,22 +170,21 @@ fn main(){
                     window.refresh();
                 }).expect("update GPUI root window from live Hermes mutation");
                 #[cfg(target_os = "macos")]
-                {
-                    async_cx.refresh();
-                    let mut observed = false;
-                    for _ in 0..250 {
-                        executor.timer(Duration::from_millis(4)).await;
-                        if stats.borrow().render_lag_us.len() >= expected_samples {
-                            observed = true;
-                            break;
-                        }
+                async_cx.refresh();
+                let mut observed = false;
+                for _ in 0..1000 {
+                    executor.timer(Duration::from_millis(2)).await;
+                    if stats.borrow().render_lag_us.len() >= expected_samples {
+                        observed = true;
+                        break;
                     }
-                    assert!(
-                        observed,
-                        "macOS GPUI did not render live Hermes update {} within 1 second",
-                        _update_index + 1,
-                    );
                 }
+                assert!(
+                    observed,
+                    "{} GPUI did not render live Hermes update {} within 2 seconds",
+                    std::env::consts::OS,
+                    _update_index + 1,
+                );
             }
             executor.timer(Duration::from_millis(250)).await;
             let final_snapshot=runtime.borrow().snapshot().expect("final live scene");
@@ -176,8 +193,11 @@ fn main(){
             let measured=stats.borrow();
             let mut samples=measured.render_lag_us.clone();
             samples.sort_unstable();
+            let build_profile = if cfg!(debug_assertions) { "debug" } else { "release" };
             let result=serde_json::json!({
                 "schema":"gpui-render-replay/v1",
+                "platform":std::env::consts::OS,
+                "build_profile":build_profile,
                 "framework":framework,
                 "driver":"gpui-timer-repeated-framework-click-hbc",
                 "source":"live-Hermes-HBC-in-process",

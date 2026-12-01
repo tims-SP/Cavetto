@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p results/macos-gpui
-          exe="$GITHUB_WORKSPACE/.zed-source/target/debug/examples/hello_world"
+          exe="$GITHUB_WORKSPACE/.zed-source/target/release/examples/hello_world"
           hbc_dir="$GITHUB_WORKSPACE/results/live-hermes/crates/hermes-gpui-spike/target"
           test -x "$exe"
           for f in svelte solid; do
@@ -89,7 +89,7 @@ jobs:
             cat "results/macos-gpui/$f-runtime.log"
             [[ "$ready" == true ]] || { echo "GPUI macOS failed to open live Hermes window for $f"; exit 1; }
             grep -q "GPUI_LIVE_HERMES_VM_READY:$f" "results/macos-gpui/$f-runtime.log"
-            for frame in $(seq 1 35); do
+            for frame in $(seq 1 60); do
               if grep -q "GPUI_REPLAY_BENCH_PASS:$f" "results/macos-gpui/$f-runtime.log"; then break; fi
               if ! kill -0 "$pid" 2>/dev/null; then break; fi
               sleep 1

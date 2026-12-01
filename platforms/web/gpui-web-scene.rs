@@ -265,7 +265,7 @@ impl Render for BenchView {
       .child(div().text_xl().child(title))
       .child(div().text_lg().child(self.counter_label.clone()))
       .child(div().child(self.clicks_label.clone()))
-      .child(div().child(format!("48 scene rows | {}", self.theme)))
+      .child(div().child(format!("48 scene rows | theme: {}", self.theme)))
       .child(
         div()
           .flex()
@@ -440,9 +440,11 @@ fn main() {
         let measured = stats_for_async.borrow();
         let mut values = measured.render_lag_us.clone();
         values.sort_unstable();
+        let build_profile = if cfg!(debug_assertions) { "debug" } else { "release" };
         let payload = json!({
           "schema": "gpui-render-replay/v1",
           "platform": "web",
+          "build_profile": build_profile,
           "framework": framework,
           "driver": "hermes-wasm-emscripten-print-bridge",
           "source": "live-Hermes-WASM-in-browser",
@@ -493,9 +495,11 @@ fn main() {
         let measured = stats_for_async.borrow();
         let mut values = measured.render_lag_us.clone();
         values.sort_unstable();
+        let build_profile = if cfg!(debug_assertions) { "debug" } else { "release" };
         let payload = json!({
           "schema": "gpui-render-replay/v1",
           "platform": "web",
+          "build_profile": build_profile,
           "framework": framework,
           "driver": "gpui-timer-internal",
           "source": "precomputed-Hermes-scene",

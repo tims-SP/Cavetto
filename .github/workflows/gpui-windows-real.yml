@@ -193,7 +193,7 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           $out = Join-Path $env:GITHUB_WORKSPACE 'results/windows-live-hermes'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $exe = Join-Path $env:GITHUB_WORKSPACE '.zed-source/target/debug/examples/hello_world.exe'
+          $exe = Join-Path $env:GITHUB_WORKSPACE '.zed-source/target/release/examples/hello_world.exe'
           $hbcDir = Join-Path $env:GITHUB_WORKSPACE 'results/live-hermes/crates/hermes-gpui-spike/target'
           if (!(Test-Path $exe)) { throw "GPUI binary does not exist" }
           foreach ($f in @("svelte","solid")) {
@@ -222,7 +222,7 @@ jobs:
               $log = Get-Content $stdout -Raw
               if ($log -notmatch "GPUI_LIVE_HERMES_VM_READY:$f") { throw "Missing live Hermes readiness marker for $f" }
               $pass = $false
-              for ($frame=0; $frame -lt 35; $frame++) {
+              for ($frame=0; $frame -lt 60; $frame++) {
                 if ((Test-Path $stdout) -and ((Get-Content $stdout -Raw) -match "GPUI_REPLAY_BENCH_PASS:$f")) {
                   $pass = $true
                   break
