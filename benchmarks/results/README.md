@@ -60,29 +60,29 @@ boot effects, and is not a clean Svelte-vs-Solid speed comparison.
 | Hermes VM execution | PASS | Persistent in-process Hermes VM executed both HBC bundles |
 | JSI → Rust Scene | PASS, 2/2 | 8 mutation batches per framework; 53,096 Svelte / 47,018 Solid scene operations |
 | JSI → GPUI | PASS, 12/12 | Live bridge on Linux, macOS, Windows, iOS Simulator, Android ARM64 Native Bridge emulator, and Web (Hermes WASM + Emscripten print bridge → Rust Scene → GPUI Web Canvas) |
-| GPUI Render callbacks | PASS, 12/12 live cells | Each applied 120/120 updates; macOS/Windows/iOS/Android/Web 120/120 update-paired callbacks, Linux Svelte 49/51 and Solid 51/53 total Render callbacks; all 12 screenshots verified |
+| GPUI Render callbacks | PASS, 12/12 live cells | Each applied 120/120 updates with aligned Release builds and 120/120 update-paired Render callbacks across all 6 platforms; all 12 screenshots verified |
 | JSI-entry → GPUI Render latency | MEASURED, 12/12 | P50/P95/P99 recorded below; stops at GPUI Render callback (not GPU Present or E2E) |
 | GPU submission / Present | NOT MEASURED, 0/12 | No trustworthy present/fence timestamp in the current artifacts |
 | Full six-platform end-to-end | NOT MEASURED, 0/12 | No cell currently covers the complete production path through presentation |
 
 ## Live Hermes HBC → JSI → GPUI Render measurements
 
-These results are separate from the precomputed-scene matrix above. They execute the actual Svelte/Solid HBC in a persistent in-process Hermes VM, send real JSI mutations into the same app's GPUI view, and measure from JSI mutation entry to the next GPUI `Render` callback. They are **not** GPU submission/presentation timings.
+These results are separate from the precomputed-scene matrix above. They execute the actual Svelte/Solid HBC in a persistent in-process Hermes VM using aligned Release builds, synchronized initial/per-update Render callbacks (120/120 across all 6 platforms), and aligned UI layout (`p_6` / `48 scene rows | theme: ...`), measuring from JSI mutation entry to the next GPUI `Render` callback. They are **not** GPU submission/presentation timings.
 
-| Platform | Framework | HBC VM | Interactive JSI batches | Render callbacks for updates | P50 | P95 | P99 | Screenshot | CI run |
-|---|---|---:|---:|---:|---:|---:|---:|---|---|
-| macOS | Svelte | PASS | 120/120 | 120/120 | 10387 µs | 13733 µs | 14021 µs | 1024×768 verified | [45297305246](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45297305246) |
-| macOS | Solid | PASS | 120/120 | 120/120 | 10139 µs | 13805 µs | 15484 µs | 1024×768 verified | [45297305246](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45297305246) |
-| Windows | Svelte | PASS | 120/120 | 120/120 | 4500 µs | 17151 µs | 17850 µs | 1024×768 verified | [45301213456](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45301213456) |
-| Windows | Solid | PASS | 120/120 | 120/120 | 3645 µs | 17475 µs | 17964 µs | 1024×768 verified | [45301213456](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45301213456) |
-| Linux | Svelte | PASS | 120/120 | 49/120 | 11224 µs | 13264 µs | 13544 µs | 1440×1000 verified | [45301209053](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45301209053) |
-| Linux | Solid | PASS | 120/120 | 51/120 | 3934 µs | 15859 µs | 21466 µs | 1440×1000 verified | [45301209053](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45301209053) |
-| iOS (Simulator) | Svelte | PASS | 120/120 | 120/120 | 5938 µs | 11759 µs | 13558 µs | 1206×2622 verified | [45315768761](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45315768761) |
-| iOS (Simulator) | Solid | PASS | 120/120 | 120/120 | 5591 µs | 11125 µs | 12910 µs | 1206×2622 verified | [45315768761](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45315768761) |
-| Android (x86_64 Native Bridge) | Svelte | PASS | 120/120 | 120/120 | 22647 µs | 51201 µs | 52839 µs | 1080×1920 verified | [45424142856](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45424142856) |
-| Android (x86_64 Native Bridge) | Solid | PASS | 120/120 | 120/120 | 11087 µs | 18474 µs | 20722 µs | 1080×1920 verified | [45424142856](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45424142856) |
-| Web (Hermes WASM / SwiftShader GL) | Svelte | PASS | 120/120 | 120/120 | 73800 µs | 96560 µs | 97870 µs | 1200×950 verified | [45541039158](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45541039158) |
-| Web (Hermes WASM / SwiftShader GL) | Solid | PASS | 120/120 | 120/120 | 72545 µs | 131380 µs | 189685 µs | 1200×950 verified | [45541039158](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45541039158) |
+| Platform | Framework | Profile | HBC VM | Interactive JSI batches | Render callbacks for updates | P50 | P95 | P99 | Screenshot | CI run |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---|
+| macOS | Svelte | release | PASS | 120/120 | 120/120 | 11552 µs | 16177 µs | 16408 µs | 1024×768 verified | [46764890611](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46764890611) |
+| macOS | Solid | release | PASS | 120/120 | 120/120 | 12536 µs | 18725 µs | 91535 µs | 1024×768 verified | [46764890611](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46764890611) |
+| Windows | Svelte | release | PASS | 120/120 | 120/120 | 1792 µs | 16328 µs | 16441 µs | 1024×768 verified | [46760110899](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760110899) |
+| Windows | Solid | release | PASS | 120/120 | 120/120 | 1310 µs | 16112 µs | 16562 µs | 1024×768 verified | [46760110899](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760110899) |
+| Linux | Svelte | release | PASS | 120/120 | 120/120 | 22285 µs | 22641 µs | 22698 µs | 1440×1000 verified | [46760105937](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760105937) |
+| Linux | Solid | release | PASS | 120/120 | 120/120 | 22142 µs | 22554 µs | 22620 µs | 1440×1000 verified | [46760105937](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760105937) |
+| iOS (Simulator) | Svelte | release | PASS | 120/120 | 120/120 | 13040 µs | 13980 µs | 14451 µs | 1206×2622 verified | [46760096279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760096279) |
+| iOS (Simulator) | Solid | release | PASS | 120/120 | 120/120 | 10857 µs | 13849 µs | 15302 µs | 1206×2622 verified | [46760096279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760096279) |
+| Android (x86_64 Native Bridge) | Svelte | release | PASS | 120/120 | 120/120 | 19034 µs | 36486 µs | 39736 µs | 1080×1920 verified | [46760096279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760096279) |
+| Android (x86_64 Native Bridge) | Solid | release | PASS | 120/120 | 120/120 | 7025 µs | 17643 µs | 23831 µs | 1080×1920 verified | [46760096279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760096279) |
+| Web (Hermes WASM / SwiftShader GL) | Svelte | release | PASS | 120/120 | 120/120 | 179530 µs | 197920 µs | 296145 µs | 1200×950 verified | [46760116801](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760116801) |
+| Web (Hermes WASM / SwiftShader GL) | Solid | release | PASS | 120/120 | 120/120 | 142690 µs | 174950 µs | 268335 µs | 1200×950 verified | [46760116801](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760116801) |
 
 Windows evidence was downloaded and checked from artifact `windows-live-hermes-svelte-solid-evidence`: both runtime logs contain `GPUI_LIVE_HERMES_VM_READY`, `GPUI_WINDOW_CREATED`, the complete `GPUI_REPLAY_BENCH_RESULT` JSON and `GPUI_REPLAY_BENCH_PASS`; both PNGs are 1024×768 and nonblank. macOS evidence was downloaded and checked from artifact `gpui-macos-live-hermes-svelte-solid-evidence`; both metrics JSONs report 120/120 interactive JSI batches and Render callbacks, and both 1024×768 screenshots contain rendered pixels.
 
