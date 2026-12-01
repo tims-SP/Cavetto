@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: zed-industries/zed
-          ref: v1.29.3
+          ref: v1.30.2
           path: .zed-source
           persist-credentials: false
       - uses: actions/checkout@v4

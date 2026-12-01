@@ -45,11 +45,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: zed-industries/zed
-          ref: v1.29.3
+          ref: v1.30.2
           path: .zed-source
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: '1.98.1'
           cache: false
       - name: Insert real Hermes scene GPUI view into upstream example
         shell: bash
@@ -85,10 +85,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: zed-industries/zed
-          ref: v1.29.3
+          ref: v1.30.2
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: '1.98.1'
           target: aarch64-apple-ios-sim
           cache: false
       - name: Compile upstream GPUI iOS platform backend for Simulator
@@ -188,9 +188,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: itsbalamurali/gpui-mobile
-          ref: 5fd54f4554263ae06753e90472c7f2e2ff5d7495
-          path: .gpui-mobile
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -200,59 +200,35 @@ jobs:
           path: results/live-hermes
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: stable
+          toolchain: '1.98.1'
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
           cache: false
-      - name: Prepare pinned GPUI Mobile example for live Hermes
+      - name: Prepare official Zed v1.30.2 gpui_ios example for live Hermes
         shell: bash
         run: |
           set -euo pipefail
-          python3 platforms/mobile/prepare_live_hermes.py --example .gpui-mobile/example --repo "$GITHUB_WORKSPACE"
+          cp platforms/mobile/ios_official_live.rs .zed-source/crates/gpui_ios/examples/ios.rs
           python3 - <<'PY'
           from pathlib import Path
-          project = Path('.gpui-mobile/example/ios/project.yml')
-          text = project.read_text()
-          old = '          cargo build --lib --target "${RUST_TARGET}" ${CARGO_FLAGS}'
-          cargo = 'cargo build --lib --features live-hermes --target "${RUST_TARGET}" ${CARGO_FLAGS}'
-          lines = [
-              'export CARGO_TARGET_DIR="${RUST_PROJECT_DIR}/target"',
-              cargo,
-              'if [ "${CONFIGURATION}" = "Release" ]; then CARGO_PROFILE_DIR=release; else CARGO_PROFILE_DIR=debug; fi',
-              'EXPECTED_STATIC_LIB="${CARGO_TARGET_DIR}/${RUST_TARGET}/${CARGO_PROFILE_DIR}/libgpui_mobile_example.a"',
-              'if [ ! -s "${EXPECTED_STATIC_LIB}" ]; then',
-              '  FOUND_STATIC_LIB="$(find "${CARGO_TARGET_DIR}" -type f -name libgpui_mobile_example.a -print -quit)"',
-              '  if [ -n "${FOUND_STATIC_LIB}" ]; then',
-              '    mkdir -p "$(dirname "${EXPECTED_STATIC_LIB}")"',
-              '    cp "${FOUND_STATIC_LIB}" "${EXPECTED_STATIC_LIB}"',
-              '  fi',
-              'fi',
-              'if [ ! -s "${EXPECTED_STATIC_LIB}" ]; then',
-              '  echo "ERROR: Cargo completed but iOS static library is missing: ${EXPECTED_STATIC_LIB}"',
-              '  echo "CARGO_TARGET_DIR=${CARGO_TARGET_DIR}"',
-              '  find "${CARGO_TARGET_DIR}" -type f -name "*.a" -print | head -100 || true',
-              '  exit 1',
-              'fi',
-              'echo "IOS_RUST_STATIC_LIBRARY_PASS:${EXPECTED_STATIC_LIB}"',
-              'ls -lh "${EXPECTED_STATIC_LIB}"',
-          ]
-          new = "\n".join("          " + line for line in lines)
-          if new not in text:
-              if old not in text:
-                  raise SystemExit('Could not locate the GPUI Mobile iOS Rust build command')
-              text = text.replace(old, new, 1)
-          output_marker = '      - name: "Build Rust Static Library"\n        script: |\n'
-          output_phase = ('      - name: "Build Rust Static Library"\n'
-                          '        outputFiles:\n'
-                          '          - "$(EXAMPLE_STATIC_LIB)"\n'
-                          '        script: |\n')
-          if '        outputFiles:\n          - "$(EXAMPLE_STATIC_LIB)"\n' not in text:
-              if output_marker not in text:
-                  raise SystemExit('Could not locate XcodeGen Build Rust Static Library phase')
-              text = text.replace(output_marker, output_phase, 1)
-          project.write_text(text)
+          manifest = Path('.zed-source/crates/gpui_ios/Cargo.toml')
+          content = manifest.read_text()
+          marker = "[target.'cfg(target_os = \"ios\")'.dev-dependencies]\n"
+          if marker not in content:
+              raise SystemExit('gpui_ios Cargo.toml missing iOS dev-dependencies section')
+          deps = (
+              'gpui-hermes-live-spike = { path = "../../../crates/hermes-gpui-spike" }\n'
+              'serde_json = "1"\n'
+          )
+          if 'gpui-hermes-live-spike' not in content:
+              content = content.replace(marker, marker + deps, 1)
+              manifest.write_text(content)
           PY
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
-          xcodegen --version
+          hbc_dir=results/live-hermes/crates/hermes-gpui-spike/target
+          test -s "$hbc_dir/bootstrap.hbc"
+          test -s "$hbc_dir/click.hbc"
+          test -s "$hbc_dir/svelte.hbc"
+          test -s "$hbc_dir/solid.hbc"
+          test -s .zed-source/crates/gpui_ios/examples/ios/app/Info.plist
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-path
       - name: Install screenshot validation dependency
@@ -264,13 +240,13 @@ jobs:
           "$image_venv/bin/python" -m pip install --disable-pip-version-check Pillow
           echo "GPUI_IMAGE_PYTHON=$image_venv/bin/python" >> "$GITHUB_ENV"
           "$image_venv/bin/python" -c 'import PIL; print(f"Pillow {PIL.__version__}")'
-      - name: Build and run live Hermes on iOS Simulator for both frameworks
+      - name: Build and run official gpui_ios live Hermes on iOS Simulator for both frameworks
         shell: bash
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/results/ios-live-hermes"
           hbc="$GITHUB_WORKSPACE/results/live-hermes/crates/hermes-gpui-spike/target"
-          example="$GITHUB_WORKSPACE/.gpui-mobile/example"
+          plist="$GITHUB_WORKSPACE/.zed-source/crates/gpui_ios/examples/ios/app/Info.plist"
           mkdir -p "$out"
           xcrun simctl list devices available -j > "$out/devices.json"
           udid="$(python3 -c 'import json; d=json.load(open("'"$out/devices.json"'")); print(next(x["udid"] for group in d["devices"].values() for x in group if x["isAvailable"] and x["name"].startswith("iPhone")))' )"
@@ -286,31 +262,45 @@ jobs:
               subprocess.run(["xcrun", "simctl", "list", "devices", "booted"], check=False)
               raise SystemExit("iOS Simulator bootstatus timed out after 300 seconds")
           PYBOOT
-          cd "$example/ios"
-          xcodegen generate
+          cd "$GITHUB_WORKSPACE/.zed-source"
           for framework in svelte solid; do
             export GPUI_LIVE_HERMES_FRAMEWORK="$framework"
             export GPUI_LIVE_HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
             export GPUI_LIVE_HERMES_CLICK_HBC="$hbc/click.hbc"
             export GPUI_LIVE_HERMES_FRAMEWORK_HBC="$hbc/$framework.hbc"
-            echo "Reusing Cargo target cache: $example/target/aarch64-apple-ios-sim"
-            derived="$GITHUB_WORKSPACE/.derived-ios-$framework"
-            rm -rf "$derived"
-            set -o pipefail
-            xcodebuild -project GpuiExample.xcodeproj -scheme GpuiExample \
-              -configuration Release -destination "id=$udid" \
-              -derivedDataPath "$derived" build 2>&1 | tee "$out/$framework-build.log" | tail -100
-            app="$derived/Build/Products/Release-iphonesimulator/GpuiExample.app"
-            test -d "$app"
+            export IPHONEOS_DEPLOYMENT_TARGET=16.0
+            build_json="$out/$framework-sim-build.json"
+            CARGO_BUILD_JOBS=3 cargo build -p gpui_ios --example ios \
+              --target aarch64-apple-ios-sim --release \
+              --message-format=json-render-diagnostics > "$build_json"
+            exe="$(python3 - "$build_json" <<'PYEXE'
+          import json, sys
+          events = [json.loads(line) for line in open(sys.argv[1]) if line.strip().startswith("{")]
+          exes = [
+              e["executable"] for e in events
+              if e.get("reason") == "compiler-artifact"
+              and e.get("target", {}).get("name") == "ios"
+              and "example" in e.get("target", {}).get("kind", [])
+              and e.get("executable")
+          ]
+          assert len(exes) == 1, f"Expected 1 ios example executable, got {exes}"
+          print(exes[0])
+          PYEXE
+          )"
+            test -x "$exe"
+            app="$GITHUB_WORKSPACE/.ios-sim-$framework/GPUIIosExample.app"
+            rm -rf "$app"
+            mkdir -p "$app"
+            cp "$exe" "$app/gpui_ios_example"
+            cp "$plist" "$app/Info.plist"
+            codesign --force --sign - "$app"
             pkg_out="$GITHUB_WORKSPACE/results/ios-live-hermes-packages"
             mkdir -p "$pkg_out"
             ditto -c -k --sequesterRsrc --keepParent "$app" "$pkg_out/$framework-iphonesimulator-release.app.zip"
-            xcrun simctl terminate "$udid" dev.gpui.mobile.example >/dev/null 2>&1 || true
+            xcrun simctl terminate "$udid" dev.zed.gpui-ios-example >/dev/null 2>&1 || true
             xcrun simctl install "$udid" "$app"
-            xcrun simctl spawn "$udid" log stream --level info --style compact \
-              --predicate 'process == "GpuiExample"' > "$out/$framework-runtime.log" 2>&1 &
+            xcrun simctl launch --console-pty "$udid" dev.zed.gpui-ios-example > "$out/$framework-runtime.log" 2>&1 &
             logpid=$!
-            xcrun simctl launch "$udid" dev.gpui.mobile.example
             passed=false
             for tick in $(seq 1 90); do
               if grep -q "GPUI_LIVE_HERMES_PASS:$framework" "$out/$framework-runtime.log"; then passed=true; break; fi
@@ -318,8 +308,6 @@ jobs:
               sleep 1
             done
             if [[ "$passed" != true ]]; then
-              xcrun simctl spawn "$udid" log show --last 3m --style compact \
-                --predicate 'process == "GpuiExample"' >> "$out/$framework-runtime.log" 2>&1 || true
               cat "$out/$framework-runtime.log"
               kill "$logpid" 2>/dev/null || true
               exit 1
@@ -330,40 +318,50 @@ jobs:
             xcrun simctl io "$udid" screenshot "$out/$framework.png"
             "$GPUI_IMAGE_PYTHON" "$GITHUB_WORKSPACE/tools/verify-mobile-live-image.py" "$out/$framework.png"
             kill "$logpid" 2>/dev/null || true
-            xcrun simctl terminate "$udid" dev.gpui.mobile.example >/dev/null 2>&1 || true
+            wait "$logpid" 2>/dev/null || true
+            xcrun simctl terminate "$udid" dev.zed.gpui-ios-example >/dev/null 2>&1 || true
           done
           echo GPUI_IOS_LIVE_HERMES_TWO_FRAMEWORKS_PASS
-      - name: Build unsigned iOS device (.ipa) packages for TrollStore
+      - name: Build unsigned official gpui_ios device (.ipa) packages for TrollStore
         shell: bash
         run: |
           set -euo pipefail
           hbc="$GITHUB_WORKSPACE/results/live-hermes/crates/hermes-gpui-spike/target"
-          example="$GITHUB_WORKSPACE/.gpui-mobile/example"
+          plist="$GITHUB_WORKSPACE/.zed-source/crates/gpui_ios/examples/ios/app/Info.plist"
           ipa_out="$GITHUB_WORKSPACE/results/ios-live-hermes-ipas"
           rm -rf "$ipa_out"
           mkdir -p "$ipa_out"
-          cd "$example/ios"
+          cd "$GITHUB_WORKSPACE/.zed-source"
           for framework in svelte solid; do
             export GPUI_LIVE_HERMES_FRAMEWORK="$framework"
             export GPUI_LIVE_HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
             export GPUI_LIVE_HERMES_CLICK_HBC="$hbc/click.hbc"
             export GPUI_LIVE_HERMES_FRAMEWORK_HBC="$hbc/$framework.hbc"
-            derived="$GITHUB_WORKSPACE/.derived-ios-device-$framework"
-            rm -rf "$derived"
-            set -o pipefail
-            xcodebuild -project GpuiExample.xcodeproj -scheme GpuiExample \
-              -configuration Release -sdk iphoneos \
-              -destination "generic/platform=iOS" \
-              -derivedDataPath "$derived" \
-              ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-              CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
-              build 2>&1 | tee "$ipa_out/$framework-device-build.log" | tail -80
-            app="$derived/Build/Products/Release-iphoneos/GpuiExample.app"
-            test -d "$app"
+            export IPHONEOS_DEPLOYMENT_TARGET=16.0
+            build_json="$ipa_out/$framework-device-build.json"
+            CARGO_BUILD_JOBS=3 cargo build -p gpui_ios --example ios \
+              --target aarch64-apple-ios --release \
+              --message-format=json-render-diagnostics > "$build_json"
+            exe="$(python3 - "$build_json" <<'PYEXE'
+          import json, sys
+          events = [json.loads(line) for line in open(sys.argv[1]) if line.strip().startswith("{")]
+          exes = [
+              e["executable"] for e in events
+              if e.get("reason") == "compiler-artifact"
+              and e.get("target", {}).get("name") == "ios"
+              and "example" in e.get("target", {}).get("kind", [])
+              and e.get("executable")
+          ]
+          assert len(exes) == 1, f"Expected 1 ios device example executable, got {exes}"
+          print(exes[0])
+          PYEXE
+          )"
+            test -x "$exe"
             stage="$GITHUB_WORKSPACE/.ipa-stage-$framework"
             rm -rf "$stage"
-            mkdir -p "$stage/Payload"
-            cp -R "$app" "$stage/Payload/GpuiExample.app"
+            mkdir -p "$stage/Payload/GPUIIosExample.app"
+            cp "$exe" "$stage/Payload/GPUIIosExample.app/gpui_ios_example"
+            cp "$plist" "$stage/Payload/GPUIIosExample.app/Info.plist"
             (cd "$stage" && zip -qry "$ipa_out/GpuiExample-live-hermes-$framework-unsigned.ipa" Payload)
             test -s "$ipa_out/GpuiExample-live-hermes-$framework-unsigned.ipa"
             echo "GPUI_IOS_UNSIGNED_IPA_PASS:$framework"

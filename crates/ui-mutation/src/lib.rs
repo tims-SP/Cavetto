@@ -1,8 +1,191 @@
-//! The exact array-based mutation semantics used by shared/scene.js.
-//! The scene is independent of any GPU, transport or platform; this is the
-//! Rust boundary before a GPUI adapter accepts live Hermes JSI mutations.
+//! Strongly-typed host scene mutation protocol shared across Hermes/JSI and Web bridges.
+//! Decodes both the compact positional JSON array wire format used by `shared/scene.js`
+//! (`["create", id, kind, name, data]`, ...) and strict tagged JSON objects
+//! (`{"op":"create", ...}`) into [`Mutation`] before applying batches transactionally.
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mutation {
+    Create {
+        id: u64,
+        kind: String,
+        name: String,
+        text: String,
+    },
+    Insert {
+        parent: u64,
+        id: u64,
+        before: Option<u64>,
+    },
+    Remove {
+        parent: Option<u64>,
+        id: u64,
+    },
+    Text {
+        id: u64,
+        value: String,
+    },
+    Attribute {
+        id: u64,
+        key: String,
+        value: Option<Value>,
+    },
+    Event {
+        id: u64,
+        event: String,
+        enabled: bool,
+    },
+}
+
+fn field<'a>(arr: &'a [Value], index: usize) -> Result<&'a Value, String> {
+    arr.get(index)
+        .ok_or_else(|| format!("missing field #{index}"))
+}
+
+fn id(arr: &[Value], index: usize) -> Result<u64, String> {
+    field(arr, index)?
+        .as_u64()
+        .ok_or_else(|| format!("field #{index} is not a node id"))
+}
+
+fn string<'a>(arr: &'a [Value], index: usize) -> Result<&'a str, String> {
+    field(arr, index)?
+        .as_str()
+        .ok_or_else(|| format!("field #{index} is not a string"))
+}
+
+fn obj_u64(obj: &Map<String, Value>, key: &str) -> Result<u64, String> {
+    obj.get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("missing or invalid integer field '{key}'"))
+}
+
+fn obj_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing or invalid string field '{key}'"))
+}
+
+impl Mutation {
+    pub fn from_json(value: &Value) -> Result<Self, String> {
+        if let Some(a) = value.as_array() {
+            return match string(a, 0)? {
+                "create" => Ok(Self::Create {
+                    id: id(a, 1)?,
+                    kind: string(a, 2)?.to_owned(),
+                    name: string(a, 3)?.to_owned(),
+                    text: string(a, 4)?.to_owned(),
+                }),
+                "insert" => {
+                    let before_val = field(a, 3)?;
+                    let before = if before_val.is_null() {
+                        None
+                    } else {
+                        Some(
+                            before_val
+                                .as_u64()
+                                .ok_or_else(|| "field #3 is not a node id or null".to_owned())?,
+                        )
+                    };
+                    Ok(Self::Insert {
+                        parent: id(a, 1)?,
+                        id: id(a, 2)?,
+                        before,
+                    })
+                }
+                "remove" => Ok(Self::Remove {
+                    parent: Some(id(a, 1)?),
+                    id: id(a, 2)?,
+                }),
+                "text" => Ok(Self::Text {
+                    id: id(a, 1)?,
+                    value: string(a, 2)?.to_owned(),
+                }),
+                "attr" => {
+                    let v = field(a, 3)?;
+                    Ok(Self::Attribute {
+                        id: id(a, 1)?,
+                        key: string(a, 2)?.to_owned(),
+                        value: if v.is_null() { None } else { Some(v.clone()) },
+                    })
+                }
+                "event" => Ok(Self::Event {
+                    id: id(a, 1)?,
+                    event: string(a, 2)?.to_owned(),
+                    enabled: field(a, 3)?
+                        .as_bool()
+                        .ok_or_else(|| "invalid event toggle".to_owned())?,
+                }),
+                op => Err(format!("unsupported mutation {op}")),
+            };
+        }
+
+        if let Some(obj) = value.as_object() {
+            return match obj_str(obj, "op")? {
+                "create" => Ok(Self::Create {
+                    id: obj_u64(obj, "id")?,
+                    kind: obj_str(obj, "kind")?.to_owned(),
+                    name: obj.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+                    text: obj.get("text").and_then(Value::as_str).unwrap_or("").to_owned(),
+                }),
+                "insert" => {
+                    let before = match obj.get("before") {
+                        None | Some(Value::Null) => None,
+                        Some(v) => Some(
+                            v.as_u64()
+                                .ok_or_else(|| "invalid 'before' node id".to_owned())?,
+                        ),
+                    };
+                    Ok(Self::Insert {
+                        parent: obj_u64(obj, "parent")?,
+                        id: obj_u64(obj, "id")?,
+                        before,
+                    })
+                }
+                "remove" => {
+                    let parent = match obj.get("parent") {
+                        None | Some(Value::Null) => None,
+                        Some(v) => Some(
+                            v.as_u64()
+                                .ok_or_else(|| "invalid 'parent' node id".to_owned())?,
+                        ),
+                    };
+                    Ok(Self::Remove {
+                        parent,
+                        id: obj_u64(obj, "id")?,
+                    })
+                }
+                "text" => Ok(Self::Text {
+                    id: obj_u64(obj, "id")?,
+                    value: obj_str(obj, "value")?.to_owned(),
+                }),
+                "attr" | "attribute" => {
+                    let v = obj.get("value");
+                    Ok(Self::Attribute {
+                        id: obj_u64(obj, "id")?,
+                        key: obj_str(obj, "key")?.to_owned(),
+                        value: match v {
+                            None | Some(Value::Null) => None,
+                            Some(val) => Some(val.clone()),
+                        },
+                    })
+                }
+                "event" => Ok(Self::Event {
+                    id: obj_u64(obj, "id")?,
+                    event: obj_str(obj, "event")?.to_owned(),
+                    enabled: obj
+                        .get("enabled")
+                        .and_then(Value::as_bool)
+                        .ok_or_else(|| "missing or invalid 'enabled' bool".to_owned())?,
+                }),
+                op => Err(format!("unsupported mutation {op}")),
+            };
+        }
+
+        Err("mutation must be JSON array or tagged object".to_owned())
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Node {
@@ -21,17 +204,16 @@ pub struct Scene {
     operations: usize,
 }
 
-fn field<'a>(arr: &'a [Value], index: usize) -> Result<&'a Value, String> {
-    arr.get(index).ok_or_else(|| format!("missing field #{index}"))
-}
-fn id(arr: &[Value], index: usize) -> Result<u64, String> {
-    field(arr, index)?.as_u64().ok_or_else(|| format!("field #{index} is not a node id"))
-}
-fn string(arr: &[Value], index: usize) -> Result<&str, String> {
-    field(arr, index)?.as_str().ok_or_else(|| format!("field #{index} is not a string"))
-}
 impl Scene {
     pub fn apply_batch(&mut self, batch: &[Value]) -> Result<(), String> {
+        let mut decoded = Vec::with_capacity(batch.len());
+        for raw in batch {
+            decoded.push(Mutation::from_json(raw)?);
+        }
+        self.apply_mutations(&decoded)
+    }
+
+    pub fn apply_mutations(&mut self, batch: &[Mutation]) -> Result<(), String> {
         // No half-applied visible batch on malformed bridge input.
         let mut candidate = self.clone();
         for mutation in batch {
@@ -40,30 +222,40 @@ impl Scene {
         *self = candidate;
         Ok(())
     }
-    fn apply(&mut self, mutation: &Value) -> Result<(), String> {
-        let a = mutation.as_array().ok_or("mutation must be JSON array")?;
-        match string(a, 0)? {
-            "create" => {
-                let (id, kind, name, data) =
-                    (id(a, 1)?, string(a, 2)?, string(a, 3)?, string(a, 4)?);
-                if self.nodes.contains_key(&id) {
+
+    fn apply(&mut self, mutation: &Mutation) -> Result<(), String> {
+        match mutation {
+            Mutation::Create {
+                id,
+                kind,
+                name,
+                text,
+            } => {
+                if self.nodes.contains_key(id) {
                     return Err(format!("duplicate create id={id}"));
                 }
-                if !matches!(kind, "fragment" | "element" | "text" | "comment") {
+                if !matches!(kind.as_str(), "fragment" | "element" | "text" | "comment") {
                     return Err(format!("unsupported kind={kind}"));
                 }
                 if kind == "fragment" && self.root.is_none() {
-                    self.root = Some(id);
+                    self.root = Some(*id);
                 }
-                self.nodes.insert(id, Node {
-                    kind: kind.to_owned(), name: name.to_owned(), data: data.to_owned(),
-                    attrs: Map::new(), parent: None, children: vec![],
-                });
+                self.nodes.insert(
+                    *id,
+                    Node {
+                        kind: kind.clone(),
+                        name: name.clone(),
+                        data: text.clone(),
+                        attrs: Map::new(),
+                        parent: None,
+                        children: vec![],
+                    },
+                );
             }
-            "insert" => {
-                let parent = id(a, 1)?;
-                let child = id(a, 2)?;
-                let before = field(a, 3)?.as_u64();
+            Mutation::Insert { parent, id, before } => {
+                let parent = *parent;
+                let child = *id;
+                let before = *before;
                 if !self.nodes.contains_key(&parent) || !self.nodes.contains_key(&child) {
                     return Err(format!("missing parent/child in insert {parent}/{child}"));
                 }
@@ -71,7 +263,9 @@ impl Scene {
                     self.operations += 1;
                     return Ok(());
                 }
-                if parent == child { return Err("self-parenting".to_owned()); }
+                if parent == child {
+                    return Err("self-parenting".to_owned());
+                }
                 if let Some(anchor) = before {
                     if self.nodes.get(&anchor).and_then(|n| n.parent) != Some(parent) {
                         return Err(format!("invalid insert anchor {anchor}"));
@@ -79,107 +273,237 @@ impl Scene {
                 }
                 let mut ancestor = Some(parent);
                 while let Some(value) = ancestor {
-                    if value == child { return Err(format!("parenting cycle {child}")); }
+                    if value == child {
+                        return Err(format!("parenting cycle {child}"));
+                    }
                     ancestor = self.nodes.get(&value).and_then(|n| n.parent);
                 }
                 if let Some(old_parent) = self.nodes[&child].parent {
-                    self.nodes.get_mut(&old_parent).unwrap().children.retain(|v| *v != child);
+                    self.nodes
+                        .get_mut(&old_parent)
+                        .unwrap()
+                        .children
+                        .retain(|v| *v != child);
                 }
                 let siblings = &mut self.nodes.get_mut(&parent).unwrap().children;
                 let position = match before {
                     None => siblings.len(),
-                    Some(anchor) => siblings.iter().position(|v| *v == anchor)
+                    Some(anchor) => siblings
+                        .iter()
+                        .position(|v| *v == anchor)
                         .ok_or_else(|| format!("anchor vanished {anchor}"))?,
                 };
                 siblings.insert(position, child);
                 self.nodes.get_mut(&child).unwrap().parent = Some(parent);
             }
-            "remove" => {
-                let (parent, child) = (id(a, 1)?, id(a, 2)?);
-                if self.nodes.get(&child).and_then(|n| n.parent) != Some(parent) {
-                    return Err(format!("remove parent mismatch {parent}/{child}"));
+            Mutation::Remove { parent, id } => {
+                let child = *id;
+                let actual_parent = self
+                    .nodes
+                    .get(&child)
+                    .ok_or_else(|| format!("missing node {child}"))?
+                    .parent;
+                let expected_parent = match (parent, actual_parent) {
+                    (Some(p), Some(a)) if *p == a => Some(a),
+                    (Some(p), _) => return Err(format!("remove parent mismatch {p}/{child}")),
+                    (None, actual) => actual,
+                };
+                if let Some(p) = expected_parent {
+                    self.nodes
+                        .get_mut(&p)
+                        .unwrap()
+                        .children
+                        .retain(|v| *v != child);
+                    self.nodes.get_mut(&child).unwrap().parent = None;
                 }
-                self.nodes.get_mut(&parent).unwrap().children.retain(|v| *v != child);
-                self.nodes.get_mut(&child).unwrap().parent = None;
             }
-            "text" => {
-                let target = id(a, 1)?;
-                let text = string(a, 2)?.to_owned();
-                let node = self.nodes.get_mut(&target)
+            Mutation::Text { id, value } => {
+                let target = *id;
+                let node = self
+                    .nodes
+                    .get_mut(&target)
                     .ok_or_else(|| format!("text missing node {target}"))?;
                 if node.kind != "text" && node.kind != "comment" {
                     return Err(format!("text target type invalid {target}"));
                 }
-                node.data = text;
+                node.data = value.clone();
             }
-            "attr" => {
-                let target = id(a, 1)?;
-                let key = string(a, 2)?.to_owned();
-                let value = field(a, 3)?;
-                let attrs = &mut self.nodes.get_mut(&target)
-                    .ok_or_else(|| format!("attribute missing node {target}"))?.attrs;
-                if value.is_null() { attrs.remove(&key); }
-                else { attrs.insert(key, value.clone()); }
+            Mutation::Attribute { id, key, value } => {
+                let target = *id;
+                let attrs = &mut self
+                    .nodes
+                    .get_mut(&target)
+                    .ok_or_else(|| format!("attribute missing node {target}"))?
+                    .attrs;
+                match value {
+                    None => {
+                        attrs.remove(key);
+                    }
+                    Some(val) => {
+                        attrs.insert(key.clone(), val.clone());
+                    }
+                }
             }
-            "event" => {
-                let target = id(a, 1)?;
-                let _event_name = string(a, 2)?;
-                let _enabled = field(a, 3)?.as_bool().ok_or("invalid event toggle")?;
+            Mutation::Event {
+                id,
+                event: _event_name,
+                enabled: _enabled,
+            } => {
+                let target = *id;
                 if !self.nodes.contains_key(&target) {
                     return Err(format!("event target missing {target}"));
                 }
                 // Event callbacks remain in Hermes; only serializable toggle crosses JSI.
             }
-            op => return Err(format!("unsupported mutation {op}")),
         }
         self.operations += 1;
         Ok(())
     }
-    pub fn operations(&self) -> usize { self.operations }
-    pub fn node_count(&self) -> usize { self.nodes.len() }
+
+    pub fn operations(&self) -> usize {
+        self.operations
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
 
     fn snapshot_node(&self, id: u64) -> Result<Value, String> {
-        let node = self.nodes.get(&id).ok_or_else(|| format!("snapshot missing {id}"))?;
+        let node = self
+            .nodes
+            .get(&id)
+            .ok_or_else(|| format!("snapshot missing {id}"))?;
         let mut result = Map::new();
         result.insert("type".into(), Value::String(node.kind.clone()));
         if node.kind == "element" {
             result.insert("name".into(), Value::String(node.name.clone()));
-            let attrs = node.attrs.iter().filter(|(key, _)| {
-                !key.to_ascii_lowercase().starts_with("on")
-            }).map(|(key, val)| (key.clone(), val.clone())).collect();
+            let attrs = node
+                .attrs
+                .iter()
+                .filter(|(key, _)| !key.to_ascii_lowercase().starts_with("on"))
+                .map(|(key, val)| (key.clone(), val.clone()))
+                .collect();
             result.insert("attrs".into(), Value::Object(attrs));
         }
         if node.kind == "text" {
             result.insert("text".into(), Value::String(node.data.clone()));
         }
         if !node.children.is_empty() {
-            let children = node.children.iter().map(|child| self.snapshot_node(*child))
+            let children = node
+                .children
+                .iter()
+                .map(|child| self.snapshot_node(*child))
                 .collect::<Result<Vec<_>, _>>()?;
             result.insert("children".into(), Value::Array(children));
         }
         Ok(Value::Object(result))
     }
+
     pub fn snapshot(&self) -> Result<Value, String> {
         let id = self.root.ok_or("no root fragment")?;
         self.snapshot_node(id)
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
     #[test]
     fn move_and_rollback() {
         let mut scene = Scene::default();
-        scene.apply_batch(json!([
-          ["create",1,"fragment","",""],["create",2,"element","list",""],
-          ["create",3,"text","","A"],["create",4,"text","","B"],
-          ["insert",1,2,null],["insert",2,3,null],["insert",2,4,null],
-          ["remove",2,4],["insert",2,4,3]
-        ]).as_array().unwrap()).unwrap();
-        assert_eq!(scene.snapshot().unwrap()["children"][0]["children"][0]["text"], "B");
+        scene
+            .apply_batch(
+                json!([
+                  ["create",1,"fragment","",""],["create",2,"element","list",""],
+                  ["create",3,"text","","A"],["create",4,"text","","B"],
+                  ["insert",1,2,null],["insert",2,3,null],["insert",2,4,null],
+                  ["remove",2,4],["insert",2,4,3]
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            scene.snapshot().unwrap()["children"][0]["children"][0]["text"],
+            "B"
+        );
         let previous = scene.snapshot().unwrap();
-        assert!(scene.apply_batch(json!([["insert",4,2,null]]).as_array().unwrap()).is_err());
+        assert!(
+            scene
+                .apply_batch(json!([["insert", 4, 2, null]]).as_array().unwrap())
+                .is_err()
+        );
         assert_eq!(previous, scene.snapshot().unwrap());
+    }
+
+    #[test]
+    fn structured_object_batch_and_rollback() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(
+                json!([
+                    {"op": "create", "id": 1, "kind": "fragment", "name": "", "text": ""},
+                    {"op": "create", "id": 2, "kind": "element", "name": "panel", "text": ""},
+                    {"op": "create", "id": 3, "kind": "text", "name": "", "text": "Hello"},
+                    {"op": "attr", "id": 2, "key": "id", "value": "app"},
+                    {"op": "insert", "parent": 1, "id": 2, "before": null},
+                    {"op": "insert", "parent": 2, "id": 3, "before": null},
+                    {"op": "event", "id": 2, "event": "click", "enabled": true}
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(scene.operations(), 7);
+        assert_eq!(
+            scene.snapshot().unwrap()["children"][0]["attrs"]["id"],
+            "app"
+        );
+        assert_eq!(
+            scene.snapshot().unwrap()["children"][0]["children"][0]["text"],
+            "Hello"
+        );
+
+        let before = scene.snapshot().unwrap();
+        let err_batch = json!([
+            {"op": "text", "id": 3, "value": "Changed"},
+            {"op": "insert", "parent": 3, "id": 2, "before": null}
+        ]);
+        assert!(scene.apply_batch(err_batch.as_array().unwrap()).is_err());
+        assert_eq!(before, scene.snapshot().unwrap());
+    }
+
+    #[test]
+    fn direct_typed_mutations() {
+        let mut scene = Scene::default();
+        scene
+            .apply_mutations(&[
+                Mutation::Create {
+                    id: 1,
+                    kind: "fragment".into(),
+                    name: String::new(),
+                    text: String::new(),
+                },
+                Mutation::Create {
+                    id: 2,
+                    kind: "text".into(),
+                    name: String::new(),
+                    text: "Hi".into(),
+                },
+                Mutation::Insert {
+                    parent: 1,
+                    id: 2,
+                    before: None,
+                },
+                Mutation::Text {
+                    id: 2,
+                    value: "Aligned".into(),
+                },
+            ])
+            .unwrap();
+        assert_eq!(scene.operations(), 4);
+        assert_eq!(scene.snapshot().unwrap()["children"][0]["text"], "Aligned");
     }
 }
