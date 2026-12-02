@@ -1,7 +1,7 @@
 # Agent-Native GPUI Framework Runtime — Architecture
 
 - **Status:** Accepted design direction; implementation pending
-- **Version:** 0.4
+- **Version:** 0.5
 - **Authority:** Canonical architecture for four-framework GPUI runtime and Agent-driven GUI development
 - **Scope:** Hermes-hosted Svelte, Vue, React and Solid UI rendered and interacted with through GPUI
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
