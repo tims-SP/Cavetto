@@ -2,7 +2,18 @@ name: Real Windows GPUI Hermes Svelte Solid windows
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/gpui-windows-real.yml']
+    paths:
+      - '.github/workflows/gpui-windows-real.yml'
+      - 'platforms/native/**'
+      - 'tools/extract-gpui-replay.py'
+      - 'crates/hermes-gpui-spike/**'
+      - 'crates/ui-mutation/**'
+      - 'apps/**'
+      - 'shared/**'
+      - 'renderers/**'
+      - 'tools/build.mjs'
+      - 'package.json'
+      - 'package-lock.json'
   workflow_dispatch:
     inputs:
       live_hermes:
@@ -19,6 +30,47 @@ permissions:
   contents: read
   actions: read
 jobs:
+  build-hbc:
+    name: build-live-hermes-hbc
+    if: ${{ inputs.live_hermes || github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build production JS bundles
+        run: npm ci && npm run build
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/hermes-gpui-spike
+          prefix-key: hermes-hbc-spike
+          cache-on-failure: false
+      - name: Compile fresh HEAD HBC bundles
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
+          for f in bootstrap.hbc click.hbc dynamic_step.hbc svelte.hbc solid.hbc; do
+            test -s "crates/hermes-gpui-spike/target/$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-svelte-solid-hermes-hbc-head
+          path: |
+            crates/hermes-gpui-spike/target/bootstrap.hbc
+            crates/hermes-gpui-spike/target/click.hbc
+            crates/hermes-gpui-spike/target/dynamic_step.hbc
+            crates/hermes-gpui-spike/target/svelte.hbc
+            crates/hermes-gpui-spike/target/solid.hbc
+          retention-days: 7
+
   windows-real-window:
     if: ${{ github.event_name == 'workflow_dispatch' && !inputs.live_hermes }}
     runs-on: windows-2025
@@ -144,7 +196,8 @@ jobs:
           retention-days: 14
 
   windows-live-hermes-window:
-    if: ${{ inputs.live_hermes || github.event_name == 'push' }}
+    needs: build-hbc
+    if: ${{ !cancelled() && needs.build-hbc.result == 'success' && (inputs.live_hermes || github.event_name == 'push') }}
     runs-on: windows-2025
     timeout-minutes: 85
     steps:
@@ -157,10 +210,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: live-svelte-solid-hermes-jsi-rust-scene
-          run-id: 45295492997
-          github-token: ${{ github.token }}
-          path: results/live-hermes
+          name: live-svelte-solid-hermes-hbc-head
+          path: results/live-hermes/crates/hermes-gpui-spike/target
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: '1.98.1'
@@ -179,7 +230,7 @@ jobs:
             Set-Content -Path $manifest -Value $content -NoNewline
           }
           $hbcDir = "results/live-hermes/crates/hermes-gpui-spike/target"
-          foreach ($f in @("bootstrap.hbc","click.hbc","svelte.hbc","solid.hbc")) {
+          foreach ($f in @("bootstrap.hbc","click.hbc","dynamic_step.hbc","svelte.hbc","solid.hbc")) {
             if (!(Test-Path (Join-Path $hbcDir $f))) { throw "Missing HBC file: $f" }
           }
       - uses: Swatinem/rust-cache@v2
@@ -213,7 +264,11 @@ jobs:
             $env:HERMES_FRAMEWORK = $f
             $env:HERMES_BOOTSTRAP_HBC = Join-Path $hbcDir "bootstrap.hbc"
             $env:HERMES_CLICK_HBC = Join-Path $hbcDir "click.hbc"
+            $env:HERMES_DYNAMIC_HBC = Join-Path $hbcDir "dynamic_step.hbc"
             $env:HERMES_FRAMEWORK_HBC = Join-Path $hbcDir "$f.hbc"
+            $env:GPUI_GIT_COMMIT_SHA = $env:GITHUB_SHA
+            $env:GPUI_RUNNER_TYPE = "github-hosted-windows-2025"
+            $env:GPUI_GPU_BACKEND = "windows-dx11-ci"
             $stdout = Join-Path $out "$f-runtime.log"
             $stderr = Join-Path $out "$f-stderr.log"
             $proc = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -235,7 +290,7 @@ jobs:
               $log = Get-Content $stdout -Raw
               if ($log -notmatch "GPUI_LIVE_HERMES_VM_READY:$f") { throw "Missing live Hermes readiness marker for $f" }
               $pass = $false
-              for ($frame=0; $frame -lt 60; $frame++) {
+              for ($frame=0; $frame -lt 90; $frame++) {
                 if ((Test-Path $stdout) -and ((Get-Content $stdout -Raw) -match "GPUI_REPLAY_BENCH_PASS:$f")) {
                   $pass = $true
                   break
@@ -248,7 +303,12 @@ jobs:
                 throw "Windows live Hermes Render callback gate failed for $f"
               }
               $metric = Join-Path $out "$f-metrics.json"
-              python tools/extract-gpui-replay.py --log $stdout --framework $f --platform windows --out $metric
+              python tools/extract-gpui-replay.py --log $stdout --framework $f --platform windows --out $metric `
+                --commit-sha $env:GITHUB_SHA `
+                --runner-type "github-hosted-windows-2025" `
+                --gpu-backend "windows-dx11-ci" `
+                --gpui-backend "official-zed-gpui-v1.30.2" `
+                --require-extended
               if ($LASTEXITCODE -ne 0) { throw "Windows live Hermes metrics invalid: $f" }
               $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
               $bmp = New-Object System.Drawing.Bitmap($bounds.Width,$bounds.Height)
@@ -287,7 +347,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $pkg 'hbc') | Out-Null
           Copy-Item '.zed-source/target/debug/examples/hello_world.exe' (Join-Path $pkg 'hello_world.exe')
           Get-ChildItem '.zed-source/target/debug/examples/*.dll' -ErrorAction SilentlyContinue | Copy-Item -Destination $pkg
-          foreach ($f in @("bootstrap.hbc","click.hbc","svelte.hbc","solid.hbc")) {
+          foreach ($f in @("bootstrap.hbc","click.hbc","dynamic_step.hbc","svelte.hbc","solid.hbc")) {
             Copy-Item (Join-Path $hbcDir $f) (Join-Path $pkg "hbc/$f")
           }
           @'
@@ -296,6 +356,7 @@ jobs:
           $env:HERMES_FRAMEWORK = $Framework
           $env:HERMES_BOOTSTRAP_HBC = Join-Path $PSScriptRoot "hbc/bootstrap.hbc"
           $env:HERMES_CLICK_HBC = Join-Path $PSScriptRoot "hbc/click.hbc"
+          $env:HERMES_DYNAMIC_HBC = Join-Path $PSScriptRoot "hbc/dynamic_step.hbc"
           $env:HERMES_FRAMEWORK_HBC = Join-Path $PSScriptRoot "hbc/$Framework.hbc"
           & (Join-Path $PSScriptRoot "hello_world.exe")
           '@ | Set-Content -Path (Join-Path $pkg 'run.ps1') -Encoding UTF8
@@ -307,6 +368,7 @@ jobs:
           set HERMES_FRAMEWORK=%FRAMEWORK%
           set HERMES_BOOTSTRAP_HBC=%~dp0hbc\bootstrap.hbc
           set HERMES_CLICK_HBC=%~dp0hbc\click.hbc
+          set HERMES_DYNAMIC_HBC=%~dp0hbc\dynamic_step.hbc
           set HERMES_FRAMEWORK_HBC=%~dp0hbc\%FRAMEWORK%.hbc
           "%~dp0hello_world.exe"
           '@ | Set-Content -Path (Join-Path $pkg 'run.bat') -Encoding ASCII
@@ -327,7 +389,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $pkg 'hbc') | Out-Null
           Copy-Item '.zed-source/target/release/examples/hello_world.exe' (Join-Path $pkg 'hello_world.exe')
           Get-ChildItem '.zed-source/target/release/examples/*.dll' -ErrorAction SilentlyContinue | Copy-Item -Destination $pkg
-          foreach ($f in @("bootstrap.hbc","click.hbc","svelte.hbc","solid.hbc")) {
+          foreach ($f in @("bootstrap.hbc","click.hbc","dynamic_step.hbc","svelte.hbc","solid.hbc")) {
             Copy-Item (Join-Path $hbcDir $f) (Join-Path $pkg "hbc/$f")
           }
           @'
@@ -336,6 +398,7 @@ jobs:
           $env:HERMES_FRAMEWORK = $Framework
           $env:HERMES_BOOTSTRAP_HBC = Join-Path $PSScriptRoot "hbc/bootstrap.hbc"
           $env:HERMES_CLICK_HBC = Join-Path $PSScriptRoot "hbc/click.hbc"
+          $env:HERMES_DYNAMIC_HBC = Join-Path $PSScriptRoot "hbc/dynamic_step.hbc"
           $env:HERMES_FRAMEWORK_HBC = Join-Path $PSScriptRoot "hbc/$Framework.hbc"
           & (Join-Path $PSScriptRoot "hello_world.exe")
           '@ | Set-Content -Path (Join-Path $pkg 'run.ps1') -Encoding UTF8
@@ -347,6 +410,7 @@ jobs:
           set HERMES_FRAMEWORK=%FRAMEWORK%
           set HERMES_BOOTSTRAP_HBC=%~dp0hbc\bootstrap.hbc
           set HERMES_CLICK_HBC=%~dp0hbc\click.hbc
+          set HERMES_DYNAMIC_HBC=%~dp0hbc\dynamic_step.hbc
           set HERMES_FRAMEWORK_HBC=%~dp0hbc\%FRAMEWORK%.hbc
           "%~dp0hello_world.exe"
           '@ | Set-Content -Path (Join-Path $pkg 'run.bat') -Encoding ASCII

@@ -10,6 +10,16 @@ on:
       - 'platforms/web/bootstrap-web.js'
       - 'platforms/web/verify-gpui-canvas.py'
       - 'platforms/web/verify-gpui-live.py'
+      - 'tools/extract-gpui-web.py'
+      - 'crates/hermes-gpui-spike/click.js'
+      - 'crates/hermes-gpui-spike/dynamic_step.js'
+      - 'crates/ui-mutation/**'
+      - 'apps/**'
+      - 'shared/**'
+      - 'renderers/**'
+      - 'tools/build.mjs'
+      - 'package.json'
+      - 'package-lock.json'
   workflow_dispatch:
 permissions:
   contents: read
@@ -84,6 +94,8 @@ jobs:
             -out results/hermes-web/live/bootstrap.hbc platforms/web/bootstrap-web.js
           .hermes-host/bin/hermesc -O -emit-binary \
             -out results/hermes-web/live/click.hbc crates/hermes-gpui-spike/click.js
+          .hermes-host/bin/hermesc -O -emit-binary \
+            -out results/hermes-web/live/dynamic_step.hbc crates/hermes-gpui-spike/dynamic_step.js
           for f in svelte solid; do
             .hermes-host/bin/hermesc -O -emit-binary \
               -out "results/hermes-web/live/$f.hbc" "dist/$f.js"
@@ -112,6 +124,9 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: nightly
           CARGO_BUILD_JOBS: '3'
+          GPUI_GIT_COMMIT_SHA: ${{ github.sha }}
+          GPUI_RUNNER_TYPE: github-hosted-ubuntu-24.04-chromium-swiftshader
+          GPUI_HERMES_ENGINE_DIGEST: d412d3bd851278712c20cca25d094e32641a0465
         run: trunk build --release --public-url /
       - name: Stage Hermes WASM runtime and HBC v99 bundles into same-origin dist
         run: |
@@ -122,6 +137,7 @@ jobs:
           cp platforms/web/gpui-web-live-driver.js "$dist/gpui-web-live-driver.js"
           cp results/hermes-web/live/bootstrap.hbc "$dist/bootstrap.hbc"
           cp results/hermes-web/live/click.hbc "$dist/click.hbc"
+          cp results/hermes-web/live/dynamic_step.hbc "$dist/dynamic_step.hbc"
           cp results/hermes-web/live/svelte.hbc "$dist/svelte.hbc"
           cp results/hermes-web/live/solid.hbc "$dist/solid.hbc"
           ls -lh "$dist/"
@@ -158,6 +174,12 @@ jobs:
             python3 platforms/web/verify-gpui-canvas.py "results/gpui-web/$f.png"
             python3 tools/extract-gpui-web.py \
               --dom "results/gpui-web/$f-dom.html" --framework "$f" --require-live \
+              --commit-sha "$GITHUB_SHA" \
+              --runner-type "github-hosted-ubuntu-24.04-chromium-swiftshader" \
+              --device-abi "wasm32" \
+              --gpu-backend "headless-chromium-swiftshader-webgl" \
+              --hermes-engine-digest "d412d3bd851278712c20cca25d094e32641a0465" \
+              --require-extended \
               --out "results/gpui-web/$f-metrics.json"
           done
           echo GPUI_WEB_REAL_CANVAS_BOTH_SCENES_PASS

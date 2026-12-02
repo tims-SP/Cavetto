@@ -57,6 +57,45 @@ def extract(raw: str, framework: str) -> dict:
             raise ValueError(f"invalid measured {metric}")
     if data["p95_us"] < data["p50_us"] or data["p99_us"] < data["p95_us"]:
         raise ValueError("percentile ordering invalid")
+    if "matched_mutation_control" in data:
+        ctrl = data["matched_mutation_control"]
+        if not isinstance(ctrl, dict) or ctrl.get("iterations") != 60 or ctrl.get("ops_per_step") != 4 or ctrl.get("total_ops") != 240:
+            raise ValueError("invalid matched_mutation_control parameters")
+        if not isinstance(ctrl.get("render_samples"), int) or ctrl["render_samples"] < 1:
+            raise ValueError("matched_mutation_control missing render_samples")
+        for metric in ("p50_us", "p95_us", "p99_us"):
+            if not isinstance(ctrl.get(metric), int) or ctrl[metric] < 0:
+                raise ValueError(f"invalid matched_mutation_control {metric}")
+        if not (ctrl["p50_us"] <= ctrl["p95_us"] <= ctrl["p99_us"]):
+            raise ValueError("matched_mutation_control percentile ordering invalid")
+    if "continuous_stress" in data:
+        stress = data["continuous_stress"]
+        if not isinstance(stress, dict) or stress.get("batches_submitted") != 120:
+            raise ValueError("invalid continuous_stress parameters")
+        if not isinstance(stress.get("render_callbacks_observed"), int) or stress["render_callbacks_observed"] < 1:
+            raise ValueError("continuous_stress missing render_callbacks_observed")
+        if not isinstance(stress.get("max_queue_depth"), int) or stress["max_queue_depth"] < 1:
+            raise ValueError("continuous_stress missing max_queue_depth")
+        if not isinstance(stress.get("coalesced_updates"), int) or not (0 <= stress["coalesced_updates"] <= 120):
+            raise ValueError("continuous_stress invalid coalesced_updates")
+        for metric in ("p50_us", "p95_us", "p99_us"):
+            if not isinstance(stress.get(metric), int) or stress[metric] < 0:
+                raise ValueError(f"invalid continuous_stress {metric}")
+        if not (stress["p50_us"] <= stress["p95_us"] <= stress["p99_us"]):
+            raise ValueError("continuous_stress percentile ordering invalid")
+    if "dynamic_workload_breakdown" in data:
+        dyn = data["dynamic_workload_breakdown"]
+        if not isinstance(dyn, list) or len(dyn) != 8:
+            raise ValueError("dynamic_workload_breakdown must have 8 steps")
+        for step in dyn:
+            if not isinstance(step, dict) or not isinstance(step.get("op"), str) or not step["op"]:
+                raise ValueError("invalid dynamic_workload_breakdown op")
+            if not isinstance(step.get("ops_emitted"), int) or step["ops_emitted"] < 1:
+                raise ValueError("invalid dynamic_workload_breakdown ops_emitted")
+            if not isinstance(step.get("render_lag_us"), int) or step["render_lag_us"] < 0:
+                raise ValueError("invalid dynamic_workload_breakdown render_lag_us")
+    if "provenance" in data and not isinstance(data["provenance"], dict):
+        raise ValueError("provenance must be an object")
     if f"GPUI_REPLAY_BENCH_PASS:{framework}" not in raw:
         raise ValueError("runtime did not assert benchmark passed")
     return data
@@ -67,8 +106,36 @@ def main():
     parser.add_argument("--framework", choices=("svelte", "solid"), required=True)
     parser.add_argument("--platform", choices=("linux", "windows", "macos", "ios", "android"), required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--commit-sha", default="")
+    parser.add_argument("--android-variant", default="")
+    parser.add_argument("--runner-type", default="")
+    parser.add_argument("--device-abi", default="")
+    parser.add_argument("--gpu-backend", default="")
+    parser.add_argument("--gpui-backend", default="")
+    parser.add_argument("--require-extended", action="store_true")
     args = parser.parse_args()
     metrics = extract(args.log.read_text(encoding="utf-8"), args.framework)
+    if args.require_extended:
+        for req_key in ("raw_framework_workload", "dynamic_workload_breakdown", "matched_mutation_control", "continuous_stress", "provenance"):
+            if req_key not in metrics:
+                raise SystemExit(f"Missing required extended benchmark key: {req_key}")
+    prov = dict(metrics.get("provenance") or {})
+    for cli_val, key in (
+        (args.commit_sha, "commit_sha"),
+        (args.android_variant, "android_build_variant"),
+        (args.runner_type, "runner_type"),
+        (args.device_abi, "device_abi"),
+        (args.gpu_backend, "gpu_backend"),
+        (args.gpui_backend, "gpui_backend"),
+    ):
+        if cli_val:
+            if key in prov and prov[key] not in (None, "", cli_val):
+                raise SystemExit(f"Provenance mismatch for {key}: runtime={prov[key]!r} cli={cli_val!r}")
+            prov[key] = cli_val
+    if args.platform == "android" and args.android_variant and prov.get("android_build_variant") != args.android_variant:
+        raise SystemExit(f"Expected android_build_variant={args.android_variant!r}, got {prov.get('android_build_variant')!r}")
+    if prov:
+        metrics["provenance"] = prov
     metrics["platform"] = args.platform
     metrics["status"] = "PASS"
     args.out.parent.mkdir(exist_ok=True, parents=True)

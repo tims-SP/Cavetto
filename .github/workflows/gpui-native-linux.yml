@@ -5,6 +5,15 @@ on:
     paths:
       - 'platforms/native/**'
       - '.github/workflows/gpui-native-linux.yml'
+      - 'tools/extract-gpui-replay.py'
+      - 'crates/hermes-gpui-spike/**'
+      - 'crates/ui-mutation/**'
+      - 'apps/**'
+      - 'shared/**'
+      - 'renderers/**'
+      - 'tools/build.mjs'
+      - 'package.json'
+      - 'package-lock.json'
   workflow_dispatch:
     inputs:
       live_hermes:
@@ -21,6 +30,47 @@ permissions:
   contents: read
   actions: read
 jobs:
+  build-hbc:
+    name: build-live-hermes-hbc
+    if: ${{ inputs.live_hermes || github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build production JS bundles
+        run: npm ci && npm run build
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/hermes-gpui-spike
+          prefix-key: hermes-hbc-spike
+          cache-on-failure: false
+      - name: Compile fresh HEAD HBC bundles
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
+          for f in bootstrap.hbc click.hbc dynamic_step.hbc svelte.hbc solid.hbc; do
+            test -s "crates/hermes-gpui-spike/target/$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-svelte-solid-hermes-hbc-head
+          path: |
+            crates/hermes-gpui-spike/target/bootstrap.hbc
+            crates/hermes-gpui-spike/target/click.hbc
+            crates/hermes-gpui-spike/target/dynamic_step.hbc
+            crates/hermes-gpui-spike/target/svelte.hbc
+            crates/hermes-gpui-spike/target/solid.hbc
+          retention-days: 7
+
   gpui-linux-window:
     if: ${{ github.event_name == 'workflow_dispatch' && !inputs.live_hermes }}
     runs-on: ubuntu-24.04
@@ -132,7 +182,8 @@ jobs:
           retention-days: 14
 
   gpui-linux-live-hermes-window:
-    if: ${{ inputs.live_hermes || github.event_name == 'push' }}
+    needs: build-hbc
+    if: ${{ !cancelled() && needs.build-hbc.result == 'success' && (inputs.live_hermes || github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     steps:
@@ -145,10 +196,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: live-svelte-solid-hermes-jsi-rust-scene
-          run-id: 45295492997
-          github-token: ${{ github.token }}
-          path: results/live-hermes
+          name: live-svelte-solid-hermes-hbc-head
+          path: results/live-hermes/crates/hermes-gpui-spike/target
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: '1.98.1'
@@ -181,6 +230,7 @@ jobs:
           hbc_dir=results/live-hermes/crates/hermes-gpui-spike/target
           test -s "$hbc_dir/bootstrap.hbc"
           test -s "$hbc_dir/click.hbc"
+          test -s "$hbc_dir/dynamic_step.hbc"
           test -s "$hbc_dir/svelte.hbc"
           test -s "$hbc_dir/solid.hbc"
       - uses: Swatinem/rust-cache@v2
@@ -215,7 +265,11 @@ jobs:
             export HERMES_FRAMEWORK="$f"
             export HERMES_BOOTSTRAP_HBC="$hbc_dir/bootstrap.hbc"
             export HERMES_CLICK_HBC="$hbc_dir/click.hbc"
+            export HERMES_DYNAMIC_HBC="$hbc_dir/dynamic_step.hbc"
             export HERMES_FRAMEWORK_HBC="$hbc_dir/$f.hbc"
+            export GPUI_GIT_COMMIT_SHA="$GITHUB_SHA"
+            export GPUI_RUNNER_TYPE="github-hosted-ubuntu-24.04-xvfb-llvmpipe"
+            export GPUI_GPU_BACKEND="mesa-llvmpipe-software"
             "$exe" > "results/linux-live-hermes/$f-runtime.log" 2>&1 &
             pid=$!
             trap 'kill "$pid" 2>/dev/null || true; kill "$xpid" 2>/dev/null || true' EXIT
@@ -228,12 +282,19 @@ jobs:
             cat "results/linux-live-hermes/$f-runtime.log"
             [[ "$ready" == true ]] || { echo "Linux GPUI failed to open live Hermes window for $f"; exit 1; }
             grep -q "GPUI_LIVE_HERMES_VM_READY:$f" "results/linux-live-hermes/$f-runtime.log"
-            for frame in $(seq 1 60); do
+            for frame in $(seq 1 90); do
               if grep -q "GPUI_REPLAY_BENCH_PASS:$f" "results/linux-live-hermes/$f-runtime.log"; then break; fi
               if ! kill -0 "$pid" 2>/dev/null; then break; fi
               sleep 1
             done
-            python3 tools/extract-gpui-replay.py --log "results/linux-live-hermes/$f-runtime.log" --framework "$f" --platform linux --out "results/linux-live-hermes/$f-metrics.json"
+            python3 tools/extract-gpui-replay.py \
+              --log "results/linux-live-hermes/$f-runtime.log" --framework "$f" \
+              --platform linux --out "results/linux-live-hermes/$f-metrics.json" \
+              --commit-sha "$GITHUB_SHA" \
+              --runner-type "github-hosted-ubuntu-24.04-xvfb-llvmpipe" \
+              --gpu-backend "mesa-llvmpipe-software" \
+              --gpui-backend "official-zed-gpui-v1.30.2" \
+              --require-extended
             import -window root "results/linux-live-hermes/$f.png"
             python3 platforms/native/verify-image.py "results/linux-live-hermes/$f.png"
             kill "$pid" 2>/dev/null || true
@@ -258,7 +319,7 @@ jobs:
           mkdir -p "$pkg/hbc"
           cp .zed-source/target/debug/examples/hello_world "$pkg/hello_world"
           chmod +x "$pkg/hello_world"
-          cp "$hbc_dir/bootstrap.hbc" "$hbc_dir/click.hbc" "$hbc_dir/svelte.hbc" "$hbc_dir/solid.hbc" "$pkg/hbc/"
+          cp "$hbc_dir/bootstrap.hbc" "$hbc_dir/click.hbc" "$hbc_dir/dynamic_step.hbc" "$hbc_dir/svelte.hbc" "$hbc_dir/solid.hbc" "$pkg/hbc/"
           cat > "$pkg/run.sh" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -267,6 +328,7 @@ jobs:
           export HERMES_FRAMEWORK="$FRAMEWORK"
           export HERMES_BOOTSTRAP_HBC="$DIR/hbc/bootstrap.hbc"
           export HERMES_CLICK_HBC="$DIR/hbc/click.hbc"
+          export HERMES_DYNAMIC_HBC="$DIR/hbc/dynamic_step.hbc"
           export HERMES_FRAMEWORK_HBC="$DIR/hbc/${FRAMEWORK}.hbc"
           exec "$DIR/hello_world"
           SH
@@ -288,7 +350,7 @@ jobs:
           mkdir -p "$pkg/hbc"
           cp .zed-source/target/release/examples/hello_world "$pkg/hello_world"
           chmod +x "$pkg/hello_world"
-          cp "$hbc_dir/bootstrap.hbc" "$hbc_dir/click.hbc" "$hbc_dir/svelte.hbc" "$hbc_dir/solid.hbc" "$pkg/hbc/"
+          cp "$hbc_dir/bootstrap.hbc" "$hbc_dir/click.hbc" "$hbc_dir/dynamic_step.hbc" "$hbc_dir/svelte.hbc" "$hbc_dir/solid.hbc" "$pkg/hbc/"
           cat > "$pkg/run.sh" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -297,6 +359,7 @@ jobs:
           export HERMES_FRAMEWORK="$FRAMEWORK"
           export HERMES_BOOTSTRAP_HBC="$DIR/hbc/bootstrap.hbc"
           export HERMES_CLICK_HBC="$DIR/hbc/click.hbc"
+          export HERMES_DYNAMIC_HBC="$DIR/hbc/dynamic_step.hbc"
           export HERMES_FRAMEWORK_HBC="$DIR/hbc/${FRAMEWORK}.hbc"
           exec "$DIR/hello_world"
           SH

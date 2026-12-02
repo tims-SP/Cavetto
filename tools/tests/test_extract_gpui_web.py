@@ -65,5 +65,35 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.extract(doc(bad_payload), "svelte")
 
+    def test_live_wasm_extended_phases_ok(self):
+        ext = {
+            **LIVE_SVELTE,
+            "matched_mutation_control": {
+                "iterations": 60, "ops_per_step": 4, "total_ops": 240,
+                "render_samples": 60, "p50_us": 1000, "p95_us": 2000, "p99_us": 3000,
+            },
+            "continuous_stress": {
+                "batches_submitted": 120, "render_callbacks_observed": 20,
+                "max_queue_depth": 6, "coalesced_updates": 100,
+                "p50_us": 2000, "p95_us": 4000, "p99_us": 6000,
+            },
+            "dynamic_workload_breakdown": [
+                {"op": op, "ops_emitted": 4, "render_lag_us": 500}
+                for op in ("counter", "theme_dark", "window_slide", "keyed_reorder_1000",
+                           "collapse", "theme_light", "window_restore", "counter_restore")
+            ],
+            "provenance": {"rust_profile": "release", "device_abi": "wasm32"},
+        }
+        res = module.extract(doc(ext), "svelte")
+        self.assertEqual(res["continuous_stress"]["batches_submitted"], 120)
+
+    def test_live_wasm_extended_rejects_bad_dynamic(self):
+        bad = {
+            **LIVE_SVELTE,
+            "dynamic_workload_breakdown": [{"op": "counter", "ops_emitted": 0, "render_lag_us": 10}] * 8,
+        }
+        with self.assertRaises(ValueError):
+            module.extract(doc(bad), "svelte")
+
 if __name__ == "__main__":
     unittest.main()

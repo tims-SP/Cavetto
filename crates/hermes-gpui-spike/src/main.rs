@@ -48,7 +48,7 @@ fn assert_framework_scene(framework: &str, runtime: &SceneRuntime, click_count: 
     assert_eq!(rows.last().and_then(|row| row["attrs"]["id"].as_str()), Some("track-87"));
 }
 
-fn run_framework(root: &Path, framework: &str, bootstrap_hbc: &[u8], click_hbc: &[u8]) {
+fn run_framework(root: &Path, framework: &str, bootstrap_hbc: &[u8], click_hbc: &[u8], dynamic_hbc: &[u8]) {
     let source = root.join(format!("dist/{framework}.js"));
     let output = root.join(format!("crates/hermes-gpui-spike/target/{framework}.hbc"));
     let app_hbc = compile_hbc(&source, &output);
@@ -63,6 +63,12 @@ fn run_framework(root: &Path, framework: &str, bootstrap_hbc: &[u8], click_hbc: 
     runtime.eval_hbc(click_hbc).expect("invoke framework's persistent interactive event");
     assert_framework_scene(framework, &runtime, 1001);
     assert!(runtime.operations() > before_click_ops, "{framework} interactive click emitted no Rust mutations");
+
+    // Verify all 8 dynamic workload steps cycle cleanly back to the expected scene.
+    for _ in 0..8 {
+        runtime.eval_hbc(dynamic_hbc).expect("invoke framework dynamic workload step");
+    }
+    assert_framework_scene(framework, &runtime, 1001);
     println!("LIVE_HERMES_FRAMEWORK_HBC_JSI_RUST_PASS:{framework}:batches={}:ops={}:nodes={}",
         runtime.batches(), runtime.operations(), runtime.node_count());
 }
@@ -73,8 +79,9 @@ fn main() {
     let target = manifest.join("target");
     let bootstrap_hbc = compile_hbc(&manifest.join("bootstrap.js"), &target.join("bootstrap.hbc"));
     let click_hbc = compile_hbc(&manifest.join("click.js"), &target.join("click.hbc"));
-    run_framework(root, "svelte", &bootstrap_hbc, &click_hbc);
-    run_framework(root, "solid", &bootstrap_hbc, &click_hbc);
+    let dynamic_hbc = compile_hbc(&manifest.join("dynamic_step.js"), &target.join("dynamic_step.hbc"));
+    run_framework(root, "svelte", &bootstrap_hbc, &click_hbc, &dynamic_hbc);
+    run_framework(root, "solid", &bootstrap_hbc, &click_hbc, &dynamic_hbc);
     println!("HERMES_ENGINE_DIGEST:{}", env!("HERMES_ENGINE_DIGEST"));
     println!("HERMES_BYTECODE_VERSION:{}", env!("HERMES_BYTECODE_VERSION"));
 }

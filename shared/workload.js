@@ -40,4 +40,10 @@ export async function runBenchmark(framework,settle){
     if(!batch.some(op=>op[0]==="text")) throw Error("click produced no text mutation");
     console.log("HERMES_INTERACTIVE_RESULT:"+framework+":"+expectedCount+":"+batch.length);
   };
+  globalThis.__gpuiInteractiveDynamic=async function(op,value){
+    globalThis.__gpuiDrive(op,value);
+    await settle();
+    const batch=flush();
+    console.log("HERMES_DYNAMIC_RESULT:"+framework+":"+op+":"+batch.length);
+  };
 }

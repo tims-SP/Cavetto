@@ -405,6 +405,79 @@ impl Scene {
     }
 }
 
+/// Builds a framework-agnostic 48-row baseline `Scene` using exact identical typed
+/// mutations for matched-mutation control benchmarks across Svelte and Solid.
+pub fn matched_control_init() -> Vec<Mutation> {
+    let mut ops = vec![
+        Mutation::Create { id: 1, kind: "fragment".into(), name: String::new(), text: String::new() },
+        Mutation::Create { id: 2, kind: "element".into(), name: "panel".into(), text: String::new() },
+        Mutation::Attribute { id: 2, key: "id".into(), value: Some(Value::String("app".into())) },
+        Mutation::Attribute { id: 2, key: "theme".into(), value: Some(Value::String("light".into())) },
+        Mutation::Insert { parent: 1, id: 2, before: None },
+        Mutation::Create { id: 3, kind: "element".into(), name: "label".into(), text: String::new() },
+        Mutation::Attribute { id: 3, key: "id".into(), value: Some(Value::String("counter".into())) },
+        Mutation::Create { id: 4, kind: "text".into(), name: String::new(), text: "Count: 256".into() },
+        Mutation::Insert { parent: 3, id: 4, before: None },
+        Mutation::Insert { parent: 2, id: 3, before: None },
+        Mutation::Create { id: 5, kind: "element".into(), name: "button".into(), text: String::new() },
+        Mutation::Attribute { id: 5, key: "id".into(), value: Some(Value::String("event-button".into())) },
+        Mutation::Create { id: 6, kind: "text".into(), name: String::new(), text: "Clicks: 1000".into() },
+        Mutation::Insert { parent: 5, id: 6, before: None },
+        Mutation::Insert { parent: 2, id: 5, before: None },
+        Mutation::Create { id: 7, kind: "element".into(), name: "list".into(), text: String::new() },
+        Mutation::Attribute { id: 7, key: "id".into(), value: Some(Value::String("tracks".into())) },
+        Mutation::Insert { parent: 2, id: 7, before: None },
+    ];
+    for idx in 0..48u64 {
+        let row_id = 100 + idx * 2;
+        let text_id = row_id + 1;
+        let track_num = 40 + idx;
+        ops.push(Mutation::Create { id: row_id, kind: "element".into(), name: "row".into(), text: String::new() });
+        ops.push(Mutation::Attribute {
+            id: row_id,
+            key: "id".into(),
+            value: Some(Value::String(format!("track-{track_num}"))),
+        });
+        ops.push(Mutation::Create {
+            id: text_id,
+            kind: "text".into(),
+            name: String::new(),
+            text: format!("Track {track_num}"),
+        });
+        ops.push(Mutation::Insert { parent: row_id, id: text_id, before: None });
+        ops.push(Mutation::Insert { parent: 7, id: row_id, before: None });
+    }
+    ops
+}
+
+/// Emits an identical 4-op typed mutation batch (Attribute + Text + Remove + Insert)
+/// per iteration so host `Scene` and GPUI `Render` costs can be compared fairly at
+/// equal mutation volume.
+pub fn matched_control_batch(iteration: usize) -> Vec<Mutation> {
+    let theme = if iteration % 2 == 1 { "dark" } else { "light" };
+    let tail_row = 100 + ((iteration as u64) % 48) * 2;
+    vec![
+        Mutation::Attribute {
+            id: 2,
+            key: "theme".into(),
+            value: Some(Value::String(theme.into())),
+        },
+        Mutation::Text {
+            id: 6,
+            value: format!("Clicks: {}", 1000 + iteration),
+        },
+        Mutation::Remove {
+            parent: Some(7),
+            id: tail_row,
+        },
+        Mutation::Insert {
+            parent: 7,
+            id: tail_row,
+            before: None,
+        },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,5 +578,158 @@ mod tests {
             .unwrap();
         assert_eq!(scene.operations(), 4);
         assert_eq!(scene.snapshot().unwrap()["children"][0]["text"], "Aligned");
+    }
+
+    #[test]
+    fn create_validation_duplicate_and_invalid_kind() {
+        let mut scene = Scene::default();
+        scene
+            .apply_mutations(&[Mutation::Create {
+                id: 1,
+                kind: "fragment".into(),
+                name: String::new(),
+                text: String::new(),
+            }])
+            .unwrap();
+        assert!(scene
+            .apply_mutations(&[Mutation::Create {
+                id: 1,
+                kind: "element".into(),
+                name: "div".into(),
+                text: String::new(),
+            }])
+            .is_err());
+        assert!(scene
+            .apply_mutations(&[Mutation::Create {
+                id: 2,
+                kind: "svg-magic".into(),
+                name: "x".into(),
+                text: String::new(),
+            }])
+            .is_err());
+        assert_eq!(scene.node_count(), 1);
+    }
+
+    #[test]
+    fn insert_cycle_anchor_and_cross_parent_move() {
+        let mut scene = Scene::default();
+        scene
+            .apply_mutations(&[
+                Mutation::Create { id: 1, kind: "fragment".into(), name: String::new(), text: String::new() },
+                Mutation::Create { id: 2, kind: "element".into(), name: "a".into(), text: String::new() },
+                Mutation::Create { id: 3, kind: "element".into(), name: "b".into(), text: String::new() },
+                Mutation::Create { id: 4, kind: "element".into(), name: "c".into(), text: String::new() },
+                Mutation::Create { id: 5, kind: "text".into(), name: String::new(), text: "x".into() },
+                Mutation::Insert { parent: 1, id: 2, before: None },
+                Mutation::Insert { parent: 1, id: 3, before: None },
+                Mutation::Insert { parent: 2, id: 4, before: None },
+                Mutation::Insert { parent: 3, id: 5, before: None },
+            ])
+            .unwrap();
+
+        // Self-parenting & ancestor cycle must fail
+        assert!(scene.apply_mutations(&[Mutation::Insert { parent: 2, id: 2, before: None }]).is_err());
+        assert!(scene.apply_mutations(&[Mutation::Insert { parent: 4, id: 2, before: None }]).is_err());
+        // Anchor in wrong parent must fail
+        assert!(scene.apply_mutations(&[Mutation::Insert { parent: 2, id: 5, before: Some(5) }]).is_err());
+        // Self-anchor no-op keeps tree intact
+        scene.apply_mutations(&[Mutation::Insert { parent: 2, id: 4, before: Some(4) }]).unwrap();
+        // Cross-parent move before anchor works cleanly
+        scene.apply_mutations(&[Mutation::Insert { parent: 2, id: 5, before: Some(4) }]).unwrap();
+        let snap = scene.snapshot().unwrap();
+        assert_eq!(snap["children"][0]["children"][0]["text"], "x");
+        assert_eq!(snap["children"][0]["children"][1]["name"], "c");
+        assert!(snap["children"][1].get("children").is_none());
+    }
+
+    #[test]
+    fn remove_text_attribute_and_event_edge_cases() {
+        let mut scene = Scene::default();
+        scene
+            .apply_mutations(&[
+                Mutation::Create { id: 1, kind: "fragment".into(), name: String::new(), text: String::new() },
+                Mutation::Create { id: 2, kind: "element".into(), name: "btn".into(), text: String::new() },
+                Mutation::Create { id: 3, kind: "text".into(), name: String::new(), text: "ok".into() },
+                Mutation::Insert { parent: 1, id: 2, before: None },
+                Mutation::Insert { parent: 2, id: 3, before: None },
+            ])
+            .unwrap();
+
+        // Remove: parent mismatch fails; removing unparented root node is safe no-op
+        assert!(scene.apply_mutations(&[Mutation::Remove { parent: Some(1), id: 3 }]).is_err());
+        scene.apply_mutations(&[Mutation::Remove { parent: None, id: 1 }]).unwrap();
+        // Text on element fails
+        assert!(scene.apply_mutations(&[Mutation::Text { id: 2, value: "bad".into() }]).is_err());
+        // Event on missing node fails; toggle on valid node succeeds
+        assert!(scene.apply_mutations(&[Mutation::Event { id: 99, event: "click".into(), enabled: true }]).is_err());
+        scene.apply_mutations(&[
+            Mutation::Event { id: 2, event: "click".into(), enabled: true },
+            Mutation::Event { id: 2, event: "click".into(), enabled: false },
+            Mutation::Attribute { id: 2, key: "theme".into(), value: Some(json!("dark")) },
+            Mutation::Attribute { id: 2, key: "theme".into(), value: Some(json!("light")) },
+            Mutation::Attribute { id: 2, key: "onclick".into(), value: Some(json!("[function]")) },
+        ]).unwrap();
+        let snap = scene.snapshot().unwrap();
+        assert_eq!(snap["children"][0]["attrs"]["theme"], "light");
+        assert!(snap["children"][0]["attrs"].get("onclick").is_none());
+        // Delete attribute via None
+        scene.apply_mutations(&[Mutation::Attribute { id: 2, key: "theme".into(), value: None }]).unwrap();
+        assert!(scene.snapshot().unwrap()["children"][0]["attrs"].get("theme").is_none());
+    }
+
+    #[test]
+    fn mid_batch_failure_rolls_back_operations_count_and_decoder_equivalence() {
+        let arr_batch = json!([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "element", "panel", ""],
+            ["create", 3, "text", "", "alpha"],
+            ["insert", 1, 2, null],
+            ["insert", 2, 3, null],
+            ["attr", 2, "k", "v"],
+            ["text", 3, "beta"],
+            ["event", 2, "click", true],
+            ["remove", 2, 3]
+        ]);
+        let obj_batch = json!([
+            {"op": "create", "id": 1, "kind": "fragment", "name": "", "text": ""},
+            {"op": "create", "id": 2, "kind": "element", "name": "panel", "text": ""},
+            {"op": "create", "id": 3, "kind": "text", "name": "", "text": "alpha"},
+            {"op": "insert", "parent": 1, "id": 2, "before": null},
+            {"op": "insert", "parent": 2, "id": 3, "before": null},
+            {"op": "attr", "id": 2, "key": "k", "value": "v"},
+            {"op": "text", "id": 3, "value": "beta"},
+            {"op": "event", "id": 2, "event": "click", "enabled": true},
+            {"op": "remove", "parent": 2, "id": 3}
+        ]);
+        let mut s_arr = Scene::default();
+        let mut s_obj = Scene::default();
+        s_arr.apply_batch(arr_batch.as_array().unwrap()).unwrap();
+        s_obj.apply_batch(obj_batch.as_array().unwrap()).unwrap();
+        assert_eq!(s_arr.operations(), s_obj.operations());
+        assert_eq!(s_arr.snapshot().unwrap(), s_obj.snapshot().unwrap());
+
+        let ops_before = s_arr.operations();
+        let snap_before = s_arr.snapshot().unwrap();
+        let bad_batch = json!([
+            ["attr", 2, "k", "mutated"],
+            ["insert", 2, 3, null],
+            ["text", 2, "boom-on-element"]
+        ]);
+        assert!(s_arr.apply_batch(bad_batch.as_array().unwrap()).is_err());
+        assert_eq!(s_arr.operations(), ops_before);
+        assert_eq!(s_arr.snapshot().unwrap(), snap_before);
+    }
+
+    #[test]
+    fn matched_control_workload_is_deterministic() {
+        let mut scene = Scene::default();
+        scene.apply_mutations(&matched_control_init()).unwrap();
+        let init_ops = scene.operations();
+        assert_eq!(init_ops, 18 + 48 * 5);
+        for i in 1..=10 {
+            scene.apply_mutations(&matched_control_batch(i)).unwrap();
+        }
+        assert_eq!(scene.operations(), init_ops + 40);
+        assert_eq!(scene.snapshot().unwrap()["children"][0]["attrs"]["theme"], "light");
     }
 }

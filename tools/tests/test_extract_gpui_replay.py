@@ -79,4 +79,59 @@ class TestExtract(unittest.TestCase):
             hermes_mutation_batches=126)
         with self.assertRaises(ValueError): mod.extract(live, "svelte")
 
+    def _extended_live(self, **overrides):
+        base = dict(
+            source="live-Hermes-HBC-in-process",
+            driver="gpui-timer-repeated-framework-click-hbc",
+            metric="jsi_mutation_to_render_callback_us_NOT_GPU_present",
+            live_jsi_to_gpui=True, live_hermes_vm=True,
+            initial_hermes_mutation_batches=7,
+            interactive_hermes_mutation_batches=120,
+            hermes_mutation_batches=127,
+            gpu_present_latency_ms=None, end_to_end_latency_ms=None,
+            matched_mutation_control={
+                "iterations": 60, "ops_per_step": 4, "total_ops": 240,
+                "render_samples": 60, "p50_us": 120, "p95_us": 220, "p99_us": 300,
+            },
+            continuous_stress={
+                "batches_submitted": 120, "render_callbacks_observed": 24,
+                "max_queue_depth": 5, "coalesced_updates": 96,
+                "p50_us": 400, "p95_us": 900, "p99_us": 1400,
+            },
+            dynamic_workload_breakdown=[
+                {"op": op, "ops_emitted": 4, "render_lag_us": 250}
+                for op in ("counter", "theme_dark", "window_slide", "keyed_reorder_1000",
+                           "collapse", "theme_light", "window_restore", "counter_restore")
+            ],
+            provenance={"rust_profile": "release", "android_build_variant": None},
+        )
+        base.update(overrides)
+        return log(**base)
+
+    def test_extended_live_record_ok(self):
+        parsed = mod.extract(self._extended_live(), "svelte")
+        self.assertEqual(parsed["matched_mutation_control"]["total_ops"], 240)
+        self.assertEqual(len(parsed["dynamic_workload_breakdown"]), 8)
+
+    def test_extended_rejects_bad_control_ops(self):
+        with self.assertRaises(ValueError):
+            mod.extract(self._extended_live(matched_mutation_control={
+                "iterations": 60, "ops_per_step": 4, "total_ops": 120,
+                "render_samples": 60, "p50_us": 100, "p95_us": 200, "p99_us": 300,
+            }), "svelte")
+
+    def test_extended_rejects_bad_stress_coalesce(self):
+        with self.assertRaises(ValueError):
+            mod.extract(self._extended_live(continuous_stress={
+                "batches_submitted": 120, "render_callbacks_observed": 10,
+                "max_queue_depth": 3, "coalesced_updates": 121,
+                "p50_us": 100, "p95_us": 200, "p99_us": 300,
+            }), "svelte")
+
+    def test_extended_rejects_wrong_dynamic_step_count(self):
+        with self.assertRaises(ValueError):
+            mod.extract(self._extended_live(dynamic_workload_breakdown=[
+                {"op": "counter", "ops_emitted": 4, "render_lag_us": 250}
+            ]), "svelte")
+
 if __name__ == "__main__": unittest.main()

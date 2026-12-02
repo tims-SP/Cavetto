@@ -120,6 +120,7 @@
       ["bootstrap.hbc", "/bootstrap.hbc"],
       [framework + ".hbc", "/app.hbc"],
       ["click.hbc", "/click.hbc"],
+      ["dynamic_step.hbc", "/dynamic_step.hbc"],
     ];
     for (const [url, target] of files) {
       const resp = await fetch("./" + url);
@@ -154,6 +155,7 @@
       "initial scene applied and verified"
     );
 
+    // Phase 1: Deterministic 120 synchronized updates
     for (let i = 0; i < 120; i++) {
       const before = JSON.parse(bindings.gpui_web_get_state());
       const expectedSamples = before.render_samples + 1;
@@ -173,6 +175,40 @@
       await sleep(16);
     }
     console.log("GPUI_WEB_LIVE_CLICKS_DONE:" + framework + ":total_batches=" + forwardedBatches);
+
+    // Phase 2: Dynamic GPUI window workload breakdown (8 steps)
+    await waitForState(bindings, (st) => st.phase === "dynamic", 10000, "dynamic phase");
+    for (let i = 0; i < 8; i++) {
+      const before = JSON.parse(bindings.gpui_web_get_state());
+      const expectedDyn = (before.dynamic_samples || 0) + 1;
+      const rcDyn = vm.ccall("hermes_run_hbc_file", "number", ["string"], ["/dynamic_step.hbc"]);
+      if (rcDyn === -6) {
+        throw new Error("dynamic_step.hbc failed at step " + (i + 1) + ": " + errs.join("\n"));
+      }
+      if (errs.length > 0) {
+        throw new Error("Hermes dynamic stderr: " + errs.join("\n"));
+      }
+      await waitForState(
+        bindings,
+        (st) => (st.dynamic_samples || 0) >= expectedDyn,
+        8000,
+        "dynamic render sample " + (i + 1)
+      );
+    }
+
+    // Phase 3 (control) runs on the Rust side; wait for Phase 4 (continuous stress)
+    await waitForState(bindings, (st) => st.phase === "stress", 30000, "stress phase");
+    for (let i = 0; i < 120; i++) {
+      const rcClick = vm.ccall("hermes_run_hbc_file", "number", ["string"], ["/click.hbc"]);
+      if (rcClick === -6) {
+        throw new Error("stress click.hbc failed at step " + (i + 1) + ": " + errs.join("\n"));
+      }
+      if (errs.length > 0) {
+        throw new Error("Hermes stress stderr: " + errs.join("\n"));
+      }
+      await sleep(0);
+    }
+    await waitForState(bindings, (st) => st.phase === "done", 30000, "benchmark completion");
   }
 
   runLive().catch((err) => failBench(err && err.stack ? err.stack : String(err)));

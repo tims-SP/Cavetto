@@ -79,6 +79,45 @@ def extract(html: str, framework: str) -> dict:
         raise ValueError("missing measured latency quantiles")
     if not (0 <= metrics["p50_us"] <= metrics["p95_us"] <= metrics["p99_us"]):
         raise ValueError("invalid p50/p95/p99")
+    if "matched_mutation_control" in metrics:
+        ctrl = metrics["matched_mutation_control"]
+        if not isinstance(ctrl, dict) or ctrl.get("iterations") != 60 or ctrl.get("ops_per_step") != 4 or ctrl.get("total_ops") != 240:
+            raise ValueError("invalid matched_mutation_control parameters")
+        if not isinstance(ctrl.get("render_samples"), int) or ctrl["render_samples"] < 1:
+            raise ValueError("matched_mutation_control missing render_samples")
+        for metric in ("p50_us", "p95_us", "p99_us"):
+            if not isinstance(ctrl.get(metric), int) or ctrl[metric] < 0:
+                raise ValueError(f"invalid matched_mutation_control {metric}")
+        if not (ctrl["p50_us"] <= ctrl["p95_us"] <= ctrl["p99_us"]):
+            raise ValueError("matched_mutation_control percentile ordering invalid")
+    if "continuous_stress" in metrics:
+        stress = metrics["continuous_stress"]
+        if not isinstance(stress, dict) or stress.get("batches_submitted") != 120:
+            raise ValueError("invalid continuous_stress parameters")
+        if not isinstance(stress.get("render_callbacks_observed"), int) or stress["render_callbacks_observed"] < 1:
+            raise ValueError("continuous_stress missing render_callbacks_observed")
+        if not isinstance(stress.get("max_queue_depth"), int) or stress["max_queue_depth"] < 1:
+            raise ValueError("continuous_stress missing max_queue_depth")
+        if not isinstance(stress.get("coalesced_updates"), int) or not (0 <= stress["coalesced_updates"] <= 120):
+            raise ValueError("continuous_stress invalid coalesced_updates")
+        for metric in ("p50_us", "p95_us", "p99_us"):
+            if not isinstance(stress.get(metric), int) or stress[metric] < 0:
+                raise ValueError(f"invalid continuous_stress {metric}")
+        if not (stress["p50_us"] <= stress["p95_us"] <= stress["p99_us"]):
+            raise ValueError("continuous_stress percentile ordering invalid")
+    if "dynamic_workload_breakdown" in metrics:
+        dyn = metrics["dynamic_workload_breakdown"]
+        if not isinstance(dyn, list) or len(dyn) != 8:
+            raise ValueError("dynamic_workload_breakdown must have 8 steps")
+        for step in dyn:
+            if not isinstance(step, dict) or not isinstance(step.get("op"), str) or not step["op"]:
+                raise ValueError("invalid dynamic_workload_breakdown op")
+            if not isinstance(step.get("ops_emitted"), int) or step["ops_emitted"] < 1:
+                raise ValueError("invalid dynamic_workload_breakdown ops_emitted")
+            if not isinstance(step.get("render_lag_us"), int) or step["render_lag_us"] < 0:
+                raise ValueError("invalid dynamic_workload_breakdown render_lag_us")
+    if "provenance" in metrics and not isinstance(metrics["provenance"], dict):
+        raise ValueError("provenance must be an object")
     return metrics
 
 
@@ -88,10 +127,34 @@ def main():
     ap.add_argument("--framework", required=True, choices=("svelte", "solid"))
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--require-live", action="store_true")
+    ap.add_argument("--require-extended", action="store_true")
+    ap.add_argument("--commit-sha", default="")
+    ap.add_argument("--runner-type", default="")
+    ap.add_argument("--device-abi", default="")
+    ap.add_argument("--gpu-backend", default="")
+    ap.add_argument("--hermes-engine-digest", default="")
     opts = ap.parse_args()
     record = extract(opts.dom.read_text(encoding="utf-8"), opts.framework)
     if opts.require_live and not record.get("live_hermes_vm"):
         raise SystemExit("Expected live_hermes_vm=true but got replay metrics")
+    if opts.require_extended:
+        for req_key in ("raw_framework_workload", "dynamic_workload_breakdown", "matched_mutation_control", "continuous_stress", "provenance"):
+            if req_key not in record:
+                raise SystemExit(f"Missing required extended benchmark key: {req_key}")
+    prov = dict(record.get("provenance") or {})
+    for cli_val, key in (
+        (opts.commit_sha, "commit_sha"),
+        (opts.runner_type, "runner_type"),
+        (opts.device_abi, "device_abi"),
+        (opts.gpu_backend, "gpu_backend"),
+        (opts.hermes_engine_digest, "hermes_engine_digest"),
+    ):
+        if cli_val:
+            if key in prov and prov[key] not in (None, "", cli_val):
+                raise SystemExit(f"Provenance mismatch for {key}: runtime={prov[key]!r} cli={cli_val!r}")
+            prov[key] = cli_val
+    if prov:
+        record["provenance"] = prov
     record["status"] = "PASS"
     record["browser_measurement_note"] = "DOM and screenshot captured in the same Playwright session"
     opts.out.parent.mkdir(exist_ok=True, parents=True)

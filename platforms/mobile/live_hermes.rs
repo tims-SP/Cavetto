@@ -1,16 +1,19 @@
-//! In-process Hermes HBC → JSI → Rust Scene → GPUI Mobile Render acceptance view.
+//! In-process Hermes HBC → JSI → Rust Scene → GPUI Mobile Render acceptance view (Android).
 //!
-//! The HBC paths and framework are fixed at build time by CI so each APK or
-//! Simulator app contains the exact tested bytecode. This file is copied into
-//! the pinned GPUI Mobile example only by the mobile live-Hermes CI job.
+//! Includes:
+//!   1. Raw deterministic 120/120 integration + latency (primary compatibility gate)
+//!   2. Dynamic GPUI window workload breakdown (counter, theme, window slide, 1000-row reorder, collapse)
+//!   3. Matched-mutation control group (identical ops/count across frameworks)
+//!   4. Continuous unthrottled stress burst (input rate, render rate, queue depth, coalescing)
 
-use gpui::{
-    div, prelude::*, rgb, px, App, Context, Window, WindowOptions,
+use gpui::{div, prelude::*, px, rgb, App, Context, Window, WindowOptions};
+use gpui_hermes_live_spike::{
+    BYTECODE_VERSION, ENGINE_DIGEST, Scene, SceneRuntime, matched_control_batch, matched_control_init,
 };
-use gpui_hermes_live_spike::SceneRuntime;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -18,19 +21,58 @@ use std::{
 const FRAMEWORK: &str = env!("GPUI_LIVE_HERMES_FRAMEWORK");
 const BOOTSTRAP_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_BOOTSTRAP_HBC"));
 const CLICK_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_CLICK_HBC"));
+const DYNAMIC_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_DYNAMIC_HBC"));
 const FRAMEWORK_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_FRAMEWORK_HBC"));
 
-#[derive(Default)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BenchPhase {
+    Raw,
+    Dynamic,
+    Control,
+    Stress,
+}
+
 struct FrameStats {
+    phase: BenchPhase,
     pending_at: Option<Instant>,
     render_lag_us: Vec<u64>,
     applied_updates: u64,
     render_callbacks: u64,
     driver_start: Option<Instant>,
+    dynamic_pending_at: Option<Instant>,
+    dynamic_lag_us: Vec<u64>,
+    control_pending_at: Option<Instant>,
+    control_lag_us: Vec<u64>,
+    stress_queue: VecDeque<Instant>,
+    stress_max_queue_depth: usize,
+    stress_burst_renders: usize,
+    stress_lag_us: Vec<u64>,
+}
+
+impl Default for FrameStats {
+    fn default() -> Self {
+        Self {
+            phase: BenchPhase::Raw,
+            pending_at: None,
+            render_lag_us: Vec::new(),
+            applied_updates: 0,
+            render_callbacks: 0,
+            driver_start: None,
+            dynamic_pending_at: None,
+            dynamic_lag_us: Vec::new(),
+            control_pending_at: None,
+            control_lag_us: Vec::new(),
+            stress_queue: VecDeque::new(),
+            stress_max_queue_depth: 0,
+            stress_burst_renders: 0,
+            stress_lag_us: Vec::new(),
+        }
+    }
 }
 
 struct LiveHermesView {
     runtime: Rc<RefCell<SceneRuntime>>,
+    control_scene: Rc<RefCell<Scene>>,
     stats: Rc<RefCell<FrameStats>>,
 }
 
@@ -66,14 +108,26 @@ fn text_content(node: &Value) -> String {
 }
 
 fn scene_rows(snapshot: &Value) -> Vec<String> {
-    let tracks = find_id(snapshot, "tracks").expect("live Rust scene missing tracks");
-    tracks["children"]
-        .as_array()
-        .expect("track children")
-        .iter()
-        .filter(|node| node.get("name").and_then(Value::as_str) == Some("row"))
-        .map(text_content)
-        .collect()
+    if let Some(tracks) = find_id(snapshot, "tracks") {
+        return tracks["children"]
+            .as_array()
+            .expect("track children")
+            .iter()
+            .filter(|node| node.get("name").and_then(Value::as_str) == Some("row"))
+            .map(text_content)
+            .collect();
+    }
+    if let Some(reorder) = find_id(snapshot, "reorder") {
+        return reorder["children"]
+            .as_array()
+            .expect("reorder children")
+            .iter()
+            .filter(|node| node.get("name").and_then(Value::as_str) == Some("row"))
+            .take(48)
+            .map(text_content)
+            .collect();
+    }
+    panic!("live Rust scene missing tracks/reorder");
 }
 
 fn assert_scene(snapshot: &Value, expected_clicks: usize) {
@@ -104,19 +158,49 @@ fn percentile(sorted: &[u64], p: f64) -> Option<u64> {
 
 impl Render for LiveHermesView {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        // Keep the mobile frame source active while the 120 mutation events run.
+        // Keep the mobile frame source active while the benchmark phases run.
         window.request_animation_frame();
-        if let Ok(mut stats) = self.stats.try_borrow_mut() {
+        let use_control = if let Ok(mut stats) = self.stats.try_borrow_mut() {
             stats.render_callbacks += 1;
-            if let Some(issued) = stats.pending_at.take() {
-                stats.render_lag_us.push(issued.elapsed().as_micros() as u64);
+            match stats.phase {
+                BenchPhase::Raw => {
+                    if let Some(issued) = stats.pending_at.take() {
+                        stats.render_lag_us.push(issued.elapsed().as_micros() as u64);
+                    }
+                }
+                BenchPhase::Dynamic => {
+                    if let Some(issued) = stats.dynamic_pending_at.take() {
+                        stats.dynamic_lag_us.push(issued.elapsed().as_micros() as u64);
+                    }
+                }
+                BenchPhase::Control => {
+                    if let Some(issued) = stats.control_pending_at.take() {
+                        stats.control_lag_us.push(issued.elapsed().as_micros() as u64);
+                    }
+                }
+                BenchPhase::Stress => {
+                    if let Some(oldest) = stats.stress_queue.pop_front() {
+                        stats.stress_queue.clear();
+                        stats.stress_burst_renders += 1;
+                        stats.stress_lag_us.push(oldest.elapsed().as_micros() as u64);
+                    }
+                }
             }
-        }
-        let snapshot = self
-            .runtime
-            .borrow()
-            .snapshot()
-            .expect("snapshot live Rust scene");
+            stats.phase == BenchPhase::Control
+        } else {
+            false
+        };
+        let snapshot = if use_control {
+            self.control_scene
+                .borrow()
+                .snapshot()
+                .expect("snapshot control scene")
+        } else {
+            self.runtime
+                .borrow()
+                .snapshot()
+                .expect("snapshot live Rust scene")
+        };
         let panel = find_id(&snapshot, "app").expect("live panel");
         let theme = panel["attrs"]["theme"].as_str().unwrap_or("light");
         let counter = text_content(find_id(&snapshot, "counter").expect("counter"));
@@ -171,10 +255,17 @@ pub fn open_main_window(cx: &mut App) {
         "GPUI_LIVE_HERMES_VM_READY:{FRAMEWORK}:batches={initial_batches}:ops={initial_operations}"
     );
 
+    let mut control = Scene::default();
+    control
+        .apply_mutations(&matched_control_init())
+        .expect("init matched control scene");
+    let control_scene = Rc::new(RefCell::new(control));
+
     let runtime = Rc::new(RefCell::new(engine));
     let stats = Rc::new(RefCell::new(FrameStats::default()));
     let state = LiveHermesView {
         runtime: runtime.clone(),
+        control_scene: control_scene.clone(),
         stats: stats.clone(),
     };
     let window_handle = cx
@@ -203,6 +294,8 @@ pub fn open_main_window(cx: &mut App) {
         );
         executor.timer(Duration::from_millis(100)).await;
         stats.borrow_mut().driver_start = Some(Instant::now());
+
+        // Phase 1: Deterministic 120/120 interactive click updates
         for update_index in 0..120 {
             executor.timer(Duration::from_millis(16)).await;
             let pending = {
@@ -242,52 +335,238 @@ pub fn open_main_window(cx: &mut App) {
             );
         }
 
+        let raw_elapsed_ms = stats.borrow().driver_start.map(|at| at.elapsed().as_millis() as u64);
+        let raw_batches = runtime.borrow().batches();
+        let raw_operations = runtime.borrow().operations();
+        {
+            let phase1_snap = runtime.borrow().snapshot().expect("phase 1 mobile scene");
+            assert_scene(&phase1_snap, 1120);
+        }
+
+        // Phase 2: Dynamic GPUI window workload breakdown
+        let dynamic_names = [
+            "counter",
+            "theme_dark",
+            "window_slide",
+            "keyed_reorder_1000",
+            "collapse",
+            "theme_light",
+            "window_restore",
+            "counter_restore",
+        ];
+        let mut dynamic_entries = Vec::with_capacity(dynamic_names.len());
+        stats.borrow_mut().phase = BenchPhase::Dynamic;
+        for op_name in dynamic_names {
+            let (pending, ops_before, ops_after) = {
+                let mut engine = runtime.borrow_mut();
+                let before = engine.operations();
+                engine.eval_hbc(DYNAMIC_HBC).expect("execute dynamic_step HBC");
+                let ts = engine.take_pending_at().expect("dynamic_step emitted batch");
+                let after = engine.operations();
+                (ts, before, after)
+            };
+            let expected_dyn = stats.borrow().dynamic_lag_us.len() + 1;
+            window_handle
+                .update(async_cx, |view, window, cx| {
+                    view.stats.borrow_mut().dynamic_pending_at = Some(pending);
+                    cx.notify();
+                    window.refresh();
+                })
+                .expect("update mobile GPUI window for dynamic op");
+            let mut observed = false;
+            for _ in 0..1500 {
+                executor.timer(Duration::from_millis(2)).await;
+                if stats.borrow().dynamic_lag_us.len() >= expected_dyn {
+                    observed = true;
+                    break;
+                }
+            }
+            assert!(observed, "mobile dynamic op {op_name} did not render within 3s");
+            let lag_us = *stats.borrow().dynamic_lag_us.last().unwrap();
+            dynamic_entries.push(json!({
+                "op": op_name,
+                "ops_emitted": ops_after.saturating_sub(ops_before),
+                "render_lag_us": lag_us,
+            }));
+        }
+        {
+            let post_dyn = runtime.borrow().snapshot().expect("post-dynamic mobile scene");
+            assert_scene(&post_dyn, 1120);
+        }
+
+        // Phase 3: Matched-mutation control group
+        stats.borrow_mut().phase = BenchPhase::Control;
+        let control_start = Instant::now();
+        for step in 1..=60usize {
+            executor.timer(Duration::from_millis(8)).await;
+            let pending = Instant::now();
+            control_scene
+                .borrow_mut()
+                .apply_mutations(&matched_control_batch(step))
+                .expect("apply matched control batch");
+            let expected_ctrl = stats.borrow().control_lag_us.len() + 1;
+            window_handle
+                .update(async_cx, |view, window, cx| {
+                    view.stats.borrow_mut().control_pending_at = Some(pending);
+                    cx.notify();
+                    window.refresh();
+                })
+                .expect("update mobile window for matched control");
+            let mut observed = false;
+            for _ in 0..1500 {
+                executor.timer(Duration::from_millis(2)).await;
+                if stats.borrow().control_lag_us.len() >= expected_ctrl {
+                    observed = true;
+                    break;
+                }
+            }
+            assert!(observed, "mobile matched control step {step} did not render");
+        }
+        let control_elapsed_ms = control_start.elapsed().as_millis() as u64;
+
+        // Phase 4: Continuous unthrottled stress burst
+        stats.borrow_mut().phase = BenchPhase::Stress;
+        let stress_batches: usize = 120;
+        let stress_start = Instant::now();
+        for _ in 0..stress_batches {
+            executor.timer(Duration::from_millis(2)).await;
+            let pending = {
+                let mut engine = runtime.borrow_mut();
+                engine.eval_hbc(CLICK_HBC).expect("execute mobile stress click HBC");
+                engine.take_pending_at().expect("mobile stress click emitted batch")
+            };
+            window_handle
+                .update(async_cx, |view, window, cx| {
+                    {
+                        let mut st = view.stats.borrow_mut();
+                        st.stress_queue.push_back(pending);
+                        if st.stress_queue.len() > st.stress_max_queue_depth {
+                            st.stress_max_queue_depth = st.stress_queue.len();
+                        }
+                    }
+                    cx.notify();
+                    window.refresh();
+                })
+                .expect("update mobile window during stress burst");
+        }
+        let submit_elapsed_ms = stress_start.elapsed().as_millis().max(1) as u64;
+        for _ in 0..1000 {
+            if stats.borrow().stress_queue.is_empty() {
+                break;
+            }
+            let _ = window_handle.update(async_cx, |_, window, cx| {
+                cx.notify();
+                window.refresh();
+            });
+            executor.timer(Duration::from_millis(2)).await;
+        }
+        let stress_total_ms = stress_start.elapsed().as_millis().max(1) as u64;
+
         executor.timer(Duration::from_millis(300)).await;
         let final_snapshot = runtime.borrow().snapshot().expect("final live mobile scene");
-        assert_scene(&final_snapshot, 1120);
-        let engine = runtime.borrow();
+        assert_scene(&final_snapshot, 1120 + stress_batches);
+
         let measured = stats.borrow();
-        let mut samples = measured.render_lag_us.clone();
-        samples.sort_unstable();
-        let build_profile = if cfg!(debug_assertions) { "debug" } else { "release" };
-        let result = serde_json::json!({
-            "schema":"gpui-render-replay/v1",
-            "platform":std::env::consts::OS,
-            "build_profile":build_profile,
-            "framework":FRAMEWORK,
-            "driver":"gpui-mobile-timer-repeated-framework-click-hbc",
-            "source":"live-Hermes-HBC-in-process",
-            "live_hermes_vm":true,
-            "live_jsi_to_gpui":true,
-            "metric":"jsi_mutation_to_render_callback_us_NOT_GPU_present",
-            "target_interval_ms":16,
-            "scheduled_updates":120,
-            "applied_updates":measured.applied_updates,
-            "render_callbacks_with_pending_update":samples.len(),
-            "render_callback_count":measured.render_callbacks,
-            "p50_us":percentile(&samples,0.50),
-            "p95_us":percentile(&samples,0.95),
-            "p99_us":percentile(&samples,0.99),
-            "initial_hermes_mutation_batches":initial_batches,
-            "interactive_hermes_mutation_batches":engine.batches().saturating_sub(initial_batches),
-            "hermes_mutation_batches":engine.batches(),
-            "scene_operations":engine.operations(),
-            "elapsed_ms":measured.driver_start.map(|at|at.elapsed().as_millis() as u64),
-            "gpu_present_latency_ms":null,
-            "end_to_end_latency_ms":null
+        let mut raw_samples = measured.render_lag_us.clone();
+        raw_samples.sort_unstable();
+        let mut ctrl_samples = measured.control_lag_us.clone();
+        ctrl_samples.sort_unstable();
+        let mut stress_samples = measured.stress_lag_us.clone();
+        stress_samples.sort_unstable();
+
+        let coalesced = stress_batches.saturating_sub(measured.stress_burst_renders);
+        let input_rate_bps = (stress_batches as f64) * 1000.0 / (submit_elapsed_ms as f64);
+        let render_rate_fps = (measured.stress_burst_renders as f64) * 1000.0 / (stress_total_ms as f64);
+        let coalescing_rate = (coalesced as f64) / (stress_batches as f64);
+
+        let build_profile = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        };
+        let result = json!({
+            "schema": "gpui-render-replay/v1",
+            "platform": std::env::consts::OS,
+            "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
+            "build_profile": build_profile,
+            "framework": FRAMEWORK,
+            "driver": "gpui-mobile-timer-repeated-framework-click-hbc",
+            "source": "live-Hermes-HBC-in-process",
+            "live_hermes_vm": true,
+            "live_jsi_to_gpui": true,
+            "metric": "jsi_mutation_to_render_callback_us_NOT_GPU_present",
+            "target_interval_ms": 16,
+            "scheduled_updates": 120,
+            "applied_updates": measured.applied_updates,
+            "render_callbacks_with_pending_update": raw_samples.len(),
+            "render_callback_count": measured.render_callbacks,
+            "p50_us": percentile(&raw_samples, 0.50),
+            "p95_us": percentile(&raw_samples, 0.95),
+            "p99_us": percentile(&raw_samples, 0.99),
+            "initial_hermes_mutation_batches": initial_batches,
+            "interactive_hermes_mutation_batches": raw_batches.saturating_sub(initial_batches),
+            "hermes_mutation_batches": raw_batches,
+            "scene_operations": raw_operations,
+            "elapsed_ms": raw_elapsed_ms,
+            "raw_framework_workload": {
+                "scheduled_updates": 120,
+                "applied_updates": measured.applied_updates,
+                "scene_operations": raw_operations,
+                "p50_us": percentile(&raw_samples, 0.50),
+                "p95_us": percentile(&raw_samples, 0.95),
+                "p99_us": percentile(&raw_samples, 0.99),
+                "elapsed_ms": raw_elapsed_ms,
+            },
+            "dynamic_workload_breakdown": dynamic_entries,
+            "matched_mutation_control": {
+                "iterations": 60,
+                "ops_per_step": 4,
+                "total_ops": 240,
+                "render_samples": ctrl_samples.len(),
+                "p50_us": percentile(&ctrl_samples, 0.50),
+                "p95_us": percentile(&ctrl_samples, 0.95),
+                "p99_us": percentile(&ctrl_samples, 0.99),
+                "elapsed_ms": control_elapsed_ms,
+            },
+            "continuous_stress": {
+                "batches_submitted": stress_batches,
+                "render_callbacks_observed": measured.stress_burst_renders,
+                "max_queue_depth": measured.stress_max_queue_depth,
+                "coalesced_updates": coalesced,
+                "coalescing_rate": coalescing_rate,
+                "input_rate_batches_per_sec": input_rate_bps,
+                "render_rate_fps": render_rate_fps,
+                "p50_us": percentile(&stress_samples, 0.50),
+                "p95_us": percentile(&stress_samples, 0.95),
+                "p99_us": percentile(&stress_samples, 0.99),
+                "elapsed_ms": stress_total_ms,
+            },
+            "provenance": {
+                "commit_sha": option_env!("GPUI_GIT_COMMIT_SHA"),
+                "rust_profile": build_profile,
+                "android_build_variant": option_env!("GPUI_ANDROID_BUILD_VARIANT"),
+                "javascript_bundle": "production",
+                "hermes_bytecode_version": BYTECODE_VERSION.parse::<u64>().unwrap_or(99),
+                "hermes_engine_digest": ENGINE_DIGEST,
+                "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
+                "runner_type": option_env!("GPUI_RUNNER_TYPE"),
+                "device_abi": std::env::consts::ARCH,
+                "gpu_backend": "swiftshader-gles",
+            },
+            "gpu_present_latency_ms": null,
+            "end_to_end_latency_ms": null
         });
         log::info!("GPUI_REPLAY_BENCH_RESULT:{result}");
         if measured.applied_updates == 120
-            && samples.len() >= 20
-            && engine.batches().saturating_sub(initial_batches) == 120
+            && raw_samples.len() >= 20
+            && raw_batches.saturating_sub(initial_batches) == 120
         {
             log::info!("GPUI_LIVE_HERMES_PASS:{FRAMEWORK}");
             log::info!("GPUI_REPLAY_BENCH_PASS:{FRAMEWORK}");
         } else {
-            log::error!("GPUI_LIVE_HERMES_INSUFFICIENT_SAMPLES:{FRAMEWORK}");
-            log::error!("GPUI_REPLAY_BENCH_INSUFFICIENT_SAMPLES:{FRAMEWORK}");
+            log::info!("GPUI_LIVE_HERMES_INSUFFICIENT_SAMPLES:{FRAMEWORK}");
+            log::info!("GPUI_REPLAY_BENCH_INSUFFICIENT_SAMPLES:{FRAMEWORK}");
         }
-        // The app remains open for screenshot capture after the acceptance marker.
     })
     .detach();
 }

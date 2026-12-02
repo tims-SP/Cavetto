@@ -2,9 +2,10 @@ name: Live Svelte and Solid Hermes HBC to JSI Rust scene
 on:
   workflow_dispatch:
   push:
-    branches: [feature/gpui-frame-bench]
+    branches: [main, feature/gpui-frame-bench]
     paths:
       - 'crates/hermes-gpui-spike/**'
+      - 'crates/ui-mutation/**'
       - 'apps/**'
       - 'shared/**'
       - 'renderers/**'
@@ -31,6 +32,11 @@ jobs:
         with:
           toolchain: '1.98.1'
           cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/hermes-gpui-spike
+          prefix-key: hermes-hbc-spike
+          cache-on-failure: false
       - name: Install native Hermes build dependencies
         run: sudo apt-get update -qq && sudo apt-get install -y clang cmake ninja-build libicu-dev pkg-config
       - name: Execute real framework HBC and deliver dynamic JSI mutations into Rust
@@ -48,6 +54,7 @@ jobs:
             crates/hermes-gpui-spike/Cargo.lock
             crates/hermes-gpui-spike/target/bootstrap.hbc
             crates/hermes-gpui-spike/target/click.hbc
+            crates/hermes-gpui-spike/target/dynamic_step.hbc
             crates/hermes-gpui-spike/target/svelte.hbc
             crates/hermes-gpui-spike/target/solid.hbc
             results/gpui-hermes-spike/runtime.log

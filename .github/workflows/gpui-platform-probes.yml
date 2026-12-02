@@ -2,7 +2,19 @@ name: GPUI Windows macOS iOS Android build feasibility
 on:
   push:
     branches: [main, feature/gpui-frame-bench]
-    paths: ['.github/workflows/gpui-platform-probes.yml', 'platforms/mobile/**', 'tools/verify-mobile-live-image.py']
+    paths:
+      - '.github/workflows/gpui-platform-probes.yml'
+      - 'platforms/mobile/**'
+      - 'tools/verify-mobile-live-image.py'
+      - 'tools/extract-gpui-replay.py'
+      - 'crates/hermes-gpui-spike/**'
+      - 'crates/ui-mutation/**'
+      - 'apps/**'
+      - 'shared/**'
+      - 'renderers/**'
+      - 'tools/build.mjs'
+      - 'package.json'
+      - 'package-lock.json'
   workflow_dispatch:
     inputs:
       live_mobile_hermes:
@@ -28,6 +40,47 @@ permissions:
   contents: read
   actions: read
 jobs:
+  build-hbc:
+    name: build-live-hermes-hbc
+    if: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]')) || inputs.live_mobile_hermes }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build production JS bundles
+        run: npm ci && npm run build
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/hermes-gpui-spike
+          prefix-key: hermes-hbc-spike
+          cache-on-failure: false
+      - name: Compile fresh HEAD HBC bundles
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
+          for f in bootstrap.hbc click.hbc dynamic_step.hbc svelte.hbc solid.hbc; do
+            test -s "crates/hermes-gpui-spike/target/$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-svelte-solid-hermes-hbc-head
+          path: |
+            crates/hermes-gpui-spike/target/bootstrap.hbc
+            crates/hermes-gpui-spike/target/click.hbc
+            crates/hermes-gpui-spike/target/dynamic_step.hbc
+            crates/hermes-gpui-spike/target/svelte.hbc
+            crates/hermes-gpui-spike/target/solid.hbc
+          retention-days: 7
+
   desktop-gpui-compile:
     if: ${{ !inputs.live_mobile_hermes && github.event_name != 'push' }}
     strategy:
@@ -181,7 +234,8 @@ jobs:
           retention-days: 14
 
   ios-live-hermes-window:
-    if: ${{ (inputs.live_mobile_hermes && inputs.live_mobile_target != 'android') || (github.event_name == 'push' && github.ref == 'refs/heads/feature/gpui-frame-bench' && contains(github.event.head_commit.message, '[ios]')) }}
+    needs: build-hbc
+    if: ${{ !cancelled() && needs.build-hbc.result == 'success' && ((inputs.live_mobile_hermes && inputs.live_mobile_target != 'android') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/gpui-frame-bench' && contains(github.event.head_commit.message, '[ios]'))) }}
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -194,10 +248,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: live-svelte-solid-hermes-jsi-rust-scene
-          run-id: 45295492997
-          github-token: ${{ github.token }}
-          path: results/live-hermes
+          name: live-svelte-solid-hermes-hbc-head
+          path: results/live-hermes/crates/hermes-gpui-spike/target
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: '1.98.1'
@@ -227,6 +279,7 @@ jobs:
           hbc_dir=results/live-hermes/crates/hermes-gpui-spike/target
           test -s "$hbc_dir/bootstrap.hbc"
           test -s "$hbc_dir/click.hbc"
+          test -s "$hbc_dir/dynamic_step.hbc"
           test -s "$hbc_dir/svelte.hbc"
           test -s "$hbc_dir/solid.hbc"
           test -s .zed-source/crates/gpui_ios/examples/ios/app/Info.plist
@@ -275,7 +328,10 @@ jobs:
             export GPUI_LIVE_HERMES_FRAMEWORK="$framework"
             export GPUI_LIVE_HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
             export GPUI_LIVE_HERMES_CLICK_HBC="$hbc/click.hbc"
+            export GPUI_LIVE_HERMES_DYNAMIC_HBC="$hbc/dynamic_step.hbc"
             export GPUI_LIVE_HERMES_FRAMEWORK_HBC="$hbc/$framework.hbc"
+            export GPUI_GIT_COMMIT_SHA="$GITHUB_SHA"
+            export GPUI_RUNNER_TYPE="github-hosted-macos-15-simulator"
             export IPHONEOS_DEPLOYMENT_TARGET=16.0
             build_json="$out/$framework-sim-build.json"
             CARGO_BUILD_JOBS=3 cargo build -p gpui_ios --example ios \
@@ -328,7 +384,7 @@ jobs:
             xcrun simctl launch --console-pty "$udid" "$bundle_id" > "$out/$framework-runtime.log" 2>&1 &
             logpid=$!
             passed=false
-            for tick in $(seq 1 90); do
+            for tick in $(seq 1 150); do
               if grep -q "GPUI_LIVE_HERMES_PASS:$framework" "$out/$framework-runtime.log"; then passed=true; break; fi
               if ! kill -0 "$logpid" 2>/dev/null; then break; fi
               sleep 1
@@ -340,7 +396,12 @@ jobs:
             fi
             python3 "$GITHUB_WORKSPACE/tools/extract-gpui-replay.py" \
               --log "$out/$framework-runtime.log" --framework "$framework" \
-              --platform ios --out "$out/$framework-metrics.json"
+              --platform ios --out "$out/$framework-metrics.json" \
+              --commit-sha "$GITHUB_SHA" \
+              --runner-type "github-hosted-macos-15-simulator" \
+              --gpu-backend "ios-simulator-metal" \
+              --gpui-backend "official-zed-gpui_ios-v1.30.2" \
+              --require-extended
             xcrun simctl io "$udid" screenshot "$out/$framework.png"
             "$GPUI_IMAGE_PYTHON" "$GITHUB_WORKSPACE/tools/verify-mobile-live-image.py" "$out/$framework.png"
             kill "$logpid" 2>/dev/null || true
@@ -367,7 +428,10 @@ jobs:
             export GPUI_LIVE_HERMES_FRAMEWORK="$framework"
             export GPUI_LIVE_HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
             export GPUI_LIVE_HERMES_CLICK_HBC="$hbc/click.hbc"
+            export GPUI_LIVE_HERMES_DYNAMIC_HBC="$hbc/dynamic_step.hbc"
             export GPUI_LIVE_HERMES_FRAMEWORK_HBC="$hbc/$framework.hbc"
+            export GPUI_GIT_COMMIT_SHA="$GITHUB_SHA"
+            export GPUI_RUNNER_TYPE="github-hosted-macos-15-device-ipa"
             export IPHONEOS_DEPLOYMENT_TARGET=16.0
             build_json="$ipa_out/$framework-device-build.json"
             CARGO_BUILD_JOBS=3 cargo build -p gpui_ios --example ios \
@@ -455,7 +519,8 @@ jobs:
 
   android-live-hermes-arm64-build:
     name: android-live-hermes-arm64-build
-    if: ${{ (inputs.live_mobile_hermes && inputs.live_mobile_target != 'ios' && inputs.android_apk_artifact_run_id == '') || (github.event_name == 'push' && github.ref == 'refs/heads/feature/gpui-frame-bench' && contains(github.event.head_commit.message, '[android]')) }}
+    needs: build-hbc
+    if: ${{ !cancelled() && ((inputs.live_mobile_hermes && inputs.live_mobile_target != 'ios' && inputs.android_apk_artifact_run_id == '' && needs.build-hbc.result == 'success') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && needs.build-hbc.result == 'success') || (github.event_name == 'push' && github.ref == 'refs/heads/feature/gpui-frame-bench' && contains(github.event.head_commit.message, '[android]') && needs.build-hbc.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -468,10 +533,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: live-svelte-solid-hermes-jsi-rust-scene
-          run-id: 45295492997
-          github-token: ${{ github.token }}
-          path: results/live-hermes
+          name: live-svelte-solid-hermes-hbc-head
+          path: results/live-hermes/crates/hermes-gpui-spike/target
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -561,7 +624,7 @@ jobs:
           workspaces: .gpui-mobile/example
           prefix-key: v0.3.6-android-live-arm64
           cache-on-failure: false
-      - name: Build Svelte and Solid ARM64 live-Hermes APKs
+      - name: Build Svelte and Solid ARM64 live-Hermes Release APKs
         shell: bash
         env:
           CARGO_PROFILE_RELEASE_STRIP: debuginfo
@@ -571,11 +634,28 @@ jobs:
           hbc="$GITHUB_WORKSPACE/results/live-hermes/crates/hermes-gpui-spike/target"
           example="$GITHUB_WORKSPACE/.gpui-mobile/example"
           mkdir -p "$out"
+          for f in bootstrap.hbc click.hbc dynamic_step.hbc svelte.hbc solid.hbc; do
+            test -s "$hbc/$f"
+          done
+          keystore="$RUNNER_TEMP/gpui-release.keystore"
+          rm -f "$keystore"
+          keytool -genkeypair -v -keystore "$keystore" \
+            -storepass androidrelease -keypass androidrelease \
+            -alias gpui_release -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=GPUI Runtime Lab CI, OU=Benchmarks, O=gpui-runtime-lab, L=CI, ST=NA, C=US"
+          export GPUI_ANDROID_KEYSTORE_PATH="$keystore"
+          export GPUI_ANDROID_KEYSTORE_PASS="androidrelease"
+          export GPUI_ANDROID_KEY_ALIAS="gpui_release"
+          export GPUI_ANDROID_KEY_PASS="androidrelease"
+          export GPUI_ANDROID_BUILD_VARIANT="release"
+          export GPUI_GIT_COMMIT_SHA="$GITHUB_SHA"
+          export GPUI_RUNNER_TYPE="github-hosted-ubuntu-24.04-kvm-arm64-bridge"
           cd "$example"
           for framework in svelte solid; do
             export GPUI_LIVE_HERMES_FRAMEWORK="$framework"
             export GPUI_LIVE_HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
             export GPUI_LIVE_HERMES_CLICK_HBC="$hbc/click.hbc"
+            export GPUI_LIVE_HERMES_DYNAMIC_HBC="$hbc/dynamic_step.hbc"
             export GPUI_LIVE_HERMES_FRAMEWORK_HBC="$hbc/$framework.hbc"
             app_id="dev.gpui.mobile.example.$framework"
             if [[ "$framework" == "svelte" ]]; then
@@ -595,6 +675,21 @@ jobs:
               gradle_txt,
           )
           assert n1 == 1, f"Expected 1 applicationId replacement in {gradle_file}, got {n1}"
+          if "signingConfigs" not in new_gradle:
+              new_gradle, ns = re.subn(
+                  r'(\n\s*)(buildTypes\s*\{)',
+                  r'\1signingConfigs {\n\1    create("release") {\n\1        storeFile = file(System.getenv("GPUI_ANDROID_KEYSTORE_PATH") ?: "")\n\1        storePassword = System.getenv("GPUI_ANDROID_KEYSTORE_PASS") ?: ""\n\1        keyAlias = System.getenv("GPUI_ANDROID_KEY_ALIAS") ?: ""\n\1        keyPassword = System.getenv("GPUI_ANDROID_KEY_PASS") ?: ""\n\1    }\n\1}\n\1\2',
+                  new_gradle,
+                  count=1,
+              )
+              assert ns == 1, f"Expected buildTypes block in {gradle_file}"
+              new_gradle, nr = re.subn(
+                  r'(buildTypes\s*\{[\s\S]*?\n\s*(?:release\s*\{|getByName\("release"\)\s*\{))',
+                  r'\1\n            signingConfig = signingConfigs.getByName("release")',
+                  new_gradle,
+                  count=1,
+              )
+              assert nr == 1, f"Expected release buildType block in {gradle_file}"
           gradle_file.write_text(new_gradle)
 
           manifest_file = Path("android/gradle/app/src/main/AndroidManifest.xml")
@@ -627,9 +722,9 @@ jobs:
             (
               cd android/gradle
               chmod +x ./gradlew
-              ./gradlew :app:assembleDebug --no-daemon --build-cache --stacktrace
+              ./gradlew :app:assembleRelease --no-daemon --build-cache --stacktrace
             )
-            apk="android/gradle/app/build/outputs/apk/debug/app-debug.apk"
+            apk="android/gradle/app/build/outputs/apk/release/app-release.apk"
             test -s "$apk"
             python3 - "$apk" <<'PYAPK'
           import sys, zipfile
@@ -644,14 +739,23 @@ jobs:
               assert not missing, f"Required ARM64 native libraries missing from APK: {missing}"
           print("GPUI_ANDROID_ARM64_APK_NATIVE_DEPENDENCIES_PASS")
           PYAPK
-            aapt2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -n 1)"
+            build_tools_dir="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+            aapt2="$build_tools_dir/aapt2"
+            apksigner="$build_tools_dir/apksigner"
             test -x "$aapt2"
+            test -x "$apksigner"
             badging="$("$aapt2" dump badging "$apk")"
             echo "$badging" | grep -F "package: name='$app_id'"
+            if echo "$badging" | grep -q "application-debuggable"; then
+              echo "ERROR: Expected Release APK without application-debuggable flag ($app_id)"
+              exit 1
+            fi
+            "$apksigner" verify --verbose "$apk" | head -n 20
+            echo "GPUI_ANDROID_RELEASE_APK_NON_DEBUGGABLE_PASS:$framework"
             cp "$apk" "$out/$framework.apk"
           done
           echo GPUI_ANDROID_DISTINCT_PACKAGE_NAMES_BUILD_PASS
-          echo GPUI_ANDROID_ARM64_LIVE_HERMES_APK_BUILD_PASS
+          echo GPUI_ANDROID_ARM64_LIVE_HERMES_RELEASE_APK_BUILD_PASS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -663,7 +767,7 @@ jobs:
   android-live-hermes-window:
     name: android-live-hermes-arm64-native-bridge-window
     needs: android-live-hermes-arm64-build
-    if: ${{ !cancelled() && (needs.android-live-hermes-arm64-build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.android_apk_artifact_run_id != '')) && ((inputs.live_mobile_hermes && inputs.live_mobile_target != 'ios') || (github.event_name == 'push' && github.ref == 'refs/heads/feature/gpui-frame-bench' && contains(github.event.head_commit.message, '[android]')))}}
+    if: ${{ !cancelled() && (needs.android-live-hermes-arm64-build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.android_apk_artifact_run_id != '')) && ((inputs.live_mobile_hermes && inputs.live_mobile_target != 'ios') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/gpui-frame-bench' && contains(github.event.head_commit.message, '[android]'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -1035,9 +1139,20 @@ jobs:
               wait "$logpid" 2>/dev/null || true
               exit 1
             fi
+            if timeout 15s adb shell dumpsys package "$app_id" | grep -q "DEBUGGABLE"; then
+              echo "ERROR: installed package $app_id is marked DEBUGGABLE"
+              exit 1
+            fi
             python3 "$GITHUB_WORKSPACE/tools/extract-gpui-replay.py" \
               --log "$out/$framework-runtime.log" --framework "$framework" \
-              --platform android --out "$out/$framework-metrics.json"
+              --platform android --out "$out/$framework-metrics.json" \
+              --commit-sha "$GITHUB_SHA" \
+              --android-variant "release" \
+              --runner-type "github-hosted-ubuntu-24.04-kvm-arm64-bridge" \
+              --device-abi "arm64-v8a" \
+              --gpu-backend "swiftshader-gles" \
+              --gpui-backend "gpui-mobile-gpui-pre-0.3.6-android-gles-only" \
+              --require-extended
             adb exec-out screencap -p > "$out/$framework.png"
             "$GPUI_IMAGE_PYTHON" "$GITHUB_WORKSPACE/tools/verify-mobile-live-image.py" "$out/$framework.png"
             kill "$logpid" 2>/dev/null || true

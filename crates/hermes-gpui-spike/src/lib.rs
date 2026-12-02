@@ -82,9 +82,12 @@ unsafe fn take_string(value: *mut c_char) -> String {
     result
 }
 
-use gpui_ui_mutation::Scene;
+pub use gpui_ui_mutation::{self, Mutation, Scene, matched_control_batch, matched_control_init};
 use serde_json::Value;
 use std::{panic::{catch_unwind, AssertUnwindSafe}, time::Instant};
+
+pub const ENGINE_DIGEST: &str = env!("HERMES_ENGINE_DIGEST");
+pub const BYTECODE_VERSION: &str = env!("HERMES_BYTECODE_VERSION");
 
 #[derive(Default)]
 struct MutationState {
