@@ -260,6 +260,8 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             self.assertTrue(mod.patch_metal_renderer(mr))
             self.assertFalse(mod.patch_metal_renderer(mr))
             self.assertIn("GPUI_APPLE_PROBE_PRESENT", (src_dir / "present_probe.rs").read_text())
+            self.assertIn("targetPresentationTimestamp", (src_dir / "present_probe.rs").read_text())
+            self.assertIn("GPUStartTime", (src_dir / "present_probe.rs").read_text())
             self.assertIn("mod present_probe;", (src_dir / "gpui_apple.rs").read_text())
             self.assertIn("crate::present_probe::attach(", mr.read_text())
 
@@ -338,10 +340,34 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             commit_sha="deadbeef",
         )
         self.assertFalse(out_no_ph["t4_present_handler_supported"])
+        self.assertFalse(out_no_ph["scheduled_target_presentation_available"])
         self.assertFalse(out_no_ph["distinguishes_render_from_present"])
         self.assertEqual(
             out_no_ph["hardware_presented_time_status"],
             "unsupported_missing_MTLDrawable_addPresentedHandler_selector",
+        )
+
+        # Simulator with UIWindow exposing addPresentScheduledHandler + targetPresentationTimestamp still distinguishes non-scanout T4
+        probe_sim_sched = dict(probe_no_ph)
+        probe_sim_sched["target_presentation_nonzero_count"] = 449
+        log_sim_sched = "\n".join([
+            "GPUI_REPLAY_BENCH_RESULT:" + json.dumps(replay),
+            "GPUI_REPLAY_BENCH_PASS:solid",
+            "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe_sim_sched),
+        ])
+        out_sim_sched = mod.build_present_probe_report(
+            raw_log=log_sim_sched,
+            framework="solid",
+            platform="ios",
+            target_triple="aarch64-apple-ios-sim",
+            commit_sha="deadbeef",
+        )
+        self.assertFalse(out_sim_sched["t4_present_handler_supported"])
+        self.assertTrue(out_sim_sched["scheduled_target_presentation_available"])
+        self.assertFalse(out_sim_sched["distinguishes_render_from_present"])
+        self.assertEqual(
+            out_sim_sched["hardware_presented_time_status"],
+            "simulator_scheduled_target_presentation_only_count_449",
         )
 
 

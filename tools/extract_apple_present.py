@@ -70,7 +70,10 @@ def build_present_probe_report(
     supports_ph = bool(present.get("supports_add_presented_handler", True))
     hw_nonzero = present.get("presented_time_nonzero_count", 0)
     hw_zero = present.get("presented_time_zero_count", 0)
-    if not supports_ph:
+    sched_nonzero = present.get("target_presentation_nonzero_count", 0)
+    if not supports_ph and sched_nonzero > 0:
+        hw_status = f"simulator_scheduled_target_presentation_only_count_{sched_nonzero}"
+    elif not supports_ph:
         hw_status = "unsupported_missing_MTLDrawable_addPresentedHandler_selector"
     elif hw_nonzero > 0:
         hw_status = "hardware_scanout_timestamps_reported"
@@ -87,6 +90,7 @@ def build_present_probe_report(
         "t2_to_t3_render_body_us": t2_t3,
         "metal_present_probe": present,
         "t4_present_handler_supported": supports_ph,
+        "scheduled_target_presentation_available": sched_nonzero > 0,
         "distinguishes_render_from_present": bool(
             supports_ph
             and gpu_to_pres.get("p50_us") is not None

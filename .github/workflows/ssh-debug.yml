@@ -153,6 +153,12 @@ jobs:
           authkey: ${{ steps.mint-ts.outputs.authkey }}
           hostname: ${{ steps.mint-ts.outputs.hostname }}
 
+      - name: Restore macOS DHCP DNS after Tailscale setup
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          sudo networksetup -setdnsservers Ethernet Empty || true
+
       - name: Configure and start native OpenSSH server (public-key only)
         id: sshd
         shell: bash
