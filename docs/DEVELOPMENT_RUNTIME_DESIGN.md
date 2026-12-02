@@ -4,6 +4,7 @@
 - **Version:** 0.3
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
+- **Iteration workflow:** [Iterative Testing and Debugging Guide](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Authority:** Subordinate to [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md); implementation sequencing is defined in [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md).
 - **Scope:** Self-owned development inspection, debugging, test control, exploration trace and regression scenario capabilities for Hermes-hosted frameworks rendered by GPUI.
 
