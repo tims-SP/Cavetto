@@ -1,7 +1,7 @@
 # GPUI Development Runtime — Design
 
 - **Status:** Proposed architecture; implementation not started
-- **Version:** 0.4
+- **Version:** 0.5
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Iteration workflow:** [Iterative Testing and Debugging Guide](./ITERATIVE_TESTING_AND_DEBUGGING.md)
@@ -547,6 +547,20 @@ If an app restart invalidates VM/window/object handles, the Runtime must report 
 
 Cleanup behavior is declared and recorded. A failed scenario may pause and preserve the application for diagnosis; an automated CI policy may clean it up. Neither behavior is silently assumed.
 
+### 10.1 Project, target and process identity
+
+Use these distinct identities throughout the Development Runtime:
+
+| Identity | Definition | Lifecycle |
+|---|---|---|
+| Project | Source project and selected working tree | Stable across app runs; a separate worktree may have a distinct identity |
+| Target Environment | Selected execution destination such as macOS, Android device, iOS Simulator or browser profile | Identifies the platform/device/browser context; not a Runtime process |
+| Runtime Process Instance | One Development Runtime process lifetime | New ID on every process start; never reused |
+| App Generation | One loaded application build/incarnation | Changes on rebuild/reload/app restart; process-bound and UI handles from older generations become stale |
+| Development Session | Logical development/debug/test activity | May span App Generations and Runtime Process Instances when explicitly resumed |
+
+The Persistent Evidence Store scope is Project + Target Environment, not a Runtime Process Instance. This allows history to survive application and Runtime process restarts without mixing unrelated execution targets. A resumed Session restores its history only: leases, controllers, debugger pauses and process-bound handles must be reacquired or invalidated. Hot reload changes App Generation but does not by itself create a new Runtime Process Instance.
+
 ## 11. Security and performance
 
 ### 11.1 Security
@@ -682,11 +696,11 @@ The Development Runtime should reference GCP elements and snapshots when present
 
 ### 16.2 Agent operation result remains the outer result envelope
 
-`schemas/agent/0.1/operation-result.schema.json` is the existing outer Agent operation-result envelope. It defines operation identity, terminal/non-terminal status, summary, data, artifacts, diagnostics and error information.
+`schemas/agent/0.1/operation-result.schema.json` remains the existing outer Agent operation-result envelope. Its `status` describes Operation lifecycle, but its current `ok` wording also mentions requested assertions and therefore is not sufficiently precise for the separated result model. Do not silently change the 0.1 schema or reinterpret already-emitted 0.1 payloads.
 
-The Development Runtime must preserve this envelope. Detailed stage receipts, barriers, assertion groups and trace references belong in a versioned payload contract. Do not silently change the meaning of the existing `ok` or `status` fields.
+The backward-compatible `schemas/agent/0.2/operation-result.schema.json` defines `ok` and `status` as Operation-only results. It may carry a separate Scenario Result and Evidence Status. An Operation can be `completed` with `ok: true` while its Scenario Outcome is `failed` or `inconclusive`; this means the operation executed successfully, not that the tested behavior passed. A Scenario may report `passed` only when every required assertion is satisfied and the required evidence plus result have committed.
 
-If the current envelope cannot represent a required receipt without ambiguity, define a backward-compatible extension or a new schema version after the protocol fields have been frozen.
+Detailed stage receipts, barriers, assertion groups and trace references remain versioned Development Runtime payloads. The 0.1 contract remains unchanged for compatibility.
 
 ### 16.3 Separate UI identity from inspection object handles
 
@@ -707,15 +721,17 @@ After the operation and value models are validated, add versioned Development Ru
 - Fixture, Mock, Hook and Route configuration/results;
 - Scenario IR and assertion/evidence results.
 
+The initial result schemas are `schemas/dev-runtime/0.1/scenario-result.schema.json` and `schemas/dev-runtime/0.1/evidence-status.schema.json`. They keep Scenario Outcome and Evidence Status independent from the Agent Operation Result envelope.
+
 This is a proposed namespace, not a claim that these schema files already exist. The GCP 0.1 schemas and Agent operation-result 0.1 schema remain authoritative for their current domains until a reviewed versioned extension supersedes them.
 
 
 ## 17. Persistent evidence store
 
-The Development Runtime uses one local SQLite store as the durable structured evidence source across development Sessions and app Generations. It is separate from application business storage and is owned by the Rust Runtime core. Producers submit typed records through a bounded Collector/Writer path; GPUI and Hermes execution threads never perform database I/O.
+The Development Runtime uses one local SQLite store per Project + Target Environment as the durable structured evidence source across Development Sessions, Runtime Process Instances and App Generations. It is separate from application business storage and is owned by the Rust Runtime core. Each Runtime Process Instance owns a dedicated writer thread and bounded Collector/Writer queue; when multiple Runtime Process Instances open the same local database, SQLite serializes their write transactions. GPUI and Hermes execution threads never perform database I/O. `store_sequence` is allocated inside the SQLite transaction and is distinct from producer sequence/clock fields.
 
 The store persists Logs, Trace events, selected function Invocation spans, Operation stage receipts, Audit and Test Control provenance, Observations, Scenario runs, assertion results and Artifact metadata. Execution Graph is a query projection over the shared Operation/Span/Trace records. Behavior Contracts remain explicit Scenario assertions. Neither becomes a second engine or a parallel data store.
 
 CLI, MCP and Test SDK access the same bounded Runtime query protocol. Remote clients never open or mount the SQLite file. Large binary artifacts use content-addressed files indexed by SQLite. Critical evidence must be committed before a Scenario can report PASS; required persistence failure makes the result inconclusive and sets an explicit storage-degraded state.
 
-The complete logical model, SQLite operating profile, record-loss semantics, platform strategy, retention rules and DB0–DB5 acceptance gates are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). That document is the detailed authority for storage implementation. Its design status does not imply that the store is implemented.
+The complete identity model, SQLite multi-process concurrency profile, logical schema, GCP event mapping, record-loss semantics, result-state separation, platform strategy, retention rules and DB0–DB5 ownership mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). That document is the detailed authority for storage implementation. Its design status does not imply that the store is implemented.
