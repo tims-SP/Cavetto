@@ -8,7 +8,8 @@
     "runId",
     "outcome",
     "summary",
-    "assertions"
+    "assertions",
+    "evidence"
   ],
   "properties": {
     "scenarioId": {
@@ -83,6 +84,9 @@
     "completedAt": {
       "type": "string",
       "format": "date-time"
+    },
+    "evidence": {
+      "$ref": "./evidence-status.schema.json"
     }
   },
   "allOf": [
@@ -105,6 +109,20 @@
                 "status": {
                   "const": "passed"
                 }
+              }
+            }
+          },
+          "evidence": {
+            "required": [
+              "status",
+              "requiredForPass"
+            ],
+            "properties": {
+              "status": {
+                "const": "committed"
+              },
+              "requiredForPass": {
+                "const": true
               }
             }
           }
