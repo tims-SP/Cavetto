@@ -8,6 +8,7 @@
     "application",
     "window",
     "revision",
+    "eventStreamId",
     "eventSequence",
     "capturedAtMonotonicNs",
     "root"
@@ -66,6 +67,11 @@
     },
     "root": {
       "$ref": "element.schema.json"
+    },
+    "eventStreamId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Probe event stream whose sequence is referenced by eventSequence."
     }
   },
   "additionalProperties": false
