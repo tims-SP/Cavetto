@@ -1,8 +1,9 @@
 # Agent-Native GPUI Framework Runtime — Implementation Plan
 
 - **Status:** Planned
-- **Architecture:** AGENT_GUI_RUNTIME_ARCHITECTURE.md
-- **Version:** 0.2
+- **Architecture:** [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
+- **Development Runtime design:** [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Version:** 0.3
 - **Goal:** Turn the existing Hermes + shared Scene + GPUI benchmark pipeline into a real four-framework GPUI host and Agent-controlled live development loop.
 - **Rule:** Do not implement Agent APIs on top of a summary-only benchmark view. First complete the actual framework-to-GPUI render and event round trip.
 
@@ -17,7 +18,12 @@ An external Agent can:
 6. freely choose the next operation based on the new result;
 7. modify code using normal coding tools, rebuild/reload and continue;
 8. export evidence linking operations, Scene revisions, frame IDs and app/build generations;
-9. optionally promote useful behavior into an independently replayed regression scenario.
+9. optionally promote useful behavior into an independently replayed regression scenario;
+10. inspect supported framework and application state through a self-owned, typed Inspection API;
+11. inspect active Hermes execution scopes only where the pinned VM proves that capability;
+12. trace an operation across GPUI input, framework callback, state change, Scene commit and frame;
+13. configure typed fixtures, dependency overrides, hooks and route providers without bypassing real UI actions;
+14. run the same control operations through CLI, MCP and Test SDK with equivalent receipts.
 
 No fixed test script is required for exploration. The common contract must support all four frameworks, but the first vertical slice may use existing Svelte and Solid adapters.
 
@@ -44,6 +50,12 @@ No fixed test script is required for exploration. The common contract must suppo
 - Rust Agent Runtime, persistent session and external control endpoint.
 - CLI and MCP.
 - Exploration trace and regression promotion.
+- Shared Development Runtime inspection core, module registry and bounded object inspector.
+- Framework Inspection Adapters and application Debug Providers.
+- Hermes execution-scope debugging (feasibility not yet demonstrated).
+- Typed change tracking, operation-correlated trace and stage-aware barriers.
+- Shared Fixture / Mock / Hook / Route Test Control.
+- Versioned Scenario IR and uniform CLI / MCP / Test SDK protocol.
 
 ### Important distinction
 
@@ -161,59 +173,64 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 **Problem:** No shared external Agent control surface exists.
 
 **Work:**
-- add in-process Rust Agent Runtime bound to live GPUI App/Window and Host Renderer;
-- implement session/window registry and app generation;
-- implement observe, semantic query, inspect and actual-frame capture;
-- implement typed pointer, keyboard, text, scroll and drag actions through GPUI host;
-- implement wait on Scene revision, framework commit, frame completion and diagnostics;
-- return stage-aware operation receipts and capabilities.
+- add the in-process Rust Agent Runtime as the single control core;
+- define Session, application generation, Observer / Controller / Owner lease and authorization;
+- implement observe, semantic query, bounded inspection and actual-frame capture capability reporting;
+- define versioned typed operations, errors, deadlines, cancellation and stage-aware receipts;
+- implement typed pointer, keyboard, text, scroll and drag actions through the real GPUI host;
+- expose one shared service boundary for Inspection, Change Tracking, Test Control and Scenario Engine;
+- keep framework and application inspection behind typed provider/adapter interfaces.
 
-**Deliverables:** gpui-agent-runtime Rust library and versioned observation/action protocol.
+**Deliverables:** gpui-agent-runtime Rust library, shared Development Runtime protocol and the capability contracts specified in DEVELOPMENT_RUNTIME_DESIGN.md.
 
-**Gate:** An internal Rust client can observe and operate a real framework-generated app. Operations correlate to listener delivery, Scene revision and rendered frame. Capture is proven with real pixels or explicitly unsupported.
+**Gate:** An internal Rust client can observe and operate a real framework-generated app. Read-only inspection, permissions and operation receipts have explicit semantics. Operations correlate to listener delivery, Scene revision and rendered frame. Capture is proven with real pixels or explicitly unsupported.
 
 ### P6 — CLI, session control and development loop
 
 **Problem:** Runtime is not accessible to an external Agent and does not preserve development context across rebuilds.
 
 **Work:**
-- add native in-process authenticated loopback endpoint;
-- implement CLI session discovery, attach, observe, inspect, act, wait, logs and artifacts;
+- add native in-process authenticated loopback endpoint for the shared protocol;
+- implement CLI session discovery, attach, observe, inspect, action, wait, logs, Test Control and artifacts;
+- implement the Test SDK as a client of the same protocol, not as an in-Hermes widget-testing framework;
 - add app launch/restart/build orchestration while source editing remains in normal coding tools;
 - preserve logical development session across process restart and increment app generation;
-- add deadlines, cancellation and bounded outputs.
+- add deadlines, cancellation, leases and bounded outputs.
 
-**Deliverables:** gpui-lab CLI and persistent live development session.
+**Deliverables:** gpui-lab CLI, Test SDK client and persistent live development session.
 
-**Gate:** Agent can use CLI from another process to explore, operate, rebuild/restart and continue against the new generation.
+**Gate:** CLI and Test SDK operations use the same validation, permissions, execution semantics and receipts. The Agent can explore, operate, rebuild/restart and continue against the new generation.
 
 ### P7 — MCP adapter
 
 **Problem:** MCP-capable Agents need structured tools without a separate GUI implementation.
 
 **Work:**
-- expose session, observe, query, inspect, act, wait, logs, events and trace through MCP;
-- map each tool to the same Rust endpoint and protocol as CLI;
-- use concise default output and artifact references for large content.
+- expose session, observe, query, inspect, act, wait, logs, events, Test Control, Scenario and trace operations through MCP;
+- map each tool to the same Rust endpoint and versioned protocol used by CLI and Test SDK;
+- use concise default output and artifact references for large content;
+- enforce the same Session Lease and permissions across every entry point.
 
 **Deliverables:** GPUI Lab MCP server.
 
-**Gate:** Equivalent CLI and MCP operations produce equivalent results and receipts. MCP contains no separate locator, input, session or observation implementation.
+**Gate:** Equivalent CLI, MCP and Test SDK requests produce equivalent authorization decisions, execution results and receipts. MCP contains no separate locator, input, session, inspection or test-control implementation.
 
 ### P8 — Exploration trace and regression promotion
 
 **Problem:** Agent exploration must be useful for debugging and future regression without forcing exploration into a fixed sequence.
 
 **Work:**
-- append-only trace of operations, target IDs, coordinates, input source, app generation, Scene revisions, frame IDs and diagnostics;
-- artifact store for screenshots, semantic snapshots, logs and build metadata;
-- allow Agent to draft minimal candidate scenarios from selected evidence;
-- define declarative typed scenario format and observable predicates;
-- replay in reset/fresh session and require repeated stable results before promotion.
+- append-only, typed trace of operations, target IDs, origin, coordinates, app generation, state changes, Scene revisions, frame IDs, Mock/Hook activity and diagnostics;
+- correlate actions with GPUI dispatch, framework flush, dependency calls, state changes, Scene commits and frame completion where evidence exists;
+- define stage-aware barriers, operation receipts and failure categories;
+- define the shared Scenario IR with preconditions, fixtures, dependency overrides, hooks, route setup, actions, synchronization, Outcome Groups, evidence and lifecycle;
+- allow Agent to author a candidate scenario from selected trace evidence, while requiring explicit expected outcomes;
+- replay using the declared lifecycle policy and independent initial state;
+- require repeated stable runs before promotion.
 
-**Deliverables:** Trace export/artifact retrieval and candidate scenario validate/replay/promote.
+**Deliverables:** Trace export/artifact retrieval, Scenario IR validation, replay and promotion.
 
-**Gate:** Exploration traces are not automatically tests. Promoted scenarios run independently and verify their own postconditions.
+**Gate:** Exploration traces are not automatically tests. Promoted scenarios execute independently, collect independent outcome failures and verify their own postconditions. CLI, MCP and Test SDK use the same trace and Scenario semantics.
 
 ### P9 — Reuse across GPUI execution targets
 
@@ -229,6 +246,136 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 **Deliverables:** Target capability matrix and integration report.
 
 **Gate:** Same framework app, action semantics and Agent API work on each claimed supported target. Missing capabilities are explicit and evidence-backed.
+
+## 3A. Development Runtime workstream
+
+This workstream implements the self-owned inspection, debugging and test-control capabilities described in [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md). It extends the Rust Agent Runtime; it does not create a second GUI engine or replace P0–P9.
+
+### D0 — Validate pinned Hermes scope-debugging feasibility
+
+**Problem:** Module-root inspection cannot expose arbitrary active local variables. Debug metadata alone does not prove that the VM exposes active frame values.
+
+**Work:**
+- inspect the exact Hermes source and expo/ibex fork pinned by this repository;
+- build a minimal debug HBC with the exact linked VM/compiler pair;
+- investigate safe pause points, frame enumeration, lexical scopes and variable value access;
+- test ordinary locals, closures, async continuation, optimized values and out-of-scope values;
+- measure runtime and build-size overhead.
+
+**Deliverable:** A reproducible feasibility report and minimal experiment.
+
+**Gate:** Demonstrate retrieval of local variable names and values from a paused frame without changing application semantics, or document the exact unsupported boundary and revise the implementation scope. Do not begin a general Scope Debugger on assumption alone.
+
+### D1 — Inspection core and Object Inspector
+
+**Work:**
+- define a versioned DebugValue model and capability reporting;
+- implement module registry, provider registry and generation-scoped object handles;
+- add lazy object expansion, pagination, circular-reference handling and redaction;
+- enforce depth, payload and traversal limits;
+- make getters/functions non-executing by default.
+
+**Deliverable:** Rust Inspection service and JS registration surface.
+
+**Gate:** Register one module root and inspect supported nested objects without registering each field, serializing the whole heap or invoking application code.
+
+### D2 — Framework Inspection Adapters
+
+**Work:**
+- implement the Svelte Inspection Adapter against the current Svelte integration;
+- implement the Solid Inspection Adapter using the same protocol;
+- report coverage and unsupported framework values explicitly;
+- keep framework-specific logic outside the Rust Agent Runtime core.
+
+**Deliverable:** Svelte and Solid inspection conformance evidence.
+
+**Gate:** The same protocol can inspect supported component/reactive state in both frameworks without requiring third-party DevTools.
+
+### D3 — Application Providers and Change Tracking
+
+**Work:**
+- add JS and Rust module-root Debug Providers;
+- add provider snapshots, watch, diff and bounded history;
+- distinguish runtime, UI, framework, application, route and execution state;
+- apply field-level redaction and provider lifecycle rules.
+
+**Deliverable:** Application Debug Provider contract and Change Tracking service.
+
+**Gate:** A registered business module can be inspected and its supported changes observed. No generic application-state setter is introduced.
+
+### D4 — Test Control
+
+**Work:**
+- define Fixture lifecycle and deterministic test data preparation;
+- define typed application dependency ports for Stub, Fake, Spy and Fault Injection;
+- add registered Lifecycle, Observability and Intervention Hooks;
+- add the optional application Route Provider and distinct User Navigation, Deep Link and Test Entry modes;
+- enforce Session Lease, intervention origin and cleanup policy.
+
+**Deliverable:** Shared Test Control API and provider contracts.
+
+**Gate:** Configure a dependency failure, trigger behavior through the real GPUI UI path and inspect its result without directly mutating Scene or business state.
+
+### D5 — Causal Trace and Synchronization
+
+**Work:**
+- define typed trace events, sequence IDs, operation IDs, parent links and origin;
+- correlate GPUI input, framework callback/flush, dependency calls, state changes, Scene revisions and frame completion;
+- implement stage-aware barriers, operation receipts, timeouts, cancellation and failure categories;
+- preserve bounded trace history and exportable evidence.
+
+**Deliverable:** Execution Trace and Synchronization services.
+
+**Gate:** Follow one real UI operation through all supported stages, with missing or unsupported stages reported rather than inferred. A timed-out non-idempotent action is not blindly retried.
+
+### D6 — Scenario IR and independent replay
+
+**Work:**
+- define declarative Scenario IR with preconditions, Fixture, dependency overrides, Hooks, Route setup, Actions, Barriers, Outcome Groups, Evidence and Lifecycle;
+- support authoring from selected Trace events;
+- require expected outcomes and invariants to be added explicitly;
+- support independent replay, multiple independent assertions and lifecycle-specific cleanup;
+- promote only repeatedly verified scenarios.
+
+**Deliverable:** Scenario validator, runner and promotion workflow.
+
+**Gate:** A captured exploration can be transformed into a scenario that starts from its declared state, replays independently and reports all independent outcome failures.
+
+### D7 — Shared CLI / MCP / Test SDK protocol
+
+**Work:**
+- freeze one versioned operation protocol and authorization model;
+- expose the same Rust capabilities through CLI, MCP and Test SDK clients;
+- use the same Session Lease and operation receipts for all clients;
+- support interactive test execution and failure pause without changing the execution engine;
+- define structured SDK-to-Scenario conversion and report partial/unsupported conversions.
+
+**Deliverable:** Equivalent CLI, MCP and Test SDK access to the unified Development Runtime.
+
+**Gate:** Identical logical operations produce equivalent validation, permission decisions, runtime effects and receipts regardless of entry point.
+
+### D8 — Complete Scope Debugger where D0 permits
+
+**Work:**
+- implement the project-owned Hermes frame/scope API only for proven VM capabilities;
+- cover call stack, lexical scopes, locals, closures and supported async states;
+- report optimized-out, out-of-scope and not-captured values distinctly;
+- measure pause/resume stability, performance and build-size cost;
+- document VM/version constraints.
+
+**Deliverable:** Hermes Scope Debugger and capability matrix, or a documented bounded capability if D0 finds a hard limitation.
+
+**Gate:** Every displayed variable value is backed by a real paused frame and valid scope. Unsupported values are reported honestly; no false claim of complete local-variable visibility.
+
+### Workstream dependency rules
+
+- D0 can run alongside P0–P2 and is an early feasibility gate.
+- D1 and D3 can begin with module/provider inspection before local-scope debugging exists.
+- D2 starts with Svelte and Solid; Vue and React follow P4.
+- D4 and D5 require the real GPUI input/event path for end-to-end UI claims.
+- D6 and D7 depend on stable operation, provenance, barrier and receipt semantics.
+- P8 and D6 must share one Trace format and one Scenario IR; do not create parallel recording systems.
+- D8 is strictly gated by D0 evidence.
 
 ## 4. First vertical slice
 
@@ -317,3 +464,19 @@ Frame capture investigation runs alongside P1/P5 because it depends on the actua
 | P9 Other GPUI targets | Not started |
 
 Existing benchmark success does not automatically pass any of these gates.
+
+### Development Runtime acceptance status
+
+| Gate | Status |
+|---|---|
+| D0 Hermes scope-debugging feasibility | Not started |
+| D1 Inspection core / Object Inspector | Not started |
+| D2 Svelte + Solid Inspection Adapters | Not started |
+| D3 Application Providers / Change Tracking | Not started |
+| D4 Fixture / Mock / Hook / Route Test Control | Not started |
+| D5 Causal Trace / Synchronization | Not started |
+| D6 Scenario IR / independent replay | Not started |
+| D7 Shared CLI / MCP / Test SDK protocol | Not started |
+| D8 Hermes Scope Debugger | Not started; gated by D0 |
+
+Design documentation does not pass an implementation gate. Every status changes only after the corresponding acceptance evidence exists.
