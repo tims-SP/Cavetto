@@ -242,6 +242,10 @@ Native first slice:
 - All entry points share validation, permissions, Session Lease, execution semantics and operation receipts.
 - Session tokens are random, development-only by default, and never exposed on a non-loopback interface.
 
+### Remote Agent access
+
+Remote debugging and remote UI control use the same versioned Rust Runtime protocol; they do not introduce a second debugger server. The target application's endpoint remains loopback-only. The first remote topology is an Agent-side CLI/MCP client connected through a user-managed SSH local port forward to the target host's loopback endpoint. SSH host authentication protects the transport hop; the Development Runtime still applies its own short-lived per-session token, Observer/Controller/Owner permissions and Session Lease. Do not expose a Hermes debugger port, add a public listener to the app or put SSH private keys in the runtime. See [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md).
+
 Web/WASM later:
 - reuse the same Rust Agent Runtime operations and schemas;
 - use the existing WASM host communication boundary where a native loopback listener is unavailable;
