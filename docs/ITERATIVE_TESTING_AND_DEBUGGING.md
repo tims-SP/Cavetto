@@ -240,7 +240,7 @@ The planned `gpui-lab` CLI and shared protocol are not implemented at this branc
 
 ### 9.1 Remote debugging from an Agent
 
-Remote debugging uses MCP Streamable HTTP as the Agent-facing remote transport. A target-side MCP adapter exposes a protected HTTPS MCP endpoint and maps tool calls to the same typed Development Runtime operations used locally. If the internal app Runtime endpoint is process-separated, it remains loopback-only; no raw Hermes debugger port is exposed. User-managed SSH forwarding is only an optional fallback when secure direct MCP reachability is unavailable.
+Remote debugging uses MCP Streamable HTTP as the Agent-facing remote transport. A target-side MCP adapter exposes a protected HTTPS MCP endpoint and maps tool calls to the same typed Development Runtime operations used locally. If the internal app Runtime endpoint is process-separated, it remains loopback-only; no raw Hermes debugger port is exposed.
 
 A real remote debug session needs an interactive paused state, not just a copied D0 snapshot. The required sequence is: attach to an explicit target/app generation, request asynchronous pause, wait for a confirmed paused event and `pause_id`, inspect stack/scopes/locals, step or continue, and correlate each stop with Trace. D0's synchronous `debugger;` observer does not satisfy this remote-control requirement.
 
