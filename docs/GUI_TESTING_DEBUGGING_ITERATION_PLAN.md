@@ -5,6 +5,7 @@
 - **Scope:** Agent-controlled testing, inspection, debugging and iterative development of GPUI-hosted framework applications
 - **Parent architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Runtime design:** [Development Runtime Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Implementation plan:** [Agent GUI Runtime Plan](./AGENT_GUI_RUNTIME_PLAN.md)
 - **Operating guide:** [Iterative Testing and Debugging](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Remote transport:** [Remote Debugging Design](./REMOTE_DEBUGGING_DESIGN.md)
@@ -46,6 +47,7 @@ Developer / Agent
     |-- Input / Synchronize
     |-- Test Control
     |-- Trace / Change Tracking
+    |-- Persistent Evidence Store (SQLite)
     |-- Scenario / Replay
           |
           v
@@ -61,7 +63,7 @@ Ownership rules:
 - GPUI Host is the authoritative path for real GUI input, layout and rendering.
 - Hermes owns framework JavaScript execution and listener callbacks.
 - Each framework retains its own state and lifecycle semantics.
-- Rust Development Runtime owns cross-cutting sessions, permissions, observation, input, synchronization, test controls, trace and scenarios.
+- Rust Development Runtime owns cross-cutting sessions, permissions, observation, input, synchronization, test controls, trace, scenarios and the persistent evidence store.
 - CLI, MCP and Test SDK are clients/adapters only. They must not implement separate state, locator, debugger or test engines.
 - Remote Agent connectivity uses MCP Streamable HTTP over HTTPS. SSH is not a remote-debugging transport or fallback.
 - The native benchmark summary view is not a production Host Renderer and cannot be used as evidence of complete GUI rendering.
@@ -135,7 +137,7 @@ Support distinct evidence classes:
 
 An assertion declares its evidence source. A success message on screen does not prove persistence. A Scene commit does not prove a frame was presented. Missing evidence is inconclusive, not pass.
 
-Test outcomes distinguish pass, assertion failure, insufficient evidence, unsupported capability, timeout and infrastructure failure.
+Test outcomes distinguish pass, assertion failure, insufficient evidence, unsupported capability, timeout and infrastructure failure. Application persistence and Development Runtime evidence persistence are separate assertions: a committed evidence row does not prove that the application saved its data, and an application success message does not prove that the evidence was durably recorded. A Scenario may report PASS only after its required independent evidence and assertion result have been committed to the Persistent Evidence Store; otherwise the result is inconclusive or an explicit storage/infrastructure failure.
 
 ## 5. Element discovery and real input
 
@@ -300,6 +302,7 @@ Use a small real GPUI Settings application, not a benchmark summary view.
 | Stale Reference | old generation/revision references fail explicitly |
 | Test Control | fixtures, mocks and fault injection have declared scope/lifecycle |
 | Trace | operation can be correlated across available stages |
+| Evidence Durability | after app restart, a committed operation can be queried with its trace, invocation spans, receipts, Test Control provenance, assertions and artifact references; required evidence write failure never becomes PASS |
 | Scenario | independent initialization, replay and explicit assertions |
 | Client Parity | Rust client, CLI and later MCP share validation and operation semantics |
 
