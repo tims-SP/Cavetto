@@ -1,6 +1,9 @@
 # Platform-Owned GUI Test Runtime — Specification
 
-- **Status:** Draft for review
+> **Superseded design:** Superseded for UI/component/widget test architecture by [JS_TS_UI_TESTING_SPEC.md](JS_TS_UI_TESTING_SPEC.md). This earlier platform-oriented design is retained for historical context only. Do not implement its per-platform Probe, host Driver, IPC or remote test-endpoint architecture as the foundation of widget testing.
+
+
+- **Status:** Superseded — retained for historical context
 - **Version:** 0.1
 - **Related contracts:** [GCP 0.1](GUI_CONTRACT_SPEC.md), [Agent Development Interface](AGENT_DEVELOPMENT_INTERFACE.md)
 - **Implementation status:** Design only; the unified Probe and platform Drivers described here are not yet implemented.
