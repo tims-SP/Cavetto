@@ -108,22 +108,22 @@ jobs:
           trap 'kill "$caff_pid" 2>/dev/null || true' EXIT
 
           cd "$GITHUB_WORKSPACE/.zed-source"
+          CARGO_BUILD_JOBS=3 cargo build -p gpui --example hello_world \
+            --target aarch64-apple-darwin --release \
+            --message-format=json-render-diagnostics > "$out/build.json"
+          exe="$(python3 -c 'import json,sys; ev=[json.loads(l) for l in open(sys.argv[1]) if l.strip().startswith("{")]; ex=[e["executable"] for e in ev if e.get("reason")=="compiler-artifact" and e.get("target",{}).get("name")=="hello_world" and "example" in e.get("target",{}).get("kind",[]) and e.get("executable")]; assert len(ex)==1, ex; print(ex[0])' "$out/build.json")"
           for fw in svelte solid; do
-            export GPUI_LIVE_HERMES_FRAMEWORK="$fw"
-            export GPUI_LIVE_HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
-            export GPUI_LIVE_HERMES_CLICK_HBC="$hbc/click.hbc"
-            export GPUI_LIVE_HERMES_DYNAMIC_HBC="$hbc/dynamic_step.hbc"
-            export GPUI_LIVE_HERMES_MATCHED_HBC="$hbc/matched_step.hbc"
-            export GPUI_LIVE_HERMES_FRAMEWORK_HBC="$hbc/$fw.hbc"
+            export HERMES_FRAMEWORK="$fw"
+            export HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
+            export HERMES_CLICK_HBC="$hbc/click.hbc"
+            export HERMES_DYNAMIC_HBC="$hbc/dynamic_step.hbc"
+            export HERMES_MATCHED_HBC="$hbc/matched_step.hbc"
+            export HERMES_FRAMEWORK_HBC="$hbc/$fw.hbc"
             export GPUI_GIT_COMMIT_SHA="$GITHUB_SHA"
             export GPUI_RUNNER_TYPE="github-hosted-macos-15-apple-silicon"
             export GPUI_GPU_BACKEND="macos-metal"
             export GPUI_RUST_TARGET_TRIPLE="aarch64-apple-darwin"
             export GPUI_PACKAGE_VARIANT="macos-arm64-app-probe"
-            CARGO_BUILD_JOBS=3 cargo build -p gpui --example hello_world \
-              --target aarch64-apple-darwin --release \
-              --message-format=json-render-diagnostics > "$out/$fw-build.json"
-            exe="$(python3 -c 'import json,sys; ev=[json.loads(l) for l in open(sys.argv[1]) if l.strip().startswith("{")]; ex=[e["executable"] for e in ev if e.get("reason")=="compiler-artifact" and e.get("target",{}).get("name")=="hello_world" and "example" in e.get("target",{}).get("kind",[]) and e.get("executable")]; assert len(ex)==1, ex; print(ex[0])' "$out/$fw-build.json")"
             "$exe" > "$out/$fw-runtime.log" 2>&1 &
             pid=$!
             passed=false
