@@ -1,236 +1,319 @@
-# Agent-Native GUI Runtime — Implementation Plan
+# Agent-Native GPUI Framework Runtime — Implementation Plan
 
 - **Status:** Planned
 - **Architecture:** AGENT_GUI_RUNTIME_ARCHITECTURE.md
-- **Rule:** Build the smallest live Agent-controlled GPUI loop first. Do not expand into a test framework or per-platform automation system.
+- **Version:** 0.2
+- **Goal:** Turn the existing Hermes + shared Scene + GPUI benchmark pipeline into a real four-framework GPUI host and Agent-controlled live development loop.
+- **Rule:** Do not implement Agent APIs on top of a summary-only benchmark view. First complete the actual framework-to-GPUI render and event round trip.
 
-## 1. Goal and completion standard
+## 1. Completion criteria
 
-Deliver a running system where an external Agent can interact with a real GPUI application without prewriting a test script: attach to a live app; inspect semantics and rendered output; dynamically choose the next action; dispatch pointer/keyboard input through GPUI's live event path; verify state changes; inspect errors; rebuild/reload and continue; export an evidence trace.
+An external Agent can:
+1. start or attach to a live Hermes + GPUI application;
+2. observe the actual framework-generated UI, not a benchmark summary;
+3. locate controls by stable semantics or actual rendered geometry;
+4. interact with the live GPUI host and deliver the event to the correct framework callback in Hermes;
+5. observe framework reactive updates, Scene commit and the corresponding GPUI frame;
+6. freely choose the next operation based on the new result;
+7. modify code using normal coding tools, rebuild/reload and continue;
+8. export evidence linking operations, Scene revisions, frame IDs and app/build generations;
+9. optionally promote useful behavior into an independently replayed regression scenario.
 
-This goal is not met by unit tests, Scene protocol tests, scripted benchmark loops, screenshot-only checks or direct JS listener calls.
+No fixed test script is required for exploration. The common contract must support all four frameworks, but the first vertical slice may use existing Svelte and Solid adapters.
 
-## 2. Current baseline
+## 2. Existing baseline and gaps
 
-Branch baseline: design/js-ts-widget-testing-v0.1 at 880f9860b809bffc72e8b9bf91b8b941a24f306b.
+### Existing
+- Hermes VM integration with JSI mutation sink.
+- Rust typed Mutation and transactional Scene.
+- Shared non-DOM JS Scene graph.
+- Svelte 5 custom renderer.
+- SolidJS universal renderer.
+- Listener closures remain in JS; Rust Scene stores listener-presence metadata.
+- Native GPUI benchmark view consumes selected Scene data and renders a separate summary.
+- Web/WASM GPUI path and mobile integration work.
 
-Existing foundations:
-- Hermes + Svelte/Solid custom renderer;
-- shared non-DOM Scene;
-- Rust transactional Mutation/Scene;
-- native GPUI live benchmark view;
-- GPUI Web/WASM live bridge;
-- Android and iOS integration paths.
+### Missing
+- Vue and React custom renderer adapters.
+- GPUI Framework Host Renderer for the complete Scene.
+- Bounded host element/property/layout contract.
+- Stable public semantics and Scene-to-GPUI geometry mapping.
+- Reverse GPUI-to-Hermes event bridge.
+- Safe Hermes owner-thread command queue and framework commit/flush completion.
+- Actual frame capture tied to Scene/frame revision.
+- Rust Agent Runtime, persistent session and external control endpoint.
+- CLI and MCP.
+- Exploration trace and regression promotion.
 
-Existing but insufficient:
-- shared/scene.js dispatchEvent() directly invokes JS listeners;
-- tools/test-protocol.mjs runs a Node VM protocol smoke test;
-- platforms/web/gpui-web-live-driver.js runs fixed benchmark phases;
-- native benchmark view displays a benchmark-specific subset of Scene data.
+### Important distinction
 
-Missing core:
-- in-process Agent GUI Runtime;
-- persistent control session and endpoint;
-- semantic metadata and stable IDs;
-- Scene-ID-to-GPUI-layout-bounds mapping;
-- live GPUI event dispatch control;
-- revision-aware observe/wait/events;
-- actual-frame capture proof;
-- CLI client and MCP adapter;
-- exploration trace and scenario promotion.
+The JS dispatchEvent helper directly calls a JS listener and is useful only as a low-level framework callback smoke path. It does not prove that the real GPUI host received input, hit-tested the rendered Scene node or completed the GPUI-to-Hermes event round trip.
 
-## 3. Decisions to freeze before implementation
+The native benchmark view is a benchmark/summary view, not the framework Host Renderer. Do not use it as evidence that a real framework UI is already rendered.
 
-1. One Rust runtime. Embed it in the actual GPUI application process. No per-platform GUI Driver hierarchy.
-2. GPUI is the platform abstraction. Use GPUI App/Window/Platform APIs; do not duplicate input, focus, hit testing or window logic.
-3. One primary E2E input path. Agent operations enter the live GPUI window through PlatformInput and Window::dispatch_event. Record this honestly as agent_runtime, not OS/hardware input.
-4. One source of semantic structure. Project the committed Hermes Scene into GCP semantics; do not build a DOM or a parallel UI tree.
-5. Geometry comes from real layout. Bind public Scene IDs to bounds captured during GPUI layout/prepaint.
-6. CLI first, MCP second. MCP must be a thin adapter over the same Rust request API.
-7. No fixed test sequence. Exploration remains Agent-directed. Trace is evidence; regression scenarios are explicitly promoted later.
-8. No Playwright/Appium/WebDriver or framework test DSL. Existing framework tests remain independent.
-9. No screenshot claims without pixel evidence. Implement one capture API and prove it against the pinned GPUI backend; otherwise report the capability blocker.
-10. No new daemon until needed. The app process owns the endpoint; CLI launches/attaches and manages session metadata.
+## 3. Phases and gates
 
-## 4. Phases and gates
+### P0 — Freeze the Framework Host Contract
 
-### P0 — Prove the pinned GPUI integration seam
+**Problem:** Framework adapters emit a generic Scene, but no complete contract describes which elements, properties, layout, semantics and events GPUI can render.
 
-Problem: Need to prove the pinned GPUI version can receive controlled input through the live Window and provide the required context/geometry hooks.
+**Work:**
+- inventory actual Scene node types, attributes, mutation operations and listener registration for Svelte/Solid;
+- inspect React and Vue custom renderer requirements without implementing adapters yet;
+- define host node catalog and supported properties;
+- define text, container, control, image, scroll and repeated-child behavior;
+- define layout/style value types and unsupported-property diagnostics;
+- define semantic role/name/label/states and stable public ID rules;
+- define event types and listener registration/removal lifecycle;
+- define framework commit boundary and mutation batch semantics.
 
-Work:
-- inspect the exact pinned GPUI revision and existing app event loop;
-- verify WindowHandle::update / AsyncApp scheduling;
-- verify Window::dispatch_event(PlatformInput, &mut App) visibility and input event constructors;
-- verify how the app registers active window handles;
-- identify a safe layout/prepaint hook to publish Scene element bounds;
-- verify frame capture from GPUI renderer or its existing Platform capture APIs.
+**Deliverables:**
+- docs/FRAMEWORK_HOST_CONTRACT.md;
+- versioned host element/property schema;
+- adapter conformance checklist for Svelte, Vue, React and Solid.
 
-Deliverable: docs/GPUI_RUNTIME_INTEGRATION.md with exact symbols, source locations, proven call sequence and unresolved gaps.
+**Gate:**
+- Every required node/property/event maps unambiguously or is explicitly unsupported.
+- Contract does not assume browser DOM or complete CSS compatibility.
+- Same contract can be implemented by all four adapters.
 
-Gate: A small Rust spike sends one pointer event to the running native GPUI app through the normal Window dispatch path. No JS listener shortcut.
+### P1 — Implement GPUI Framework Host Renderer
 
-### P1 — In-process runtime and live observation
+**Problem:** Current native BenchView renders a separate summary, not the framework Scene.
 
-Problem: Agent cannot inspect a running target or keep a session.
+**Work:**
+- add reusable Rust Host Renderer consuming committed Scene revisions;
+- map supported Scene nodes to actual GPUI elements and controls;
+- preserve hierarchy, ordering, text, properties and supported styling/layout;
+- attach Scene node identity to rendered GPUI elements;
+- collect final layout bounds in the actual GPUI layout/prepaint path;
+- invalidate/rebuild on Scene commit;
+- report unsupported nodes/properties and layout states;
+- keep benchmark instrumentation separate from production Host Renderer.
 
-Work:
-- add gpui-agent-runtime library and development-only registration API;
-- register live GPUI window and app generation;
-- expose target description, capabilities, Scene snapshot and monotonic revision;
-- add bounded event cursor for Scene commit, input dispatch, frame completion and diagnostics;
-- add stable public semantic ID metadata to Scene nodes.
+**Deliverables:**
+- a dedicated Rust crate/module, proposed name gpui-framework-host;
+- native live app renders a complete Svelte Scene using GPUI;
+- Scene revision to GPUI geometry map.
 
-Deliverable: In-process runtime can return a revision-consistent semantic snapshot to an internal Rust caller.
+**Gate:**
+- Visible interface corresponds to the complete framework Scene.
+- Text, nested containers, button, input and scroll behavior render correctly.
+- Bounds correspond to actual rendered elements and correct Scene revision.
+- No benchmark-specific hardcoded field extraction exists in the Host Renderer.
 
-Gate: Snapshot reflects committed Scene and updates after a real UI state change.
+### P2 — Implement the bidirectional Hermes Event Bridge
 
-### P2 — Layout mapping and visual observation
+**Problem:** Existing JSI bridge sends mutations Hermes → Rust only. Listener closures remain in Hermes, and direct JS dispatch bypasses actual GPUI host input.
 
-Problem: Semantic nodes cannot yet be reliably targeted or visually inspected.
+**Work:**
+- design typed GPUI host event → Scene node → Hermes event command;
+- preserve listener add/remove and node disposal;
+- route events from actual GPUI host elements;
+- implement thread-affine Hermes command queue to prevent runtime re-entry while HBC evaluation is active;
+- define pointer, keyboard, text, focus, scroll and form event normalization;
+- define framework flush/commit completion signal;
+- return event delivery and Scene commit receipts;
+- invoke the framework's registered listener, not a synthetic state setter.
 
-Work:
-- map Scene public IDs to actual GPUI final layout bounds;
-- identify coordinate space and scale;
-- implement capture_frame;
-- distinguish renderer frame capture from platform surface capture;
-- attach frame ID and Scene revision to each observation.
+**Deliverables:**
+- Rust/C++/JS event bridge;
+- event registry and queue;
+- documented callback lifecycle and thread ownership.
 
-Deliverable: One observation returns semantic tree, geometry and a real image artifact.
+**Gate:**
+- Clicking a GPUI-rendered Svelte button invokes its original Svelte callback in Hermes.
+- Svelte reactive state changes and emits Scene mutations.
+- Rust commits a new Scene revision.
+- GPUI renders the updated value.
+- Acceptance path does not call the direct JS dispatchEvent helper.
 
-Gate: Screenshot is from the running app's actual GPUI output; bounds align with visible controls. If capture cannot be proven, block this gate and document the GPUI backend work required.
+### P3 — Framework Host conformance: Svelte then Solid
 
-### P3 — Runtime input and closed-loop action
+**Problem:** Validate the shared Host contract against more than one framework before freezing the boundary.
 
-Problem: Agent cannot operate the running UI through the actual GPUI event path.
+**Work:**
+- implement a real Svelte application against Host Renderer;
+- verify mount/update/unmount, listener lifecycle, nested layout, form controls, list insert/move/remove;
+- port the same app/interaction cases to Solid;
+- compare behavior and diagnostics without framework internals in Agent Runtime.
 
-Work:
-- implement pointer move/down/up/click/drag/scroll using GPUI PlatformInput;
-- dispatch through the live Window::dispatch_event on the foreground context;
-- resolve semantic targets using current bounds and reject stale revisions;
-- implement keyboard operations;
-- implement text insertion through GPUI's input handler path, not framework setters;
-- return operation receipts and post-action revision/event references.
+**Deliverables:** Svelte and Solid live applications on the same GPUI Host and shared conformance evidence.
 
-Deliverable: Typed ui.act API.
+**Gate:** Same semantic observations and user actions work in both frameworks. No framework-specific code is added to Agent Runtime or GPUI Host Renderer.
 
-Gate: Agent click on a semantic target triggers actual framework behavior, a Scene revision increment and corresponding visible frame change. A direct shared/scene.js dispatchEvent() call does not count.
+### P4 — Integrate Vue and React adapters
 
-### P4 — Local control protocol and CLI
+**Problem:** The project target is four frameworks; only Svelte and Solid currently have adapters.
 
-Problem: Runtime works only from inside the app; external Agent cannot connect.
+**Work:**
+- add Vue custom renderer adapter;
+- add React reconciler host-config adapter, with reconciler API version pinned and isolated;
+- map framework operations to the same Host Contract;
+- test mount/update/unmount, event lifecycle, keyed movement and form controls.
 
-Work:
-- define versioned request/response/event envelopes;
-- implement loopback-only authenticated endpoint in native app process;
-- implement Rust CLI client and session discovery;
-- add observe, inspect, act, wait, logs, status and artifact commands;
-- bound payloads and add deadlines/cancellation.
+**Deliverables:** Vue and React adapters plus four-framework conformance report.
 
-Deliverable: gpui-lab can attach to a running app and operate it.
+**Gate:** All four frameworks render through the same Rust Host Renderer. The Agent operation contract has no framework-specific branches.
 
-Gate: CLI can perform the P3 interaction from another process and retrieve resulting observation.
+### P5 — Build Agent Runtime observation and action
 
-### P5 — Dynamic development loop and trace
+**Problem:** No shared external Agent control surface exists.
 
-Problem: Agent actions and code generations cannot be correlated.
+**Work:**
+- add in-process Rust Agent Runtime bound to live GPUI App/Window and Host Renderer;
+- implement session/window registry and app generation;
+- implement observe, semantic query, inspect and actual-frame capture;
+- implement typed pointer, keyboard, text, scroll and drag actions through GPUI host;
+- implement wait on Scene revision, framework commit, frame completion and diagnostics;
+- return stage-aware operation receipts and capabilities.
 
-Work:
-- record append-only exploration trace;
-- stamp session ID, app generation, source/build identity, window, Scene revision and event sequence;
-- add build/restart integration without replacing the user's normal code-editing tools;
-- preserve session identity while incrementing app generation;
-- return bounded diagnostic windows and artifact references.
+**Deliverables:** gpui-agent-runtime Rust library and versioned observation/action protocol.
 
-Deliverable: Trace export and continuous development session.
+**Gate:** An internal Rust client can observe and operate a real framework-generated app. Operations correlate to listener delivery, Scene revision and rendered frame. Capture is proven with real pixels or explicitly unsupported.
 
-Gate: Agent can inspect, act, change code, rebuild/restart, reconnect and continue; exported trace distinguishes old and new app generations.
+### P6 — CLI, session control and development loop
 
-### P6 — MCP adapter
+**Problem:** Runtime is not accessible to an external Agent and does not preserve development context across rebuilds.
 
-Problem: MCP-capable Agents need structured tools.
+**Work:**
+- add native in-process authenticated loopback endpoint;
+- implement CLI session discovery, attach, observe, inspect, act, wait, logs and artifacts;
+- add app launch/restart/build orchestration while source editing remains in normal coding tools;
+- preserve logical development session across process restart and increment app generation;
+- add deadlines, cancellation and bounded outputs.
 
-Work:
-- implement MCP tools as adapters over the same Rust client/Core operations;
-- expose only session, observe, inspect, act, wait, diagnostics and trace tools initially;
-- keep CLI fully functional without MCP.
+**Deliverables:** gpui-lab CLI and persistent live development session.
 
-Deliverable: MCP server.
+**Gate:** Agent can use CLI from another process to explore, operate, rebuild/restart and continue against the new generation.
 
-Gate: The same action through CLI and MCP produces equivalent operation receipts and state changes.
+### P7 — MCP adapter
 
-### P7 — Regression promotion and replay
+**Problem:** MCP-capable Agents need structured tools without a separate GUI implementation.
 
-Problem: Useful exploration is not yet reusable.
+**Work:**
+- expose session, observe, query, inspect, act, wait, logs, events and trace through MCP;
+- map each tool to the same Rust endpoint and protocol as CLI;
+- use concise default output and artifact references for large content.
 
-Work:
-- define declarative scenario format with setup, typed actions, predicates, timeout and capability requirements;
-- let Agent create candidate scenarios from trace evidence;
-- replay in a fresh/reset session;
-- require repeated validation before marking stable;
-- keep exploration trace separate from scenario.
+**Deliverables:** GPUI Lab MCP server.
 
-Deliverable: Scenario validate/replay and promotion report.
+**Gate:** Equivalent CLI and MCP operations produce equivalent results and receipts. MCP contains no separate locator, input, session or observation implementation.
 
-Gate: A promoted scenario replays independently and verifies the same behavior without requiring the original Agent exploration session.
+### P8 — Exploration trace and regression promotion
 
-### P8 — Reuse on other GPUI targets
+**Problem:** Agent exploration must be useful for debugging and future regression without forcing exploration into a fixed sequence.
 
-Problem: Runtime must follow the same GPUI architecture outside the first native target.
+**Work:**
+- append-only trace of operations, target IDs, coordinates, input source, app generation, Scene revisions, frame IDs and diagnostics;
+- artifact store for screenshots, semantic snapshots, logs and build metadata;
+- allow Agent to draft minimal candidate scenarios from selected evidence;
+- define declarative typed scenario format and observable predicates;
+- replay in reset/fresh session and require repeated stable results before promotion.
 
-Work:
-- reuse the exact Rust runtime, semantics, actions, trace and CLI/MCP model;
-- add only transport glue required by each execution environment;
-- do not create platform-specific GUI control implementations;
-- verify Web/WASM and mobile integration constraints separately.
+**Deliverables:** Trace export/artifact retrieval and candidate scenario validate/replay/promote.
 
-Deliverable: Target matrix with capability and limitation evidence.
+**Gate:** Exploration traces are not automatically tests. Promoted scenarios run independently and verify their own postconditions.
 
-Gate: Same operation contract and scenario format work on each supported GPUI target. Unsupported transport/capture behavior is reported explicitly.
+### P9 — Reuse across GPUI execution targets
 
-## 5. First vertical slice
+**Problem:** Same Rust Agent Runtime must be usable on native, Web/WASM and mobile configurations.
 
-Use the existing native GPUI + Hermes app and a simple interactive counter.
+**Work:**
+- retain one operation model, semantic contract, Scene/Host renderer and trace format;
+- reuse GPUI platform APIs wherever they already cover the capability;
+- add only transport adaptation where process/network constraints require it;
+- verify capture and lifecycle capability per execution target;
+- do not fork GUI input or observation logic by platform.
 
-Required proof:
-1. Start app with development runtime enabled.
-2. CLI attaches and gets session/window identity.
-3. CLI/Agent observes the actual counter and button.
-4. Agent selects the button from semantic ID and current bounds.
-5. Runtime dispatches pointer down/up through GPUI Window::dispatch_event.
-6. Framework updates counter through normal event listener.
-7. Rust Scene commits a new revision.
-8. GPUI renders the new value.
-9. Agent observes new semantics and actual frame.
-10. Agent chooses another action based on the new state.
-11. Export trace with build generation, operations, revisions and evidence.
+**Deliverables:** Target capability matrix and integration report.
 
-Do not begin with all frameworks, all platforms, OS-level physical input, visual baselines, AI planning, test DSLs or a generalized plugin system.
+**Gate:** Same framework app, action semantics and Agent API work on each claimed supported target. Missing capabilities are explicit and evidence-backed.
 
-## 6. Risks and investigations
+## 4. First vertical slice
 
-| Risk | Why it matters | Required proof |
+The first vertical slice is not a GPUI-native test button and not a Scene JSON smoke test.
+
+1. Run the existing Svelte application inside Hermes.
+2. Render its complete shared Scene through the new GPUI Framework Host Renderer.
+3. Display actual nested content and interactive controls in the GPUI window.
+4. Agent Runtime observes the real rendered Scene and bounds.
+5. A click reaches the GPUI host element.
+6. Host event bridge routes to the original Svelte callback in Hermes.
+7. Svelte updates reactive state and emits mutations.
+8. Rust commits the next Scene revision.
+9. GPUI renders the updated interface.
+10. Runtime returns updated semantics and actual frame evidence.
+11. Repeat the same contract with Solid before declaring the Host framework-neutral.
+
+Minimum UI coverage: nested container/text, button/counter, text input, scrollable list with insert/move/remove, mount/unmount and listener cleanup.
+
+## 5. Critical path
+
+~~~text
+P0 Host Contract
+      |
+      v
+P1 GPUI Host Renderer
+      |
+      +------------------------+
+      |                        |
+      v                        v
+P2 Hermes Event Bridge    Geometry / Semantics
+      |                        |
+      +------------+-----------+
+                   |
+                   v
+          P3 Svelte + Solid proof
+                   |
+                   v
+          P4 Vue + React adapters
+                   |
+                   v
+          P5 Agent Runtime
+                   |
+                   v
+          P6 CLI + Session
+                   |
+                   v
+          P7 MCP
+                   |
+                   v
+          P8 Trace / Regression
+                   |
+                   v
+          P9 Other GPUI targets
+~~~
+
+Frame capture investigation runs alongside P1/P5 because it depends on the actual GPUI renderer/backend. Do not let screenshot capture assumptions block the semantic/action design without evidence.
+
+## 6. Risks
+
+| Risk | Impact | Required response |
 |---|---|---|
-| GPUI API mismatch | Latest docs may differ from pinned GPUI | Inspect pinned source and compile spike |
-| App context scheduling | External requests must not re-enter GPUI unsafely | Foreground command queue proof |
-| Scene/layout mapping | Scene tree has no final layout bounds by itself | Render adapter exports final bounds |
-| Text input | Keyboard events alone may not model text/IME | Use GPUI input handler path |
-| Frame capture | GPUI platform capture is feature/backend dependent | Real frame artifact proof |
-| Hermes mutation timing | Need correlate JS update, Rust commit and GPUI render | Revision/event causality trace |
-| Hot reload/restart | Replacing process invalidates old handles | App generation and reconnect design |
-| Endpoint security | In-process control port is powerful | Loopback binding, random token, dev-only default |
+| Host element/property scope | Browser-like surface area could explode | Bounded host catalog; explicit unsupported properties |
+| GPUI Element composition | Dynamic Scene may not map cleanly to Element APIs | Prototype recursive Host Renderer and measure update behavior |
+| Hermes re-entry | Event callback can collide with active HBC evaluation | Owner-thread queue and safe drain point |
+| Framework event differences | Callback conventions differ | Normalize at adapter boundary; preserve framework semantics |
+| Scene revision vs frame | Stale bounds can target wrong node | Tie geometry to Scene revision and frame generation |
+| Text/IME | Text insertion differs from key shortcuts | Dedicated GPUI text input route and explicit IME coverage |
+| Capture | Actual pixels may not be exposed uniformly | Prove real capture; report capability honestly |
+| Long-lived session | Rebuild may invalidate VM/window handles | Session identity plus app-generation transition |
+| Endpoint exposure | GUI control is powerful | Dev-only, loopback, random token, bounded requests |
 
-## 7. Current status
+## 7. Acceptance status
 
-- Architecture: proposed, consolidated.
-- Existing Hermes/GPUI rendering: present in repository.
-- Agent runtime: not implemented.
-- External CLI control: not implemented.
-- MCP: not implemented.
-- GPUI event injection from Agent: not implemented.
-- Semantic geometry mapping: not implemented.
-- Actual-frame capture: not yet proven for the pinned target.
-- Trace/replay: only existing benchmark traces; not Agent exploration traces.
-- Acceptance: not met.
+| Gate | Status |
+|---|---|
+| P0 Host Contract | Not started |
+| P1 GPUI Framework Host Renderer | Not started |
+| P2 Hermes Event Bridge | Not started |
+| P3 Svelte + Solid conformance | Not started |
+| P4 Vue + React adapters | Not started |
+| P5 Agent Runtime | Not started |
+| P6 CLI/session/development loop | Not started |
+| P7 MCP | Not started |
+| P8 Trace/regression | Not started |
+| P9 Other GPUI targets | Not started |
 
-The next engineering task is P0. Prove the exact pinned GPUI integration seam before committing to runtime APIs.
+Existing benchmark success does not automatically pass any of these gates.
