@@ -9,3 +9,5 @@ Vue, React, Solid and Svelte retain their own testing ecosystems. GPUI Runtime L
 Do not implement this document as the core architecture. The Flutter reference is limited to platform-independent API design ideas such as observation, input, waiting and deterministic evidence—not a component-test framework.
 
 Current design: [Agent-Native GUI Runtime Architecture](AGENT_GUI_RUNTIME_ARCHITECTURE.md).
+
+For the repository's actual testing layers, interactive GPUI E2E boundary, debugging, Test Control, Trace and Scenario workflow, see [Iterative Testing and Debugging Guide](ITERATIVE_TESTING_AND_DEBUGGING.md).
