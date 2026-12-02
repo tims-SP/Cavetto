@@ -31,6 +31,7 @@ The target development architecture extends the same GPUI/Hermes runtime with se
 - [Framework Host contract](docs/FRAMEWORK_HOST_CONTRACT.md)
 - [Development Runtime design](docs/DEVELOPMENT_RUNTIME_DESIGN.md)
 - [D0 Hermes scope-debugger feasibility report](docs/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
+- [D0 Hermes scope-debugger execution plan](docs/D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - [Implementation plan and acceptance gates](docs/AGENT_GUI_RUNTIME_PLAN.md)
 
 These documents describe planned architecture. They do not imply that the Host Renderer, bidirectional event bridge or Development Runtime capabilities are already implemented.
