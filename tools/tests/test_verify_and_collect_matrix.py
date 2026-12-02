@@ -249,18 +249,19 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
         spec.loader.exec_module(mod)
 
         with tempfile.TemporaryDirectory() as tmp:
-            mr = Path(tmp) / "metal_renderer.rs"
+            src_dir = Path(tmp)
+            (src_dir / "gpui_apple.rs").write_text("pub mod metal_renderer;\n")
+            mr = src_dir / "metal_renderer.rs"
             mr.write_text(
-                "const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;\n"
                 "    pub fn draw(&mut self, scene: &Scene) {\n"
                 "        let layer = match &self.layer {\n"
                 "        if self.presents_with_transaction {\n"
             )
             self.assertTrue(mod.patch_metal_renderer(mr))
             self.assertFalse(mod.patch_metal_renderer(mr))
-            txt = mr.read_text()
-            self.assertIn("GPUI_APPLE_PROBE_PRESENT", txt)
-            self.assertIn("addPresentedHandler", txt)
+            self.assertIn("GPUI_APPLE_PROBE_PRESENT", (src_dir / "present_probe.rs").read_text())
+            self.assertIn("mod present_probe;", (src_dir / "gpui_apple.rs").read_text())
+            self.assertIn("crate::present_probe::attach(", mr.read_text())
 
     def test_extract_apple_present_probe(self) -> None:
         import importlib.util
