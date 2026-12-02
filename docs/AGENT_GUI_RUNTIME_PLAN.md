@@ -4,6 +4,7 @@
 - **Architecture:** [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Development Runtime design:** [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md)
 - **Testing and debugging workflow:** [ITERATIVE_TESTING_AND_DEBUGGING.md](./ITERATIVE_TESTING_AND_DEBUGGING.md)
+- **Accepted GUI testing/debugging plan:** [GUI_TESTING_DEBUGGING_ITERATION_PLAN.md](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - **Version:** 0.5
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
@@ -511,3 +512,16 @@ Existing benchmark success does not automatically pass any of these gates.
 | D8 Hermes Scope Debugger | Not started; gated by D0 |
 
 Design documentation does not pass an implementation gate. Every status changes only after the corresponding acceptance evidence exists.
+
+
+## 4. Accepted testing/debugging execution-order amendment
+
+The detailed product model, Runtime contract, test layers, assertion evidence, Host input semantics, Test Control, Trace, Scenario and first vertical-slice acceptance are defined in [GUI_TESTING_DEBUGGING_ITERATION_PLAN.md](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md).
+
+That document is the accepted sequencing amendment to P0-P9. Preserve the existing P-phase IDs and deliverables, but execute the first Runtime vertical slice in this order:
+
+`P0 -> P1 -> P2 -> P3 (Svelte + Solid) -> P5 -> P6 -> P8 / Development Runtime -> P7 -> P4 / P9`.
+
+In particular, prove the shared Runtime with Svelte and Solid before implementing Vue and React. P4 remains required for the four-framework target, but it is not a prerequisite for the first Agent Runtime vertical slice. MCP remote transport follows the stable local Runtime/CLI protocol and continues to use Streamable HTTP over HTTPS; SSH is excluded.
+
+This is a planning amendment only. It does not mark any runtime phase as implemented or accepted.
