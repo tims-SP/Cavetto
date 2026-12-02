@@ -406,7 +406,7 @@ Detailed design and acceptance gates: [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBU
 | RD4 | Harden disconnect, reconnect, app-generation and multi-observer behavior | Lost transport cannot leave the VM paused indefinitely; stale commands cannot affect a new generation |
 | RD5 | Add source breakpoints, source mapping and bounded paused object expansion | Breakpoints bind to exact bundle identity; unsupported source mapping and object inspection are explicit |
 
-**Dependency rules:** D0 proves synchronous frame/scope capture; RD1 separately proves an interactive paused session. RD1 must be tested locally before any remote transport work. RD2 reuses the existing P6 endpoint and Session Lease rather than creating a debugger-only server. RD3 is the first remote milestone and uses MCP Streamable HTTP as the Agent-facing transport; SSH forwarding is an optional network-access fallback. Full UI-interaction debugging still requires P1/P2 real Host Renderer and reverse GPUI event path; Hermes scope debugging can be developed before those gates, but must not claim full UI E2E tracing until they pass.
+**Dependency rules:** D0 proves synchronous frame/scope capture; RD1 separately proves an interactive paused session. RD1 must be tested locally before any remote transport work. RD2 reuses the existing P6 endpoint and Session Lease rather than creating a debugger-only server. RD3 exposes the same operations through MCP Streamable HTTP as the remote Agent-facing transport. Full UI-interaction debugging still requires P1/P2 real Host Renderer and reverse GPUI event path; Hermes scope debugging can be developed before those gates, but must not claim full UI E2E tracing until they pass.
 
 ## 4. First vertical slice
 
