@@ -128,6 +128,8 @@ Hermes CMake defines `HERMES_ENABLE_DEBUGGER` with a default of OFF. When enable
 
 The expo/ibex pinned Linux builder accepts `--debug` and builds both the regular and lean VM archives with `HERMES_ENABLE_DEBUGGER=true` by default. The vanilla release builder instead sets `HERMES_ENABLE_DEBUGGER=false`.
 
+The pinned Hermes CMake graph confirms that the lean VM is not missing this API by design: `API/hermes/CMakeLists.txt` compiles `DebuggerAPI.cpp` and `AsyncDebuggerAPI.cpp` into `hermesapi_obj` when debugger support is enabled, and `lib/CMakeLists.txt` links `hermesapi_obj` into both `hermesvm_a` and `hermesvmlean_a`. The exact built lean archive still needs an `nm` symbol check as part of D0 preflight.
+
 Therefore:
 - use a debugger-enabled build of the exact same Hermes source commit for D0;
 - retain the lean archive if the GPUI runtime is to continue using `link-lean`;
@@ -242,15 +244,19 @@ HERMES_VERSION=d412d3bd851278712c20cca25d094e32641a0465 \
 
 The builder must produce a receipt whose source commit is exactly `d412d3bd851278712c20cca25d094e32641a0465`, whose `HERMES_ENABLE_DEBUGGER` flag is true, and whose receipt authenticates both the regular and lean VM archives plus the matching `hermesc`.
 
-This is a proposed reproducible command, not an executed build result. The builder installs a receipted debug variant under the expo/ibex checkout's Linux framework directory. When building the GPUI spike, set `HERMES_LEAN_SYS_DIR` to that install root so `hermes-lean-sys` resolves the debugger-enabled archive rather than the normal prebuilt release bundle:
+This is a proposed reproducible command, not an executed build result. The builder installs the engine under `.ibex-source/linux/Frameworks-vanilla/` and the matching host compiler under `.ibex-source/tools/hermes-vanilla/`. The GPUI crate's pinned `hermes-lean-sys` resolver expects its local engine under `linux/Frameworks-vanilla/` and compiler under `tools/hermes-vanilla/`. Stage both into that layout; do not point `HERMES_LEAN_SYS_DIR` directly at the expo/ibex engine directory because the paired compiler is outside it.
 
 ~~~bash
-HERMES_LEAN_SYS_DIR=/absolute/path/to/expo-ibex/linux/Frameworks-vanilla \
-  cargo build --manifest-path crates/hermes-gpui-spike/Cargo.toml
+rm -rf linux/Frameworks-vanilla
+mkdir -p linux tools/hermes-vanilla
+cp -a .ibex-source/linux/Frameworks-vanilla linux/
+cp .ibex-source/tools/hermes-vanilla/hermesc-linux-x64 tools/hermes-vanilla/hermesc-linux-x64
+cargo build --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml
 ~~~
 
-Verify the linked engine digest from the build output against the receipt before treating the GPUI build as using the debugger-enabled VM.
+Leave `HERMES_LEAN_SYS_DIR` unset for this repository-local layout. Verify that the resulting `HERMES_ENGINE_DIGEST` matches the receipted lean archive selected by `link-lean`, not the full archive digest.
 
+Add `/linux/Frameworks-vanilla/` and `/tools/hermes-vanilla/` to `.gitignore`; never commit generated binaries.
 ### 6.2 Compile a dedicated scope-debug HBC
 
 ~~~bash
