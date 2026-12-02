@@ -238,6 +238,16 @@ Equivalent logical requests must share validation, permission decisions, session
 
 The planned `gpui-lab` CLI and shared protocol are not implemented at this branch baseline. Do not document proposed command names as executable commands until the CLI contract and implementation exist.
 
+### 9.1 Remote debugging from an Agent
+
+Remote debugging keeps the target application's Rust endpoint private and transports the same typed Development Runtime operations to it. The first remote topology is a user-managed SSH local port forward: the Agent-side CLI/MCP client connects to a forwarded localhost port, which reaches the GPUI process's loopback-only endpoint on the target machine. The target does not expose a public Hermes debugger port and does not manage SSH credentials.
+
+A real remote debug session needs an interactive paused state, not just a copied D0 snapshot. The required sequence is: attach to an explicit target/app generation, request asynchronous pause, wait for a confirmed paused event and `pause_id`, inspect stack/scopes/locals, step or continue, and correlate each stop with Trace. D0's synchronous `debugger;` observer does not satisfy this remote-control requirement.
+
+The Agent has an Observer role by default. Pause/step/breakpoint control requires an explicit Debug Controller lease; Session Owner can grant/revoke it. One controller owns execution control at a time. Pause-scoped handles expire on resume or app-generation change. A target-owned pause lease/watchdog resumes safely after the permitted disconnect grace period, so network loss cannot freeze the app indefinitely. Remote requests never call runtime-thread-only Hermes APIs directly; the C++ adapter and Hermes owner thread process typed commands.
+
+The initial remote scope excludes arbitrary expression evaluation, local-variable writes, shell access, filesystem access, unrestricted heap dumps and public relay infrastructure. The full topology, request/error semantics and acceptance plan are in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). The design is not implemented yet.
+
 ## 10. Current repository capabilities and honest limits
 
 ### Available now
