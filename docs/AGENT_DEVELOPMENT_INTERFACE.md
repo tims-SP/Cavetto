@@ -1,6 +1,9 @@
 # Agent-Native Development Interface — Design
 
-- **Status:** Draft for review
+> **Superseded design:** Superseded for UI/component/widget test architecture by [JS_TS_UI_TESTING_SPEC.md](JS_TS_UI_TESTING_SPEC.md). Keep this file only as historical context for earlier platform-oriented ACI exploration. Do not implement its remote Probe, platform Driver, app-session or IPC design as the foundation of widget testing.
+
+
+- **Status:** Superseded — retained for historical context
 - **Version:** 0.2
 - **Repository baseline:** main at a0ae5d2ac4c4bd2c871e844ae3e4f547fdb090a5
 - **Related contracts:** [GUI Contract Protocol (GCP) 0.1](GUI_CONTRACT_SPEC.md), [Platform-Owned Test Runtime](PLATFORM_TEST_RUNTIME_SPEC.md)
