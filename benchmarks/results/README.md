@@ -50,7 +50,7 @@ All metrics below are from the single same-SHA CI run [`46897915416`](https://gi
 | `web-wasm32` | Headless Chromium SwiftShader WebGL | 12250 / 12490 | 20295 / 21830 | 30270 / 30120 | 0 / 0 | 4990 / 9200 / 45 | 27710 / 27585 | 9985 / 10430 |
 
 Notes on paired fairness:
-- **Raw framework workload**: `53,215` Svelte scene ops vs `47,137` Solid scene ops (`120` interactive `click.hbc` batches).
+- **Raw framework workload**: `53,215` Svelte scene ops vs `47,137` Solid scene ops (`120` driver-triggered `click.hbc` framework-callback batches).
 - **Equal-volume full-pipeline `matched_framework_control`**: `60 × 3 = 180` identical logical operations executed through Svelte/Solid in Hermes → JSI → Rust `Scene` → GPUI benchmark `Render` callback, eliminating natural op-count asymmetry when comparing frameworks.
 - **macOS P99 outlier fix**: Tightening the frame refresh polling cadence (`tick % 9 == 0`, 18 ms) and display wake handling brought macOS P99 down from `168,040 µs` (Svelte) / `1,181,846 µs` (Solid) on older `main` to **`16,898 / 18,742 µs`** (`arm64`) and **`18,589 / 18,826 µs`** (`x86_64` Rosetta 2), while keeping all `outliers_gt_50ms` unmasked in JSON.
 
