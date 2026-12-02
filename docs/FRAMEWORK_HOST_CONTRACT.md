@@ -1,0 +1,295 @@
+# GPUI Framework Host Contract
+
+- **Status:** Proposed v0.1 contract for implementation planning
+- **Authority:** Subordinate to AGENT_GUI_RUNTIME_ARCHITECTURE.md
+- **Consumers:** Svelte, Vue, React, Solid adapters; Rust GPUI Framework Host Renderer; Agent semantic projection
+- **Purpose:** Define the common retained UI model that all four frameworks can render through one GPUI host
+
+## 1. Contract principles
+
+1. The Scene is a project-owned retained UI model, not a browser DOM.
+2. Frameworks retain their own component, reactive, lifecycle and event semantics.
+3. Adapters translate framework renderer operations into Scene mutations.
+4. Rust renders committed Scene revisions through GPUI. It must not render a hand-picked benchmark summary.
+5. The Host Contract describes supported UI primitives and properties. It does not promise full HTML/CSS compatibility.
+6. The same Scene and Host Renderer are used for all four frameworks.
+7. Agent-facing identity and semantics are explicit; internal numeric node IDs are implementation details.
+8. Unknown elements or properties are diagnosed, not silently approximated.
+
+## 2. Existing Scene model
+
+The current Scene mutation model supports:
+- node kinds: fragment, element, text, comment;
+- create, insert/move, remove, text update, attribute update and event-presence mutations;
+- ordered parent/child relationships;
+- arbitrary JSON attribute values;
+- JS-side event listener closures retained in Hermes.
+
+This is a useful base, but it is not yet a complete Host Contract. In particular, it does not currently define:
+- accepted element names and their GPUI meaning;
+- typed layout/style properties;
+- stable public IDs versus internal numeric IDs;
+- accessibility/semantic role and state projection;
+- event payload and listener identity/lifecycle;
+- framework commit/flush boundaries;
+- actual layout bounds and frame association.
+
+## 3. Host node categories
+
+The Host Renderer maps supported Scene element names into a small set of GPUI host primitives.
+
+| Category | Initial element names / aliases | Meaning |
+|---|---|---|
+| Container | panel, div, section, container | Generic layout container |
+| Text | label, text, span, paragraph, p | Text content |
+| Button | button | Focusable and clickable control |
+| Text input | input | Single-line editable control |
+| Multiline input | textarea | Multi-line editable control |
+| Checkbox | checkbox | Boolean control |
+| Switch | switch | Boolean toggle control |
+| Image | image, img | Image content with explicit source |
+| List | list | Repeated/scrollable content container |
+| Row | row | Horizontal layout container |
+| Column | column | Vertical layout container |
+| Scroll container | scroll | Scrollable viewport |
+| Divider | divider, hr | Visual separator |
+| Spacer | spacer | Flexible or fixed empty space |
+| Fragment | fragment | Structural grouping; no visual box |
+| Comment | comment | Ignored by layout and paint |
+
+Aliases are convenience mappings to GPUI primitives. They do not imply browser default styles or browser element behavior.
+
+The first vertical slice must render the actual existing Svelte and Solid examples, including panel, label, button, list and row. Unsupported elements must produce a structured diagnostic with node ID/name/property.
+
+## 4. Typed property model
+
+Raw framework attributes remain available in Scene for adapter compatibility and diagnostics. The Host Renderer consumes a normalized typed property projection.
+
+### 4.1 Identity and semantics
+
+| Property | Type | Purpose |
+|---|---|---|
+| id | string | Stable public selector within the application |
+| role | string enum / documented extension | Semantic role |
+| name | string | Accessible/Agent-facing name |
+| label | string | Explicit control label |
+| testId | string | Stable test selector fallback |
+| disabled | boolean | Interaction state |
+| hidden | boolean | Visibility state |
+| selected | boolean | Selection state |
+| checked | boolean | Boolean selection state |
+| expanded | boolean | Expansion state |
+| value | JSON scalar | Control value |
+
+Public ID precedence: explicit public id, then explicit testId, then no public selector. Internal numeric Scene IDs must never be presented as durable public IDs.
+
+### 4.2 Layout
+
+Initial layout properties:
+
+| Property | Accepted values |
+|---|---|
+| direction | row, column |
+| display | flex, none |
+| width / height | finite number, supported length string, auto |
+| minWidth / maxWidth | finite number, supported length string |
+| minHeight / maxHeight | finite number, supported length string |
+| flex | non-negative number |
+| flexGrow / flexShrink | non-negative number |
+| gap / rowGap / columnGap | non-negative number |
+| padding | number or four-side object |
+| align | start, center, end, stretch |
+| justify | start, center, end, between, around |
+| overflow | visible, hidden, scroll |
+| clip | boolean |
+
+Length parsing must be explicit and limited to the Host Contract. Initial numeric values are GPUI logical pixels. Unsupported units are diagnostics, not silently reinterpreted values.
+
+### 4.3 Visual properties
+
+| Property | Accepted values |
+|---|---|
+| background / color | documented color forms |
+| borderColor | documented color forms |
+| borderWidth | non-negative number |
+| radius | non-negative number |
+| opacity | 0..1 |
+| fontSize | positive number |
+| fontWeight | normal, medium, semibold, bold or supported numeric weights |
+| textAlign | start, center, end |
+| lineHeight | positive number or supported multiplier |
+| fit | contain, cover, fill for image |
+
+The color parser and length parser must be shared and deterministic. Do not inherit CSS cascade, selectors, pseudo-elements or browser layout rules.
+
+### 4.4 Control properties
+
+- Button: disabled, label/name, focusability, supported click and keyboard activation.
+- Input: value, placeholder, disabled, readOnly, inputType, selection state where GPUI supports it.
+- Textarea: value, placeholder, disabled, readOnly, multiline editing.
+- Checkbox/switch: checked, disabled, label/name.
+- Image: source reference, alternative text, fit.
+- Scroll: scroll offset, viewport bounds and content bounds where exposed.
+
+Controlled values flow framework → Scene → Host Renderer. User input flows Host Renderer → Hermes framework callback → framework state → Scene. Do not mutate Scene control values directly as a substitute for framework state updates.
+
+## 5. Mutation and commit contract
+
+The existing operations remain the conceptual base:
+- Create
+- Insert / Move
+- Remove
+- Text
+- Attribute
+- Event registration state
+
+A committed batch is atomic. No partially applied batch becomes visible to the GPUI Host Renderer.
+
+Each successful commit increments a monotonic Scene revision. The Host Renderer consumes a specific committed revision. The renderer must not observe a partially applied mutation batch.
+
+The current mutation protocol has only an event-enabled boolean. The implementation must extend it carefully to represent event registration lifecycle and avoid stale callbacks after listener removal or node disposal. The exact wire encoding is an implementation decision, but it must be versioned and tested.
+
+## 6. Event contract
+
+### 6.1 Event sources
+
+Events originate from GPUI host elements after normal GPUI hit testing, focus and event routing. The host event is mapped to a Scene node ID and normalized before it crosses into Hermes.
+
+Agent actions may target:
+- a semantic public ID, resolved against current bounds;
+- an explicit window-logical point, used for custom or non-semantic content.
+
+### 6.2 Initial event types
+
+- pointer: click, down, up, move, enter, leave;
+- keyboard: key down, key up, focus in, focus out;
+- text: insert text, composition lifecycle where supported;
+- scroll: scroll delta and position;
+- controls: input/change, checked change.
+
+The initial contract must not claim full browser PointerEvent, KeyboardEvent or IME compatibility. It defines the subset the GPUI host can faithfully provide.
+
+### 6.3 Event payload
+
+Every event payload carries:
+- event type;
+- target Scene node ID;
+- stable public ID when present;
+- window ID;
+- Scene revision at hit-test time;
+- frame ID when available;
+- pointer position in window-logical coordinates when applicable;
+- key/modifier data when applicable;
+- text/value data when applicable;
+- timestamp/sequence;
+- default-prevented and propagation state where supported.
+
+### 6.4 Framework callback dispatch
+
+The JS side owns the callback closures. Rust does not serialize closures or retain JSI function values.
+
+The reverse bridge invokes a narrowly defined JS host entry point with a typed event payload. That entry point looks up the registered listener(s) and calls the framework-provided callback(s), preserving the adapter's registration/removal semantics.
+
+This callback invocation is valid only after the event was generated by the actual GPUI host interaction path. A direct Agent-to-JS listener call is not GUI E2E.
+
+Event propagation must be specified rather than assumed. P0 must decide whether the initial contract supports target-only dispatch or capture/target/bubble phases. React/Vue/Svelte/Solid adapter requirements must inform that decision before freezing the wire format.
+
+## 7. GPUI Host Renderer responsibilities
+
+The Rust Host Renderer must:
+- consume a committed Scene revision;
+- recursively map Scene nodes into GPUI elements;
+- preserve sibling order and structural fragments;
+- map supported properties to GPUI layout/style/control APIs;
+- attach internal Scene node identity to host elements;
+- register GPUI event handlers;
+- capture final layout bounds from the actual GPUI layout/prepaint lifecycle;
+- publish a revision-consistent node-to-bounds index;
+- invalidate the window after a new Scene revision;
+- report unsupported or unmeasurable nodes explicitly.
+
+The Host Renderer must not:
+- parse arbitrary HTML or CSS;
+- create a second shadow tree independent of Scene;
+- use fixed benchmark-specific fields;
+- call Hermes listeners directly during layout or paint;
+- claim layout bounds for nodes that were not laid out.
+
+## 8. Geometry and coordinate model
+
+Agent-facing bounds use window-logical coordinates, with origin at the GPUI content area's top-left. The observation includes scale factor and window dimensions.
+
+Every geometry result includes:
+- Scene revision;
+- frame ID or render generation when available;
+- bounds;
+- visibility and clipping state;
+- whether bounds are exact, approximate or unavailable.
+
+A locator resolved against revision N cannot be blindly reused after revision N+1. The runtime must re-resolve or return a stale-target error.
+
+## 9. Semantics and query contract
+
+Initial semantic roles:
+- generic, text, button, textbox, checkbox, switch, image, list, listitem, separator.
+
+Initial queries:
+- by public ID;
+- by role and accessible name;
+- by visible text;
+- by label;
+- by test ID.
+
+Queries return matching nodes and their current states. Ambiguous matches are reported; the runtime must not silently choose the first match unless the caller explicitly requests that behavior.
+
+Semantics are derived from explicit host properties and GPUI host state. They are not inferred solely from tag names or screenshots.
+
+## 10. Diagnostics and unsupported behavior
+
+Every unsupported mapping produces a structured diagnostic containing code, severity, Scene node ID, public ID if present, property/element name and explanation.
+
+Examples:
+- unsupported element;
+- unsupported property;
+- invalid property type;
+- invalid length/color;
+- missing image source;
+- duplicate public ID;
+- stale geometry;
+- node not laid out;
+- event listener missing;
+- event target removed;
+- frame capture unsupported.
+
+No silent fallback that changes semantics is allowed.
+
+## 11. Conformance cases
+
+Every framework adapter must pass the same cases:
+
+1. Create nested containers and text.
+2. Apply property updates after initial mount.
+3. Insert, move and remove keyed children.
+4. Register, replace and remove event listeners.
+5. Click a rendered button and observe framework state update.
+6. Type into a controlled text input and observe value update.
+7. Toggle checkbox/switch and observe state update.
+8. Scroll a list and inspect viewport/content geometry.
+9. Unmount a subtree and prove listeners/host mappings are released.
+10. Report unsupported element/property without corrupting the Scene.
+
+Svelte and Solid establish the initial common contract. Vue and React must implement the same contract without adding framework-specific branches to the Rust Host Renderer or Agent Runtime.
+
+## 12. Open decisions to resolve before implementation
+
+P0 must resolve these with source inspection and a minimal host-renderer prototype:
+- exact GPUI Element composition strategy for dynamic Scene children;
+- how stable Scene identity is retained through GPUI element construction and prepaint;
+- whether the first event contract needs capture/bubble phases or target-only semantics;
+- how React custom renderer event props map into the common listener registry;
+- exact style value representation (typed properties versus structured style object);
+- text input and IME support boundary;
+- whether list virtualization belongs in the first Host contract or a later extension;
+- actual frame capture path for the pinned GPUI renderer.
+
+Do not resolve these by assuming browser DOM/CSS behavior. Prototype against the pinned GPUI source and record the result.
