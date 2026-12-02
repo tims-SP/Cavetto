@@ -1,7 +1,7 @@
 # GUI Testing, Debugging and Iterative Development Plan
 
 - **Status:** Accepted plan; implementation not started by this document
-- **Version:** 0.1
+- **Version:** 0.2
 - **Scope:** Agent-controlled testing, inspection, debugging and iterative development of GPUI-hosted framework applications
 - **Parent architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Runtime design:** [Development Runtime Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
