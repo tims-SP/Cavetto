@@ -723,7 +723,7 @@ After the operation and value models are validated, add versioned Development Ru
 
 The initial result schemas are `schemas/dev-runtime/0.1/scenario-result.schema.json` and `schemas/dev-runtime/0.1/evidence-status.schema.json`. They keep Scenario Outcome and Evidence Status independent from the Agent Operation Result envelope.
 
-This is a proposed namespace, not a claim that these schema files already exist. The GCP 0.1 schemas and Agent operation-result 0.1 schema remain authoritative for their current domains until a reviewed versioned extension supersedes them.
+The Scenario Result and Evidence Status schemas listed above now exist as the initial Development Runtime result contracts. The remaining DebugValue, provider catalog, trace-event, receipt, Test Control and Scenario IR schemas are still planned and must be added only when their payloads are frozen. The GCP 0.1 schemas and Agent operation-result 0.1 schema remain authoritative for their current domains; the Agent operation-result 0.2 schema is the versioned envelope for the separated result dimensions.
 
 
 ## 17. Persistent evidence store
