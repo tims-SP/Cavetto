@@ -86,6 +86,31 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "incomplete",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "missingEvidence"
+        ],
+        "properties": {
+          "missingEvidence": {
+            "minItems": 1
+          }
+        }
+      }
     }
   ],
   "additionalProperties": false
