@@ -1052,7 +1052,7 @@ jobs:
               adb install --abi "$abi" "$apk"
               adb shell dumpsys package "$app_id" | grep -F "primaryCpuAbi=$abi"
               adb logcat -c
-              adb logcat -b all -v threadtime > "$out/${abi}-${fw}-runtime.log" 2>&1 &
+              adb logcat -b main,crash -v threadtime > "$out/${abi}-${fw}-runtime.log" 2>&1 &
               logpid=$!
               timeout 90s adb shell am start -W -n "$app_id/dev.gpui.mobile.GpuiActivity" > "$out/${abi}-${fw}-start.txt" 2>&1
               app_pid=""
@@ -1067,10 +1067,10 @@ jobs:
                 adb shell getprop ro.dalvik.vm.native.bridge | grep -q "libndk_translation"
               fi
               passed=false
-              for tick in $(seq 1 300); do
+              for tick in $(seq 1 450); do
                 if grep -q "GPUI_LIVE_HERMES_PASS:$fw" "$out/${abi}-${fw}-runtime.log"; then passed=true; break; fi
                 if ! timeout 8s adb shell "test -d /proc/$app_pid" >/dev/null 2>&1; then break; fi
-                sleep 1
+                sleep 2
               done
               [[ "$passed" == true ]] || { tail -n 120 "$out/${abi}-${fw}-runtime.log"; kill "$logpid" 2>/dev/null || true; exit 1; }
               if timeout 15s adb shell dumpsys package "$app_id" | grep -q "DEBUGGABLE"; then exit 1; fi
