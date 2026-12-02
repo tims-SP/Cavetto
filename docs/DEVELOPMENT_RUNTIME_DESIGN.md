@@ -1,10 +1,11 @@
 # GPUI Development Runtime — Design
 
 - **Status:** Proposed architecture; implementation not started
-- **Version:** 0.3
+- **Version:** 0.4
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Iteration workflow:** [Iterative Testing and Debugging Guide](./ITERATIVE_TESTING_AND_DEBUGGING.md)
+- **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Authority:** Subordinate to [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md); implementation sequencing is defined in [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md).
 - **Scope:** Self-owned development inspection, debugging, test control, exploration trace and regression scenario capabilities for Hermes-hosted frameworks rendered by GPUI.
 
@@ -96,6 +97,7 @@ Session   Inspection   Test Control      Scenario
 | Scope Debugging | Paused execution frames, scopes and local-variable access when supported |
 | Change Tracking | Watch, diff, bounded history and change provenance |
 | Execution Trace | Correlate input, callbacks, business work, dependencies, Scene commits and frames |
+| Persistent Evidence Store | Persist typed development/test evidence in one Runtime-owned local SQLite store; expose bounded queries through the shared protocol |
 | Test Control | Fixture, Mock, Hook, Route and controlled fault injection |
 | Synchronization | Stage-aware barriers, deadlines, cancellation and operation receipts |
 | Scenario Engine | Scenario IR validation, setup, execution, assertions, replay and promotion |
@@ -563,7 +565,7 @@ Cleanup behavior is declared and recorded. A failed scenario may pause and prese
 
 - Object graphs are expanded lazily with limits.
 - Watch subscriptions are opt-in and scoped.
-- Trace uses bounded in-memory retention with explicit artifact export.
+- Typed Logs, Trace, Invocation/Span, Audit, Operation/Receipt, Test Control, Scenario and assertion evidence are persisted in the Runtime-owned SQLite store. Bounded memory buffers are transient ingestion/cache layers only; they are not the durable history.
 - Large arrays and histories are paginated.
 - Scope inspection is performed at pause points or explicit checkpoints, not continuous polling.
 - Debug metadata, instrumentation and runtime overhead are measured separately for Dev, Debug and Test builds.
@@ -706,3 +708,14 @@ After the operation and value models are validated, add versioned Development Ru
 - Scenario IR and assertion/evidence results.
 
 This is a proposed namespace, not a claim that these schema files already exist. The GCP 0.1 schemas and Agent operation-result 0.1 schema remain authoritative for their current domains until a reviewed versioned extension supersedes them.
+
+
+## 17. Persistent evidence store
+
+The Development Runtime uses one local SQLite store as the durable structured evidence source across development Sessions and app Generations. It is separate from application business storage and is owned by the Rust Runtime core. Producers submit typed records through a bounded Collector/Writer path; GPUI and Hermes execution threads never perform database I/O.
+
+The store persists Logs, Trace events, selected function Invocation spans, Operation stage receipts, Audit and Test Control provenance, Observations, Scenario runs, assertion results and Artifact metadata. Execution Graph is a query projection over the shared Operation/Span/Trace records. Behavior Contracts remain explicit Scenario assertions. Neither becomes a second engine or a parallel data store.
+
+CLI, MCP and Test SDK access the same bounded Runtime query protocol. Remote clients never open or mount the SQLite file. Large binary artifacts use content-addressed files indexed by SQLite. Critical evidence must be committed before a Scenario can report PASS; required persistence failure makes the result inconclusive and sets an explicit storage-degraded state.
+
+The complete logical model, SQLite operating profile, record-loss semantics, platform strategy, retention rules and DB0–DB5 acceptance gates are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). That document is the detailed authority for storage implementation. Its design status does not imply that the store is implemented.
