@@ -435,6 +435,7 @@ jobs:
               content = content.replace(marker, marker + dependency, 1)
               manifest.write_text(content)
           PY
+          python3 tools/patch_zed_macos.py
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .zed-source
@@ -473,6 +474,7 @@ jobs:
             local use_rosetta="$6"
             for f in svelte solid; do
               caffeinate -u -t 2 || true
+              export GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK=1
               export HERMES_FRAMEWORK="$f"
               export HERMES_BOOTSTRAP_HBC="$hbc_dir/bootstrap.hbc"
               export HERMES_CLICK_HBC="$hbc_dir/click.hbc"

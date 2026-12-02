@@ -1,8 +1,98 @@
 #!/usr/bin/env python3
-"""Unified same-SHA CI artifact collector and G1-G5 acceptance matrix generator (R08 + R09)."""
+"""Unified same-SHA CI artifact collector and G1-G5 acceptance verifier (P0 #2 + R08 + R09)."""
 import argparse
 import json
 from pathlib import Path
+
+REQUIRED_LIVE_UPDATES = 120
+ALLOWED_FRAMEWORKS = ("svelte", "solid")
+
+
+def _validate_positive_num(doc: dict, field: str, path: Path) -> None:
+    val = doc.get(field)
+    if not isinstance(val, (int, float)) or isinstance(val, bool) or val <= 0:
+        raise ValueError(f"Invalid {field} in {path}: expected positive number, got {val!r}")
+
+
+def _validate_int_at_least(doc: dict, field: str, minimum: int, path: Path) -> None:
+    val = doc.get(field)
+    if not isinstance(val, int) or isinstance(val, bool) or val < minimum:
+        raise ValueError(f"Invalid {field} in {path}: expected int >= {minimum}, got {val!r}")
+
+
+def validate_cell(
+    doc: dict,
+    path: Path,
+    expected_sha: str,
+    runnable_by_triple: dict[str, dict],
+) -> dict:
+    """Validate an individual framework cell independently of the log extractor."""
+    if not isinstance(doc, dict):
+        raise ValueError(f"Metrics payload in {path} must be a JSON object")
+
+    if doc.get("schema") != "gpui-render-replay/v1":
+        raise ValueError(f"Invalid schema in {path}: {doc.get('schema')!r}")
+
+    framework = doc.get("framework")
+    if framework not in ALLOWED_FRAMEWORKS:
+        raise ValueError(f"Invalid framework in {path}: {framework!r}")
+
+    if doc.get("live_hermes_vm") is not True or doc.get("live_jsi_to_gpui") is not True:
+        raise ValueError(
+            f"Cell {path} must prove live Hermes VM + JSI/bridge "
+            f"(got live_hermes_vm={doc.get('live_hermes_vm')!r}, live_jsi_to_gpui={doc.get('live_jsi_to_gpui')!r})"
+        )
+
+    platform = doc.get("platform")
+    expected_source = "live-Hermes-WASM-in-browser" if platform == "web" else "live-Hermes-HBC-in-process"
+    if doc.get("source") != expected_source:
+        raise ValueError(f"Invalid source in {path}: expected {expected_source!r}, got {doc.get('source')!r}")
+
+    prov = doc.get("provenance")
+    if not isinstance(prov, dict):
+        raise ValueError(f"Missing provenance object in {path}")
+
+    if expected_sha and prov.get("commit_sha") != expected_sha:
+        raise ValueError(
+            f"SHA mismatch in {path}: expected {expected_sha}, got {prov.get('commit_sha')!r}"
+        )
+
+    if doc.get("build_profile") != "release" or prov.get("rust_profile") != "release":
+        raise ValueError(
+            f"Non-release profile in {path}: build_profile={doc.get('build_profile')!r}, "
+            f"rust_profile={prov.get('rust_profile')!r}"
+        )
+
+    triple = prov.get("rust_target_triple")
+    if not isinstance(triple, str) or triple not in runnable_by_triple:
+        raise ValueError(f"Unsupported or unknown rust_target_triple in {path}: {triple!r}")
+    target = runnable_by_triple[triple]
+    if target["os"] != platform:
+        raise ValueError(
+            f"Platform/triple mismatch in {path}: platform={platform!r} vs spec OS={target['os']!r} for {triple}"
+        )
+    if platform == "android" and prov.get("android_build_variant") != "release":
+        raise ValueError(
+            f"Android cell {path} must have android_build_variant='release', got {prov.get('android_build_variant')!r}"
+        )
+
+    _validate_int_at_least(doc, "scheduled_updates", REQUIRED_LIVE_UPDATES, path)
+    _validate_int_at_least(doc, "applied_updates", REQUIRED_LIVE_UPDATES, path)
+    _validate_int_at_least(doc, "interactive_hermes_mutation_batches", REQUIRED_LIVE_UPDATES, path)
+    _validate_int_at_least(doc, "render_callbacks_with_pending_update", REQUIRED_LIVE_UPDATES, path)
+
+    _validate_positive_num(doc, "p50_us", path)
+    _validate_positive_num(doc, "p95_us", path)
+    _validate_positive_num(doc, "p99_us", path)
+
+    if doc.get("gpu_present_latency_ms") is not None or doc.get("end_to_end_latency_ms") is not None:
+        raise ValueError(f"Unmeasured hardware latency must stay null in {path}")
+
+    layers = doc.get("latency_layers")
+    if isinstance(layers, dict) and layers.get("t4_gpu_present_latency_ms") is not None:
+        raise ValueError(f"Unmeasured t4_gpu_present_latency_ms must stay null in {path}")
+
+    return target
 
 
 def build_report(
@@ -12,17 +102,36 @@ def build_report(
     expected_sha: str,
     run_id: str,
 ) -> dict:
+    runnable_by_triple = {
+        t["rust_target"]: t
+        for t in spec["targets"]
+        if t.get("support_status") == "supported_build_package_run"
+    }
+
     cells = []
+    seen_cells: dict[tuple[str, str], Path] = {}
+    by_target: dict[str, dict[str, dict]] = {}
+
     for path in sorted(metrics_files):
         doc = json.loads(path.read_text(encoding="utf-8"))
-        prov = doc.get("provenance") or {}
-        if expected_sha and prov.get("commit_sha") != expected_sha:
+        target = validate_cell(doc, path, expected_sha, runnable_by_triple)
+        key = (target["id"], doc["framework"])
+        if key in seen_cells:
             raise ValueError(
-                f"SHA mismatch in {path}: expected {expected_sha}, got {prov.get('commit_sha')!r}"
+                f"Duplicate cell for target={target['id']} framework={doc['framework']}: "
+                f"{seen_cells[key]} and {path}"
             )
-        if doc.get("gpu_present_latency_ms") is not None or doc.get("end_to_end_latency_ms") is not None:
-            raise ValueError(f"Unmeasured hardware latency must stay null in {path}")
+        seen_cells[key] = path
+        by_target.setdefault(target["id"], {})[doc["framework"]] = doc
         cells.append(doc)
+
+    # Every present runnable target must have an exact paired Svelte + Solid submission.
+    for target_id, fws in sorted(by_target.items()):
+        missing = [fw for fw in ALLOWED_FRAMEWORKS if fw not in fws]
+        if missing:
+            raise ValueError(
+                f"Incomplete framework pair for target={target_id}: missing {missing}"
+            )
 
     packages = []
     for path in sorted(package_files):
@@ -40,27 +149,31 @@ def build_report(
         grouped.setdefault(key, {})[c["framework"]] = c
 
     paired_comparisons = []
-    for (plat, target, pkg_var), fws in sorted(grouped.items()):
+    for (plat, target_triple, pkg_var), fws in sorted(grouped.items()):
         sv = fws.get("svelte")
         so = fws.get("solid")
+        if sv is None or so is None:
+            raise ValueError(
+                f"Unpaired framework group ({plat}, {target_triple}, {pkg_var}): "
+                f"present={sorted(fws.keys())}"
+            )
         entry = {
             "platform": plat,
-            "rust_target": target,
+            "rust_target": target_triple,
             "package_variant": pkg_var,
-            "svelte_raw_p50_us": sv.get("p50_us") if sv else None,
-            "solid_raw_p50_us": so.get("p50_us") if so else None,
-            "svelte_matched_fw_p50_us": (sv.get("matched_framework_control") or {}).get("p50_us") if sv else None,
-            "solid_matched_fw_p50_us": (so.get("matched_framework_control") or {}).get("p50_us") if so else None,
-            "svelte_rust_ctrl_p50_us": (sv.get("matched_mutation_control") or {}).get("p50_us") if sv else None,
-            "solid_rust_ctrl_p50_us": (so.get("matched_mutation_control") or {}).get("p50_us") if so else None,
-            "svelte_p99_us": sv.get("p99_us") if sv else None,
-            "solid_p99_us": so.get("p99_us") if so else None,
-            "svelte_outliers_gt_50ms": len(sv.get("outliers_gt_50ms") or []) if sv else None,
-            "solid_outliers_gt_50ms": len(so.get("outliers_gt_50ms") or []) if so else None,
+            "svelte_raw_p50_us": sv["p50_us"],
+            "solid_raw_p50_us": so["p50_us"],
+            "svelte_matched_fw_p50_us": (sv.get("matched_framework_control") or {}).get("p50_us"),
+            "solid_matched_fw_p50_us": (so.get("matched_framework_control") or {}).get("p50_us"),
+            "svelte_rust_ctrl_p50_us": (sv.get("matched_mutation_control") or {}).get("p50_us"),
+            "solid_rust_ctrl_p50_us": (so.get("matched_mutation_control") or {}).get("p50_us"),
+            "svelte_p99_us": sv["p99_us"],
+            "solid_p99_us": so["p99_us"],
+            "svelte_outliers_gt_50ms": len(sv.get("outliers_gt_50ms") or []),
+            "solid_outliers_gt_50ms": len(so.get("outliers_gt_50ms") or []),
         }
         paired_comparisons.append(entry)
 
-    # Evaluate G1-G5 gates against spec
     def pkg_matches(t: dict, p: dict) -> bool:
         plat = p.get("platform")
         os_name = t["os"]
@@ -206,7 +319,7 @@ def main():
                 if row["g2_package_verified"] != "PASS":
                     failures.append(f"{row['id']}: g2_package_verified={row['g2_package_verified']}")
             if row["support_status"] == "supported_build_package_run":
-                if row["g3_live_run_cells"] < 2:
+                if row["g3_live_run_cells"] != 2:
                     failures.append(f"{row['id']}: g3_live_run_cells={row['g3_live_run_cells']} (expected 2)")
         if failures:
             raise SystemExit("Incomplete same-SHA acceptance matrix:\n  " + "\n  ".join(failures))

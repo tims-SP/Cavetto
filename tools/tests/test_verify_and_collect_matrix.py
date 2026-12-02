@@ -59,25 +59,138 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             res_aab = vp.verify_android_aab(aab, ["arm64-v8a", "x86_64"])
             self.assertEqual(res_aab["abis"], {"arm64-v8a": "aarch64", "x86_64": "x86_64"})
 
+    @staticmethod
+    def _make_valid_cell(
+        framework: str,
+        sha: str = "deadbeef",
+        platform: str = "linux",
+        triple: str = "x86_64-unknown-linux-gnu",
+        pkg_var: str = "linux-x86_64-release",
+        **overrides,
+    ) -> dict:
+        doc = {
+            "schema": "gpui-render-replay/v1",
+            "platform": platform,
+            "framework": framework,
+            "build_profile": "release",
+            "live_hermes_vm": True,
+            "live_jsi_to_gpui": True,
+            "source": "live-Hermes-WASM-in-browser" if platform == "web" else "live-Hermes-HBC-in-process",
+            "scheduled_updates": 120,
+            "applied_updates": 120,
+            "interactive_hermes_mutation_batches": 120,
+            "render_callbacks_with_pending_update": 120,
+            "p50_us": 1000,
+            "p95_us": 1500,
+            "p99_us": 2000,
+            "gpu_present_latency_ms": None,
+            "end_to_end_latency_ms": None,
+            "provenance": {
+                "commit_sha": sha,
+                "rust_target_triple": triple,
+                "rust_profile": "release",
+                "package_variant": pkg_var,
+                "android_build_variant": "release" if platform == "android" else None,
+            },
+        }
+        for k, v in overrides.items():
+            if k == "provenance":
+                doc["provenance"].update(v)
+            else:
+                doc[k] = v
+        return doc
+
     def test_collect_matrix_enforces_same_sha(self):
         spec = json.loads((ROOT / "matrix_spec.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            m = t / "linux-svelte-metrics.json"
-            m.write_text(json.dumps({
-                "platform": "linux",
-                "framework": "svelte",
-                "p50_us": 1000,
-                "p99_us": 2000,
-                "gpu_present_latency_ms": None,
-                "end_to_end_latency_ms": None,
-                "provenance": {"commit_sha": "deadbeef", "rust_target_triple": "x86_64-unknown-linux-gnu"},
-            }))
+            sv = t / "linux-svelte-metrics.json"
+            so = t / "linux-solid-metrics.json"
+            sv.write_text(json.dumps(self._make_valid_cell("svelte")))
+            so.write_text(json.dumps(self._make_valid_cell("solid")))
             with self.assertRaises(ValueError):
-                cm.build_report(spec, [m], [], "cafebabe", "123")
-            report = cm.build_report(spec, [m], [], "deadbeef", "123")
-            self.assertEqual(report["gates"]["g3_live_cells_passed"], 1)
+                cm.build_report(spec, [sv, so], [], "cafebabe", "123")
+            report = cm.build_report(spec, [sv, so], [], "deadbeef", "123")
+            self.assertEqual(report["gates"]["g3_live_cells_passed"], 2)
             self.assertIn("G1 / G2 / G3 / G5", cm.render_markdown(report))
+
+    def test_collect_matrix_rejects_malformed_or_incomplete_cells(self):
+        spec = json.loads((ROOT / "matrix_spec.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            sv = t / "linux-svelte-metrics.json"
+            so = t / "linux-solid-metrics.json"
+            sv.write_text(json.dumps(self._make_valid_cell("svelte")))
+            # Missing Solid pair
+            with self.assertRaisesRegex(ValueError, "Incomplete framework pair"):
+                cm.build_report(spec, [sv], [], "deadbeef", "123")
+
+            # Duplicate Svelte cell
+            sv_dup = t / "linux-svelte-dup-metrics.json"
+            sv_dup.write_text(json.dumps(self._make_valid_cell("svelte")))
+            so.write_text(json.dumps(self._make_valid_cell("solid")))
+            with self.assertRaisesRegex(ValueError, "Duplicate cell"):
+                cm.build_report(spec, [sv, sv_dup, so], [], "deadbeef", "123")
+
+            # Live Hermes / JSI falsified
+            bad_live = t / "bad-live-solid-metrics.json"
+            bad_live.write_text(json.dumps(self._make_valid_cell("solid", live_jsi_to_gpui=False)))
+            with self.assertRaisesRegex(ValueError, "live Hermes VM"):
+                cm.build_report(spec, [sv, bad_live], [], "deadbeef", "123")
+
+            # Insufficient render callbacks
+            bad_cb = t / "bad-cb-solid-metrics.json"
+            bad_cb.write_text(json.dumps(self._make_valid_cell("solid", render_callbacks_with_pending_update=119)))
+            with self.assertRaisesRegex(ValueError, "render_callbacks_with_pending_update"):
+                cm.build_report(spec, [sv, bad_cb], [], "deadbeef", "123")
+
+            # Debug build profile
+            bad_prof = t / "bad-prof-solid-metrics.json"
+            bad_prof.write_text(json.dumps(self._make_valid_cell("solid", build_profile="debug")))
+            with self.assertRaisesRegex(ValueError, "Non-release profile"):
+                cm.build_report(spec, [sv, bad_prof], [], "deadbeef", "123")
+
+            # Unsupported architecture triple / platform mismatch
+            bad_arch = t / "bad-arch-solid-metrics.json"
+            bad_arch.write_text(json.dumps(self._make_valid_cell("solid", provenance={"rust_target_triple": "aarch64-pc-windows-msvc"})))
+            with self.assertRaisesRegex(ValueError, "Unsupported or unknown rust_target_triple"):
+                cm.build_report(spec, [sv, bad_arch], [], "deadbeef", "123")
+
+            # Android debug APK variant
+            bad_and = t / "bad-and-solid-metrics.json"
+            bad_and.write_text(json.dumps(self._make_valid_cell(
+                "solid",
+                platform="android",
+                triple="aarch64-linux-android",
+                pkg_var="android-arm64-v8a-debug-apk",
+                provenance={"android_build_variant": "debug"},
+            )))
+            with self.assertRaisesRegex(ValueError, "android_build_variant='release'"):
+                cm.build_report(spec, [bad_and], [], "deadbeef", "123")
+
+            # Non-null T4 GPU present latency
+            bad_t4 = t / "bad-t4-solid-metrics.json"
+            bad_t4.write_text(json.dumps(self._make_valid_cell("solid", gpu_present_latency_ms=4.2)))
+            with self.assertRaisesRegex(ValueError, "must stay null"):
+                cm.build_report(spec, [sv, bad_t4], [], "deadbeef", "123")
+
+    def test_patch_zed_macos_idempotent(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "patch_zed_macos",
+            Path(__file__).resolve().parents[1] / "patch_zed_macos.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            win_rs = Path(tmp) / "window.rs"
+            win_rs.write_text("let metal_frames = MetalFrameSource::is_available().then(Rc::<MetalFrames>::default);\n")
+            self.assertTrue(mod.patch_gpui_macos_window(win_rs))
+            self.assertFalse(mod.patch_gpui_macos_window(win_rs))
+            self.assertIn("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", win_rs.read_text())
 
     def test_extract_gpui_replay_logcat_wrapped_json(self) -> None:
         import importlib.util
