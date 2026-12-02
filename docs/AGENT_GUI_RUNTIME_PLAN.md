@@ -3,7 +3,8 @@
 - **Status:** Planned
 - **Architecture:** [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Development Runtime design:** [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md)
-- **Version:** 0.4
+- **Version:** 0.5
+- **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Goal:** Turn the existing Hermes + shared Scene + GPUI benchmark pipeline into a real four-framework GPUI host and Agent-controlled live development loop.
 - **Rule:** Do not implement Agent APIs on top of a summary-only benchmark view. First complete the actual framework-to-GPUI render and event round trip.
@@ -254,29 +255,29 @@ This workstream implements the self-owned inspection, debugging and test-control
 
 ### D0 — Validate pinned Hermes scope-debugging feasibility
 
-**Problem:** Module-root inspection cannot expose arbitrary active local variables. The project must prove that the exact pinned VM build and its matching HBC contain usable active-frame and lexical-scope information.
+**Problem:** Module-root inspection cannot expose arbitrary active local variables. The project must prove that the exact pinned VM build and matching HBC contain usable active-frame and lexical-scope information.
 
-**Source audit result (2026-12-03):**
-- The pinned Hermes source is `d412d3bd851278712c20cca25d094e32641a0465`, selected through expo/ibex commit `24cd0ae8cdd20106bed04cd3a4a2378d1dd81995`.
-- Hermes already provides native `DebuggerAPI` and `AsyncDebuggerAPI` methods for paused stack frames, lexical scope enumeration and variable name/value retrieval.
-- The expo/ibex Linux build path can produce a debugger-enabled lean archive from the same source commit.
-- Full lexical-scope metadata requires a separate HBC build using `-Og -Xg3`; `-g3` is deprecated and `-Xg3` is incompatible with `-O`.
-- The current GPUI benchmark HBC path uses `-O` and does not request `-Xg3`; it is not a valid local-scope debug artifact.
-- The exact local archive selected by `hermes-lean-sys` must be identified from its authenticated receipt. A Git source revision alone does not prove the selected binary's debugger flag.
+**Source/API result (2026-12-03):**
+- Pinned Hermes source: `d412d3bd851278712c20cca25d094e32641a0465` via expo/ibex `24cd0ae8cdd20106bed04cd3a4a2378d1dd81995`.
+- Native `DebuggerAPI` provides paused frame, lexical scope and variable name/value inspection.
+- Hermes CMake links `hermesapi_obj` (including DebuggerAPI sources when enabled) into the lean VM target; verify the actual lean archive symbols.
+- Full lexical-scope metadata requires a dedicated `-Og -Xg3` HBC. The benchmark path remains `-O` and is unchanged.
+- The GPUI crate currently compiles `hermes_shim.cc` without the debugger header macro and has no scope-capture API. The Rust bridge and C++ runtime handle are the intended integration point.
 
-See [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) for pinned source references, constraints and the executable probe.
+**Detailed execution plan:** [D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md). Pinned source evidence: [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md).
 
-**Work:**
-- build the debugger-enabled lean archive and verify its receipt, archive digest, source commit and matching compiler;
-- compile a dedicated HBC probe with `-Og -Xg3`;
-- capture stack frames, scope counts and variable name/value pairs at a deterministic pause;
-- prove parameters, block locals and captured closure variables first;
-- copy snapshots in the C++ observer and read them from Rust only after HBC evaluation returns; never retain `ProgramState` beyond the pause or re-enter Rust with a mutable runtime borrow;
-- follow with async-after-await, optimized/missing metadata, resume correctness and performance/size measurements.
+**Work order:**
+1. Build the pinned debugger-enabled Hermes bundle and stage engine/compiler into the GPUI resolver's local layout.
+2. Verify the receipt, compiler identity, selected lean archive digest and debugger API symbols in that lean archive.
+3. Add an opt-in `scope-debug` Cargo feature; define `HERMES_ENABLE_DEBUGGER` for the C++ shim only in that profile.
+4. Compile an isolated `-Og -Xg3` probe fixture with the paired `HERMESC_PATH`; do not change `main.rs` benchmark compilation.
+5. Use synchronous Hermes `DebuggerAPI::EventObserver` for the first deterministic `debugger;` pause. Capture bounded data in C++, return Continue, and read the copied snapshot from Rust only after `eval_hbc` returns.
+6. Assert parameters, locals, nested block values, a captured closure value, explicit undefined, and successful post-pause execution.
+7. Add async/missing-metadata cases, overhead measurements and a separate manual Linux CI workflow.
 
-**Deliverable:** The source/API feasibility report is complete. The remaining deliverable is a reproducible executable probe report with actual build receipts, test output and measurements.
+**Deliverable:** The feasibility report and repository-aligned execution plan are complete. Runtime deliverable remains pending: receipted build output, dedicated HBC fixture, C++ snapshot bridge, Rust assertions and reproducible CI artifacts.
 
-**Gate:** Retrieve and assert local and closure variable names/values from the exact debugger-enabled pinned VM at a real pause; safely copy the snapshot; resume the VM and prove normal execution continues. D0 remains open until this runtime proof exists. Source inspection alone does not pass the gate.
+**Gate:** Retrieve and assert local and closure variable names/values from the exact debugger-enabled pinned lean VM at a real pause; safely copy the snapshot without Rust re-entry or retained VM pause objects; resume and prove execution continues. D0 stays open until the executable proof and required measurements exist. Source inspection and planning do not pass the implementation gate.
 
 ### D1 — Inspection core and Object Inspector
 
@@ -481,7 +482,7 @@ Existing benchmark success does not automatically pass any of these gates.
 
 | Gate | Status |
 |---|---|
-| D0 Hermes scope-debugging feasibility | Source/API audit complete; executable proof pending |
+| D0 Hermes scope-debugging feasibility | Source/API audit and execution plan complete; executable proof pending |
 | D1 Inspection core / Object Inspector | Not started |
 | D2 Svelte + Solid Inspection Adapters | Not started |
 | D3 Application Providers / Change Tracking | Not started |
