@@ -4,8 +4,8 @@
 
 - **G1 Build & Host Protocol**: 11 supported target architectures built in Release (`HEAD`-compiled HBC v99 + Rust Lean VM / WASM); 2 targets explicitly documented `unsupported` in `tools/matrix_spec.json` (`windows-arm64`, `android-armeabi-v7a`).
 - **G2 Verified Release Packages**: `19` packages verified by `tools/verify_package.py` across ELF/PE/Mach-O headers, `.app`/Universal lipo, `.apk` + multi-ABI `.aab` (non-debuggable), iOS Simulator `.app.zip`, unsigned `arm64` Device `.ipa`, and Web WASM bundle.
-- **G3 Live Hermes → GPUI Render Cells**: `18/18` cells passed across all `9` runnable OS/architecture targets × 2 frameworks (Svelte & Solid), each executing `120/120` synchronized interactive HBC/JSI updates and `120/120` update-paired `Render` callbacks with verified screenshots.
-- **G4 GPU Present & Hardware E2E**: `0/18` (`gpu_present_latency_ms = null`, `end_to_end_latency_ms = null`). Physical device hardware and `T4` display presentation remain intentionally out of scope.
+- **G3 Live Hermes → GPUI Benchmark-Render Cells**: `18/18` cells passed across all `9` runnable OS/architecture targets × 2 frameworks (Svelte & Solid), each executing `120/120` HBC-triggered framework callback updates through Hermes/JSI/Scene and `120/120` update-paired GPUI benchmark `Render` callbacks with screenshot checks. The HBC helper invokes the framework callback directly; it does not exercise a GPUI host input event or hit testing, and the native BenchView is not the complete framework Scene Host Renderer.
+- **G4 GPU Present / Physical-Hardware Display Evidence**: `0/18` (`gpu_present_latency_ms = null`, `end_to_end_latency_ms = null`). Physical device hardware and `T4` display presentation remain intentionally out of scope.
 - **G5 Backend Alignment**: Linux, Windows, macOS, Web, and iOS run official Zed `v1.30.2` GPUI (`gpui_linux`, `gpui_windows`, `gpui_macos`, `gpui_web`, `gpui_ios`). Android runs as a documented independent community backend (`gpui-mobile` `gpui-pre 0.3.6` + `android-gles-only`) — see [`docs/ANDROID_GPUI_PORTING.md`](../../docs/ANDROID_GPUI_PORTING.md).
 
 ## 1. Cross-Architecture Target & Package Matrix (G1 / G2 / G3 / G5)
@@ -28,6 +28,8 @@
 
 ## 2. Layered Raw Workload (`T0 -> T3`) & Paired Framework Comparison (`G4`)
 
+Scope boundary: these G3 cells are live runtime/benchmark integration evidence, not full interactive GPUI E2E. Real GPUI host input and complete Scene rendering are pending. See [the iterative testing and debugging guide](../../docs/ITERATIVE_TESTING_AND_DEBUGGING.md).
+
 All metrics below are from the single same-SHA CI run [`46897915416`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46897915416). Latencies are in microseconds (`µs`):
 - **T0 → T1**: Hermes JS / JSI / bridge scene commit (`t0_to_t1_scene_apply_us`)
 - **T1 → T2**: GPUI scheduler queue until `Render` callback entry (`t1_to_t2_queue_to_render_entry_us`)
@@ -49,7 +51,7 @@ All metrics below are from the single same-SHA CI run [`46897915416`](https://gi
 
 Notes on paired fairness:
 - **Raw framework workload**: `53,215` Svelte scene ops vs `47,137` Solid scene ops (`120` interactive `click.hbc` batches).
-- **Equal-volume full-pipeline `matched_framework_control`**: `60 × 3 = 180` identical logical operations executed end-to-end through Svelte/Solid in Hermes → JSI → Rust `Scene` → GPUI `Render`, eliminating natural op-count asymmetry when comparing frameworks.
+- **Equal-volume full-pipeline `matched_framework_control`**: `60 × 3 = 180` identical logical operations executed through Svelte/Solid in Hermes → JSI → Rust `Scene` → GPUI benchmark `Render` callback, eliminating natural op-count asymmetry when comparing frameworks.
 - **macOS P99 outlier fix**: Tightening the frame refresh polling cadence (`tick % 9 == 0`, 18 ms) and display wake handling brought macOS P99 down from `168,040 µs` (Svelte) / `1,181,846 µs` (Solid) on older `main` to **`16,898 / 18,742 µs`** (`arm64`) and **`18,589 / 18,826 µs`** (`x86_64` Rosetta 2), while keeping all `outliers_gt_50ms` unmasked in JSON.
 
 ## 3. Stress Benchmarks: `timed_burst` vs Zero-Delay `immediate_burst`
