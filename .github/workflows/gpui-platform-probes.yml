@@ -482,7 +482,10 @@ jobs:
           toolchain: stable
           target: aarch64-linux-android
           cache: false
-      - uses: taiki-e/install-action@cargo-ndk
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-locked-v1
       - name: Install ARM64 Android build toolchain
         timeout-minutes: 20
         shell: bash
@@ -494,6 +497,9 @@ jobs:
           set -o pipefail
           test "$license_status" -eq 0
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
       - uses: actions/cache@v4
         with:
           path: |

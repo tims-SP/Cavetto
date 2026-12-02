@@ -22,7 +22,7 @@ permissions:
   actions: read
 jobs:
   gpui-linux-window:
-    if: ${{ !inputs.live_hermes }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.live_hermes }}
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     steps:
@@ -132,7 +132,7 @@ jobs:
           retention-days: 14
 
   gpui-linux-live-hermes-window:
-    if: ${{ inputs.live_hermes }}
+    if: ${{ inputs.live_hermes || github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     steps:
