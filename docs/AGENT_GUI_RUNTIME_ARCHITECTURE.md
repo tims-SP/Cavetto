@@ -4,6 +4,7 @@
 - **Version:** 0.4
 - **Authority:** Canonical architecture for four-framework GPUI runtime and Agent-driven GUI development
 - **Scope:** Hermes-hosted Svelte, Vue, React and Solid UI rendered and interacted with through GPUI
+- **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 
 ## 1. Product goal
 
@@ -201,6 +202,7 @@ Core services:
 - Stage-aware synchronization, operation receipts and diagnostics;
 - Typed Test Control for fixtures, dependency overrides, hooks and route providers;
 - Change tracking, causal trace and artifact recording;
+- Persistent Evidence Store for typed records, operation history, assertions and artifact metadata;
 - Scenario authoring, validation, replay and promotion.
 
 The Development Runtime services are part of this same Rust control boundary, not a second runtime. Their detailed data model, safety rules and acceptance gates are defined in [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md).
@@ -266,7 +268,7 @@ All actions and observations use monotonic event sequence numbers. Stale locator
 Keep three artifacts separate:
 
 1. Live session: the current mutable application and Agent exploration context.
-2. Exploration trace: append-only evidence of operations, revisions, app generations, events, logs and image artifacts. It records what happened, not an authoritative test script.
+2. Exploration trace: append-only evidence of operations, revisions, app generations, events, logs and image artifacts. It records what happened, not an authoritative test script. The Runtime persists structured evidence in its local SQLite store; memory buffers are not the historical source of truth.
 3. Regression scenario: a deliberately reduced, independently replayed behavior with setup, typed actions, observable postconditions and deadlines.
 
 ~~~text
