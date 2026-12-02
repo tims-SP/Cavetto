@@ -1,7 +1,7 @@
 # Agent-Native GPUI Framework Runtime — Architecture
 
 - **Status:** Accepted design direction; implementation pending
-- **Version:** 0.3
+- **Version:** 0.4
 - **Authority:** Canonical architecture for four-framework GPUI runtime and Agent-driven GUI development
 - **Scope:** Hermes-hosted Svelte, Vue, React and Solid UI rendered and interacted with through GPUI
 
@@ -194,14 +194,16 @@ A missing stage is reported as pending, unsupported or failed, never inferred.
 A Rust library integrated into the same process as the GPUI app. It owns the stable control model over the live Framework Host Renderer.
 
 Core services:
-- Session and application generation;
-- Observe and semantic query;
-- Locator and geometry lookup;
-- Input/action orchestration;
-- Wait on revisions/events/frame completion;
-- Runtime diagnostics;
-- Trace and artifact recording;
-- Scenario replay/promotion later.
+- Session, application generation and controller lease;
+- Observe, semantic query, locator and geometry lookup;
+- Input/action orchestration through the real GPUI host;
+- Development inspection of framework, application and execution state;
+- Stage-aware synchronization, operation receipts and diagnostics;
+- Typed Test Control for fixtures, dependency overrides, hooks and route providers;
+- Change tracking, causal trace and artifact recording;
+- Scenario authoring, validation, replay and promotion.
+
+The Development Runtime services are part of this same Rust control boundary, not a second runtime. Their detailed data model, safety rules and acceptance gates are defined in [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md).
 
 It does not expose arbitrary Rust closures, arbitrary JavaScript evaluation, arbitrary JSI execution or shell access.
 
@@ -286,6 +288,7 @@ A one-off successful Agent operation is not a stable regression. Exploration ord
 - Replacing official Vue, React, Solid or Svelte testing frameworks.
 - A Flutter-style widget/component test framework.
 - Playwright, Appium, WebDriver, Selenium, DOM automation or browser DevTools dependencies.
+- Integration with third-party framework DevTools, CDP or external debugger/inspector products; this project owns its debugging and inspection implementation.
 - Per-platform GUI Driver hierarchy.
 - A new CSS/browser engine.
 - An LLM or autonomous planner embedded in Rust.
@@ -323,3 +326,26 @@ The benchmark view is not a general renderer. The existing direct JS dispatchEve
 Use the exact GPUI revision pinned by this repository when implementing Window, Element, LayoutId, Hitbox, focus, event and frame capture integration. Do not copy API assumptions from latest docs without source verification.
 
 Flutter WidgetTester is a reference for a compact unified interaction/observation/wait API only. Testing Library is a reference for user-facing semantic queries, not a DOM dependency. Hermes JSI host functions and runtime ownership govern the reverse event bridge.
+
+## 15. Development Runtime
+
+The Agent Runtime also owns a self-built Development Runtime for live inspection, execution diagnosis, controlled testing and regression authoring. It reuses the existing GPUI, Hermes, Framework Adapter and Scene execution path.
+
+Its scope includes:
+
+- module-root and provider-based object inspection with lazy expansion and bounded reads;
+- framework-specific inspection adapters that expose supported reactive/component state without replacing framework semantics;
+- a separately gated Hermes scope debugger for active frames and local variables;
+- watch, diff, bounded history and operation-correlated change tracking;
+- typed Fixture, Mock/Fake/Spy/Fault Injection, Hook and Route providers;
+- stage-aware barriers and operation receipts;
+- a shared Scenario IR for exploration capture, authoring, replay and promotion;
+- equivalent capabilities through CLI, MCP and Test SDK adapters over one versioned protocol.
+
+Inspection is read-only by default. Fixture preparation, dependency replacement and real UI actions remain separate operations with explicit provenance. The runtime does not expose generic application-state writes or arbitrary JavaScript/Rust execution.
+
+Local-variable debugging is a feasibility-gated Hermes extension. Debug metadata alone is not proof that active local values can be read. D0 in the implementation plan must validate the exact pinned Hermes fork before scope-debugger implementation is treated as committed.
+
+No third-party DevTools, CDP, browser automation or framework-specific inspector is a runtime dependency. The project implements these capabilities itself. See [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md) for the authoritative design and [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md) for sequencing.
+
+This is a target design, not an implementation claim. The repository baseline and unimplemented capabilities are recorded in the design document.
