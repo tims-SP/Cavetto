@@ -97,7 +97,7 @@ Session   Inspection   Test Control      Scenario
 | Scope Debugging | Paused execution frames, scopes and local-variable access when supported |
 | Change Tracking | Watch, diff, bounded history and change provenance |
 | Execution Trace | Correlate input, callbacks, business work, dependencies, Scene commits and frames |
-| Persistent Evidence Store | Persist typed development/test evidence in one Runtime-owned local SQLite store; expose bounded queries through the shared protocol |
+| Persistent Evidence Store | Persist typed development/test evidence in one local SQLite store per Project + Target Environment; each Runtime Process Instance owns a writer lane; expose bounded queries through the shared protocol |
 | Test Control | Fixture, Mock, Hook, Route and controlled fault injection |
 | Synchronization | Stage-aware barriers, deadlines, cancellation and operation receipts |
 | Scenario Engine | Scenario IR validation, setup, execution, assertions, replay and promotion |
@@ -698,7 +698,7 @@ The Development Runtime should reference GCP elements and snapshots when present
 
 `schemas/agent/0.1/operation-result.schema.json` remains the existing outer Agent operation-result envelope. Its `status` describes Operation lifecycle, but its current `ok` wording also mentions requested assertions and therefore is not sufficiently precise for the separated result model. Do not silently change the 0.1 schema or reinterpret already-emitted 0.1 payloads.
 
-The backward-compatible `schemas/agent/0.2/operation-result.schema.json` defines `ok` and `status` as Operation-only results. It may carry a separate Scenario Result and Evidence Status. An Operation can be `completed` with `ok: true` while its Scenario Outcome is `failed` or `inconclusive`; this means the operation executed successfully, not that the tested behavior passed. A Scenario may report `passed` only when every required assertion is satisfied and the required evidence plus result have committed.
+The versioned `schemas/agent/0.2/operation-result.schema.json` defines `ok` and `status` as Operation-only results. It may carry a separate Scenario Result and Evidence Status. An Operation can be `completed` with `ok: true` while its Scenario Outcome is `failed` or `inconclusive`; this means the operation executed successfully, not that the tested behavior passed. A Scenario may report `passed` only when every required assertion is satisfied and the required evidence plus result have committed.
 
 Detailed stage receipts, barriers, assertion groups and trace references remain versioned Development Runtime payloads. The 0.1 contract remains unchanged for compatibility.
 
