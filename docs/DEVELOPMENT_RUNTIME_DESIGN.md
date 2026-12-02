@@ -1,7 +1,8 @@
 # GPUI Development Runtime — Design
 
 - **Status:** Proposed architecture; implementation not started
-- **Version:** 0.2
+- **Version:** 0.3
+- **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Authority:** Subordinate to [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md); implementation sequencing is defined in [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md).
 - **Scope:** Self-owned development inspection, debugging, test control, exploration trace and regression scenario capabilities for Hermes-hosted frameworks rendered by GPUI.
@@ -251,7 +252,7 @@ D0 still requires a minimal executable experiment against the exact linked VM/co
 6. resume continues normal execution, and async/optimized/missing-metadata cases have honest capability results;
 7. runtime and build-size overhead are measured.
 
-The source/API audit is recorded in [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md). It confirms source-level capability, not a passing runtime test. D0 remains open until the executable proof is complete.
+The source/API audit is recorded in [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md). It confirms source-level capability, not a passing runtime test. D0 remains open until the executable proof is complete. The repository-specific build staging, opt-in Cargo feature, C++ observer boundary, Rust snapshot retrieval, test fixture and CI sequence are specified in [D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md).
 
 ### 5.3 Instrumentation policy
 
