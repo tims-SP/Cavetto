@@ -96,7 +96,7 @@ Every operation/evidence record should correlate where applicable:
 - `frame_id`
 - event sequence / parent event identity
 
-Do not reuse stale element references after a Scene or app generation changes. Return an explicit stale-reference error or require a fresh query.
+Do not reuse stale element references after a Scene or app generation changes. Return an explicit stale-reference error or require a fresh query. Session Controller/Owner lease acquisition and renewal are atomic Store operations with a monotonically increasing fencing token, so a stale Runtime Process Instance cannot continue controlling the Session.
 
 ### 3.1 Stage-aware operation receipts
 
