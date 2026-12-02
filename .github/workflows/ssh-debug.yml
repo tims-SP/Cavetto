@@ -49,6 +49,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.prep_mode != 'none' }}
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
       - name: Pre-stage Zed v1.30.2 & Rust toolchain (prep_mode != none)
         if: ${{ inputs.prep_mode != 'none' }}
         uses: actions/checkout@v4
@@ -64,6 +71,20 @@ jobs:
         with:
           toolchain: '1.98.1'
           cache: false
+
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ inputs.prep_mode != 'none' }}
+        with:
+          workspaces: crates/hermes-gpui-spike
+          prefix-key: hermes-hbc-spike
+          cache-on-failure: false
+
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ inputs.prep_mode != 'none' && inputs.runner == 'macos-15' }}
+        with:
+          workspaces: .zed-source
+          prefix-key: v1.30.2-ios-t4-probe
+          cache-on-failure: false
 
       - name: Prepare Apple patches, HEAD HBC & target extras
         if: ${{ inputs.prep_mode != 'none' }}
@@ -99,7 +120,7 @@ jobs:
         shell: bash
         env:
           TS_API_KEY: ${{ secrets.TS_API_KEY }}
-          RUNNER_NAME: ${{ inputs.runner }}
+          TARGET_RUNNER: ${{ inputs.runner }}
           NOTE: ${{ inputs.note }}
           RUN_ID: ${{ github.run_id }}
         run: |
@@ -110,7 +131,7 @@ jobs:
           fi
           ts_hostname="$(python3 - <<'PYHOST'
           import os, re
-          base = f"gh-{os.environ['RUNNER_NAME']}-{os.environ['RUN_ID']}"
+          base = f"gh-{os.environ['TARGET_RUNNER']}-{os.environ['RUN_ID']}"
           note = re.sub(r"[^a-z0-9-]+", "-", os.environ.get("NOTE", "").lower()).strip("-")
           label = f"{base}-{note}" if note else base
           label = re.sub(r"[^a-z0-9-]+", "-", label.lower()).strip("-")[:63].strip("-")
