@@ -271,6 +271,21 @@ The existing Web workflow uses Playwright as a CI browser harness to load the We
 
 The historical G1–G5 benchmark/acceptance status is not evidence that these Development Runtime capabilities have passed. See [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md) for their gate status.
 
+### Existing workflows for heavier checks
+
+Use the narrowest workflow that covers the changed boundary:
+
+| Workflow | Trigger / selection | Appropriate use | Important limit |
+|---|---|---|---|
+| `.github/workflows/six-platform-matrix.yml` | Push to `main` or manual dispatch | Full same-SHA G1–G5 Release build, package, live runtime/benchmark and collection gate | Expensive; not full interactive user E2E |
+| `.github/workflows/gpui-native-linux.yml` | Manual dispatch; set `live_hermes=true` for the in-process Hermes path | Focused Linux real-window/benchmark diagnosis; optional Debug package | BenchView remains a benchmark view |
+| `.github/workflows/gpui-macos-real.yml` | Manual dispatch; optional Debug package | Focused macOS real-window and runtime diagnosis | Does not prove complete Scene Host Renderer or GPUI user-input round trip |
+| `.github/workflows/gpui-windows-real.yml` | Manual dispatch; set `live_hermes=true` for the in-process Hermes path | Focused Windows real-window/benchmark diagnosis; optional Debug package | Same event/renderer boundary as above |
+| `.github/workflows/gpui-web-canvas.yml` | Manual dispatch | Web/WASM GPUI Canvas plus Chromium execution and evidence collection | Playwright is a CI harness here, not the selected product interaction runtime |
+| `.github/workflows/gpui-platform-probes.yml` | Manual dispatch; choose `live_mobile_hermes` and `live_mobile_target` for mobile execution | Focused iOS Simulator / Android emulator build and runtime probes | Emulator evidence is not physical-device acceptance |
+
+The D0 workflow `.github/workflows/hermes-scope-debugger.yml` is specified in the D0 execution plan but **does not exist yet** on this branch. Do not select a similarly named legacy Hermes workflow as a substitute for the planned receipt-verified debugger-enabled lean-VM test.
+
 ## 11. Local checks and CI interpretation
 
 For the current codebase, the relevant fast checks can be run separately:
