@@ -1,3 +1,5 @@
+import vm from "node:vm";
+import fs from "node:fs";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
   setListener,dispatchEvent,flush,findById} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
@@ -29,4 +31,63 @@ try{dispatchEvent("probe");}catch(_){missingFailed=true;}
 if(!missingFailed)throw Error("Detached target dispatch should throw");
 const extra=flush();
 if(!extra.some(x=>x[0]==="remove"&&x[1]===root.id&&x[2]===n.id))throw Error("Remove op missing");
+
+// Cross-framework semantic & matched-step parity when bundles are built
+if(fs.existsSync("dist/svelte.js")&&fs.existsSync("dist/solid.js")){
+  const runBundle=async (file)=>{
+    const batches=[], logs=[];
+    const ctx=vm.createContext({
+      console:{log:(m)=>logs.push(String(m)),warn:()=>{},error:()=>{}},
+      queueMicrotask:(cb)=>Promise.resolve().then(cb),
+      setTimeout:(cb)=>{cb();return 0;}, clearTimeout:()=>{},
+      requestAnimationFrame:(cb)=>{cb(Date.now());return 0;}, cancelAnimationFrame:()=>{},
+      gpuiEmit:(raw)=>batches.push(JSON.parse(raw)),
+    });
+    ctx.globalThis=ctx;
+    vm.runInContext(fs.readFileSync(file,"utf8"),ctx);
+    await new Promise((r)=>setImmediate(r));
+    const benchLine=logs.find((l)=>l.startsWith("BENCH_RESULT:"));
+    if(!benchLine)throw Error(file+" missing BENCH_RESULT");
+    const bench=JSON.parse(benchLine.slice("BENCH_RESULT:".length));
+    const beforeMatched=batches.length;
+    for(let s=1;s<=4;s++)await ctx.__gpuiMatchedStep(s);
+    const matchedBatches=batches.slice(beforeMatched);
+    return {scene:bench.scene,matchedBatches};
+  };
+  const normalizeScene=(node)=>{
+    if(!node||node.type==="text")return node?{type:"text",text:String(node.text??"")}:node;
+    if(node.type==="comment")return null;
+    const outChildren=[];
+    for(const child of node.children||[]){
+      const norm=normalizeScene(child);
+      if(!norm)continue;
+      if(norm.type==="text"){
+        const prev=outChildren[outChildren.length-1];
+        if(prev&&prev.type==="text"){
+          prev.text+=norm.text;
+        }else if(norm.text.trim().length>0){
+          outChildren.push({type:"text",text:norm.text});
+        }
+      }else{
+        outChildren.push(norm);
+      }
+    }
+    return {
+      type:node.type,
+      name:node.name,
+      attrs:node.attrs,
+      children:outChildren,
+    };
+  };
+  const sv=await runBundle("dist/svelte.js");
+  const so=await runBundle("dist/solid.js");
+  if(JSON.stringify(normalizeScene(sv.scene))!==JSON.stringify(normalizeScene(so.scene)))throw Error("Svelte and Solid final scenes diverged");
+  if(sv.matchedBatches.length!==4||so.matchedBatches.length!==4)throw Error("Expected 4 matched batches each");
+  for(let i=0;i<4;i++){
+    if(sv.matchedBatches[i].length!==3||so.matchedBatches[i].length!==3)throw Error("Matched batch op count mismatch");
+    const typesSv=sv.matchedBatches[i].map((op)=>op[0]).sort().join(",");
+    const typesSo=so.matchedBatches[i].map((op)=>op[0]).sort().join(",");
+    if(typesSv!==typesSo||typesSv!=="attr,text,text")throw Error("Matched op types mismatch: "+typesSv+" vs "+typesSo);
+  }
+}
 console.log("GPUI_MUTATION_PROTOCOL_OK");

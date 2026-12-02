@@ -1,11 +1,9 @@
-# Acceptance and metrics
+# Acceptance Gates (G1–G5) & Verification Rules
 
-1. Both frameworks compile with a real custom renderer and no DOM globals.
-2. Both generate and update a genuine host scene tree, identical final state and 48 physical rows.
-3. Node is a diagnostic only: precompiled HBC MUST execute in real Ibex2 native Hermes.
-4. Each of the six platforms must separately report BUILD, RUN, and GPUI RENDER with screenshot/pixel proof. Build-only is not render.
-5. Within-platform paired measurements only; never compare absolute times from different hardware as framework rankings.
-6. Collect raw JSON, mutations, startup, memory, draw latency and frame percentiles if and when available. Missing values = not measured.
-7. Web must use Hermes VM Wasm, not substitute the browser V8 as the JS runtime.
-8. Android needs a real backend and compatible runner. No fake Android pass.
-9. Archived Hermes-only baseline: Native https://github.com/tims-SP/rust-gpui-demo/actions/runs/45173224108 ; Web https://github.com/tims-SP/rust-gpui-demo/actions/runs/45187557146
+Treat each acceptance gate independently; never reuse an earlier gate as proof of a later gate, and never fill unmeasured fields (`gpu_present_latency_ms`, `end_to_end_latency_ms`, `t4_gpu_present_latency_ms` remain strictly `null`). Physical device runs are excluded from CI acceptance scope.
+
+- **G1 — Cross-Architecture Build & Target Matrix (`tools/matrix_spec.json`)**: Every target OS × CPU architecture (`linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-arm64`, `macos-x86_64`, `ios-arm64-sim`, `ios-x86_64-sim`, `ios-arm64-device`, `android-arm64-v8a`, `android-x86_64`, `web-wasm32`) builds in Release mode from the same `HEAD` commit SHA, while `windows-arm64` and `android-armeabi-v7a` are explicitly marked `unsupported` (no prebuilt `hermes-lean-sys` archives).
+- **G2 — Independent Package & Binary Verification (`tools/verify_package.py`)**: Every deliverable package is checked for exact binary architecture (ELF / PE / Mach-O + `lipo` Universal / Android APK & AAB multi-ABI ELF / WASM magic), non-debuggable signing (`aapt2` + `apksigner` / `jarsigner`), iOS `Info.plist` bundle IDs, and valid `v99` HBC headers (`bootstrap`, `click`, `dynamic_step`, `matched_step`, `svelte`, `solid`).
+- **G3 — Live Hermes → Scene → GPUI Render Parity**: Every runnable target executes both Svelte 5 and Solid custom renderers inside persistent Hermes Lean VMs (`link-lean`) / WASM with `120/120` synchronized click-driven JSI → `Render` callbacks (`live_hermes_vm: true`, `live_jsi_to_gpui: true`) plus pixel-verified screenshots.
+- **G4 — Paired Statistics, Layered Timing & Honest Stress Bounds**: Reports record full statistics (`p50_us`, `p90_us`, `p95_us`, `p99_us`, `max_us`, `mean_us`, `stddev_us`), preserve all outliers (`outliers_gt_50ms`), separate `matched_framework_control` (equal-volume Svelte vs Solid renderers) from `matched_mutation_control`, separate `timed_burst` from zero-delay `immediate_burst`, and report layered timestamps (`T0->T1`, `T0->T2`, `T2->T3`, `T0->T3`, `T4=null`).
+- **G5 — Backend Tier & Same-SHA Unity (`tools/collect_matrix.py`)**: All collected metrics and packages must carry matching `commit_sha` from the same `six-platform-matrix` CI run, distinguishing official Zed `v1.30.2` backends (Linux, Windows, macOS, iOS, Web) from the bounded community Android backend (`gpui-mobile` / `gpui-pre 0.3.6` GLES-only).

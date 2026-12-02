@@ -46,4 +46,19 @@ export async function runBenchmark(framework,settle){
     const batch=flush();
     console.log("HERMES_DYNAMIC_RESULT:"+framework+":"+op+":"+batch.length);
   };
+  globalThis.__gpuiMatchedInit=async function(){
+    globalThis.__gpuiDrive("theme","light");
+    globalThis.__gpuiDrive("counter",256);
+    await settle();
+    flush();
+  };
+  globalThis.__gpuiMatchedStep=async function(stepIndex){
+    const idx=Number(stepIndex)||1;
+    globalThis.__gpuiDrive("theme",idx%2===1?"dark":"light");
+    globalThis.__gpuiDrive("counter",256+(idx%2));
+    dispatchEvent("event-button");
+    await settle();
+    const batch=flush();
+    if(batch.length!==3)throw Error("matched step expected 3 ops, got "+batch.length);
+  };
 }

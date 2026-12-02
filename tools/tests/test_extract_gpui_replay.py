@@ -93,6 +93,22 @@ class TestExtract(unittest.TestCase):
                 "iterations": 60, "ops_per_step": 4, "total_ops": 240,
                 "render_samples": 60, "p50_us": 120, "p95_us": 220, "p99_us": 300,
             },
+            matched_framework_control={
+                "iterations": 60, "ops_per_step": 3, "total_ops": 180,
+                "render_samples": 60, "p50_us": 140, "p95_us": 240, "p99_us": 320,
+            },
+            stress_benchmarks={
+                "timed_burst": {"batches_submitted": 60, "dropped_or_overwritten": 0},
+                "immediate_burst": {"batches_submitted": 120, "dropped_or_overwritten": 0},
+            },
+            latency_layers={
+                "t0_to_t1_scene_apply_us": {"count": 120, "p50_us": 15},
+                "t0_to_t2_jsi_to_render_entry_us": {"count": 120, "p50_us": 200},
+                "t2_to_t3_render_body_us": {"count": 120, "p50_us": 80},
+                "t0_to_t3_jsi_to_render_complete_us": {"count": 120, "p50_us": 280},
+                "t4_gpu_present_latency_ms": None,
+                "end_to_end_latency_ms": None,
+            },
             continuous_stress={
                 "batches_submitted": 120, "render_callbacks_observed": 24,
                 "max_queue_depth": 5, "coalesced_updates": 96,
@@ -111,6 +127,7 @@ class TestExtract(unittest.TestCase):
     def test_extended_live_record_ok(self):
         parsed = mod.extract(self._extended_live(), "svelte")
         self.assertEqual(parsed["matched_mutation_control"]["total_ops"], 240)
+        self.assertEqual(parsed["matched_framework_control"]["total_ops"], 180)
         self.assertEqual(len(parsed["dynamic_workload_breakdown"]), 8)
 
     def test_extended_rejects_bad_control_ops(self):
@@ -118,6 +135,17 @@ class TestExtract(unittest.TestCase):
             mod.extract(self._extended_live(matched_mutation_control={
                 "iterations": 60, "ops_per_step": 4, "total_ops": 120,
                 "render_samples": 60, "p50_us": 100, "p95_us": 200, "p99_us": 300,
+            }), "svelte")
+
+    def test_extended_rejects_non_null_t4_gpu_present(self):
+        with self.assertRaises(ValueError):
+            mod.extract(self._extended_live(latency_layers={
+                "t0_to_t1_scene_apply_us": {"count": 120},
+                "t0_to_t2_jsi_to_render_entry_us": {"count": 120},
+                "t2_to_t3_render_body_us": {"count": 120},
+                "t0_to_t3_jsi_to_render_complete_us": {"count": 120},
+                "t4_gpu_present_latency_ms": 1.5,
+                "end_to_end_latency_ms": None,
             }), "svelte")
 
     def test_extended_rejects_bad_stress_coalesce(self):

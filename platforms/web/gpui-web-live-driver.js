@@ -121,6 +121,7 @@
       [framework + ".hbc", "/app.hbc"],
       ["click.hbc", "/click.hbc"],
       ["dynamic_step.hbc", "/dynamic_step.hbc"],
+      ["matched_step.hbc", "/matched_step.hbc"],
     ];
     for (const [url, target] of files) {
       const resp = await fetch("./" + url);
@@ -196,17 +197,54 @@
       );
     }
 
-    // Phase 3 (control) runs on the Rust side; wait for Phase 4 (continuous stress)
-    await waitForState(bindings, (st) => st.phase === "stress", 30000, "stress phase");
+    // Phase 3 (Rust host control) runs on Rust side; wait for Phase 4 (matched_framework)
+    await waitForState(bindings, (st) => st.phase === "matched_framework", 30000, "matched_framework phase");
+    for (let i = 0; i < 60; i++) {
+      const before = JSON.parse(bindings.gpui_web_get_state());
+      const expectedMatched = (before.matched_samples || 0) + 1;
+      const t0 = performance.now();
+      const rcMatched = vm.ccall("hermes_run_hbc_file", "number", ["string"], ["/matched_step.hbc"]);
+      const evalUs = Math.max(1, Math.round((performance.now() - t0) * 1000));
+      if (typeof bindings.gpui_web_record_matched_eval_us === "function") {
+        bindings.gpui_web_record_matched_eval_us(evalUs);
+      }
+      if (rcMatched === -6) {
+        throw new Error("matched_step.hbc failed at step " + (i + 1) + ": " + errs.join("\n"));
+      }
+      if (errs.length > 0) {
+        throw new Error("Hermes matched_step stderr: " + errs.join("\n"));
+      }
+      await waitForState(
+        bindings,
+        (st) => (st.matched_samples || 0) >= expectedMatched,
+        8000,
+        "matched render sample " + (i + 1)
+      );
+    }
+
+    // Phase 5a: Timed burst (60 batches at 2ms interval)
+    await waitForState(bindings, (st) => st.phase === "timed_burst", 30000, "timed_burst phase");
+    for (let i = 0; i < 60; i++) {
+      const rcClick = vm.ccall("hermes_run_hbc_file", "number", ["string"], ["/click.hbc"]);
+      if (rcClick === -6) {
+        throw new Error("timed click.hbc failed at step " + (i + 1) + ": " + errs.join("\n"));
+      }
+      if (errs.length > 0) {
+        throw new Error("Hermes timed stderr: " + errs.join("\n"));
+      }
+      await sleep(2);
+    }
+
+    // Phase 5b: Immediate zero-delay unthrottled burst (120 batches pushed synchronously without sleep)
+    await waitForState(bindings, (st) => st.phase === "immediate_burst", 30000, "immediate_burst phase");
     for (let i = 0; i < 120; i++) {
       const rcClick = vm.ccall("hermes_run_hbc_file", "number", ["string"], ["/click.hbc"]);
       if (rcClick === -6) {
-        throw new Error("stress click.hbc failed at step " + (i + 1) + ": " + errs.join("\n"));
+        throw new Error("immediate click.hbc failed at step " + (i + 1) + ": " + errs.join("\n"));
       }
       if (errs.length > 0) {
-        throw new Error("Hermes stress stderr: " + errs.join("\n"));
+        throw new Error("Hermes immediate stderr: " + errs.join("\n"));
       }
-      await sleep(0);
     }
     await waitForState(bindings, (st) => st.phase === "done", 30000, "benchmark completion");
   }

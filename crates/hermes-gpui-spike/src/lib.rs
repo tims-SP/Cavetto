@@ -89,12 +89,19 @@ use std::{panic::{catch_unwind, AssertUnwindSafe}, time::Instant};
 pub const ENGINE_DIGEST: &str = env!("HERMES_ENGINE_DIGEST");
 pub const BYTECODE_VERSION: &str = env!("HERMES_BYTECODE_VERSION");
 
+#[derive(Clone, Copy, Debug)]
+pub struct PendingTiming {
+    pub t0_jsi_entry: Instant,
+    pub t1_scene_commit: Instant,
+    pub apply_us: u64,
+}
+
 #[derive(Default)]
 struct MutationState {
     scene: Scene,
     batches: usize,
     error: Option<String>,
-    pending_at: Option<Instant>,
+    pending_timing: Option<PendingTiming>,
 }
 
 unsafe extern "C" fn apply_mutation_batch(
@@ -103,9 +110,8 @@ unsafe extern "C" fn apply_mutation_batch(
     length: usize,
 ) -> i32 {
     if user_data.is_null() || payload.is_null() { return 1; }
-    // Start timing at the Rust JSI callback boundary, before JSON decoding or
-    // Scene application, so the later GPUI Render sample includes bridge work.
-    let callback_started_at = Instant::now();
+    // T0: JSI gpuiEmit callback entry, before JSON decoding or Scene application.
+    let t0_jsi_entry = Instant::now();
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let state = &mut *(user_data as *mut MutationState);
         let bytes = std::slice::from_raw_parts(payload, length);
@@ -113,7 +119,14 @@ unsafe extern "C" fn apply_mutation_batch(
         let batch = parsed.as_array().ok_or_else(|| "mutation payload must be an array".to_string())?;
         state.scene.apply_batch(batch)?;
         state.batches += 1;
-        state.pending_at = Some(callback_started_at);
+        // T1: Scene commit completion (decoded typed Mutations applied transactionally).
+        let t1_scene_commit = Instant::now();
+        let apply_us = t1_scene_commit.duration_since(t0_jsi_entry).as_micros() as u64;
+        state.pending_timing = Some(PendingTiming {
+            t0_jsi_entry,
+            t1_scene_commit,
+            apply_us,
+        });
         Ok::<(), String>(())
     }));
     match outcome {
@@ -154,12 +167,28 @@ impl SceneRuntime {
         Ok(result)
     }
 
+    /// Evaluates HBC bytecode and returns `(eval_total_us, PendingTiming)` so callers
+    /// can separate framework JS/JSI execution time from T0->T1 decode+Scene apply time.
+    pub fn eval_hbc_timed(&mut self, bytecode: &[u8]) -> Result<(u64, Option<PendingTiming>), String> {
+        self.state.pending_timing = None;
+        let eval_start = Instant::now();
+        let _ = self.eval_hbc(bytecode)?;
+        let eval_total_us = eval_start.elapsed().as_micros() as u64;
+        let pending = self.state.pending_timing.take();
+        Ok((eval_total_us, pending))
+    }
+
     pub fn snapshot(&self) -> Result<Value, String> {
         if let Some(error) = &self.state.error { return Err(error.clone()); }
         self.state.scene.snapshot()
     }
 
-    pub fn take_pending_at(&mut self) -> Option<Instant> { self.state.pending_at.take() }
+    pub fn take_pending_timing(&mut self) -> Option<PendingTiming> {
+        self.state.pending_timing.take()
+    }
+    pub fn take_pending_at(&mut self) -> Option<Instant> {
+        self.state.pending_timing.take().map(|t| t.t0_jsi_entry)
+    }
     pub fn batches(&self) -> usize { self.state.batches }
     pub fn operations(&self) -> usize { self.state.scene.operations() }
     pub fn node_count(&self) -> usize { self.state.scene.node_count() }

@@ -40,19 +40,21 @@ Compare `gpui-mobile` (`src/android/{mod,jni,host,platform,window,display,dispat
 
 | Component | `gpui-mobile` (`gpui-pre 0.3.6`) | Required for Zed `v1.30.2` `gpui_android` |
 |---|---|---|
-| Entry & Event Loop | `android-activity = "0.6"` (`native-activity`), `gpui_android_main()` spawned thread + NDK `ALooper` / `AChoreographer` | `android-activity` (prefer `game-activity` or `native-activity` bridge) polling `PollEvent::Main(MainEvent::...)` and waking `ForegroundExecutor` via `ALooper_wake` |
-| `gpui::Platform` trait | `gpui-pre = "=0.3.6"` `Platform` | Align method signatures to Zed `v1.30.2` `gpui::Platform` (including `Capabilities`, `WindowOptions`, executor spawning, clipboard/text system) |
-| `gpui::PlatformWindow` | Wraps `ndk::native_window::NativeWindow` + `WgpuRenderer` (`gpui-pre-wgpu 0.3.6`) | Wrap `NativeWindow` lifecycle (`InitWindow` / `WindowResized` / `TermWindow` surface suspend/resume) + Zed `v1.30.2` `gpui_wgpu::WgpuRenderer` |
+| Entry & Event Loop | `android-activity = "0.6"` (`native-activity`), `gpui_android_main()` spawned thread + NDK `ALooper` / `AChoreographer` | `android-activity` (`game-activity` or `native-activity` bridge) polling `PollEvent::Main(MainEvent::...)` and waking `ForegroundExecutor` via `ALooper_wake` |
+| `gpui::Platform` trait | `gpui-pre = "=0.3.6"` `Platform` | Align method signatures to Zed `v1.30.2` `gpui::Platform` (`Capabilities`, `WindowOptions`, executor spawning, clipboard/text system) |
+| `gpui::PlatformWindow` | Wraps `ndk::native_window::NativeWindow` + `WgpuRenderer` (`gpui-pre-wgpu 0.3.6`) | Wrap `ANativeWindow` lifecycle (`InitWindow` / `WindowResized` / `TermWindow` surface suspend & WGPU surface recreation on background/foreground) + Zed `v1.30.2` `gpui_wgpu::WgpuRenderer` |
 | `gpui::PlatformDisplay` | `AndroidDisplay` backed by `NativeWindow` + DPI scale (`AConfiguration_getDensity`) | Map `NativeWindow` dimensions + density to Zed `v1.30.2` `PlatformDisplay` & `Bounds<Pixels>` |
-| Frame Pacing | `AChoreographer_postFrameCallback` (`frame_source.rs`) driving `request_frame_callback` | Wire `AChoreographer` callback to Zed `v1.30.2` `PlatformWindow::on_request_frame` (analogous to `CADisplayLink` in `gpui_ios`) |
+| Frame Pacing | `AChoreographer_postFrameCallback64` (`frame_source.rs`) driving `request_frame_callback` | Wire NDK `AChoreographer` VSync callback to Zed `v1.30.2` `PlatformWindow::on_request_frame` (analogous to `CADisplayLink` in `gpui_ios`), re-arming only while animations/dirty frames are active |
 | Text System | `cosmic-text` via `gpui-pre-wgpu` | Reuse `gpui_wgpu::CosmicTextSystem` without `font-kit` |
-| Soft Keyboard & IME | `GpuiActivity.java` JNI bridge + `text_input.rs` | JNI/NDK `InputConnection` + `on_input` mapping to Zed `v1.30.2` `PlatformInput` / `InputHandler` |
+| Soft Keyboard & IME | `GpuiActivity.java` JNI bridge + `text_input.rs` | Java/Kotlin `InputConnection` + `InputMethodManager` JNI bridge mapping composing regions, commitText, and key events to Zed `v1.30.2` `PlatformInput` / `InputHandler` |
 
 ---
 
 ## 3. Porting Cost & Boundary Policy
 
-1. **Estimated Porting Scope**: ~1,800–2,500 LOC of Rust (`crates/gpui_android`) + minimal `AndroidManifest` / `Activity` Kotlin/Java IME glue + a 1-line `target_os = "android"` arm in `gpui_platform` + backend fallback option in `gpui_wgpu`.
-2. **Compatibility Acceptance Boundary**:
+1. **Estimated Porting Scope**: ~1,800–2,500 LOC of Rust (`crates/gpui_android`) + minimal `AndroidManifest` / `Activity` Kotlin/Java `InputConnection` IME glue + a 1-line `target_os = "android"` arm in `gpui_platform` + runtime `GLES`/`Vulkan` backend selection in `gpui_wgpu`.
+2. **Compatibility & Multi-ABI Acceptance Boundary**:
    - Until `gpui_android` exists on Zed `v1.30.2`, Android **must not** be reported as sharing the same GPUI core implementation as Linux/Windows/macOS/Web/iOS.
-   - Android CI builds both Rust (`--release --lib`) and Android Gradle (`:app:assembleRelease` signed with ephemeral CI Release keystore, `android:debuggable="false"`), and records `gpui_backend: "gpui-mobile-gpui-pre-0.3.6-android-gles-only"` alongside full build provenance in every metrics JSON.
+   - Android CI builds both Rust (`--release --lib` for `arm64-v8a` via `aarch64-linux-android` and native `x86_64` via `x86_64-linux-android` + `expo/ibex v7`) and Android Gradle (`:app:assembleRelease` APKs + multi-ABI `:app:bundleRelease` `.aab`, signed with ephemeral CI Release keystore and verified non-debuggable via `aapt2` and `apksigner`).
+   - CI executes **both** `arm64-v8a` (under KVM `x86_64` + `libndk_translation` Native Bridge) and `x86_64` (native KVM `x86_64` without `libndk_translation`), recording `gpui_backend: "gpui-mobile-gpui-pre-0.3.6-android-gles-only"` and explicit `rust_target_triple` / `package_variant` provenance in every metrics JSON.
+   - `armeabi-v7a` (`armv7-linux-androideabi`) is explicitly marked `unsupported` because `hermes-lean-sys` (`expo/ibex` `v5`/`v7`) ships no prebuilt `armv7-linux-androideabi` Hermes archive.

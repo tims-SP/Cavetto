@@ -1,25 +1,5 @@
 name: Real GPUI Web Canvas from Hermes Svelte and Solid scenes
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/gpui-web-canvas.yml'
-      - 'platforms/web/gpui-web-scene.rs'
-      - 'platforms/web/gpui-web-scene.html'
-      - 'platforms/web/gpui-web-live-driver.js'
-      - 'platforms/web/bootstrap-web.js'
-      - 'platforms/web/verify-gpui-canvas.py'
-      - 'platforms/web/verify-gpui-live.py'
-      - 'tools/extract-gpui-web.py'
-      - 'crates/hermes-gpui-spike/click.js'
-      - 'crates/hermes-gpui-spike/dynamic_step.js'
-      - 'crates/ui-mutation/**'
-      - 'apps/**'
-      - 'shared/**'
-      - 'renderers/**'
-      - 'tools/build.mjs'
-      - 'package.json'
-      - 'package-lock.json'
   workflow_dispatch:
 permissions:
   contents: read
@@ -96,6 +76,8 @@ jobs:
             -out results/hermes-web/live/click.hbc crates/hermes-gpui-spike/click.js
           .hermes-host/bin/hermesc -O -emit-binary \
             -out results/hermes-web/live/dynamic_step.hbc crates/hermes-gpui-spike/dynamic_step.js
+          .hermes-host/bin/hermesc -O -emit-binary \
+            -out results/hermes-web/live/matched_step.hbc crates/hermes-gpui-spike/matched_step.js
           for f in svelte solid; do
             .hermes-host/bin/hermesc -O -emit-binary \
               -out "results/hermes-web/live/$f.hbc" "dist/$f.js"
@@ -138,6 +120,7 @@ jobs:
           cp results/hermes-web/live/bootstrap.hbc "$dist/bootstrap.hbc"
           cp results/hermes-web/live/click.hbc "$dist/click.hbc"
           cp results/hermes-web/live/dynamic_step.hbc "$dist/dynamic_step.hbc"
+          cp results/hermes-web/live/matched_step.hbc "$dist/matched_step.hbc"
           cp results/hermes-web/live/svelte.hbc "$dist/svelte.hbc"
           cp results/hermes-web/live/solid.hbc "$dist/solid.hbc"
           ls -lh "$dist/"

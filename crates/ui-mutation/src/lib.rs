@@ -732,4 +732,93 @@ mod tests {
         assert_eq!(scene.operations(), init_ops + 40);
         assert_eq!(scene.snapshot().unwrap()["children"][0]["attrs"]["theme"], "light");
     }
+
+    #[test]
+    fn malformed_json_inputs_are_rejected_without_side_effects() {
+        let bad_cases = vec![
+            json!(42),
+            json!("create"),
+            json!([]),
+            json!(["create", 1, "element"]),
+            json!(["create", "not-an-id", "element", "div", ""]),
+            json!(["insert", 1, 2, "bad-anchor"]),
+            json!(["remove", 1]),
+            json!(["text", 2, 123]),
+            json!(["attr", 2, 99, "v"]),
+            json!(["event", 2, "click", "yes"]),
+            json!(["unknown_op", 1]),
+            json!({"op": "create", "kind": "element"}),
+            json!({"op": "insert", "parent": 1, "id": 2, "before": "bad"}),
+            json!({"op": "remove", "parent": "bad", "id": 2}),
+            json!({"op": "text", "id": 2, "value": 99}),
+            json!({"op": "attr", "id": 2}),
+            json!({"op": "event", "id": 2, "event": "click", "enabled": 1}),
+            json!({"op": "bogus"}),
+        ];
+        for bad in bad_cases {
+            assert!(
+                Mutation::from_json(&bad).is_err(),
+                "expected malformed mutation to fail: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn deep_nested_tree_boundary_attrs_and_adversarial_rollback() {
+        let mut scene = Scene::default();
+        let mut init = vec![
+            Mutation::Create { id: 1, kind: "fragment".into(), name: String::new(), text: String::new() },
+        ];
+        // Depth-32 linear chain of elements + leaf text node
+        for depth in 2..=33u64 {
+            init.push(Mutation::Create {
+                id: depth,
+                kind: "element".into(),
+                name: "box".into(),
+                text: String::new(),
+            });
+            init.push(Mutation::Insert { parent: depth - 1, id: depth, before: None });
+        }
+        init.push(Mutation::Create {
+            id: 34,
+            kind: "text".into(),
+            name: String::new(),
+            text: String::new(), // empty string text boundary
+        });
+        init.push(Mutation::Insert { parent: 33, id: 34, before: None });
+        init.push(Mutation::Attribute {
+            id: 33,
+            key: "".into(),
+            value: Some(json!("empty-key-allowed")),
+        });
+        init.push(Mutation::Attribute {
+            id: 33,
+            key: "nonexistent".into(),
+            value: None, // deleting absent key is an idempotent no-op
+        });
+        scene.apply_mutations(&init).unwrap();
+        assert_eq!(scene.node_count(), 34);
+
+        // Verify comment nodes also accept Text updates
+        scene
+            .apply_mutations(&[
+                Mutation::Create { id: 35, kind: "comment".into(), name: String::new(), text: "c1".into() },
+                Mutation::Insert { parent: 2, id: 35, before: None },
+                Mutation::Text { id: 35, value: "c2".into() },
+            ])
+            .unwrap();
+
+        // Failing batch after structural insert/remove/attr/text must roll back every field and op count
+        let snap_before = scene.snapshot().unwrap();
+        let ops_before = scene.operations();
+        let failing = vec![
+            Mutation::Attribute { id: 2, key: "theme".into(), value: Some(json!("dark")) },
+            Mutation::Text { id: 34, value: "mutated-leaf".into() },
+            Mutation::Remove { parent: Some(2), id: 35 },
+            Mutation::Insert { parent: 33, id: 2, before: None }, // deep ancestor cycle!
+        ];
+        assert!(scene.apply_mutations(&failing).is_err());
+        assert_eq!(scene.operations(), ops_before);
+        assert_eq!(scene.snapshot().unwrap(), snap_before);
+    }
 }

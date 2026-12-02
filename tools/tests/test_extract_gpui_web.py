@@ -72,6 +72,22 @@ class Tests(unittest.TestCase):
                 "iterations": 60, "ops_per_step": 4, "total_ops": 240,
                 "render_samples": 60, "p50_us": 1000, "p95_us": 2000, "p99_us": 3000,
             },
+            "matched_framework_control": {
+                "iterations": 60, "ops_per_step": 3, "total_ops": 180,
+                "render_samples": 60, "p50_us": 1100, "p95_us": 2100, "p99_us": 3100,
+            },
+            "stress_benchmarks": {
+                "timed_burst": {"batches_submitted": 60, "dropped_or_overwritten": 0},
+                "immediate_burst": {"batches_submitted": 120, "dropped_or_overwritten": 0},
+            },
+            "latency_layers": {
+                "t0_to_t1_scene_apply_us": {"count": 120, "p50_us": 50},
+                "t0_to_t2_jsi_to_render_entry_us": {"count": 120, "p50_us": 1000},
+                "t2_to_t3_render_body_us": {"count": 120, "p50_us": 200},
+                "t0_to_t3_jsi_to_render_complete_us": {"count": 120, "p50_us": 1200},
+                "t4_gpu_present_latency_ms": None,
+                "end_to_end_latency_ms": None,
+            },
             "continuous_stress": {
                 "batches_submitted": 120, "render_callbacks_observed": 20,
                 "max_queue_depth": 6, "coalesced_updates": 100,
@@ -86,6 +102,7 @@ class Tests(unittest.TestCase):
         }
         res = module.extract(doc(ext), "svelte")
         self.assertEqual(res["continuous_stress"]["batches_submitted"], 120)
+        self.assertEqual(res["matched_framework_control"]["total_ops"], 180)
 
     def test_live_wasm_extended_rejects_bad_dynamic(self):
         bad = {

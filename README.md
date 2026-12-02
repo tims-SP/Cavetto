@@ -1,23 +1,24 @@
 # Hermes GPUI six-platform comparison (Svelte 5 versus Solid)
 
-`main` aligns official GPUI targets onto Zed `v1.30.2`, runs native Hermes in Lean VM (`link-lean`) and browser Hermes in WASM, uses typed `Mutation` enum with transactional batch rollback (`crates/ui-mutation`), migrates iOS from community `gpui-mobile` to official Zed `gpui_ios`, builds signed Release APKs (`:app:assembleRelease`) for Android with automatic `main` CI verification, and records raw, dynamic-breakdown, matched-control, and continuous-stress benchmark metrics with explicit provenance.
+`main` aligns official GPUI targets onto Zed `v1.30.2`, runs native Hermes in Lean VM (`link-lean`) and browser Hermes in WASM, uses typed `Mutation` enum with transactional batch rollback (`crates/ui-mutation`), integrates official Zed `gpui_ios`, builds Release OS × CPU architecture packages across all six platforms via a single same-SHA matrix workflow (`.github/workflows/six-platform-matrix.yml`), and enforces G1–G5 acceptance gates (`tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_matrix.py`).
 
 ## Current implemented scope
 
 - **Frameworks**: Svelte 5.59 experimental custom renderer (`adapters/svelte`) and SolidJS 1.9.15 universal renderer (`adapters/solid`), compiled to HBC (`v99`) from `HEAD` on every CI run.
-- **Native & Web Hermes**: `expo/ibex` (`24cd0ae8cdd20106bed04cd3a4a2378d1dd81995`, upstream Hermes `d412d3bd851278712c20cca25d094e32641a0465`) using `hermes-lean-sys` with `features = ["link-lean"]` (Lean VM, HBC bytecode only) natively and Emscripten WASM in Chromium.
-- **Mutation engine**: `crates/ui-mutation` provides a typed `Mutation` enum (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`) with positional JSON array + tagged object decoding, transactional batch rollback on failure, and deterministic `matched_control_batch` helpers.
-- **Official Zed GPUI (`v1.30.2`)**: Linux, Windows, macOS, Web (`gpui_web`), and iOS (`crates/gpui_ios` via `platforms/mobile/ios_official_live.rs`).
-- **Android independent backend (`gpui-mobile` / `gpui-pre 0.3.6`)**: Zed `v1.30.2` does not ship `gpui_android`; Android builds signed `:app:assembleRelease` APKs (verified non-debuggable via `aapt2` and `apksigner`) on `gpui-mobile` + `android-gles-only` backport as an explicitly bounded independent backend (see [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md)).
+- **Native & Web Hermes**: `expo/ibex` (`24cd0ae8cdd20106bed04cd3a4a2378d1dd81995` v5 + `hermes-vanilla-d412d3bd8512-v7` for Android `x86_64`, upstream Hermes `d412d3bd851278712c20cca25d094e32641a0465`) using `hermes-lean-sys` with `features = ["link-lean"]` natively and Emscripten WASM in Chromium.
+- **Mutation engine**: `crates/ui-mutation` provides a typed `Mutation` enum (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`) with positional JSON array + tagged object decoding, transactional batch rollback on failure, deep-tree/adversarial validation tests, and matched control batch helpers.
+- **Official Zed GPUI (`v1.30.2`)**: Linux (`x86_64`, `aarch64`), Windows (`x86_64`), macOS (`arm64`, `x86_64` + Universal `lipo`), Web (`wasm32`, `gpui_web`), and iOS (`arm64-sim` live, `x86_64-sim` packaged, `arm64-device` unsigned `.ipa` via `crates/gpui_ios`).
+- **Android independent backend (`gpui-mobile` / `gpui-pre 0.3.6`)**: Zed `v1.30.2` does not ship `gpui_android`; Android builds signed Release APKs (`arm64-v8a` + native `x86_64`) and multi-ABI Release `.aab` packages verified via `aapt2`/`apksigner`/`jarsigner`, and executes both ABIs in KVM Android 35 emulator CI (see [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md)).
+- **Explicitly Unsupported targets**: `windows-arm64` (`aarch64-pc-windows-msvc`) and `android-armeabi-v7a` (`armv7-linux-androideabi`) are marked `unsupported` in `tools/matrix_spec.json` because `hermes-lean-sys` (`expo/ibex` v5/v7) provides no prebuilt archives for those targets.
 
-## Benchmark methodology & acceptance boundaries
+## Benchmark methodology, latency layers & G1–G5 acceptance gates
 
-- Every live runner executes four explicitly separated phases:
-  1. **Raw framework workload** (`120/120` synchronized click-driven JSI → `Render` callbacks; preserves each framework's natural mutation count: `53,215` Svelte vs `47,137` Solid operations).
+- **G1 (Build & Target)** / **G2 (Package Verification via ELF/PE/Mach-O/APK/AAB/WASM inspectors)** / **G3 (Live Hermes → Render Execution)** / **G4 (Paired Statistics & Outlier-Preserving Timing)** / **G5 (Official Zed vs Bounded Android Backend Integrity)**.
+- Every live runner executes five explicitly separated measurements:
+  1. **Raw framework workload** (`120/120` synchronized click-driven JSI → `Render` callbacks; preserves each framework's natural mutation count: `53,215` Svelte vs `47,137` Solid operations) with outlier tracking (`outliers_gt_50ms`).
   2. **Dynamic GPUI window workload breakdown** (counter, dark/light theme, slide window, `1000`-row keyed reorder, collapse/expand via `dynamic_step.hbc`).
-  3. **Matched-mutation control group** (`60 × 4 = 240` identical `ui-mutation` ops across Svelte/Solid hosts).
-  4. **Continuous unthrottled stress burst** (`120` back-to-back batches measuring queue depth, coalescing rate, input rate, and render FPS).
-- Desktop (`Linux`, `Windows`, `macOS`), `Web` (Headless Chromium + SwiftShader WebGL), `iOS` (Simulator + unsigned `.ipa` via `gpui_ios`), and `Android` (x86_64 KVM emulator + `libndk_translation` + SwiftShader GLES) verify live Hermes → `Scene` → GPUI Render synchronization.
-- Reported latencies measure JSI Mutation callback entry to GPUI `Render` completion, not physical GPU Present or full user-input-to-display end-to-end latency (`gpu_present_latency_ms` and `end_to_end_latency_ms` remain `null`).
+  3. **Matched full-renderer framework control** (`60 × 3 = 180` ops via `matched_step.hbc`: real Svelte vs Solid custom renderers + Hermes JSI → `Scene` → GPUI) alongside **matched Rust-side `ui-mutation` control** (`60 × 4 = 240` ops).
+  4. **Split stress benchmarks**: `timed_burst` (`60` timer-driven 2 ms bursts) vs `immediate_burst` (`120` zero-delay synchronous back-to-back batches measuring queue depth, coalescing rate, and `dropped_or_overwritten: 0`).
+  5. **Layered latency breakdown**: `T0 -> T1` (Scene apply), `T0 -> T2` (JSI entry to GPUI `Render` entry), `T2 -> T3` (`Render` body duration), and `T0 -> T3` (JSI entry to `Render` completion). Physical GPU Present / E2E display latency (`T4` / `gpu_present_latency_ms` / `end_to_end_latency_ms`) remains `null`, and physical hardware devices remain excluded from CI acceptance scope.
 
 See [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status and evidence constraints.

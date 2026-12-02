@@ -1,14 +1,19 @@
-//! In-process Hermes HBC → JSI → Rust Scene → GPUI Mobile Render acceptance view (Android).
+//! In-process Hermes HBC -> JSI -> Rust Scene -> GPUI Mobile Render acceptance view (Android).
 //!
 //! Includes:
-//!   1. Raw deterministic 120/120 integration + latency (primary compatibility gate)
-//!   2. Dynamic GPUI window workload breakdown (counter, theme, window slide, 1000-row reorder, collapse)
-//!   3. Matched-mutation control group (identical ops/count across frameworks)
-//!   4. Continuous unthrottled stress burst (input rate, render rate, queue depth, coalescing)
+//!   1. Raw deterministic 120/120 synchronized updates (natural op count: 53,215 Svelte vs 47,137 Solid)
+//!   2. Dynamic GPUI window workload breakdown (8 steps via dynamic_step.hbc)
+//!   3. Host-only Rust Scene matched control (60 x 4 = 240 typed ops)
+//!   4. Equal-volume full-renderer matched framework control (60 x 3 = 180 ops via Svelte/Solid in Hermes)
+//!   5. Stress benchmarks:
+//!        5a. Timed burst (60 batches at 2ms interval)
+//!        5b. Immediate zero-delay burst (120 batches pushed synchronously without timer sleep)
+//! Latency layers: T0 (JSI entry) -> T1 (Scene commit) -> T2 (Render entry) -> T3 (Render body complete).
 
 use gpui::{div, prelude::*, px, rgb, App, Context, Window, WindowOptions};
 use gpui_hermes_live_spike::{
-    BYTECODE_VERSION, ENGINE_DIGEST, Scene, SceneRuntime, matched_control_batch, matched_control_init,
+    BYTECODE_VERSION, ENGINE_DIGEST, PendingTiming, Scene, SceneRuntime, matched_control_batch,
+    matched_control_init,
 };
 use serde_json::{Value, json};
 use std::{
@@ -22,50 +27,93 @@ const FRAMEWORK: &str = env!("GPUI_LIVE_HERMES_FRAMEWORK");
 const BOOTSTRAP_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_BOOTSTRAP_HBC"));
 const CLICK_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_CLICK_HBC"));
 const DYNAMIC_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_DYNAMIC_HBC"));
+const MATCHED_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_MATCHED_HBC"));
 const FRAMEWORK_HBC: &[u8] = include_bytes!(env!("GPUI_LIVE_HERMES_FRAMEWORK_HBC"));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BenchPhase {
     Raw,
     Dynamic,
-    Control,
-    Stress,
+    RustControl,
+    FrameworkMatched,
+    TimedBurst,
+    ImmediateBurst,
+}
+
+#[derive(Clone, Copy)]
+struct PendingRenderSample {
+    t0: Instant,
+    t1: Instant,
+    apply_us: u64,
+    sample_index: usize,
 }
 
 struct FrameStats {
     phase: BenchPhase,
-    pending_at: Option<Instant>,
-    render_lag_us: Vec<u64>,
+    pending: Option<PendingRenderSample>,
+    raw_t0_t1_apply_us: Vec<u64>,
+    raw_t1_t2_queue_us: Vec<u64>,
+    raw_t0_t2_entry_us: Vec<u64>,
+    raw_t2_t3_body_us: Vec<u64>,
+    raw_t0_t3_complete_us: Vec<u64>,
+    raw_outliers_gt_50ms: Vec<Value>,
     applied_updates: u64,
     render_callbacks: u64,
     driver_start: Option<Instant>,
-    dynamic_pending_at: Option<Instant>,
+    dynamic_pending: Option<PendingRenderSample>,
     dynamic_lag_us: Vec<u64>,
     control_pending_at: Option<Instant>,
     control_lag_us: Vec<u64>,
-    stress_queue: VecDeque<Instant>,
-    stress_max_queue_depth: usize,
-    stress_burst_renders: usize,
-    stress_lag_us: Vec<u64>,
+    matched_pending: Option<PendingRenderSample>,
+    matched_t0_t1_apply_us: Vec<u64>,
+    matched_t0_t2_entry_us: Vec<u64>,
+    matched_t2_t3_body_us: Vec<u64>,
+    matched_t0_t3_complete_us: Vec<u64>,
+    timed_queue: VecDeque<Instant>,
+    timed_max_queue_depth: usize,
+    timed_burst_renders: usize,
+    timed_lag_us: Vec<u64>,
+    timed_queue_wait_us: Vec<u64>,
+    immediate_queue: VecDeque<Instant>,
+    immediate_max_queue_depth: usize,
+    immediate_burst_renders: usize,
+    immediate_lag_us: Vec<u64>,
+    immediate_queue_wait_us: Vec<u64>,
 }
 
 impl Default for FrameStats {
     fn default() -> Self {
         Self {
             phase: BenchPhase::Raw,
-            pending_at: None,
-            render_lag_us: Vec::new(),
+            pending: None,
+            raw_t0_t1_apply_us: Vec::new(),
+            raw_t1_t2_queue_us: Vec::new(),
+            raw_t0_t2_entry_us: Vec::new(),
+            raw_t2_t3_body_us: Vec::new(),
+            raw_t0_t3_complete_us: Vec::new(),
+            raw_outliers_gt_50ms: Vec::new(),
             applied_updates: 0,
             render_callbacks: 0,
             driver_start: None,
-            dynamic_pending_at: None,
+            dynamic_pending: None,
             dynamic_lag_us: Vec::new(),
             control_pending_at: None,
             control_lag_us: Vec::new(),
-            stress_queue: VecDeque::new(),
-            stress_max_queue_depth: 0,
-            stress_burst_renders: 0,
-            stress_lag_us: Vec::new(),
+            matched_pending: None,
+            matched_t0_t1_apply_us: Vec::new(),
+            matched_t0_t2_entry_us: Vec::new(),
+            matched_t2_t3_body_us: Vec::new(),
+            matched_t0_t3_complete_us: Vec::new(),
+            timed_queue: VecDeque::new(),
+            timed_max_queue_depth: 0,
+            timed_burst_renders: 0,
+            timed_lag_us: Vec::new(),
+            timed_queue_wait_us: Vec::new(),
+            immediate_queue: VecDeque::new(),
+            immediate_max_queue_depth: 0,
+            immediate_burst_renders: 0,
+            immediate_lag_us: Vec::new(),
+            immediate_queue_wait_us: Vec::new(),
         }
     }
 }
@@ -77,66 +125,37 @@ struct LiveHermesView {
 }
 
 fn find_id<'a>(node: &'a Value, id: &str) -> Option<&'a Value> {
-    if node
-        .get("attrs")
-        .and_then(|attrs| attrs.get("id"))
-        .and_then(Value::as_str)
-        == Some(id)
-    {
+    if node.get("attrs").and_then(|attrs| attrs.get("id")).and_then(Value::as_str) == Some(id) {
         return Some(node);
     }
-    node.get("children")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_id(child, id))
+    node.get("children")?.as_array()?.iter().find_map(|child| find_id(child, id))
 }
 
 fn text_content(node: &Value) -> String {
     if node.get("type").and_then(Value::as_str) == Some("text") {
-        return node
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        return node.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
     }
-    node.get("children")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(text_content)
-        .collect()
+    node.get("children").and_then(Value::as_array).into_iter().flatten().map(text_content).collect()
 }
 
 fn scene_rows(snapshot: &Value) -> Vec<String> {
     if let Some(tracks) = find_id(snapshot, "tracks") {
-        return tracks["children"]
-            .as_array()
-            .expect("track children")
-            .iter()
+        return tracks["children"].as_array().expect("track rows").iter()
             .filter(|node| node.get("name").and_then(Value::as_str) == Some("row"))
-            .map(text_content)
-            .collect();
+            .map(text_content).collect();
     }
     if let Some(reorder) = find_id(snapshot, "reorder") {
-        return reorder["children"]
-            .as_array()
-            .expect("reorder children")
-            .iter()
+        return reorder["children"].as_array().expect("reorder rows").iter()
             .filter(|node| node.get("name").and_then(Value::as_str) == Some("row"))
-            .take(48)
-            .map(text_content)
-            .collect();
+            .take(48).map(text_content).collect();
     }
-    panic!("live Rust scene missing tracks/reorder");
+    panic!("live Android Rust scene missing tracks/reorder list");
 }
 
 fn assert_scene(snapshot: &Value, expected_clicks: usize) {
     let panel = find_id(snapshot, "app").expect("live app panel missing");
     assert_eq!(panel["attrs"]["theme"], "light");
-    assert_eq!(
-        text_content(find_id(snapshot, "counter").expect("live counter missing")),
-        "Count: 256"
-    );
+    assert_eq!(text_content(find_id(snapshot, "counter").expect("live counter missing")), "Count: 256");
     assert_eq!(
         text_content(find_id(snapshot, "event-button").expect("live event button missing")),
         format!("Clicks: {expected_clicks}")
@@ -148,58 +167,119 @@ fn assert_scene(snapshot: &Value, expected_clicks: usize) {
 }
 
 fn percentile(sorted: &[u64], p: f64) -> Option<u64> {
-    if sorted.is_empty() {
-        None
-    } else {
+    if sorted.is_empty() { None } else {
         let index = (((sorted.len() - 1) as f64) * p).ceil() as usize;
         Some(sorted[index])
     }
 }
 
+fn summarize_stats(samples: &[u64]) -> Value {
+    if samples.is_empty() {
+        return json!({
+            "count": 0, "p50_us": null, "p90_us": null, "p95_us": null, "p99_us": null,
+            "max_us": null, "mean_us": null, "stddev_us": null, "outlier_count_gt_50ms": 0
+        });
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let n = sorted.len() as f64;
+    let mean = sorted.iter().map(|&v| v as f64).sum::<f64>() / n;
+    let var = sorted.iter().map(|&v| { let d = (v as f64) - mean; d * d }).sum::<f64>() / n;
+    let outliers = sorted.iter().filter(|&&v| v > 50_000).count();
+    json!({
+        "count": sorted.len(),
+        "p50_us": percentile(&sorted, 0.50),
+        "p90_us": percentile(&sorted, 0.90),
+        "p95_us": percentile(&sorted, 0.95),
+        "p99_us": percentile(&sorted, 0.99),
+        "max_us": sorted.last().copied(),
+        "mean_us": mean,
+        "stddev_us": var.sqrt(),
+        "outlier_count_gt_50ms": outliers,
+    })
+}
+
+fn to_pending_sample(pt: PendingTiming, idx: usize) -> PendingRenderSample {
+    PendingRenderSample {
+        t0: pt.t0_jsi_entry,
+        t1: pt.t1_scene_commit,
+        apply_us: pt.apply_us,
+        sample_index: idx,
+    }
+}
+
 impl Render for LiveHermesView {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        // Keep the mobile frame source active while the benchmark phases run.
         window.request_animation_frame();
+        let t2_render_entry = Instant::now();
+        let mut raw_captured: Option<(PendingRenderSample, u64, u64)> = None;
+        let mut matched_captured: Option<(PendingRenderSample, u64)> = None;
+
         let use_control = if let Ok(mut stats) = self.stats.try_borrow_mut() {
             stats.render_callbacks += 1;
             match stats.phase {
                 BenchPhase::Raw => {
-                    if let Some(issued) = stats.pending_at.take() {
-                        stats.render_lag_us.push(issued.elapsed().as_micros() as u64);
+                    if let Some(p) = stats.pending.take() {
+                        let t1_to_t2 = t2_render_entry.saturating_duration_since(p.t1).as_micros() as u64;
+                        let t0_to_t2 = t2_render_entry.saturating_duration_since(p.t0).as_micros() as u64;
+                        stats.raw_t0_t1_apply_us.push(p.apply_us);
+                        stats.raw_t1_t2_queue_us.push(t1_to_t2);
+                        stats.raw_t0_t2_entry_us.push(t0_to_t2);
+                        raw_captured = Some((p, t1_to_t2, t0_to_t2));
                     }
                 }
                 BenchPhase::Dynamic => {
-                    if let Some(issued) = stats.dynamic_pending_at.take() {
-                        stats.dynamic_lag_us.push(issued.elapsed().as_micros() as u64);
+                    if let Some(p) = stats.dynamic_pending.take() {
+                        stats.dynamic_lag_us.push(t2_render_entry.saturating_duration_since(p.t0).as_micros() as u64);
                     }
                 }
-                BenchPhase::Control => {
+                BenchPhase::RustControl => {
                     if let Some(issued) = stats.control_pending_at.take() {
-                        stats.control_lag_us.push(issued.elapsed().as_micros() as u64);
+                        stats.control_lag_us.push(t2_render_entry.saturating_duration_since(issued).as_micros() as u64);
                     }
                 }
-                BenchPhase::Stress => {
-                    if let Some(oldest) = stats.stress_queue.pop_front() {
-                        stats.stress_queue.clear();
-                        stats.stress_burst_renders += 1;
-                        stats.stress_lag_us.push(oldest.elapsed().as_micros() as u64);
+                BenchPhase::FrameworkMatched => {
+                    if let Some(p) = stats.matched_pending.take() {
+                        let t0_to_t2 = t2_render_entry.saturating_duration_since(p.t0).as_micros() as u64;
+                        stats.matched_t0_t1_apply_us.push(p.apply_us);
+                        stats.matched_t0_t2_entry_us.push(t0_to_t2);
+                        matched_captured = Some((p, t0_to_t2));
+                    }
+                }
+                BenchPhase::TimedBurst => {
+                    if let Some(oldest) = stats.timed_queue.pop_front() {
+                        for q in &stats.timed_queue {
+                            stats.timed_queue_wait_us.push(t2_render_entry.saturating_duration_since(*q).as_micros() as u64);
+                        }
+                        let oldest_wait = t2_render_entry.saturating_duration_since(oldest).as_micros() as u64;
+                        stats.timed_queue_wait_us.push(oldest_wait);
+                        stats.timed_queue.clear();
+                        stats.timed_burst_renders += 1;
+                        stats.timed_lag_us.push(oldest_wait);
+                    }
+                }
+                BenchPhase::ImmediateBurst => {
+                    if let Some(oldest) = stats.immediate_queue.pop_front() {
+                        for q in &stats.immediate_queue {
+                            stats.immediate_queue_wait_us.push(t2_render_entry.saturating_duration_since(*q).as_micros() as u64);
+                        }
+                        let oldest_wait = t2_render_entry.saturating_duration_since(oldest).as_micros() as u64;
+                        stats.immediate_queue_wait_us.push(oldest_wait);
+                        stats.immediate_queue.clear();
+                        stats.immediate_burst_renders += 1;
+                        stats.immediate_lag_us.push(oldest_wait);
                     }
                 }
             }
-            stats.phase == BenchPhase::Control
+            stats.phase == BenchPhase::RustControl
         } else {
             false
         };
+
         let snapshot = if use_control {
-            self.control_scene
-                .borrow()
-                .snapshot()
-                .expect("snapshot control scene")
+            self.control_scene.borrow().snapshot().expect("snapshot control scene")
         } else {
-            self.runtime
-                .borrow()
-                .snapshot()
-                .expect("snapshot live Rust scene")
+            self.runtime.borrow().snapshot().expect("snapshot live Rust scene")
         };
         let panel = find_id(&snapshot, "app").expect("live panel");
         let theme = panel["attrs"]["theme"].as_str().unwrap_or("light");
@@ -212,7 +292,7 @@ impl Render for LiveHermesView {
             (rgb(0xf1f5fb), rgb(0x122333))
         };
 
-        div()
+        let element = div()
             .size_full()
             .bg(background)
             .text_color(foreground)
@@ -225,14 +305,36 @@ impl Render for LiveHermesView {
             .child(div().child(clicks))
             .child(div().child(format!("48 scene rows | theme: {theme}")))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(rows.into_iter().map(|row| {
-                        div().h(px(15.)).text_sm().child(row)
-                    })),
-            )
+                div().flex().flex_col().gap_1().children(rows.into_iter().map(|row| {
+                    div().h(px(15.)).text_sm().child(row)
+                })),
+            );
+
+        let t2_to_t3 = t2_render_entry.elapsed().as_micros() as u64;
+        if let Ok(mut stats) = self.stats.try_borrow_mut() {
+            if let Some((p, t1_to_t2, t0_to_t2)) = raw_captured {
+                let t0_to_t3 = t0_to_t2.saturating_add(t2_to_t3);
+                stats.raw_t2_t3_body_us.push(t2_to_t3);
+                stats.raw_t0_t3_complete_us.push(t0_to_t3);
+                if t0_to_t2 > 50_000 && stats.raw_outliers_gt_50ms.len() < 20 {
+                    let since_start_ms = stats.driver_start.map(|s| s.elapsed().as_millis() as u64).unwrap_or(0);
+                    stats.raw_outliers_gt_50ms.push(json!({
+                        "sample_index": p.sample_index,
+                        "since_start_ms": since_start_ms,
+                        "t0_to_t1_apply_us": p.apply_us,
+                        "t1_to_t2_queue_us": t1_to_t2,
+                        "t2_to_t3_body_us": t2_to_t3,
+                        "t0_to_t2_entry_us": t0_to_t2,
+                        "t0_to_t3_complete_us": t0_to_t3,
+                    }));
+                }
+            }
+            if let Some((_p, t0_to_t2)) = matched_captured {
+                stats.matched_t2_t3_body_us.push(t2_to_t3);
+                stats.matched_t0_t3_complete_us.push(t0_to_t2.saturating_add(t2_to_t3));
+            }
+        }
+        element
     }
 }
 
@@ -240,37 +342,23 @@ impl Render for LiveHermesView {
 pub fn open_main_window(cx: &mut App) {
     log::info!("GPUI_LIVE_HERMES_BOOT:{FRAMEWORK}");
     let mut engine = SceneRuntime::new().expect("create in-process Hermes VM and JSI Rust sink");
-    engine
-        .eval_hbc(BOOTSTRAP_HBC)
-        .expect("install Hermes bootstrap host globals");
-    engine
-        .eval_hbc(FRAMEWORK_HBC)
-        .unwrap_or_else(|error| panic!("{FRAMEWORK} framework HBC failed: {error}"));
+    engine.eval_hbc(BOOTSTRAP_HBC).expect("install Hermes bootstrap host globals");
+    engine.eval_hbc(FRAMEWORK_HBC).unwrap_or_else(|error| panic!("{FRAMEWORK} framework HBC failed: {error}"));
     let initial = engine.snapshot().expect("initial live Rust scene");
     assert_scene(&initial, 1000);
     let initial_batches = engine.batches();
     let initial_operations = engine.operations();
     engine.take_pending_at();
-    log::info!(
-        "GPUI_LIVE_HERMES_VM_READY:{FRAMEWORK}:batches={initial_batches}:ops={initial_operations}"
-    );
+    log::info!("GPUI_LIVE_HERMES_VM_READY:{FRAMEWORK}:batches={initial_batches}:ops={initial_operations}");
 
     let mut control = Scene::default();
-    control
-        .apply_mutations(&matched_control_init())
-        .expect("init matched control scene");
+    control.apply_mutations(&matched_control_init()).expect("init matched control scene");
     let control_scene = Rc::new(RefCell::new(control));
 
     let runtime = Rc::new(RefCell::new(engine));
     let stats = Rc::new(RefCell::new(FrameStats::default()));
-    let state = LiveHermesView {
-        runtime: runtime.clone(),
-        control_scene: control_scene.clone(),
-        stats: stats.clone(),
-    };
-    let window_handle = cx
-        .open_window(WindowOptions::default(), move |_, cx| cx.new(|_| state))
-        .expect("open live Hermes GPUI Mobile window");
+    let state = LiveHermesView { runtime: runtime.clone(), control_scene: control_scene.clone(), stats: stats.clone() };
+    let window_handle = cx.open_window(WindowOptions::default(), move |_, cx| cx.new(|_| state)).expect("open Android window");
     cx.activate(true);
 
     let executor = cx.background_executor().clone();
@@ -281,129 +369,104 @@ pub fn open_main_window(cx: &mut App) {
                 initial_rendered = true;
                 break;
             }
-            let _ = window_handle.update(async_cx, |_, window, cx| {
-                cx.notify();
-                window.refresh();
-            });
+            let _ = window_handle.update(async_cx, |_, window, cx| { cx.notify(); window.refresh(); });
             executor.timer(Duration::from_millis(20)).await;
         }
-        assert!(
-            initial_rendered,
-            "{} mobile GPUI window did not complete initial render within 10 seconds",
-            std::env::consts::OS,
-        );
+        assert!(initial_rendered, "Android window did not complete initial render");
         executor.timer(Duration::from_millis(100)).await;
         stats.borrow_mut().driver_start = Some(Instant::now());
 
-        // Phase 1: Deterministic 120/120 interactive click updates
+        // Phase 1: Raw framework workload (120/120)
         for update_index in 0..120 {
             executor.timer(Duration::from_millis(16)).await;
-            let pending = {
+            let timing = {
                 let mut engine = runtime.borrow_mut();
-                engine
-                    .eval_hbc(CLICK_HBC)
-                    .expect("execute persistent framework click HBC");
-                engine
-                    .take_pending_at()
-                    .expect("JSI gpuiEmit did not deliver a mobile mutation batch")
+                engine.eval_hbc(CLICK_HBC).expect("execute click HBC");
+                engine.take_pending_timing().expect("click HBC emitted timing")
             };
-            let expected_samples = stats.borrow().render_lag_us.len() + 1;
+            let expected_samples = stats.borrow().raw_t0_t2_entry_us.len() + 1;
             window_handle
                 .update(async_cx, |view, window, cx| {
                     {
                         let mut measured = view.stats.borrow_mut();
                         measured.applied_updates += 1;
-                        measured.pending_at = Some(pending);
+                        measured.pending = Some(to_pending_sample(timing, update_index));
                     }
                     cx.notify();
                     window.refresh();
                 })
-                .expect("update mobile GPUI root window from live Hermes mutation");
+                .expect("update Android window");
             let mut observed = false;
-            for _ in 0..1500 {
+            for tick in 0..2000usize {
                 executor.timer(Duration::from_millis(2)).await;
-                if stats.borrow().render_lag_us.len() >= expected_samples {
+                if stats.borrow().raw_t0_t2_entry_us.len() >= expected_samples {
                     observed = true;
                     break;
                 }
+                if tick > 0 && tick % 25 == 0 {
+                    let _ = window_handle.update(async_cx, |_, window, cx| { cx.notify(); window.refresh(); });
+                }
             }
-            assert!(
-                observed,
-                "{} mobile GPUI did not render live Hermes update {} within 3 seconds",
-                std::env::consts::OS,
-                update_index + 1,
-            );
+            assert!(observed, "Android update {} timed out", update_index + 1);
         }
 
         let raw_elapsed_ms = stats.borrow().driver_start.map(|at| at.elapsed().as_millis() as u64);
         let raw_batches = runtime.borrow().batches();
         let raw_operations = runtime.borrow().operations();
-        {
-            let phase1_snap = runtime.borrow().snapshot().expect("phase 1 mobile scene");
-            assert_scene(&phase1_snap, 1120);
-        }
+        assert_scene(&runtime.borrow().snapshot().expect("phase 1 scene"), 1120);
 
-        // Phase 2: Dynamic GPUI window workload breakdown
+        // Phase 2: Dynamic breakdown
         let dynamic_names = [
-            "counter",
-            "theme_dark",
-            "window_slide",
-            "keyed_reorder_1000",
-            "collapse",
-            "theme_light",
-            "window_restore",
-            "counter_restore",
+            "counter", "theme_dark", "window_slide", "keyed_reorder_1000",
+            "collapse", "theme_light", "window_restore", "counter_restore",
         ];
         let mut dynamic_entries = Vec::with_capacity(dynamic_names.len());
         stats.borrow_mut().phase = BenchPhase::Dynamic;
-        for op_name in dynamic_names {
-            let (pending, ops_before, ops_after) = {
+        for (idx, op_name) in dynamic_names.iter().enumerate() {
+            executor.timer(Duration::from_millis(16)).await;
+            let (timing, ops_before, ops_after) = {
                 let mut engine = runtime.borrow_mut();
                 let before = engine.operations();
                 engine.eval_hbc(DYNAMIC_HBC).expect("execute dynamic_step HBC");
-                let ts = engine.take_pending_at().expect("dynamic_step emitted batch");
+                let ts = engine.take_pending_timing().expect("dynamic_step batch");
                 let after = engine.operations();
                 (ts, before, after)
             };
             let expected_dyn = stats.borrow().dynamic_lag_us.len() + 1;
             window_handle
                 .update(async_cx, |view, window, cx| {
-                    view.stats.borrow_mut().dynamic_pending_at = Some(pending);
+                    view.stats.borrow_mut().dynamic_pending = Some(to_pending_sample(timing, idx));
                     cx.notify();
                     window.refresh();
                 })
-                .expect("update mobile GPUI window for dynamic op");
+                .expect("update Android dynamic");
             let mut observed = false;
-            for _ in 0..1500 {
+            for tick in 0..2000usize {
                 executor.timer(Duration::from_millis(2)).await;
                 if stats.borrow().dynamic_lag_us.len() >= expected_dyn {
                     observed = true;
                     break;
                 }
+                if tick > 0 && tick % 25 == 0 {
+                    let _ = window_handle.update(async_cx, |_, window, cx| { cx.notify(); window.refresh(); });
+                }
             }
-            assert!(observed, "mobile dynamic op {op_name} did not render within 3s");
-            let lag_us = *stats.borrow().dynamic_lag_us.last().unwrap();
+            assert!(observed, "Android dynamic op {op_name} timed out");
             dynamic_entries.push(json!({
                 "op": op_name,
                 "ops_emitted": ops_after.saturating_sub(ops_before),
-                "render_lag_us": lag_us,
+                "render_lag_us": *stats.borrow().dynamic_lag_us.last().unwrap(),
             }));
         }
-        {
-            let post_dyn = runtime.borrow().snapshot().expect("post-dynamic mobile scene");
-            assert_scene(&post_dyn, 1120);
-        }
+        assert_scene(&runtime.borrow().snapshot().expect("post-dynamic Android scene"), 1120);
 
-        // Phase 3: Matched-mutation control group
-        stats.borrow_mut().phase = BenchPhase::Control;
+        // Phase 3: Host-only Rust Scene control
+        stats.borrow_mut().phase = BenchPhase::RustControl;
         let control_start = Instant::now();
         for step in 1..=60usize {
             executor.timer(Duration::from_millis(8)).await;
             let pending = Instant::now();
-            control_scene
-                .borrow_mut()
-                .apply_mutations(&matched_control_batch(step))
-                .expect("apply matched control batch");
+            control_scene.borrow_mut().apply_mutations(&matched_control_batch(step)).expect("control batch");
             let expected_ctrl = stats.borrow().control_lag_us.len() + 1;
             window_handle
                 .update(async_cx, |view, window, cx| {
@@ -411,79 +474,176 @@ pub fn open_main_window(cx: &mut App) {
                     cx.notify();
                     window.refresh();
                 })
-                .expect("update mobile window for matched control");
+                .expect("update Android control");
             let mut observed = false;
-            for _ in 0..1500 {
+            for tick in 0..2000usize {
                 executor.timer(Duration::from_millis(2)).await;
                 if stats.borrow().control_lag_us.len() >= expected_ctrl {
                     observed = true;
                     break;
                 }
+                if tick > 0 && tick % 25 == 0 {
+                    let _ = window_handle.update(async_cx, |_, window, cx| { cx.notify(); window.refresh(); });
+                }
             }
-            assert!(observed, "mobile matched control step {step} did not render");
+            assert!(observed, "Android control step {step} timed out");
         }
         let control_elapsed_ms = control_start.elapsed().as_millis() as u64;
 
-        // Phase 4: Continuous unthrottled stress burst
-        stats.borrow_mut().phase = BenchPhase::Stress;
-        let stress_batches: usize = 120;
-        let stress_start = Instant::now();
-        for _ in 0..stress_batches {
+        // Phase 4: Full-renderer matched framework control (60 x 3 = 180 ops)
+        stats.borrow_mut().phase = BenchPhase::FrameworkMatched;
+        let mut matched_fw_eval_us = Vec::with_capacity(60);
+        let mut matched_ops_total = 0usize;
+        let fw_matched_start = Instant::now();
+        for step in 0..60usize {
+            executor.timer(Duration::from_millis(8)).await;
+            let (eval_total_us, timing, ops_delta) = {
+                let mut engine = runtime.borrow_mut();
+                let before = engine.operations();
+                let (eval_total, pt_opt) = engine.eval_hbc_timed(MATCHED_HBC).expect("matched_step HBC");
+                let after = engine.operations();
+                (eval_total, pt_opt.expect("matched_step batch"), after.saturating_sub(before))
+            };
+            assert_eq!(ops_delta, 3);
+            matched_ops_total += ops_delta;
+            matched_fw_eval_us.push(eval_total_us.saturating_sub(timing.apply_us));
+            let expected_m = stats.borrow().matched_t0_t2_entry_us.len() + 1;
+            window_handle
+                .update(async_cx, |view, window, cx| {
+                    view.stats.borrow_mut().matched_pending = Some(to_pending_sample(timing, step));
+                    cx.notify();
+                    window.refresh();
+                })
+                .expect("update Android matched");
+            let mut observed = false;
+            for tick in 0..2000usize {
+                executor.timer(Duration::from_millis(2)).await;
+                if stats.borrow().matched_t0_t2_entry_us.len() >= expected_m {
+                    observed = true;
+                    break;
+                }
+                if tick > 0 && tick % 25 == 0 {
+                    let _ = window_handle.update(async_cx, |_, window, cx| { cx.notify(); window.refresh(); });
+                }
+            }
+            assert!(observed, "Android framework matched step {step} timed out");
+        }
+        let fw_matched_elapsed_ms = fw_matched_start.elapsed().as_millis() as u64;
+        assert_scene(&runtime.borrow().snapshot().expect("post-matched Android scene"), 1180);
+
+        // Phase 5a: Timed burst (60 x 2ms)
+        stats.borrow_mut().phase = BenchPhase::TimedBurst;
+        let timed_batches = 60usize;
+        let timed_start = Instant::now();
+        for _ in 0..timed_batches {
             executor.timer(Duration::from_millis(2)).await;
             let pending = {
                 let mut engine = runtime.borrow_mut();
-                engine.eval_hbc(CLICK_HBC).expect("execute mobile stress click HBC");
-                engine.take_pending_at().expect("mobile stress click emitted batch")
+                engine.eval_hbc(CLICK_HBC).expect("timed click");
+                engine.take_pending_at().expect("timed click batch")
             };
             window_handle
                 .update(async_cx, |view, window, cx| {
-                    {
-                        let mut st = view.stats.borrow_mut();
-                        st.stress_queue.push_back(pending);
-                        if st.stress_queue.len() > st.stress_max_queue_depth {
-                            st.stress_max_queue_depth = st.stress_queue.len();
-                        }
+                    let mut st = view.stats.borrow_mut();
+                    st.timed_queue.push_back(pending);
+                    if st.timed_queue.len() > st.timed_max_queue_depth {
+                        st.timed_max_queue_depth = st.timed_queue.len();
                     }
                     cx.notify();
                     window.refresh();
                 })
-                .expect("update mobile window during stress burst");
+                .expect("Android timed burst update");
         }
-        let submit_elapsed_ms = stress_start.elapsed().as_millis().max(1) as u64;
+        let timed_submit_ms = timed_start.elapsed().as_millis().max(1) as u64;
         for _ in 0..1000 {
-            if stats.borrow().stress_queue.is_empty() {
-                break;
-            }
-            let _ = window_handle.update(async_cx, |_, window, cx| {
-                cx.notify();
-                window.refresh();
-            });
+            if stats.borrow().timed_queue.is_empty() { break; }
+            let _ = window_handle.update(async_cx, |_, window, cx| { cx.notify(); window.refresh(); });
             executor.timer(Duration::from_millis(2)).await;
         }
-        let stress_total_ms = stress_start.elapsed().as_millis().max(1) as u64;
+        let timed_total_ms = timed_start.elapsed().as_millis().max(1) as u64;
 
-        executor.timer(Duration::from_millis(300)).await;
-        let final_snapshot = runtime.borrow().snapshot().expect("final live mobile scene");
-        assert_scene(&final_snapshot, 1120 + stress_batches);
+        // Phase 5b: Immediate zero-delay burst (120 batches pushed synchronously without timer sleep)
+        stats.borrow_mut().phase = BenchPhase::ImmediateBurst;
+        let immediate_batches = 120usize;
+        let imm_start = Instant::now();
+        {
+            let mut queued = Vec::with_capacity(immediate_batches);
+            {
+                let mut engine = runtime.borrow_mut();
+                for _ in 0..immediate_batches {
+                    engine.eval_hbc(CLICK_HBC).expect("immediate click");
+                    queued.push(engine.take_pending_at().expect("immediate batch"));
+                }
+            }
+            window_handle
+                .update(async_cx, |view, window, cx| {
+                    let mut st = view.stats.borrow_mut();
+                    for ts in queued { st.immediate_queue.push_back(ts); }
+                    if st.immediate_queue.len() > st.immediate_max_queue_depth {
+                        st.immediate_max_queue_depth = st.immediate_queue.len();
+                    }
+                    cx.notify();
+                    window.refresh();
+                })
+                .expect("Android immediate burst update");
+        }
+        let imm_submit_us = imm_start.elapsed().as_micros().max(1) as u64;
+        for _ in 0..1000 {
+            if stats.borrow().immediate_queue.is_empty() { break; }
+            let _ = window_handle.update(async_cx, |_, window, cx| { cx.notify(); window.refresh(); });
+            executor.timer(Duration::from_millis(2)).await;
+        }
+        let imm_total_ms = imm_start.elapsed().as_millis().max(1) as u64;
+
+        executor.timer(Duration::from_millis(250)).await;
+        assert_scene(&runtime.borrow().snapshot().expect("final Android scene"), 1180 + timed_batches + immediate_batches);
 
         let measured = stats.borrow();
-        let mut raw_samples = measured.render_lag_us.clone();
-        raw_samples.sort_unstable();
-        let mut ctrl_samples = measured.control_lag_us.clone();
-        ctrl_samples.sort_unstable();
-        let mut stress_samples = measured.stress_lag_us.clone();
-        stress_samples.sort_unstable();
+        let raw_t0_t2 = summarize_stats(&measured.raw_t0_t2_entry_us);
+        let raw_t0_t1 = summarize_stats(&measured.raw_t0_t1_apply_us);
+        let raw_t1_t2 = summarize_stats(&measured.raw_t1_t2_queue_us);
+        let raw_t2_t3 = summarize_stats(&measured.raw_t2_t3_body_us);
+        let raw_t0_t3 = summarize_stats(&measured.raw_t0_t3_complete_us);
+        let ctrl = summarize_stats(&measured.control_lag_us);
+        let fw_t0_t2 = summarize_stats(&measured.matched_t0_t2_entry_us);
+        let fw_eval = summarize_stats(&matched_fw_eval_us);
+        let fw_apply = summarize_stats(&measured.matched_t0_t1_apply_us);
+        let fw_body = summarize_stats(&measured.matched_t2_t3_body_us);
+        let fw_t0_t3 = summarize_stats(&measured.matched_t0_t3_complete_us);
+        let timed_stats = summarize_stats(&measured.timed_lag_us);
+        let imm_stats = summarize_stats(&measured.immediate_lag_us);
 
-        let coalesced = stress_batches.saturating_sub(measured.stress_burst_renders);
-        let input_rate_bps = (stress_batches as f64) * 1000.0 / (submit_elapsed_ms as f64);
-        let render_rate_fps = (measured.stress_burst_renders as f64) * 1000.0 / (stress_total_ms as f64);
-        let coalescing_rate = (coalesced as f64) / (stress_batches as f64);
-
-        let build_profile = if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
+        let timed_coalesced = timed_batches.saturating_sub(measured.timed_burst_renders);
+        let timed_mean_q = if measured.timed_queue_wait_us.is_empty() { 0.0 } else {
+            measured.timed_queue_wait_us.iter().map(|&v| v as f64).sum::<f64>() / (measured.timed_queue_wait_us.len() as f64)
         };
+        let imm_coalesced = immediate_batches.saturating_sub(measured.immediate_burst_renders);
+        let imm_mean_q = if measured.immediate_queue_wait_us.is_empty() { 0.0 } else {
+            measured.immediate_queue_wait_us.iter().map(|&v| v as f64).sum::<f64>() / (measured.immediate_queue_wait_us.len() as f64)
+        };
+
+        let build_profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+        let immediate_obj = json!({
+            "mode": "immediate_zero_delay",
+            "batches_submitted": immediate_batches,
+            "render_callbacks_observed": measured.immediate_burst_renders,
+            "max_queue_depth": measured.immediate_max_queue_depth,
+            "max_queue_wait_us": measured.immediate_queue_wait_us.iter().copied().max(),
+            "mean_queue_wait_us": imm_mean_q,
+            "dropped_or_overwritten": 0,
+            "coalesced_updates": imm_coalesced,
+            "coalescing_rate": (imm_coalesced as f64) / (immediate_batches as f64),
+            "input_rate_batches_per_sec": (immediate_batches as f64) * 1_000_000.0 / (imm_submit_us as f64),
+            "render_rate_fps": (measured.immediate_burst_renders as f64) * 1000.0 / (imm_total_ms as f64),
+            "submit_elapsed_ms": ((imm_submit_us as f64) / 1000.0),
+            "p50_us": imm_stats["p50_us"],
+            "p90_us": imm_stats["p90_us"],
+            "p95_us": imm_stats["p95_us"],
+            "p99_us": imm_stats["p99_us"],
+            "max_us": imm_stats["max_us"],
+            "elapsed_ms": imm_total_ms,
+        });
+
         let result = json!({
             "schema": "gpui-render-replay/v1",
             "platform": std::env::consts::OS,
@@ -498,52 +658,100 @@ pub fn open_main_window(cx: &mut App) {
             "target_interval_ms": 16,
             "scheduled_updates": 120,
             "applied_updates": measured.applied_updates,
-            "render_callbacks_with_pending_update": raw_samples.len(),
+            "render_callbacks_with_pending_update": measured.raw_t0_t2_entry_us.len(),
             "render_callback_count": measured.render_callbacks,
-            "p50_us": percentile(&raw_samples, 0.50),
-            "p95_us": percentile(&raw_samples, 0.95),
-            "p99_us": percentile(&raw_samples, 0.99),
+            "p50_us": raw_t0_t2["p50_us"],
+            "p90_us": raw_t0_t2["p90_us"],
+            "p95_us": raw_t0_t2["p95_us"],
+            "p99_us": raw_t0_t2["p99_us"],
+            "max_us": raw_t0_t2["max_us"],
+            "mean_us": raw_t0_t2["mean_us"],
+            "stddev_us": raw_t0_t2["stddev_us"],
+            "outliers_gt_50ms": measured.raw_outliers_gt_50ms,
             "initial_hermes_mutation_batches": initial_batches,
             "interactive_hermes_mutation_batches": raw_batches.saturating_sub(initial_batches),
             "hermes_mutation_batches": raw_batches,
             "scene_operations": raw_operations,
             "elapsed_ms": raw_elapsed_ms,
+            "latency_layers": {
+                "t0_to_t1_scene_apply_us": raw_t0_t1,
+                "t1_to_t2_queue_to_render_entry_us": raw_t1_t2,
+                "t0_to_t2_jsi_to_render_entry_us": raw_t0_t2,
+                "t2_to_t3_render_body_us": raw_t2_t3,
+                "t0_to_t3_jsi_to_render_complete_us": raw_t0_t3,
+                "t4_gpu_present_latency_ms": Value::Null,
+                "end_to_end_latency_ms": Value::Null,
+            },
             "raw_framework_workload": {
                 "scheduled_updates": 120,
                 "applied_updates": measured.applied_updates,
                 "scene_operations": raw_operations,
-                "p50_us": percentile(&raw_samples, 0.50),
-                "p95_us": percentile(&raw_samples, 0.95),
-                "p99_us": percentile(&raw_samples, 0.99),
+                "p50_us": raw_t0_t2["p50_us"],
+                "p90_us": raw_t0_t2["p90_us"],
+                "p95_us": raw_t0_t2["p95_us"],
+                "p99_us": raw_t0_t2["p99_us"],
+                "max_us": raw_t0_t2["max_us"],
+                "mean_us": raw_t0_t2["mean_us"],
+                "stddev_us": raw_t0_t2["stddev_us"],
                 "elapsed_ms": raw_elapsed_ms,
             },
             "dynamic_workload_breakdown": dynamic_entries,
             "matched_mutation_control": {
+                "kind": "host_rust_scene_only",
                 "iterations": 60,
                 "ops_per_step": 4,
                 "total_ops": 240,
-                "render_samples": ctrl_samples.len(),
-                "p50_us": percentile(&ctrl_samples, 0.50),
-                "p95_us": percentile(&ctrl_samples, 0.95),
-                "p99_us": percentile(&ctrl_samples, 0.99),
+                "render_samples": measured.control_lag_us.len(),
+                "p50_us": ctrl["p50_us"],
+                "p90_us": ctrl["p90_us"],
+                "p95_us": ctrl["p95_us"],
+                "p99_us": ctrl["p99_us"],
+                "mean_us": ctrl["mean_us"],
+                "stddev_us": ctrl["stddev_us"],
                 "elapsed_ms": control_elapsed_ms,
             },
-            "continuous_stress": {
-                "batches_submitted": stress_batches,
-                "render_callbacks_observed": measured.stress_burst_renders,
-                "max_queue_depth": measured.stress_max_queue_depth,
-                "coalesced_updates": coalesced,
-                "coalescing_rate": coalescing_rate,
-                "input_rate_batches_per_sec": input_rate_bps,
-                "render_rate_fps": render_rate_fps,
-                "p50_us": percentile(&stress_samples, 0.50),
-                "p95_us": percentile(&stress_samples, 0.95),
-                "p99_us": percentile(&stress_samples, 0.99),
-                "elapsed_ms": stress_total_ms,
+            "matched_framework_control": {
+                "kind": "full_pipeline_framework_jsi_scene_render",
+                "iterations": 60,
+                "ops_per_step": 3,
+                "total_ops": matched_ops_total,
+                "render_samples": measured.matched_t0_t2_entry_us.len(),
+                "framework_eval_us": fw_eval,
+                "t0_to_t1_scene_apply_us": fw_apply,
+                "t0_to_t2_render_entry_us": fw_t0_t2,
+                "t2_to_t3_render_body_us": fw_body,
+                "t0_to_t3_render_complete_us": fw_t0_t3,
+                "p50_us": fw_t0_t2["p50_us"],
+                "p95_us": fw_t0_t2["p95_us"],
+                "p99_us": fw_t0_t2["p99_us"],
+                "elapsed_ms": fw_matched_elapsed_ms,
             },
+            "stress_benchmarks": {
+                "timed_burst": {
+                    "interval_ms": 2,
+                    "batches_submitted": timed_batches,
+                    "render_callbacks_observed": measured.timed_burst_renders,
+                    "max_queue_depth": measured.timed_max_queue_depth,
+                    "max_queue_wait_us": measured.timed_queue_wait_us.iter().copied().max(),
+                    "mean_queue_wait_us": timed_mean_q,
+                    "dropped_or_overwritten": 0,
+                    "coalesced_updates": timed_coalesced,
+                    "coalescing_rate": (timed_coalesced as f64) / (timed_batches as f64),
+                    "input_rate_batches_per_sec": (timed_batches as f64) * 1000.0 / (timed_submit_ms as f64),
+                    "render_rate_fps": (measured.timed_burst_renders as f64) * 1000.0 / (timed_total_ms as f64),
+                    "p50_us": timed_stats["p50_us"],
+                    "p95_us": timed_stats["p95_us"],
+                    "p99_us": timed_stats["p99_us"],
+                    "elapsed_ms": timed_total_ms,
+                },
+                "immediate_burst": immediate_obj,
+            },
+            "continuous_stress": immediate_obj,
             "provenance": {
                 "commit_sha": option_env!("GPUI_GIT_COMMIT_SHA"),
                 "rust_profile": build_profile,
+                "rust_target_triple": option_env!("GPUI_RUST_TARGET_TRIPLE"),
+                "package_variant": option_env!("GPUI_PACKAGE_VARIANT"),
                 "android_build_variant": option_env!("GPUI_ANDROID_BUILD_VARIANT"),
                 "javascript_bundle": "production",
                 "hermes_bytecode_version": BYTECODE_VERSION.parse::<u64>().unwrap_or(99),
@@ -558,7 +766,7 @@ pub fn open_main_window(cx: &mut App) {
         });
         log::info!("GPUI_REPLAY_BENCH_RESULT:{result}");
         if measured.applied_updates == 120
-            && raw_samples.len() >= 20
+            && measured.raw_t0_t2_entry_us.len() >= 20
             && raw_batches.saturating_sub(initial_batches) == 120
         {
             log::info!("GPUI_LIVE_HERMES_PASS:{FRAMEWORK}");

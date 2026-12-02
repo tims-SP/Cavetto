@@ -7,20 +7,6 @@ on:
         type: boolean
         required: false
         default: false
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/gpui-macos-real.yml'
-      - 'platforms/native/**'
-      - 'tools/extract-gpui-replay.py'
-      - 'crates/hermes-gpui-spike/**'
-      - 'crates/ui-mutation/**'
-      - 'apps/**'
-      - 'shared/**'
-      - 'renderers/**'
-      - 'tools/build.mjs'
-      - 'package.json'
-      - 'package-lock.json'
 permissions:
   contents: read
   actions: read
@@ -51,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
-          for f in bootstrap.hbc click.hbc dynamic_step.hbc svelte.hbc solid.hbc; do
+          for f in bootstrap.hbc click.hbc dynamic_step.hbc matched_step.hbc svelte.hbc solid.hbc; do
             test -s "crates/hermes-gpui-spike/target/$f"
           done
       - uses: actions/upload-artifact@v4
@@ -61,6 +47,7 @@ jobs:
             crates/hermes-gpui-spike/target/bootstrap.hbc
             crates/hermes-gpui-spike/target/click.hbc
             crates/hermes-gpui-spike/target/dynamic_step.hbc
+            crates/hermes-gpui-spike/target/matched_step.hbc
             crates/hermes-gpui-spike/target/svelte.hbc
             crates/hermes-gpui-spike/target/solid.hbc
           retention-days: 7

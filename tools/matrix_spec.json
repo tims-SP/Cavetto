@@ -1,0 +1,163 @@
+{
+  "schema": "gpui-runtime-matrix-spec/v1",
+  "hermes_engine": {
+    "repo": "expo/ibex",
+    "pinned_rev": "24cd0ae8cdd20106bed04cd3a4a2378d1dd81995",
+    "android_x86_64_bundle_release": "hermes-vanilla-d412d3bd8512-v7",
+    "bytecode_version": 99
+  },
+  "targets": [
+    {
+      "id": "linux-x86_64",
+      "os": "linux",
+      "arch": "x86_64",
+      "rust_target": "x86_64-unknown-linux-gnu",
+      "gpui_backend": "zed-v1.30.2-gpui_linux",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package_run",
+      "package_format": "tar.gz",
+      "package_variant": "linux-x86_64-release",
+      "execution_env": "github-hosted-ubuntu-24.04-xvfb-llvmpipe"
+    },
+    {
+      "id": "linux-aarch64",
+      "os": "linux",
+      "arch": "aarch64",
+      "rust_target": "aarch64-unknown-linux-gnu",
+      "gpui_backend": "zed-v1.30.2-gpui_linux",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package_run",
+      "package_format": "tar.gz",
+      "package_variant": "linux-aarch64-release",
+      "execution_env": "github-hosted-ubuntu-24.04-arm-xvfb-llvmpipe"
+    },
+    {
+      "id": "windows-x86_64",
+      "os": "windows",
+      "arch": "x86_64",
+      "rust_target": "x86_64-pc-windows-msvc",
+      "gpui_backend": "zed-v1.30.2-gpui_windows",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package_run",
+      "package_format": "zip",
+      "package_variant": "windows-x86_64-release",
+      "execution_env": "github-hosted-windows-2025"
+    },
+    {
+      "id": "windows-arm64",
+      "os": "windows",
+      "arch": "aarch64",
+      "rust_target": "aarch64-pc-windows-msvc",
+      "gpui_backend": "zed-v1.30.2-gpui_windows",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "unsupported",
+      "unsupported_reason": "hermes-lean-sys (expo/ibex v5/v7) does not ship a prebuilt aarch64-pc-windows-msvc archive"
+    },
+    {
+      "id": "macos-arm64",
+      "os": "macos",
+      "arch": "aarch64",
+      "rust_target": "aarch64-apple-darwin",
+      "gpui_backend": "zed-v1.30.2-gpui_macos",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package_run",
+      "package_format": "app+tar.gz",
+      "package_variant": "macos-arm64-release",
+      "execution_env": "github-hosted-macos-15-apple-silicon"
+    },
+    {
+      "id": "macos-x86_64",
+      "os": "macos",
+      "arch": "x86_64",
+      "rust_target": "x86_64-apple-darwin",
+      "gpui_backend": "zed-v1.30.2-gpui_macos",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package_run",
+      "package_format": "app+universal+tar.gz",
+      "package_variant": "macos-x86_64-release",
+      "execution_env": "github-hosted-macos-15-intel-or-rosetta2"
+    },
+    {
+      "id": "ios-arm64-sim",
+      "os": "ios",
+      "arch": "arm64-sim",
+      "rust_target": "aarch64-apple-ios-sim",
+      "gpui_backend": "official-zed-gpui_ios-v1.30.2",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package_run",
+      "package_format": "app.zip",
+      "package_variant": "ios-arm64-simulator-release",
+      "execution_env": "github-hosted-macos-15-ios-simulator-arm64"
+    },
+    {
+      "id": "ios-x86_64-sim",
+      "os": "ios",
+      "arch": "x86_64-sim",
+      "rust_target": "x86_64-apple-ios",
+      "gpui_backend": "official-zed-gpui_ios-v1.30.2",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package",
+      "package_format": "app.zip",
+      "package_variant": "ios-x86_64-simulator-release",
+      "execution_env": "xcode-iphonesimulator-x86_64-packaged"
+    },
+    {
+      "id": "ios-arm64-device",
+      "os": "ios",
+      "arch": "arm64-device",
+      "rust_target": "aarch64-apple-ios",
+      "gpui_backend": "official-zed-gpui_ios-v1.30.2",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package",
+      "package_format": "ipa-unsigned",
+      "package_variant": "ios-arm64-device-unsigned-ipa",
+      "execution_env": "physical-device-excluded-from-scope"
+    },
+    {
+      "id": "android-arm64-v8a",
+      "os": "android",
+      "arch": "arm64-v8a",
+      "rust_target": "aarch64-linux-android",
+      "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
+      "backend_tier": "independent-community-backend",
+      "support_status": "supported_build_package_run",
+      "package_format": "apk+aab",
+      "package_variant": "android-arm64-v8a-release-apk",
+      "execution_env": "x86_64-kvm-android-35-emulator-libndk_translation-swiftshader-gles"
+    },
+    {
+      "id": "android-x86_64",
+      "os": "android",
+      "arch": "x86_64",
+      "rust_target": "x86_64-linux-android",
+      "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
+      "backend_tier": "independent-community-backend",
+      "support_status": "supported_build_package_run",
+      "package_format": "apk+aab",
+      "package_variant": "android-x86_64-release-apk",
+      "execution_env": "x86_64-kvm-android-35-emulator-native-x86_64-swiftshader-gles"
+    },
+    {
+      "id": "android-armeabi-v7a",
+      "os": "android",
+      "arch": "armeabi-v7a",
+      "rust_target": "armv7-linux-androideabi",
+      "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
+      "backend_tier": "independent-community-backend",
+      "support_status": "unsupported",
+      "unsupported_reason": "hermes-lean-sys (expo/ibex v5/v7) does not ship an armv7-linux-androideabi prebuilt archive"
+    },
+    {
+      "id": "web-wasm32",
+      "os": "web",
+      "arch": "wasm32",
+      "rust_target": "wasm32-unknown-unknown",
+      "gpui_backend": "zed-v1.30.2-gpui_web",
+      "backend_tier": "official-zed-v1.30.2",
+      "support_status": "supported_build_package_run",
+      "package_format": "wasm+js+hbc-bundle",
+      "package_variant": "web-wasm-release",
+      "execution_env": "github-hosted-ubuntu-24.04-chromium-swiftshader"
+    }
+  ]
+}

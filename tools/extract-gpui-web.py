@@ -116,6 +116,31 @@ def extract(html: str, framework: str) -> dict:
                 raise ValueError("invalid dynamic_workload_breakdown ops_emitted")
             if not isinstance(step.get("render_lag_us"), int) or step["render_lag_us"] < 0:
                 raise ValueError("invalid dynamic_workload_breakdown render_lag_us")
+    if "matched_framework_control" in metrics:
+        fw_ctrl = metrics["matched_framework_control"]
+        if not isinstance(fw_ctrl, dict) or fw_ctrl.get("iterations") != 60 or fw_ctrl.get("ops_per_step") != 3 or fw_ctrl.get("total_ops") != 180:
+            raise ValueError("invalid matched_framework_control parameters")
+        if not isinstance(fw_ctrl.get("render_samples"), int) or fw_ctrl["render_samples"] < 1:
+            raise ValueError("matched_framework_control missing render_samples")
+        for metric in ("p50_us", "p95_us", "p99_us"):
+            if not isinstance(fw_ctrl.get(metric), int) or fw_ctrl[metric] < 0:
+                raise ValueError(f"invalid matched_framework_control {metric}")
+    if "stress_benchmarks" in metrics:
+        sb = metrics["stress_benchmarks"]
+        if not isinstance(sb, dict) or "timed_burst" not in sb or "immediate_burst" not in sb:
+            raise ValueError("stress_benchmarks must include timed_burst and immediate_burst")
+        tb, ib = sb["timed_burst"], sb["immediate_burst"]
+        if tb.get("batches_submitted") != 60 or ib.get("batches_submitted") != 120:
+            raise ValueError("invalid timed_burst or immediate_burst batch count")
+        if tb.get("dropped_or_overwritten") != 0 or ib.get("dropped_or_overwritten") != 0:
+            raise ValueError("stress_benchmarks dropped_or_overwritten must be 0")
+    if "latency_layers" in metrics:
+        ll = metrics["latency_layers"]
+        if not isinstance(ll, dict) or ll.get("t4_gpu_present_latency_ms") is not None or ll.get("end_to_end_latency_ms") is not None:
+            raise ValueError("latency_layers must keep t4_gpu_present_latency_ms and end_to_end_latency_ms null")
+        for key in ("t0_to_t1_scene_apply_us", "t0_to_t2_jsi_to_render_entry_us", "t2_to_t3_render_body_us", "t0_to_t3_jsi_to_render_complete_us"):
+            if not isinstance(ll.get(key), dict) or ll[key].get("count", 0) < 20:
+                raise ValueError(f"latency_layers.{key} missing sample summary")
     if "provenance" in metrics and not isinstance(metrics["provenance"], dict):
         raise ValueError("provenance must be an object")
     return metrics
@@ -133,12 +158,23 @@ def main():
     ap.add_argument("--device-abi", default="")
     ap.add_argument("--gpu-backend", default="")
     ap.add_argument("--hermes-engine-digest", default="")
+    ap.add_argument("--rust-target", default="")
+    ap.add_argument("--package-variant", default="")
     opts = ap.parse_args()
     record = extract(opts.dom.read_text(encoding="utf-8"), opts.framework)
     if opts.require_live and not record.get("live_hermes_vm"):
         raise SystemExit("Expected live_hermes_vm=true but got replay metrics")
     if opts.require_extended:
-        for req_key in ("raw_framework_workload", "dynamic_workload_breakdown", "matched_mutation_control", "continuous_stress", "provenance"):
+        for req_key in (
+            "raw_framework_workload",
+            "dynamic_workload_breakdown",
+            "matched_mutation_control",
+            "matched_framework_control",
+            "stress_benchmarks",
+            "latency_layers",
+            "continuous_stress",
+            "provenance",
+        ):
             if req_key not in record:
                 raise SystemExit(f"Missing required extended benchmark key: {req_key}")
     prov = dict(record.get("provenance") or {})
@@ -148,6 +184,8 @@ def main():
         (opts.device_abi, "device_abi"),
         (opts.gpu_backend, "gpu_backend"),
         (opts.hermes_engine_digest, "hermes_engine_digest"),
+        (opts.rust_target, "rust_target_triple"),
+        (opts.package_variant, "package_variant"),
     ):
         if cli_val:
             if key in prov and prov[key] not in (None, "", cli_val):

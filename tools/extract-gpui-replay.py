@@ -94,6 +94,31 @@ def extract(raw: str, framework: str) -> dict:
                 raise ValueError("invalid dynamic_workload_breakdown ops_emitted")
             if not isinstance(step.get("render_lag_us"), int) or step["render_lag_us"] < 0:
                 raise ValueError("invalid dynamic_workload_breakdown render_lag_us")
+    if "matched_framework_control" in data:
+        fw_ctrl = data["matched_framework_control"]
+        if not isinstance(fw_ctrl, dict) or fw_ctrl.get("iterations") != 60 or fw_ctrl.get("ops_per_step") != 3 or fw_ctrl.get("total_ops") != 180:
+            raise ValueError("invalid matched_framework_control parameters")
+        if not isinstance(fw_ctrl.get("render_samples"), int) or fw_ctrl["render_samples"] < 1:
+            raise ValueError("matched_framework_control missing render_samples")
+        for metric in ("p50_us", "p95_us", "p99_us"):
+            if not isinstance(fw_ctrl.get(metric), int) or fw_ctrl[metric] < 0:
+                raise ValueError(f"invalid matched_framework_control {metric}")
+    if "stress_benchmarks" in data:
+        sb = data["stress_benchmarks"]
+        if not isinstance(sb, dict) or "timed_burst" not in sb or "immediate_burst" not in sb:
+            raise ValueError("stress_benchmarks must include timed_burst and immediate_burst")
+        tb, ib = sb["timed_burst"], sb["immediate_burst"]
+        if tb.get("batches_submitted") != 60 or ib.get("batches_submitted") != 120:
+            raise ValueError("invalid timed_burst or immediate_burst batch count")
+        if tb.get("dropped_or_overwritten") != 0 or ib.get("dropped_or_overwritten") != 0:
+            raise ValueError("stress_benchmarks dropped_or_overwritten must be 0")
+    if "latency_layers" in data:
+        ll = data["latency_layers"]
+        if not isinstance(ll, dict) or ll.get("t4_gpu_present_latency_ms") is not None or ll.get("end_to_end_latency_ms") is not None:
+            raise ValueError("latency_layers must keep t4_gpu_present_latency_ms and end_to_end_latency_ms null")
+        for key in ("t0_to_t1_scene_apply_us", "t0_to_t2_jsi_to_render_entry_us", "t2_to_t3_render_body_us", "t0_to_t3_jsi_to_render_complete_us"):
+            if not isinstance(ll.get(key), dict) or ll[key].get("count", 0) < 20:
+                raise ValueError(f"latency_layers.{key} missing sample summary")
     if "provenance" in data and not isinstance(data["provenance"], dict):
         raise ValueError("provenance must be an object")
     if f"GPUI_REPLAY_BENCH_PASS:{framework}" not in raw:
@@ -112,11 +137,22 @@ def main():
     parser.add_argument("--device-abi", default="")
     parser.add_argument("--gpu-backend", default="")
     parser.add_argument("--gpui-backend", default="")
+    parser.add_argument("--rust-target", default="")
+    parser.add_argument("--package-variant", default="")
     parser.add_argument("--require-extended", action="store_true")
     args = parser.parse_args()
     metrics = extract(args.log.read_text(encoding="utf-8"), args.framework)
     if args.require_extended:
-        for req_key in ("raw_framework_workload", "dynamic_workload_breakdown", "matched_mutation_control", "continuous_stress", "provenance"):
+        for req_key in (
+            "raw_framework_workload",
+            "dynamic_workload_breakdown",
+            "matched_mutation_control",
+            "matched_framework_control",
+            "stress_benchmarks",
+            "latency_layers",
+            "continuous_stress",
+            "provenance",
+        ):
             if req_key not in metrics:
                 raise SystemExit(f"Missing required extended benchmark key: {req_key}")
     prov = dict(metrics.get("provenance") or {})
@@ -127,6 +163,8 @@ def main():
         (args.device_abi, "device_abi"),
         (args.gpu_backend, "gpu_backend"),
         (args.gpui_backend, "gpui_backend"),
+        (args.rust_target, "rust_target_triple"),
+        (args.package_variant, "package_variant"),
     ):
         if cli_val:
             if key in prov and prov[key] not in (None, "", cli_val):
