@@ -216,7 +216,7 @@ GCP standardizes common states:
 - `readOnly`
 - `invalid`
 
-Values are boolean or null when the state is not applicable/known. Widget-specific state may be added under `extensions`.
+`visible` means the element is present and not hidden/collapsed from the current semantic interface; it does not guarantee that the element is within the current viewport or unobscured. Values are boolean or null when the state is not applicable/known. Widget-specific state may be added under `extensions`.
 
 Do not publish framework-private state stores or arbitrary component props as GCP state.
 
@@ -272,7 +272,7 @@ Internal state dispatch or framework test hooks are allowed for unit and integra
 
 ## 8. Snapshot and revision consistency
 
-A Snapshot represents one atomically observed committed semantic tree.
+A Snapshot represents one atomically observed committed semantic tree. Its `eventStreamId` and `eventSequence` form a cursor into the Probe's event stream; they do not refer to Driver or runtime streams.
 
 ```json
 {
@@ -286,6 +286,7 @@ A Snapshot represents one atomically observed committed semantic tree.
     "instanceId": "win-01"
   },
   "revision": 44,
+  "eventStreamId": "probe-01",
   "eventSequence": 910,
   "capturedAtMonotonicNs": "91827364500",
   "root": {
@@ -302,8 +303,8 @@ Rules:
 1. `revision` is monotonic within a window instance.
 2. A revision advances when the committed semantic projection changes, not for every paint if semantics did not change.
 3. All nodes in one snapshot MUST belong to the same revision.
-4. `eventSequence` identifies the latest event included in or preceding the snapshot.
-5. `capturedAtMonotonicNs` is a monotonic clock value, not a wall-clock timestamp.
+4. `eventStreamId` + `eventSequence` identifies the latest Probe event included in or preceding the snapshot.
+5. `capturedAtMonotonicNs` is a monotonic clock value, not a wall-clock timestamp; it is comparable only within the same declared clock domain.
 6. A client may request a snapshot after a specific revision; the Probe may return a full snapshot or a supported diff.
 7. A stale element instance reference must return a `stale-reference` error or be re-resolved by a locator. It must not be applied to a different element silently.
 
@@ -341,15 +342,21 @@ Public ID is the preferred selector. Role/name selectors are useful for reusable
 ## 10. Event stream
 
 Events are append-only observations. Each event MUST contain:
-- `sequence`: strictly increasing integer within an application instance;
-- `timestampMonotonicNs`: monotonic timestamp;
+- `streamId`: identity of the producer stream (a Probe restart creates a new stream);
+- `sequence`: strictly increasing integer within that stream, not globally across all processes;
+- `producerInstanceId`: identity of the Probe, runtime, or Driver process instance;
+- `clockDomainId`: identifies the clock that produced the timestamp;
+- `timestampMonotonicNs`: monotonic timestamp within that clock domain;
 - `type`: namespaced event type;
+- `source`: `probe`, `runtime`, or `driver`;
 - `applicationInstanceId`;
 - `windowInstanceId`, when window-scoped;
 - `revision`, when associated with a semantic commit;
 - `correlationId`, when associated with an input or test operation;
 - `elementId`, when applicable;
 - `data`: event-specific payload.
+
+Sequence values from different streams MUST NOT be compared. Monotonic timestamps from different clock domains MUST NOT be compared directly. A test-run recorder may assign an additional collector-local sequence to record the order in which events were observed, but it must preserve the original stream and clock metadata. `correlationId` links the Driver input observation to application-side effects; it is not, by itself, proof of causation.
 
 Initial event types:
 - `application.started`, `application.exited`
@@ -362,7 +369,7 @@ Initial event types:
 - `render.completed`
 - `runtime.error`
 
-The Probe and Driver may produce different event sources. Reports MUST retain the source, rather than merge them into an apparently authoritative single stream.
+The Probe and Driver produce separate event streams. Reports MUST retain stream and clock metadata rather than merge them into an apparently authoritative global order.
 
 Events MUST NOT include password contents, authentication tokens, raw clipboard contents, or other sensitive input by default. Text input capture must be explicitly opted into by a local test configuration and support redaction.
 
