@@ -182,6 +182,46 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "properties": {
+              "outcome": {
+                "const": "passed"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "required": [
+          "evidence"
+        ],
+        "properties": {
+          "evidence": {
+            "required": [
+              "status",
+              "requiredForPass"
+            ],
+            "properties": {
+              "status": {
+                "const": "committed"
+              },
+              "requiredForPass": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "additionalProperties": false
