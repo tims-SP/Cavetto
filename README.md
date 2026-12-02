@@ -1,32 +1,18 @@
 # Hermes GPUI six-platform comparison (Svelte 5 versus Solid)
 
-Fresh code tree as of 2026-11-23. The previous complete Git tree is preserved at branch archive/pre-six-platform-hermes-2026-11-23. The Git history was not rewritten.
-
-## Goal
-
-Run actual custom renderer components with the SAME Hermes engine and SAME GPUI host mutations across Windows, Linux, macOS, Android, iOS and Web. Measure engine, bridge and graphics separately. BUILD is not RUN, and RUN is not visible GPUI RENDER.
+Baseline `main` (`4b5d5a4`, PR #9 merged) establishes six-platform Release live Hermes → GPUI Render synchronization (12/12 cells, 120/120 Render callbacks). Current branch `align/zed-v1.30.2-and-lean-vm` aligns official GPUI targets onto Zed `v1.30.2`, switches native Hermes to Lean VM (`link-lean`), upgrades `ui-mutation` to a typed `Mutation` enum with transactional batch rollback, migrates iOS from community `gpui-mobile` to official Zed `gpui_ios`, and documents the independent `gpui_android` porting gap.
 
 ## Current implemented scope
 
-P0: Svelte 5.59 experimental custom renderer and SolidJS 1.9.15 universal renderer. Both generate a 48-row non-DOM scene graph; run 256 count changes, 40 viewport moves and 50 theme changes. The scene graph contains observable create/insert/remove/text/attribute operations. Node is only the development control runner; the native GitHub Actions job executes precompiled JS using actual Ibex 2 Hermes HBC.
+- Frameworks: Svelte 5.59 experimental custom renderer (`adapters/svelte`) and SolidJS 1.9.15 universal renderer (`adapters/solid`), compiled to HBC (`v99`) or WASM-linked JS.
+- Native Hermes: `expo/ibex` (`24cd0ae8cdd20106bed04cd3a4a2378d1dd81995`, upstream Hermes `d412d3bd851278712c20cca25d094e32641a0465`) using `hermes-lean-sys` with `features = ["link-lean"]` (Lean VM, HBC bytecode only).
+- Mutation engine: `crates/ui-mutation` provides a typed `Mutation` enum (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`) with positional JSON array + tagged object decoding and transactional batch rollback on failure.
+- Official Zed GPUI (`v1.30.2`): Linux, Windows, macOS, Web, and iOS (`crates/gpui_ios` via `platforms/mobile/ios_official_live.rs`).
+- Android: Remains on community `gpui-mobile` (`gpui-pre 0.3.6` + `android-gles-only` backport) pending an independent `gpui_android` crate (`gpui::Platform` + `gpui::PlatformWindow` over `android-activity` + `gpui_wgpu`), because Zed `v1.30.2` does not ship `gpui_android`.
 
-Do not call this a GPUI window or an end-to-end graphics benchmark. Native GPUI windows, mobile apps and Web GPU Canvas still require implementation and separate acceptance.
+## Platforms & acceptance boundaries
 
-## Run
+- Desktop (`Linux`, `Windows`, `macOS`), `Web` (Headless Chromium + SwiftShader), `iOS` (Simulator + unsigned `.ipa` via `gpui_ios`), and `Android` (x86_64 KVM emulator + `libndk_translation` + SwiftShader GLES) verify live Hermes → `Scene` → GPUI Render synchronization.
+- Reported latencies measure JSI Mutation callback entry to GPUI `Render` completion, not physical GPU Present or full user-input-to-display end-to-end latency (`gpu_present_latency_ms` and `end_to_end_latency_ms` remain `null`).
 
-    npm install
-    npm run ci
-
-See .github/workflows/framework-hermes.yml for real Ibex 2 Rust/Hermes bytecode tests. Strict acceptance: both native Hermes framework runs produce GPUI_SCENE_OK markers and the exact final scene. Framework-only timings are not final GPU frame latency.
-
-## Platforms
-
-Linux: Native Hermes smoke targeted (P0). Windows/macOS/iOS/Android: not yet run. Web: Prior Hermes VM Wasm-only proof in archive branch; the new Svelte/Solid bundles have not yet been verified in Wasm or with GPUI Web rendering. Android GPUI mobile platform requires porting.
-
-## Sources
-
-- https://svelte.dev/docs/svelte/custom-renderers
-- https://github.com/solidjs/solid/blob/main/packages/solid/universal/README.md
-- https://github.com/expo/ibex
-- https://github.com/zed-industries/zed/tree/main/crates/gpui
-- https://github.com/itsbalamurali/gpui-mobile
+See `docs/EXECUTION_STATUS.md` and `docs/ACCEPTANCE.md` for detailed status and evidence constraints.

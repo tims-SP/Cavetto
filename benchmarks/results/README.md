@@ -67,22 +67,22 @@ boot effects, and is not a clean Svelte-vs-Solid speed comparison.
 
 ## Live Hermes HBC → JSI → GPUI Render measurements
 
-These results are separate from the precomputed-scene matrix above. They execute the actual Svelte/Solid HBC in a persistent in-process Hermes VM using aligned Release builds, synchronized initial/per-update Render callbacks (120/120 across all 6 platforms), and aligned UI layout (`p_6` / `48 scene rows | theme: ...`), measuring from JSI mutation entry to the next GPUI `Render` callback. They are **not** GPU submission/presentation timings.
+These results are separate from the precomputed-scene matrix above. They execute the actual Svelte/Solid HBC in a persistent in-process Hermes Lean VM (`hermes-lean-sys` `link-lean`, except Web Hermes WASM) using aligned Release builds, typed `Mutation` enum with transactional batch rollback, synchronized initial/per-update Render callbacks (120/120 across all 6 platforms), and Zed `v1.30.2` official GPUI on Linux, Windows, macOS, Web, and iOS (`gpui_ios`), while Android uses `gpui-mobile` (`gpui-pre 0.3.6` + `android-gles-only`) with Lean VM (`link-lean`). Latencies measure JSI mutation entry to the next GPUI `Render` callback, **not** GPU submission/presentation.
 
 | Platform | Framework | Profile | HBC VM | Interactive JSI batches | Render callbacks for updates | P50 | P95 | P99 | Screenshot | CI run |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|---|
-| macOS | Svelte | release | PASS | 120/120 | 120/120 | 11552 µs | 16177 µs | 16408 µs | 1024×768 verified | [46764890611](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46764890611) |
-| macOS | Solid | release | PASS | 120/120 | 120/120 | 12536 µs | 18725 µs | 91535 µs | 1024×768 verified | [46764890611](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46764890611) |
-| Windows | Svelte | release | PASS | 120/120 | 120/120 | 1792 µs | 16328 µs | 16441 µs | 1024×768 verified | [46760110899](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760110899) |
-| Windows | Solid | release | PASS | 120/120 | 120/120 | 1310 µs | 16112 µs | 16562 µs | 1024×768 verified | [46760110899](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760110899) |
-| Linux | Svelte | release | PASS | 120/120 | 120/120 | 22285 µs | 22641 µs | 22698 µs | 1440×1000 verified | [46760105937](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760105937) |
-| Linux | Solid | release | PASS | 120/120 | 120/120 | 22142 µs | 22554 µs | 22620 µs | 1440×1000 verified | [46760105937](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760105937) |
-| iOS (Simulator) | Svelte | release | PASS | 120/120 | 120/120 | 13040 µs | 13980 µs | 14451 µs | 1206×2622 verified | [46760096279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760096279) |
-| iOS (Simulator) | Solid | release | PASS | 120/120 | 120/120 | 10857 µs | 13849 µs | 15302 µs | 1206×2622 verified | [46760096279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760096279) |
-| Android (x86_64 Native Bridge) | Svelte | release | PASS | 120/120 | 120/120 | 19034 µs | 36486 µs | 39736 µs | 1080×1920 verified | [46760096279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760096279) |
-| Android (x86_64 Native Bridge) | Solid | release | PASS | 120/120 | 120/120 | 7025 µs | 17643 µs | 23831 µs | 1080×1920 verified | [46760096279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760096279) |
-| Web (Hermes WASM / SwiftShader GL) | Svelte | release | PASS | 120/120 | 120/120 | 179530 µs | 197920 µs | 296145 µs | 1200×950 verified | [46760116801](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760116801) |
-| Web (Hermes WASM / SwiftShader GL) | Solid | release | PASS | 120/120 | 120/120 | 142690 µs | 174950 µs | 268335 µs | 1200×950 verified | [46760116801](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760116801) |
+| macOS (`v1.30.2`) | Svelte | release | PASS (Lean) | 120/120 | 120/120 | 13207 µs | 16644 µs | 19549 µs | 1024×768 verified | [46773090275](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773090275) |
+| macOS (`v1.30.2`) | Solid | release | PASS (Lean) | 120/120 | 120/120 | 13965 µs | 16574 µs | 17474 µs | 1024×768 verified | [46773090275](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773090275) |
+| Windows (`v1.30.2`) | Svelte | release | PASS (Lean) | 120/120 | 120/120 | 1880 µs | 16560 µs | 31149 µs | 1024×768 verified | [46773086229](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773086229) |
+| Windows (`v1.30.2`) | Solid | release | PASS (Lean) | 120/120 | 120/120 | 1216 µs | 16375 µs | 16598 µs | 1024×768 verified | [46773086229](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773086229) |
+| Linux (`v1.30.2`) | Svelte | release | PASS (Lean) | 120/120 | 120/120 | 26588 µs | 27476 µs | 27590 µs | 1440×1000 verified | [46773082601](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773082601) |
+| Linux (`v1.30.2`) | Solid | release | PASS (Lean) | 120/120 | 120/120 | 26581 µs | 27789 µs | 27882 µs | 1440×1000 verified | [46773082601](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773082601) |
+| iOS (`gpui_ios` `v1.30.2` Simulator) | Svelte | release | PASS (Lean) | 120/120 | 120/120 | 13836 µs | 15203 µs | 16026 µs | 1206×2622 verified | [46775834218](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46775834218) |
+| iOS (`gpui_ios` `v1.30.2` Simulator) | Solid | release | PASS (Lean) | 120/120 | 120/120 | 15723 µs | 16162 µs | 16605 µs | 1206×2622 verified | [46775834218](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46775834218) |
+| Android (x86_64 Native Bridge) | Svelte | release | PASS (Lean) | 120/120 | 120/120 | 11813 µs | 28542 µs | 32645 µs | 1080×1920 verified | [46773074070](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773074070) |
+| Android (x86_64 Native Bridge) | Solid | release | PASS (Lean) | 120/120 | 120/120 | 4615 µs | 8511 µs | 12617 µs | 1080×1920 verified | [46773074070](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773074070) |
+| Web (`v1.30.2` WASM / SwiftShader GL) | Svelte | release | PASS (WASM) | 120/120 | 120/120 | 8360 µs | 21800 µs | 24125 µs | 1200×950 verified | [46773094248](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773094248) |
+| Web (`v1.30.2` WASM / SwiftShader GL) | Solid | release | PASS (WASM) | 120/120 | 120/120 | 8670 µs | 20105 µs | 23655 µs | 1200×950 verified | [46773094248](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773094248) |
 
 Windows evidence was downloaded and checked from artifact `windows-live-hermes-svelte-solid-evidence`: both runtime logs contain `GPUI_LIVE_HERMES_VM_READY`, `GPUI_WINDOW_CREATED`, the complete `GPUI_REPLAY_BENCH_RESULT` JSON and `GPUI_REPLAY_BENCH_PASS`; both PNGs are 1024×768 and nonblank. macOS evidence was downloaded and checked from artifact `gpui-macos-live-hermes-svelte-solid-evidence`; both metrics JSONs report 120/120 interactive JSI batches and Render callbacks, and both 1024×768 screenshots contain rendered pixels.
 
