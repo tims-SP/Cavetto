@@ -171,7 +171,7 @@ jobs:
               --commit-sha "$GITHUB_SHA" \
               --runner-type "github-hosted-macos-15-apple-silicon" \
               --gpu-backend "macos-metal" \
-              --gpui-backend "official-zed-gpui-v1.30.2" \
+              --gpui-backend "zed-v1.30.2-gpui_macos" \
               --require-extended
             screencapture -x "results/macos-gpui/$f.png"
             python3 platforms/native/verify-macos-image.py "results/macos-gpui/$f.png"

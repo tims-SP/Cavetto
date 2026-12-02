@@ -293,7 +293,7 @@ jobs:
               --commit-sha "$GITHUB_SHA" \
               --runner-type "github-hosted-ubuntu-24.04-xvfb-llvmpipe" \
               --gpu-backend "mesa-llvmpipe-software" \
-              --gpui-backend "official-zed-gpui-v1.30.2" \
+              --gpui-backend "zed-v1.30.2-gpui_linux" \
               --require-extended
             import -window root "results/linux-live-hermes/$f.png"
             python3 platforms/native/verify-image.py "results/linux-live-hermes/$f.png"

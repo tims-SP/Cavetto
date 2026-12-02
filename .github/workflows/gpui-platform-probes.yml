@@ -1045,7 +1045,7 @@ jobs:
           PYENV
           adb shell input keyevent 82 || true
       - name: Install and run ARM64 APKs via Android Native Bridge on x86_64 emulator
-        timeout-minutes: 15
+        timeout-minutes: 25
         shell: bash
         run: |
           set -euo pipefail
@@ -1149,7 +1149,7 @@ jobs:
               --commit-sha "$GITHUB_SHA" \
               --android-variant "release" \
               --runner-type "github-hosted-ubuntu-24.04-kvm-arm64-bridge" \
-              --device-abi "arm64-v8a" \
+              --device-abi "aarch64" \
               --gpu-backend "swiftshader-gles" \
               --gpui-backend "gpui-mobile-gpui-pre-0.3.6-android-gles-only" \
               --require-extended

@@ -307,7 +307,7 @@ jobs:
                 --commit-sha $env:GITHUB_SHA `
                 --runner-type "github-hosted-windows-2025" `
                 --gpu-backend "windows-dx11-ci" `
-                --gpui-backend "official-zed-gpui-v1.30.2" `
+                --gpui-backend "zed-v1.30.2-gpui_windows" `
                 --require-extended
               if ($LASTEXITCODE -ne 0) { throw "Windows live Hermes metrics invalid: $f" }
               $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

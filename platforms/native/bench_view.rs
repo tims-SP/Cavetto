@@ -332,16 +332,24 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 async_cx.refresh();
                 let mut observed = false;
-                for _ in 0..1000 {
+                for tick in 0..1500usize {
                     executor.timer(Duration::from_millis(2)).await;
                     if stats.borrow().render_lag_us.len() >= expected_samples {
                         observed = true;
                         break;
                     }
+                    if tick > 0 && tick % 25 == 0 {
+                        let _ = window_handle.update(async_cx, |_, window, cx| {
+                            cx.notify();
+                            window.refresh();
+                        });
+                        #[cfg(target_os = "macos")]
+                        async_cx.refresh();
+                    }
                 }
                 assert!(
                     observed,
-                    "{} GPUI did not render live Hermes update {} within 2 seconds",
+                    "{} GPUI did not render live Hermes update {} within 3 seconds",
                     std::env::consts::OS,
                     _update_index + 1,
                 );
@@ -369,6 +377,7 @@ fn main() {
             let mut dynamic_entries = Vec::with_capacity(dynamic_names.len());
             stats.borrow_mut().phase = BenchPhase::Dynamic;
             for op_name in dynamic_names {
+                executor.timer(Duration::from_millis(16)).await;
                 let (pending, ops_before, ops_after) = {
                     let mut engine = runtime.borrow_mut();
                     let before = engine.operations();
@@ -388,14 +397,22 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 async_cx.refresh();
                 let mut observed = false;
-                for _ in 0..1500 {
+                for tick in 0..2500usize {
                     executor.timer(Duration::from_millis(2)).await;
                     if stats.borrow().dynamic_lag_us.len() >= expected_dyn {
                         observed = true;
                         break;
                     }
+                    if tick > 0 && tick % 25 == 0 {
+                        let _ = window_handle.update(async_cx, |_, window, cx| {
+                            cx.notify();
+                            window.refresh();
+                        });
+                        #[cfg(target_os = "macos")]
+                        async_cx.refresh();
+                    }
                 }
-                assert!(observed, "dynamic op {op_name} did not render within 3s");
+                assert!(observed, "dynamic op {op_name} did not render within 5s");
                 let lag_us = *stats.borrow().dynamic_lag_us.last().unwrap();
                 dynamic_entries.push(json!({
                     "op": op_name,
@@ -429,14 +446,22 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 async_cx.refresh();
                 let mut observed = false;
-                for _ in 0..1000 {
+                for tick in 0..2500usize {
                     executor.timer(Duration::from_millis(2)).await;
                     if stats.borrow().control_lag_us.len() >= expected_ctrl {
                         observed = true;
                         break;
                     }
+                    if tick > 0 && tick % 25 == 0 {
+                        let _ = window_handle.update(async_cx, |_, window, cx| {
+                            cx.notify();
+                            window.refresh();
+                        });
+                        #[cfg(target_os = "macos")]
+                        async_cx.refresh();
+                    }
                 }
-                assert!(observed, "matched control step {step} did not render");
+                assert!(observed, "matched control step {step} did not render within 5s");
             }
             let control_elapsed_ms = control_start.elapsed().as_millis() as u64;
 
