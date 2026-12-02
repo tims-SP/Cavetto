@@ -244,7 +244,8 @@ impl Render for BenchView {
         let mut raw_pending_captured: Option<(PendingRenderSample, u64, u64)> = None;
         let mut matched_pending_captured: Option<(PendingRenderSample, u64)> = None;
 
-        let use_control = if let Ok(mut stats) = self.stats.try_borrow_mut() {
+        let use_control = if let Ok(mut stats_guard) = self.stats.try_borrow_mut() {
+            let stats = &mut *stats_guard;
             stats.actual_render_calls += 1;
             match stats.phase {
                 BenchPhase::Raw => {
@@ -277,26 +278,22 @@ impl Render for BenchView {
                 }
                 BenchPhase::TimedBurst => {
                     if let Some(oldest) = stats.timed_queue.pop_front() {
-                        let newest_wait = stats.timed_queue.back().map(|t| t2_render_entry.saturating_duration_since(*t).as_micros() as u64).unwrap_or(0);
-                        for queued_t in &stats.timed_queue {
-                            stats.timed_queue_wait_us.push(t2_render_entry.saturating_duration_since(*queued_t).as_micros() as u64);
-                        }
-                        let _ = newest_wait;
                         let oldest_wait = t2_render_entry.saturating_duration_since(oldest).as_micros() as u64;
                         stats.timed_queue_wait_us.push(oldest_wait);
-                        stats.timed_queue.clear();
+                        for queued_t in stats.timed_queue.drain(..) {
+                            stats.timed_queue_wait_us.push(t2_render_entry.saturating_duration_since(queued_t).as_micros() as u64);
+                        }
                         stats.timed_burst_renders += 1;
                         stats.timed_lag_us.push(oldest_wait);
                     }
                 }
                 BenchPhase::ImmediateBurst => {
                     if let Some(oldest) = stats.immediate_queue.pop_front() {
-                        for queued_t in &stats.immediate_queue {
-                            stats.immediate_queue_wait_us.push(t2_render_entry.saturating_duration_since(*queued_t).as_micros() as u64);
-                        }
                         let oldest_wait = t2_render_entry.saturating_duration_since(oldest).as_micros() as u64;
                         stats.immediate_queue_wait_us.push(oldest_wait);
-                        stats.immediate_queue.clear();
+                        for queued_t in stats.immediate_queue.drain(..) {
+                            stats.immediate_queue_wait_us.push(t2_render_entry.saturating_duration_since(queued_t).as_micros() as u64);
+                        }
                         stats.immediate_burst_renders += 1;
                         stats.immediate_lag_us.push(oldest_wait);
                     }
