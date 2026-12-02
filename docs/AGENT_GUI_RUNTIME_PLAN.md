@@ -341,18 +341,18 @@ This workstream implements the self-owned inspection, debugging and test-control
 
 **Gate:** A captured exploration can be transformed into a scenario that starts from its declared state, replays independently and reports all independent outcome failures.
 
-### D7 — Shared CLI / MCP / Test SDK protocol
+### D7 — Cross-entrypoint conformance
 
 **Work:**
-- freeze one versioned operation protocol and authorization model;
-- expose the same Rust capabilities through CLI, MCP and Test SDK clients;
-- use the same Session Lease and operation receipts for all clients;
+- run a shared conformance suite against the CLI, MCP and Test SDK clients;
+- verify the same versioned protocol, authorization model, Session Lease and operation receipt semantics;
+- compare normalized runtime effects and evidence for equivalent logical requests;
 - support interactive test execution and failure pause without changing the execution engine;
-- define structured SDK-to-Scenario conversion and report partial/unsupported conversions.
+- verify structured SDK-to-Scenario conversion and report partial/unsupported conversions.
 
-**Deliverable:** Equivalent CLI, MCP and Test SDK access to the unified Development Runtime.
+**Deliverable:** Cross-entrypoint conformance suite and capability-equivalence report.
 
-**Gate:** Identical logical operations produce equivalent validation, permission decisions, runtime effects and receipts regardless of entry point.
+**Gate:** Identical logical operations produce equivalent validation, permission decisions, runtime effects, evidence and receipts regardless of entry point.
 
 ### D8 — Complete Scope Debugger where D0 permits
 
