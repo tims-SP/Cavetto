@@ -68,7 +68,7 @@ The MCP adapter is a transport and tool-schema layer only. It does not own a sec
 
 The first remote topology exposes a dedicated MCP endpoint on the target host, for example `https://<target-host>/mcp`, using the MCP Streamable HTTP transport. The target-side MCP adapter calls the Rust Development Runtime locally. The application’s internal runtime endpoint remains loopback-only when a process boundary is used.
 
-This means the Agent does not need to start an SSH tunnel for normal remote access. It configures the remote MCP endpoint in its MCP client and uses the same tools as local debugging.
+The Agent configures the remote MCP endpoint in its MCP client and uses the same tools as local debugging.
 
 Rules:
 
@@ -81,7 +81,7 @@ Rules:
 - Do not put credentials in MCP tool arguments, logs, Trace payloads or source-controlled configuration.
 - The MCP adapter forwards only typed, bounded Development Runtime operations. It does not accept arbitrary code or general-purpose RPC method names.
 
-A user-managed SSH tunnel remains an optional deployment fallback when the target MCP endpoint must not be directly reachable, or when the target is only accessible through a private network. In that case, the tunnel carries the MCP HTTPS endpoint; it does not replace MCP or change the debugger protocol. SSH is not the default remote architecture and the target application never manages SSH credentials.
+
 
 ### 3.2 MCP connection versus Debug Session
 
@@ -156,7 +156,7 @@ A pause event contains a new `pause_id`, stop reason, source location when avail
 
 ## 5. Hermes thread and pause lifecycle
 
-Hermes is thread-affine. Remote requests must never call runtime-thread-only APIs directly from the SSH, MCP, CLI, GPUI or network thread.
+Hermes is thread-affine. Remote requests must never call runtime-thread-only APIs directly from the MCP HTTP handler, CLI, GPUI or network thread.
 
 ### 5.1 Thread ownership
 
@@ -283,7 +283,7 @@ Local-variable writes and expression evaluation can execute user code, trigger g
 - Every command and state transition records principal, Agent/client identity, target, operation ID, pause ID, origin and result.
 - Tokens and sensitive local values are redacted from logs and Trace.
 - Remote access is opt-in, disabled for Release builds and revocable by the target owner.
-- Never put private keys, long-lived passwords or reusable secrets into MCP arguments or application logs.
+- Never put long-lived passwords or reusable secrets into MCP arguments or application logs.
 
 ## 9. Disconnect, reconnect and failure semantics
 
@@ -336,7 +336,7 @@ RD3 is the first actual remote milestone. MCP Streamable HTTP is the standard Ag
 
 - D0 remains the prerequisite engine-feasibility experiment; do not expand D0 itself to include transport.
 - RD1/RD2 extend the Scope Debugger and shared Development Runtime control model.
-- RD3 exposes the existing P6 Rust Runtime operations through a target-side remote MCP Streamable HTTP adapter. SSH forwarding is an optional network-access fallback only.
+- RD3 exposes the existing P6 Rust Runtime operations through a target-side remote MCP Streamable HTTP adapter.
 - RD4 is required before remote debugging is safe for long-running development sessions.
 - P0/P1/P2 remain prerequisites for claims about debugging actual GPUI user interactions. Scope debugging of Hermes execution can be developed independently, but it cannot claim a complete UI E2E trace until the real GPUI input and rendering path exists.
 
