@@ -251,7 +251,7 @@ rm -rf linux/Frameworks-vanilla
 mkdir -p linux tools/hermes-vanilla
 cp -a .ibex-source/linux/Frameworks-vanilla linux/
 cp .ibex-source/tools/hermes-vanilla/hermesc-linux-x64 tools/hermes-vanilla/hermesc-linux-x64
-cargo build --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml
+cargo test --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --features scope-debug --test scope_debugger -- --nocapture
 ~~~
 
 Leave `HERMES_LEAN_SYS_DIR` unset for this repository-local layout. Verify that the resulting `HERMES_ENGINE_DIGEST` matches the receipted lean archive selected by `link-lean`, not the full archive digest.
