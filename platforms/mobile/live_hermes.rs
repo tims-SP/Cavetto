@@ -544,10 +544,12 @@ pub fn open_main_window(cx: &mut App) {
             };
             window_handle
                 .update(async_cx, |view, window, cx| {
-                    let mut st = view.stats.borrow_mut();
+                    let mut st_guard = view.stats.borrow_mut();
+                    let st = &mut *st_guard;
                     st.timed_queue.push_back(pending);
-                    if st.timed_queue.len() > st.timed_max_queue_depth {
-                        st.timed_max_queue_depth = st.timed_queue.len();
+                    let qlen = st.timed_queue.len();
+                    if qlen > st.timed_max_queue_depth {
+                        st.timed_max_queue_depth = qlen;
                     }
                     cx.notify();
                     window.refresh();
@@ -577,10 +579,12 @@ pub fn open_main_window(cx: &mut App) {
             }
             window_handle
                 .update(async_cx, |view, window, cx| {
-                    let mut st = view.stats.borrow_mut();
+                    let mut st_guard = view.stats.borrow_mut();
+                    let st = &mut *st_guard;
                     for ts in queued { st.immediate_queue.push_back(ts); }
-                    if st.immediate_queue.len() > st.immediate_max_queue_depth {
-                        st.immediate_max_queue_depth = st.immediate_queue.len();
+                    let qlen = st.immediate_queue.len();
+                    if qlen > st.immediate_max_queue_depth {
+                        st.immediate_max_queue_depth = qlen;
                     }
                     cx.notify();
                     window.refresh();

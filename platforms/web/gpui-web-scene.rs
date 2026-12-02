@@ -363,7 +363,8 @@ impl BenchView {
     if let Some(t0) = received_at {
       self.sync_from_live_scene()?;
       let apply_us = t1.saturating_duration_since(t0).as_micros() as u64;
-      if let Ok(mut stats) = self.stats.try_borrow_mut() {
+      if let Ok(mut stats_guard) = self.stats.try_borrow_mut() {
+        let stats = &mut *stats_guard;
         let p = PendingRenderSample { t0, t1, apply_us, sample_index };
         match phase {
           BenchPhase::Raw => {
@@ -382,14 +383,16 @@ impl BenchView {
           }
           BenchPhase::TimedBurst => {
             stats.timed_queue.push_back(t0);
-            if stats.timed_queue.len() > stats.timed_max_queue_depth {
-              stats.timed_max_queue_depth = stats.timed_queue.len();
+            let qlen = stats.timed_queue.len();
+            if qlen > stats.timed_max_queue_depth {
+              stats.timed_max_queue_depth = qlen;
             }
           }
           BenchPhase::ImmediateBurst => {
             stats.immediate_queue.push_back(t0);
-            if stats.immediate_queue.len() > stats.immediate_max_queue_depth {
-              stats.immediate_max_queue_depth = stats.immediate_queue.len();
+            let qlen = stats.immediate_queue.len();
+            if qlen > stats.immediate_max_queue_depth {
+              stats.immediate_max_queue_depth = qlen;
             }
           }
           BenchPhase::RustControl => {}
