@@ -261,6 +261,16 @@ Hermes VM frame inspection is the preferred route. Global AST instrumentation is
 
 A narrowly scoped compile-time instrumentation fallback may be considered only for a demonstrated unsupported case. It must be separately versioned, measurable and explicitly identify which values are instrumented. It must not claim complete local-variable visibility.
 
+### 5.4 Remote debugging for external Agents
+
+Remote debugging is a transport/access capability over this same Development Runtime, not a second VM debugger or a separate server. A remote Agent must be able to attach to a selected application generation, request an asynchronous pause, receive a real paused event, inspect copied call-stack/scope/local snapshots, step and continue, and correlate the stop with the shared Trace. D0's synchronous observer is only the engine-feasibility proof; it does not provide a remotely controllable paused session.
+
+The target GPUI process keeps its endpoint loopback-only. The first remote topology uses a user-managed SSH local port forward from the Agent-side CLI/MCP client to the target host's loopback endpoint. All debugger commands still pass through the Rust Development Runtime's typed protocol, Session Lease and per-operation authorization. No raw Hermes/CDP port is exposed. Observer, Debug Controller and Session Owner permissions are distinct, and only one Debug Controller may own execution control at a time.
+
+Pause, step, breakpoint and resume requests must be dispatched on the Hermes owner thread. Only explicitly thread-safe AsyncDebuggerAPI methods may be called from a foreign thread. A pause lease and target-owned watchdog prevent a lost network connection from leaving the VM paused indefinitely. Pause-scoped frame/scope selectors are opaque IDs and are invalidated on resume, detach, target exit or app-generation change. The Agent receives bounded copies of values, never `ProgramState`, frame pointers or JSI handles. Arbitrary evaluation, local-variable writes, shell/filesystem access and unrestricted heap serialization are excluded from the first remote debugger.
+
+The exact command model, SSH topology, disconnect policy, roles and RD0–RD5 acceptance gates are defined in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). This work starts only after D0's synchronous proof and is separated from the remote transport milestone: prove interactive local pause control first, then expose the same protocol through SSH forwarding.
+
 ## 6. Change provenance and execution trace
 
 Every control operation and relevant runtime event carries a clear origin. The origin distinguishes application behavior from test intervention.
