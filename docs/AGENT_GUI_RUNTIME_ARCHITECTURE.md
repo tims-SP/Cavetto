@@ -244,7 +244,7 @@ Native first slice:
 
 ### Remote Agent access
 
-Remote debugging and remote UI control use the same versioned Rust Runtime protocol; they do not introduce a second debugger server. The target application's endpoint remains loopback-only. The first remote topology is an Agent-side CLI/MCP client connected through a user-managed SSH local port forward to the target host's loopback endpoint. SSH host authentication protects the transport hop; the Development Runtime still applies its own short-lived per-session token, Observer/Controller/Owner permissions and Session Lease. Do not expose a Hermes debugger port, add a public listener to the app or put SSH private keys in the runtime. See [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md).
+Remote debugging and remote UI control use the same versioned Rust Runtime protocol; they do not introduce a second debugger server. The first remote topology is a target-side MCP adapter exposed through MCP Streamable HTTP over HTTPS. It maps remote tool calls to the same Rust Runtime operations, while the internal app Runtime endpoint remains loopback-only when a process boundary is used. The MCP adapter applies authentication, target/app-generation authorization, Observer/Debug Controller/Owner permissions and the existing Session Lease. Do not expose a raw Hermes debugger port or duplicate GUI/debugger logic in MCP. User-managed SSH forwarding is an optional network-access fallback, not the default transport. See [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md).
 
 Web/WASM later:
 - reuse the same Rust Agent Runtime operations and schemas;
