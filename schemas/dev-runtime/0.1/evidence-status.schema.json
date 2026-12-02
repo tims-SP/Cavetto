@@ -28,6 +28,7 @@
     },
     "missingEvidence": {
       "type": "array",
+      "description": "Missing required evidence only. Optional best_effort records are tracked through loss counters and gaps, not listed here when they are not prerequisites for the result.",
       "items": {
         "type": "object",
         "required": [
