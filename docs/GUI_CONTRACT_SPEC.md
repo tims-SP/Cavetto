@@ -115,7 +115,7 @@ In the pinned GPUI 1.30.2 source:
 - `GlobalElementId` is composed from identified ancestors and is used to derive the AccessKit node identity.
 - `Element::a11y_role()` and `Element::write_a11y_info()` define the accessibility node.
 
-These internal identities are not the GCP public ID. The implementation should investigate mapping the public ID to AccessKit's author-provided automation identifier (`author_id`) through the accessibility node. The pinned Zed dependency graph currently locks AccessKit 0.24.1; API availability and platform propagation MUST be compile-tested against this exact version before implementation is committed.
+These internal identities are not the GCP public ID. AccessKit has an author-provided automation identifier (`author_id`), and it is present in the pinned AccessKit 0.24.1 dependency. GPUI's `Element::write_a11y_info()` hook receives the AccessKit node, so the first implementation spike should set `author_id` there and verify that each platform adapter actually exposes it to automation clients. The API's documented uniqueness rule is sibling-scoped; GCP's stronger app-instance-wide uniqueness rule remains in force.
 
 Do not fork GPUI or change its internal identity algorithm unless a compile-tested integration proves it necessary.
 
@@ -155,7 +155,16 @@ The following is the proposed canonical JSON representation. Fields marked requi
 }
 ```
 
-### 5.1 Required fields
+### 5.1 Machine-readable schemas
+
+The canonical JSON Schema files are:
+- [Element](../schemas/gcp/0.1/element.schema.json)
+- [Snapshot](../schemas/gcp/0.1/snapshot.schema.json)
+- [Event](../schemas/gcp/0.1/event.schema.json)
+
+These schemas validate object shape and field types. They cannot validate runtime invariants such as uniqueness across a nested tree, monotonic revisions, or causal event ordering; those require conformance tests.
+
+### 5.2 Required fields
 
 | Field | Type | Rule |
 |---|---|---|
@@ -165,7 +174,7 @@ The following is the proposed canonical JSON representation. Fields marked requi
 | `actions` | string array | Supported semantic actions; empty array permitted |
 | `children` | array | Child semantic elements; empty array permitted |
 
-### 5.2 Optional fields
+### 5.3 Optional fields
 
 | Field | Meaning |
 |---|---|
@@ -179,7 +188,7 @@ The following is the proposed canonical JSON representation. Fields marked requi
 
 A missing field means “not supplied or not applicable”; it MUST NOT be interpreted as false, empty, or zero. Explicit `null` means the property is applicable but currently has no value.
 
-### 5.3 Roles
+### 5.4 Roles
 
 Use the shared role vocabulary already represented by AccessKit / WAI-ARIA wherever possible (for example: `button`, `checkbox`, `textbox`, `slider`, `list`, `listitem`, `tab`, `tabpanel`, `dialog`, `status`, `progressbar`).
 
@@ -187,13 +196,13 @@ GCP MUST NOT create duplicate role names for standard controls. Framework or pro
 
 A custom role MUST use a namespace, for example `com.example.waveform-editor`, and SHOULD also provide a human-readable role description.
 
-### 5.4 Accessible name and description
+### 5.5 Accessible name and description
 
 `name` is the accessible name used to identify the control to users and assistive technology. It is not necessarily the same as visible text. `description` supplements the name and MUST NOT be used as a substitute for it.
 
 A control that has no meaningful accessible name SHOULD produce a conformance warning.
 
-### 5.5 Normalized states
+### 5.6 Normalized states
 
 GCP standardizes common states:
 - `enabled`
@@ -575,7 +584,7 @@ D0–D3 should precede broad test CLI implementation. D4 should be the first E2E
 
 ### Open questions for the implementation spike
 
-1. Does AccessKit 0.24.1 `author_id` propagate through each GPUI platform adapter used by the project?
+1. Does GPUI's `write_a11y_info()` path allow application components to set `author_id` without forking standard GPUI elements, and does each platform adapter propagate it?
 2. Can the Web backend expose the same semantic nodes to Playwright's accessibility interface, or does it need a Web-specific adapter?
 3. What is the least invasive place to collect final layout bounds and committed semantic nodes in GPUI v1.30.2?
 4. Should the first Probe transport be UDS/named pipe only, with browser and mobile relays implemented in their respective Drivers?
