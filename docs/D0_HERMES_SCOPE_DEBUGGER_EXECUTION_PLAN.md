@@ -193,16 +193,22 @@ function makeWorker(seed) {
       const objectValue = { tag: "opaque" };
       debugger;
       globalThis.scopeDebugResumed = {
-        captured, localNumber, blockValue, shadowed,
-        explicitUndefined, objectValue
+        captured,
+        capturedObject,
+        localNumber,
+        blockValue,
+        shadowed,
+        explicitUndefined,
+        objectValue,
       };
     }
+
+    globalThis.scopeDebugResumed.outerShadowed = shadowed;
   };
 }
 
 makeWorker(41)(5);
-globalThis.scopeDebugResumed.localNumber;
-~~~
+globalThis.scopeDebugResumed.localNumber;~~~
 
 At the pause, assert:
 - top frame is `worker`;
