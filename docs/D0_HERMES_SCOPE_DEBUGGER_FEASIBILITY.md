@@ -242,7 +242,14 @@ HERMES_VERSION=d412d3bd851278712c20cca25d094e32641a0465 \
 
 The builder must produce a receipt whose source commit is exactly `d412d3bd851278712c20cca25d094e32641a0465`, whose `HERMES_ENABLE_DEBUGGER` flag is true, and whose receipt authenticates both the regular and lean VM archives plus the matching `hermesc`.
 
-This is a proposed reproducible command, not an executed build result.
+This is a proposed reproducible command, not an executed build result. The builder installs a receipted debug variant under the expo/ibex checkout's Linux framework directory. When building the GPUI spike, set `HERMES_LEAN_SYS_DIR` to that install root so `hermes-lean-sys` resolves the debugger-enabled archive rather than the normal prebuilt release bundle:
+
+~~~bash
+HERMES_LEAN_SYS_DIR=/absolute/path/to/expo-ibex/linux/Frameworks-vanilla \
+  cargo build --manifest-path crates/hermes-gpui-spike/Cargo.toml
+~~~
+
+Verify the linked engine digest from the build output against the receipt before treating the GPUI build as using the debugger-enabled VM.
 
 ### 6.2 Compile a dedicated scope-debug HBC
 
