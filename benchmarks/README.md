@@ -15,6 +15,10 @@ Hermes/JSI end-to-end latency. Mobile G1 is screenshot readiness, not FPS.
 
 Tests: `python3 -m unittest discover -s tools/tests -p 'test_*.py'`.
 
+## Evidence boundary
+
+The current `click.hbc` workload invokes the framework-registered callback inside Hermes. It verifies framework callback → JSI → Rust Scene updates and the paired GPUI benchmark `Render` callback; it does not generate a real GPUI host input event or exercise hit testing. The native BenchView is a benchmark/summary view, not the complete framework Scene Host Renderer. Treat this as live runtime/benchmark integration evidence, not full interactive GPUI E2E. The complete Host Renderer and reverse GPUI-input-to-Hermes path are still pending; see [the iterative testing and debugging guide](../docs/ITERATIVE_TESTING_AND_DEBUGGING.md).
+
 ## Real Hermes Mutation → Rust apply stage
 
 [CI run 45247776226](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45247776226)
