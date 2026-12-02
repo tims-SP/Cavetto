@@ -4,6 +4,9 @@
   "title": "GCP 0.1 Event",
   "type": "object",
   "required": [
+    "streamId",
+    "producerInstanceId",
+    "clockDomainId",
     "sequence",
     "timestampMonotonicNs",
     "type",
@@ -53,6 +56,18 @@
     },
     "data": {
       "type": "object"
+    },
+    "streamId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "producerInstanceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "clockDomainId": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "additionalProperties": false
