@@ -226,7 +226,7 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 **Problem:** Agent exploration must be useful for debugging and future regression without forcing exploration into a fixed sequence.
 
 **Work:**
-- append-only, typed trace of operations, target IDs, origin, coordinates, app generation, state changes, Scene revisions, frame IDs, Mock/Hook activity and diagnostics, persisted through the shared SQLite evidence store;
+- append-oriented, typed trace of operations, target IDs, origin, coordinates, App Generation, state changes, Scene revisions, frame IDs, Mock/Hook activity and diagnostics, persisted through the shared SQLite evidence store; historical payloads remain immutable while retained and authorized retention is audited;
 - expose Invocation as a typed Span and Execution Graph as a query projection over Operations, Spans, Trace records and explicit causal links; keep Behavior Contract as Scenario assertions;
 - correlate actions with GPUI dispatch, framework flush, dependency calls, state changes, Scene commits and frame completion where evidence exists;
 - define stage-aware barriers, operation receipts and failure categories;
