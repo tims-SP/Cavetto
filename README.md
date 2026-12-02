@@ -28,6 +28,7 @@ See [the iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUG
 The target development architecture extends the same GPUI/Hermes runtime with self-owned inspection, debugging, Test Control and Scenario capabilities. It does not depend on third-party DevTools, CDP or browser automation products.
 
 - [Iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md)
+- [Accepted GUI testing, debugging and iteration plan](docs/GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - [Remote debugging for Agent](docs/REMOTE_DEBUGGING_DESIGN.md)
 - [Agent GUI runtime architecture](docs/AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - [Framework Host contract](docs/FRAMEWORK_HOST_CONTRACT.md)
