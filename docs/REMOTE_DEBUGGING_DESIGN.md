@@ -40,64 +40,66 @@ The pinned Hermes source audit confirms that `AsyncDebuggerAPI` supports thread-
 
 ## 3. Architecture
 
-Keep the target application endpoint private. Remote clients never speak directly to Hermes or a raw debugger port.
+Use MCP itself as the remote Agent transport. The Agent connects to a target-side MCP Server over **Streamable HTTP**. That server runs on the same machine as the GPUI application (either in the app process or as a small colocated adapter) and forwards typed operations to the existing Rust Development Runtime.
 
 ```text
-Remote Agent
-    |
- CLI / MCP adapter on the Agent side
-    |
- Remote Debug Client
-    |
- SSH local port forward (first remote transport)
-    |
- 127.0.0.1 endpoint on target machine
-    |
- Rust Development Runtime inside GPUI app
-    |
- Debug Session / Pause Controller
-    |
- C++ Hermes Debug Adapter
-    |
- AsyncDebuggerAPI / DebuggerAPI
-    |
- Hermes VM on its owner thread
+Remote Agent / ChatGPT MCP Client
+          |
+          | HTTPS + MCP Streamable HTTP
+          v
+Target-side GPUI MCP Server / Adapter
+          |
+          | in-process call or local IPC / loopback
+          v
+Rust Development Runtime
+          |
+   Debug Session / Pause Controller
+          |
+   C++ Hermes Debug Adapter
+          |
+   AsyncDebuggerAPI / DebuggerAPI
+          |
+   Hermes VM on its owner thread
 ```
 
-The target application owns VM lifecycle, pause state and all interactions with Hermes. The remote client owns neither VM objects nor raw frame handles.
+The MCP adapter is a transport and tool-schema layer only. It does not own a second debugger, VM, Session Lease, locator engine or Scenario runner. It maps MCP tool calls to the same versioned Rust operations used by the local CLI and Test SDK.
 
-### 3.1 First remote topology: SSH forwarding
+### 3.1 First remote topology: Streamable HTTP MCP
 
-Use the existing loopback-only endpoint as the target. The first remote topology is an SSH local port forward from the Agent-side machine to that endpoint.
+The first remote topology exposes a dedicated MCP endpoint on the target host, for example `https://<target-host>/mcp`, using the MCP Streamable HTTP transport. The target-side MCP adapter calls the Rust Development Runtime locally. The application’s internal runtime endpoint remains loopback-only when a process boundary is used.
 
-Conceptually:
-
-```bash
-ssh -N -L 127.0.0.1:<local-port>:127.0.0.1:<target-port> <target-host>
-```
-
-The Agent-side CLI/MCP client connects to the local forwarded address. SSH transports the connection to the target host's loopback endpoint.
+This means the Agent does not need to start an SSH tunnel for normal remote access. It configures the remote MCP endpoint in its MCP client and uses the same tools as local debugging.
 
 Rules:
 
-- The GPUI application endpoint continues to bind only to loopback or a local IPC socket.
-- Do not open a public debugger port on the target machine.
-- Do not add a second network listener inside the Hermes shim.
-- Do not make the target app launch SSH, store SSH private keys or manage the user's host credentials.
-- The user/operator owns SSH host aliases, keys, host verification and tunnel lifecycle.
-- The remote client still authenticates to the Development Runtime with a short-lived, per-session capability token. SSH host authentication does not replace application-session authorization.
-- Do not automatically fall back to an unauthenticated network listener when the tunnel is absent.
+- Use Streamable HTTP for the remote MCP server; use stdio only when a client launches a local MCP server as a subprocess.
+- Terminate TLS at the MCP endpoint or a trusted reverse proxy.
+- Authenticate remote clients using the deployment's approved OAuth/bearer-token mechanism or an equivalent strong credential system.
+- Map the authenticated principal to a target, app generation and explicit Observer / Debug Controller / Session Owner permission.
+- Validate the HTTP `Origin` header, host/forwarded-host values and allowed origins; apply request-size limits, rate limits and audit logging.
+- Do not expose the internal Rust Runtime endpoint, Hermes DebuggerAPI or a raw debugger socket as the remote network interface.
+- Do not put credentials in MCP tool arguments, logs, Trace payloads or source-controlled configuration.
+- The MCP adapter forwards only typed, bounded Development Runtime operations. It does not accept arbitrary code or general-purpose RPC method names.
 
-This is the minimum remote topology: it reuses the existing local endpoint and avoids introducing a broker, relay server or public control plane before there is a demonstrated need.
+A user-managed SSH tunnel remains an optional deployment fallback when the target MCP endpoint must not be directly reachable, or when the target is only accessible through a private network. In that case, the tunnel carries the MCP HTTPS endpoint; it does not replace MCP or change the debugger protocol. SSH is not the default remote architecture and the target application never manages SSH credentials.
 
-A later transport may use a user-managed VPN or a mutually authenticated relay. It must implement the same versioned protocol and must not change debugger semantics. That is a later decision, not part of the first implementation.
+### 3.2 MCP connection versus Debug Session
 
-### 3.2 Initial platform scope
+Do not confuse three independent lifetimes:
+
+1. **MCP transport connection/session:** authenticates and carries MCP JSON-RPC requests between the Agent client and the MCP adapter.
+2. **Development Runtime Session:** identifies the target application generation and its Observer / Controller / Owner leases.
+3. **Hermes pause session:** identifies one actual VM stop using an opaque `pause_id`, with frame/scope selectors valid only for that pause.
+
+Closing an MCP HTTP stream or cancelling a `debug.wait_event` request does not itself resume Hermes. The independent target-side pause lease/watchdog controls how long the VM may remain paused. Reconnect must query current target/session/pause state and must not replay a previous step or resume command automatically.
+
+The base debugging workflow must not depend on every MCP client supporting server-initiated notifications. Provide a bounded `debug.wait_event` operation that returns a pause/resume/breakpoint/exit event or a timeout. Where the negotiated MCP transport and client support streaming notifications, the adapter may additionally push events; this is an optimization, not a different debugger API.
+
+### 3.3 Initial platform scope
 
 The first remote proof targets a **Linux x86_64 native GPUI process**. This aligns with the D0 debugger-enabled Hermes build and keeps the first test focused on VM/thread/transport behavior.
 
-Do not claim that SSH forwarding to a host loopback socket automatically reaches an application running inside an Android/iOS device or simulator. Such targets need a verified host-to-target transport binding. Add those bindings later as transport adapters over the same protocol; do not create platform-specific debugger semantics or expose a device-side public debugger port.
-
+Do not assume that a remote MCP endpoint on the host can automatically discover or control an application inside an Android/iOS device or simulator. Those targets need a verified host-to-target Runtime binding. Add that later as a transport adapter over the same protocol; do not create platform-specific debugger semantics or expose a device-side public debugger port.
 
 ## 4. Debugger control plane
 
@@ -131,7 +133,8 @@ A client must select a target explicitly. Do not silently attach to the first re
 | `debug.stack` | Read the current pause's stack snapshot |
 | `debug.scopes` | Read lexical scopes for a frame |
 | `debug.variables` | Read bounded variable metadata and supported values |
-| `debug.events` | Subscribe to paused, resumed, breakpoint, exception and target-exit events |
+| `debug.wait_event` | Wait for a bounded interval for paused, resumed, breakpoint, exception and target-exit events; returns timeout if none arrives |
+| `debug.events` | Optional event stream/notification subscription when supported by the negotiated MCP transport and client |
 
 These are the target operation semantics, not a claim that every operation has already been proven in the current integration. Each must be backed by the pinned Hermes API and its executable acceptance test. Unsupported operations are reported through capabilities, not implemented as silent no-ops.
 
@@ -272,8 +275,9 @@ Local-variable writes and expression evaluation can execute user code, trigger g
 
 ### 8.3 Authentication, authorization and audit
 
-- SSH host authentication protects the first transport hop.
-- A short-lived per-session token authenticates the Development Runtime endpoint.
+- HTTPS protects the remote MCP transport; a trusted deployment may terminate TLS at its reverse proxy.
+- MCP authentication uses the deployment's approved OAuth/bearer-token mechanism or an equivalent strong credential system.
+- The MCP adapter maps the authenticated principal to a short-lived Development Runtime session capability.
 - Authorization is scoped to target, app generation, role and individual operation family.
 - Observer is the default role; pause/step/breakpoint permissions require explicit grant.
 - Every command and state transition records principal, Agent/client identity, target, operation ID, pause ID, origin and result.
@@ -285,7 +289,7 @@ Local-variable writes and expression evaluation can execute user code, trigger g
 
 | Failure | Required behavior |
 |---|---|
-| SSH tunnel lost | Target app continues policy; active pause lease starts disconnect grace/watchdog |
+| MCP transport lost | Target app follows pause-lease policy; active pause enters disconnect grace/watchdog |
 | Agent client process exits | Release its controller lease; invalidate its transport subscriptions |
 | Target app exits | Emit target-exited event; invalidate all VM, frame, scope and object handles |
 | App reload/restart | Increment app generation; require fresh attach and fresh capabilities |
@@ -307,7 +311,7 @@ Remote debugging is a new Development Runtime workstream. It does not change P0�
 | RD0 — Complete D0 synchronous proof | Build/receipt verification, deterministic pause, locals/closure snapshot and resume | Existing D0 executable gate passes on the exact pinned lean VM |
 | RD1 — Interactive local pause controller | Integrate AsyncDebuggerAPI, owner-thread command dispatch, pause event, stack/scopes, continue and step | A local client pauses a live VM, inspects real locals, steps and resumes without Rust re-entry, deadlock or stale data |
 | RD2 — Local protocol and permission model | Add typed debug operations, roles, pause IDs, leases and Trace provenance over the existing local endpoint | CLI client can attach, inspect, step/continue; unauthorized and stale commands are rejected |
-| RD3 — Remote SSH topology | Add remote client connection profile and verify loopback forwarding to the target endpoint | Agent-side CLI/MCP controls a GPUI app on another host without exposing a public debugger port |
+| RD3 — Remote MCP transport | Expose the existing Development Runtime operations through a target-side Streamable HTTP MCP endpoint with TLS/auth and permission mapping | Agent MCP client controls a GPUI app on another host; only the authenticated MCP endpoint is remotely reachable, while the app Runtime endpoint stays local |
 | RD4 — Failure and lifecycle hardening | Test disconnect, lease expiry, reconnect, app reload, target exit and multiple observers | VM cannot remain indefinitely paused; stale commands cannot affect new app generations |
 | RD5 — Source breakpoints and richer inspection | Validate source mapping, breakpoints and bounded paused object expansion | Breakpoints bind to exact bundle identity and all unsupported mappings are explicit |
 
@@ -315,7 +319,7 @@ RD1 must first run with an in-process/local controller. Do not debug the network
 
 RD2 should reuse the existing versioned Development Runtime protocol and Session Lease. Do not build a second debugger-specific server.
 
-RD3 is the first actual remote milestone. SSH is the transport, not the debugger implementation. No relay/broker service is needed for this milestone.
+RD3 is the first actual remote milestone. MCP Streamable HTTP is the standard Agent-facing transport, not the debugger implementation. The target-side MCP adapter must reuse the existing Rust Runtime operations. A custom cloud relay/broker is not required for this milestone; a trusted reverse proxy may provide TLS termination and authentication.
 
 ## 11. Explicit non-goals
 
@@ -332,6 +336,6 @@ RD3 is the first actual remote milestone. SSH is the transport, not the debugger
 
 - D0 remains the prerequisite engine-feasibility experiment; do not expand D0 itself to include transport.
 - RD1/RD2 extend the Scope Debugger and shared Development Runtime control model.
-- RD3 uses the existing P6 local endpoint and CLI/MCP adapters with an SSH-forwarded transport.
+- RD3 exposes the existing P6 Rust Runtime operations through a target-side remote MCP Streamable HTTP adapter. SSH forwarding is an optional network-access fallback only.
 - RD4 is required before remote debugging is safe for long-running development sessions.
 - P0/P1/P2 remain prerequisites for claims about debugging actual GPUI user interactions. Scope debugging of Hermes execution can be developed independently, but it cannot claim a complete UI E2E trace until the real GPUI input and rendering path exists.
