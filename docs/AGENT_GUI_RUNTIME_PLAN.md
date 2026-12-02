@@ -3,6 +3,7 @@
 - **Status:** Planned
 - **Architecture:** [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Development Runtime design:** [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Persistent evidence store:** [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Testing and debugging workflow:** [ITERATIVE_TESTING_AND_DEBUGGING.md](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Accepted GUI testing/debugging plan:** [GUI_TESTING_DEBUGGING_ITERATION_PLAN.md](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - **Version:** 0.5
@@ -194,6 +195,7 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 **Problem:** Runtime is not accessible to an external Agent and does not preserve development context across rebuilds.
 
 **Work:**
+- implement the Runtime-owned Persistent Evidence Store according to DB0–DB5, beginning with the store contract and a Native SQLite writer/read path;
 - add native in-process authenticated loopback endpoint for the shared protocol;
 - implement CLI session discovery, attach, observe, inspect, action, wait, logs, Test Control and artifacts;
 - implement the Test SDK as a client of the same protocol, not as an in-Hermes widget-testing framework;
@@ -201,7 +203,7 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 - preserve logical development session across process restart and increment app generation;
 - add deadlines, cancellation, leases and bounded outputs.
 
-**Deliverables:** gpui-lab CLI, Test SDK client and persistent live development session.
+**Deliverables:** gpui-lab CLI, Test SDK client, persistent live development session and shared Runtime queries over SQLite-backed evidence.
 
 **Gate:** CLI and Test SDK operations use the same validation, permissions, execution semantics and receipts. The Agent can explore, operate, rebuild/restart and continue against the new generation.
 
@@ -224,7 +226,8 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 **Problem:** Agent exploration must be useful for debugging and future regression without forcing exploration into a fixed sequence.
 
 **Work:**
-- append-only, typed trace of operations, target IDs, origin, coordinates, app generation, state changes, Scene revisions, frame IDs, Mock/Hook activity and diagnostics;
+- append-only, typed trace of operations, target IDs, origin, coordinates, app generation, state changes, Scene revisions, frame IDs, Mock/Hook activity and diagnostics, persisted through the shared SQLite evidence store;
+- expose Invocation as a typed Span and Execution Graph as a query projection over Operations, Spans, Trace records and explicit causal links; keep Behavior Contract as Scenario assertions;
 - correlate actions with GPUI dispatch, framework flush, dependency calls, state changes, Scene commits and frame completion where evidence exists;
 - define stage-aware barriers, operation receipts and failure categories;
 - define the shared Scenario IR with preconditions, fixtures, dependency overrides, hooks, route setup, actions, synchronization, Outcome Groups, evidence and lifecycle;
@@ -232,7 +235,7 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 - replay using the declared lifecycle policy and independent initial state;
 - require repeated stable runs before promotion.
 
-**Deliverables:** Trace export/artifact retrieval, Scenario IR validation, replay and promotion.
+**Deliverables:** SQLite-backed trace/evidence queries and export, Scenario IR validation, replay and promotion.
 
 **Gate:** Exploration traces are not automatically tests. Promoted scenarios execute independently, collect independent outcome failures and verify their own postconditions. CLI, MCP and Test SDK use the same trace and Scenario semantics.
 
@@ -337,11 +340,12 @@ This workstream implements the self-owned inspection, debugging and test-control
 - define typed trace events, sequence IDs, operation IDs, parent links and origin;
 - correlate GPUI input, framework callback/flush, dependency calls, state changes, Scene revisions and frame completion;
 - implement stage-aware barriers, operation receipts, timeouts, cancellation and failure categories;
-- preserve bounded trace history and exportable evidence.
+- persist typed Trace, Span/Invocation, Operation/Receipt and causal-link records in the Runtime-owned SQLite store; use bounded memory only for transient ingestion/cache and expose loss/commit status;
+- make required evidence commit status part of Scenario assertion completion; storage failure must be inconclusive, never PASS.
 
-**Deliverable:** Execution Trace and Synchronization services.
+**Deliverable:** Execution Trace and Synchronization services backed by the Persistent Evidence Store.
 
-**Gate:** Follow one real UI operation through all supported stages, with missing or unsupported stages reported rather than inferred. A timed-out non-idempotent action is not blindly retried.
+**Gate:** Follow one real UI operation through all supported stages, query its evidence after app restart, and report missing or unsupported stages honestly. A timed-out non-idempotent action is not blindly retried; required evidence persistence failure cannot produce Scenario PASS.
 
 ### D6 — Scenario IR and independent replay
 
