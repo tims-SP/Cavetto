@@ -1,6 +1,6 @@
 # Six-platform Hermes + Svelte/Solid — verified execution status
 
-Updated: 2026-12-01 UTC. Treat **G1 render proof**, **replay callback timing**, **Hermes HBC/JSI → Rust mutation**, **Hermes/JSI → live GPUI**, and **GPU Present/E2E** as separate acceptance gates. A successful gate must never be reused as evidence for a later gate.
+Updated: 2026-12-02 UTC. Treat **G1 render proof**, **replay callback timing**, **Hermes HBC/JSI → Rust mutation**, **Hermes/JSI → live GPUI**, and **GPU Present/E2E** as separate acceptance gates. A successful gate must never be reused as evidence for a later gate.
 
 ## Current acceptance matrix
 
@@ -11,7 +11,7 @@ The checked-in `benchmarks/results/latest.json` describes the 12 platform/framew
 | Real GPUI scene rendered / screenshot verified | **12/12** | All six platform targets have both Svelte and Solid G1 render evidence |
 | GPUI update → Render callback replay metrics | **8/12** | Linux, Windows, Web and macOS; iOS/Android timing cells remain unmeasured |
 | In-process Hermes HBC → JSI → Rust Scene | **2/2 frameworks** | Real Svelte and Solid bundles executed through Hermes and delivered mutations to Rust Scene |
-| Live Hermes/JSI → GPUI window | **12/12 cells across Linux + macOS + Windows + iOS Simulator + Android ARM64 Native Bridge emulator + Web** | Real Svelte and Solid HBC ran in persistent Hermes VMs with live JSI mutations across all six platforms using aligned **Release** builds and **120/120** synchronized Render callbacks per cell (`benchmarks/results/live-hermes.json`) |
+| Live Hermes/JSI → GPUI window | **12/12 cells across Linux + macOS + Windows + iOS Simulator (`gpui_ios` `v1.30.2`) + Android ARM64 Native Bridge emulator + Web** | Real Svelte and Solid HBC ran in persistent Hermes Lean VMs (`link-lean`) / WASM with typed `Mutation` enum across all six platforms using aligned **Release** builds and **120/120** synchronized Render callbacks per cell (`benchmarks/results/live-hermes.json`) |
 | GPU Present timing | **0/12** | Not instrumented / measured |
 | Full platform E2E timing | **0/12** | Not yet accepted |
 
@@ -19,7 +19,16 @@ The replay matrix is intentionally not rewritten to claim live Hermes execution.
 
 ## Verified evidence
 
-- **Aligned six-platform Release + 120/120 Render-sync pass (2026-12-01 UTC)**: Commits `cdff0e5` and `52d2e83` unified initial-frame and per-update `Render` synchronization (resolving Linux 49/120 partial sampling and macOS headless display-sleep stalls via `pmset`/`caffeinate`), aligned UI padding/subtitle (`p_6`, `48 scene rows | theme: ...`), and switched all six live runners to **Release** builds:
+- **Zed `v1.30.2` + official `gpui_ios` + Hermes Lean VM (`link-lean`) + typed `Mutation` alignment pass (2026-12-02 UTC)**: Commits `fae9d6a` and `3b5569b` on `align/zed-v1.30.2-and-lean-vm` unified official GPUI targets onto Zed `v1.30.2`, migrated iOS live execution + unsigned `.ipa` packaging to official `crates/gpui_ios` (`platforms/mobile/ios_official_live.rs`), switched native Hermes to Lean VM (`features = ["link-lean"]`), and integrated typed `Mutation` enum with transactional batch rollback (`crates/ui-mutation`):
+  - **Hermes Lean VM + `ui-mutation` spike** ([Run 46773069678](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773069678), `fae9d6a`): `ui-mutation` tests (3/3) and Svelte/Solid HBC → JSI Lean VM passed (`sha256-1dab466bbcf510a565e71f7d708d358fee8221bf93ebdfff90e2a562c642eb3e`, HBC `v99`).
+  - **Zed `v1.30.2` platform compile probes** ([Run 46773078279](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773078279), `fae9d6a`): `desktop-gpui-compile` (macOS + Windows), `ios-gpui-compile` (`gpui_ios`), `android-gpui-mobile-compile`, and `android-gpui-mobile-apk` all passed.
+  - **Linux (`v1.30.2` + Lean VM)** ([Run 46773082601](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773082601), `fae9d6a`): Svelte 120/120, P50/P95/P99 `26588 / 27476 / 27590 µs`; Solid 120/120, `26581 / 27789 / 27882 µs` (`1440×1000` verified).
+  - **Windows (`v1.30.2` + Lean VM)** ([Run 46773086229](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773086229), `fae9d6a`): Svelte 120/120, P50/P95/P99 `1880 / 16560 / 31149 µs`; Solid 120/120, `1216 / 16375 / 16598 µs` (`1024×768` verified).
+  - **macOS (`v1.30.2` + Lean VM)** ([Run 46773090275](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773090275), `fae9d6a`): Svelte 120/120, P50/P95/P99 `13207 / 16644 / 19549 µs`; Solid 120/120, `13965 / 16574 / 17474 µs` (`1024×768` verified).
+  - **iOS (`gpui_ios` `v1.30.2` Simulator + unsigned `.ipa` + Lean VM)** ([Run 46775834218](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46775834218), `3b5569b`): Svelte 120/120, P50/P95/P99 `13836 / 15203 / 16026 µs`; Solid 120/120, `15723 / 16162 / 16605 µs` (`1206×2622` verified; unsigned `.ipa` artifacts uploaded).
+  - **Android ARM64 Native Bridge (`gpui-mobile` + Lean VM)** ([Run 46773074070](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773074070), `fae9d6a`): Svelte 120/120, P50/P95/P99 `11813 / 28542 / 32645 µs`; Solid 120/120, `4615 / 8511 / 12617 µs` (`1080×1920` verified).
+  - **Web Hermes WASM (`v1.30.2`)** ([Run 46773094248](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46773094248), `fae9d6a`): Svelte 120/120, P50/P95/P99 `8360 / 21800 / 24125 µs`; Solid 120/120, `8670 / 20105 / 23655 µs` (`1200×950` verified).
+- **Aligned six-platform Release + 120/120 Render-sync baseline (`main` `4b5d5a4`, 2026-12-01 UTC)**: Commits `cdff0e5` and `52d2e83` unified initial-frame and per-update `Render` synchronization (resolving Linux 49/120 partial sampling and macOS headless display-sleep stalls via `pmset`/`caffeinate`), aligned UI padding/subtitle (`p_6`, `48 scene rows | theme: ...`), and switched all six live runners to **Release** builds:
   - **Linux** ([Run 46760105937](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760105937), `cdff0e5`): Svelte 120/120, P50/P95/P99 `22285 / 22641 / 22698 µs`; Solid 120/120, `22142 / 22554 / 22620 µs` (`1440×1000` verified).
   - **Windows** ([Run 46760110899](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46760110899), `cdff0e5`): Svelte 120/120, P50/P95/P99 `1792 / 16328 / 16441 µs`; Solid 120/120, `1310 / 16112 / 16562 µs` (`1024×768` verified).
   - **macOS** ([Run 46764890611](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46764890611), `52d2e83`): Svelte 120/120, P50/P95/P99 `11552 / 16177 / 16408 µs`; Solid 120/120, `12536 / 18725 / 91535 µs` (`1024×768` verified).
