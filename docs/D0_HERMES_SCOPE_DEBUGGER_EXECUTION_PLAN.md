@@ -208,7 +208,8 @@ function makeWorker(seed) {
 }
 
 makeWorker(41)(5);
-globalThis.scopeDebugResumed.localNumber;~~~
+globalThis.scopeDebugResumed.localNumber;
+~~~
 
 At the pause, assert:
 - top frame is `worker`;
