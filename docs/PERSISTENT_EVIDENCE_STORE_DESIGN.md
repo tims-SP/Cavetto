@@ -271,7 +271,7 @@ Rust / GPUI / C++ / Hermes / Framework / Test Control
 ~~~
 
 - Producers emit typed records and never execute SQLite transactions on the GPUI UI thread or Hermes owner thread.
-- The Rust Collector validates schema, normalizes common context, applies redaction and assigns store sequence numbers.
+- The Rust Collector validates schema, normalizes common context and applies redaction. SQLite allocates `store_sequence` inside the write transaction that commits each record batch.
 - A bounded queue separates runtime production from disk I/O.
 - Each Runtime Process Instance has one dedicated writer thread/connection that performs short transactions, normally batching independent records. SQLite serializes write transactions when multiple Runtime Process Instances connect to the same local database.
 - Read connections are separate from the writer and use bounded, paginated queries.
@@ -583,7 +583,7 @@ Acceptance is not satisfied by a successful in-process query. The restart-and-re
 ### Deferred until implementation evidence exists
 
 - Exact SQL column definitions, constraints and migration files.
-- Exact Runtime database path and workspace identity algorithm.
+- Exact Runtime database path and canonical Project + Target Environment identity encoding.
 - Queue capacity, batch size, flush cadence and hard performance targets.
 - Exact retention periods and maximum store size.
 - FULL versus NORMAL after measured platform-specific durability/performance evaluation.
