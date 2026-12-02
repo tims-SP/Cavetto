@@ -495,7 +495,7 @@ DB1 establishes the Native SQLite correctness baseline; it does not assert that 
 
 For Web, do not assume Native filesystem APIs exist in the browser context. OPFS access is Worker-oriented and browser support/security requirements must be capability-checked. If durable browser storage is unavailable, report a reduced/volatile persistence capability; do not claim the same durability as Native SQLite.
 
-For the Native Rust implementation, rusqlite is the preferred initial candidate because the Runtime owns one synchronous writer and does not need an async connection pool merely to wrap SQLite. This is a selection direction, not a claim that the crate is already integrated. Verify the current workspace, platform build constraints, bundled/system SQLite choice and mobile/Web integration before locking the dependency.
+For the Native Rust implementation, rusqlite is the preferred initial candidate because each Runtime Process Instance owns one synchronous writer lane and does not need an async connection pool merely to wrap SQLite. This is a selection direction, not a claim that the crate is already integrated. Verify the current workspace, platform build constraints, bundled/system SQLite choice and mobile/Web integration before locking the dependency.
 
 ## 11. Performance and observability requirements
 
