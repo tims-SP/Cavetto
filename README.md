@@ -22,3 +22,14 @@
   5. **Layered latency breakdown**: `T0 -> T1` (Scene apply), `T0 -> T2` (JSI entry to GPUI `Render` entry), `T2 -> T3` (`Render` body duration), and `T0 -> T3` (JSI entry to `Render` completion). Physical GPU Present / E2E display latency (`T4` / `gpu_present_latency_ms` / `end_to_end_latency_ms`) remains `null`, and physical hardware devices remain excluded from CI acceptance scope.
 
 See [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status and evidence constraints.
+
+## GPUI Agent GUI development runtime
+
+The target development architecture extends the same GPUI/Hermes runtime with self-owned inspection, debugging, Test Control and Scenario capabilities. It does not depend on third-party DevTools, CDP or browser automation products.
+
+- [Agent GUI runtime architecture](docs/AGENT_GUI_RUNTIME_ARCHITECTURE.md)
+- [Framework Host contract](docs/FRAMEWORK_HOST_CONTRACT.md)
+- [Development Runtime design](docs/DEVELOPMENT_RUNTIME_DESIGN.md)
+- [Implementation plan and acceptance gates](docs/AGENT_GUI_RUNTIME_PLAN.md)
+
+These documents describe planned architecture. They do not imply that the Host Renderer, bidirectional event bridge or Development Runtime capabilities are already implemented.
