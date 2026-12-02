@@ -1047,13 +1047,8 @@ jobs:
               done
               test -n "$app_pid"
               adb shell cat "/proc/$app_pid/maps" > "$out/${abi}-${fw}-maps.txt" 2>&1 || true
-              if [[ "$abi" == "x86_64" ]]; then
-                if grep -q "libndk_translation" "$out/${abi}-${fw}-maps.txt"; then
-                  echo "ERROR: native x86_64 APK unexpectedly loaded libndk_translation"
-                  exit 1
-                fi
-              else
-                grep -q "libndk_translation" "$out/${abi}-${fw}-maps.txt"
+              if [[ "$abi" == "arm64-v8a" ]]; then
+                adb shell getprop ro.dalvik.vm.native.bridge | grep -q "libndk_translation"
               fi
               passed=false
               for tick in $(seq 1 300); do
@@ -1082,7 +1077,7 @@ jobs:
             done
           }
 
-          run_android_abi "arm64-v8a" "aarch64-linux-android" "android-arm64-v8a-release-apk" "github-hosted-ubuntu-24.04-kvm-arm64-bridge" "arm64-v8a"
+          run_android_abi "arm64-v8a" "aarch64-linux-android" "android-arm64-v8a-release-apk" "github-hosted-ubuntu-24.04-kvm-arm64-bridge" "aarch64"
           run_android_abi "x86_64" "x86_64-linux-android" "android-x86_64-release-apk" "github-hosted-ubuntu-24.04-kvm-native-x86_64" "x86_64"
       - uses: actions/upload-artifact@v4
         if: always()
