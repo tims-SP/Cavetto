@@ -710,9 +710,9 @@ These are different identity domains. Never use a heap object handle as a semant
 
 GCP `correlationId` and sequence fields may be used to connect UI observation events to the wider operation trace, but the mapping must be explicit and preserve clock/producer identity. Do not assume timestamps alone establish causality.
 
-### 16.4 Future Development Runtime schema namespace
+### 16.4 Development Runtime schema namespace
 
-After the operation and value models are validated, add versioned Development Runtime payload schemas under `schemas/dev-runtime/0.1/`. The initial schema set is expected to cover:
+Versioned Development Runtime payload schemas live under `schemas/dev-runtime/0.1/`. The Scenario Result and Evidence Status contracts are published now. Add the remaining payload schemas only after their wire models are validated. The schema set is expected to cover:
 
 - DebugValue and object-inspection results;
 - provider/module catalog and capability reports;
