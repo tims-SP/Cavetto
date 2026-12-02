@@ -1,7 +1,8 @@
 # GPUI Development Runtime — Design
 
 - **Status:** Proposed architecture; implementation not started
-- **Version:** 0.1
+- **Version:** 0.2
+- **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Authority:** Subordinate to [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md); implementation sequencing is defined in [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md).
 - **Scope:** Self-owned development inspection, debugging, test control, exploration trace and regression scenario capabilities for Hermes-hosted frameworks rendered by GPUI.
 
@@ -231,20 +232,26 @@ The project-owned Hermes debugging boundary should investigate:
 
 The debugger must never re-enter or mutate Hermes while a conflicting HBC evaluation or JSI borrow is active. Pause, inspection and resume must respect the VM owner thread and an explicit safe-point protocol.
 
-### 5.2 Feasibility gate before committing to an implementation
+### 5.2 Feasibility gate and pinned-source result
 
-The exact pinned Hermes source and the repository's expo/ibex fork must be inspected before selecting an ABI. Do not assume JSI, ordinary JavaScript evaluation or debug metadata alone can read arbitrary active local variables.
+The pinned Hermes source has now been inspected. It already exposes native C++ `DebuggerAPI` and `AsyncDebuggerAPI` interfaces for paused call frames, lexical scope enumeration and variable name/value access. The VM implementation resolves variable values from the active frame's Environment chain. A new debugger engine or global AST instrumentation is therefore not the preferred route.
 
-D0 must prove, with a minimal standalone experiment against the exact linked VM and bytecode compiler:
+Two independent build conditions remain mandatory:
 
-1. the required debug metadata can be emitted and retained by the pinned build;
-2. the VM can be paused at a safe execution point;
-3. active frames and lexical scopes can be identified;
-4. the project can retrieve variable names and values without changing application semantics;
-5. closure, async continuation, optimized and out-of-scope cases can be reported accurately;
-6. the overhead and build-size cost are measurable.
+1. The selected VM archive must be built with `HERMES_ENABLE_DEBUGGER=true`. The expo/ibex Linux builder has a debugger-enabled build path for the exact pinned source; vanilla release builds may disable it. Verify the actual selected archive and its receipt rather than inferring this from the source pin.
+2. HBC must contain full lexical-scope metadata. For the pinned compiler, use a dedicated `-Og -Xg3` debug HBC. The deprecated `-g3` behaves like `-g2`, and `-Xg3` is incompatible with full `-O` optimization. Keep the benchmark/release HBC build unchanged.
 
-Debug metadata is necessary but does not by itself prove that a usable frame-inspection API exists. If the pinned VM cannot provide the required primitives without invasive or semantically unsafe changes, record the limitation and revise the scope before building a general debugger.
+D0 still requires a minimal executable experiment against the exact linked VM/compiler pair to prove:
+
+1. the receipt authenticates the debugger-enabled lean archive and matching compiler;
+2. the debug HBC contains the required lexical-scope information;
+3. the VM pauses at a deterministic location and exposes active frames/scopes;
+4. local and captured closure variable names and values can be read correctly;
+5. snapshots can be copied out without retaining `ProgramState` beyond the pause or re-entering Rust while HBC evaluation is active;
+6. resume continues normal execution, and async/optimized/missing-metadata cases have honest capability results;
+7. runtime and build-size overhead are measured.
+
+The source/API audit is recorded in [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md). It confirms source-level capability, not a passing runtime test. D0 remains open until the executable proof is complete.
 
 ### 5.3 Instrumentation policy
 
