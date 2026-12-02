@@ -53,7 +53,7 @@
     "scenario": {
       "$ref": "../../dev-runtime/0.1/scenario-result.schema.json"
     },
-    "evidence": {
+    "operationEvidence": {
       "$ref": "../../dev-runtime/0.1/evidence-status.schema.json"
     },
     "artifacts": {
@@ -202,21 +202,25 @@
         ]
       },
       "then": {
-        "required": [
-          "evidence"
-        ],
         "properties": {
-          "evidence": {
+          "scenario": {
             "required": [
-              "status",
-              "requiredForPass"
+              "evidence"
             ],
             "properties": {
-              "status": {
-                "const": "committed"
-              },
-              "requiredForPass": {
-                "const": true
+              "evidence": {
+                "required": [
+                  "status",
+                  "requiredForPass"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "committed"
+                  },
+                  "requiredForPass": {
+                    "const": true
+                  }
+                }
               }
             }
           }
