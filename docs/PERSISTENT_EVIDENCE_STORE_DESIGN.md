@@ -1,7 +1,7 @@
 # GPUI Development Runtime — Persistent Evidence Store Design
 
 - **Status:** Accepted design direction; implementation not started
-- **Version:** 0.1
+- **Version:** 0.2
 - **Parent architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Runtime design:** [Development Runtime Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
 - **Testing model:** [GUI Testing / Debugging Iteration Plan](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
@@ -39,26 +39,43 @@ The Development Runtime database is not the database of the application being de
 
 A test may inspect an application's storage through a declared Storage Provider. It must not silently use the Development Runtime database as a substitute for the application's persistence layer.
 
-### 2.2 One local store, one Runtime owner
+### 2.2 One local store, Runtime-owned access
 
 - The Rust Development Runtime owns the evidence-store lifecycle, schema, write path, query semantics and access control.
 - Runtime producers in Rust, GPUI, C++, Hermes and framework adapters submit typed records to the same collection boundary.
-- A single SQLite writer serializes database mutations.
+- Each Runtime Process Instance owns one dedicated SQLite writer thread and bounded write queue. The writer never runs on the GPUI UI thread or Hermes owner thread.
+- Multiple Runtime Process Instances may open the same local database. SQLite serializes write transactions across their connections; the application-level writer thread is per process, not globally singular.
 - CLI, MCP and Test SDK are clients of the same Runtime query and control protocol. They do not open the database file independently.
 - A remote Agent queries the target-side Runtime through the existing authenticated Runtime protocol and MCP Streamable HTTP over HTTPS. It does not mount or open the target's SQLite file.
 - Application code does not receive unrestricted access to the evidence database.
 
-This preserves one source of truth and prevents clients from implementing different filtering, authorization or receipt semantics.
+This preserves one source of truth without introducing a separate Store daemon. Database-level write serialization, busy handling and sequence allocation are explicit responsibilities of the SQLite adapter.
 
-### 2.3 Database scope and location
+### 2.3 Identity and database scope
 
-Use one local evidence database per Development Runtime workspace/target-host scope. It contains multiple Runtime instances where applicable, Sessions, app Generations and Scenario runs.
+Use one local evidence database per **Project + Target Environment** scope. The database may contain multiple Runtime Process Instances, Development Sessions, App Generations and Scenario runs.
 
-The database persists across Session and app-generation boundaries. An app restart increments the Generation; it does not create a new evidence database or erase prior evidence.
+| Identity | Definition | Lifecycle |
+|---|---|---|
+| Project | A logical source project and its selected working tree | Stable across runs; a distinct worktree may have a distinct canonical project identity |
+| Target Environment | The execution environment for the app, such as macOS, an Android device, an iOS Simulator or a browser profile | Stable for the selected target identity; includes platform/device/browser identity needed to avoid mixing unrelated targets |
+| Runtime Process Instance | One actual Development Runtime process lifetime | Created at process start and closed at process exit/recovery |
+| App Generation | One loaded application build/incarnation within a Runtime Process Instance | Changes when the app is rebuilt/reloaded/restarted; old-generation handles become stale |
+| Development Session | A logical development, debugging or testing activity | May span App Generations and Runtime Process Instances; process recovery restores history, not an old control lease |
 
-The default database belongs in the user's application-data area, under a stable workspace identity. Do not put a live evidence database in the source repository by default: it can contain sensitive runtime data, grow rapidly and produce irrelevant source-control changes. A project-local portable export is an explicit operation, not the default live store.
+The lifecycle rules are normative:
 
-The precise platform-specific path and workspace identity algorithm are implementation details to freeze when the Runtime storage root is implemented.
+1. Hot reload changes App Generation but does not by itself create a new Runtime Process Instance.
+2. A full Runtime process restart creates a new Runtime Process Instance. The restored application creates a new App Generation.
+3. A Development Session may continue across these boundaries when explicitly resumed.
+4. Session history may be resumed after process restart, but Observer/Controller/Owner leases and process-bound handles are not implicitly restored. Control ownership must be reacquired.
+5. A Runtime Process Instance ID is never reused. A store-assigned sequence is allocated transactionally and is independent of process-local counters.
+
+The database persists across Session, Runtime Process Instance and App Generation boundaries. Restarting the app does not create a new evidence database or erase previous evidence.
+
+The default database belongs in the user's application-data area, under a stable Project + Target Environment identity. Do not put a live evidence database in the source repository by default: it can contain sensitive runtime data, grow rapidly and produce irrelevant source-control changes. A project-local portable export is an explicit operation, not the default live store.
+
+The exact platform-specific path and canonical identity encoding are implementation details to freeze in DB0, but the identity dimensions and lifecycle rules above are fixed by this design.
 
 ## 3. Unified evidence model
 
@@ -72,7 +89,7 @@ The store must preserve the distinction between different kinds of evidence even
 | Trace | What was the causal execution sequence? | Typed events, sequence and explicit causal links |
 | Invocation / Span | Which function, task or dependency actually executed? | Structured span plus start/end events |
 | Audit | Which actor or test intervention changed the development environment? | Durable, provenance-bearing audit record |
-| Metrics | How often and how long did something happen? | Aggregates and measured samples; not a replacement for trace evidence |
+| Derived metrics | How often and how long did something happen? | Aggregates derived from Span/event records; materialize only after a demonstrated query or performance need |
 | Observation | What UI, application or provider state was observed? | Versioned snapshot or artifact reference |
 | Receipt | Which operation stages completed, failed or timed out? | Operation and stage records |
 | Test Control | Which fixture/provider/mock/fault/hook configuration was active? | Versioned configuration snapshot and provenance events |
@@ -110,6 +127,20 @@ Use progressive instrumentation:
 
 A function invocation must distinguish entry, return, throw, Promise/task creation, fulfillment, rejection and cancellation where the runtime can observe them. Returning a Promise does not prove that the asynchronous work completed. Causal links must be explicit; close timestamps are not proof of a call relationship.
 
+### 3.4 Independent result dimensions
+
+The persistent model must not conflate the execution of an Operation, the verdict of a Scenario and the durability of its evidence. Persist/query these dimensions independently:
+
+| Dimension | Meaning | Initial values |
+|---|---|---|
+| Operation Status | Lifecycle of the requested action | `accepted`, `running`, `completed`, `failed`, `cancelled` |
+| Scenario Outcome | Whether the declared behavior was verified | `passed`, `failed`, `inconclusive`, `unsupported`, `timed_out`, `infrastructure_failed` |
+| Evidence Status | Whether the required evidence reached the Store | `pending`, `committed`, `incomplete`, `failed` |
+
+An Operation may be `completed` while its Scenario is `inconclusive` because required evidence could not be committed. A Scenario may be `failed` while the Operation is `completed` and evidence is `committed`: the behavior ran and was observed, but an expected assertion failed. These are valid distinct outcomes, not contradictory states.
+
+The Agent Operation Result envelope remains the outer operation response. Its `ok` and `status` must not be overloaded to represent Scenario Outcome. A versioned result contract carries optional Scenario result and Evidence Status fields; see the Agent operation-result 0.2 and Development Runtime result schemas. The existing 0.1 schema remains unchanged for compatibility.
+
 ## 4. Logical data model
 
 The following is the initial logical schema, not a frozen SQL migration. The exact columns, constraints and indexes are finalized in DB0 after checking the repository's actual Rust workspace and protocol schemas.
@@ -119,14 +150,15 @@ The following is the initial logical schema, not a frozen SQL migration. The exa
 | Table | Responsibility | Key fields |
 |---|---|---|
 | store_meta | Store identity and schema metadata | store ID, schema version, created time |
-| workspaces | Stable project/workspace identity | workspace ID, canonical identity, display metadata |
-| runtime_instances | Runtime process/installation identity | runtime instance ID, host/platform, build identity |
-| app_generations | One app process/build generation | generation ID, runtime instance, build/bundle identity, start/end |
-| sessions | Logical development and control sessions | session ID, workspace, target, owner/lease metadata, lifecycle |
+| projects | Stable source-project identity | project ID, canonical working-tree identity, display metadata |
+| target_environments | Stable execution target identity | target environment ID, platform/device/browser identity, capability metadata |
+| runtime_process_instances | One Runtime process lifetime | process-instance ID, target environment, Runtime build identity, start/end |
+| app_generations | One loaded app build/incarnation | generation ID, Runtime process instance, build/bundle identity, start/end |
+| sessions | Logical development and control sessions | session ID, project, target environment, owner/lease metadata, lifecycle |
 | operations | User/Agent operations | operation ID, type, origin, status, start/end, generation |
 | operation_stages | Stage-aware operation receipt details | operation ID, stage, status, timestamps, evidence references |
 
-Session and Generation identities are separate. A logical Session may span application restarts, while handles tied to an old Generation must still become stale.
+Development Session, Runtime Process Instance and App Generation are separate identities. A logical Session may span process restarts and app reloads, while process-bound handles, debugger pauses, window IDs and old-generation element references must become stale.
 
 ### 4.2 Event and execution evidence
 
@@ -174,8 +206,9 @@ Small, bounded payloads may be stored directly in SQLite. Large screenshots, fra
 
 Where applicable, records carry or reference:
 
-- workspace_id
-- runtime_instance_id
+- project_id
+- target_environment_id
+- runtime_process_instance_id
 - session_id
 - generation_id
 - operation_id
@@ -184,12 +217,33 @@ Where applicable, records carry or reference:
 - parent_record_id / parent_span_id
 - producer_id and producer_sequence
 - clock_id
-- store-assigned sequence
+- store_sequence (allocated transactionally by SQLite)
 - scene_revision
 - frame_id
 - target/semantic identity
 
 A record may omit a field when the relationship genuinely does not exist. Do not fabricate IDs to make every row look fully correlated.
+
+### 4.6 GCP 0.1 event mapping
+
+The Persistent Evidence Store is an index and durable history for GCP events; it does not redefine the GCP 0.1 envelope. Preserve the original GCP payload/schema version and map fields explicitly:
+
+| GCP 0.1 field | Store field | Rule |
+|---|---|---|
+| `streamId` | `stream_id` | Preserve stream identity |
+| `producerInstanceId` | `producer_id` | Preserve producer identity |
+| `clockDomainId` | `clock_id` | Preserve clock-domain identity |
+| `sequence` | `producer_sequence` | Preserve producer sequence; never overwrite it with store order |
+| `timestampMonotonicNs` | `timestamp_monotonic_ns` | Preserve monotonic value and its clock domain |
+| `type` | `event_type` | Preserve the declared event type |
+| `source` | `producer_source` | Do not reinterpret as Operation `origin` |
+| `applicationInstanceId` | `application_instance_id` | Preserve as supplied; map to App Generation only through an explicit lifecycle association |
+| `windowInstanceId` | `window_id` | Preserve window identity |
+| `revision` | `scene_revision` | Preserve Scene revision |
+| `correlationId` | `correlation_id` | Preserve correlation identity; do not assume it is an Operation ID |
+| `elementId` | `element_id` | Preserve semantic element identity |
+
+The Store also assigns its own `store_sequence` inside the SQLite write transaction. Producer sequence, clock and timestamp fields remain available for source ordering and causal interpretation. The two sequence domains must never be conflated.
 
 Preserve producer clock identity and sequence. The store-assigned sequence defines the order in which the collector accepted records; it does not rewrite the producer's event time. Correlation must be based on explicit IDs/links and declared sequence domains, not timestamp proximity.
 
@@ -235,7 +289,9 @@ Every record declares a persistence class:
 | durable | Normal logs, spans, trace events, operation stages and observations required by a query | A record is reported as persisted only after the writer confirms its commit |
 | critical | Audit records, Test Control activation/intervention, Scenario terminal results and evidence required for a PASS result | Reserved capacity and commit confirmation; failure to persist makes the affected verification inconclusive |
 
-The collector must expose queue depth, writer health, dropped/sampled counts, last committed sequence and storage-degraded state. A query must be able to distinguish “no event occurred” from “the event may have been dropped or was not captured.”
+Sampling is allowed only before a best_effort record has been accepted by the Collector. Once a durable or critical record is accepted, it must either be committed or report an explicit persistence failure; it must not be silently removed from the queue. A best_effort record that was accepted and later discarded must also produce explicit loss accounting and a sequence/gap marker.
+
+The collector must expose per-process queue depth, SQLite writer health, dropped/sampled counts by producer and class, last committed store_sequence and storage-degraded state. A query must distinguish “no event occurred” from “the event may have been sampled, dropped or not captured.”
 
 Do not let a database outage block the GPUI event loop or Hermes execution thread. Ordinary UI interaction may continue, but the Runtime must mark evidence as incomplete and set storage_degraded. It must not issue a complete test PASS when required evidence could not be persisted.
 
@@ -245,13 +301,14 @@ For a Test Control intervention, persist the configuration snapshot and an activ
 
 The write API distinguishes at least:
 
+- rejected: not accepted by the Collector; no persistence promise was made;
 - accepted: validated and accepted by the Collector;
-- queued: waiting for the writer;
-- committed: transaction committed to SQLite;
-- failed: persistence failed;
-- dropped: explicitly discarded under a declared best-effort policy.
+- queued: waiting for a SQLite write transaction;
+- committed: the transaction committed to SQLite;
+- failed: persistence failed and the failure is observable;
+- dropped: an accepted best_effort record was explicitly discarded under its declared policy, with loss accounting.
 
-Only committed satisfies a durable evidence requirement.
+Only committed satisfies a durable or critical evidence requirement. `queued` is not a durable acknowledgement. GPUI/Hermes owner threads submit asynchronously and never wait for the database; callers that require confirmation await a separate acknowledgement on an appropriate control path.
 
 A Scenario assertion may pass only when:
 1. its expected outcome is satisfied;
@@ -269,15 +326,19 @@ A normal application action need not be rolled back because diagnostic persisten
 The initial Native profile uses:
 
 - SQLite WAL journaling for local file-backed stores;
-- one Runtime-owned writer;
-- separate read-only/read connections for query clients;
+- one dedicated writer thread and connection per Runtime Process Instance;
+- separate read connections for query clients;
 - short write transactions and bounded batch commits;
 - foreign-key enforcement on every connection;
-- a configured busy timeout and explicit handling of SQLITE_BUSY;
+- a configured busy timeout and bounded retry policy with explicit handling of SQLITE_BUSY;
 - checkpoint monitoring and controlled checkpointing;
 - pagination for long-running history reads.
 
-WAL allows readers and a writer to proceed concurrently, but it does not turn SQLite into a multi-writer database. A database file must not be placed on a network filesystem and opened by multiple machines. Remote access goes through the Runtime protocol.
+Multiple Runtime Process Instances on the same machine may connect to the same Project + Target Environment database. SQLite permits only one active write transaction at a time and serializes competing writers; it does not provide parallel write transactions. Therefore “one writer” means one writer lane per Runtime Process Instance, not one process-global writer for the database file. The SQLite adapter must handle contention, surface exhausted retries and never convert an unresolved write into a committed acknowledgement.
+
+Allocate `store_sequence` inside the same SQLite transaction that inserts the corresponding records. It represents committed store order. Preserve each producer's original sequence and clock domain separately; do not allocate store order from a process-local counter.
+
+A database file must not be placed on a network filesystem and opened by multiple machines. Remote access goes through the Runtime protocol.
 
 ### 6.2 Durability policy
 
@@ -407,7 +468,7 @@ Retention is policy-driven; this document does not freeze fixed day counts.
 | Audit and Test Control provenance | Separate strict retention policy; not silently removed by ordinary log cleanup |
 | Explicitly pinned evidence/artifacts | Never auto-prune until unpinned under an authorized action |
 
-Retention must preserve referential integrity. Deleting event rows must not leave assertion results or diagnostic bundles claiming evidence that no longer exists. Export/pinning must be explicit and verifiable.
+Evidence is immutable while retained: normal operation may append records but must not rewrite historical event payloads or silently change their provenance. Retention is a separate, authorized maintenance operation with an audit record. Deleting evidence must update or tombstone dependent references so Assertions, reports and diagnostic bundles cannot continue claiming that the deleted evidence is available. Queries must distinguish retained, expired, redacted and explicitly deleted evidence. Export/pinning must be explicit and verifiable.
 
 ### 9.2 Data protection
 
@@ -422,6 +483,8 @@ Retention must preserve referential integrity. Deleting event rows must not leav
 ## 10. Platform strategy
 
 The logical record model, query semantics and migration definitions should be shared. The physical persistence adapter is platform-specific.
+
+DB1 establishes the Native SQLite correctness baseline; it does not assert that Android, iOS or Web already share identical filesystem, WAL or durability behavior. DB5 owns platform-specific persistence adapters and their capability evidence. Native WAL and `synchronous=FULL` assumptions must not be copied to browser OPFS/VFS without a separately verified capability and failure model.
 
 | Target | Storage direction | Capability boundary |
 |---|---|---|
@@ -462,12 +525,13 @@ These DB milestones are implementation slices within the existing Development Ru
 
 | Milestone | Scope | Acceptance |
 |---|---|---|
-| DB0 — Store contract | Freeze workspace/store scope, record taxonomy, schema versioning, typed payload rules, privacy classes and persistence acknowledgements | Schema and lifecycle review passes; every record family has ownership and correlation rules |
-| DB1 — SQLite core | Migrations, one writer, bounded queue, WAL, read connections, health and recovery | Process can write/read representative records; writer failure and interrupted commit are detected; UI/VM threads never wait on SQLite |
-| DB2 — Operation evidence | Persist Operations, stage receipts, event records, spans, causal links and observations | One real operation can be queried after app restart, with missing evidence explicitly identified |
-| DB3 — Test Control and assertions | Persist Fixture/provider configuration snapshots, intervention provenance, Scenario runs and assertion results | Mock/Fault/Hook activity and independent assertion evidence can be retrieved and checked |
-| DB4 — Diagnostics and artifacts | Content-addressed artifacts, consistent snapshot export, bundle validation, retention and privacy controls | Exported bundle validates all selected evidence and artifact hashes |
-| DB5 — Platform adapters | Native desktop/mobile and Web/WASM persistence adapters | Each target reports actual durability/storage capabilities and passes migration, recovery and lifecycle tests |
+| DB0 — Store contract (P6 prerequisite) | Freeze Project + Target Environment scope, identity lifecycle, concurrency model, record taxonomy, schema versioning, GCP field mapping and persistence acknowledgements | Identity and lifecycle review passes; multi-process writer semantics and every record family's ownership/correlation rules are explicit |
+| DB1 — Native SQLite core (P6) | Migrations, per-process writer lane, bounded queue, WAL, read connections, transaction-level store sequence, health and recovery | One or more Runtime Process Instances can safely read/write one local store; contention, writer failure and interrupted commits are detected; UI/VM threads never wait on SQLite |
+| DB2 — Operation evidence (D5) | Persist Operations, stage receipts, event records, spans, causal links and observations | One real operation can be queried after app restart, with missing evidence explicitly identified |
+| DB3a — Test Control provenance (D4) | Persist Fixture/provider snapshots, Mock/Fault/Hook activation intent, result and teardown provenance | An intervention cannot become active without required critical provenance being committed |
+| DB3b — Scenario outcomes (D6) | Persist Scenario runs, independent assertion results, Scenario Outcome and required evidence references | Operation completion, Scenario Outcome and Evidence Status remain independently queryable; required evidence failure cannot produce PASS |
+| DB4 — Diagnostics and artifacts (P8 integration) | Content-addressed artifacts, consistent snapshot export, bundle validation, retention and privacy controls | Exported bundle validates selected evidence/artifact hashes and reports missing or expired evidence |
+| DB5 — Platform adapters (P9) | Android/iOS and Web/WASM persistence adapters; Native platform hardening as needed | Each target reports actual durability/storage capabilities and passes migration, recovery, lifecycle and capability tests |
 
 ### 12.1 First vertical-slice acceptance
 
@@ -506,14 +570,15 @@ Acceptance is not satisfied by a successful in-process query. The restart-and-re
 
 1. SQLite is the single local structured persistence store for Development Runtime evidence.
 2. Application business storage remains separate.
-3. Runtime is the sole writer owner; producers use a typed Collector and bounded write queue.
+3. One Runtime Process Instance owns one writer lane; SQLite serializes write transactions across processes that share one local database.
 4. CLI, MCP and Test SDK query through the same Runtime protocol.
-5. Store history spans Sessions and app Generations.
+5. Store history spans Development Sessions, Runtime Process Instances and App Generations.
 6. Logs, Trace, Audit and event-shaped evidence share ingestion infrastructure but retain distinct types and policies.
-7. Invocation is a Span kind; Execution Graph is a Trace/Span projection; Behavior Contract is Scenario assertions.
-8. Large artifacts use content-addressed file storage indexed by SQLite.
-9. Missing critical persistence evidence makes verification inconclusive, never passed.
-10. Native WAL is local-file only; remote access is protocol-based.
+7. Operation Status, Scenario Outcome and Evidence Status are independent dimensions.
+8. Invocation is a Span kind; Execution Graph is a Trace/Span projection; Behavior Contract is Scenario assertions.
+9. Large artifacts use content-addressed file storage indexed by SQLite.
+10. Missing critical persistence evidence makes verification inconclusive, never passed.
+11. Native WAL is local-file only; remote access is protocol-based.
 
 ### Deferred until implementation evidence exists
 
