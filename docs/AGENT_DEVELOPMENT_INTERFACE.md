@@ -511,9 +511,9 @@ Do not begin with MCP or a general-purpose daemon. Prove the target-side contrac
 
 ## 16. Existing repository migration note
 
-At the time of this design revision, platforms/web/verify-gpui-live.py imports Playwright, and the existing Web benchmark workflows install it to drive that benchmark's browser session and capture page output.
+At the time of this design revision, platforms/web/verify-gpui-live.py imports Playwright. The existing Web benchmark workflows install it to launch the browser, wait for the Rust/WASM result marker, and capture page/console evidence. The in-page benchmark logic itself is project code; the Playwright script is the external browser host/verifier and capture mechanism.
 
-That is existing benchmark infrastructure, not the architecture defined here. Do not make the ACI, GCP Probe, Web Driver, or future acceptance contract depend on it. When the owned Web host/Probe/capture path reaches equivalent verified coverage, migrate the benchmark workflow and retire the old dependency deliberately. Do not remove the current check before its replacement produces equivalent evidence.
+That is existing benchmark infrastructure, not the architecture defined here. Do not make the ACI, GCP Probe, Web Driver, or future acceptance contract depend on it. The current references are [gpui-web-canvas.yml](../.github/workflows/gpui-web-canvas.yml) and [six-platform-matrix.yml](../.github/workflows/six-platform-matrix.yml). When the owned Web host/Probe/capture path reaches equivalent verified coverage, migrate those workflow steps and retire the old dependency deliberately. Do not remove the current check before its replacement produces equivalent evidence.
 
 Playwright's CLI/Agent documentation is retained only as an interface-design reference. It is not an implementation dependency: https://playwright.dev/agent-cli/introduction
 
