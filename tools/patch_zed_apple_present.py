@@ -5,7 +5,7 @@ Writes crates/gpui_apple/src/present_probe.rs, declares `mod present_probe;` in
 crates/gpui_apple/src/gpui_apple.rs (keeping cbindgen on metal_renderer.rs clean),
 and instruments MetalRenderer::draw with:
   - command_buffer.addCompletedHandler (GPU execution completion)
-  - MTLDrawable::addPresentedHandler + presentedTime() (driver/compositor present)
+  - MTLDrawable::addPresentedHandler + presentedTime() guarded by respondsToSelector:
 
 Activated strictly at runtime when GPUI_APPLE_PROBE_PRESENT=1 is set.
 Default behavior without GPUI_APPLE_PROBE_PRESENT is unchanged.
@@ -39,6 +39,9 @@ struct Aggregate {
     gpu_completed_callbacks: u64,
     presented_callbacks: u64,
     completed_pairs: u64,
+    supports_add_presented_handler: Option<bool>,
+    supports_presented_time: Option<bool>,
+    supports_drawable_id: Option<bool>,
     presents_with_transaction_count: u64,
     presented_time_nonzero_count: u64,
     presented_time_zero_count: u64,
@@ -59,38 +62,73 @@ fn stats() -> &'static Mutex<Aggregate> {
 struct FrameSlot {
     draw_start: Instant,
     encode_done: Instant,
+    expect_present: bool,
     gpu_done: Option<Instant>,
-    presented: Option<(Instant, f64, usize)>,
+    presented: Option<(Instant, Option<f64>, Option<usize>)>,
     finalized: bool,
 }
 
 impl FrameSlot {
     fn on_gpu_completed(&mut self, ts: Instant) {
-        {
+        let gpu_us = ts
+            .saturating_duration_since(self.draw_start)
+            .as_micros() as u64;
+        let encode_us = self
+            .encode_done
+            .saturating_duration_since(self.draw_start)
+            .as_micros() as u64;
+
+        let emit_snapshot = {
             let mut agg = stats().lock();
             agg.gpu_completed_callbacks += 1;
+            agg.draw_to_encode_us.push(encode_us);
+            agg.draw_to_gpu_complete_us.push(gpu_us);
+            if !self.expect_present {
+                let n = agg.gpu_completed_callbacks;
+                if n == 1 || n == 5 || n % 10 == 0 {
+                    Some(format_summary(&agg))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(line) = emit_snapshot {
+            println!("GPUI_APPLE_PRESENT_PROBE:{line}");
+            let _ = std::io::stdout().flush();
         }
         self.gpu_done = Some(ts);
         self.try_finalize();
     }
 
-    fn on_presented(&mut self, ts: Instant, presented_time_s: f64, drawable_id: usize) {
+    fn on_presented(
+        &mut self,
+        ts: Instant,
+        presented_time_s: Option<f64>,
+        drawable_id: Option<usize>,
+    ) {
         {
             let mut agg = stats().lock();
             agg.presented_callbacks += 1;
-            agg.last_drawable_id = Some(drawable_id);
-            if presented_time_s > 0.0 && presented_time_s.is_finite() {
-                agg.presented_time_nonzero_count += 1;
-                if let Some(prev) = agg.last_presented_time_s {
-                    let delta_s = presented_time_s - prev;
-                    if delta_s > 0.0 && delta_s < 5.0 {
-                        agg.inter_present_interval_us
-                            .push((delta_s * 1_000_000.0).round() as u64);
+            if let Some(did) = drawable_id {
+                agg.last_drawable_id = Some(did);
+            }
+            match presented_time_s {
+                Some(pt) if pt > 0.0 && pt.is_finite() => {
+                    agg.presented_time_nonzero_count += 1;
+                    if let Some(prev) = agg.last_presented_time_s {
+                        let delta_s = pt - prev;
+                        if delta_s > 0.0 && delta_s < 5.0 {
+                            agg.inter_present_interval_us
+                                .push((delta_s * 1_000_000.0).round() as u64);
+                        }
                     }
+                    agg.last_presented_time_s = Some(pt);
                 }
-                agg.last_presented_time_s = Some(presented_time_s);
-            } else {
-                agg.presented_time_zero_count += 1;
+                _ => {
+                    agg.presented_time_zero_count += 1;
+                }
             }
         }
         self.presented = Some((ts, presented_time_s, drawable_id));
@@ -98,7 +136,7 @@ impl FrameSlot {
     }
 
     fn try_finalize(&mut self) {
-        if self.finalized {
+        if !self.expect_present || self.finalized {
             return;
         }
         let (gpu_ts, pres_ts) = match (self.gpu_done, self.presented) {
@@ -107,13 +145,6 @@ impl FrameSlot {
         };
         self.finalized = true;
 
-        let encode_us = self
-            .encode_done
-            .saturating_duration_since(self.draw_start)
-            .as_micros() as u64;
-        let gpu_us = gpu_ts
-            .saturating_duration_since(self.draw_start)
-            .as_micros() as u64;
         let pres_us = pres_ts
             .saturating_duration_since(self.draw_start)
             .as_micros() as u64;
@@ -122,8 +153,6 @@ impl FrameSlot {
         let emit_snapshot = {
             let mut agg = stats().lock();
             agg.completed_pairs += 1;
-            agg.draw_to_encode_us.push(encode_us);
-            agg.draw_to_gpu_complete_us.push(gpu_us);
             agg.draw_to_present_handler_us.push(pres_us);
             agg.gpu_complete_to_present_handler_us.push(gpu_to_pres_us);
             let n = agg.completed_pairs;
@@ -147,16 +176,34 @@ pub fn attach(
     presents_with_transaction: bool,
 ) {
     let encode_done = Instant::now();
+    // SAFETY: respondsToSelector: is part of NSObjectProtocol on every Objective-C object.
+    let (supports_present_handler, supports_presented_time, supports_drawable_id): (
+        bool,
+        bool,
+        bool,
+    ) = unsafe {
+        (
+            objc2::msg_send![mtl_drawable, respondsToSelector: objc2::sel!(addPresentedHandler:)],
+            objc2::msg_send![mtl_drawable, respondsToSelector: objc2::sel!(presentedTime)],
+            objc2::msg_send![mtl_drawable, respondsToSelector: objc2::sel!(drawableID)],
+        )
+    };
+
     {
         let mut agg = stats().lock();
         agg.submitted_frames += 1;
+        agg.supports_add_presented_handler = Some(supports_present_handler);
+        agg.supports_presented_time = Some(supports_presented_time);
+        agg.supports_drawable_id = Some(supports_drawable_id);
         if presents_with_transaction {
             agg.presents_with_transaction_count += 1;
         }
     }
+
     let slot = Arc::new(Mutex::new(FrameSlot {
         draw_start,
         encode_done,
+        expect_present: supports_present_handler,
         gpu_done: None,
         presented: None,
         finalized: false,
@@ -173,24 +220,37 @@ pub fn attach(
         command_buffer.addCompletedHandler(RcBlock::as_ptr(&gpu_block));
     }
 
-    let pres_slot = Arc::clone(&slot);
-    let pres_block = RcBlock::new(
-        move |drawable_ptr: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
-            let pres_ts = Instant::now();
-            // SAFETY: Metal invokes this handler with a valid MTLDrawable object.
-            let (presented_time_s, drawable_id) = unsafe {
-                let d = drawable_ptr.as_ref();
-                let pt: f64 = objc2::msg_send![d, presentedTime];
-                (pt, d.drawableID())
-            };
-            pres_slot
-                .lock()
-                .on_presented(pres_ts, presented_time_s, drawable_id);
-        },
-    );
-    // SAFETY: Metal copies the live block and invokes it when the drawable presents.
-    unsafe {
-        mtl_drawable.addPresentedHandler(RcBlock::as_ptr(&pres_block));
+    if supports_present_handler {
+        let pres_slot = Arc::clone(&slot);
+        let pres_block = RcBlock::new(
+            move |drawable_ptr: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                let pres_ts = Instant::now();
+                // SAFETY: Metal invokes this handler with a valid MTLDrawable object;
+                // selector presence was verified via respondsToSelector: before calling.
+                let (presented_time_s, drawable_id) = unsafe {
+                    let d = drawable_ptr.as_ref();
+                    let pt = if supports_presented_time {
+                        let v: f64 = objc2::msg_send![d, presentedTime];
+                        Some(v)
+                    } else {
+                        None
+                    };
+                    let did = if supports_drawable_id {
+                        Some(d.drawableID())
+                    } else {
+                        None
+                    };
+                    (pt, did)
+                };
+                pres_slot
+                    .lock()
+                    .on_presented(pres_ts, presented_time_s, drawable_id);
+            },
+        );
+        // SAFETY: Metal copies the live block and respondsToSelector: verified addPresentedHandler:.
+        unsafe {
+            mtl_drawable.addPresentedHandler(RcBlock::as_ptr(&pres_block));
+        }
     }
 }
 
@@ -219,6 +279,14 @@ fn stats_json(values: &[u64]) -> String {
     )
 }
 
+fn opt_bool_json(val: Option<bool>) -> &'static str {
+    match val {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "null",
+    }
+}
+
 fn format_summary(agg: &Aggregate) -> String {
     let last_pt = match agg.last_presented_time_s {
         Some(v) => format!("{v:.6}"),
@@ -229,11 +297,14 @@ fn format_summary(agg: &Aggregate) -> String {
         None => "null".to_owned(),
     };
     format!(
-        "{{\"submitted_frames\":{},\"gpu_completed_callbacks\":{},\"presented_callbacks\":{},\"completed_pairs\":{},\"presents_with_transaction_count\":{},\"presented_time_nonzero_count\":{},\"presented_time_zero_count\":{},\"last_presented_time_s\":{},\"last_drawable_id\":{},\"draw_to_encode_us\":{},\"draw_to_gpu_complete_us\":{},\"draw_to_present_handler_us\":{},\"gpu_complete_to_present_handler_us\":{},\"inter_present_interval_us\":{}}}",
+        "{{\"submitted_frames\":{},\"gpu_completed_callbacks\":{},\"presented_callbacks\":{},\"completed_pairs\":{},\"supports_add_presented_handler\":{},\"supports_presented_time\":{},\"supports_drawable_id\":{},\"presents_with_transaction_count\":{},\"presented_time_nonzero_count\":{},\"presented_time_zero_count\":{},\"last_presented_time_s\":{},\"last_drawable_id\":{},\"draw_to_encode_us\":{},\"draw_to_gpu_complete_us\":{},\"draw_to_present_handler_us\":{},\"gpu_complete_to_present_handler_us\":{},\"inter_present_interval_us\":{}}}",
         agg.submitted_frames,
         agg.gpu_completed_callbacks,
         agg.presented_callbacks,
         agg.completed_pairs,
+        opt_bool_json(agg.supports_add_presented_handler),
+        opt_bool_json(agg.supports_presented_time),
+        opt_bool_json(agg.supports_drawable_id),
         agg.presents_with_transaction_count,
         agg.presented_time_nonzero_count,
         agg.presented_time_zero_count,

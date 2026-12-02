@@ -41,12 +41,13 @@ def extract_present_probe(raw_log: str) -> dict:
     ):
         if req not in latest:
             raise ValueError(f"missing {req} in GPUI_APPLE_PRESENT_PROBE")
-    if latest["submitted_frames"] < 10 or latest["completed_pairs"] < 10:
+    if latest["submitted_frames"] < 10 or latest["gpu_completed_callbacks"] < 10:
         raise ValueError(
-            f"insufficient GPU present samples: submitted={latest['submitted_frames']} pairs={latest['completed_pairs']}"
+            f"insufficient GPU command-buffer completions: submitted={latest['submitted_frames']} completed={latest['gpu_completed_callbacks']}"
         )
-    if latest["presented_callbacks"] < 10 or latest["gpu_completed_callbacks"] < 10:
-        raise ValueError("Metal completion/present handlers did not fire cleanly")
+    if latest.get("supports_add_presented_handler", True):
+        if latest["completed_pairs"] < 10 or latest["presented_callbacks"] < 10:
+            raise ValueError("MTLDrawable addPresentedHandler supported but callbacks did not fire")
     return latest
 
 
@@ -66,8 +67,16 @@ def build_present_probe_report(
     draw_pres = present["draw_to_present_handler_us"]
     gpu_to_pres = present["gpu_complete_to_present_handler_us"]
 
+    supports_ph = bool(present.get("supports_add_presented_handler", True))
     hw_nonzero = present.get("presented_time_nonzero_count", 0)
     hw_zero = present.get("presented_time_zero_count", 0)
+    if not supports_ph:
+        hw_status = "unsupported_missing_MTLDrawable_addPresentedHandler_selector"
+    elif hw_nonzero > 0:
+        hw_status = "hardware_scanout_timestamps_reported"
+    else:
+        hw_status = f"present_handler_fired_with_zero_presentedTime_count_{hw_zero}"
+
     return {
         "schema": "gpui-t4-present-probe/v1",
         "platform": platform,
@@ -77,18 +86,16 @@ def build_present_probe_report(
         "t0_to_t3_render_complete_us": t0_t3,
         "t2_to_t3_render_body_us": t2_t3,
         "metal_present_probe": present,
+        "t4_present_handler_supported": supports_ph,
         "distinguishes_render_from_present": bool(
-            gpu_to_pres.get("p50_us") is not None
+            supports_ph
+            and gpu_to_pres.get("p50_us") is not None
             and draw_pres.get("p50_us") is not None
             and draw_gpu.get("p50_us") is not None
             and draw_pres["p50_us"] >= draw_gpu["p50_us"]
         ),
         "hardware_presented_time_available": hw_nonzero > 0,
-        "hardware_presented_time_status": (
-            "hardware_scanout_timestamps_reported"
-            if hw_nonzero > 0
-            else f"present_handler_fired_with_zero_presentedTime_count_{hw_zero}"
-        ),
+        "hardware_presented_time_status": hw_status,
     }
 
 
@@ -114,11 +121,12 @@ def main() -> None:
     p = report["metal_present_probe"]
     print(
         f"GPUI_T4_PROBE_VERIFIED:{args.platform}:{args.framework} "
-        f"pairs={p['completed_pairs']} "
+        f"gpu_cb={p['gpu_completed_callbacks']} "
+        f"present_cb={p['presented_callbacks']} "
         f"draw_to_gpu_p50={p['draw_to_gpu_complete_us']['p50_us']}us "
         f"draw_to_present_p50={p['draw_to_present_handler_us']['p50_us']}us "
         f"gpu_to_present_p50={p['gpu_complete_to_present_handler_us']['p50_us']}us "
-        f"nonzero_pt={p['presented_time_nonzero_count']}/{p['presented_callbacks']}"
+        f"status={report['hardware_presented_time_status']}"
     )
 
 

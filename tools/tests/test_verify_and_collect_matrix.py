@@ -316,6 +316,33 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
         )
         self.assertTrue(out["distinguishes_render_from_present"])
         self.assertFalse(out["hardware_presented_time_available"])
+        self.assertTrue(out["t4_present_handler_supported"])
+
+        # Simulator / driver lacking addPresentedHandler: selector must not fake T4
+        probe_no_ph = dict(probe)
+        probe_no_ph["supports_add_presented_handler"] = False
+        probe_no_ph["presented_callbacks"] = 0
+        probe_no_ph["completed_pairs"] = 0
+        probe_no_ph["draw_to_present_handler_us"] = {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None}
+        probe_no_ph["gpu_complete_to_present_handler_us"] = {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None}
+        log_no_ph = "\n".join([
+            "GPUI_REPLAY_BENCH_RESULT:" + json.dumps(replay),
+            "GPUI_REPLAY_BENCH_PASS:solid",
+            "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe_no_ph),
+        ])
+        out_no_ph = mod.build_present_probe_report(
+            raw_log=log_no_ph,
+            framework="solid",
+            platform="ios",
+            target_triple="aarch64-apple-ios-sim",
+            commit_sha="deadbeef",
+        )
+        self.assertFalse(out_no_ph["t4_present_handler_supported"])
+        self.assertFalse(out_no_ph["distinguishes_render_from_present"])
+        self.assertEqual(
+            out_no_ph["hardware_presented_time_status"],
+            "unsupported_missing_MTLDrawable_addPresentedHandler_selector",
+        )
 
 
 if __name__ == "__main__":
