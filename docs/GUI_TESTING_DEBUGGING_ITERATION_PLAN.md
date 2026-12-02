@@ -86,7 +86,7 @@ Every operation/evidence record should correlate where applicable:
 - `generation_id`
 - `operation_id`
 - `scene_revision`
-- `frame_id)
+- `frame_id`
 - event sequence / parent event identity
 
 Do not reuse stale element references after a Scene or app generation changes. Return an explicit stale-reference error or require a fresh query.
