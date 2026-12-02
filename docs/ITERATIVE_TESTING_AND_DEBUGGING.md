@@ -1,7 +1,7 @@
 # Iterative Testing and Debugging Guide
 
 - **Status:** Design/operating guide; target Development Runtime is not implemented yet
-- **Version:** 0.2
+- **Version:** 0.3
 - **Branch baseline:** `design/agent-gui-development-v0.1`
 - **Authority:** Explains how to apply the accepted architecture; it does not replace the runtime or protocol specifications.
 - **Architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
@@ -16,6 +16,8 @@
 This guide defines the testing and debugging model for iterative development of GPUI-hosted framework applications.
 
 The product is a live development runtime controlled by an external developer or Agent. It reuses the existing Hermes, framework adapter, shared Scene and GPUI execution path. It is not a new JavaScript test runner, a Flutter-style widget/component testing framework, a browser automation framework, or a second application runtime.
+
+Evidence history is stored in one local SQLite database per Project + Target Environment. A Runtime Process Instance is one process lifetime; App Generation changes on reload/restart; a Development Session may span generations and explicitly resumed process lifetimes. Restoring Session history does not restore old process-bound handles or control leases. Each Runtime Process Instance owns a writer queue/thread, while SQLite serializes write transactions across processes using the same local database.
 
 Keep two testing responsibilities separate:
 
@@ -204,12 +206,22 @@ Each stage reports pending, complete, unsupported, failed or timed_out, with tim
 
 Wait for an explicit barrier or predicate. Avoid fixed sleeps and vague “idle” assertions. A timeout does not prove that a non-idempotent action did not execute; inspect the receipt and current state before deciding what to do next. Never silently retry a timed-out click or submission.
 
+Keep three result dimensions independent:
+
+| Dimension | Meaning | Values |
+|---|---|---|
+| Operation Status | Requested action lifecycle | `accepted`, `running`, `completed`, `failed`, `cancelled` |
+| Scenario Outcome | Whether expected behavior was verified | `passed`, `failed`, `inconclusive`, `unsupported`, `timed_out`, `infrastructure_failed` |
+| Evidence Status | Whether required evidence was durably committed | `pending`, `committed`, `incomplete`, `failed` |
+
+An Operation can complete while its Scenario is inconclusive because required evidence failed to persist. An assertion can fail while evidence is fully committed. Only a Scenario with passing assertions and committed required evidence can report PASS; `queued` does not mean committed. The Agent operation-result 0.1 contract is unchanged; the 0.2 operation result carries the separated fields.
+
 ## 8. Trace is evidence; Scenario is a test
 
 Keep three artifacts separate:
 
 1. **Live session:** the current mutable app and exploration state.
-2. **Exploration trace:** append-only record of actions, revisions, events, state observations, dependencies, interventions, logs and evidence. It records what happened; it does not know the expected result.
+2. **Exploration trace:** append-oriented record of actions, revisions, events, state observations, dependencies, interventions, logs and evidence. Historical payloads/provenance are immutable while retained; authorized retention is separately audited and must not leave reports claiming deleted evidence is available. It records what happened; it does not know the expected result.
 3. **Regression Scenario:** an explicit, reduced behavior with declared preconditions, fixtures, dependency overrides, hooks, route setup, actions, synchronization, independent outcome groups, evidence and cleanup.
 
 Promotion flow:
