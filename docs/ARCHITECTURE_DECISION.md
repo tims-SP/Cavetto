@@ -1,0 +1,47 @@
+# GPUI + Hermes Architecture Decision Record (ADR)
+
+Status: **Accepted (Post-Convergence Baseline)**
+Date: 2026-12-02
+Evidence Baseline:
+- Same-SHA 6-platform matrix (`Run 46936065076`, commit `1b13e98988cbc82d3a6d31fa3131758e2b5a9b09`, `10/10` jobs `success`, `18/18` live cells, `19/19` Release packages)
+- Framework & Pipeline Analysis ([`FRAMEWORK_COMPARISON_ANALYSIS.md`](FRAMEWORK_COMPARISON_ANALYSIS.md))
+- macOS `CAMetalDisplayLink` Root Cause ([`R07_MACOS_LATENCY_ROOT_CAUSE.md`](R07_MACOS_LATENCY_ROOT_CAUSE.md))
+- Metal `T4` & Live SSH Simulator Probe ([`T4_GPU_PRESENT_VALIDATION.md`](T4_GPU_PRESENT_VALIDATION.md))
+- Android Backend Evaluation ([`ANDROID_GPUI_PORTING.md`](ANDROID_GPUI_PORTING.md))
+
+---
+
+## 1. Decision Summary
+
+| Architecture Layer | Decision | Primary Empirical Basis |
+|---|---|---|
+| **Primary UI Framework** | **Select Solid (`SolidJS 1.9.15` universal renderer)** as the default production frontend runtime; retain Svelte `5.59` only as a compatibility/comparison adapter | Solid beats Svelte on `9/9` targets under identical `180`-op control (`framework_eval_us` P50 **`1.30×–2.13×` faster**), emits `11.4%` fewer natural ops (`47,137` vs `53,215`), and drains synchronous `120`-batch `immediate_burst` **`1.47×–2.70×` faster** on `8/9` targets |
+| **JS Runtime & Compilation** | **Pin Hermes (`expo/ibex` v5 / upstream `d412d3bd`, HBC `v99`)** via thread-affine in-process [`HermesBridge`](../crates/hermes-gpui-spike/src/lib.rs#L32-L45) (`hermes-lean-sys` `link-lean` natively, Emscripten WASM on Web) | Zero-JSON-RPC in-process JSI `gpuiEmit` delivers sub-millisecond evaluation (`84–631 µs` P50) across all `9` runnable targets |
+| **JS ↔ Rust Boundary** | **Lock the typed transactional `Mutation` → `Scene` boundary** ([`crates/ui-mutation`](../crates/ui-mutation/src/lib.rs)) with single-frame dirty coalescing | Decouples JS reconciliation from Rust GPUI rendering: `T2→T3` stays `35–492 µs` (`871–938 µs` on Android `libndk_translation`), and zero-delay 120-batch saturation coalesces **`119/120` (`99.17%`)** with `0` dropped frames across all `18` cells |
+| **Desktop, Web & iOS Backend** | **Standardize on upstream Zed `v1.30.2`** (`gpui_linux`, `gpui_windows`, `gpui_macos`, `gpui_web`, `gpui_ios` + `gpui_apple`/`gpui_wgpu`) with targeted CI guardrails | Eliminates per-platform UI divergence; headless macOS virtualized VMs require opt-in `GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK=1` fallback and no idle `request_animation_frame()` churn |
+| **Android Backend Path** | **Two-stage decision**: keep bounded `gpui-mobile` (`gpui-pre 0.3.6` + `android-gles-only`) through CI convergence; **port official-shaped `crates/gpui_android` on Zed `v1.30.2`** once entering hardware productization | Avoids fork rot while deferring the `2–4` week `gpui_android` port (~`gpui_ios` `3,504` LOC blueprint) until physical Android hardware QA (Vulkan/GLES, lifecycle, IME) is in scope |
+| **End-to-End Display Timing (`T4`)** | **Keep `t4_gpu_present_latency_ms = null` in non-hardware CI**; restrict real `T4` claims to physical devices instrumented via [`tools/patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py) & native swapchain/display-timing APIs | Proved headless macOS VMs report `presentedTime() == 0.0` (`610/610` frames) despite `485–1,385 ms` compositor tail stalls, and iOS Simulator strips `addPresentedHandler:` / `presentedTime` (exposing only scheduled `targetPresentationTimestamp`) |
+
+---
+
+## 2. Detailed Architectural Rationale
+
+### 2.1 Why Solid Over Svelte for Production GPUI + Hermes
+1. **Isolated Framework Engine Efficiency**: In equal-volume `matched_framework_control` (`60 × 3 = 180` identical ops through Hermes + JSI → `Scene` → `Render`), Solid outperforms Svelte on **all `9/9` targets** (`84–631 µs` vs `164–945 µs` `framework_eval_us` P50).
+2. **Frame-Budget Headroom Under Backpressure**:
+   - Under sparse `60 Hz` VSync-paced clicks, `T1→T2` frame waiting (`89%–96%` of `T0→T3` on Linux/iOS Sim) hides small JS deltas (`±0.1–0.2 ms`).
+   - Once UI updates cross eager pipelines or multi-batch bursts (`windows-x86_64`, `android`, `immediate_burst`), JS/JSI emission speed dictates latency and tail behavior directly: on `android-arm64-v8a`, Solid drops raw `T0→T2` P99 from `46.8 ms` to `19.9 ms` (`-57.5%`) and `immediate_burst` blocking time from `600.5 ms` to `380.8 ms`.
+3. **Contract Compatibility**: Because both [`adapters/solid`](../adapters/solid) and [`adapters/svelte`](../adapters/svelte) compile to `v99` HBC against the exact same [`Mutation`](../crates/ui-mutation/src/lib.rs#L9-L39) schema (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`), retaining the typed adapter boundary preserves optionality at near-zero maintenance cost.
+
+### 2.2 Threading, JSI Bridge & Frame Coalescing Contract
+- **Foreground Thread Affinity**: Hermes (`HermesBridge`) owns JS execution and synchronously invokes `gpuiEmit` (`MutationCallback`) on the foreground GPUI thread, avoiding cross-thread serialization locks per fine-grained reactive signal update.
+- **Transactional Rollback**: Batches decode into [`Mutation`](../crates/ui-mutation/src/lib.rs#L9-L39) arrays and apply transactionally to `Scene`; malformed payloads fail atomically before partial DOM/Scene corruption can reach `Render`.
+- **Coalesced `Render` Scheduling**: `Scene` updates mark state dirty and notify the active window once per frame (`119/120` updates coalesced in `immediate_burst`), avoiding `request_animation_frame()` self-spinning while preserving `0` dropped batches.
+
+### 2.3 Platform Backend Convergence (`5/6` Unified Now, `6/6` Target Post-Convergence)
+- **Zed `v1.30.2` Core (`Linux`, `Windows`, `macOS`, `Web`, `iOS`)**: All five platforms share `gpui` layout, text, and windowing semantics directly from pinned upstream `zed v1.30.2`, requiring only two minimal runtime patches injected cleanly at build time ([`tools/patch_zed_macos.py`](../tools/patch_zed_macos.py) for `GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK` CI fallback, and [`tools/patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py) for opt-in Metal diagnostics).
+- **Android Unification Trigger**: Do not upgrade or fork `gpui-mobile` (`gpui-pre 0.3.6`) into an intermediate fork. Only open the `crates/gpui_android` implementation (`android-activity` + `AChoreographer` + `InputConnection` JNI + runtime Vulkan-first / GLES-fallback `gpui_wgpu` surface creation) when physical ARM64 Android hardware QA is available in the loop.
+
+### 2.4 Non-Negotiable Measurement & Acceptance Rules
+1. Every future benchmark regression run must continue enforcing [`tools/collect_matrix.py`](../tools/collect_matrix.py) gates: same-SHA pairing, Svelte/Solid (or explicit target) Live Hermes+JSI proof, `>= 120` updates/renders, Release profile check, unmasked `outliers_gt_50ms`, and explicit `t4_gpu_present_latency_ms: null` unless physical display scanout hardware instrumentation is attached.
+2. Interactive cloud debugging ([`.github/workflows/ssh-debug.yml`](../.github/workflows/ssh-debug.yml)) uses ephemeral single-use Tailscale authkeys (`TS_API_KEY`) + public-key-only native `sshd`, never weakens acceptance gates, and keeps ad-hoc device/simulator experiments out of production runtime artifacts unless promoted into verified tools and unit tests.
