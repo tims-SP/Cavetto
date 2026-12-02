@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gpui-runtime-lab.invalid/schemas/gcp/0.1/event.schema.json",
+  "title": "GCP 0.1 Event",
+  "type": "object",
+  "required": [
+    "sequence",
+    "timestampMonotonicNs",
+    "type",
+    "source",
+    "applicationInstanceId",
+    "data"
+  ],
+  "properties": {
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "timestampMonotonicNs": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "enum": [
+        "probe",
+        "runtime",
+        "driver"
+      ]
+    },
+    "applicationInstanceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "windowInstanceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "elementId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false
+}
