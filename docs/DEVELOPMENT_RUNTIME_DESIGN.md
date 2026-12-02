@@ -516,7 +516,7 @@ Scenario requirements:
 
 ~~~text
 Live Exploration (CLI / MCP)
-  -> append-only Trace
+  -> append-oriented Trace (immutable while retained; authorized retention is separately audited)
   -> select a meaningful behavior
   -> Scenario Authoring
   -> add preconditions, fixtures, expected outcomes and lifecycle
