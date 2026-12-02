@@ -1,7 +1,7 @@
 # GUI Testing, Debugging and Iterative Development Plan
 
 - **Status:** Accepted plan; implementation not started by this document
-- **Version:** 0.2
+- **Version:** 0.3
 - **Scope:** Agent-controlled testing, inspection, debugging and iterative development of GPUI-hosted framework applications
 - **Parent architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Runtime design:** [Development Runtime Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
@@ -74,9 +74,11 @@ Define and version these core objects before expanding client APIs:
 
 | Object | Responsibility |
 |---|---|
-| `Target` | Reachable GPUI application instance and declared capabilities |
-| `Session` | Authorized observation/control relationship with a target |
-| `Generation` | Identity of one app process/build generation |
+| `Project` | Source project and selected working tree |
+| `Target Environment` | Execution destination such as macOS, Android device, iOS Simulator or browser profile |
+| `Runtime Process Instance` | One Development Runtime process lifetime |
+| `App Generation` | One loaded application build/incarnation within a Runtime Process Instance |
+| `Session` | Logical development/test activity; may span App Generations and Runtime Process Instances when explicitly resumed |
 | `Observation` | Point-in-time UI, state, layout and frame evidence |
 | `Operation` | Typed query, input, wait or test-control action |
 | `Receipt` | Accepted/executed stage results and failure reason |
@@ -84,6 +86,9 @@ Define and version these core objects before expanding client APIs:
 | `Scenario` | Independently initialized actions, synchronization and assertions |
 
 Every operation/evidence record should correlate where applicable:
+- `project_id`
+- `target_environment_id`
+- `runtime_process_instance_id`
 - `session_id`
 - `generation_id`
 - `operation_id`
@@ -108,6 +113,20 @@ A host click receipt should distinguish at least:
 These stages are not interchangeable. Input dispatch does not prove callback delivery; callback delivery does not prove a state update; Scene commit does not prove a frame was rendered; GPU completion does not prove physical display presentation.
 
 The receipt must report pending, unsupported, unavailable, timed out and failed stages honestly. Never infer completion from a nearby log or substitute T3/render completion for T4/presentation.
+
+### 3.2 Independent result dimensions
+
+Keep three states independent; do not overload the Agent Operation Result `status` or `ok` fields:
+
+| Dimension | What it describes | Values |
+|---|---|---|
+| Operation Status | Whether the requested operation completed | `accepted`, `running`, `completed`, `failed`, `cancelled` |
+| Scenario Outcome | Whether the tested behavior satisfied its expectations | `passed`, `failed`, `inconclusive`, `unsupported`, `timed_out`, `infrastructure_failed` |
+| Evidence Status | Whether required Runtime evidence was persisted | `pending`, `committed`, `incomplete`, `failed` |
+
+Examples: an application Save may complete while a required evidence write fails, yielding Operation `completed`, Scenario `inconclusive`, Evidence `failed`. A Save may complete and all evidence may commit while an expected assertion fails, yielding Operation `completed`, Scenario `failed`, Evidence `committed`.
+
+Scenario `passed` requires all declared assertions to pass and all required evidence plus the Scenario result to be committed. `queued` is not committed. Failure to persist required evidence must never be converted to PASS. The Agent operation-result 0.1 schema remains unchanged; use the versioned 0.2 envelope and Development Runtime result schemas for the separated dimensions.
 
 ## 4. Testing model
 
@@ -302,7 +321,7 @@ Use a small real GPUI Settings application, not a benchmark summary view.
 | Stale Reference | old generation/revision references fail explicitly |
 | Test Control | fixtures, mocks and fault injection have declared scope/lifecycle |
 | Trace | operation can be correlated across available stages |
-| Evidence Durability | after app restart, a committed operation can be queried with its trace, invocation spans, receipts, Test Control provenance, assertions and artifact references; required evidence write failure never becomes PASS |
+| Evidence Durability | after app restart and Runtime process restart, a committed operation can be queried with its trace, invocation spans, receipts, Test Control provenance, assertions and artifact references; concurrent Runtime Process Instances do not corrupt or silently lose writes; required evidence write failure never becomes PASS |
 | Scenario | independent initialization, replay and explicit assertions |
 | Client Parity | Rust client, CLI and later MCP share validation and operation semantics |
 
@@ -323,4 +342,4 @@ Scenario promotion starts with 20 consecutive successful replays in the same con
 
 This document records the accepted plan only. It does not mean Host Renderer, bidirectional event bridge, Rust Development Runtime, CLI, MCP server, Test Control, Trace, Scenario or interactive Hermes debugger have been implemented.
 
-Existing G1-G5 platform/benchmark acceptance remains separate. Existing D0 Hermes scope-debugger source/API audit and execution plan remain separate. The first implementation task is to align the P0 Host Contract with the core identity, revision and operation-receipt model, then execute the real Svelte Host render/input vertical slice.
+Existing G1-G5 platform/benchmark acceptance remains separate. Existing D0 Hermes scope-debugger source/API audit and execution plan remain separate. The first implementation task is to align the P0 Host Contract with the core identity, revision and operation-receipt model, then execute the real Svelte Host render/input vertical slice. Persistent evidence identity, per-process writer ownership and DB0–DB5 phase mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md).
