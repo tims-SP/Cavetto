@@ -92,6 +92,13 @@ This is the minimum remote topology: it reuses the existing local endpoint and a
 
 A later transport may use a user-managed VPN or a mutually authenticated relay. It must implement the same versioned protocol and must not change debugger semantics. That is a later decision, not part of the first implementation.
 
+### 3.2 Initial platform scope
+
+The first remote proof targets a **Linux x86_64 native GPUI process**. This aligns with the D0 debugger-enabled Hermes build and keeps the first test focused on VM/thread/transport behavior.
+
+Do not claim that SSH forwarding to a host loopback socket automatically reaches an application running inside an Android/iOS device or simulator. Such targets need a verified host-to-target transport binding. Add those bindings later as transport adapters over the same protocol; do not create platform-specific debugger semantics or expose a device-side public debugger port.
+
+
 ## 4. Debugger control plane
 
 The remote protocol exposes typed debugger operations. It does not expose Hermes C++ objects, JSI pointers, raw `ProgramState`, arbitrary evaluation or shell commands.
