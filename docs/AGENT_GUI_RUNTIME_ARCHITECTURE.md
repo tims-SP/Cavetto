@@ -229,15 +229,17 @@ Initial operation families:
 
 MCP is a thin adapter over the same Rust operations. CLI remains independently usable.
 
-## 8. CLI, MCP and process boundary
+## 8. CLI, MCP, Test SDK and process boundary
 
-GUI control implementation is in Rust and shared. CLI and MCP are entry points, not separate GUI engines.
+GUI control implementation is in Rust and shared. CLI, MCP and Test SDK are entry points over the same versioned operation protocol, not separate GUI or testing engines.
 
 Native first slice:
 - Agent Runtime is registered inside the target GPUI process.
 - A loopback-only authenticated endpoint exposes bounded typed requests.
-- CLI connects to that endpoint and controls the live session.
-- MCP calls the same Rust client/core operations.
+- CLI connects to that endpoint for interactive operation and scripting.
+- MCP maps tools to the same protocol operations.
+- Test SDK is an external client of the same protocol; it is not an in-Hermes widget/component testing framework.
+- All entry points share validation, permissions, Session Lease, execution semantics and operation receipts.
 - Session tokens are random, development-only by default, and never exposed on a non-loopback interface.
 
 Web/WASM later:
