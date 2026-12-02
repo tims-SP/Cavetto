@@ -35,6 +35,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
       - uses: actions/download-artifact@v4
         with:
           name: real-ibex2-hermes-framework-benchmarks
@@ -54,21 +56,28 @@ jobs:
           target: wasm32-unknown-unknown
           components: rust-src
           cache: false
+      - uses: taiki-e/install-action@trunk
       - name: Install official GPUI Web build tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config python3-pil libreadline-dev curl
-          cargo install trunk --locked
+      - uses: actions/cache@v4
+        id: hermesc-cache
+        with:
+          path: .hermes-host/bin/hermesc
+          key: hermesc-${{ runner.os }}-d412d3bd8512
       - name: Build real Svelte and Solid bundles and compile HBC v99 with pinned hermesc
         run: |
           set -euo pipefail
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run build
-          cmake -S .hermes-source -B .hermes-host -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-            -DHERMES_ENABLE_TEST_SUITE=OFF -DHERMES_ENABLE_NAPI=OFF
-          cmake --build .hermes-host --target hermesc --parallel 3
+          if [[ ! -x .hermes-host/bin/hermesc ]]; then
+            cmake -S .hermes-source -B .hermes-host -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+              -DHERMES_ENABLE_TEST_SUITE=OFF -DHERMES_ENABLE_NAPI=OFF
+            cmake --build .hermes-host --target hermesc --parallel 3
+          fi
           test -x .hermes-host/bin/hermesc
           mkdir -p results/hermes-web/live
           .hermes-host/bin/hermesc -O -emit-binary \
@@ -93,6 +102,11 @@ jobs:
           echo 'serde_json = "1"' >> "$sample/Cargo.toml"
           echo "gpui-ui-mutation = { path = \"$repo_root/crates/ui-mutation\" }" >> "$sample/Cargo.toml"
           test -s "$sample/scene-svelte.json" && test -s "$sample/scene-solid.json"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .zed-source
+          prefix-key: v1.30.2-web-live
+          cache-on-failure: false
       - name: Compile official GPUI Web Canvas renderer using WebAssembly
         working-directory: .zed-source/crates/gpui_web/examples/hello_web
         env:

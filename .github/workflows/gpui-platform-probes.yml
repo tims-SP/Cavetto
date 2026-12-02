@@ -232,6 +232,11 @@ jobs:
           test -s .zed-source/crates/gpui_ios/examples/ios/app/Info.plist
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-path
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .zed-source
+          prefix-key: v1.30.2-ios-live
+          cache-on-failure: false
       - name: Install screenshot validation dependency
         shell: bash
         run: |
@@ -243,6 +248,8 @@ jobs:
           "$image_venv/bin/python" -c 'import PIL; print(f"Pillow {PIL.__version__}")'
       - name: Build and run official gpui_ios live Hermes on iOS Simulator for both frameworks
         shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/results/ios-live-hermes"
@@ -346,6 +353,8 @@ jobs:
           echo GPUI_IOS_LIVE_HERMES_TWO_FRAMEWORKS_PASS
       - name: Build unsigned official gpui_ios device (.ipa) packages for TrollStore
         shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
           set -euo pipefail
           hbc="$GITHUB_WORKSPACE/results/live-hermes/crates/hermes-gpui-spike/target"
@@ -434,12 +443,14 @@ jobs:
         with:
           name: gpui-ios-live-hermes-sim-apps-release
           path: results/ios-live-hermes-packages/
+          compression-level: 0
           retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gpui-ios-live-hermes-ipas-unsigned
           path: results/ios-live-hermes-ipas/
+          compression-level: 0
           retention-days: 14
 
   android-live-hermes-arm64-build:
@@ -471,6 +482,7 @@ jobs:
           toolchain: stable
           target: aarch64-linux-android
           cache: false
+      - uses: taiki-e/install-action@cargo-ndk
       - name: Install ARM64 Android build toolchain
         timeout-minutes: 20
         shell: bash
@@ -482,6 +494,13 @@ jobs:
           set -o pipefail
           test "$license_status" -eq 0
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-gradle-${{ runner.os }}-5fd54f455426
+          restore-keys: android-gradle-${{ runner.os }}-
       - name: Prepare pinned GPUI Mobile example and Gradle mirror
         shell: bash
         run: |
@@ -526,14 +545,20 @@ jobs:
                                content)
               path.write_text(content)
           PY
-          cargo install cargo-ndk --locked
           export ANDROID_HOME="$ANDROID_SDK_ROOT"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           test -d "$ANDROID_NDK_HOME"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .gpui-mobile/example
+          prefix-key: v0.3.6-android-live-arm64
+          cache-on-failure: false
       - name: Build Svelte and Solid ARM64 live-Hermes APKs
         shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/results/android-live-hermes-build"
@@ -596,7 +621,7 @@ jobs:
             (
               cd android/gradle
               chmod +x ./gradlew
-              ./gradlew :app:assembleDebug --no-daemon --stacktrace
+              ./gradlew :app:assembleDebug --no-daemon --build-cache --stacktrace
             )
             apk="android/gradle/app/build/outputs/apk/debug/app-debug.apk"
             test -s "$apk"
@@ -626,6 +651,7 @@ jobs:
         with:
           name: gpui-android-arm64-live-hermes-apks
           path: results/android-live-hermes-build/
+          compression-level: 0
           retention-days: 14
 
   android-live-hermes-window:

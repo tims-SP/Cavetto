@@ -10,6 +10,11 @@ on:
         type: boolean
         required: false
         default: false
+      include_debug_package:
+        description: "Also compile and upload the unoptimized debug package"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   actions: read
@@ -177,13 +182,21 @@ jobs:
           foreach ($f in @("bootstrap.hbc","click.hbc","svelte.hbc","solid.hbc")) {
             if (!(Test-Path (Join-Path $hbcDir $f))) { throw "Missing HBC file: $f" }
           }
-      - name: Compile official GPUI app with embedded Hermes and JSI bridge (debug + release)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .zed-source
+          prefix-key: v1.30.2-windows-live
+          cache-on-failure: false
+      - name: Compile official GPUI app with embedded Hermes and JSI bridge
         shell: bash
         working-directory: .zed-source
         env:
           CARGO_BUILD_JOBS: '3'
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
-          cargo build -p gpui --example hello_world
+          if [[ "${{ inputs.include_debug_package }}" == "true" ]]; then
+            cargo build -p gpui --example hello_world
+          fi
           cargo build -p gpui --example hello_world --release
       - name: Run real framework HBC in Windows GPUI windows and verify live JSI render callbacks
         shell: pwsh
@@ -264,7 +277,7 @@ jobs:
           path: results/windows-live-hermes/
           retention-days: 14
       - name: Stage runnable Windows live-Hermes debug package
-        if: success()
+        if: ${{ success() && inputs.include_debug_package }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -298,7 +311,7 @@ jobs:
           "%~dp0hello_world.exe"
           '@ | Set-Content -Path (Join-Path $pkg 'run.bat') -Encoding ASCII
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ success() && inputs.include_debug_package }}
         with:
           name: gpui-windows-live-hermes-package-debug
           path: results/windows-live-hermes-package-debug/

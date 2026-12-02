@@ -12,6 +12,11 @@ on:
         type: boolean
         required: false
         default: false
+      include_debug_package:
+        description: "Also compile and upload the unoptimized debug package"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   actions: read
@@ -178,12 +183,20 @@ jobs:
           test -s "$hbc_dir/click.hbc"
           test -s "$hbc_dir/svelte.hbc"
           test -s "$hbc_dir/solid.hbc"
-      - name: Compile official GPUI app with embedded Hermes and JSI bridge (debug + release)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .zed-source
+          prefix-key: v1.30.2-linux-live
+          cache-on-failure: false
+      - name: Compile official GPUI app with embedded Hermes and JSI bridge
         working-directory: .zed-source
         env:
           CARGO_BUILD_JOBS: '3'
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
-          cargo build -p gpui --example hello_world
+          if [[ "${{ inputs.include_debug_package }}" == "true" ]]; then
+            cargo build -p gpui --example hello_world
+          fi
           cargo build -p gpui --example hello_world --release
       - name: Open Linux GPUI windows, execute live framework HBC, capture and verify pixels
         shell: bash
@@ -235,7 +248,7 @@ jobs:
           path: results/linux-live-hermes/
           retention-days: 14
       - name: Stage runnable Linux live-Hermes debug package
-        if: success()
+        if: ${{ success() && inputs.include_debug_package }}
         shell: bash
         run: |
           set -euo pipefail
@@ -259,7 +272,7 @@ jobs:
           SH
           chmod +x "$pkg/run.sh"
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ success() && inputs.include_debug_package }}
         with:
           name: gpui-linux-live-hermes-package-debug
           path: results/linux-live-hermes-package-debug/
