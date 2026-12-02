@@ -1,8 +1,9 @@
 # P1 Validation Report: GPU Present (`T4`) Separation on Desktop (`macOS`) & Mobile (`iOS Simulator`)
 
 Verified CI Runs:
-- Desktop (`macos-arm64`): Run [`46964392186`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46964392186) (`55ebc5d`) & Run [`46970934870`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46970934870) (`e025d9087506da7cdf3524a49252a80141f1c306`)
-- Mobile (`ios-arm64-sim`): Run [`46970934870`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46970934870) (`e025d9087506da7cdf3524a49252a80141f1c306`)
+- Desktop (`macos-arm64`): Run [`46964392186`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46964392186) (`55ebc5d`), Run [`46970934870`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46970934870) (`e025d90`), & Run [`46992482234`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46992482234) (`bdd7826`)
+- Mobile (`ios-arm64-sim`): Run [`46970934870`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46970934870) (`e025d90`) & Run [`46992482234`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46992482234) (`bdd7826`)
+- Live SSH Session (`iPhone 16 Pro` / iOS 18.5 Simulator): Run [`46987028728`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46987028728)
 - Instrumentation & Extractor: [`tools/patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py), [`tools/extract_apple_present.py`](../tools/extract_apple_present.py), [`.github/workflows/t4-gpu-present-probe.yml`](../.github/workflows/t4-gpu-present-probe.yml)
 
 ---
@@ -35,6 +36,19 @@ In the 18-cell matrix ([`benchmarks/results/live-hermes.json`](../benchmarks/res
 |---|---:|---|---:|---:|---:|---|
 | **Svelte** | `520` | `false / false / true` | `216 / 363` | `161` | `2,518 / 37,707 / 137,871` | `null` (`unsupported_missing_MTLDrawable_addPresentedHandler_selector`) |
 | **Solid** | `530` | `false / false / true` | `166 / 344` | `143` | `2,463 / 20,031 / 164,723` | `null` (`unsupported_missing_MTLDrawable_addPresentedHandler_selector`) |
+
+### 2.3 Extended Automated Probe Verification (Run `46992482234`, Commit `bdd7826`)
+
+After folding the live SSH findings into [`tools/patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py) and [`tools/extract_apple_present.py`](../tools/extract_apple_present.py), Run `46992482234` verified all extended probe metrics cleanly across both targets (`3/3` jobs `success`):
+
+| Target (`platform :: triple`) | Framework | Frames (`submitted / gpu / sched / pres`) | `gpu_exec_us` P50 / P95 / P99 (µs) | `draw → sched` P50 / P95 (µs) | `acquired → targetPres` P50 / P95 (µs) | `target_nz` | `hardware_presented_time_status` |
+|---|---|---:|---:|---:|---:|---:|---|
+| `macos :: aarch64-apple-darwin` | **Svelte** | `281 / 281 / 280 / 280` | `1,197 / 1,655 / 7,495` | `8,260 / 24,901` | `22,866 / 24,348` | `279` | `present_handler_fired_with_zero_presentedTime_count_280` |
+| `macos :: aarch64-apple-darwin` | **Solid** | `281 / 281 / 280 / 280` | `1,259 / 3,121 / 7,142` | `8,089 / 18,898` | `22,996 / 24,385` | `279` | `present_handler_fired_with_zero_presentedTime_count_280` |
+| `ios :: aarch64-apple-ios-sim` | **Svelte** | `490 / 490 / 490 / 0` | `63 / 162 / 1,309` | `128 / 573` | `30,712 / 32,216` | `486` | `simulator_scheduled_target_presentation_only_count_486` |
+| `ios :: aarch64-apple-ios-sim` | **Solid** | `570 / 570 / 570 / 0` | `57 / 220 / 3,563` | `128 / 3,022` | `30,710 / 32,246` | `566` | `simulator_scheduled_target_presentation_only_count_566` |
+
+*(On `macos`, `draw → Present handler` P50/P99 in Run `46992482234` remained `8,359 / 402,747 µs` for Svelte and `8,397 / 1,654,809 µs` for Solid.)*
 
 ---
 
