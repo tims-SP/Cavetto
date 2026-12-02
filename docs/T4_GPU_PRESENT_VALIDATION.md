@@ -1,0 +1,51 @@
+# P1 Validation Report: GPU Present (`T4`) Separation on Desktop (`macOS`) & Mobile (`iOS Simulator`)
+
+Verified CI Runs:
+- Desktop (`macos-arm64`): Run [`46964392186`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46964392186) (`55ebc5d`) & Run [`46970934870`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46970934870) (`e025d9087506da7cdf3524a49252a80141f1c306`)
+- Mobile (`ios-arm64-sim`): Run [`46970934870`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46970934870) (`e025d9087506da7cdf3524a49252a80141f1c306`)
+- Instrumentation & Extractor: [`tools/patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py), [`tools/extract_apple_present.py`](../tools/extract_apple_present.py), [`.github/workflows/t4-gpu-present-probe.yml`](../.github/workflows/t4-gpu-present-probe.yml)
+
+---
+
+## 1. Purpose & Non-Spoofing Rule
+
+In the 18-cell matrix ([`benchmarks/results/live-hermes.json`](../benchmarks/results/live-hermes.json)), timing stops at `T3` (`Render` element construction complete), keeping `t4_gpu_present_latency_ms = null`. This validation isolates three genuinely distinct GPU/compositor stages inside Zed `v1.30.2`'s shared `gpui_apple::MetalRenderer::draw` path without ever substituting `T3` for `T4`:
+
+1. **`T2 → T3` (`BenchView::render` / `LiveView::render` body)**: CPU Rust element-tree construction.
+2. **`draw_to_encode_us` (`draw()` entry → commit)**: CPU Metal command-buffer encoding.
+3. **`draw_to_gpu_complete_us` (`MTLCommandBuffer::addCompletedHandler`)**: GPU command execution completion.
+4. **`draw_to_present_handler_us` (`MTLDrawable::addPresentedHandler`) & `gpu_complete_to_present_handler_us`**: Compositor/driver presentation completion and `MTLDrawable::presentedTime()` hardware scanout availability (guarded safely via Objective-C `respondsToSelector:`).
+
+---
+
+## 2. Empirical Results (Run `46970934870`, Commit `e025d90`)
+
+### 2.1 Desktop Representative: `macos :: aarch64-apple-darwin` (`AppleParavirtualizedGraphics` VM)
+
+| Framework | Pairs (`gpu` + `present`) | `T2→T3` Render P50 / P95 (µs) | `draw → encode` P50 (µs) | `draw → GPU complete` P50 / P95 / P99 (µs) | `draw → Present handler` P50 / P95 / P99 (µs) | `GPU complete → Present` P50 / P99 (µs) | `presentedTime() > 0` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Svelte** | `300 / 300` | `249 / 477` | `210` | `1,774 / 2,767 / 7,136` | **`7,057 / 25,821 / 484,632`** | `5,408 / 482,936` | **`0 / 300`** (`0.0`) |
+| **Solid** | `310 / 310` | `84 / 232` | `130` | `1,555 / 2,685 / 6,349` | **`7,156 / 868,652 / 1,384,621`** | `5,702 / 1,383,241` | **`0 / 310`** (`0.0`) |
+
+*(Confirmed repeatable across Run `46964392186`: Svelte `300/300` `gpu_complete` P50 `1,534 µs` vs `present` P50 `6,902 µs` / P99 `185,617 µs`; Solid `310/310` `gpu_complete` P50 `1,837 µs` vs `present` P50 `8,094 µs` / P99 `1,571,891 µs`.)*
+
+### 2.2 Mobile Representative: `ios :: aarch64-apple-ios-sim` (`iOS Simulator` Metal)
+
+| Framework | `gpu_completed_callbacks` | Selector Support (`addPresentedHandler:` / `presentedTime` / `drawableID`) | `T2→T3` Render P50 / P95 (µs) | `draw → encode` P50 (µs) | `draw → GPU complete` P50 / P95 / P99 (µs) | `draw → Present handler` |
+|---|---:|---|---:|---:|---:|---|
+| **Svelte** | `520` | `false / false / true` | `216 / 363` | `161` | `2,518 / 37,707 / 137,871` | `null` (`unsupported_missing_MTLDrawable_addPresentedHandler_selector`) |
+| **Solid** | `530` | `false / false / true` | `166 / 344` | `143` | `2,463 / 20,031 / 164,723` | `null` (`unsupported_missing_MTLDrawable_addPresentedHandler_selector`) |
+
+---
+
+## 3. Critical Conclusions & Rollout Decision
+
+1. **`Render` Complete (`T3`) ≠ GPU Complete ≠ Screen Presentation (`T4`)**:
+   - On `macos-arm64`, `T2→T3` takes **`0.08–0.25 ms`**, GPU command execution takes **`1.56–1.77 ms` P50 (`6.35–7.14 ms` P99)**, and `MTLDrawable::addPresentedHandler` fires at **`7.06–7.16 ms` P50** — **but exhibits `485–1,385 ms` P99 virtual-display compositor queueing stalls (`gpu_complete_to_present_handler_us`)** even when `T0→T3` `Render` looks bounded (`18.8–21.5 ms` P99)!
+   - Even on `ios-arm64-sim`, GPU execution (`addCompletedHandler`) separates cleanly from `Render` (`137.9–164.7 ms` P99 during burst/transition steps vs `16.3–19.3 ms` `T0→T3` P99).
+2. **Exact CI Hardware Limits Observed (Why `T4` Cannot Be Spoofed in Virtualized CI)**:
+   - On headless macOS 15 VMs (`AppleParavirtualizedGraphics`), `MTLDrawable::addPresentedHandler` fires reliably (`610/610` frames) and exposes CoreAnimation compositor handoff latency, **but `MTLDrawable.presentedTime()` returns `0.0` on `610/610` frames** (virtual display lacks physical scanout clock).
+   - On `iOS Simulator`, CoreSimulator's `CAMetalDrawable` proxy **does not implement `MTLDrawable::addPresentedHandler:` or `presentedTime`** (`respondsToSelector: == false`; calling it unguarded raises an uncaught Objective-C `NSInvalidArgumentException`, observed directly in Run `46964392186`).
+3. **Decision on Extending to All 6 Platforms**:
+   - **Keep `t4_gpu_present_latency_ms = null`** in the CI acceptance matrix ([`tools/collect_matrix.py`](../tools/collect_matrix.py)) because virtualized CI runners (macOS headless VM `presentedTime=0.0`, iOS Simulator lacking `addPresentedHandler:`, Linux Xvfb+SwiftShader, Android KVM SwiftShader GLES) cannot supply true physical display scanout timestamps.
+   - **Next Step When Validating Real Devices**: Use [`tools/patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py) on physical macOS + physical iOS hardware (where `presentedTime() > 0.0`), and pair with `EGL_ANDROID_get_frame_timestamps` on physical Android hardware + DXGI `IDXGISwapChain::GetFrameStatistics` on Windows + Vulkan `VK_GOOGLE_display_timing` / Wayland presentation feedback on physical Linux.

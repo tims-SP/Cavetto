@@ -28,5 +28,5 @@ Authoritative baseline: same-SHA CI run [`46936065076`](https://github.com/tims-
 
 ## 3. Retained Scope Boundaries
 
-- `gpu_present_latency_ms` (`T4`) and `end_to_end_latency_ms` remain `null` across the 18-cell matrix (`tools/collect_matrix.py`); targeted `T4` `MTLDrawable::addPresentedHandler` validation is scoped separately on macOS + iOS Simulator.
+- `gpu_present_latency_ms` (`T4`) and `end_to_end_latency_ms` remain `null` across the 18-cell CI matrix (`tools/collect_matrix.py`). Targeted Metal `T4` validation ([`docs/T4_GPU_PRESENT_VALIDATION.md`](T4_GPU_PRESENT_VALIDATION.md), Run `46970934870`) confirmed why: macOS VMs execute `MTLDrawable::addPresentedHandler` with `presentedTime() == 0.0` (while revealing `485–1,385 ms` P99 compositor handoff stalls), and `iOS Simulator` omits the `addPresentedHandler:` selector entirely.
 - Physical mobile devices (`arm64` Android hardware / iPhone hardware) are excluded from CI acceptance scope; iOS live runs target Simulator and Android live runs target KVM Android 35 AVD (`libndk_translation` + native `x86_64`).
