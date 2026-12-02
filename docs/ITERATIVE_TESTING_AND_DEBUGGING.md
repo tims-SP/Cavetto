@@ -1,7 +1,7 @@
 # Iterative Testing and Debugging Guide
 
 - **Status:** Design/operating guide; target Development Runtime is not implemented yet
-- **Version:** 0.1
+- **Version:** 0.2
 - **Branch baseline:** `design/agent-gui-development-v0.1`
 - **Authority:** Explains how to apply the accepted architecture; it does not replace the runtime or protocol specifications.
 - **Architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
