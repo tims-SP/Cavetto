@@ -228,7 +228,7 @@ Promotion flow:
 
 ```text
 Explore live app
-  -> capture append-only trace
+  -> capture append-oriented trace
   -> select a meaningful behavior
   -> author expected outcomes and invariants
   -> validate Scenario
@@ -288,7 +288,7 @@ The existing Web workflow uses Playwright as a CI browser harness to load the We
 - CLI, MCP and Test SDK clients.
 - Development Inspection core and framework/application providers.
 - Typed Fixture, Mock/Fake/Spy/Fault Injection, Hook and Route Test Control.
-- Stage-aware operation receipts and correlated append-only Trace.
+- Stage-aware operation receipts and correlated append-oriented Trace; retained history is immutable and retention is authorized/audited.
 - Scenario IR, independent replay and regression promotion.
 - Executable D0 Hermes scope-debugger proof; D0 runtime code is unchanged.
 - Full interactive GPUI E2E through real host input.
