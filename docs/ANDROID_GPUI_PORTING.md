@@ -4,57 +4,84 @@ Updated: 2026-12-02 UTC (Baseline: `zed-industries/zed` `v1.30.2` vs `itsbalamur
 
 ## 1. Executive Decision
 
-On `main`, Android is explicitly classified as an **independent community backend path** (`gpui-mobile` / `gpui-pre 0.3.6` + vendored `android-gles-only` backport) rather than pretending it shares the Zed `v1.30.2` desktop/Web/iOS `gpui` crate line:
+**Decision for current convergence phase**: **Continue using the bounded community backend (`gpui-mobile` / `gpui-pre 0.3.6` + vendored `gpui-pre-wgpu-0.3.6`) with strict architectural boundary isolation — do NOT maintain a long-term `gpui-mobile` fork and do NOT start a large `gpui_android` port prematurely during runtime/framework benchmarking.**
+
+**Target production unification decision (post-framework selection)**: **Port an official-shaped `gpui_android` backend directly onto Zed `v1.30.2` (`crates/gpui` + `crates/gpui_wgpu`), modeled on Zed's in-tree `crates/gpui_ios` (`3,504` LOC) rather than carrying a forked `gpui-pre` stack.**
 
 | Platform | GPUI Backend Crate Line | Renderer / Surface | Status |
 |---|---|---|---|
 | Linux | Zed `v1.30.2` (`gpui_linux` + `gpui_wgpu`) | X11/Wayland + Vulkan/GLES | Official Zed `v1.30.2` |
 | Windows | Zed `v1.30.2` (`gpui_windows` + `gpui_wgpu`) | Win32/DirectX11 | Official Zed `v1.30.2` |
-| macOS | Zed `v1.30.2` (`gpui_macos`) | Cocoa + Metal | Official Zed `v1.30.2` |
+| macOS | Zed `v1.30.2` (`gpui_macos` + `gpui_apple`) | Cocoa + Metal | Official Zed `v1.30.2` |
 | Web | Zed `v1.30.2` (`gpui_web` + `gpui_wgpu`) | Canvas + WebGL2 | Official Zed `v1.30.2` |
 | iOS | Zed `v1.30.2` (`gpui_ios` + `gpui_apple`) | UIKit + Metal (`CADisplayLink`) | Official Zed `v1.30.2` |
-| Android | `gpui-mobile` (`gpui-pre 0.3.6` + `gpui-pre-wgpu 0.3.6`) | `android-activity` (`NativeActivity`) + `android-gles-only` (`wgpu 29`) | **Independent backend** (no `gpui_android` in Zed `v1.30.2`) |
-
-Porting Android to Zed `v1.30.2` is feasible without rewriting core layout/rendering because Zed `v1.30.2` already ships `crates/gpui_wgpu` (with `cosmic-text = "0.19.0"`, `wgpu` Vulkan/GLES support, and optional `font-kit`), and `crates/gpui_platform/src/gpui_platform.rs` dispatches OS backends through a single `cfg_select!` block. However, upstream Zed `v1.30.2` has **no** `crates/gpui_android` crate and **no** `target_os = "android"` arm in `gpui_platform`.
+| Android | `gpui-mobile` (`gpui-pre 0.3.6` + `gpui-pre-wgpu 0.3.6`) | `android-activity` (`NativeActivity`) + `android-gles-only` (`wgpu`) | **Bounded independent backend** (no `gpui_android` in Zed `v1.30.2`) |
 
 ---
 
-## 2. Primary-Source API & Dependency Gap Analysis
+## 2. Observed Defects & Constraints in the Current `gpui-mobile` Backend
 
-### 2.1 `gpui_platform::current_platform` dispatch
-In Zed `v1.30.2` (`crates/gpui_platform/src/gpui_platform.rs`), `current_platform(headless: bool) -> Rc<dyn Platform>` only matches:
-- `target_os = "ios" => gpui_ios::current_platform(headless)`
-- `target_os = "macos" => Rc::new(gpui_macos::MacPlatform::new(headless))`
-- `target_os = "windows" => Rc::new(gpui_windows::WindowsPlatform::new(headless)...)`
-- `any(target_os = "linux", target_os = "freebsd") => gpui_linux::current_platform(headless)`
-- `target_family = "wasm" => Rc::new(gpui_web::WebPlatform::new_with_backend(...))`
+Direct inspection and CI verification across [`platforms/mobile/vendor/gpui-pre-wgpu-0.3.6`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/Cargo.toml) and [`platforms/mobile/live_hermes.rs`](../platforms/mobile/live_hermes.rs) establish five concrete technical constraints/defects:
 
-There is no `target_os = "android"` arm.
+1. **API & Crate-Line Divergence (`gpui-pre 0.3.6` vs Zed `v1.30.2`)**:
+   - Android links against an external `zed@bcf6582` snapshot (`gpui-pre = "=0.3.6"`), while the other five platforms link Zed `v1.30.2`.
+   - Zed `v1.30.2` already introduces first-class mobile hooks directly on `gpui::Platform` (`crates/gpui/src/platform.rs`: `on_app_lifecycle(AppLifecyclePhase)`, `on_memory_warning()`, and `gestures() -> Option<Rc<dyn PlatformGestures>>` explicitly documented for iOS and Android), none of which exist in `gpui-pre 0.3.6`.
+   - Because of API skew, Android requires a separate live harness ([`platforms/mobile/live_hermes.rs`](../platforms/mobile/live_hermes.rs)) instead of compiling directly against the Zed `v1.30.2` app code.
+2. **Surface & Instance Creation `EGL_BAD_ALLOC` / SwiftShader Vulkan Crash**:
+   - In [`wgpu_context.rs`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/src/wgpu_context.rs#L295-L313), requesting `wgpu::Backends::VULKAN | wgpu::Backends::GL` against a single `ANativeWindow` fails with `EGL_BAD_ALLOC` (or `SPIR-V ERROR: 0:0 Invalid source language operand: 10` on Android 35 KVM SwiftShader Vulkan) because `wgpu` initializes surface wrappers for all requested backends before fallback.
+   - Our CI currently requires the opt-in `android-gles-only` compile-time feature (`wgpu::Backends::GL`), whereas [`wgpu_atlas.rs`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/src/wgpu_atlas.rs#L405) still defaults to `wgpu::Backends::all()`. A production backend needs runtime Vulkan-first / GLES-fallback surface creation rather than a compile-time GLES-only toggle.
+3. **Downlevel GLES Requires Backported Texture-Instance Path**:
+   - Under GLES drivers with `max_storage_buffers_per_shader_stage == 0` (such as SwiftShader GLES), `gpui-pre-wgpu 0.3.6` lacked Zed's fix (`#67323`) and required vendoring `requires_texture_instance_data` + `wgpu::Limits::downlevel_webgl2_defaults()` in [`wgpu_context.rs`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/src/wgpu_context.rs#L254-L273).
+   - Upstream Zed `v1.30.2` `crates/gpui_wgpu` already maintains this renderer line cleanly without external vendoring.
+4. **High Manual Backporting Surface**:
+   - Keeping `gpui-mobile` on `gpui-pre 0.3.6` means any Zed `gpui` / `cosmic-text` / `wgpu` / `FramePacer` bugfix or instrumentation hook (such as `T4` GPU Present hooks or IME fixes) cannot be picked cleanly from `.zed-source`; it must be hand-ported onto the `0.3.6` snapshot.
+5. **Runtime Lifecycle & IME Coverage Boundary (unverified on physical hardware)**:
+   - On-device background/foreground `ANativeWindow` surface destruction/recreation (`InitWindow` / `TermWindow`), physical device Vulkan presentation (`VK_KHR_swapchain` / `EGL_ANDROID_get_frame_timestamps`), soft keyboard IME composition, and OEM GPU variance remain outside emulator-only verification.
 
-### 2.2 Renderer & Text Stack Compatibility (`gpui_wgpu` `v1.30.2`)
-- **Zed `v1.30.2` `gpui_wgpu`**: Uses `cosmic-text = "0.19.0"`, `swash`, `etagere`, and `wgpu` with `vulkan` + `gles` backends; `font-kit` is already feature-gated (`optional = true`) so Android can avoid desktop Fontconfig (`font-kit`).
-- **Emulator / Driver Risk**: As established in `platforms/mobile/vendor/gpui-pre-wgpu-0.3.6`, SwiftShader Vulkan in Android Emulator (`37.2.13` / Android 35 x86_64 KVM) fails with `SPIR-V ERROR: 0:0 Invalid source language operand: 10` unless GLES backend selection (`Backends::GL`) is used under software/emulator environments. An official `gpui_android` crate must support runtime or feature-based backend preference (`Vulkan` on physical devices, `GLES` fallback on emulators).
+*(Note: `armeabi-v7a` being marked `unsupported` is a `hermes-lean-sys` / `expo/ibex` prebuilt archive constraint — no `armv7-linux-androideabi` archive — not a GPUI backend limitation.)*
 
-### 2.3 Required `gpui_android` Crate Surface (Zed `v1.30.2`)
-Compare `gpui-mobile` (`src/android/{mod,jni,host,platform,window,display,dispatcher,frame_source,keyboard,text_input}.rs`) with Zed `v1.30.2` `gpui_ios`:
+---
+
+## 3. Primary-Source Option Comparison (Continue vs Fork vs Official Port)
+
+Zed `v1.30.2` inspection (`crates/gpui_platform/src/gpui_platform.rs`, `crates/gpui_wgpu/Cargo.toml`, and `crates/gpui_ios/src/ios/*.rs`):
+- `gpui_platform::current_platform` dispatches `ios`, `macos`, `windows`, `linux/freebsd`, and `wasm` via a single `cfg_select!` block (no `target_os = "android"` arm yet).
+- `gpui_wgpu` already makes `font-kit` optional (`font-kit = ["dep:font-kit"]`), bundles `cosmic-text = "0.19.0"`, and builds Vulkan + GLES via `wgpu`.
+- Zed's official `crates/gpui_ios` implementation totals **`3,504` lines of Rust** (`window.rs` 1,106, `text_input.rs` 1,111, `application.rs` 543, `platform.rs` 519, `events.rs` 128, `display.rs` 97), giving an exact empirical baseline for what an official mobile backend crate requires.
+
+| Criterion | Option 1: Continue Bounded `gpui-mobile` (`gpui-pre 0.3.6`) | Option 2: Maintain Forked `gpui-mobile` Updated to `v1.30.2` | Option 3: Port Official-Style `gpui_android` on Zed `v1.30.2` |
+|---|---|---|---|
+| **Immediate Engineering Cost** | **Zero** (already green on `arm64-v8a` + `x86_64` Release APK/AAB CI) | **3–5 dev days** (rewrite crate deps & trait signatures to `v1.30.2`, re-verify build/emulator) | **2–4 dev weeks** (~1,800–2,500 LOC Rust + Activity/IME JNI glue + physical device lifecycle/Vulkan/GLES QA) |
+| **Long-Term Maintenance Cost** | **Low while isolated** to benchmark harnesses; **High** once product UI/IME grows | **Highest** (solo-maintaining both platform glue AND out-of-tree fork divergences across Zed upgrades) | **Lowest long-term** (shared `gpui`, `gpui_wgpu`, `AppLifecyclePhase`, and text stack with Linux/Windows/macOS/Web/iOS) |
+| **Core Architecture Alignment** | 5/6 official + 1 bounded community crate | Unofficial patched fork | **6/6 unified on Zed `v1.30.2`** |
+| **Resolves GLES/Vulkan Runtime Switching** | Requires patching vendored `gpui-pre-wgpu` | Must still patch/carry surface adapter logic | Handled directly in `gpui_android` + upstream `gpui_wgpu` |
+| **Risk Profile** | Lowest near-term risk for JSI/Hermes convergence | Fork rot without upstream acceptance | Schedule risk if started before framework/device QA setup |
+
+---
+
+## 4. Required Surface for Future `crates/gpui_android` (`Zed v1.30.2`)
+
+When moving to Option 3, [`crates/gpui_ios`](https://github.com/zed-industries/zed/tree/v1.30.2/crates/gpui_ios) provides the direct structural blueprint:
 
 | Component | `gpui-mobile` (`gpui-pre 0.3.6`) | Required for Zed `v1.30.2` `gpui_android` |
 |---|---|---|
-| Entry & Event Loop | `android-activity = "0.6"` (`native-activity`), `gpui_android_main()` spawned thread + NDK `ALooper` / `AChoreographer` | `android-activity` (`game-activity` or `native-activity` bridge) polling `PollEvent::Main(MainEvent::...)` and waking `ForegroundExecutor` via `ALooper_wake` |
-| `gpui::Platform` trait | `gpui-pre = "=0.3.6"` `Platform` | Align method signatures to Zed `v1.30.2` `gpui::Platform` (`Capabilities`, `WindowOptions`, executor spawning, clipboard/text system) |
-| `gpui::PlatformWindow` | Wraps `ndk::native_window::NativeWindow` + `WgpuRenderer` (`gpui-pre-wgpu 0.3.6`) | Wrap `ANativeWindow` lifecycle (`InitWindow` / `WindowResized` / `TermWindow` surface suspend & WGPU surface recreation on background/foreground) + Zed `v1.30.2` `gpui_wgpu::WgpuRenderer` |
-| `gpui::PlatformDisplay` | `AndroidDisplay` backed by `NativeWindow` + DPI scale (`AConfiguration_getDensity`) | Map `NativeWindow` dimensions + density to Zed `v1.30.2` `PlatformDisplay` & `Bounds<Pixels>` |
-| Frame Pacing | `AChoreographer_postFrameCallback64` (`frame_source.rs`) driving `request_frame_callback` | Wire NDK `AChoreographer` VSync callback to Zed `v1.30.2` `PlatformWindow::on_request_frame` (analogous to `CADisplayLink` in `gpui_ios`), re-arming only while animations/dirty frames are active |
-| Text System | `cosmic-text` via `gpui-pre-wgpu` | Reuse `gpui_wgpu::CosmicTextSystem` without `font-kit` |
-| Soft Keyboard & IME | `GpuiActivity.java` JNI bridge + `text_input.rs` | Java/Kotlin `InputConnection` + `InputMethodManager` JNI bridge mapping composing regions, commitText, and key events to Zed `v1.30.2` `PlatformInput` / `InputHandler` |
+| Entry & Event Loop | `android-activity = "0.6"` (`native-activity`), spawned thread + `ALooper` / `AChoreographer` | `android-activity` polling `PollEvent::Main(MainEvent::...)` + waking `ForegroundExecutor` via `ALooper_wake` |
+| `gpui::Platform` trait | `gpui-pre = "=0.3.6"` `Platform` | Implement Zed `v1.30.2` `gpui::Platform`, `on_app_lifecycle(AppLifecyclePhase)`, `on_memory_warning`, and `PlatformDisplay` |
+| `gpui::PlatformWindow` | `NativeWindow` + `WgpuRenderer` (`gpui-pre-wgpu 0.3.6`) | `ANativeWindow` suspend/recreate (`InitWindow`/`WindowResized`/`TermWindow`) + Zed `v1.30.2` `gpui_wgpu::WgpuRenderer` (Vulkan primary + runtime GLES fallback, `font-kit` disabled) |
+| Frame Pacing | `AChoreographer_postFrameCallback64` | Wire `AChoreographer` VSync callback to `PlatformWindow::on_request_frame` (same model as `CADisplayLink` in `gpui_ios`) |
+| Text & IME | `cosmic-text` + `GpuiActivity.java` JNI bridge | Reuse `gpui_wgpu::CosmicTextSystem`; Java/Kotlin `InputConnection` JNI bridge mapped to Zed `v1.30.2` `PlatformInput` / `InputHandler` |
+| `gpui_platform` dispatch | Absent | 1 `#[cfg(target_os = "android")]` arm in `gpui_platform::current_platform` |
 
 ---
 
-## 3. Porting Cost & Boundary Policy
+## 5. Actionable Recommendation & Exit Criteria
 
-1. **Estimated Porting Scope**: ~1,800–2,500 LOC of Rust (`crates/gpui_android`) + minimal `AndroidManifest` / `Activity` Kotlin/Java `InputConnection` IME glue + a 1-line `target_os = "android"` arm in `gpui_platform` + runtime `GLES`/`Vulkan` backend selection in `gpui_wgpu`.
-2. **Compatibility & Multi-ABI Acceptance Boundary**:
-   - Until `gpui_android` exists on Zed `v1.30.2`, Android **must not** be reported as sharing the same GPUI core implementation as Linux/Windows/macOS/Web/iOS.
-   - Android CI builds both Rust (`--release --lib` for `arm64-v8a` via `aarch64-linux-android` and native `x86_64` via `x86_64-linux-android` + `expo/ibex v7`) and Android Gradle (`:app:assembleRelease` APKs + multi-ABI `:app:bundleRelease` `.aab`, signed with ephemeral CI Release keystore and verified non-debuggable via `aapt2` and `apksigner`).
-   - CI executes **both** `arm64-v8a` (under KVM `x86_64` + `libndk_translation` Native Bridge) and `x86_64` (native KVM `x86_64` without `libndk_translation`), recording `gpui_backend: "gpui-mobile-gpui-pre-0.3.6-android-gles-only"` and explicit `rust_target_triple` / `package_variant` provenance in every metrics JSON.
-   - `armeabi-v7a` (`armv7-linux-androideabi`) is explicitly marked `unsupported` because `hermes-lean-sys` (`expo/ibex` `v5`/`v7`) ships no prebuilt `armv7-linux-androideabi` Hermes archive.
+1. **Now (Architecture & Framework Convergence Phase)**:
+   - Keep Android on the current **bounded `gpui-mobile` (`gpui-pre 0.3.6` + `android-gles-only`)** pipeline.
+   - Keep [`docs/EXECUTION_STATUS.md`](EXECUTION_STATUS.md) and [`tools/collect_matrix.py`](../tools/collect_matrix.py) strictly marking `gpui_backend: "gpui-mobile-gpui-pre-0.3.6-android-gles-only"` and rejecting `debug` APKs or missing ABI parity.
+2. **Do NOT Choose Option 2**:
+   - Maintaining a half-forked `gpui-mobile` upgraded piecemeal to `v1.30.2` incurs ongoing merge tax without reaching Zed upstream parity.
+3. **Trigger Conditions to Start Option 3 (`gpui_android`)**:
+   - Begin the `gpui_android` port only after:
+     1. Framework selection (`Svelte` vs `Solid`) and core JSI `Mutation` / `Scene` runtime architecture are locked down; **and**
+     2. Physical ARM64 Android test hardware (Vulkan + OEM GLES drivers + soft keyboard IME + background/foreground lifecycle QA) is available in the verification loop.

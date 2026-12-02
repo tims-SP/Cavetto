@@ -237,6 +237,85 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
         self.assertEqual(parsed["p50_us"], 13690)
         self.assertIsNone(parsed["gpu_present_latency_ms"])
 
+    def test_patch_zed_apple_present_idempotent(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "patch_zed_apple_present",
+            Path(__file__).resolve().parents[1] / "patch_zed_apple_present.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mr = Path(tmp) / "metal_renderer.rs"
+            mr.write_text(
+                "const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;\n"
+                "    pub fn draw(&mut self, scene: &Scene) {\n"
+                "        let layer = match &self.layer {\n"
+                "        if self.presents_with_transaction {\n"
+            )
+            self.assertTrue(mod.patch_metal_renderer(mr))
+            self.assertFalse(mod.patch_metal_renderer(mr))
+            txt = mr.read_text()
+            self.assertIn("GPUI_APPLE_PROBE_PRESENT", txt)
+            self.assertIn("addPresentedHandler", txt)
+
+    def test_extract_apple_present_probe(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "extract_apple_present",
+            Path(__file__).resolve().parents[1] / "extract_apple_present.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        replay = self._make_valid_cell("solid", platform="macos", triple="aarch64-apple-darwin")
+        replay["driver"] = "gpui-timer-repeated-framework-click-hbc"
+        replay["metric"] = "jsi_mutation_to_render_callback_us_NOT_GPU_present"
+        replay["hermes_mutation_batches"] = 127
+        replay["latency_layers"] = {
+            "t0_to_t1_scene_apply_us": {"count": 120, "p50_us": 1500, "p95_us": 2100, "p99_us": 2500},
+            "t0_to_t2_jsi_to_render_entry_us": {"count": 120, "p50_us": 8200, "p95_us": 16700, "p99_us": 17300},
+            "t2_to_t3_render_body_us": {"count": 120, "p50_us": 210, "p95_us": 280, "p99_us": 320},
+            "t0_to_t3_jsi_to_render_complete_us": {"count": 120, "p50_us": 8475, "p95_us": 16824, "p99_us": 17615},
+            "t4_gpu_present_latency_ms": None,
+            "end_to_end_latency_ms": None,
+        }
+        probe = {
+            "submitted_frames": 150,
+            "gpu_completed_callbacks": 150,
+            "presented_callbacks": 150,
+            "completed_pairs": 150,
+            "presents_with_transaction_count": 0,
+            "presented_time_nonzero_count": 0,
+            "presented_time_zero_count": 150,
+            "last_presented_time_s": None,
+            "last_drawable_id": 149,
+            "draw_to_encode_us": {"count": 150, "p50_us": 90, "p95_us": 160, "p99_us": 200, "max_us": 300},
+            "draw_to_gpu_complete_us": {"count": 150, "p50_us": 450, "p95_us": 800, "p99_us": 950, "max_us": 1400},
+            "draw_to_present_handler_us": {"count": 150, "p50_us": 8200, "p95_us": 16100, "p99_us": 16800, "max_us": 17500},
+            "gpu_complete_to_present_handler_us": {"count": 150, "p50_us": 7750, "p95_us": 15400, "p99_us": 16000, "max_us": 16900},
+            "inter_present_interval_us": {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None},
+        }
+        log = "\n".join([
+            "GPUI_REPLAY_BENCH_RESULT:" + json.dumps(replay),
+            "GPUI_REPLAY_BENCH_PASS:solid",
+            "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe),
+        ])
+        out = mod.build_present_probe_report(
+            raw_log=log,
+            framework="solid",
+            platform="macos",
+            target_triple="aarch64-apple-darwin",
+            commit_sha="deadbeef",
+        )
+        self.assertTrue(out["distinguishes_render_from_present"])
+        self.assertFalse(out["hardware_presented_time_available"])
+
 
 if __name__ == "__main__":
     unittest.main()
