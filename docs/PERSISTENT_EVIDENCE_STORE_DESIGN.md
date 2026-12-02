@@ -155,7 +155,7 @@ The following is the initial logical schema, not a frozen SQL migration. The exa
 | runtime_process_instances | One Runtime process lifetime | process-instance ID, target environment, Runtime build identity, start/end |
 | app_generations | One loaded app build/incarnation | generation ID, Runtime process instance, build/bundle identity, start/end |
 | sessions | Logical development and control sessions | session ID, project, target environment, owner/lease metadata, lifecycle |
-| operations | User/Agent operations | operation ID, type, origin, status, start/end, generation |
+| operations | User/Agent operations | operation ID, type, origin, operation_status, start/end, generation |
 | operation_stages | Stage-aware operation receipt details | operation ID, stage, status, timestamps, evidence references |
 
 Development Session, Runtime Process Instance and App Generation are separate identities. A logical Session may span process restarts and app reloads, while process-bound handles, debugger pauses, window IDs and old-generation element references must become stale.
@@ -164,7 +164,7 @@ Development Session, Runtime Process Instance and App Generation are separate id
 
 | Table | Responsibility | Key fields |
 |---|---|---|
-| event_records | Logs, Trace events, Audit, diagnostics and state-change events | record ID, kind, event name, severity, sequence, timestamp/clock identity, origin, correlation IDs, typed payload |
+| event_records | Logs, Trace events, Audit, diagnostics and state-change events | record ID, kind, event name, severity, producer sequence, store sequence, timestamp/clock identity, origin, correlation IDs, typed payload |
 | spans | Function invocations, async tasks, dependency calls and other bounded execution spans | span ID, parent span, kind, logical function/port ID, status, start/end, duration, input/output summaries |
 | causal_links | Explicit non-tree relationships between evidence records | source record/span, target record/span, relation type, provenance |
 | observations | Point-in-time UI/application/provider observations | observation ID, schema version, revision, snapshot or artifact reference |
@@ -181,7 +181,7 @@ causal_links records relationships that cannot be represented by one parent ID, 
 |---|---|---|
 | test_control_snapshots | Versioned active Test Control manifest | snapshot ID, scope, content hash, activation interval |
 | scenarios | Scenario definition and version | scenario ID, definition version, requirements, lifecycle policy |
-| scenario_runs | One independent Scenario execution | run ID, scenario version, session/generation, status, start/end |
+| scenario_runs | One independent Scenario execution | run ID, scenario version, session/generation, scenario_outcome, evidence_status, start/end |
 | assertion_results | Outcome and supporting evidence | assertion ID, run ID, status, expected/actual summaries, evidence references |
 
 Test-control calls, configuration changes and intervention provenance are also written as typed events. A configuration snapshot alone is not enough to prove which configuration was active at a particular point; activation and teardown must be recorded.
@@ -245,7 +245,7 @@ The Persistent Evidence Store is an index and durable history for GCP events; it
 
 The Store also assigns its own `store_sequence` inside the SQLite write transaction. Producer sequence, clock and timestamp fields remain available for source ordering and causal interpretation. The two sequence domains must never be conflated.
 
-Preserve producer clock identity and sequence. The store-assigned sequence defines the order in which the collector accepted records; it does not rewrite the producer's event time. Correlation must be based on explicit IDs/links and declared sequence domains, not timestamp proximity.
+Preserve producer clock identity and sequence. The store-assigned `store_sequence` defines the order in which records were committed by the database; it does not rewrite producer event time or source sequence. Correlation must be based on explicit IDs/links and declared sequence domains, not timestamp proximity.
 
 ## 5. Persistence architecture
 
@@ -273,7 +273,7 @@ Rust / GPUI / C++ / Hermes / Framework / Test Control
 - Producers emit typed records and never execute SQLite transactions on the GPUI UI thread or Hermes owner thread.
 - The Rust Collector validates schema, normalizes common context, applies redaction and assigns store sequence numbers.
 - A bounded queue separates runtime production from disk I/O.
-- One dedicated writer owns mutations to the database file and performs short transactions, normally batching independent records.
+- Each Runtime Process Instance has one dedicated writer thread/connection that performs short transactions, normally batching independent records. SQLite serializes write transactions when multiple Runtime Process Instances connect to the same local database.
 - Read connections are separate from the writer and use bounded, paginated queries.
 - The batch size, queue capacity and commit cadence are performance parameters to measure, not hard-coded product guarantees.
 
@@ -441,7 +441,7 @@ These are target command examples, not implemented CLI commands.
 
 Query contracts must provide:
 
-- explicit workspace/session/generation/operation scope;
+- explicit project/target-environment/session/generation/operation scope;
 - stable ordering and cursor-based pagination;
 - bounded result count and payload expansion;
 - filters by time, severity, event kind, origin, function/port and Scenario;
@@ -460,7 +460,7 @@ Retention is policy-driven; this document does not freeze fixed day counts.
 
 | Data | Default policy direction |
 |---|---|
-| Workspace, Runtime, Session and Generation identity | Preserve as long as referenced evidence is retained |
+| Project, Target Environment, Runtime Process Instance, Session and Generation identity | Preserve as long as referenced evidence is retained |
 | Scenario definitions and versions | Long-lived |
 | Failed/inconclusive runs and pinned diagnostics | Preserve preferentially |
 | Successful detailed run evidence | Configurable time/size retention |
