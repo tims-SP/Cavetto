@@ -175,7 +175,7 @@ test("counter increments", async ({ screen, user }) => {
 });
 ~~~
 
-The API above is illustrative. The first implementation may pass a test-scoped context into the callback rather than use module-level \`screen\` and \`user\`, provided each test remains isolated and concurrent tests cannot share mutable global state.
+The API above is illustrative. `screen`, `user`, `clock` and `tester` are test-scoped fixture values supplied to the callback. They must not be mutable module-level singletons; this keeps tests isolated and prevents concurrent tests from sharing state. The framework-specific `render` adapter binds to the active test scope.
 
 ### 5.2 Framework-specific render entry points
 
