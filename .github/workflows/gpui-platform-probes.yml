@@ -289,18 +289,36 @@ jobs:
           PYEXE
           )"
             test -x "$exe"
-            app="$GITHUB_WORKSPACE/.ios-sim-$framework/GPUIIosExample.app"
+            bundle_id="dev.zed.gpui-ios-example.$framework"
+            if [[ "$framework" == "svelte" ]]; then
+              bundle_name="GPUISvelte"
+              display_name="GPUI Svelte"
+            else
+              bundle_name="GPUISolid"
+              display_name="GPUI Solid"
+            fi
+            app="$GITHUB_WORKSPACE/.ios-sim-$framework/$bundle_name.app"
             rm -rf "$app"
             mkdir -p "$app"
             cp "$exe" "$app/gpui_ios_example"
-            cp "$plist" "$app/Info.plist"
+            python3 - "$plist" "$app/Info.plist" "$bundle_id" "$bundle_name" "$display_name" <<'PYPLIST'
+          import plistlib, sys
+          src, dst, bundle_id, bundle_name, display_name = sys.argv[1:]
+          with open(src, "rb") as f:
+              data = plistlib.load(f)
+          data["CFBundleIdentifier"] = bundle_id
+          data["CFBundleName"] = bundle_name
+          data["CFBundleDisplayName"] = display_name
+          with open(dst, "wb") as f:
+              plistlib.dump(data, f)
+          PYPLIST
             codesign --force --sign - "$app"
             pkg_out="$GITHUB_WORKSPACE/results/ios-live-hermes-packages"
             mkdir -p "$pkg_out"
             ditto -c -k --sequesterRsrc --keepParent "$app" "$pkg_out/$framework-iphonesimulator-release.app.zip"
-            xcrun simctl terminate "$udid" dev.zed.gpui-ios-example >/dev/null 2>&1 || true
+            xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
             xcrun simctl install "$udid" "$app"
-            xcrun simctl launch --console-pty "$udid" dev.zed.gpui-ios-example > "$out/$framework-runtime.log" 2>&1 &
+            xcrun simctl launch --console-pty "$udid" "$bundle_id" > "$out/$framework-runtime.log" 2>&1 &
             logpid=$!
             passed=false
             for tick in $(seq 1 90); do
@@ -320,8 +338,11 @@ jobs:
             "$GPUI_IMAGE_PYTHON" "$GITHUB_WORKSPACE/tools/verify-mobile-live-image.py" "$out/$framework.png"
             kill "$logpid" 2>/dev/null || true
             wait "$logpid" 2>/dev/null || true
-            xcrun simctl terminate "$udid" dev.zed.gpui-ios-example >/dev/null 2>&1 || true
+            xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
           done
+          xcrun simctl get_app_container "$udid" dev.zed.gpui-ios-example.svelte app
+          xcrun simctl get_app_container "$udid" dev.zed.gpui-ios-example.solid app
+          echo GPUI_IOS_DISTINCT_BUNDLE_IDS_COEXIST_PASS
           echo GPUI_IOS_LIVE_HERMES_TWO_FRAMEWORKS_PASS
       - name: Build unsigned official gpui_ios device (.ipa) packages for TrollStore
         shell: bash
@@ -358,15 +379,50 @@ jobs:
           PYEXE
           )"
             test -x "$exe"
+            bundle_id="dev.zed.gpui-ios-example.$framework"
+            if [[ "$framework" == "svelte" ]]; then
+              bundle_name="GPUISvelte"
+              display_name="GPUI Svelte"
+            else
+              bundle_name="GPUISolid"
+              display_name="GPUI Solid"
+            fi
             stage="$GITHUB_WORKSPACE/.ipa-stage-$framework"
             rm -rf "$stage"
-            mkdir -p "$stage/Payload/GPUIIosExample.app"
-            cp "$exe" "$stage/Payload/GPUIIosExample.app/gpui_ios_example"
-            cp "$plist" "$stage/Payload/GPUIIosExample.app/Info.plist"
+            mkdir -p "$stage/Payload/$bundle_name.app"
+            cp "$exe" "$stage/Payload/$bundle_name.app/gpui_ios_example"
+            python3 - "$plist" "$stage/Payload/$bundle_name.app/Info.plist" "$bundle_id" "$bundle_name" "$display_name" <<'PYPLIST'
+          import plistlib, sys
+          src, dst, bundle_id, bundle_name, display_name = sys.argv[1:]
+          with open(src, "rb") as f:
+              data = plistlib.load(f)
+          data["CFBundleIdentifier"] = bundle_id
+          data["CFBundleName"] = bundle_name
+          data["CFBundleDisplayName"] = display_name
+          with open(dst, "wb") as f:
+              plistlib.dump(data, f)
+          PYPLIST
             (cd "$stage" && zip -qry "$ipa_out/GpuiExample-live-hermes-$framework-unsigned.ipa" Payload)
             test -s "$ipa_out/GpuiExample-live-hermes-$framework-unsigned.ipa"
             echo "GPUI_IOS_UNSIGNED_IPA_PASS:$framework"
           done
+          python3 - "$ipa_out" <<'PYIPA'
+          import plistlib, sys, zipfile
+          from pathlib import Path
+          ipa_dir = Path(sys.argv[1])
+          seen = {}
+          for fw, app_name in [("svelte", "GPUISvelte.app"), ("solid", "GPUISolid.app")]:
+              ipa_path = ipa_dir / f"GpuiExample-live-hermes-{fw}-unsigned.ipa"
+              with zipfile.ZipFile(ipa_path) as zf:
+                  with zf.open(f"Payload/{app_name}/Info.plist") as pf:
+                      pl = plistlib.load(pf)
+              bid = pl["CFBundleIdentifier"]
+              expected = f"dev.zed.gpui-ios-example.{fw}"
+              assert bid == expected, f"{ipa_path}: expected {expected}, got {bid}"
+              seen[fw] = bid
+          assert len(set(seen.values())) == 2, f"Duplicate iOS bundle identifiers: {seen}"
+          print("GPUI_IOS_UNSIGNED_IPA_DISTINCT_BUNDLE_IDS_PASS:", seen)
+          PYIPA
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -490,6 +546,37 @@ jobs:
             export GPUI_LIVE_HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
             export GPUI_LIVE_HERMES_CLICK_HBC="$hbc/click.hbc"
             export GPUI_LIVE_HERMES_FRAMEWORK_HBC="$hbc/$framework.hbc"
+            app_id="dev.gpui.mobile.example.$framework"
+            if [[ "$framework" == "svelte" ]]; then
+              app_label="GPUI Svelte"
+            else
+              app_label="GPUI Solid"
+            fi
+            python3 - "$app_id" "$app_label" <<'PYGRADLE'
+          import re, sys
+          from pathlib import Path
+          app_id, app_label = sys.argv[1:]
+          gradle_file = Path("android/gradle/app/build.gradle.kts")
+          gradle_txt = gradle_file.read_text()
+          new_gradle, n1 = re.subn(
+              r'applicationId\s*=\s*"dev\.gpui\.mobile\.example(?:\.[a-z]+)?"',
+              f'applicationId = "{app_id}"',
+              gradle_txt,
+          )
+          assert n1 == 1, f"Expected 1 applicationId replacement in {gradle_file}, got {n1}"
+          gradle_file.write_text(new_gradle)
+
+          manifest_file = Path("android/gradle/app/src/main/AndroidManifest.xml")
+          manifest_txt = manifest_file.read_text()
+          new_manifest, n2 = re.subn(
+              r'android:label="[^"]+"',
+              f'android:label="{app_label}"',
+              manifest_txt,
+              count=1,
+          )
+          assert n2 == 1, f"Expected 1 android:label replacement in {manifest_file}, got {n2}"
+          manifest_file.write_text(new_manifest)
+          PYGRADLE
             rm -rf android/gradle/app/src/main/jniLibs/arm64-v8a
             cargo ndk -t arm64-v8a -P 31 -o android/gradle/app/src/main/jniLibs \
               build --release --lib --features live-hermes
@@ -526,8 +613,13 @@ jobs:
               assert not missing, f"Required ARM64 native libraries missing from APK: {missing}"
           print("GPUI_ANDROID_ARM64_APK_NATIVE_DEPENDENCIES_PASS")
           PYAPK
+            aapt2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -n 1)"
+            test -x "$aapt2"
+            badging="$("$aapt2" dump badging "$apk")"
+            echo "$badging" | grep -F "package: name='$app_id'"
             cp "$apk" "$out/$framework.apk"
           done
+          echo GPUI_ANDROID_DISTINCT_PACKAGE_NAMES_BUILD_PASS
           echo GPUI_ANDROID_ARM64_LIVE_HERMES_APK_BUILD_PASS
       - uses: actions/upload-artifact@v4
         if: always()
@@ -825,11 +917,12 @@ jobs:
           mkdir -p "$out"
           export PATH="/usr/bin:$PATH"
           for framework in svelte solid; do
+            app_id="dev.gpui.mobile.example.$framework"
             apk="$GITHUB_WORKSPACE/results/android-live-hermes/$framework.apk"
             test -s "$apk"
-            adb uninstall dev.gpui.mobile.example >/dev/null 2>&1 || true
+            adb uninstall "$app_id" >/dev/null 2>&1 || true
             adb install --abi arm64-v8a "$apk"
-            adb shell dumpsys package dev.gpui.mobile.example | grep -F "primaryCpuAbi=arm64-v8a"
+            adb shell dumpsys package "$app_id" | grep -F "primaryCpuAbi=arm64-v8a"
             # Capture every Android log buffer. Filtering only the Rust tag can
             # hide a pre-Rust NativeActivity/linker/Native Bridge crash and leave
             # an empty log that looks like a missing framework PASS marker.
@@ -843,12 +936,12 @@ jobs:
               timeout 15s adb logcat -b crash -d -v threadtime > "$prefix-logcat-crash.txt" 2>&1 || true
               timeout 15s adb shell dumpsys activity activities > "$prefix-activity.txt" 2>&1 || true
               timeout 15s adb shell dumpsys activity top > "$prefix-activity-top.txt" 2>&1 || true
-              timeout 15s adb shell dumpsys package dev.gpui.mobile.example > "$prefix-package.txt" 2>&1 || true
+              timeout 15s adb shell dumpsys package "$app_id" > "$prefix-package.txt" 2>&1 || true
               timeout 10s adb shell getprop > "$prefix-getprop.txt" 2>&1 || true
               timeout 10s adb shell ps -A -o USER,PID,PPID,NAME,ARGS > "$prefix-processes.txt" 2>&1 || true
-              timeout 10s adb shell pm path dev.gpui.mobile.example > "$prefix-apk-path.txt" 2>&1 || true
+              timeout 10s adb shell pm path "$app_id" > "$prefix-apk-path.txt" 2>&1 || true
               local app_pid
-              app_pid="$(timeout 8s adb shell pidof dev.gpui.mobile.example 2>/dev/null | tr -d '\r' | xargs || true)"
+              app_pid="$(timeout 8s adb shell pidof "$app_id" 2>/dev/null | tr -d '\r' | xargs || true)"
               printf '%s\n' "$app_pid" > "$prefix-app-pid.txt"
               if [[ -n "$app_pid" ]]; then
                 timeout 10s adb shell cat "/proc/$app_pid/maps" > "$prefix-process-maps.txt" 2>&1 || true
@@ -856,7 +949,7 @@ jobs:
               fi
             }
 
-            if ! timeout 90s adb shell am start -W -n dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity > "$out/$framework-activity-start.txt" 2>&1; then
+            if ! timeout 90s adb shell am start -W -n "$app_id/dev.gpui.mobile.GpuiActivity" > "$out/$framework-activity-start.txt" 2>&1; then
               echo "ANDROID_ACTIVITY_START_FAILED:$framework"
               echo "=== QEMU / EMULATOR PROCESS STATUS ==="
               ps -eo pid,ppid,stat,etime,args | grep -E '[e]mulator|[q]emu-system-x86_64' || echo "NO_EMULATOR_OR_QEMU_RUNNING"
@@ -873,7 +966,7 @@ jobs:
 
             app_pid=""
             for tick in $(seq 1 30); do
-              app_pid="$(timeout 8s adb shell pidof dev.gpui.mobile.example 2>/dev/null | tr -d '\r' | xargs || true)"
+              app_pid="$(timeout 8s adb shell pidof "$app_id" 2>/dev/null | tr -d '\r' | xargs || true)"
               if [[ -n "$app_pid" ]]; then break; fi
               sleep 1
             done
@@ -916,8 +1009,13 @@ jobs:
             adb exec-out screencap -p > "$out/$framework.png"
             "$GPUI_IMAGE_PYTHON" "$GITHUB_WORKSPACE/tools/verify-mobile-live-image.py" "$out/$framework.png"
             kill "$logpid" 2>/dev/null || true
-            adb shell am force-stop dev.gpui.mobile.example
+            adb shell am force-stop "$app_id"
           done
+          installed_pkgs="$(adb shell pm list packages dev.gpui.mobile.example)"
+          echo "$installed_pkgs" | tee "$out/installed-packages.txt"
+          echo "$installed_pkgs" | grep -F "package:dev.gpui.mobile.example.svelte"
+          echo "$installed_pkgs" | grep -F "package:dev.gpui.mobile.example.solid"
+          echo GPUI_ANDROID_DISTINCT_PACKAGE_NAMES_COEXIST_PASS
           echo GPUI_ANDROID_ARM64_NATIVE_BRIDGE_LIVE_HERMES_TWO_FRAMEWORKS_PASS
       - if: always()
         shell: bash
