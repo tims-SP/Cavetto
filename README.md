@@ -15,13 +15,13 @@
 
 - **G1 (Build & Target)** / **G2 (Package Verification via ELF/PE/Mach-O/APK/AAB/WASM inspectors)** / **G3 (Live Hermes → Render Execution)** / **G4 (Paired Statistics & Outlier-Preserving Timing)** / **G5 (Official Zed vs Bounded Android Backend Integrity)**.
 - Every live runner executes five explicitly separated measurements:
-  1. **Raw framework workload** (`120/120` synchronized click-driven JSI → `Render` callbacks; preserves each framework's natural mutation count: `53,215` Svelte vs `47,137` Solid operations) with outlier tracking (`outliers_gt_50ms`).
+  1. **Raw framework workload** (`120/120` synchronized HBC-triggered framework callback batches through JSI → Rust Scene → GPUI benchmark `Render` callbacks; this is not real GPUI host input; preserves each framework's natural mutation count: `53,215` Svelte vs `47,137` Solid operations) with outlier tracking (`outliers_gt_50ms`).
   2. **Dynamic GPUI window workload breakdown** (counter, dark/light theme, slide window, `1000`-row keyed reorder, collapse/expand via `dynamic_step.hbc`).
-  3. **Matched full-renderer framework control** (`60 × 3 = 180` ops via `matched_step.hbc`: real Svelte vs Solid custom renderers + Hermes JSI → `Scene` → GPUI) alongside **matched Rust-side `ui-mutation` control** (`60 × 4 = 240` ops).
+  3. **Matched framework-renderer pipeline control** (`60 × 3 = 180` ops via `matched_step.hbc`: real Svelte vs Solid custom renderers + Hermes JSI → `Scene` → GPUI) alongside **matched Rust-side `ui-mutation` control** (`60 × 4 = 240` ops).
   4. **Split stress benchmarks**: `timed_burst` (`60` timer-driven 2 ms bursts) vs `immediate_burst` (`120` zero-delay synchronous back-to-back batches measuring queue depth, coalescing rate, and `dropped_or_overwritten: 0`).
   5. **Layered latency breakdown**: `T0 -> T1` (Scene apply), `T0 -> T2` (JSI entry to GPUI `Render` entry), `T2 -> T3` (`Render` body duration), and `T0 -> T3` (JSI entry to `Render` completion). Physical GPU Present / E2E display latency (`T4` / `gpu_present_latency_ms` / `end_to_end_latency_ms`) remains `null`, and physical hardware devices remain excluded from CI acceptance scope.
 
-See [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status and evidence constraints.
+See [the iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md), [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status and evidence constraints.
 
 ## GPUI Agent GUI development runtime
 
