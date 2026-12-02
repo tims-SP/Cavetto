@@ -621,7 +621,7 @@ The design is successful when:
 - [Playwright CLI for coding agents](https://playwright.dev/agent-cli/introduction)
 - [Playwright CLI vs MCP](https://playwright.dev/docs/getting-started-cli)
 - [Playwright MCP](https://playwright.dev/docs/getting-started-mcp)
-- [Model Context Protocol — Tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)
+- [Model Context Protocol — Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 - [OpenAI Computer Use integration recipes](https://developers.openai.com/api/docs/guides/tools/computer-use-integration)
 - [AndroidWorld: A Dynamic Benchmarking Environment for Autonomous Agents, ICLR 2025](https://proceedings.iclr.cc/paper_files/paper/2025/hash/01a83bc2f2732a58e6aa731e659e7101-Abstract-Conference.html)
 
