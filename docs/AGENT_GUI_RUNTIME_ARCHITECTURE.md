@@ -1,451 +1,325 @@
-# Agent-Native GUI Runtime — Architecture
+# Agent-Native GPUI Framework Runtime — Architecture
 
-- **Status:** Integrated design proposal
-- **Version:** 0.2
-- **Authority:** Canonical architecture for Agent-driven GUI exploration and E2E development
-- **Implementation status:** Not implemented as a complete control runtime. Existing GPUI/Hermes/Scene execution paths and benchmark harnesses are not equivalent to this system.
+- **Status:** Accepted design direction; implementation pending
+- **Version:** 0.3
+- **Authority:** Canonical architecture for four-framework GPUI runtime and Agent-driven GUI development
+- **Scope:** Hermes-hosted Svelte, Vue, React and Solid UI rendered and interacted with through GPUI
 
 ## 1. Product goal
 
-Build a Rust-native GUI control and observation runtime on top of GPUI so an external Agent can develop and test a real running application through an open-ended feedback loop.
+Build one Rust-native runtime in which Svelte, Vue, React and Solid applications execute in Hermes, emit a shared framework-neutral Scene, and are rendered as real interactive GPUI interfaces.
 
-The Agent must be able to attach to a running app; observe semantic UI state and rendered pixels; choose operations based on the latest observation; click, type, press keys, scroll and drag through the live GPUI event path; wait for observable state changes; inspect errors; modify source code using its normal coding tools; rebuild/reload and continue; preserve exploration evidence; and optionally promote a verified behavior into a repeatable regression scenario.
+An external Agent uses CLI/MCP to work with that live application. It can observe the interface, choose operations dynamically, interact with controls, inspect results and diagnostics, edit source code using its normal coding tools, rebuild/reload and continue. It is not required to predefine a fixed test sequence.
 
-The Agent does not need to pre-author a test script. The next operation is selected dynamically after every observation. Operation order is intentionally unconstrained.
+The product is a live development and exploration environment, not a replacement for framework test systems. Repeatable scenarios are created only after useful behavior has been discovered and verified.
 
-The product is not a test framework. It is a live GUI development environment that gives an Agent the essential capabilities a human developer uses to inspect and operate a running app, with machine-readable state and evidence.
+## 2. Correct system boundary
 
-## 2. Correct architectural boundary
+There is one Rust/GPUI execution path and one shared framework Scene. Do not create platform-specific GUI automation Drivers, use Playwright/Appium/WebDriver, or implement four separate Agent APIs.
 
-### 2.1 GPUI already owns platform abstraction
+GPUI owns platform abstraction, window lifecycle, layout, hit testing, focus, input dispatch and rendering. This project builds the missing bridge between the framework Scene and GPUI.
 
-GPUI is the cross-platform GUI framework in this project. It already owns the platform event loop, window abstraction, layout, hit testing, focus, rendering and platform backend integration.
-
-Do not create a second set of per-platform GUI Drivers, input implementations, window managers or renderers in GPUI Runtime Lab.
-
-The Lab uses GPUI's existing abstractions:
-- App / AsyncApp and WindowHandle for access to the live application and windows;
-- Window::dispatch_event(PlatformInput, &mut App) for runtime input injection through normal GPUI event routing;
-- GPUI's layout/render lifecycle to associate public Scene nodes with geometry;
-- GPUI's existing platform/render capabilities for frame capture where available.
-
-The pinned GPUI revision must be checked during implementation. Do not assume current docs.rs APIs exactly match the vendored/pinned GPUI revision.
-
-### 2.2 One Rust runtime, one GUI execution path
-
-The core runtime is a Rust library embedded in the same process as the GPUI application. It receives external commands, schedules them onto the GPUI application context, observes committed UI state and returns evidence.
-
-It is not a second application process that independently manipulates the OS. It does not reimplement mouse/keyboard handling. It does not maintain a shadow widget tree.
+Framework adapters translate framework renderer operations into the same Scene model. The GPUI Framework Host Renderer turns that Scene into actual GPUI elements and maps user input back to the correct framework event callback in Hermes.
 
 ~~~text
-External Agent
-     |
- CLI / MCP
-     |
-Rust client + versioned control protocol
-     |
-in-process Rust Agent GUI Runtime
-     |
-GPUI App / WindowHandle
-     |
- +---+----------------------------+
- |                                |
-Observe                          Act
- |                                |
-Scene + semantic metadata         PlatformInput
-GPUI layout bounds                Window::dispatch_event
-render/frame evidence             normal GPUI hit-test/focus/event routing
- |                                |
- +---------------+----------------+
-                 |
-         Real running GPUI app
-                 |
-         Hermes / framework renderer
-                 |
-          Scene -> GPUI -> frame
+External Agent / Human
+       |
+     CLI / MCP
+       |
+ Rust Agent Runtime
+       |
+ +-----+-------------------+
+ |                         |
+Observe                   Act
+ |                         |
+Scene semantics       GPUI input events
+GPUI layout bounds    hit-test actual host UI
+actual frame pixels         |
+ |                    Scene node target
+ |                         |
+ |                 Hermes Event Bridge
+ |                         |
+ |              framework-owned callback
+ |                         |
+ |              Svelte / Vue / React / Solid
+ |                         |
+ +------ Scene mutations <-+
+             |
+        Shared Scene
+             |
+  GPUI Framework Host Renderer
+             |
+    GPUI layout / paint / frame
+             |
+       Real GPUI window
 ~~~
 
-### 2.3 One runtime across targets
+The Agent Runtime is not an LLM or planner. It is a deterministic Rust capability surface. The Agent decides what to inspect or do next.
 
-The same Rust runtime, command model, observation schema, action semantics, trace format and CLI/MCP behavior are used wherever the GPUI application runs.
+## 3. Four-framework execution model
 
-A transport bridge may differ where the execution environment requires it (for example, a WASM host cannot open the same local listener as a native process). That is a transport constraint only. It must not create a second GUI-control implementation or a platform-specific Driver architecture.
+All frameworks execute in Hermes and retain their own framework semantics and reactive systems. The Lab does not replace their official testing libraries.
 
-The first implementation target is the existing native GPUI + Hermes path because it permits a persistent in-process runtime and a local CLI connection. Web/WASM transport is integrated later without changing the GUI operation model.
+Each framework adapter implements the same host contract:
+- create and destroy host nodes;
+- insert, move and remove nodes;
+- update text and attributes/properties;
+- register and unregister event listeners;
+- preserve framework lifecycle and commit behavior;
+- emit mutations into the shared Scene.
 
-## 3. Explicit non-goals
+Current repository status: Svelte 5 and SolidJS adapters exist; Vue and React adapters remain future integration work. The common contract must support all four, but the Agent Runtime need not wait for all four adapters before its first vertical slice.
 
-Do not build:
-- a replacement for Vue, React, Solid or Svelte testing frameworks;
-- a JS/TS test DSL as the main interaction API;
-- a Flutter test runner or a Rust-authored test API exposed to users;
-- Playwright, Selenium, WebDriver, Appium, browser DevTools or DOM automation dependencies;
-- a per-platform GUI Driver hierarchy;
-- an LLM or autonomous planner embedded in the Rust runtime;
-- a requirement that the Agent write a complete scenario before interacting;
-- a permanent recording of every exploratory action as a regression test.
+The shared Scene is not a DOM. Do not import browser DOM behavior wholesale. Define only the host elements, properties, semantics, layout and events that the GPUI runtime supports.
 
-Flutter is a reference for the shape of a unified, platform-independent interaction API and deterministic waiting/observation concepts only. It is not a dependency, implementation target or test-authoring model.
+## 4. Core missing link: GPUI Framework Host Renderer
 
-## 4. Main components
+The current native benchmark view reads selected Scene fields and constructs a separate GPUI summary. It does not render the framework Scene as the actual UI. This is the first major implementation gap.
 
-### 4.1 Agent
-
-The Agent decides the goal, interprets observations, chooses the next operation, edits code and decides when evidence is sufficient.
-
-It may use CLI, MCP and its normal repository/code tools. It is not required to use a fixed workflow. It may change direction after any observation.
-
-### 4.2 gpui-agent-runtime — in-process Rust library
-
-This is the core implementation. It is registered with the GPUI App during development/test startup.
+The Framework Host Renderer is a Rust component that consumes a committed Scene revision and constructs the corresponding GPUI element tree.
 
 Responsibilities:
-- register live GPUI windows and stable window IDs;
-- accept bounded control requests from the local client;
-- schedule requests onto the GPUI foreground/application context;
-- expose a semantic projection of the committed Scene;
-- associate Scene node IDs with actual GPUI layout bounds;
-- dispatch runtime input through GPUI PlatformInput and Window::dispatch_event;
-- observe Scene commits, input results, focus changes, render completion and runtime diagnostics;
-- maintain monotonic revisions and event cursors;
-- record trace events and artifact metadata;
-- enforce timeouts, cancellation, request size limits and development-mode access.
+1. Map supported Scene node kinds to GPUI host elements.
+2. Map text nodes to GPUI text content.
+3. Map supported attributes/properties to GPUI styling, layout and control properties.
+4. Preserve Scene parent/child ordering.
+5. Attach stable Scene node identity to each rendered host element.
+6. Register GPUI event handlers that report the corresponding Scene node and normalized input event.
+7. Publish final layout bounds from the real GPUI layout/prepaint lifecycle.
+8. Invalidate/rebuild when a new Scene revision is committed.
+9. Report unsupported elements/properties explicitly rather than pretending browser compatibility.
 
-It must not expose arbitrary Rust closures, unrestricted JSI evaluation, arbitrary JavaScript execution or shell/filesystem access.
+### 4.1 Bounded host element contract
 
-### 4.3 GPUI integration
+Do not recreate the entire HTML/CSS platform. Define a bounded GPUI host catalog and documented property model.
 
-GPUI remains responsible for:
-- window and application lifecycle;
-- coordinate spaces and scale factors;
-- layout and hit testing;
-- focus and keyboard routing;
-- pointer, keyboard, scroll and touch event dispatch;
-- rendering and platform backend behavior.
+Initial catalog:
+- container / stack / row / column;
+- text;
+- button;
+- text input / multiline input;
+- checkbox / switch;
+- image;
+- scroll container;
+- list / repeated children;
+- spacer / divider.
 
-The runtime submits PlatformInput to the live Window on the GPUI application context. It must not call a JS framework listener directly.
+Initial layout and visual properties should cover size constraints, padding, gap, alignment, direction, flex behavior, clipping, background, border, radius, typography, color and visibility.
 
-The public GPUI API documents Window::dispatch_event as dispatching mouse/keyboard input through window routing; WindowHandle::update provides access to a live window through an application context. These are the key integration points; validate them against this repository's pinned GPUI version before coding. References: https://docs.rs/gpui/latest/src/gpui/window.rs.html and https://docs.rs/gpui/latest/gpui/struct.WindowHandle.html.
+Exact names and accepted value types belong in a versioned Host Contract. Unknown properties must produce a diagnostic or be explicitly retained as inert metadata; they must not silently appear to work.
 
-### 4.4 Scene Probe
+### 4.2 Node identity and layout mapping
 
-The current Hermes custom renderer already emits a framework-neutral Scene mutation stream. Extend this existing path instead of introducing a DOM or a parallel component tree.
+Every Scene node has an internal numeric ID for mutation bookkeeping. Agent-facing selectors use stable public IDs or semantic queries, not ephemeral numeric IDs.
 
-The Probe reads the committed Scene and publishes a normalized semantic view:
-- stable public ID;
-- role and accessible name/label;
-- text/value;
-- enabled, visible, focused, selected, expanded and checked states where applicable;
-- parent/child relationships;
-- bounds in a named coordinate space;
-- supported semantic actions;
-- source Scene node ID for diagnostics only.
+During real GPUI layout/prepaint, the Host Renderer records:
+- Scene revision;
+- Scene node ID and stable public ID;
+- window ID;
+- final bounds in window-logical coordinates;
+- visibility, clipping and offscreen status;
+- frame ID when available.
 
-Internal numeric node IDs are not stable public selectors. Public IDs must be explicitly supplied or derived from a documented stable identity rule.
+Geometry must correspond to the exact Scene revision being observed. If a node is virtualized, clipped, removed or has no layout result, report that state; do not fabricate bounds.
 
-Framework adapters remain responsible only for converting framework output into the existing Scene model. The Agent control runtime is framework-neutral and does not call framework testing APIs.
+### 4.3 Semantic projection
 
-### 4.5 Layout observation
+The Agent Runtime exposes a normalized semantic projection derived from the shared Scene plus actual GPUI host state.
 
-A Scene snapshot alone does not contain final layout geometry. Geometry must come from the GPUI layout/render path.
+Fields may include public ID, role, name/label, text/value, enabled/visible/focused/selected/checked/expanded states, parent/child relationships, actual layout bounds and supported actions.
 
-The GPUI renderer integration must build a mapping from public Scene node ID to final window-space bounds during the real GPUI layout/prepaint phase. This mapping must be tied to the same committed Scene revision and rendered frame.
+This is not an independent widget tree. It is a read model over Scene nodes and GPUI committed host/layout state. Use GPUI accessibility metadata where available and explicit host semantics for nodes not represented by platform accessibility APIs.
 
-If a node has no measurable bounds (for example, it is virtualized, offscreen or not rendered), return that state explicitly. Do not invent bounds from tree structure.
+## 5. Bidirectional Hermes Event Bridge
 
-### 4.6 Frame capture
+The current bridge is primarily one-way: Hermes emits mutation batches through gpuiEmit, Rust applies them to Scene, and listener functions remain inside Hermes. Agent interaction requires a deliberate reverse path.
 
-The runtime exposes one capture_frame operation. It returns pixels from the actual GPUI render output or an explicitly identified GPUI platform capture source.
-
-Capture metadata includes capture kind (renderer_frame or platform_surface), window ID and Scene revision, dimensions, scale factor, color format, capture timestamp and artifact ID.
-
-A semantic snapshot is not an image. A reconstructed Scene preview must not be labelled as a captured application frame.
-
-GPUI has a Platform-level screen-capture capability in supported configurations, but availability is feature/backend dependent. The first implementation must inspect the pinned backend and prove a capture path; otherwise report capture_frame as unsupported rather than silently substituting a different renderer.
-
-### 4.7 Local control endpoint
-
-The runtime is embedded in the target process. A small Rust endpoint accepts requests from CLI/MCP clients and forwards them to the GPUI foreground context.
-
-For the native first slice, use a loopback-only local transport with:
-- an unpredictable per-session token;
-- process/session identity;
-- protocol version negotiation;
-- bounded request/response sizes;
-- request IDs, deadlines and cancellation;
-- no unauthenticated network exposure.
-
-Do not add a permanently running system daemon at the beginning. The application process owns its endpoint and lifecycle.
-
-For Web/WASM, retain the same request schema and runtime operations, but connect through the existing Rust/WASM host bridge. This is a transport adapter, not a platform GUI Driver.
-
-### 4.8 CLI
-
-gpui-lab is the stable shell interface for project/build discovery and orchestration, launching/stopping/restarting the app, listing and attaching to sessions, inspecting UI and runtime state, performing one GUI operation at a time, collecting traces and artifacts, and replaying promoted regression scenarios.
-
-CLI output is concise by default and supports stable --json output. Large trees, screenshots and traces are stored as artifacts and returned by reference.
-
-### 4.9 MCP
-
-MCP is a thin Agent-facing adapter over the same CLI/Core request model. It must not contain separate GUI logic or maintain an independent session model.
-
-CLI remains sufficient to operate the runtime. MCP is an additional transport for Agents that prefer structured tool calls.
-
-## 5. Observation model
-
-One observe request returns a bounded, revision-consistent observation:
-
-~~~ts
-interface UIObservation {
-  protocolVersion: string;
-  sessionId: string;
-  appGeneration: number;
-  windowId: string;
-  sceneRevision: number;
-  frameId?: number;
-  semanticTree?: SemanticNode[];
-  screenshot?: ArtifactRef;
-  focus?: FocusInfo;
-  recentEvents?: RuntimeEvent[];
-  diagnostics?: DiagnosticSummary;
-  capabilities: CapabilitySet;
-}
-~~~
-
-semanticTree and screenshot are independently optional. Their absence must be explicit. A large tree can be summarized and queried by ID to avoid wasting Agent context.
-
-A semantic node:
-
-~~~ts
-interface SemanticNode {
-  id: string;
-  role?: string;
-  name?: string;
-  label?: string;
-  text?: string;
-  value?: unknown;
-  states: {
-    visible?: boolean;
-    enabled?: boolean;
-    focused?: boolean;
-    selected?: boolean;
-    checked?: boolean;
-    expanded?: boolean;
-  };
-  bounds?: {
-    x: number; y: number; width: number; height: number;
-    coordinateSpace: "window-logical";
-  };
-  actions?: string[];
-  children?: SemanticNode[];
-}
-~~~
-
-This is a machine-facing semantic projection, not a promise that all controls automatically expose every accessibility property. The application/renderer must provide the metadata it knows.
-
-## 6. Action model
-
-All actions are submitted to the same Rust runtime and are executed against the actual running GPUI window.
-
-Initial actions:
-- pointer.move / pointer.down / pointer.up / pointer.click / pointer.double_click / pointer.drag;
-- keyboard.down / keyboard.up / keyboard.press;
-- text.insert;
-- scroll;
-- window.resize, only through supported GPUI window APIs;
-- semantic.invoke, only for explicitly declared application actions.
-
-An action may identify a target by public semantic ID or use an explicit point in window-logical coordinates. Semantic targeting resolves current node bounds and then generates the corresponding GPUI input sequence. Coordinate targeting is available for custom drawing, canvas-like controls and missing semantics.
-
-The operation receipt records action and arguments, target/window, input source (agent_runtime), coordinate space and scale, pre-action Scene revision, GPUI dispatch result where available, post-action Scene revision, resulting state/events and artifact references.
-
-### 6.1 Input path guarantee
+### 5.1 Event path
 
 ~~~text
-Agent action
-   -> Rust runtime request
-   -> GPUI application foreground context
-   -> live Window::dispatch_event(PlatformInput)
-   -> GPUI hit testing / focus / event propagation
-   -> framework/Scene state update
-   -> GPUI render
-   -> new observation
+Agent requests click / pointer / key / text action
+  -> Agent Runtime resolves current Scene node and bounds
+  -> GPUI host receives normal GPUI input event
+  -> GPUI hit testing / focus / propagation identifies host element
+  -> Host Renderer maps host element to Scene node ID
+  -> Event Bridge queues a typed event for Hermes
+  -> Hermes invokes the registered framework listener
+  -> framework reactive/rendering work runs
+  -> framework adapter emits Scene mutations
+  -> Rust commits the new Scene revision
+  -> GPUI invalidates and renders the new frame
+  -> Agent observes resulting state and evidence
 ~~~
 
-This is real interaction with the running application and its normal GPUI event dispatch. It is not a claim that the operating system or physical hardware generated the event. Reports must call it agent_runtime input.
+The framework listener is called because the real GPUI host element received the input, not because an Agent tool directly called a JS listener by ID.
 
-The system does not need a separate OS-injection Driver to meet its primary goal. If physical OS input is later required for a specific acceptance test, it is an explicitly separate capability and must not replace or complicate the unified GPUI runtime.
+### 5.2 Listener registry
 
-### 6.2 Text input
+JS keeps listener closures and framework-specific callback behavior. Rust stores only information needed to identify a Scene node and event route.
 
-Keyboard shortcuts and text insertion are distinct operations. text.insert must use the GPUI text/input-handler path appropriate to the focused control and preserve selection/IME semantics where supported. It must not mutate a framework state variable or call an input component's setter directly.
+The bridge must support listener add/remove and node removal without stale callbacks. The current setListener registry is a starting point, not the final event contract.
 
-If the pinned GPUI public API does not provide a safe general text insertion route, implement the narrowest GPUI-side input adapter needed and document IME limitations. Do not fake text entry by invoking JS callbacks.
+Initial event coverage: pointer click/down/up/move/enter/leave, keyboard focus/key events, text input, scroll and basic form changes. Framework-specific event normalization belongs in the adapter; GPUI input remains the source of interaction.
 
-### 6.3 Operation completion
+### 5.3 Hermes re-entry and scheduling
 
-A successful dispatch only means the event was accepted by the GPUI dispatch path. It does not mean the intended behavior succeeded.
+Do not re-enter a mutably borrowed Hermes runtime while eval_hbc or another JSI call is on the stack.
 
-After a mutating action, the runtime returns the dispatch receipt and the Agent observes the new state. wait_until can wait for a Scene revision to advance, a semantic node/property predicate, a named runtime event, a render/frame completion marker or a diagnostic/error event.
+Use a thread-affine command queue:
+1. GPUI event handler enqueues a typed Hermes event command.
+2. The GPUI callback returns without mutably borrowing Hermes.
+3. A safe runtime scheduling point drains queued commands on the Hermes owner thread.
+4. Hermes invokes the framework callback and emits Scene mutations.
+5. Rust commits mutations and schedules a GPUI refresh.
+6. The runtime publishes completion/revision events.
 
-Avoid fixed sleeps. Waits have explicit deadlines and return the last observation on timeout.
+If GPUI and Hermes owner threads differ on a target, the queue crosses that boundary without changing the event contract. Thread ownership must be explicit and tested.
 
-## 7. Open-ended Agent exploration
+### 5.4 Framework flush and completion
 
-The runtime does not enforce a test-step sequence. The Agent may interleave any read or write operation:
+An input operation is not complete merely because the GPUI event was dispatched or the JS callback returned. Completion requires a defined framework commit boundary, Scene revision update and (for visual assertions) a corresponding GPUI frame.
+
+Each operation receipt distinguishes:
+- accepted by Agent Runtime;
+- dispatched to GPUI;
+- delivered to framework listener;
+- framework flush completed;
+- Scene revision committed;
+- GPUI frame rendered/captured.
+
+A missing stage is reported as pending, unsupported or failed, never inferred.
+
+## 6. Agent Runtime
+
+A Rust library integrated into the same process as the GPUI app. It owns the stable control model over the live Framework Host Renderer.
+
+Core services:
+- Session and application generation;
+- Observe and semantic query;
+- Locator and geometry lookup;
+- Input/action orchestration;
+- Wait on revisions/events/frame completion;
+- Runtime diagnostics;
+- Trace and artifact recording;
+- Scenario replay/promotion later.
+
+It does not expose arbitrary Rust closures, arbitrary JavaScript evaluation, arbitrary JSI execution or shell access.
+
+## 7. Dynamic Agent interaction
+
+The Agent may interleave observation and action in any order:
 
 ~~~text
-observe
-  -> inspect a control
-  -> click
-  -> inspect result
-  -> inspect logs
-  -> change code using normal coding tools
-  -> build/reload
-  -> observe same session's new app generation
-  -> explore another branch
-  -> compare states
+observe -> inspect -> click -> observe -> inspect logs
+   -> edit code -> build/reload -> observe new generation
+   -> try another path -> compare -> preserve evidence
 ~~~
 
-A session records each operation, but does not infer that the operation sequence is a valid test.
+The runtime provides bounded atomic operations. It does not dictate a workflow, require a test script before interaction or assume all behavior is expressible as a fixed sequence.
 
-### 7.1 Session identity and code generations
+Initial operation families:
+- session list / attach / status;
+- UI observe / query / inspect;
+- UI act / wait;
+- runtime logs / events;
+- trace export;
+- artifact retrieval.
 
-A session identifies the target process and its current application generation. A rebuild/restart creates a new generation linked to the same development session.
+MCP is a thin adapter over the same Rust operations. CLI remains independently usable.
 
-Every observation and trace event is stamped with session ID, app generation, source revision/dirty state where known, build artifact digest, window ID, Scene revision and monotonic event sequence.
+## 8. CLI, MCP and process boundary
 
-This prevents evidence from different builds being mixed silently.
+GUI control implementation is in Rust and shared. CLI and MCP are entry points, not separate GUI engines.
 
-## 8. Trace, evidence and regression promotion
+Native first slice:
+- Agent Runtime is registered inside the target GPUI process.
+- A loopback-only authenticated endpoint exposes bounded typed requests.
+- CLI connects to that endpoint and controls the live session.
+- MCP calls the same Rust client/core operations.
+- Session tokens are random, development-only by default, and never exposed on a non-loopback interface.
 
-Keep three artifacts separate.
+Web/WASM later:
+- reuse the same Rust Agent Runtime operations and schemas;
+- use the existing WASM host communication boundary where a native loopback listener is unavailable;
+- do not fork GUI semantics or interaction logic.
 
-### 8.1 Exploration trace
+Other GPUI targets are integration work only after the shared runtime is established. Do not create per-platform Agent Drivers.
 
-Append-only operation and event record. It captures what happened, not what should always happen.
+## 9. Observation, evidence and revisions
 
-### 8.2 Evidence bundle
+An observation correlates session ID, app generation, window ID, Scene revision, GPUI frame ID/render generation, semantic tree or targeted query, layout geometry, actual rendered image artifact where supported, focus, recent events, diagnostics and capabilities.
 
-A bounded set of snapshots, screenshots, logs, errors, build metadata and operation receipts attached to a trace or failure.
+Semantic tree, geometry and screenshot are distinct data. A Scene reconstruction is not an actual frame capture.
 
-### 8.3 Regression scenario
+All actions and observations use monotonic event sequence numbers. Stale locator/geometry references are rejected or refreshed after Scene revision changes.
 
-A minimal, explicit, repeatable scenario created after the Agent understands the behavior. It includes starting conditions, required actions, observable postconditions, timeouts and capability requirements.
+## 10. Exploration trace and regression promotion
 
-Promotion flow:
+Keep three artifacts separate:
+
+1. Live session: the current mutable application and Agent exploration context.
+2. Exploration trace: append-only evidence of operations, revisions, app generations, events, logs and image artifacts. It records what happened, not an authoritative test script.
+3. Regression scenario: a deliberately reduced, independently replayed behavior with setup, typed actions, observable postconditions and deadlines.
 
 ~~~text
-Exploration trace
-    -> Agent selects a meaningful behavior/failure
-    -> Agent drafts a minimal scenario
-    -> Replay in a clean/reset session
-    -> pass consistently: promote
-    -> fail/flaky: return to exploration
+dynamic exploration
+  -> trace/evidence
+  -> Agent identifies meaningful behavior
+  -> candidate minimal scenario
+  -> replay in reset/fresh state
+  -> repeated stable verification
+  -> qualified regression scenario
 ~~~
 
-A successful one-off Agent run is not sufficient to mark a regression scenario stable. Scenario replay must be independently verifiable. The initial scenario format should be declarative JSON/YAML with typed operations and predicates, not a required general-purpose scripting language.
+A one-off successful Agent operation is not a stable regression. Exploration order remains unconstrained.
 
-## 9. CLI and MCP surface
+## 11. Security
 
-Initial CLI commands:
+- Development runtime is opt-in and disabled in production builds by default.
+- Local endpoint binds only to loopback and requires a random per-session token.
+- Operations have deadlines, cancellation and bounded payloads.
+- No arbitrary JS evaluation, arbitrary Rust closure invocation or shell/filesystem access through GUI MCP.
+- Traces redact configured secrets and avoid capturing unrelated desktop content.
 
-~~~bash
-gpui-lab doctor --json
-gpui-lab project status --json
-gpui-lab build --profile dev
-gpui-lab app launch
-gpui-lab app status --session <id>
-gpui-lab app logs --session <id> --tail 100
-gpui-lab app restart --session <id>
-gpui-lab app stop --session <id>
+## 12. Non-goals
 
-gpui-lab session list
-gpui-lab ui observe --session <id> --summary
-gpui-lab ui tree --session <id> --out artifacts/ui.json
-gpui-lab ui inspect --session <id> --element <public-id>
-gpui-lab ui screenshot --session <id> --out artifacts/frame.png
-gpui-lab ui act --session <id> --action pointer.click --target <public-id>
-gpui-lab ui wait --session <id> --predicate <json>
+- Replacing official Vue, React, Solid or Svelte testing frameworks.
+- A Flutter-style widget/component test framework.
+- Playwright, Appium, WebDriver, Selenium, DOM automation or browser DevTools dependencies.
+- Per-platform GUI Driver hierarchy.
+- A new CSS/browser engine.
+- An LLM or autonomous planner embedded in Rust.
+- Fixed-order exploratory scripts.
+- Treating direct JS listener invocation as GUI E2E.
+- Claiming physical OS/hardware input when the operation was injected into GPUI.
+- Claiming screenshot success without actual pixel evidence.
 
-gpui-lab trace export --session <id> --out artifacts/exploration.trace
-gpui-lab artifact list --session <id>
-gpui-lab scenario validate <path>
-gpui-lab scenario replay <path>
-~~~
+## 13. Repository reality
 
-Initial MCP tools map to the same operations: session_list, session_attach, session_status, ui_observe, ui_inspect, ui_act, ui_wait, runtime_logs, runtime_events, trace_export and artifact_get.
+Existing:
+- Hermes runtime integration and JSI mutation sink;
+- Rust transactional Mutation/Scene;
+- Svelte and Solid custom renderers;
+- JS Scene nodes and listener closures;
+- native GPUI benchmark view;
+- Web/WASM GPUI Scene path and mobile integration work.
 
-Do not expose dozens of tiny tools initially. A small typed action surface is easier for an Agent to understand and combine.
+Not yet implemented:
+- complete Vue and React adapters;
+- general-purpose GPUI Framework Host Renderer;
+- Scene node to GPUI host element and layout-bound mapping;
+- reverse Hermes event bridge;
+- safe queued Hermes event execution and framework flush boundary;
+- unified Agent Runtime;
+- external CLI/MCP control;
+- revision-consistent semantic observation;
+- proven actual-frame capture for target path;
+- Agent exploration trace and scenario promotion.
 
-## 10. Protocol and safety
+The benchmark view is not a general renderer. The existing direct JS dispatchEvent helper is not an Agent E2E input path. The current Hermes mutation sink is not a complete bidirectional event bridge.
 
-The request/response/event schema is transport-independent and versioned.
+## 14. References and implementation constraints
 
-Every request includes protocol version, request ID, session ID, window ID when relevant, method, typed parameters, expected Scene revision when relevant and deadline.
+Use the exact GPUI revision pinned by this repository when implementing Window, Element, LayoutId, Hitbox, focus, event and frame capture integration. Do not copy API assumptions from latest docs without source verification.
 
-Every response includes operation status, structured data or stable error code, before/after revision where applicable and artifact references.
-
-Safety constraints:
-- development/test build only by default;
-- loopback-only listener with unpredictable token;
-- no arbitrary code evaluation;
-- no shell or filesystem endpoint;
-- no hidden app data extraction;
-- bounded screenshots, tree depth, log volume, event history and action duration;
-- mutating operations are explicit and traceable;
-- stale IDs/revisions fail instead of silently targeting another element;
-- endpoint is disabled in production unless explicitly enabled by the app owner.
-
-## 11. Current repository alignment
-
-Existing code already provides Hermes execution and framework custom renderers; a shared non-DOM shared/scene.js; typed Rust ui-mutation decoding and transactional Scene application; Native GPUI live Hermes/Scene integration; GPUI Web/WASM live bridge; Android and iOS GPUI/Hermes integration paths; benchmark scripts and deterministic workloads.
-
-These are execution/rendering foundations, not an Agent GUI control runtime.
-
-Specific gaps:
-1. No embedded Rust Agent GUI runtime registered with the live GPUI App.
-2. No persistent control session endpoint and external CLI client.
-3. No public semantic metadata contract consistently projected from Scene.
-4. No mapping from Scene public IDs to final GPUI layout bounds.
-5. No Agent action path through the live Window::dispatch_event.
-6. No revision-aware observation/wait/event API.
-7. No unified actual-frame capture implementation verified against the pinned GPUI backend.
-8. Existing shared/scene.js dispatchEvent() invokes JS listeners directly; it is a local helper and must not be used as the E2E input path.
-9. tools/test-protocol.mjs uses Node VM and is a protocol smoke test, not live GUI E2E.
-10. Existing Web live driver is a fixed benchmark workload, not an Agent-controlled operation loop.
-
-## 12. Implementation order
-
-The first vertical slice must prove the central idea before adding secondary capabilities:
-
-1. Integrate a minimal Rust runtime into the existing native GPUI/Hermes app.
-2. Register the live GPUI window and establish the GPUI foreground-context command queue.
-3. Expose one committed Scene snapshot with stable public IDs and revision.
-4. Expose one real rendered window-frame capture, or explicitly document the pinned backend blocker.
-5. Expose element bounds from the GPUI layout phase.
-6. Implement pointer move/down/up and click by dispatching PlatformInput through the live Window::dispatch_event.
-7. Verify a click changes actual framework state, Scene revision and rendered output.
-8. Add keyboard and text input through GPUI's real input path.
-9. Add local Rust CLI session attach and the same observe/act/wait operations.
-10. Add trace and app-generation tracking.
-11. Add MCP as a thin adapter only after CLI works.
-12. Add scenario promotion/replay after live exploration works.
-13. Connect Web/WASM and mobile integration paths by reusing the same runtime API; only transport glue may vary.
-
-No broad framework matrix, physical OS automation, full visual regression system or autonomous Agent is required to prove the first slice.
-
-## 13. Acceptance criteria
-
-The core is accepted only when an external Agent can, without prewriting a test script:
-1. launch or attach to the actual GPUI application;
-2. obtain a semantic observation and actual rendered frame;
-3. locate a visible control by public semantic ID;
-4. click it through the live GPUI Window::dispatch_event path;
-5. observe the expected framework state change and a newer Scene revision;
-6. inspect the resulting frame and runtime logs;
-7. modify code, rebuild/reload and observe the new app generation;
-8. choose a different next operation based on the new observation;
-9. export a trace that correlates operations, revisions, build generation and evidence.
-
-The acceptance report must distinguish implemented, tested and unsupported capabilities. A tool-call success is never sufficient proof of UI behavior.
+Flutter WidgetTester is a reference for a compact unified interaction/observation/wait API only. Testing Library is a reference for user-facing semantic queries, not a DOM dependency. Hermes JSI host functions and runtime ownership govern the reverse event bridge.
