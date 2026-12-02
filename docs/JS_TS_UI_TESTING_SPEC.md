@@ -154,12 +154,11 @@ The public surface is inspired by WidgetTester and user-centric UI testing, but 
 ### 5.1 Test definition
 
 ~~~ts
-import { test, expect, screen } from "@gpui/test";
-import { user } from "@gpui/test";
+import { test, expect } from "@gpui/test";
 import { render } from "@gpui/test/svelte";
 import Counter from "./Counter.svelte";
 
-test("counter increments", async () => {
+test("counter increments", async ({ screen, user }) => {
   const view = await render(Counter);
 
   expect(screen.getByTestId("counter.value"))
