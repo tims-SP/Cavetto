@@ -195,7 +195,7 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 **Problem:** Runtime is not accessible to an external Agent and does not preserve development context across rebuilds.
 
 **Work:**
-- implement DB0–DB1 of the Runtime-owned Persistent Evidence Store: freeze Project + Target Environment identity, lifecycle and multi-process concurrency contract, then deliver the Native SQLite writer/read path;
+- implement DB0–DB1 of the Runtime-owned Persistent Evidence Store: freeze Project + Target Environment identity, lifecycle, multi-process writer serialization and Session Lease/fencing contract, then deliver the Native SQLite writer/read path;
 - add native in-process authenticated loopback endpoint for the shared protocol;
 - implement CLI session discovery, attach, observe, inspect, action, wait, logs, Test Control and artifacts;
 - implement the Test SDK as a client of the same protocol, not as an in-Hermes widget-testing framework;
