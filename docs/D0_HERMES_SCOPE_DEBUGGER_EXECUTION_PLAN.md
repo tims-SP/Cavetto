@@ -215,8 +215,8 @@ At the pause, assert:
 - `input` is 5 and `localNumber` is 10;
 - `blockValue` is `"inside-block"`;
 - nested and outer `shadowed` bindings are separately represented by scope;
-- closure binding `captured` is 42;
-- closure and local objects are reported as Object without property traversal;
+- closure binding `captured` is 42 and captured binding `capturedObject` is reported as Object;
+- local `objectValue` is reported as Object without property traversal;
 - `explicitUndefined` is a named variable with value-kind Undefined.
 
 After `eval_hbc` returns, assert exactly one expected pause, all required values, the expected final evaluation value and the post-pause assignment. This proves execution continued after the debugger statement.
@@ -253,7 +253,12 @@ Initial scope is Linux x86_64 only:
 - build debugger-enabled Hermes with the pinned Linux builder;
 - stage engine and matching compiler into the GPUI-local resolver layout;
 - run receipt/compiler/lean-symbol preflight;
-- run the dedicated scope-debug test with `--features scope-debug`;
+- run the dedicated scope-debug test with `--features scope-debug`:
+
+~~~bash
+cargo test --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --features scope-debug --test scope_debugger -- --nocapture
+~~~
+
 - upload receipt, archive/compiler identities, HBC fixture, snapshot JSON, logs and measurements.
 
 Do not change `hermes-gpui-live-spike.yml` to always use the debug engine. The normal framework benchmark remains on its existing release-oriented profile. Local and CI runs must use the same preparation and test commands. CI output must identify both source commits, selected lean archive digest and HBC version.
@@ -281,6 +286,22 @@ Do not add AST instrumentation, third-party DevTools, CDP, browser automation, a
 D0 does not implement the general Inspector/Object Inspector, arbitrary expression evaluation or local-variable mutation, interactive stepping or conditional breakpoints, an asynchronous remote pause controller, framework-specific inspection, CLI/MCP/Test SDK commands, public DebugValue/wire-schema changes, or benchmark optimization.
 
 These are downstream of a passing D0 proof or independent work; they are not prerequisites for this experiment.
+
+## 10. Planned repository changes
+
+| Path | Planned change |
+|---|---|
+| `crates/hermes-gpui-spike/Cargo.toml` | Add opt-in `scope-debug` feature and feature-gated integration test |
+| `crates/hermes-gpui-spike/build.rs` | Define native debugger macro only for the opt-in feature |
+| `crates/hermes-gpui-spike/src/hermes_shim.cc` | Add synchronous observer, bounded C++ snapshot and C ABI accessors |
+| `crates/hermes-gpui-spike/src/lib.rs` | Add safe Rust attach/read methods; never re-enter from pause callback |
+| `crates/hermes-gpui-spike/tests/fixtures/scope-probe.js` | Keep local, block, shadowed, closure and object values live across the pause |
+| `crates/hermes-gpui-spike/tests/scope_debugger.rs` | Compile with paired hermesc and assert values plus resume behavior |
+| `tools/verify-hermes-scope-debugger.py` | Verify receipt, source/build flags, compiler and selected lean archive |
+| `.github/workflows/hermes-scope-debugger.yml` | Separate manual Linux x86_64 build and test workflow |
+| `.gitignore` | Ignore staged local Hermes bundle and compiler |
+
+`crates/hermes-gpui-spike/src/main.rs` and `hermes-gpui-live-spike.yml` remain unchanged.
 
 ## 10. Current state
 
