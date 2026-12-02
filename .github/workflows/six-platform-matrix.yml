@@ -458,7 +458,9 @@ jobs:
           exe_arm="$GITHUB_WORKSPACE/.zed-source/target/aarch64-apple-darwin/release/examples/hello_world"
           exe_x64="$GITHUB_WORKSPACE/.zed-source/target/x86_64-apple-darwin/release/examples/hello_world"
           test -x "$exe_arm" && test -x "$exe_x64"
-          caffeinate -d -i -m -u -s -t 900 &
+          sudo pmset -a displaysleep 0 sleep 0 disksleep 0 || true
+          caffeinate -u -t 5 || true
+          caffeinate -d -i -u -t 900 &
           caff_pid=$!
           trap 'kill "$caff_pid" 2>/dev/null || true' EXIT
 
@@ -881,6 +883,7 @@ jobs:
           app_id, app_label = sys.argv[1:]
           gf = Path("android/gradle/app/build.gradle.kts")
           gt = re.sub(r'applicationId\s*=\s*"dev\.gpui\.mobile\.example(?:\.[a-z]+)?"', f'applicationId = "{app_id}"', gf.read_text())
+          gt = re.sub(r'abiFilters\s*\+=\s*listOf\("arm64-v8a"\)', 'abiFilters += listOf("arm64-v8a", "x86_64")', gt)
           if "signingConfigs" not in gt:
               gt = re.sub(r'(\n\s*)(buildTypes\s*\{)', r'\1signingConfigs {\n\1    create("release") {\n\1        storeFile = file(System.getenv("GPUI_ANDROID_KEYSTORE_PATH") ?: "")\n\1        storePassword = System.getenv("GPUI_ANDROID_KEYSTORE_PASS") ?: ""\n\1        keyAlias = System.getenv("GPUI_ANDROID_KEY_ALIAS") ?: ""\n\1        keyPassword = System.getenv("GPUI_ANDROID_KEY_PASS") ?: ""\n\1    }\n\1}\n\1\2', gt, count=1)
               gt = re.sub(r'(buildTypes\s*\{[\s\S]*?\n\s*(?:release\s*\{|getByName\("release"\)\s*\{))', r'\1\n            signingConfig = signingConfigs.getByName("release")', gt, count=1)

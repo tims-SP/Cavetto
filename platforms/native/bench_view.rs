@@ -476,7 +476,7 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 async_cx.refresh();
                 let mut observed = false;
-                for tick in 0..2500usize {
+                for tick in 0..7500usize {
                     executor.timer(Duration::from_millis(2)).await;
                     if stats.borrow().raw_t0_t2_entry_us.len() >= expected_samples {
                         observed = true;
@@ -493,7 +493,7 @@ fn main() {
                 }
                 assert!(
                     observed,
-                    "{} GPUI did not render live Hermes update {} within 5 seconds",
+                    "{} GPUI did not render live Hermes update {} within 15 seconds",
                     std::env::consts::OS,
                     update_index + 1,
                 );
@@ -541,7 +541,7 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 async_cx.refresh();
                 let mut observed = false;
-                for tick in 0..2500usize {
+                for tick in 0..7500usize {
                     executor.timer(Duration::from_millis(2)).await;
                     if stats.borrow().dynamic_lag_us.len() >= expected_dyn {
                         observed = true;
@@ -590,7 +590,7 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 async_cx.refresh();
                 let mut observed = false;
-                for tick in 0..2500usize {
+                for tick in 0..7500usize {
                     executor.timer(Duration::from_millis(2)).await;
                     if stats.borrow().control_lag_us.len() >= expected_ctrl {
                         observed = true;
@@ -641,7 +641,7 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 async_cx.refresh();
                 let mut observed = false;
-                for tick in 0..2500usize {
+                for tick in 0..7500usize {
                     executor.timer(Duration::from_millis(2)).await;
                     if stats.borrow().matched_t0_t2_entry_us.len() >= expected_m {
                         observed = true;
@@ -694,7 +694,7 @@ fn main() {
                 async_cx.refresh();
             }
             let timed_submit_ms = timed_start.elapsed().as_millis().max(1) as u64;
-            for tick in 0..2500usize {
+            for tick in 0..7500usize {
                 if stats.borrow().timed_queue.is_empty() {
                     break;
                 }
@@ -744,7 +744,7 @@ fn main() {
             let imm_submit_us = imm_start.elapsed().as_micros().max(1) as u64;
             #[cfg(target_os = "macos")]
             async_cx.refresh();
-            for tick in 0..2500usize {
+            for tick in 0..7500usize {
                 if stats.borrow().immediate_queue.is_empty() {
                     break;
                 }

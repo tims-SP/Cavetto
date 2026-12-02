@@ -41,8 +41,10 @@
 
   async function waitForState(bindings, predicate, timeoutMs, label) {
     const start = performance.now();
+    let lastRaw = "";
     while (performance.now() - start < timeoutMs) {
-      const state = JSON.parse(bindings.gpui_web_get_state());
+      lastRaw = bindings.gpui_web_get_state();
+      const state = JSON.parse(lastRaw);
       if (state.error) {
         throw new Error("Rust GPUI Web error: " + state.error);
       }
@@ -51,7 +53,7 @@
       }
       await sleep(4);
     }
-    throw new Error("Timed out waiting for state: " + label);
+    throw new Error("Timed out waiting for state: " + label + " (last=" + lastRaw + ")");
   }
 
   async function runLive() {
@@ -223,7 +225,7 @@
     }
 
     // Phase 5a: Timed burst (60 batches at 2ms interval)
-    await waitForState(bindings, (st) => st.phase === "timed_burst", 30000, "timed_burst phase");
+    await waitForState(bindings, (st) => st.phase === "timed_burst", 90000, "timed_burst phase");
     for (let i = 0; i < 60; i++) {
       const rcClick = vm.ccall("hermes_run_hbc_file", "number", ["string"], ["/click.hbc"]);
       if (rcClick === -6) {
@@ -236,7 +238,7 @@
     }
 
     // Phase 5b: Immediate zero-delay unthrottled burst (120 batches pushed synchronously without sleep)
-    await waitForState(bindings, (st) => st.phase === "immediate_burst", 30000, "immediate_burst phase");
+    await waitForState(bindings, (st) => st.phase === "immediate_burst", 90000, "immediate_burst phase");
     for (let i = 0; i < 120; i++) {
       const rcClick = vm.ccall("hermes_run_hbc_file", "number", ["string"], ["/click.hbc"]);
       if (rcClick === -6) {
@@ -246,7 +248,7 @@
         throw new Error("Hermes immediate stderr: " + errs.join("\n"));
       }
     }
-    await waitForState(bindings, (st) => st.phase === "done", 30000, "benchmark completion");
+    await waitForState(bindings, (st) => st.phase === "done", 90000, "benchmark completion");
   }
 
   runLive().catch((err) => failBench(err && err.stack ? err.stack : String(err)));

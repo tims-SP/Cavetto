@@ -87,6 +87,10 @@ fn run_framework(
     }
     assert_framework_scene(framework, &runtime, 1005);
 
+    let (_, post_click_pending) = runtime.eval_hbc_timed(click_hbc).expect("invoke click HBC after matched step");
+    assert!(post_click_pending.is_some(), "{framework} post-matched click emitted no timing");
+    assert_framework_scene(framework, &runtime, 1006);
+
     println!("LIVE_HERMES_FRAMEWORK_HBC_JSI_RUST_PASS:{framework}:batches={}:ops={}:nodes={}",
         runtime.batches(), runtime.operations(), runtime.node_count());
 }

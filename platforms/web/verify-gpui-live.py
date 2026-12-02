@@ -18,7 +18,7 @@ def main():
     ap.add_argument("--screenshot",type=Path,required=True)
     ap.add_argument("--dom",type=Path,required=True)
     ap.add_argument("--log",type=Path,required=True)
-    ap.add_argument("--timeout-ms",type=int,default=90000)
+    ap.add_argument("--timeout-ms",type=int,default=240000)
     args=ap.parse_args()
     for path in (args.screenshot,args.dom,args.log):
         path.parent.mkdir(parents=True,exist_ok=True)

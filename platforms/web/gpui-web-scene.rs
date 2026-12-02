@@ -816,8 +816,11 @@ fn main() {
             timed_received += 1;
           }
         }
-        for _ in 0..1000 {
+        for tick in 0..1000usize {
           if stats_for_async.borrow().timed_queue.is_empty() { break; }
+          if tick % 15 == 14 {
+            let _ = entity.update(async_cx, |_, cx| cx.notify());
+          }
           executor.timer(Duration::from_millis(4)).await;
         }
         let timed_total_ms = timed_submit_start.map(|s| s.elapsed().as_millis().max(1) as u64).unwrap_or(1);
@@ -847,8 +850,11 @@ fn main() {
             imm_received += 1;
           }
         }
-        for _ in 0..1000 {
+        for tick in 0..1000usize {
           if stats_for_async.borrow().immediate_queue.is_empty() { break; }
+          if tick % 15 == 14 {
+            let _ = entity.update(async_cx, |_, cx| cx.notify());
+          }
           executor.timer(Duration::from_millis(4)).await;
         }
         let imm_total_ms = imm_submit_start.map(|s| s.elapsed().as_millis().max(1) as u64).unwrap_or(1);

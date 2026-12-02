@@ -56,6 +56,7 @@ export async function runBenchmark(framework,settle){
     const idx=Number(stepIndex)||1;
     globalThis.__gpuiDrive("theme",idx%2===1?"dark":"light");
     globalThis.__gpuiDrive("counter",256+(idx%2));
+    globalThis.__gpuiExpectedClicks=(globalThis.__gpuiExpectedClicks||1000)+1;
     dispatchEvent("event-button");
     await settle();
     const batch=flush();
