@@ -69,7 +69,8 @@ The lifecycle rules are normative:
 2. A full Runtime process restart creates a new Runtime Process Instance. The restored application creates a new App Generation.
 3. A Development Session may continue across these boundaries when explicitly resumed.
 4. Session history may be resumed after process restart, but Observer/Controller/Owner leases and process-bound handles are not implicitly restored. Control ownership must be reacquired.
-5. A Runtime Process Instance ID is never reused. A store-assigned sequence is allocated transactionally and is independent of process-local counters.
+5. Session Controller/Owner lease acquisition, renewal and release must be atomic Store transactions. A monotonically increasing lease epoch/fencing token is recorded with the owning Runtime Process Instance; every state-changing control request validates the current token, and stale process tokens are rejected. Lease expiry/recovery must not allow two active Controllers.
+6. A Runtime Process Instance ID is never reused. A store-assigned sequence is allocated transactionally and is independent of process-local counters.
 
 The database persists across Session, Runtime Process Instance and App Generation boundaries. Restarting the app does not create a new evidence database or erase previous evidence.
 
@@ -150,11 +151,12 @@ The following is the initial logical schema, not a frozen SQL migration. The exa
 | Table | Responsibility | Key fields |
 |---|---|---|
 | store_meta | Store identity and schema metadata | store ID, schema version, created time |
+| evidence_tombstones | Queryable record of evidence removed by authorized retention | original record/artifact ID, evidence kind, reason, retention policy, removal time |
 | projects | Stable source-project identity | project ID, canonical working-tree identity, display metadata |
 | target_environments | Stable execution target identity | target environment ID, platform/device/browser identity, capability metadata |
 | runtime_process_instances | One Runtime process lifetime | process-instance ID, target environment, Runtime build identity, start/end |
 | app_generations | One loaded app build/incarnation | generation ID, Runtime process instance, build/bundle identity, start/end |
-| sessions | Logical development and control sessions | session ID, project, target environment, owner/lease metadata, lifecycle |
+| sessions | Logical development and control sessions | session ID, project, target environment, owner Runtime Process Instance, lease epoch/fencing token, lease expiry, lifecycle |
 | operations | User/Agent operations | operation ID, type, origin, operation_status, start/end, generation |
 | operation_stages | Stage-aware operation receipt details | operation ID, stage, status, timestamps, evidence references |
 
@@ -264,7 +266,7 @@ Rust / GPUI / C++ / Hermes / Framework / Test Control
                Bounded Write Queue
                          |
                          v
-                 SQLite Writer
+       SQLite Writer lane (per Runtime Process Instance)
                          |
                          v
                 Persistent Store
@@ -468,7 +470,7 @@ Retention is policy-driven; this document does not freeze fixed day counts.
 | Audit and Test Control provenance | Separate strict retention policy; not silently removed by ordinary log cleanup |
 | Explicitly pinned evidence/artifacts | Never auto-prune until unpinned under an authorized action |
 
-Evidence is immutable while retained: normal operation may append records but must not rewrite historical event payloads or silently change their provenance. Retention is a separate, authorized maintenance operation with an audit record. Deleting evidence must update or tombstone dependent references so Assertions, reports and diagnostic bundles cannot continue claiming that the deleted evidence is available. Queries must distinguish retained, expired, redacted and explicitly deleted evidence. Export/pinning must be explicit and verifiable.
+Evidence is immutable while retained: normal operation may append records but must not rewrite historical event payloads or silently change their provenance. Retention is a separate, authorized maintenance operation with an audit record. Physical removal must not mutate the original evidence or leave dangling foreign keys: write an `evidence_tombstones` record in the same retention transaction, retain dependent IDs/references as unavailable, and make queries resolve them as expired or deleted. Assertions, reports and diagnostic bundles must not claim removed evidence is still available. Queries distinguish retained, expired, redacted and explicitly deleted evidence. Export/pinning must be explicit and verifiable.
 
 ### 9.2 Data protection
 
@@ -525,7 +527,7 @@ These DB milestones are implementation slices within the existing Development Ru
 
 | Milestone | Scope | Acceptance |
 |---|---|---|
-| DB0 — Store contract (P6 prerequisite) | Freeze Project + Target Environment scope, identity lifecycle, concurrency model, record taxonomy, schema versioning, GCP field mapping and persistence acknowledgements | Identity and lifecycle review passes; multi-process writer semantics and every record family's ownership/correlation rules are explicit |
+| DB0 — Store contract (P6 prerequisite) | Freeze Project + Target Environment scope, identity lifecycle, multi-process writer and Session Lease/fencing model, record taxonomy, schema versioning, GCP field mapping and persistence acknowledgements | Identity and lifecycle review passes; multi-process writer semantics and every record family's ownership/correlation rules are explicit |
 | DB1 — Native SQLite core (P6) | Migrations, per-process writer lane, bounded queue, WAL, read connections, transaction-level store sequence, health and recovery | One or more Runtime Process Instances can safely read/write one local store; contention, writer failure and interrupted commits are detected; UI/VM threads never wait on SQLite |
 | DB2 — Operation evidence (D5) | Persist Operations, stage receipts, event records, spans, causal links and observations | One real operation can be queried after app restart, with missing evidence explicitly identified |
 | DB3a — Test Control provenance (D4) | Persist Fixture/provider snapshots, Mock/Fault/Hook activation intent, result and teardown provenance | An intervention cannot become active without required critical provenance being committed |
