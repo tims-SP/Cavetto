@@ -110,12 +110,11 @@ A duplicate active public ID within one application instance is a contract viola
 
 ### 4.4 GPUI identity mapping
 
-In the pinned GPUI 1.30.2 source:
-- `Element::id()` participates in GPUI's internal cross-frame identity path.
-- `GlobalElementId` is composed from identified ancestors and is used to derive the AccessKit node identity.
-- `Element::a11y_role()` and `Element::write_a11y_info()` define the accessibility node.
+GCP public IDs are owned by the application/runtime and remain independent of GPUI internal element IDs and platform accessibility identifiers.
 
-These internal identities are not the GCP public ID. AccessKit has an author-provided automation identifier (`author_id`), and it is present in the pinned AccessKit 0.24.1 dependency. GPUI's `Element::write_a11y_info()` hook receives the AccessKit node, so the first implementation spike should set `author_id` there and verify that each platform adapter actually exposes it to automation clients. The API's documented uniqueness rule is sibling-scoped; GCP's stronger app-instance-wide uniqueness rule remains in force.
+The canonical GCP Probe reads the project's own semantic metadata and committed Scene/runtime state. It MUST NOT require AccessKit, an operating-system accessibility tree, a DOM, or an external automation tree to discover or identify elements.
+
+GPUI accessibility hooks may be used by an optional adapter to expose compatible information to assistive technologies. AccessKit author-provided identifiers may be investigated as an interoperability aid, but they are not the source of truth for GCP identity and are not a prerequisite for Probe conformance.
 
 Do not fork GPUI or change its internal identity algorithm unless a compile-tested integration proves it necessary.
 
@@ -190,7 +189,7 @@ A missing field means “not supplied or not applicable”; it MUST NOT be inter
 
 ### 5.4 Roles
 
-Use the shared role vocabulary already represented by AccessKit / WAI-ARIA wherever possible (for example: `button`, `checkbox`, `textbox`, `slider`, `list`, `listitem`, `tab`, `tabpanel`, `dialog`, `status`, `progressbar`).
+Use a stable common role vocabulary aligned with familiar WAI-ARIA and platform accessibility concepts wherever possible (for example: button, checkbox, textbox, slider, list, listitem, tab, tabpanel, dialog, status, progressbar). This is a vocabulary alignment, not a dependency on AccessKit, a DOM, or an operating-system accessibility tree.
 
 GCP MUST NOT create duplicate role names for standard controls. Framework or product-specific widget types belong in namespaced extensions, not in `role`.
 
