@@ -641,3 +641,49 @@ Not implemented or not demonstrated by the inspected baseline:
 - one shared CLI/MCP/Test SDK control protocol.
 
 This document specifies a target design. It does not claim any of these capabilities are already implemented or tested.
+
+
+## 16. Compatibility with existing repository contracts
+
+The Development Runtime extends the existing Agent GUI architecture. It must reuse and respect the repository's existing UI semantic and operation-result contracts rather than defining competing versions of them.
+
+### 16.1 GCP remains the UI semantic contract
+
+[GUI_CONTRACT_SPEC.md](./GUI_CONTRACT_SPEC.md) and the schemas under `schemas/gcp/0.1/` remain the supporting contract for the framework-neutral UI semantic projection:
+
+- `element.schema.json` defines semantic UI elements, identity, role, states, actions, bounds and children.
+- `snapshot.schema.json` defines a revisioned semantic UI snapshot and its event-stream reference.
+- `event.schema.json` defines the GCP observation event envelope, including stream/producer/clock identity, sequence, source, application instance, revision and correlation fields.
+
+These schemas describe the UI-facing semantic projection and its observation stream. They are not a general application object-inspection schema, a Hermes execution trace schema, a Mock/Hook protocol or a Scenario format.
+
+The Development Runtime should reference GCP elements and snapshots when presenting UI state. It must not fork or redefine UI element identity, roles, states, actions, bounds or snapshot structure.
+
+### 16.2 Agent operation result remains the outer result envelope
+
+`schemas/agent/0.1/operation-result.schema.json` is the existing outer Agent operation-result envelope. It defines operation identity, terminal/non-terminal status, summary, data, artifacts, diagnostics and error information.
+
+The Development Runtime must preserve this envelope. Detailed stage receipts, barriers, assertion groups and trace references belong in a versioned payload contract. Do not silently change the meaning of the existing `ok` or `status` fields.
+
+If the current envelope cannot represent a required receipt without ambiguity, define a backward-compatible extension or a new schema version after the protocol fields have been frozen.
+
+### 16.3 Separate UI identity from inspection object handles
+
+GCP's stable semantic `id` and ephemeral UI `instanceId` identify UI elements. Development Runtime object handles identify inspectable JavaScript/Rust values and are scoped to provider, session and app generation.
+
+These are different identity domains. Never use a heap object handle as a semantic UI element ID, and never expose an internal Scene node number as a durable selector.
+
+GCP `correlationId` and sequence fields may be used to connect UI observation events to the wider operation trace, but the mapping must be explicit and preserve clock/producer identity. Do not assume timestamps alone establish causality.
+
+### 16.4 Future Development Runtime schema namespace
+
+After the operation and value models are validated, add versioned Development Runtime payload schemas under `schemas/dev-runtime/0.1/`. The initial schema set is expected to cover:
+
+- DebugValue and object-inspection results;
+- provider/module catalog and capability reports;
+- state-change and trace events;
+- stage-aware barrier and operation-receipt details;
+- Fixture, Mock, Hook and Route configuration/results;
+- Scenario IR and assertion/evidence results.
+
+This is a proposed namespace, not a claim that these schema files already exist. The GCP 0.1 schemas and Agent operation-result 0.1 schema remain authoritative for their current domains until a reviewed versioned extension supersedes them.
