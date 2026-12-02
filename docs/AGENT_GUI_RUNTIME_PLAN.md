@@ -391,6 +391,23 @@ This workstream implements the self-owned inspection, debugging and test-control
 - P8 and D6 must share one Trace format and one Scenario IR; do not create parallel recording systems.
 - D8 is strictly gated by D0 evidence.
 
+### 3B. Remote Debugging workstream
+
+The goal is to let an external Agent debug a live GPUI application running on another machine, while reusing the same Rust Development Runtime protocol and Session Lease. This workstream does not introduce a second debugger server or change the P0–P9 Host Renderer architecture.
+
+Detailed design and acceptance gates: [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md).
+
+| Phase | Work | Gate |
+|---|---|---|
+| RD0 | Complete D0 synchronous Hermes scope proof | Exact pinned debugger-enabled lean VM and matching HBC retrieve real local/closure values and resume safely |
+| RD1 | Implement interactive local pause controller with AsyncDebuggerAPI | Local controller can pause, receive a paused event, inspect stack/scopes, step and continue without Rust re-entry or deadlock |
+| RD2 | Add typed remote-debug protocol operations, roles, pause IDs, leases and Trace provenance to the existing local endpoint | CLI client can debug a live VM; stale/unauthorized commands are rejected |
+| RD3 | Add remote CLI/MCP connection through user-managed SSH local forwarding | Agent-side client controls a target on another host without exposing a public debugger port |
+| RD4 | Harden disconnect, reconnect, app-generation and multi-observer behavior | Lost transport cannot leave the VM paused indefinitely; stale commands cannot affect a new generation |
+| RD5 | Add source breakpoints, source mapping and bounded paused object expansion | Breakpoints bind to exact bundle identity; unsupported source mapping and object inspection are explicit |
+
+**Dependency rules:** D0 proves synchronous frame/scope capture; RD1 separately proves an interactive paused session. RD1 must be tested locally before any remote transport work. RD2 reuses the existing P6 endpoint and Session Lease rather than creating a debugger-only server. RD3 is the first remote milestone and uses SSH only as transport. Full UI-interaction debugging still requires P1/P2 real Host Renderer and reverse GPUI event path; Hermes scope debugging can be developed before those gates, but must not claim full UI E2E tracing until they pass.
+
 ## 4. First vertical slice
 
 The first vertical slice is not a GPUI-native test button and not a Scene JSON smoke test.
