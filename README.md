@@ -27,6 +27,7 @@ See [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_POR
 
 The target development architecture extends the same GPUI/Hermes runtime with self-owned inspection, debugging, Test Control and Scenario capabilities. It does not depend on third-party DevTools, CDP or browser automation products.
 
+- [Iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md)
 - [Agent GUI runtime architecture](docs/AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - [Framework Host contract](docs/FRAMEWORK_HOST_CONTRACT.md)
 - [Development Runtime design](docs/DEVELOPMENT_RUNTIME_DESIGN.md)
