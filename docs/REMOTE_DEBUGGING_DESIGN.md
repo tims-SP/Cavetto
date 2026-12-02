@@ -339,3 +339,15 @@ RD3 is the first actual remote milestone. MCP Streamable HTTP is the standard Ag
 - RD3 exposes the existing P6 Rust Runtime operations through a target-side remote MCP Streamable HTTP adapter. SSH forwarding is an optional network-access fallback only.
 - RD4 is required before remote debugging is safe for long-running development sessions.
 - P0/P1/P2 remain prerequisites for claims about debugging actual GPUI user interactions. Scope debugging of Hermes execution can be developed independently, but it cannot claim a complete UI E2E trace until the real GPUI input and rendering path exists.
+
+
+## 13. MCP transport references
+
+The remote design uses the official MCP Streamable HTTP transport, not a project-specific socket protocol:
+
+- MCP transport specification: https://modelcontextprotocol.io/specification/2025-11-25/basic/transports
+- MCP server guide: https://ts.sdk.modelcontextprotocol.io/server
+
+The specification defines both stdio and Streamable HTTP transports. Streamable HTTP is the network transport; stdio is the local spawned-process transport. The official TypeScript SDK guide recommends Streamable HTTP for remote servers and stdio for local process-spawned integrations.
+
+The MCP transport does not replace application authorization. The GPUI Development Runtime still owns target selection, app-generation binding, Session Lease, Debug Controller permission, pause lease and audit records. MCP connection/session identity and debugger pause identity remain separate.
