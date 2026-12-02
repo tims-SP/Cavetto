@@ -57,6 +57,12 @@ actual frame pixels         |
 
 The Agent Runtime is not an LLM or planner. It is a deterministic Rust capability surface. The Agent decides what to inspect or do next.
 
+### 2.1 Runtime and evidence identity
+
+Use distinct identities for Project (source project/worktree), Target Environment (platform/device/browser execution context), Runtime Process Instance (one Runtime process lifetime), App Generation (one loaded app build/incarnation) and Development Session (a logical activity that may span app generations and explicitly resumed process lifetimes). Hot reload changes App Generation; a full Runtime process restart creates a new Runtime Process Instance and a new App Generation. Resuming a Session restores history, not old control leases or process-bound handles.
+
+The Persistent Evidence Store is scoped by Project + Target Environment and survives Runtime Process Instance and App Generation changes. Each Runtime Process Instance owns a dedicated writer thread/queue; SQLite serializes write transactions when multiple Runtime Process Instances access the same local database. This does not require a separate Store daemon. Remote clients continue to use the shared Runtime protocol and never open the database file.
+
 ## 3. Four-framework execution model
 
 All frameworks execute in Hermes and retain their own framework semantics and reactive systems. The Lab does not replace their official testing libraries.
@@ -268,7 +274,7 @@ All actions and observations use monotonic event sequence numbers. Stale locator
 Keep three artifacts separate:
 
 1. Live session: the current mutable application and Agent exploration context.
-2. Exploration trace: append-only evidence of operations, revisions, app generations, events, logs and image artifacts. It records what happened, not an authoritative test script. The Runtime persists structured evidence in its local SQLite store; memory buffers are not the historical source of truth.
+2. Exploration trace: append-oriented evidence of operations, revisions, app generations, events, logs and image artifacts. While retained, historical payloads and provenance are immutable. Retention is a separate authorized and audited process; removed evidence must not remain referenced as though it were available. It records what happened, not an authoritative test script. The Runtime persists structured evidence in its local SQLite store; memory buffers are not the historical source of truth.
 3. Regression scenario: a deliberately reduced, independently replayed behavior with setup, typed actions, observable postconditions and deadlines.
 
 ~~~text
@@ -348,12 +354,16 @@ Its scope includes:
 - typed Fixture, Mock/Fake/Spy/Fault Injection, Hook and Route providers;
 - stage-aware barriers and operation receipts;
 - a shared Scenario IR for exploration capture, authoring, replay and promotion;
+- a Persistent Evidence Store scoped by Project + Target Environment, with per-process writer lanes and SQLite transaction serialization across Runtime Process Instances;
+- independent Operation Status, Scenario Outcome and Evidence Status, so completed operations cannot be mistaken for passed tests;
 - equivalent capabilities through CLI, MCP and Test SDK adapters over one versioned protocol.
 
 Inspection is read-only by default. Fixture preparation, dependency replacement and real UI actions remain separate operations with explicit provenance. The runtime does not expose generic application-state writes or arbitrary JavaScript/Rust execution.
 
 Local-variable debugging is a feasibility-gated Hermes extension. Debug metadata alone is not proof that active local values can be read. D0 in the implementation plan must validate the exact pinned Hermes fork before scope-debugger implementation is treated as committed.
 
-No third-party DevTools, CDP, browser automation or framework-specific inspector is a runtime dependency. The project implements these capabilities itself. See [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md) for the authoritative design and [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md) for sequencing.
+No third-party DevTools, CDP, browser automation or framework-specific inspector is a runtime dependency.
+
+The Persistent Evidence Store contract, including GCP 0.1 event-field mapping, per-process SQLite writer concurrency, persistence acknowledgements and DB0–DB5 phase ownership, is specified in [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). The project implements these capabilities itself. See [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md) for the authoritative design and [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md) for sequencing.
 
 This is a target design, not an implementation claim. The repository baseline and unimplemented capabilities are recorded in the design document.
