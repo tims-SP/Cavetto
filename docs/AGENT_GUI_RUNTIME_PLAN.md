@@ -3,6 +3,7 @@
 - **Status:** Planned
 - **Architecture:** [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Development Runtime design:** [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Testing and debugging workflow:** [ITERATIVE_TESTING_AND_DEBUGGING.md](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Version:** 0.5
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
