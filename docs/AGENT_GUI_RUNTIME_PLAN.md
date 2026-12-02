@@ -6,7 +6,7 @@
 - **Persistent evidence store:** [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Testing and debugging workflow:** [ITERATIVE_TESTING_AND_DEBUGGING.md](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Accepted GUI testing/debugging plan:** [GUI_TESTING_DEBUGGING_ITERATION_PLAN.md](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
-- **Version:** 0.6
+- **Version:** 0.7
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Goal:** Turn the existing Hermes + shared Scene + GPUI benchmark pipeline into a real four-framework GPUI host and Agent-controlled live development loop.
@@ -195,17 +195,17 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 **Problem:** Runtime is not accessible to an external Agent and does not preserve development context across rebuilds.
 
 **Work:**
-- implement the Runtime-owned Persistent Evidence Store according to DB0–DB5, beginning with the store contract and a Native SQLite writer/read path;
+- implement DB0–DB1 of the Runtime-owned Persistent Evidence Store: freeze Project + Target Environment identity, lifecycle and multi-process concurrency contract, then deliver the Native SQLite writer/read path;
 - add native in-process authenticated loopback endpoint for the shared protocol;
 - implement CLI session discovery, attach, observe, inspect, action, wait, logs, Test Control and artifacts;
 - implement the Test SDK as a client of the same protocol, not as an in-Hermes widget-testing framework;
 - add app launch/restart/build orchestration while source editing remains in normal coding tools;
-- preserve logical development session across process restart and increment app generation;
+- preserve a logical Development Session across Runtime Process Instance restarts when explicitly resumed; create a new Runtime Process Instance and App Generation, and reacquire leases/control ownership;
 - add deadlines, cancellation, leases and bounded outputs.
 
 **Deliverables:** gpui-lab CLI, Test SDK client, persistent live development session and shared Runtime queries over SQLite-backed evidence.
 
-**Gate:** CLI and Test SDK operations use the same validation, permissions, execution semantics and receipts. The Agent can explore, operate, rebuild/restart and continue against the new generation.
+**Gate:** CLI and Test SDK operations use the same validation, permissions, execution semantics and receipts. The Agent can explore, operate, rebuild/restart and continue against the new generation. DB0 identity/lifecycle rules are explicit, DB1 survives concurrent Runtime Process Instances and process restart, and Operation Status is not used as a Scenario verdict.
 
 ### P7 — MCP adapter
 
@@ -233,9 +233,10 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 - define the shared Scenario IR with preconditions, fixtures, dependency overrides, hooks, route setup, actions, synchronization, Outcome Groups, evidence and lifecycle;
 - allow Agent to author a candidate scenario from selected trace evidence, while requiring explicit expected outcomes;
 - replay using the declared lifecycle policy and independent initial state;
+- integrate DB4 artifact indexing, consistent evidence export, validation and retention for trace/scenario diagnostics;
 - require repeated stable runs before promotion.
 
-**Deliverables:** SQLite-backed trace/evidence queries and export, Scenario IR validation, replay and promotion.
+**Deliverables:** SQLite-backed trace/evidence queries and export, DB4 diagnostic/artifact bundle support, Scenario IR validation, replay and promotion.
 
 **Gate:** Exploration traces are not automatically tests. Promoted scenarios execute independently, collect independent outcome failures and verify their own postconditions. CLI, MCP and Test SDK use the same trace and Scenario semantics.
 
@@ -247,10 +248,11 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 - retain one operation model, semantic contract, Scene/Host renderer and trace format;
 - reuse GPUI platform APIs wherever they already cover the capability;
 - add only transport adaptation where process/network constraints require it;
-- verify capture and lifecycle capability per execution target;
+- verify capture, lifecycle and DB5 persistence capability per execution target;
+- keep Native SQLite baseline semantics separate from Android/iOS/Web/WASM physical storage guarantees;
 - do not fork GUI input or observation logic by platform.
 
-**Deliverables:** Target capability matrix and integration report.
+**Deliverables:** Target capability matrix and integration report, including DB5 per-platform persistence capability evidence.
 
 **Gate:** Same framework app, action semantics and Agent API work on each claimed supported target. Missing capabilities are explicit and evidence-backed.
 
@@ -328,9 +330,10 @@ This workstream implements the self-owned inspection, debugging and test-control
 - define typed application dependency ports for Stub, Fake, Spy and Fault Injection;
 - add registered Lifecycle, Observability and Intervention Hooks;
 - add the optional application Route Provider and distinct User Navigation, Deep Link and Test Entry modes;
+- persist DB3a Test Control provenance, including activation intent/result and teardown;
 - enforce Session Lease, intervention origin and cleanup policy.
 
-**Deliverable:** Shared Test Control API and provider contracts.
+**Deliverable:** Shared Test Control API and provider contracts, with DB3a durable intervention provenance.
 
 **Gate:** Configure a dependency failure, trigger behavior through the real GPUI UI path and inspect its result without directly mutating Scene or business state.
 
@@ -340,10 +343,11 @@ This workstream implements the self-owned inspection, debugging and test-control
 - define typed trace events, sequence IDs, operation IDs, parent links and origin;
 - correlate GPUI input, framework callback/flush, dependency calls, state changes, Scene revisions and frame completion;
 - implement stage-aware barriers, operation receipts, timeouts, cancellation and failure categories;
-- persist typed Trace, Span/Invocation, Operation/Receipt and causal-link records in the Runtime-owned SQLite store; use bounded memory only for transient ingestion/cache and expose loss/commit status;
-- make required evidence commit status part of Scenario assertion completion; storage failure must be inconclusive, never PASS.
+- implement DB2 persistence for typed Trace, Span/Invocation, Operation/Receipt, Observation and causal-link records; use bounded memory only for transient ingestion/cache and expose loss/commit status;
+- keep producer sequence/clock identity separate from transactionally assigned `store_sequence`;
+- separate Operation Status, Scenario Outcome and Evidence Status; required evidence commit status is part of Scenario assertion completion, and storage failure must be inconclusive, never PASS.
 
-**Deliverable:** Execution Trace and Synchronization services backed by the Persistent Evidence Store.
+**Deliverable:** Execution Trace and Synchronization services backed by DB2 of the Persistent Evidence Store.
 
 **Gate:** Follow one real UI operation through all supported stages, query its evidence after app restart, and report missing or unsupported stages honestly. A timed-out non-idempotent action is not blindly retried; required evidence persistence failure cannot produce Scenario PASS.
 
@@ -354,9 +358,10 @@ This workstream implements the self-owned inspection, debugging and test-control
 - support authoring from selected Trace events;
 - require expected outcomes and invariants to be added explicitly;
 - support independent replay, multiple independent assertions and lifecycle-specific cleanup;
+- persist DB3b Scenario runs, assertion results, independent Scenario Outcome and required Evidence Status;
 - promote only repeatedly verified scenarios.
 
-**Deliverable:** Scenario validator, runner and promotion workflow.
+**Deliverable:** Scenario validator, runner and promotion workflow, with DB3b persisted outcome/evidence results.
 
 **Gate:** A captured exploration can be transformed into a scenario that starts from its declared state, replays independently and reports all independent outcome failures.
 
@@ -392,6 +397,8 @@ This workstream implements the self-owned inspection, debugging and test-control
 - D1 and D3 can begin with module/provider inspection before local-scope debugging exists.
 - D2 starts with Svelte and Solid; Vue and React follow P4.
 - D4 and D5 require the real GPUI input/event path for end-to-end UI claims.
+- DB0–DB1 are owned by P6; DB2 by D5; DB3a by D4; DB3b by D6; DB4 integrates through P8; DB5 is owned by P9.
+- SQLite writer ownership is per Runtime Process Instance; SQLite serializes concurrent write transactions across processes sharing one local Project + Target Environment store.
 - D6 and D7 depend on stable operation, provenance, barrier and receipt semantics.
 - P8 and D6 must share one Trace format and one Scenario IR; do not create parallel recording systems.
 - D8 is strictly gated by D0 evidence.
