@@ -1,10 +1,11 @@
 {
-  "schema": "live-hermes-gpui/v1",
-  "generated_at_utc": "2026-12-02T00:38:00Z",
+  "schema": "live-hermes-gpui/v2",
+  "generated_at_utc": "2026-12-02T10:27:32Z",
   "repo": "tims-SP/gpui-runtime-lab",
   "engine": {
     "runtime": "Expo Ibex2 / unmodified Hermes",
     "source_commit": "24cd0ae8cdd20106bed04cd3a4a2378d1dd81995",
+    "hermes_upstream_commit": "d412d3bd851278712c20cca25d094e32641a0465",
     "engine_digest": "sha256-1dab466bbcf510a565e71f7d708d358fee8221bf93ebdfff90e2a562c642eb3e",
     "hbc_bytecode_version": 99,
     "vm_mode": "lean-vm (hermes-lean-sys features=['link-lean'])"
@@ -16,8 +17,8 @@
       "build_profile": "release",
       "gpui_backend": "zed-v1.30.2-gpui_macos",
       "status": "PASS",
-      "ci_run_id": 46773090275,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46854877407,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "gpui-macos-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -30,12 +31,98 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 270,
-      "p50_us": 13965,
-      "p95_us": 16574,
-      "p99_us": 17474,
-      "elapsed_ms": 4476,
+      "render_callback_count": 633,
+      "p50_us": 13025,
+      "p95_us": 21316,
+      "p99_us": 1181846,
+      "elapsed_ms": 8286,
       "scene_operations": 47137,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 8286,
+        "p50_us": 13025,
+        "p95_us": 21316,
+        "p99_us": 1181846,
+        "scene_operations": 47137,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 8230
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 8116
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 6,
+          "render_lag_us": 15249
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 7002,
+          "render_lag_us": 6239
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 244,
+          "render_lag_us": 17940
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 15307
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 6,
+          "render_lag_us": 3204
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 16556
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 3033,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 12789,
+        "p95_us": 16957,
+        "p99_us": 17877,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 54,
+        "coalescing_rate": 0.45,
+        "elapsed_ms": 1134,
+        "input_rate_batches_per_sec": 107.23860589812332,
+        "max_queue_depth": 3,
+        "p50_us": 15794,
+        "p95_us": 19485,
+        "p99_us": 22614,
+        "render_callbacks_observed": 66,
+        "render_rate_fps": 58.2010582010582
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "aarch64",
+        "gpu_backend": "macos-metal",
+        "gpui_backend": "zed-v1.30.2-gpui_macos",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-c93bccc54ecf7655f4a2461b12bd9436a30914aed489e5aae7acdff38bd4023b",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-macos-15-apple-silicon",
+        "rust_profile": "release"
+      },
       "screenshot": "solid.png",
       "screenshot_size": "1024x768",
       "screenshot_pixels_verified": true,
@@ -48,8 +135,8 @@
       "build_profile": "release",
       "gpui_backend": "zed-v1.30.2-gpui_macos",
       "status": "PASS",
-      "ci_run_id": 46773090275,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46854877407,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "gpui-macos-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -62,12 +149,98 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 269,
-      "p50_us": 13207,
-      "p95_us": 16644,
-      "p99_us": 19549,
-      "elapsed_ms": 4874,
+      "render_callback_count": 904,
+      "p50_us": 8243,
+      "p95_us": 15479,
+      "p99_us": 168040,
+      "elapsed_ms": 15112,
       "scene_operations": 53215,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 15112,
+        "p50_us": 8243,
+        "p95_us": 15479,
+        "p99_us": 168040,
+        "scene_operations": 53215,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 7828
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 15853
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 15,
+          "render_lag_us": 14236
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 12009,
+          "render_lag_us": 16483
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 585,
+          "render_lag_us": 6225
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 15976
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 15,
+          "render_lag_us": 7917
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 8257
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 2983,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 15372,
+        "p95_us": 16785,
+        "p99_us": 32195,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 55,
+        "coalescing_rate": 0.4583333333333333,
+        "elapsed_ms": 1083,
+        "input_rate_batches_per_sec": 111.62790697674419,
+        "max_queue_depth": 2,
+        "p50_us": 15521,
+        "p95_us": 16755,
+        "p99_us": 21770,
+        "render_callbacks_observed": 65,
+        "render_rate_fps": 60.018467220683284
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "aarch64",
+        "gpu_backend": "macos-metal",
+        "gpui_backend": "zed-v1.30.2-gpui_macos",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-c93bccc54ecf7655f4a2461b12bd9436a30914aed489e5aae7acdff38bd4023b",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-macos-15-apple-silicon",
+        "rust_profile": "release"
+      },
       "screenshot": "svelte.png",
       "screenshot_size": "1024x768",
       "screenshot_pixels_verified": true,
@@ -80,8 +253,8 @@
       "build_profile": "release",
       "gpui_backend": "zed-v1.30.2-gpui_windows",
       "status": "PASS",
-      "ci_run_id": 46773086229,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46854877368,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "windows-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -94,12 +267,98 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 122,
-      "p50_us": 1216,
-      "p95_us": 16375,
-      "p99_us": 16598,
-      "elapsed_ms": 6314,
+      "render_callback_count": 295,
+      "p50_us": 1196,
+      "p95_us": 15959,
+      "p99_us": 16506,
+      "elapsed_ms": 5761,
       "scene_operations": 47137,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 5761,
+        "p50_us": 1196,
+        "p95_us": 15959,
+        "p99_us": 16506,
+        "scene_operations": 47137,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 1260
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 1405
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 6,
+          "render_lag_us": 1148
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 7002,
+          "render_lag_us": 7596
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 244,
+          "render_lag_us": 2462
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 2128
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 6,
+          "render_lag_us": 2257
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 2346
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 2012,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 696,
+        "p95_us": 16486,
+        "p99_us": 16799,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 15,
+        "coalescing_rate": 0.125,
+        "elapsed_ms": 1915,
+        "input_rate_batches_per_sec": 63.02521008403362,
+        "max_queue_depth": 2,
+        "p50_us": 3794,
+        "p95_us": 19009,
+        "p99_us": 19543,
+        "render_callbacks_observed": 105,
+        "render_rate_fps": 54.83028720626632
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "x86_64",
+        "gpu_backend": "windows-dx11-ci",
+        "gpui_backend": "zed-v1.30.2-gpui_windows",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-bac5fb5f97daffd9a2c7f9e9acf43e5c36fcbffcfe97a59ec06556564ed6b0e4",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-windows-2025",
+        "rust_profile": "release"
+      },
       "screenshot": "solid.png",
       "screenshot_size": "1024x768",
       "screenshot_pixels_verified": true,
@@ -112,8 +371,8 @@
       "build_profile": "release",
       "gpui_backend": "zed-v1.30.2-gpui_windows",
       "status": "PASS",
-      "ci_run_id": 46773086229,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46854877368,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "windows-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -126,12 +385,98 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 122,
-      "p50_us": 1880,
-      "p95_us": 16560,
-      "p99_us": 31149,
-      "elapsed_ms": 6609,
+      "render_callback_count": 296,
+      "p50_us": 1632,
+      "p95_us": 16188,
+      "p99_us": 16415,
+      "elapsed_ms": 5752,
       "scene_operations": 53215,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 5752,
+        "p50_us": 1632,
+        "p95_us": 16188,
+        "p99_us": 16415,
+        "scene_operations": 53215,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 1591
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 1662
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 15,
+          "render_lag_us": 1606
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 12009,
+          "render_lag_us": 11176
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 585,
+          "render_lag_us": 3551
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 3072
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 15,
+          "render_lag_us": 2995
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 2973
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 1948,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 717,
+        "p95_us": 16347,
+        "p99_us": 16367,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 14,
+        "coalescing_rate": 0.11666666666666667,
+        "elapsed_ms": 1916,
+        "input_rate_batches_per_sec": 62.99212598425197,
+        "max_queue_depth": 2,
+        "p50_us": 4547,
+        "p95_us": 20020,
+        "p99_us": 20659,
+        "render_callbacks_observed": 106,
+        "render_rate_fps": 55.323590814196244
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "x86_64",
+        "gpu_backend": "windows-dx11-ci",
+        "gpui_backend": "zed-v1.30.2-gpui_windows",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-bac5fb5f97daffd9a2c7f9e9acf43e5c36fcbffcfe97a59ec06556564ed6b0e4",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-windows-2025",
+        "rust_profile": "release"
+      },
       "screenshot": "svelte.png",
       "screenshot_size": "1024x768",
       "screenshot_pixels_verified": true,
@@ -144,8 +489,8 @@
       "build_profile": "release",
       "gpui_backend": "zed-v1.30.2-gpui_linux",
       "status": "PASS",
-      "ci_run_id": 46773082601,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46854877420,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "gpui-linux-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -158,12 +503,98 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 122,
-      "p50_us": 26581,
-      "p95_us": 27789,
-      "p99_us": 27882,
-      "elapsed_ms": 5988,
+      "render_callback_count": 199,
+      "p50_us": 29376,
+      "p95_us": 29698,
+      "p99_us": 29774,
+      "elapsed_ms": 5741,
       "scene_operations": 47137,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 5741,
+        "p50_us": 29376,
+        "p95_us": 29698,
+        "p99_us": 29774,
+        "scene_operations": 47137,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 29179
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 29660
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 6,
+          "render_lag_us": 29340
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 7002,
+          "render_lag_us": 22943
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 244,
+          "render_lag_us": 27369
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 29013
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 6,
+          "render_lag_us": 29294
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 29739
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 2880,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 37518,
+        "p95_us": 37742,
+        "p99_us": 37825,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 111,
+        "coalescing_rate": 0.925,
+        "elapsed_ms": 416,
+        "input_rate_batches_per_sec": 296.2962962962963,
+        "max_queue_depth": 14,
+        "p50_us": 45108,
+        "p95_us": 45523,
+        "p99_us": 45523,
+        "render_callbacks_observed": 9,
+        "render_rate_fps": 21.634615384615383
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "x86_64",
+        "gpu_backend": "mesa-llvmpipe-software",
+        "gpui_backend": "zed-v1.30.2-gpui_linux",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-1dab466bbcf510a565e71f7d708d358fee8221bf93ebdfff90e2a562c642eb3e",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-ubuntu-24.04-xvfb-llvmpipe",
+        "rust_profile": "release"
+      },
       "screenshot": "solid.png",
       "screenshot_size": "1440x1000",
       "screenshot_pixels_verified": true,
@@ -176,8 +607,8 @@
       "build_profile": "release",
       "gpui_backend": "zed-v1.30.2-gpui_linux",
       "status": "PASS",
-      "ci_run_id": 46773082601,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46854877420,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "gpui-linux-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -190,12 +621,98 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 122,
-      "p50_us": 26588,
-      "p95_us": 27476,
-      "p99_us": 27590,
-      "elapsed_ms": 5986,
+      "render_callback_count": 202,
+      "p50_us": 29385,
+      "p95_us": 29667,
+      "p99_us": 29723,
+      "elapsed_ms": 5738,
       "scene_operations": 53215,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 5738,
+        "p50_us": 29385,
+        "p95_us": 29667,
+        "p99_us": 29723,
+        "scene_operations": 53215,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 29336
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 29516
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 15,
+          "render_lag_us": 29028
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 12009,
+          "render_lag_us": 10083
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 585,
+          "render_lag_us": 22722
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 29176
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 15,
+          "render_lag_us": 28793
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 29482
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 2879,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 37523,
+        "p95_us": 37678,
+        "p99_us": 37806,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 108,
+        "coalescing_rate": 0.9,
+        "elapsed_ms": 512,
+        "input_rate_batches_per_sec": 246.4065708418891,
+        "max_queue_depth": 12,
+        "p50_us": 44579,
+        "p95_us": 48813,
+        "p99_us": 48813,
+        "render_callbacks_observed": 12,
+        "render_rate_fps": 23.4375
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "x86_64",
+        "gpu_backend": "mesa-llvmpipe-software",
+        "gpui_backend": "zed-v1.30.2-gpui_linux",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-1dab466bbcf510a565e71f7d708d358fee8221bf93ebdfff90e2a562c642eb3e",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-ubuntu-24.04-xvfb-llvmpipe",
+        "rust_profile": "release"
+      },
       "screenshot": "svelte.png",
       "screenshot_size": "1440x1000",
       "screenshot_pixels_verified": true,
@@ -206,10 +723,10 @@
       "platform": "ios",
       "framework": "solid",
       "build_profile": "release",
-      "gpui_backend": "zed-v1.30.2-gpui_ios",
+      "gpui_backend": "official-zed-gpui_ios-v1.30.2",
       "status": "PASS",
-      "ci_run_id": 46775834218,
-      "ci_sha": "3b5569b592529210ad380c2acd5f9f8de880bf82",
+      "ci_run_id": 46854877401,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "gpui-ios-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -222,27 +739,113 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 264,
-      "p50_us": 15723,
-      "p95_us": 16162,
-      "p99_us": 16605,
-      "elapsed_ms": 4310,
+      "render_callback_count": 370,
+      "p50_us": 13471,
+      "p95_us": 16559,
+      "p99_us": 19660,
+      "elapsed_ms": 3989,
       "scene_operations": 47137,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 3989,
+        "p50_us": 13471,
+        "p95_us": 16559,
+        "p99_us": 19660,
+        "scene_operations": 47137,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 16215
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 13108
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 6,
+          "render_lag_us": 14725
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 7002,
+          "render_lag_us": 13929
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 244,
+          "render_lag_us": 19862
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 14789
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 6,
+          "render_lag_us": 16200
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 15839
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 998,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 5890,
+        "p95_us": 6908,
+        "p99_us": 9043,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 82,
+        "coalescing_rate": 0.6833333333333333,
+        "elapsed_ms": 633,
+        "input_rate_batches_per_sec": 191.69329073482427,
+        "max_queue_depth": 4,
+        "p50_us": 15041,
+        "p95_us": 17450,
+        "p99_us": 18104,
+        "render_callbacks_observed": 38,
+        "render_rate_fps": 60.031595576619274
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "aarch64",
+        "gpu_backend": "ios-simulator-metal",
+        "gpui_backend": "official-zed-gpui_ios-v1.30.2",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-dd8f1d0ae5fa02e3f5e74576cc4bbe412ce9ba7bea5bf4307b96ff9ef3535d0b",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-macos-15-simulator",
+        "rust_profile": "release"
+      },
       "screenshot": "solid.png",
       "screenshot_size": "1206x2622",
       "screenshot_pixels_verified": true,
       "gpu_present_latency_ms": null,
       "end_to_end_latency_ms": null,
-      "execution_environment": "ios-simulator-metal"
+      "execution_environment": "ios-simulator-host-macos-15-arm64"
     },
     {
       "platform": "ios",
       "framework": "svelte",
       "build_profile": "release",
-      "gpui_backend": "zed-v1.30.2-gpui_ios",
+      "gpui_backend": "official-zed-gpui_ios-v1.30.2",
       "status": "PASS",
-      "ci_run_id": 46775834218,
-      "ci_sha": "3b5569b592529210ad380c2acd5f9f8de880bf82",
+      "ci_run_id": 46854877401,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "gpui-ios-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -255,18 +858,104 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 266,
-      "p50_us": 13836,
-      "p95_us": 15203,
-      "p99_us": 16026,
-      "elapsed_ms": 4312,
+      "render_callback_count": 388,
+      "p50_us": 13819,
+      "p95_us": 16433,
+      "p99_us": 17736,
+      "elapsed_ms": 4015,
       "scene_operations": 53215,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 4015,
+        "p50_us": 13819,
+        "p95_us": 16433,
+        "p99_us": 17736,
+        "scene_operations": 53215,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 9127
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 9802
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 15,
+          "render_lag_us": 13757
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 12009,
+          "render_lag_us": 19609
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 585,
+          "render_lag_us": 17526
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 9235
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 15,
+          "render_lag_us": 13747
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 17417
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 1097,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 5344,
+        "p95_us": 13840,
+        "p99_us": 16000,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 72,
+        "coalescing_rate": 0.6,
+        "elapsed_ms": 805,
+        "input_rate_batches_per_sec": 151.8987341772152,
+        "max_queue_depth": 4,
+        "p50_us": 14476,
+        "p95_us": 18372,
+        "p99_us": 24613,
+        "render_callbacks_observed": 48,
+        "render_rate_fps": 59.62732919254658
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "aarch64",
+        "gpu_backend": "ios-simulator-metal",
+        "gpui_backend": "official-zed-gpui_ios-v1.30.2",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-dd8f1d0ae5fa02e3f5e74576cc4bbe412ce9ba7bea5bf4307b96ff9ef3535d0b",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-macos-15-simulator",
+        "rust_profile": "release"
+      },
       "screenshot": "svelte.png",
       "screenshot_size": "1206x2622",
       "screenshot_pixels_verified": true,
       "gpu_present_latency_ms": null,
       "end_to_end_latency_ms": null,
-      "execution_environment": "ios-simulator-metal"
+      "execution_environment": "ios-simulator-host-macos-15-arm64"
     },
     {
       "platform": "android",
@@ -274,8 +963,8 @@
       "build_profile": "release",
       "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
       "status": "PASS",
-      "ci_run_id": 46773074070,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46854877401,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "gpui-android-arm64-native-bridge-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -288,19 +977,104 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 429,
-      "p50_us": 4615,
-      "p95_us": 8511,
-      "p99_us": 12617,
-      "elapsed_ms": 150088,
+      "render_callback_count": 849,
+      "p50_us": 4672,
+      "p95_us": 10105,
+      "p99_us": 14914,
+      "elapsed_ms": 149357,
       "scene_operations": 47137,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 149357,
+        "p50_us": 4672,
+        "p95_us": 10105,
+        "p99_us": 14914,
+        "scene_operations": 47137,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 4749
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 4390
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 6,
+          "render_lag_us": 5035
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 7002,
+          "render_lag_us": 22027
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 244,
+          "render_lag_us": 6556
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 12585
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 6,
+          "render_lag_us": 7218
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 6826
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 73355,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 1502,
+        "p95_us": 5770,
+        "p99_us": 7877,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 1,
+        "coalescing_rate": 0.008333333333333333,
+        "elapsed_ms": 73551,
+        "input_rate_batches_per_sec": 1.6460002194666958,
+        "max_queue_depth": 2,
+        "p50_us": 7567,
+        "p95_us": 18040,
+        "p99_us": 20350,
+        "render_callbacks_observed": 119,
+        "render_rate_fps": 1.6179249772266862
+      },
+      "provenance": {
+        "android_build_variant": "release",
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "aarch64",
+        "gpu_backend": "swiftshader-gles",
+        "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-52c5ad2de29f8b5d8d8bc58f9d2c72d745c51f0a65825d0e9a9083e8016b00ca",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-ubuntu-24.04-kvm-arm64-bridge",
+        "rust_profile": "release"
+      },
       "screenshot": "solid.png",
       "screenshot_size": "1080x1920",
       "screenshot_pixels_verified": true,
       "gpu_present_latency_ms": null,
       "end_to_end_latency_ms": null,
-      "application_abi": "arm64-v8a",
-      "execution_environment": "x86_64-kvm-android-35-emulator-libndk_translation-arm64-native-bridge-swiftshader-gles"
+      "execution_environment": "x86_64-kvm-android-35-emulator-libndk_translation-arm64-release-apk-swiftshader-gles"
     },
     {
       "platform": "android",
@@ -308,8 +1082,8 @@
       "build_profile": "release",
       "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
       "status": "PASS",
-      "ci_run_id": 46773074070,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46854877401,
+      "ci_sha": "860d751a433583b4b950cf40668f20891a358577",
       "artifact": "gpui-android-arm64-native-bridge-live-hermes-svelte-solid-evidence",
       "source": "live-Hermes-HBC-in-process",
       "live_hermes_vm": true,
@@ -322,28 +1096,113 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 339,
-      "p50_us": 11813,
-      "p95_us": 28542,
-      "p99_us": 32645,
-      "elapsed_ms": 128272,
+      "render_callback_count": 749,
+      "p50_us": 13426,
+      "p95_us": 33367,
+      "p99_us": 38838,
+      "elapsed_ms": 125089,
       "scene_operations": 53215,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 125089,
+        "p50_us": 13426,
+        "p95_us": 33367,
+        "p99_us": 38838,
+        "scene_operations": 53215,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 5952
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 7343
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 15,
+          "render_lag_us": 7745
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 12009,
+          "render_lag_us": 38000
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 585,
+          "render_lag_us": 13273
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 9288
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 15,
+          "render_lag_us": 7715
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 22542
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 70966,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 1557,
+        "p95_us": 5948,
+        "p99_us": 8725,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 0,
+        "coalescing_rate": 0.0,
+        "elapsed_ms": 77420,
+        "input_rate_batches_per_sec": 1.5645575561610974,
+        "max_queue_depth": 1,
+        "p50_us": 10581,
+        "p95_us": 20242,
+        "p99_us": 21926,
+        "render_callbacks_observed": 120,
+        "render_rate_fps": 1.5499870834409712
+      },
+      "provenance": {
+        "android_build_variant": "release",
+        "commit_sha": "860d751a433583b4b950cf40668f20891a358577",
+        "device_abi": "aarch64",
+        "gpu_backend": "swiftshader-gles",
+        "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "sha256-52c5ad2de29f8b5d8d8bc58f9d2c72d745c51f0a65825d0e9a9083e8016b00ca",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-ubuntu-24.04-kvm-arm64-bridge",
+        "rust_profile": "release"
+      },
       "screenshot": "svelte.png",
       "screenshot_size": "1080x1920",
       "screenshot_pixels_verified": true,
       "gpu_present_latency_ms": null,
       "end_to_end_latency_ms": null,
-      "application_abi": "arm64-v8a",
-      "execution_environment": "x86_64-kvm-android-35-emulator-libndk_translation-arm64-native-bridge-swiftshader-gles"
+      "execution_environment": "x86_64-kvm-android-35-emulator-libndk_translation-arm64-release-apk-swiftshader-gles"
     },
     {
       "platform": "web",
-      "framework": "svelte",
+      "framework": "solid",
       "build_profile": "release",
       "gpui_backend": "zed-v1.30.2-gpui_web",
       "status": "PASS",
-      "ci_run_id": 46773094248,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46851155331,
+      "ci_sha": "182462f716f73e9f1044bb3b8de8c8f18464c9c1",
       "artifact": "gpui-web-official-canvas-svelte-solid",
       "source": "live-Hermes-WASM-in-browser",
       "live_hermes_vm": true,
@@ -356,13 +1215,99 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 124,
-      "p50_us": 8360,
-      "p95_us": 21800,
-      "p99_us": 24125,
-      "elapsed_ms": 3752,
-      "scene_operations": 53215,
-      "screenshot": "svelte.png",
+      "render_callback_count": 212,
+      "p50_us": 12725,
+      "p95_us": 23890,
+      "p99_us": 34630,
+      "elapsed_ms": 3998,
+      "scene_operations": 47137,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 3998,
+        "p50_us": 12725,
+        "p95_us": 23890,
+        "p99_us": 34630,
+        "scene_operations": 47137,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 5370
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 9930
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 6,
+          "render_lag_us": 16940
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 7002,
+          "render_lag_us": 18705
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 244,
+          "render_lag_us": 17855
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 30360
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 6,
+          "render_lag_us": 29095
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 30155
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 1869,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 10660,
+        "p95_us": 14090,
+        "p99_us": 16945,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 100,
+        "coalescing_rate": 0.8333333333333334,
+        "elapsed_ms": 626,
+        "input_rate_batches_per_sec": 196.07843137254903,
+        "max_queue_depth": 8,
+        "p50_us": 34940,
+        "p95_us": 42310,
+        "p99_us": 42310,
+        "render_callbacks_observed": 20,
+        "render_rate_fps": 31.94888178913738
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "182462f716f73e9f1044bb3b8de8c8f18464c9c1",
+        "device_abi": "wasm32",
+        "gpu_backend": "headless-chromium-swiftshader-webgl",
+        "gpui_backend": "zed-v1.30.2-gpui_web",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "d412d3bd851278712c20cca25d094e32641a0465",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-ubuntu-24.04-chromium-swiftshader",
+        "rust_profile": "release"
+      },
+      "screenshot": "solid.png",
       "screenshot_size": "1200x950",
       "screenshot_pixels_verified": true,
       "gpu_present_latency_ms": null,
@@ -371,12 +1316,12 @@
     },
     {
       "platform": "web",
-      "framework": "solid",
+      "framework": "svelte",
       "build_profile": "release",
       "gpui_backend": "zed-v1.30.2-gpui_web",
       "status": "PASS",
-      "ci_run_id": 46773094248,
-      "ci_sha": "fae9d6a3278d08825667b5ec1e66dbfaa67270b3",
+      "ci_run_id": 46851155331,
+      "ci_sha": "182462f716f73e9f1044bb3b8de8c8f18464c9c1",
       "artifact": "gpui-web-official-canvas-svelte-solid",
       "source": "live-Hermes-WASM-in-browser",
       "live_hermes_vm": true,
@@ -389,13 +1334,99 @@
       "initial_hermes_mutation_batches": 7,
       "total_hermes_mutation_batches": 127,
       "render_callbacks_with_pending_update": 120,
-      "render_callback_count": 124,
-      "p50_us": 8670,
-      "p95_us": 20105,
-      "p99_us": 23655,
-      "elapsed_ms": 3657,
-      "scene_operations": 47137,
-      "screenshot": "solid.png",
+      "render_callback_count": 211,
+      "p50_us": 16040,
+      "p95_us": 24675,
+      "p99_us": 41285,
+      "elapsed_ms": 4413,
+      "scene_operations": 53215,
+      "raw_framework_workload": {
+        "applied_updates": 120,
+        "elapsed_ms": 4413,
+        "p50_us": 16040,
+        "p95_us": 24675,
+        "p99_us": 41285,
+        "scene_operations": 53215,
+        "scheduled_updates": 120
+      },
+      "dynamic_workload_breakdown": [
+        {
+          "op": "counter",
+          "ops_emitted": 1,
+          "render_lag_us": 5475
+        },
+        {
+          "op": "theme_dark",
+          "ops_emitted": 1,
+          "render_lag_us": 7485
+        },
+        {
+          "op": "window_slide",
+          "ops_emitted": 15,
+          "render_lag_us": 25025
+        },
+        {
+          "op": "keyed_reorder_1000",
+          "ops_emitted": 12009,
+          "render_lag_us": 17945
+        },
+        {
+          "op": "collapse",
+          "ops_emitted": 585,
+          "render_lag_us": 7390
+        },
+        {
+          "op": "theme_light",
+          "ops_emitted": 1,
+          "render_lag_us": 32785
+        },
+        {
+          "op": "window_restore",
+          "ops_emitted": 15,
+          "render_lag_us": 37335
+        },
+        {
+          "op": "counter_restore",
+          "ops_emitted": 1,
+          "render_lag_us": 29755
+        }
+      ],
+      "matched_mutation_control": {
+        "elapsed_ms": 2118,
+        "iterations": 60,
+        "ops_per_step": 4,
+        "p50_us": 13345,
+        "p95_us": 19500,
+        "p99_us": 24370,
+        "render_samples": 60,
+        "total_ops": 240
+      },
+      "continuous_stress": {
+        "batches_submitted": 120,
+        "coalesced_updates": 101,
+        "coalescing_rate": 0.8416666666666667,
+        "elapsed_ms": 697,
+        "input_rate_batches_per_sec": 176.21145374449338,
+        "max_queue_depth": 8,
+        "p50_us": 39340,
+        "p95_us": 45620,
+        "p99_us": 45620,
+        "render_callbacks_observed": 19,
+        "render_rate_fps": 27.259684361549496
+      },
+      "provenance": {
+        "android_build_variant": null,
+        "commit_sha": "182462f716f73e9f1044bb3b8de8c8f18464c9c1",
+        "device_abi": "wasm32",
+        "gpu_backend": "headless-chromium-swiftshader-webgl",
+        "gpui_backend": "zed-v1.30.2-gpui_web",
+        "hermes_bytecode_version": 99,
+        "hermes_engine_digest": "d412d3bd851278712c20cca25d094e32641a0465",
+        "javascript_bundle": "production",
+        "runner_type": "github-hosted-ubuntu-24.04-chromium-swiftshader",
+        "rust_profile": "release"
+      },
+      "screenshot": "svelte.png",
       "screenshot_size": "1200x950",
       "screenshot_pixels_verified": true,
       "gpu_present_latency_ms": null,
@@ -421,9 +1452,9 @@
     ],
     "boundary_notes": [
       "Linux, Windows, macOS, Web, and iOS run official Zed v1.30.2 GPUI crates (including official gpui_ios on iOS Simulator + unsigned .ipa); all native targets run Hermes Lean VM (hermes-lean-sys features=['link-lean']) and typed Mutation enum with transactional batch rollback.",
-      "Android continues on community gpui-mobile (gpui-pre 0.3.6 + android-gles-only backport) with Hermes Lean VM because Zed v1.30.2 does not ship a gpui_android crate; arm64-v8a APKs ran on an x86_64 KVM Android 35 emulator via libndk_translation.so Native Bridge and SwiftShader GLES.",
-      "All 12 live cells execute Release-compiled binaries with synchronized initial-frame and per-update Render callbacks (120/120 paired samples on every platform).",
-      "All P50/P95/P99 latencies measure JSI mutation callback entry (or Web bridge entry) to GPUI Render callback; GPU submission/Present and full end-to-end latencies are null (not measured)."
+      "Android runs as a bounded independent backend on community gpui-mobile (gpui-pre 0.3.6 + android-gles-only backport) because Zed v1.30.2 does not ship gpui_android (see docs/ANDROID_GPUI_PORTING.md). Both Svelte and Solid APKs are built with signed :app:assembleRelease (verified non-debuggable via aapt2, apksigner, and dumpsys) and executed on an x86_64 KVM Android 35 emulator via libndk_translation.so Native Bridge and SwiftShader GLES.",
+      "Every cell executes HEAD-compiled HBC v99 bundles and records four explicitly separated phases: raw_framework_workload (53,215 Svelte vs 47,137 Solid ops, 120/120 Render callbacks), dynamic_workload_breakdown (8 dynamic ops), matched_mutation_control (60x4=240 identical ops), and continuous_stress (120 unthrottled batches).",
+      "All P50/P95/P99 latencies measure JSI mutation callback entry (or Web bridge entry) to GPUI Render callback; GPU submission/Present and full end-to-end latencies remain null (not measured)."
     ]
   }
 }
