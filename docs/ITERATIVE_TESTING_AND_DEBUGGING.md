@@ -6,6 +6,7 @@
 - **Authority:** Explains how to apply the accepted architecture; it does not replace the runtime or protocol specifications.
 - **Architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - **Runtime design:** [Development Runtime Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Implementation sequence:** [Agent GUI Runtime Plan](./AGENT_GUI_RUNTIME_PLAN.md)
 - **Accepted execution and acceptance plan:** [GUI Testing / Debugging Iteration Plan](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - **D0 scope-debugger experiment:** [Feasibility](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) · [Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
@@ -332,6 +333,8 @@ D0 CI remains a separate manually dispatched Linux x86_64 workflow. It must not 
 - A full GPUI E2E requires the actual GPUI host input path and a revision-consistent result.
 - A screenshot is visual evidence, not a substitute for semantic/state assertions.
 - A trace is diagnostic evidence, not an expected-outcome test.
+- A record accepted into an in-memory queue is not yet durable evidence; only a committed store record satisfies a persistence assertion.
+- A Scenario cannot pass when any evidence required by its assertions failed to persist; report the result as inconclusive or a storage/infrastructure failure.
 - A Scenario is regression coverage only after independent replay and repeated stable verification.
 - A D0 source audit is not an executable scope-debugger pass.
 - An unsupported capability remains unsupported; never fill missing evidence with inferred values.
