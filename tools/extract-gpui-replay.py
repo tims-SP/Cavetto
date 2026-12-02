@@ -5,18 +5,55 @@ The measured endpoint is a real GPUI Render callback, never GPU Present.
 """
 import argparse
 import json
+import re
 from pathlib import Path
+
+_LOGCAT_RE = re.compile(
+    r"^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+(\d+)\s+[VDIWEFA]\s+([^\s:]+): (.*)$"
+)
+
+
+def _decode_result_at(raw_lines: list[str], idx: int, prefix: str) -> dict:
+    line = raw_lines[idx]
+    buf = line[line.index(prefix) + len(prefix):].rstrip("\r\n")
+    try:
+        return json.loads(buf)
+    except json.JSONDecodeError:
+        head_match = _LOGCAT_RE.match(line)
+        if not head_match:
+            raise
+        stream_key = (head_match.group(1), head_match.group(2), head_match.group(3))
+        for j in range(idx + 1, min(len(raw_lines), idx + 64)):
+            nxt = raw_lines[j]
+            if (
+                prefix in nxt
+                or "GPUI_REPLAY_BENCH_PASS:" in nxt
+                or "GPUI_LIVE_HERMES_PASS:" in nxt
+            ):
+                break
+            cont_match = _LOGCAT_RE.match(nxt)
+            if not cont_match:
+                continue
+            if (cont_match.group(1), cont_match.group(2), cont_match.group(3)) != stream_key:
+                continue
+            buf += cont_match.group(4).rstrip("\r\n")
+            try:
+                return json.loads(buf)
+            except json.JSONDecodeError:
+                continue
+        return json.loads(buf)
+
 
 def extract(raw: str, framework: str) -> dict:
     prefix = "GPUI_REPLAY_BENCH_RESULT:"
     # macOS/iOS unified logging prepends timestamp, process and subsystem
-    # metadata before Rust log payloads. Find the marker inside each line so
-    # the same strict one-record validation works for both stdout and os_log.
-    lines = [line[line.index(prefix):].strip()
-             for line in raw.splitlines() if prefix in line]
-    if len(lines) != 1:
-        raise ValueError(f"expected exactly one real GPUI result, got {len(lines)}")
-    data = json.loads(lines[0][len(prefix):])
+    # metadata before Rust log payloads, and Android logcat wraps payloads >~4KB
+    # across multiple entries with the same (pid, tid, tag).
+    raw_lines = raw.splitlines()
+    matches = [idx for idx, line in enumerate(raw_lines) if prefix in line]
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one real GPUI result, got {len(matches)}")
+    data = _decode_result_at(raw_lines, matches[0], prefix)
     if data.get("framework") != framework:
         raise ValueError("framework mismatch")
     if data.get("schema") != "gpui-render-replay/v1":

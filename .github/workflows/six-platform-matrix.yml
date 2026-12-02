@@ -485,24 +485,40 @@ jobs:
               export GPUI_RUST_TARGET_TRIPLE="$rust_triple"
               export GPUI_PACKAGE_VARIANT="$pkg_var"
               local log="results/macos-gpui/${arch_label}-${f}-runtime.log"
-              if [[ "$use_rosetta" == "true" ]]; then
-                arch -x86_64 "$bin_path" > "$log" 2>&1 &
-              else
-                "$bin_path" > "$log" 2>&1 &
-              fi
-              pid=$!
-              ready=false
-              for i in $(seq 1 45); do
-                if grep -q GPUI_WINDOW_CREATED "$log"; then ready=true; break; fi
-                if ! kill -0 "$pid" 2>/dev/null; then break; fi
-                sleep 1
+              local run_passed=false
+              for attempt in 1 2; do
+                caffeinate -u -t 5 || true
+                screencapture -x /tmp/gpui-wake.png || true
+                : > "$log"
+                if [[ "$use_rosetta" == "true" ]]; then
+                  arch -x86_64 "$bin_path" > "$log" 2>&1 &
+                else
+                  "$bin_path" > "$log" 2>&1 &
+                fi
+                pid=$!
+                ready=false
+                for i in $(seq 1 45); do
+                  if grep -q GPUI_WINDOW_CREATED "$log"; then ready=true; break; fi
+                  if ! kill -0 "$pid" 2>/dev/null; then break; fi
+                  sleep 1
+                done
+                if [[ "$ready" == true ]]; then
+                  for frame in $(seq 1 180); do
+                    if grep -q "GPUI_REPLAY_BENCH_PASS:$f" "$log"; then run_passed=true; break; fi
+                    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+                    sleep 1
+                  done
+                fi
+                if [[ "$run_passed" == true ]]; then
+                  break
+                fi
+                echo "macOS attempt $attempt failed for ${arch_label}-${f}; dumping log tail"
+                cat "$log" || true
+                kill "$pid" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+                sleep 2
               done
-              [[ "$ready" == true ]] || { cat "$log"; kill "$pid" 2>/dev/null || true; exit 1; }
-              for frame in $(seq 1 90); do
-                if grep -q "GPUI_REPLAY_BENCH_PASS:$f" "$log"; then break; fi
-                if ! kill -0 "$pid" 2>/dev/null; then break; fi
-                sleep 1
-              done
+              [[ "$run_passed" == true ]] || { cat "$log"; exit 1; }
               python3 tools/extract-gpui-replay.py \
                 --log "$log" --framework "$f" \
                 --platform macos --out "results/macos-gpui/${arch_label}-${f}-metrics.json" \

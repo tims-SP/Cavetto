@@ -79,6 +79,51 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             self.assertEqual(report["gates"]["g3_live_cells_passed"], 1)
             self.assertIn("G1 / G2 / G3 / G5", cm.render_markdown(report))
 
+    def test_extract_gpui_replay_logcat_wrapped_json(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "extract_gpui_replay",
+            Path(__file__).resolve().parents[1] / "extract-gpui-replay.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        payload = json.dumps({
+            "schema": "gpui-render-replay/v1",
+            "platform": "android",
+            "framework": "svelte",
+            "live_hermes_vm": True,
+            "live_jsi_to_gpui": True,
+            "source": "live-Hermes-HBC-in-process",
+            "driver": "gpui-mobile-timer-repeated-framework-click-hbc",
+            "metric": "jsi_mutation_to_render_callback_us_NOT_GPU_present",
+            "initial_hermes_mutation_batches": 7,
+            "interactive_hermes_mutation_batches": 120,
+            "hermes_mutation_batches": 127,
+            "scheduled_updates": 120,
+            "applied_updates": 120,
+            "render_callbacks_with_pending_update": 120,
+            "render_callback_count": 240,
+            "p50_us": 13690,
+            "p95_us": 28815,
+            "p99_us": 30497,
+            "gpu_present_latency_ms": None,
+            "end_to_end_latency_ms": None,
+        })
+        p1, p2, p3 = payload[:80], payload[80:160], payload[160:]
+        raw = "\n".join([
+            f"12-02 13:31:56.034  2095  2125 I gpui-mobile-example: gpui_mobile_example::live_hermes: GPUI_REPLAY_BENCH_RESULT:{p1}",
+            "12-02 13:31:56.034   554   605 D OomAdjuster: Interleaved noise line",
+            f"12-02 13:31:56.035  2095  2125 I gpui-mobile-example: {p2}",
+            f"12-02 13:31:56.036  2095  2125 I gpui-mobile-example: {p3}",
+            "12-02 13:31:56.037  2095  2125 I gpui-mobile-example: gpui_mobile_example::live_hermes: GPUI_REPLAY_BENCH_PASS:svelte",
+        ])
+        parsed = mod.extract(raw, "svelte")
+        self.assertEqual(parsed["p50_us"], 13690)
+        self.assertIsNone(parsed["gpu_present_latency_ms"])
+
 
 if __name__ == "__main__":
     unittest.main()

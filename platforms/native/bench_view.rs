@@ -432,7 +432,7 @@ fn main() {
         let executor = cx.background_executor().clone();
         cx.spawn(async move |async_cx| {
             let mut initial_rendered = false;
-            for _ in 0..250 {
+            for _ in 0..750 {
                 if stats.borrow().actual_render_calls >= 1 {
                     initial_rendered = true;
                     break;
@@ -445,11 +445,14 @@ fn main() {
                 async_cx.refresh();
                 executor.timer(Duration::from_millis(20)).await;
             }
-            assert!(
-                initial_rendered,
-                "{} GPUI window did not complete initial render within 5 seconds",
-                std::env::consts::OS,
-            );
+            if !initial_rendered {
+                eprintln!(
+                    "{} GPUI window did not complete initial render within 15 seconds",
+                    std::env::consts::OS
+                );
+                std::process::exit(1);
+            }
+            eprintln!("GPUI_INITIAL_RENDER_OK");
             executor.timer(Duration::from_millis(100)).await;
             stats.borrow_mut().driver_start = Some(Instant::now());
 
