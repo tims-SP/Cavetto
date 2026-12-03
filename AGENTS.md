@@ -20,6 +20,7 @@ Do **not** read every markdown file in `docs/` up front. Follow this trace chain
 - **Single source of truth for feature metadata**: Never edit [`docs/product/feature-catalog.md`](docs/product/feature-catalog.md) by hand, and never duplicate status/dependency/code-path tables inside `docs/product/features/FTR-*.md`.
 
 - **Host-first platform APIs**: application-facing TS/JS APIs must expose real host capabilities and preserve native platform differences; do not add a generic cross-platform service facade, Capability API or Provider Registry pre-emptively ([`docs/PLATFORM_NATIVE_API_DESIGN.md`](docs/PLATFORM_NATIVE_API_DESIGN.md)). This does not prohibit the bounded shared Scene/Mutation, framework renderer or internal bridge/control protocols; those must stay within their existing responsibilities.
+- **Preserve the exception boundaries**: the GPUI Network Gateway is the accepted controlled HTTP/HTTPS egress path ([`docs/NETWORK_GATEWAY_DESIGN.md`](docs/NETWORK_GATEWAY_DESIGN.md)); existing Debug Providers, Framework Inspection Adapters and Test Control providers remain valid within their bounded responsibilities. Do not generalize either into a universal OS Capability/Provider system.
 
 ## 3. Definition of done for feature & documentation updates
 
