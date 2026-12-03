@@ -852,6 +852,196 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.process.started"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/runtimeStarted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.process.stopped"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/runtimeStopped"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.process.recovered"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/runtimeRecovered"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.session.attached"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/sessionAttached"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.session.detached"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/sessionDetached"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.lease.acquired"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/leaseAcquired"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.lease.renewed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/leaseRenewed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.lease.released"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/leaseReleased"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.lease.fenced"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/leaseFenced"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.capture_policy.changed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/capturePolicyChanged"
+          }
+        }
+      }
     }
   ]
 }
