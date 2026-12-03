@@ -38,6 +38,8 @@ The target development architecture extends the same GPUI/Hermes runtime with se
 - [Remote debugging for Agent](docs/REMOTE_DEBUGGING_DESIGN.md)
 - [Agent GUI runtime architecture](docs/AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - [Host-first platform API design](docs/PLATFORM_NATIVE_API_DESIGN.md)
+- [Network Gateway design](docs/NETWORK_GATEWAY_DESIGN.md)
+- [Platform capability investigation inventory](docs/PLATFORM_CAPABILITY_INVENTORY.md)
 - [Framework Host contract](docs/FRAMEWORK_HOST_CONTRACT.md)
 - [Development Runtime design](docs/DEVELOPMENT_RUNTIME_DESIGN.md)
 - [Persistent evidence store design](docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md)
