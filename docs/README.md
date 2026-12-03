@@ -17,6 +17,8 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 |---|---|---|
 | [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](AGENT_GUI_RUNTIME_ARCHITECTURE.md) | Top-level target architecture and non-negotiable constraints | Design accepted; implementation pending |
 | [`PLATFORM_NATIVE_API_DESIGN.md`](PLATFORM_NATIVE_API_DESIGN.md) | Normative Host-first rule for application-facing OS, device, browser-host and platform-service APIs; preserves native semantics and makes adapters optional | Accepted architectural principle |
+| [`NETWORK_GATEWAY_DESIGN.md`](NETWORK_GATEWAY_DESIGN.md) | Application HTTP/HTTPS egress boundary; native reqwest, browser Fetch, URL scope, redirect checks, streaming and cancellation | Accepted architecture direction; implementation pending |
+| [`PLATFORM_CAPABILITY_INVENTORY.md`](PLATFORM_CAPABILITY_INVENTORY.md) | Research navigation list distinguishing decided platform topics from topics still requiring concrete requirements and host investigation | Research inventory; no API decisions implied |
 | [`FRAMEWORK_HOST_CONTRACT.md`](FRAMEWORK_HOST_CONTRACT.md) | Retained Scene element, property, layout, geometry, and event contract | Proposed v0.1 contract |
 | [`GUI_CONTRACT_SPEC.md`](GUI_CONTRACT_SPEC.md) | Semantic UI projection (GCP 0.1) and boundary with Development Runtime | Proposed v0.1 contract |
 | [`DEVELOPMENT_RUNTIME_DESIGN.md`](DEVELOPMENT_RUNTIME_DESIGN.md) | Inspection, Debug Providers, Test Control, Trace, Scenario IR, Protocol | Accepted design direction |
