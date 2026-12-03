@@ -22,7 +22,7 @@ Owns the single versioned Development Runtime control protocol and all external 
 - `FTR-IFC-004`: Test SDK client sharing identical validation, leases, and receipts (`P6`, `D7`).
 
 ### Cloud Diagnostics
-- `FTR-IFC-005`: Ephemeral Tailscale + public-key-only `sshd` cloud runner debugging workflow (`.github/workflows/ssh-debug.yml`).
+- `FTR-IFC-005`: Ephemeral Tailscale + public-key-only `sshd` cloud runner debugging workflow (`.github/workflows/ssh-debug.yml`, runbook: [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)).
 
 ### Catalog & Traceability Tooling
 - `FTR-IFC-006`: Single-source-of-truth feature catalog validation (`schemas/docs/0.1/catalog.schema.json`, DAG/symmetry/path/link checks), read-only Markdown index generation, and CI drift gate (`tools/docs_catalog.py`).
@@ -31,5 +31,6 @@ Owns the single versioned Development Runtime control protocol and all external 
 
 - [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](../../AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
+- [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)
 - [`schemas/agent/0.2/operation-result.schema.json`](../../../schemas/agent/0.2/operation-result.schema.json)
 - [`AGENT_GUI_RUNTIME_PLAN.md`](../../AGENT_GUI_RUNTIME_PLAN.md) (`P6`, `P7`, `D7`, `RD2–RD3`)

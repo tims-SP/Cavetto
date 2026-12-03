@@ -1463,7 +1463,7 @@
       "title": "Interactive CI Runner SSH Diagnostics",
       "domain": "DOM-IFC",
       "capability": "Cloud Diagnostics",
-      "summary": "Ephemeral Tailscale + public-key-only native sshd session workflow across macos-15, ubuntu-24.04, ubuntu-24.04-arm, and windows-latest.",
+      "summary": "Ephemeral Tailscale + public-key-only native sshd session workflow across macos-15, ubuntu-24.04, ubuntu-24.04-arm, and windows-latest (runbook: docs/SSH_DEBUG_GUIDE.md).",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -1485,6 +1485,7 @@
         ".github/workflows/ssh-debug.yml"
       ],
       "evidence": [
+        "docs/SSH_DEBUG_GUIDE.md",
         "Run 46987028728 (macos-15)",
         "Run 46992486979 (ubuntu-24.04)",
         "Run 46992491684 (ubuntu-24.04-arm)",

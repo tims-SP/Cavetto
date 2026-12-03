@@ -35,7 +35,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) | Source/API audit for pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` |
 | [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for D0 synchronous scope-capture proof |
 
-## 4. Platform Decisions & Benchmark Evidence Reports
+## 4. Platform Decisions, Runbooks & Benchmark Evidence Reports
 
 | Document | Role |
 |---|---|
@@ -44,6 +44,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`ANDROID_GPUI_PORTING.md`](ANDROID_GPUI_PORTING.md) | Bounded `gpui-mobile` (`gpui-pre 0.3.6`) boundary and future `gpui_android` blueprint |
 | [`R07_MACOS_LATENCY_ROOT_CAUSE.md`](R07_MACOS_LATENCY_ROOT_CAUSE.md) | Root cause & `CVDisplayLink` fallback for headless macOS `CAMetalDisplayLink` stalls |
 | [`T4_GPU_PRESENT_VALIDATION.md`](T4_GPU_PRESENT_VALIDATION.md) | Empirical Metal `T4` probe findings on headless macOS VM and iOS Simulator |
+| [`SSH_DEBUG_GUIDE.md`](SSH_DEBUG_GUIDE.md) | Reusable Tailscale + public-key-only OpenSSH runner debugging runbook |
 
 ## 5. Archived / Superseded Documents
 
