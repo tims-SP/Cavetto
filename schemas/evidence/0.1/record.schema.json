@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gpui-runtime-lab.invalid/schemas/evidence/0.1/record.schema.json",
+  "title": "GPUI Runtime Evidence Record 0.1",
+  "type": "object",
+  "required": ["envelope_version", "record_id", "record_kind", "event_name", "payload_version", "occurred_at", "producer", "origin", "context", "capture", "persistence_class", "payload"],
+  "properties": {
+    "envelope_version": { "const": 1 },
+    "record_id": { "type": "string", "minLength": 1 },
+    "record_kind": { "enum": ["span", "event", "log", "observation"] },
+    "event_name": { "type": "string", "minLength": 1 },
+    "payload_version": { "type": "integer", "minimum": 1 },
+    "occurred_at": { "$ref": "#/$defs/occurredAt" },
+    "observed_at_utc": { "type": "string", "format": "date-time" },
+    "producer": { "$ref": "#/$defs/producer" },
+    "origin": { "$ref": "#/$defs/origin" },
+    "context": { "$ref": "#/$defs/context" },
+    "intervention": { "$ref": "#/$defs/intervention" },
+    "capture": { "$ref": "#/$defs/capture" },
+    "persistence_class": { "enum": ["best_effort", "durable", "critical"] },
+    "payload": { "type": "object" }
+  },
+  "$defs": {
+    "occurredAt": {
+      "type": "object",
+      "required": ["wall_time_utc", "monotonic_ns", "clock_id"],
+      "properties": {
+        "wall_time_utc": { "type": "string", "format": "date-time" },
+        "monotonic_ns": { "type": "string", "pattern": "^[0-9]+$" },
+        "clock_id": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "producer": {
+      "type": "object",
+      "required": ["producer_id", "instance_id", "kind", "scope", "sequence"],
+      "properties": {
+        "producer_id": { "type": "string", "minLength": 1 },
+        "instance_id": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["runtime", "gpui", "hermes", "framework", "application_provider", "test_control", "platform", "debugger"] },
+        "scope": { "type": "string", "minLength": 1 },
+        "sequence": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "origin": {
+      "type": "object",
+      "required": ["actor", "channel"],
+      "properties": {
+        "actor": { "enum": ["user", "agent", "application", "runtime", "test_runner", "platform"] },
+        "channel": { "enum": ["gpui_ui", "cli", "mcp", "test_sdk", "deep_link", "framework_internal", "runtime_internal", "platform_callback"] }
+      },
+      "additionalProperties": false
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "runtime_process_instance_id": { "type": "string", "minLength": 1 },
+        "session_id": { "type": "string", "minLength": 1 },
+        "generation_id": { "type": "string", "minLength": 1 },
+        "operation_id": { "type": "string", "minLength": 1 },
+        "scenario_run_id": { "type": "string", "minLength": 1 },
+        "trace": {
+          "type": "object",
+          "required": ["trace_id", "span_id"],
+          "properties": {
+            "trace_id": { "type": "string", "minLength": 1 },
+            "span_id": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervention": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["fixture", "dependency_override", "fault", "hook", "route_test_entry", "debugger_edit"] },
+        "id": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "capture": {
+      "type": "object",
+      "required": ["policy_id", "level"],
+      "properties": {
+        "policy_id": { "type": "string", "minLength": 1 },
+        "level": { "enum": ["off", "lifecycle", "selected", "verbose"] }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
