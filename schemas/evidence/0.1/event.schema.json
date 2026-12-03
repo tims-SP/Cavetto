@@ -1,0 +1,1145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gpui-runtime-lab.invalid/schemas/evidence/0.1/event.schema.json",
+  "title": "GPUI Runtime Evidence Event Payloads 0.1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/runtimeStarted"
+    },
+    {
+      "$ref": "#/$defs/runtimeStopped"
+    },
+    {
+      "$ref": "#/$defs/runtimeRecovered"
+    },
+    {
+      "$ref": "#/$defs/sessionAttached"
+    },
+    {
+      "$ref": "#/$defs/sessionDetached"
+    },
+    {
+      "$ref": "#/$defs/leaseAcquired"
+    },
+    {
+      "$ref": "#/$defs/leaseRenewed"
+    },
+    {
+      "$ref": "#/$defs/leaseReleased"
+    },
+    {
+      "$ref": "#/$defs/leaseFenced"
+    },
+    {
+      "$ref": "#/$defs/capturePolicyChanged"
+    },
+    {
+      "$ref": "#/$defs/operationAccepted"
+    },
+    {
+      "$ref": "#/$defs/faultTriggered"
+    },
+    {
+      "$ref": "#/$defs/causalLink"
+    },
+    {
+      "$ref": "#/$defs/routeChanged"
+    },
+    {
+      "$ref": "#/$defs/scenarioStarted"
+    },
+    {
+      "$ref": "#/$defs/scenarioTerminal"
+    },
+    {
+      "$ref": "#/$defs/assertion"
+    },
+    {
+      "$ref": "#/$defs/gpuiInput"
+    },
+    {
+      "$ref": "#/$defs/sceneCommitted"
+    },
+    {
+      "$ref": "#/$defs/frameCompleted"
+    },
+    {
+      "$ref": "#/$defs/frameworkFlush"
+    },
+    {
+      "$ref": "#/$defs/captureLoss"
+    },
+    {
+      "$ref": "#/$defs/operationStageCompleted"
+    },
+    {
+      "$ref": "#/$defs/operationStageFailed"
+    },
+    {
+      "$ref": "#/$defs/operationStageTimedOut"
+    },
+    {
+      "$ref": "#/$defs/operationStageUnsupported"
+    },
+    {
+      "$ref": "#/$defs/intervention_activation_requested"
+    },
+    {
+      "$ref": "#/$defs/intervention_activated"
+    },
+    {
+      "$ref": "#/$defs/intervention_activation_failed"
+    },
+    {
+      "$ref": "#/$defs/intervention_deactivation_requested"
+    },
+    {
+      "$ref": "#/$defs/intervention_deactivated"
+    },
+    {
+      "$ref": "#/$defs/intervention_deactivation_failed"
+    },
+    {
+      "$ref": "#/$defs/hookConfig"
+    }
+  ],
+  "$defs": {
+    "operationAccepted": {
+      "type": "object",
+      "required": [
+        "operation_kind",
+        "request_id"
+      ],
+      "properties": {
+        "operation_kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deadline_utc": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "operationStage": {
+      "type": "object",
+      "required": [
+        "stage"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "InputAccepted",
+            "HostDispatchComplete",
+            "FrameworkFlushComplete",
+            "SceneCommitComplete",
+            "LayoutComplete",
+            "FrameComplete",
+            "DomainComplete"
+          ]
+        },
+        "stage_reference": {
+          "type": "string"
+        },
+        "scene_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_id": {
+          "type": "string"
+        },
+        "failure_class": {
+          "type": "string"
+        },
+        "error_code": {
+          "type": "string"
+        },
+        "deadline_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "capability_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervention": {
+      "type": "object",
+      "required": [
+        "intervention_kind",
+        "intervention_id",
+        "scope",
+        "configuration_hash"
+      ],
+      "properties": {
+        "intervention_kind": {
+          "enum": [
+            "fixture",
+            "dependency_override",
+            "fault_profile",
+            "hook"
+          ]
+        },
+        "intervention_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object"
+        },
+        "configuration_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "enum": [
+            "activation_requested",
+            "activated",
+            "activation_failed",
+            "deactivation_requested",
+            "deactivated",
+            "deactivation_failed"
+          ]
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "faultTriggered": {
+      "type": "object",
+      "required": [
+        "fault_id",
+        "fault_profile_id",
+        "rule_id",
+        "dependency_call_span_id",
+        "effect"
+      ],
+      "properties": {
+        "fault_id": {
+          "type": "string"
+        },
+        "fault_profile_id": {
+          "type": "string"
+        },
+        "rule_id": {
+          "type": "string"
+        },
+        "dependency_call_span_id": {
+          "type": "string"
+        },
+        "effect": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "causalLink": {
+      "type": "object",
+      "required": [
+        "link_id",
+        "source",
+        "target",
+        "relation"
+      ],
+      "properties": {
+        "link_id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "object",
+          "required": [
+            "kind",
+            "id"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "record",
+                "span",
+                "operation",
+                "scenario"
+              ]
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "target": {
+          "type": "object",
+          "required": [
+            "kind",
+            "id"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "record",
+                "span",
+                "operation",
+                "scenario"
+              ]
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "relation": {
+          "enum": [
+            "scheduled",
+            "triggered",
+            "caused",
+            "awaited",
+            "derived_from",
+            "observed_after"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "routeChanged": {
+      "type": "object",
+      "required": [
+        "previous_route_id",
+        "current_route_id",
+        "entry_mode",
+        "transition_id"
+      ],
+      "properties": {
+        "previous_route_id": {
+          "type": "string"
+        },
+        "current_route_id": {
+          "type": "string"
+        },
+        "entry_mode": {
+          "enum": [
+            "user_navigation",
+            "deep_link",
+            "test_entry"
+          ]
+        },
+        "transition_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "scenarioStarted": {
+      "type": "object",
+      "required": [
+        "scenario_id",
+        "scenario_version",
+        "run_id"
+      ],
+      "properties": {
+        "scenario_id": {
+          "type": "string"
+        },
+        "scenario_version": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "scenarioTerminal": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "outcome",
+        "evidence_status",
+        "required_evidence_committed"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "passed",
+            "failed",
+            "inconclusive",
+            "unsupported",
+            "timed_out",
+            "infrastructure_failed"
+          ]
+        },
+        "evidence_status": {
+          "enum": [
+            "pending",
+            "committed",
+            "incomplete",
+            "failed"
+          ]
+        },
+        "required_evidence_committed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "assertion": {
+      "type": "object",
+      "required": [
+        "assertion_id",
+        "run_id",
+        "status",
+        "evidence_refs"
+      ],
+      "properties": {
+        "assertion_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "inconclusive",
+            "unsupported",
+            "not_run"
+          ]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expected_summary": {
+          "type": "object"
+        },
+        "actual_summary": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gpuiInput": {
+      "type": "object",
+      "required": [
+        "host_event_id",
+        "input_kind",
+        "scene_revision"
+      ],
+      "properties": {
+        "host_event_id": {
+          "type": "string"
+        },
+        "input_kind": {
+          "type": "string"
+        },
+        "target_element_id": {
+          "type": "string"
+        },
+        "scene_revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "sceneCommitted": {
+      "type": "object",
+      "required": [
+        "scene_revision",
+        "previous_revision",
+        "mutation_count"
+      ],
+      "properties": {
+        "scene_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "previous_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mutation_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "frameCompleted": {
+      "type": "object",
+      "required": [
+        "frame_id",
+        "scene_revision",
+        "render_generation",
+        "frame_result"
+      ],
+      "properties": {
+        "frame_id": {
+          "type": "string"
+        },
+        "scene_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "render_generation": {
+          "type": "string"
+        },
+        "frame_result": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "frameworkFlush": {
+      "type": "object",
+      "required": [
+        "framework_id",
+        "flush_id",
+        "scene_revision"
+      ],
+      "properties": {
+        "framework_id": {
+          "type": "string"
+        },
+        "flush_id": {
+          "type": "string"
+        },
+        "scene_revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "captureLoss": {
+      "type": "object",
+      "required": [
+        "producer_instance_id",
+        "window_start",
+        "window_end",
+        "counts_by_reason"
+      ],
+      "properties": {
+        "producer_instance_id": {
+          "type": "string"
+        },
+        "window_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "window_end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "counts_by_reason": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "runtimeStarted": {
+      "type": "object",
+      "required": [
+        "runtime_build_id",
+        "target_descriptor",
+        "capabilities"
+      ],
+      "properties": {
+        "runtime_build_id": {
+          "type": "string"
+        },
+        "target_descriptor": {
+          "type": "object"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "runtimeStopped": {
+      "type": "object",
+      "required": [
+        "shutdown_reason",
+        "final_store_sequence"
+      ],
+      "properties": {
+        "shutdown_reason": {
+          "type": "string"
+        },
+        "final_store_sequence": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "runtimeRecovered": {
+      "type": "object",
+      "required": [
+        "previous_process_instance_id",
+        "recovery_result"
+      ],
+      "properties": {
+        "previous_process_instance_id": {
+          "type": "string"
+        },
+        "recovery_result": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sessionAttached": {
+      "type": "object",
+      "required": [
+        "session_id",
+        "generation_id",
+        "role"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "generation_id": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sessionDetached": {
+      "type": "object",
+      "required": [
+        "session_id",
+        "detach_reason"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "detach_reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "leaseAcquired": {
+      "type": "object",
+      "required": [
+        "lease_epoch",
+        "holder_instance_id",
+        "expires_at_utc"
+      ],
+      "properties": {
+        "lease_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "holder_instance_id": {
+          "type": "string"
+        },
+        "expires_at_utc": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "leaseRenewed": {
+      "type": "object",
+      "required": [
+        "lease_epoch",
+        "expires_at_utc"
+      ],
+      "properties": {
+        "lease_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expires_at_utc": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "leaseReleased": {
+      "type": "object",
+      "required": [
+        "lease_epoch",
+        "release_reason"
+      ],
+      "properties": {
+        "lease_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "release_reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "leaseFenced": {
+      "type": "object",
+      "required": [
+        "rejected_epoch",
+        "current_epoch",
+        "rejection_reason"
+      ],
+      "properties": {
+        "rejected_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "current_epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rejection_reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "capturePolicyChanged": {
+      "type": "object",
+      "required": [
+        "policy_id",
+        "scope",
+        "previous_policy_id",
+        "new_policy_id"
+      ],
+      "properties": {
+        "policy_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object"
+        },
+        "previous_policy_id": {
+          "type": "string"
+        },
+        "new_policy_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "operationStageCompleted": {
+      "type": "object",
+      "required": [
+        "stage"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "InputAccepted",
+            "HostDispatchComplete",
+            "FrameworkFlushComplete",
+            "SceneCommitComplete",
+            "LayoutComplete",
+            "FrameComplete",
+            "DomainComplete"
+          ]
+        },
+        "stage_reference": {
+          "type": "string"
+        },
+        "scene_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "operationStageFailed": {
+      "type": "object",
+      "required": [
+        "stage",
+        "failure_class",
+        "error_code"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "InputAccepted",
+            "HostDispatchComplete",
+            "FrameworkFlushComplete",
+            "SceneCommitComplete",
+            "LayoutComplete",
+            "FrameComplete",
+            "DomainComplete"
+          ]
+        },
+        "failure_class": {
+          "type": "string"
+        },
+        "error_code": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "operationStageTimedOut": {
+      "type": "object",
+      "required": [
+        "stage",
+        "deadline_utc",
+        "timeout_ms"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "InputAccepted",
+            "HostDispatchComplete",
+            "FrameworkFlushComplete",
+            "SceneCommitComplete",
+            "LayoutComplete",
+            "FrameComplete",
+            "DomainComplete"
+          ]
+        },
+        "deadline_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "operationStageUnsupported": {
+      "type": "object",
+      "required": [
+        "stage",
+        "capability_id",
+        "reason"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "InputAccepted",
+            "HostDispatchComplete",
+            "FrameworkFlushComplete",
+            "SceneCommitComplete",
+            "LayoutComplete",
+            "FrameComplete",
+            "DomainComplete"
+          ]
+        },
+        "capability_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervention_activation_requested": {
+      "type": "object",
+      "required": [
+        "intervention_kind",
+        "intervention_id",
+        "scope",
+        "configuration_hash",
+        "phase"
+      ],
+      "properties": {
+        "intervention_kind": {
+          "enum": [
+            "fixture",
+            "dependency_override",
+            "fault_profile",
+            "hook"
+          ]
+        },
+        "intervention_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object"
+        },
+        "configuration_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "const": "activation_requested"
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervention_activated": {
+      "type": "object",
+      "required": [
+        "intervention_kind",
+        "intervention_id",
+        "scope",
+        "configuration_hash",
+        "phase"
+      ],
+      "properties": {
+        "intervention_kind": {
+          "enum": [
+            "fixture",
+            "dependency_override",
+            "fault_profile",
+            "hook"
+          ]
+        },
+        "intervention_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object"
+        },
+        "configuration_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "const": "activated"
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervention_activation_failed": {
+      "type": "object",
+      "required": [
+        "intervention_kind",
+        "intervention_id",
+        "scope",
+        "configuration_hash",
+        "phase"
+      ],
+      "properties": {
+        "intervention_kind": {
+          "enum": [
+            "fixture",
+            "dependency_override",
+            "fault_profile",
+            "hook"
+          ]
+        },
+        "intervention_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object"
+        },
+        "configuration_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "const": "activation_failed"
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervention_deactivation_requested": {
+      "type": "object",
+      "required": [
+        "intervention_kind",
+        "intervention_id",
+        "scope",
+        "configuration_hash",
+        "phase"
+      ],
+      "properties": {
+        "intervention_kind": {
+          "enum": [
+            "fixture",
+            "dependency_override",
+            "fault_profile",
+            "hook"
+          ]
+        },
+        "intervention_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object"
+        },
+        "configuration_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "const": "deactivation_requested"
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervention_deactivated": {
+      "type": "object",
+      "required": [
+        "intervention_kind",
+        "intervention_id",
+        "scope",
+        "configuration_hash",
+        "phase"
+      ],
+      "properties": {
+        "intervention_kind": {
+          "enum": [
+            "fixture",
+            "dependency_override",
+            "fault_profile",
+            "hook"
+          ]
+        },
+        "intervention_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object"
+        },
+        "configuration_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "const": "deactivated"
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervention_deactivation_failed": {
+      "type": "object",
+      "required": [
+        "intervention_kind",
+        "intervention_id",
+        "scope",
+        "configuration_hash",
+        "phase"
+      ],
+      "properties": {
+        "intervention_kind": {
+          "enum": [
+            "fixture",
+            "dependency_override",
+            "fault_profile",
+            "hook"
+          ]
+        },
+        "intervention_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object"
+        },
+        "configuration_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "const": "deactivation_failed"
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "hookConfig": {
+      "type": "object",
+      "required": [
+        "hook_id",
+        "hook_version"
+      ],
+      "properties": {
+        "hook_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hook_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configuration_hash": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

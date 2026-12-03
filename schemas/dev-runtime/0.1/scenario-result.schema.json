@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gpui-runtime-lab.invalid/schemas/dev-runtime/0.1/scenario-result.schema.json",
+  "title": "GPUI Development Runtime Scenario Result",
+  "type": "object",
+  "required": [
+    "scenarioId",
+    "runId",
+    "outcome",
+    "summary",
+    "assertions",
+    "evidence"
+  ],
+  "properties": {
+    "scenarioId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "runId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scenarioVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "outcome": {
+      "enum": [
+        "passed",
+        "failed",
+        "inconclusive",
+        "unsupported",
+        "timed_out",
+        "infrastructure_failed"
+      ]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "assertions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "assertionId",
+          "status"
+        ],
+        "properties": {
+          "assertionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "inconclusive",
+              "unsupported",
+              "not_run"
+            ]
+          },
+          "expected": {},
+          "actual": {},
+          "evidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "completedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "evidence": {
+      "$ref": "./evidence-status.schema.json"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "passed"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "assertions": {
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "passed"
+                }
+              }
+            }
+          },
+          "evidence": {
+            "required": [
+              "status",
+              "requiredForPass"
+            ],
+            "properties": {
+              "status": {
+                "const": "committed"
+              },
+              "requiredForPass": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

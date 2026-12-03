@@ -9,3 +9,6 @@ results/
 __pycache__/
 *.pyc
 
+# Locally staged, receipt-verified Hermes debug engine and paired host compiler.
+/linux/Frameworks-vanilla/
+/tools/hermes-vanilla/

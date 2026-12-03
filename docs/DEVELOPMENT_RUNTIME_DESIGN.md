@@ -1,0 +1,754 @@
+# GPUI Development Runtime — Design
+
+- **Status:** Proposed architecture; implementation not started
+- **Version:** 0.5
+- **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
+- **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
+- **Iteration workflow:** [Iterative Testing and Debugging Guide](./ITERATIVE_TESTING_AND_DEBUGGING.md)
+- **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
+- **Authority:** Subordinate to [AGENT_GUI_RUNTIME_ARCHITECTURE.md](./AGENT_GUI_RUNTIME_ARCHITECTURE.md); implementation sequencing is defined in [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md).
+- **Scope:** Self-owned development inspection, debugging, test control, exploration trace and regression scenario capabilities for Hermes-hosted frameworks rendered by GPUI.
+
+## 1. Purpose
+
+Build one development runtime for inspecting and controlling a live GPUI application. It supports three related workflows without creating separate execution engines:
+
+1. **Development and debugging:** inspect framework state, application objects, execution state, diagnostics and state changes.
+2. **Exploration and testing:** interact with the actual GPUI host, prepare fixtures, replace dependencies, inject controlled failures and verify multiple outcomes.
+3. **Learning and regression:** capture exploration traces, turn selected behavior into independent scenarios, replay them and promote stable scenarios into repository tests.
+
+The runtime is deterministic infrastructure, not an LLM, planner or autonomous Agent. An external person or Agent chooses the next action.
+
+## 2. Non-negotiable design constraints
+
+1. There is one Rust-owned runtime core and one operation model.
+2. CLI, MCP and Test SDK are adapters over that core and its versioned protocol. They do not implement separate GUI, state or test engines.
+3. Frameworks retain their own rendering, reactivity, lifecycle and event semantics. The runtime normalizes inspection results; it does not replace framework internals with one synthetic reactive system.
+4. The GPUI Host Renderer remains the only path for real UI rendering and input. Inspection or test control must not bypass it to manufacture UI outcomes.
+5. State inspection is read-only by default. Fixture preparation, dependency replacement and UI actions are distinct operations with distinct provenance.
+6. All interventions are typed, scoped, permission-checked and traceable.
+7. Debug and test features are opt-in development capabilities. Release builds do not expose their control surface.
+8. Unsupported or unavailable information is represented explicitly. The runtime must not invent values, infer missing execution stages or silently downgrade assertions.
+9. Keep the implementation bounded. No arbitrary code execution, arbitrary JSI calls, arbitrary Rust closures, shell access or unrestricted heap serialization through the development protocol.
+
+### Explicit exclusions
+
+This project will implement its own inspection, diagnostics, debugging and test-control runtime. It will not integrate or depend on third-party framework DevTools, browser DevTools, CDP, Playwright, Appium, WebDriver or Selenium. This includes Vue DevTools, React DevTools, Solid DevTools and Svelte DevTools.
+
+External tools and projects may be studied for concepts or public implementation details, but they are not runtime dependencies, product components or required development services. Do not add an adapter or bridge to one of those tools as a substitute for the project's own implementation.
+
+## 3. System architecture
+
+The Development Runtime is a set of services inside the existing GPUI Agent Runtime boundary. It is not a second GUI runtime, a second Scene tree or a separate application process.
+
+~~~text
+Human / External Agent
+       |
+  +----+--------------------+
+  |           |             |
+ CLI         MCP        Test SDK
+  |           |             |
+  +-----------+-------------+
+              |
+    Versioned Development
+       Runtime Protocol
+              |
+    Rust Development Runtime
+    (inside GPUI application)
+              |
+  +-----------+------------------------------+
+  |           |            |                 |
+Session   Inspection   Test Control      Scenario
+ & Lease   & Tracking   & Providers       Engine
+  |           |            |                 |
+  +-----------+------------+-----------------+
+              |
+        Runtime Adapters
+   +----------+-------------+
+   |          |             |
+ Hermes   Framework      Application
+ Debug    Inspection     Debug Providers
+ ABI      Adapters       (JS / Rust)
+   |          |             |
+   +----------+-------------+
+              |
+     Existing Runtime Path
+ Hermes <-> Framework Adapter <-> Shared Scene
+                                     |
+                           GPUI Host Renderer
+                                     |
+                           Real GPUI Window/Input
+~~~
+
+### 3.1 Reuse existing runtime responsibilities
+
+- GPUI continues to own window lifecycle, layout, hit testing, focus, input dispatch and rendering.
+- The GPUI Framework Host Renderer continues to map committed Scene revisions to actual GPUI elements.
+- Hermes remains the JavaScript VM and owns JavaScript execution and framework callbacks.
+- Framework Renderer Adapters continue translating framework mutations into the shared Scene.
+- The Development Runtime observes and controls these existing boundaries through typed interfaces. It must not create a parallel UI tree or directly synthesize application results.
+
+### 3.2 Core services
+
+| Service | Responsibility |
+|---|---|
+| Session and Lease | Session identity, app generation, controller ownership and permissions |
+| Inspection | Registry, object handles, typed values, expansion and snapshots |
+| Scope Debugging | Paused execution frames, scopes and local-variable access when supported |
+| Change Tracking | Watch, diff, bounded history and change provenance |
+| Execution Trace | Correlate input, callbacks, business work, dependencies, Scene commits and frames |
+| Persistent Evidence Store | Persist typed development/test evidence in one local SQLite store per Project + Target Environment; each Runtime Process Instance owns a writer lane; expose bounded queries through the shared protocol |
+| Test Control | Fixture, Mock, Hook, Route and controlled fault injection |
+| Synchronization | Stage-aware barriers, deadlines, cancellation and operation receipts |
+| Scenario Engine | Scenario IR validation, setup, execution, assertions, replay and promotion |
+| Protocol Adapters | CLI, MCP and Test SDK access to the same core capabilities |
+
+These are logical service boundaries. They do not require one crate per row. Crate and module boundaries should follow the existing workspace after code-level inspection.
+
+## 4. State and inspection model
+
+The runtime distinguishes state by ownership and acquisition method. A single undifferentiated JSON dump is not sufficient.
+
+| State domain | Examples | Authoritative source |
+|---|---|---|
+| Runtime State | Hermes VM status, thread ownership, queues, app generation | Rust Runtime |
+| UI State | Scene nodes, committed revision, host layout, focus | Scene and GPUI Host Renderer |
+| Framework State | Components, reactive values, framework scheduling state | Framework Inspection Adapter |
+| Application State | Controllers, services, domain objects and app-defined diagnostics | Application Debug Provider |
+| Execution State | Operation, callback delivery, queue stages, frame completion | Execution Trace / Runtime |
+| Route State | Current route, parameters, stack and navigation history | Application Route Provider |
+| Mock State | Active overrides, call history and fault profiles | Test Control |
+| Hook State | Registered hooks, enablement and invocation history | Test Control |
+| Environment State | Window dimensions, scale factor, target capabilities | GPUI Platform / Runtime |
+
+A provider may report only the state it can safely and accurately expose. Optional application state must not be confused with universally available runtime state.
+
+### 4.1 Module-root registration
+
+Application code registers meaningful module roots, not every individual variable.
+
+~~~typescript
+gpui.debug.registerModule("player", player);
+gpui.debug.registerModule("router", router);
+gpui.debug.registerModule("auth", authService);
+~~~
+
+The Inspector expands supported object fields on demand. A module registration identifies a root and its access policy; it does not promise that every nested value is introspectable.
+
+Rust modules use an explicit diagnostic provider rather than assuming general runtime reflection.
+
+~~~rust
+trait DebugStateProvider {
+    fn debug_snapshot(&self) -> DebugValue;
+}
+~~~
+
+The exact API and ownership model must be settled during implementation. Snapshots must not expose borrowed references beyond their valid lifetime.
+
+### 4.2 Typed DebugValue model
+
+Inspection results use a versioned typed value model instead of arbitrary serialized JavaScript objects.
+
+| Kind | Meaning |
+|---|---|
+| Null / Boolean / Number / String | Primitive value |
+| Object | Expandable object handle |
+| Array | Expandable, pageable collection |
+| Function | Function metadata only; never invoked by inspection |
+| Reference | Previously visited object or circular reference |
+| Native | Native object with an explicitly registered inspector |
+| Accessor | Getter/setter metadata; accessor is not evaluated by default |
+| Redacted | Value intentionally hidden by policy |
+| Unavailable | Provider cannot safely retrieve the value |
+| OutOfScope | Variable is no longer in the active lexical scope |
+| OptimizedOut | Compiler/runtime no longer retains the value |
+| NotCaptured | Required debug metadata or capture was not enabled |
+
+Object handles are scoped to a session, app generation and provider lifetime. They are not durable object identities and must be invalidated when their owning generation ends.
+
+### 4.3 Object inspection operations
+
+The common operation family is:
+
+- inspect.catalog — enumerate registered modules and providers.
+- inspect.read — read a module or object summary.
+- inspect.expand — read selected fields or array pages.
+- inspect.watch — subscribe to supported changes.
+- inspect.diff — compare two supported snapshots.
+- inspect.history — read retained change records.
+
+Required behavior:
+
+- Expand lazily; do not serialize the whole heap.
+- Use object handles to avoid repeatedly sending the same object graph.
+- Support pagination for arrays and large collections.
+- Detect circular references.
+- Never invoke functions as part of inspection.
+- Do not evaluate getters by default. Proxy reflection may execute user-defined traps; providers must declare when expansion is unsafe or unavailable.
+- Apply field-level redaction before values leave the provider boundary.
+- Report unsupported native objects and proxies explicitly.
+- Bound depth, item count, payload size and traversal time.
+
+### 4.4 Framework Inspection Adapters
+
+Renderer and Inspection are separate adapter responsibilities:
+
+~~~text
+Framework Adapter
+  +-- Renderer Adapter
+  |     Framework mutations -> Shared Scene
+  |
+  +-- Inspection Adapter
+        Framework-owned state -> Debug Registry
+~~~
+
+The first supported adapters are Svelte and Solid because those are the current integrated frameworks. Vue and React follow the same inspection protocol when their renderer adapters are implemented.
+
+Inspection coverage must be capability-reported. Do not promise that every internal framework value, closure or scheduler structure can be read. Framework-specific support is implemented in the adapter, not as framework branches in the Rust Agent Runtime.
+
+### 4.5 Change tracking
+
+Watch, diff and history use provider-supported notifications or bounded snapshots:
+
+- Framework adapters subscribe to state changes where the framework exposes a safe project-owned integration point.
+- Application providers can publish domain changes explicitly.
+- Plain objects are sampled only when requested and within declared limits.
+- Local variables are not polled continuously; they are inspected at pause points or declared checkpoints.
+- Historical data uses a bounded ring buffer or explicit snapshots.
+
+A dependency edge means one value may depend on another. It does not prove that a particular change caused a later outcome. Causal claims require operation/trace evidence.
+
+## 5. Hermes execution-scope debugging
+
+Local-variable inspection is a separate capability from module-root inspection. Registering an application object does not make arbitrary stack locals visible.
+
+### 5.1 Desired capabilities
+
+The project-owned Hermes debugging boundary should investigate:
+
+- pause and resume at a safe VM boundary;
+- call stack and active frame identity;
+- current function and bytecode location;
+- lexical scope chain;
+- local variables and closure bindings;
+- value inspection through the same DebugValue model;
+- explicit unavailable/out-of-scope/optimized-out results.
+
+The debugger must never re-enter or mutate Hermes while a conflicting HBC evaluation or JSI borrow is active. Pause, inspection and resume must respect the VM owner thread and an explicit safe-point protocol.
+
+### 5.2 Feasibility gate and pinned-source result
+
+The pinned Hermes source has now been inspected. It already exposes native C++ `DebuggerAPI` and `AsyncDebuggerAPI` interfaces for paused call frames, lexical scope enumeration and variable name/value access. The VM implementation resolves variable values from the active frame's Environment chain. A new debugger engine or global AST instrumentation is therefore not the preferred route.
+
+Two independent build conditions remain mandatory:
+
+1. The selected VM archive must be built with `HERMES_ENABLE_DEBUGGER=true`. The expo/ibex Linux builder has a debugger-enabled build path for the exact pinned source; vanilla release builds may disable it. Verify the actual selected archive and its receipt rather than inferring this from the source pin.
+2. HBC must contain full lexical-scope metadata. For the pinned compiler, use a dedicated `-Og -Xg3` debug HBC. The deprecated `-g3` behaves like `-g2`, and `-Xg3` is incompatible with full `-O` optimization. Keep the benchmark/release HBC build unchanged.
+
+D0 still requires a minimal executable experiment against the exact linked VM/compiler pair to prove:
+
+1. the receipt authenticates the debugger-enabled lean archive and matching compiler;
+2. the debug HBC contains the required lexical-scope information;
+3. the VM pauses at a deterministic location and exposes active frames/scopes;
+4. local and captured closure variable names and values can be read correctly;
+5. snapshots can be copied out without retaining `ProgramState` beyond the pause or re-entering Rust while HBC evaluation is active;
+6. resume continues normal execution, and async/optimized/missing-metadata cases have honest capability results;
+7. runtime and build-size overhead are measured.
+
+The source/API audit is recorded in [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md). It confirms source-level capability, not a passing runtime test. D0 remains open until the executable proof is complete. The repository-specific build staging, opt-in Cargo feature, C++ observer boundary, Rust snapshot retrieval, test fixture and CI sequence are specified in [D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md).
+
+### 5.3 Instrumentation policy
+
+Hermes VM frame inspection is the preferred route. Global AST instrumentation is not the default architecture because it can change lexical lifetime, closure capture, loop behavior, async semantics and optimization.
+
+A narrowly scoped compile-time instrumentation fallback may be considered only for a demonstrated unsupported case. It must be separately versioned, measurable and explicitly identify which values are instrumented. It must not claim complete local-variable visibility.
+
+### 5.4 Remote debugging for external Agents
+
+Remote debugging is a transport/access capability over this same Development Runtime, not a second VM debugger or a separate server. A remote Agent must be able to attach to a selected application generation, request an asynchronous pause, receive a real paused event, inspect copied call-stack/scope/local snapshots, step and continue, and correlate the stop with the shared Trace. D0's synchronous observer is only the engine-feasibility proof; it does not provide a remotely controllable paused session.
+
+The first remote topology uses a target-side MCP adapter exposed through MCP Streamable HTTP over HTTPS. A remote Agent connects to that MCP endpoint; the adapter maps tool calls to the same Rust Development Runtime operations used locally. If the internal app Runtime endpoint is process-separated, it remains loopback-only. MCP authentication is mapped to the Runtime's target/app-generation authorization, Session Lease and distinct Observer, Debug Controller and Session Owner permissions. Only one Debug Controller may own execution control at a time. No raw Hermes/CDP port is exposed.
+
+Pause, step, breakpoint and resume requests must be dispatched on the Hermes owner thread. Only explicitly thread-safe AsyncDebuggerAPI methods may be called from a foreign thread. A pause lease and target-owned watchdog prevent a lost network connection from leaving the VM paused indefinitely. Pause-scoped frame/scope selectors are opaque IDs and are invalidated on resume, detach, target exit or app-generation change. The Agent receives bounded copies of values, never `ProgramState`, frame pointers or JSI handles. Arbitrary evaluation, local-variable writes, shell/filesystem access and unrestricted heap serialization are excluded from the first remote debugger.
+
+The exact command model, MCP Streamable HTTP topology, authentication/role mapping, disconnect policy and RD0–RD5 acceptance gates are defined in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). This work starts only after D0's synchronous proof and is separated from the remote transport milestone: prove interactive local pause control first, then expose the same protocol through the remote MCP adapter.
+
+## 6. Change provenance and execution trace
+
+Every control operation and relevant runtime event carries a clear origin. The origin distinguishes application behavior from test intervention.
+
+Initial origins:
+
+- user
+- cli
+- mcp
+- test_sdk
+- fixture
+- mock
+- hook
+- application
+
+A trace event uses a versioned typed schema. The following is a conceptual shape, not a final wire serialization:
+
+~~~typescript
+interface RuntimeEvent {
+  sequence: number;
+  sessionId: string;
+  appGeneration: number;
+  operationId?: string;
+  parentEventId?: string;
+  origin: RuntimeOrigin;
+  category: RuntimeEventCategory;
+  target?: string;
+  payload: unknown;
+}
+~~~
+
+The actual Rust representation must use typed enums and validated payloads instead of accepting arbitrary categories and unbounded JSON.
+
+Trace categories include:
+
+- input accepted and GPUI dispatch;
+- framework listener delivery and framework flush;
+- business operation entry/exit where instrumented;
+- dependency/mock invocation and result;
+- state change and provider snapshot;
+- route transition;
+- hook invocation;
+- Scene commit and revision;
+- GPUI layout/frame completion;
+- diagnostics, timeout and cancellation.
+
+### 6.1 Correlation model
+
+Each action receives an operation_id. Events emitted during that operation carry the ID or an explicit parent relationship.
+
+A useful trace should be able to follow:
+
+~~~text
+GPUI input
+  -> host target
+  -> Hermes framework callback
+  -> application operation
+  -> dependency call
+  -> state change
+  -> Scene revision
+  -> GPUI frame
+~~~
+
+A correlation link must be backed by an event or provider record. Do not infer a business call merely because it happened close in time to an input.
+
+### 6.2 Operation receipts and synchronization barriers
+
+A GUI operation can cause multiple state changes and asynchronous work. A single click acknowledgement or fixed sleep is not a completion signal.
+
+The common operation receipt records stage outcomes:
+
+1. InputAccepted
+2. HostDispatchComplete
+3. FrameworkFlushComplete
+4. SceneCommitComplete
+5. LayoutComplete
+6. FrameComplete
+7. DomainComplete — optional, when the application exposes an explicit provider contract
+
+Each stage is pending, complete, unsupported, failed or timed_out, with timestamps and relevant revision IDs where available.
+
+Wait operations target explicit barriers or predicates. A generic idle signal may be offered only if its precise meaning is documented; it must not replace stage-aware synchronization.
+
+Timeout does not imply that an action did not execute. Do not automatically retry a timed-out non-idempotent UI action. Inspect the operation receipt and current state first.
+
+### 6.3 Failure classification
+
+Failures are categorized so the Agent can distinguish product bugs from infrastructure and assertion errors:
+
+- Application
+- Framework Adapter
+- GPUI Host
+- Hermes Runtime
+- Test Infrastructure
+- Assertion / Oracle
+- Timeout
+- Cancellation
+- Capability Unsupported
+- Permission / Lease
+
+The runtime returns collected independent outcome failures together. It may fail fast on invalid preconditions, unsafe actions, target resolution failures or lost session ownership.
+
+## 7. Test Control
+
+Test Control prepares a controlled environment while preserving the normal application event path.
+
+### 7.1 Fixture
+
+Fixture creates test preconditions and initial data. It does not replace the UI action being tested.
+
+Examples: test user, playlist, saved project, seeded database rows or a deterministic clock value.
+
+Fixture operations are recorded with origin fixture, have declared scope and cleanup behavior, and run only at allowed lifecycle points.
+
+### 7.2 Mock and dependency replacement
+
+Mocking occurs at application dependency boundaries, not in the GPUI Host Renderer and not by directly mutating Scene state.
+
+Supported patterns:
+
+| Pattern | Purpose |
+|---|---|
+| Stub | Return a configured result |
+| Fake | Substitute a simplified implementation |
+| Spy | Record calls, arguments, order and results |
+| Fault Injection | Introduce bounded delay, timeout, disconnect or error |
+
+The application exposes typed dependency ports or registered providers. The Test Runtime selects an approved implementation/profile; it does not intercept arbitrary functions.
+
+Every mock records target, profile, scope, call count, arguments subject to redaction, result and origin. Mock configuration is isolated by session/scenario and reset according to lifecycle policy.
+
+### 7.3 Hook
+
+Only pre-registered, typed hooks are controllable.
+
+| Hook family | Purpose |
+|---|---|
+| Lifecycle | Session and scenario setup/teardown boundaries |
+| Observability | State, commit, operation and dependency observations |
+| Intervention | Approved dependency or execution-point intervention |
+
+The Agent may inspect registered hooks and enable/disable/configure their declared parameters. It cannot upload arbitrary code for evaluation inside Hermes or Rust.
+
+Hook invocations and effects are included in Trace with origin hook.
+
+### 7.4 Route
+
+The application may register an optional Route Provider. The Runtime reads route tree, current route, parameters, navigation stack, history and supported transitions without owning the application's router.
+
+Three entry modes must remain distinct:
+
+| Mode | Purpose | What it verifies |
+|---|---|---|
+| User Navigation | Navigate through real UI actions | Full user navigation path |
+| Deep Link | Enter through the application's real deep-link entry | Deep-link parsing and initialization |
+| Test Entry | Enter a route through an explicit test provider | Target page behavior, not prior navigation |
+
+Test Entry must never be reported as a User Navigation E2E test.
+
+### 7.5 No generic business-state setter
+
+There is no generic state.set operation that lets an Agent write application state as a shortcut for exercising behavior.
+
+Use Fixture to prepare initial state, real UI actions to trigger behavior, and Inspect/Watch/Assertions to verify outcomes. A future debugger-only edit capability, if needed, must be a separate opt-in operation, clearly marked as intervention, and never accepted as proof of normal user behavior.
+
+## 8. Shared Test Control API and access adapters
+
+The Rust core defines capability semantics, validation, permissions, receipts and state transitions. CLI, MCP and Test SDK call the same operations through a versioned protocol.
+
+| Capability | CLI | MCP | Test SDK |
+|---|---:|---:|---:|
+| Session / Lease | Shared | Shared | Shared |
+| UI observe / query / action | Shared | Shared | Shared |
+| Inspect / expand / watch / diff | Shared | Shared | Shared |
+| Scope inspection where supported | Shared | Shared | Shared |
+| Trace / event history | Shared | Shared | Shared |
+| Mock / Fake / Spy / Fault Injection | Shared | Shared | Shared |
+| Hook | Shared | Shared | Shared |
+| Route | Shared | Shared | Shared |
+| Fixture | Shared | Shared | Shared |
+| Wait / Barrier | Shared | Shared | Shared |
+| Outcome Groups / Assertions | Shared | Shared | Shared |
+| Scenario create / validate / run | Shared | Shared | Shared |
+| Trace capture / replay / promotion | Shared | Shared | Shared |
+
+No entry point may implement a different interpretation of an operation. Interface-specific presentation and ergonomics may differ, but request validation, authorization, execution and receipt semantics must match.
+
+### 8.1 Session lease
+
+A live application Session can have multiple observers but only one active controller by default.
+
+- **Observer:** read-only inspection and evidence access.
+- **Controller:** UI actions and approved Test Control changes.
+- **Owner:** session lifecycle, app generation and lease transfer.
+
+Lease acquisition and transfer are explicit. Concurrent control attempts are rejected or queued according to a documented policy; silent last-writer-wins behavior is not allowed.
+
+### 8.2 Test SDK
+
+The Test SDK is a client API over the same protocol, not a new widget-testing framework inside Hermes. Its structured operations should map directly to the common command model.
+
+Tests may use ordinary programming-language control flow. Structured SDK calls are convertible to Scenario IR; arbitrary loops, calculations and custom logic may remain as named code extensions. Conversion must report complete, partial or unsupported coverage rather than silently dropping logic.
+
+## 9. Scenario IR and promotion
+
+An exploration trace records what happened. It does not know what should have happened and is therefore not automatically a test.
+
+The declarative Scenario IR contains:
+
+~~~text
+Scenario
+  Metadata
+  Preconditions
+  Fixtures
+  DependencyOverrides
+    Mocks
+    FaultProfiles
+  Hooks
+  RouteSetup
+  Actions
+  Synchronization
+  OutcomeGroups
+    Assertions
+  Evidence
+  Lifecycle
+    Cleanup
+~~~
+
+Scenario requirements:
+
+- Every scenario declares its initial conditions and lifecycle policy.
+- Actions use the same real GPUI input route as exploration.
+- Synchronization names a barrier or explicit predicate and timeout.
+- Independent assertions are grouped so multiple failures can be collected.
+- Preconditions and target resolution may fail fast.
+- Evidence records input, relevant trace, state before/after, Scene revisions and actual frame references when available.
+- Test interventions are visibly marked and never confused with application-originated changes.
+- Replay starts from the declared setup, not from whatever state the previous scenario left behind.
+
+### 9.1 Exploration-to-regression workflow
+
+~~~text
+Live Exploration (CLI / MCP)
+  -> append-oriented Trace (immutable while retained; authorized retention is separately audited)
+  -> select a meaningful behavior
+  -> Scenario Authoring
+  -> add preconditions, fixtures, expected outcomes and lifecycle
+  -> independent Scenario Replay
+  -> repeated stable verification
+  -> Promotion into repository and CI
+~~~
+
+Promotion requires repeatable independent runs and explicit assertions. A trace alone is not promotable.
+
+## 10. Application and scenario lifecycle
+
+Application process lifetime and test isolation are separate concerns. Do not restart the application after every test by default.
+
+A Session may preserve a running application while executing multiple independent scenarios. Each scenario must declare how it establishes its own state.
+
+Supported lifecycle policies should include:
+
+- reuse_session — keep the process and explicitly prepare scenario state;
+- reset_fixture — reset only declared fixture-controlled state;
+- restart_app — restart the app and increment app generation;
+- clear_persisted_state — clear declared persisted application state;
+- fresh_install — install/reset the target application when the platform supports it.
+
+The default policy is chosen by the scenario type, not a global assumption. Interactive exploration usually preserves the live application; CI scenarios should be isolated; cold-start, persistence, installation and recovery scenarios explicitly request lifecycle transitions.
+
+If an app restart invalidates VM/window/object handles, the Runtime must report the new app generation and invalidate stale handles. A logical development session may survive the process restart without pretending the old process remained alive.
+
+Cleanup behavior is declared and recorded. A failed scenario may pause and preserve the application for diagnosis; an automated CI policy may clean it up. Neither behavior is silently assumed.
+
+### 10.1 Project, target and process identity
+
+Use these distinct identities throughout the Development Runtime:
+
+| Identity | Definition | Lifecycle |
+|---|---|---|
+| Project | Source project and selected working tree | Stable across app runs; a separate worktree may have a distinct identity |
+| Target Environment | Selected execution destination such as macOS, Android device, iOS Simulator or browser profile | Identifies the platform/device/browser context; not a Runtime process |
+| Runtime Process Instance | One Development Runtime process lifetime | New ID on every process start; never reused |
+| App Generation | One loaded application build/incarnation | Changes on rebuild/reload/app restart; process-bound and UI handles from older generations become stale |
+| Development Session | Logical development/debug/test activity | May span App Generations and Runtime Process Instances when explicitly resumed |
+
+The Persistent Evidence Store scope is Project + Target Environment, not a Runtime Process Instance. This allows history to survive application and Runtime process restarts without mixing unrelated execution targets. A resumed Session restores its history only: leases, controllers, debugger pauses and process-bound handles must be reacquired or invalidated. Hot reload changes App Generation but does not by itself create a new Runtime Process Instance.
+
+## 11. Security and performance
+
+### 11.1 Security
+
+- Development Runtime is disabled in Release by default.
+- Native control endpoint is loopback-only and authenticated with a per-session secret.
+- Read, action, pause/resume, fixture, mock, hook and lifecycle permissions are distinct.
+- Operations have deadlines, cancellation and bounded request/response sizes.
+- Sensitive values are redacted before leaving providers.
+- Debug handles are generation-scoped.
+- No arbitrary JavaScript evaluation, arbitrary Rust execution, shell or filesystem operation is added to the GUI control protocol.
+- Mock, fixture and hook provenance is retained in Trace.
+- A test intervention is never presented as an ordinary user event.
+
+### 11.2 Performance
+
+- Object graphs are expanded lazily with limits.
+- Watch subscriptions are opt-in and scoped.
+- Typed Logs, Trace, Invocation/Span, Audit, Operation/Receipt, Test Control, Scenario and assertion evidence are persisted in the Runtime-owned SQLite store. Bounded memory buffers are transient ingestion/cache layers only; they are not the durable history.
+- Large arrays and histories are paginated.
+- Scope inspection is performed at pause points or explicit checkpoints, not continuous polling.
+- Debug metadata, instrumentation and runtime overhead are measured separately for Dev, Debug and Test builds.
+- Release builds do not pay the cost of development-only instrumentation unless a measured requirement explicitly justifies it.
+
+## 12. Build profiles
+
+| Profile | Inspection | Scope debugging | Test Control | Intended use |
+|---|---|---|---|---|
+| Release | Disabled | Disabled | Disabled | Distribution |
+| Dev | Module/provider inspection as available | Not guaranteed | Enabled for approved dev providers | Daily development |
+| Debug | Expanded inspection and trace | Enabled only for proven VM capabilities | Enabled | Deep diagnosis |
+| Test | Deterministic providers and evidence | Selectively enabled | Enabled | Automation and regression |
+
+Build flags and bytecode compiler options must be verified against the exact pinned Hermes fork. This table defines product behavior, not unverified compiler switches.
+
+Test builds should preserve production-like optimization unless a scenario explicitly requires debug metadata. Every observation reports its build profile and capability set.
+
+## 13. Proposed implementation milestones
+
+These milestones extend the P0–P9 GPUI Host Runtime plan. They are a parallel development-runtime workstream, not a replacement for the real GPUI Host Renderer and event bridge.
+
+| Milestone | Scope | Acceptance gate |
+|---|---|---|
+| D0 — Hermes feasibility | Inspect exact pinned Hermes/ibex source; prototype pause, frame, scope and variable access | Demonstrate actual local-variable name/value retrieval, or document the precise unsupported boundary and viable alternative |
+| D1 — Inspection core | Versioned DebugValue, registry, object handles, lazy expansion, pagination and redaction | Register one module root and safely inspect nested supported objects without per-field registration |
+| D2 — Framework inspection | Svelte adapter, then Solid adapter; component/reactive inspection capabilities | Same query protocol works across both, with explicit capability gaps |
+| D3 — Application providers and change tracking | JS/Rust module providers, watch, diff and bounded history | Inspect domain state and observe supported changes without generic state mutation |
+| D4 — Test Control | Fixture, dependency providers, Mock/Fake/Spy/Fault Injection, typed Hook and Route provider, Session Lease | Execute controlled scenarios without bypassing real GPUI actions or writing application state directly |
+| D5 — Causal Trace | Operation IDs, origin, event correlation, state/Scene/frame linkage and stage receipts | Follow one real action through framework callback, state change, Scene commit and GPUI frame |
+| D6 — Scenario Engine | Scenario IR, Outcome Groups, lifecycle, replay and promotion | Convert selected exploration into an independently replayable scenario with explicit expected outcomes |
+| D7 — Unified protocol adapters | Shared core protocol exposed through CLI, MCP and Test SDK | Equivalent requests produce equivalent authorization, execution, evidence and receipts |
+| D8 — Scope debugger completion | Harden Hermes frame/scope inspection, closure/async/optimized cases and performance | Clearly report available, out-of-scope, optimized-out and not-captured values; no false visibility claims |
+
+D0 starts early because it is the largest technical uncertainty. D1 and D3 can begin with module/provider inspection without waiting for a complete local-variable debugger. D2 is built for the currently integrated frameworks first. D4–D7 integrate with the real Host Renderer and bidirectional event path; end-to-end acceptance is impossible until the relevant P1/P2 path exists. D8 is gated by D0 evidence.
+
+### 13.1 Dependencies with the Host Runtime plan
+
+- P0–P2 establish the Host Contract, real GPUI rendering and reverse event path.
+- P3 supplies real Svelte/Solid applications for the first inspection adapters and integrated scenarios.
+- D0 can proceed alongside P0–P2 against the exact Hermes build.
+- D1/D3 can be prototyped independently using registered JS/Rust providers.
+- D2 needs real framework applications and their supported inspection integration points.
+- D4/D5 must use real GPUI actions and the framework event path for UI behavior tests.
+- D6/D7 build on the shared control model and operation receipt semantics.
+- P4 adds Vue/React conformance to the same inspection and control contracts.
+- P6/P7 expose the same Rust core through CLI/MCP; the Test SDK uses the same versioned protocol.
+- P8 and D6 share the same Trace and Scenario IR rather than creating parallel recording formats.
+
+## 14. End-to-end acceptance scenario
+
+Use a realistic player retry workflow to validate the whole system after the required Host Runtime gates exist.
+
+1. Start a development Session and acquire the Controller lease.
+2. Prepare a user and playlist through Fixture.
+3. Configure a typed audio-output Mock to fail once and succeed on retry.
+4. Use the real GPUI UI action to click Play.
+5. Verify the original framework callback is delivered through Hermes.
+6. Inspect the relevant component, registered player module and supported execution scope.
+7. Watch playback state and collect all independent outcome assertions.
+8. Verify Mock call history and any registered error Hook.
+9. Verify the error UI through Scene semantics and actual GPUI frame evidence.
+10. Trigger Retry through the real UI.
+11. Verify recovered domain state, Scene revision, frame and dependency call count.
+12. Capture the exploration Trace and author a Scenario with explicit preconditions, setup, barriers and expected outcomes.
+13. Replay it in a fresh or explicitly reset lifecycle context.
+14. Run the same Scenario through CLI, MCP and Test SDK and compare normalized receipts and evidence.
+
+This acceptance scenario is not a substitute for the individual service gates. It is the final integration proof.
+
+## 15. Current repository baseline
+
+At the time this design was written, the repository contains:
+
+- a pinned Hermes integration in crates/hermes-gpui-spike;
+- a JSI mutation sink and HBC evaluation path;
+- typed Rust Mutation and transactional Scene support in crates/ui-mutation;
+- Svelte and Solid renderer adapters;
+- a shared non-DOM Scene model;
+- a native GPUI benchmark/summary view and Web/WASM scene path;
+- architecture, implementation-plan and host-contract documents.
+
+The inspected Hermes bridge exposes runtime creation/destruction, mutation-sink installation and HBC evaluation. That is not yet a general frame/scope debugger.
+
+Not implemented or not demonstrated by the inspected baseline:
+
+- module-root Debug Registry and generic object Inspector;
+- framework component/reactive-state inspection;
+- application Debug Providers;
+- local-variable frame inspection;
+- watch/diff/history and causality-aware Trace;
+- shared Fixture/Mock/Hook/Route Test Control;
+- Scenario IR and independent promotion;
+- one shared CLI/MCP/Test SDK control protocol.
+
+This document specifies a target design. It does not claim any of these capabilities are already implemented or tested.
+
+
+## 16. Compatibility with existing repository contracts
+
+The Development Runtime extends the existing Agent GUI architecture. It must reuse and respect the repository's existing UI semantic and operation-result contracts rather than defining competing versions of them.
+
+### 16.1 GCP remains the UI semantic contract
+
+[GUI_CONTRACT_SPEC.md](./GUI_CONTRACT_SPEC.md) and the schemas under `schemas/gcp/0.1/` remain the supporting contract for the framework-neutral UI semantic projection:
+
+- `element.schema.json` defines semantic UI elements, identity, role, states, actions, bounds and children.
+- `snapshot.schema.json` defines a revisioned semantic UI snapshot and its event-stream reference.
+- `event.schema.json` defines the GCP observation event envelope, including stream/producer/clock identity, sequence, source, application instance, revision and correlation fields.
+
+These schemas describe the UI-facing semantic projection and its observation stream. They are not a general application object-inspection schema, a Hermes execution trace schema, a Mock/Hook protocol or a Scenario format.
+
+The Development Runtime should reference GCP elements and snapshots when presenting UI state. It must not fork or redefine UI element identity, roles, states, actions, bounds or snapshot structure.
+
+### 16.2 Agent operation result remains the outer result envelope
+
+`schemas/agent/0.1/operation-result.schema.json` remains the existing outer Agent operation-result envelope. Its `status` describes Operation lifecycle, but its current `ok` wording also mentions requested assertions and therefore is not sufficiently precise for the separated result model. Do not silently change the 0.1 schema or reinterpret already-emitted 0.1 payloads.
+
+The versioned `schemas/agent/0.2/operation-result.schema.json` defines `ok` and `status` as Operation-only results. It may carry an independent `operationEvidence` status and a separate `scenario` result. The Scenario Result contains its own `evidence` status, because the evidence required to pass the Scenario is not necessarily identical to all evidence associated with the outer Operation. An Operation can be `completed` with `ok: true` while its Scenario Outcome is `failed` or `inconclusive`; this means the operation executed successfully, not that the tested behavior passed. A Scenario may report `passed` only when every required assertion is satisfied and its required evidence plus result have committed.
+
+Detailed stage receipts, barriers, assertion groups and trace references remain versioned Development Runtime payloads. The 0.1 contract remains unchanged for compatibility.
+
+### 16.3 Separate UI identity from inspection object handles
+
+GCP's stable semantic `id` and ephemeral UI `instanceId` identify UI elements. Development Runtime object handles identify inspectable JavaScript/Rust values and are scoped to provider, session and app generation.
+
+These are different identity domains. Never use a heap object handle as a semantic UI element ID, and never expose an internal Scene node number as a durable selector.
+
+GCP `correlationId` and sequence fields may be used to connect UI observation events to the wider operation trace, but the mapping must be explicit and preserve clock/producer identity. Do not assume timestamps alone establish causality.
+
+### 16.4 Development Runtime schema namespace
+
+Versioned Development Runtime payload schemas live under `schemas/dev-runtime/0.1/`. The Scenario Result and Evidence Status contracts are published now. Add the remaining payload schemas only after their wire models are validated. The schema set is expected to cover:
+
+- DebugValue and object-inspection results;
+- provider/module catalog and capability reports;
+- state-change and trace events;
+- stage-aware barrier and operation-receipt details;
+- Fixture, Mock, Hook and Route configuration/results;
+- Scenario IR and assertion/evidence results.
+
+The initial result schemas are `schemas/dev-runtime/0.1/scenario-result.schema.json` and `schemas/dev-runtime/0.1/evidence-status.schema.json`. They keep Scenario Outcome and Evidence Status independent from the Agent Operation Result envelope.
+
+The Scenario Result and Evidence Status schemas listed above now exist as the initial Development Runtime result contracts. The remaining DebugValue, provider catalog, trace-event, receipt, Test Control and Scenario IR schemas are still planned and must be added only when their payloads are frozen. The GCP 0.1 schemas and Agent operation-result 0.1 schema remain authoritative for their current domains; the Agent operation-result 0.2 schema is the versioned envelope for the separated result dimensions.
+
+
+## 17. Persistent evidence store
+
+The Development Runtime uses one local SQLite store per Project + Target Environment as the durable structured evidence source across Development Sessions, Runtime Process Instances and App Generations. It is separate from application business storage and is owned by the Rust Runtime core. Each Runtime Process Instance owns a dedicated writer thread and bounded Collector/Writer queue; when multiple Runtime Process Instances open the same local database, SQLite serializes their write transactions. GPUI and Hermes execution threads never perform database I/O. `store_sequence` is allocated inside the SQLite transaction and is distinct from producer sequence/clock fields.
+
+The store persists Logs, Trace events, selected function Invocation spans, Operation stage receipts, Audit and Test Control provenance, Observations, Scenario runs, assertion results and Artifact metadata. Execution Graph is a query projection over the shared Operation/Span/Trace records. Behavior Contracts remain explicit Scenario assertions. Neither becomes a second engine or a parallel data store.
+
+CLI, MCP and Test SDK access the same bounded Runtime query protocol. Remote clients never open or mount the SQLite file. Large binary artifacts use content-addressed files indexed by SQLite. Critical evidence must be committed before a Scenario can report PASS; required persistence failure makes the result inconclusive and sets an explicit storage-degraded state.
+
+The complete identity model, SQLite multi-process concurrency profile, logical schema, GCP event mapping, record-loss semantics, result-state separation, platform strategy, retention rules and DB0–DB5 ownership mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). That document is the detailed authority for storage implementation. Its design status does not imply that the store is implemented.
+
+
+## 10. Runtime Evidence Event Catalog contract
+
+The normative Runtime record contract is [Runtime Evidence Event Catalog](./RUNTIME_EVIDENCE_EVENT_CATALOG.md), with JSON Schemas under `schemas/evidence/0.1/`. It supersedes the conceptual `RuntimeEvent` shape in Section 6 wherever that example permits `payload: unknown` or combines actor/channel/intervention in a single `origin` field.
+
+The following rules apply to all Development Runtime services:
+
+- Producer, Origin and Intervention are separate dimensions. Producer identifies the emitting component; Origin identifies actor and entry channel; Intervention identifies an associated Test Control/debug action.
+- Span is an execution record semantic. Span lifecycle facts are persisted in `event_records`; `spans` is a rebuildable query projection.
+- Operation execution is represented by an Operation Span plus stage events/receipts. Operation Status remains separate from Scenario Outcome and Evidence Status.
+- Rust Runtime owns canonical Execution Context. Context is explicitly carried across Future/Task, Hermes command queue, framework callback, dependency and Hook boundaries. Thread-local enter guards MUST NOT be held across `.await`.
+- One dependency invocation produces one `dependency_call` Span. Provider kind, override identity, Spy wrappers and actual Fault trigger are attributes/linked events, not duplicate invocation records.
+- Capture Policy and Persistence Class are independent. A record can be captured at any supported level and then be assigned the appropriate persistence guarantee.
+- Unbounded object serialization, Getter/Proxy execution and implicit `toJSON()` calls are prohibited.
+
+The Event Catalog does not promise automatic tracing of all arbitrary Hermes/JavaScript execution. First-version coverage is limited to explicit Runtime-managed and registered instrumentation boundaries. Unsupported or uncaptured paths must be reported honestly.

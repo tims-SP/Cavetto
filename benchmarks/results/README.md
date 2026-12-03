@@ -6,6 +6,8 @@
 - **G3 Live Hermes → Render Cells Passed**: `18`
 - **G4 GPU Present / E2E Hardware**: `0` (`null`, excluded from non-hardware scope)
 
+> Scope boundary: the G3 cells below are live runtime/benchmark integration evidence (HBC-triggered framework callback updates through Hermes/JSI/Scene to GPUI benchmark `Render` callbacks), not full interactive GPUI E2E. The HBC helper does not exercise a GPUI host input event or hit testing, and the native BenchView is not the complete framework Scene Host Renderer. See [the iterative testing and debugging guide](../../docs/ITERATIVE_TESTING_AND_DEBUGGING.md).
+
 ## G1 / G2 / G3 / G5 Architecture & Package Matrix
 
 | Target ID | OS | Arch | Rust Target | Support Status | G1 Build | G2 Pkg | G3 Live Cells | Backend Tier |

@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gpui-runtime-lab.invalid/schemas/dev-runtime/0.1/evidence-status.schema.json",
+  "title": "GPUI Development Runtime Evidence Status",
+  "type": "object",
+  "required": [
+    "status",
+    "requiredForPass"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "pending",
+        "committed",
+        "incomplete",
+        "failed"
+      ],
+      "description": "Durability state of the evidence required by the owning operation or scenario. Queued is not committed."
+    },
+    "requiredForPass": {
+      "type": "boolean",
+      "description": "Whether this evidence is a prerequisite for a Scenario PASS."
+    },
+    "lastCommittedStoreSequence": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Highest store_sequence acknowledged as committed for this result."
+    },
+    "missingEvidence": {
+      "type": "array",
+      "description": "Missing required evidence only. Optional best_effort records are tracked through loss counters and gaps, not listed here when they are not prerequisites for the result.",
+      "items": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "enum": [
+              "not_captured",
+              "sampled",
+              "dropped",
+              "write_failed",
+              "expired",
+              "deleted",
+              "unsupported"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "committed"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "missingEvidence"
+          ],
+          "properties": {
+            "missingEvidence": {
+              "minItems": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "incomplete",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "missingEvidence"
+        ],
+        "properties": {
+          "missingEvidence": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

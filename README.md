@@ -15,9 +15,9 @@
 
 - **G1 (Build & Target)** / **G2 (Package Verification via ELF/PE/Mach-O/APK/AAB/WASM inspectors)** / **G3 (Live Hermes → Render Execution)** / **G4 (Paired Statistics & Outlier-Preserving Timing)** / **G5 (Official Zed vs Bounded Android Backend Integrity)**.
 - Every live runner executes five explicitly separated measurements:
-  1. **Raw framework workload** (`120/120` synchronized click-driven JSI → `Render` callbacks; preserves each framework's natural mutation count: `53,215` Svelte vs `47,137` Solid operations) with outlier tracking (`outliers_gt_50ms`).
+  1. **Raw framework workload** (`120/120` synchronized HBC-triggered framework callback batches through JSI → Rust Scene → GPUI benchmark `Render` callbacks; this is not real GPUI host input; preserves each framework's natural mutation count: `53,215` Svelte vs `47,137` Solid operations) with outlier tracking (`outliers_gt_50ms`).
   2. **Dynamic GPUI window workload breakdown** (counter, dark/light theme, slide window, `1000`-row keyed reorder, collapse/expand via `dynamic_step.hbc`).
-  3. **Matched full-renderer framework control** (`60 × 3 = 180` ops via `matched_step.hbc`: real Svelte vs Solid custom renderers + Hermes JSI → `Scene` → GPUI) alongside **matched Rust-side `ui-mutation` control** (`60 × 4 = 240` ops).
+  3. **Matched framework-renderer pipeline control** (`60 × 3 = 180` ops via `matched_step.hbc`: real Svelte vs Solid custom renderers + Hermes JSI → `Scene` → GPUI) alongside **matched Rust-side `ui-mutation` control** (`60 × 4 = 240` ops).
   4. **Split stress benchmarks**: `timed_burst` (`60` timer-driven 2 ms bursts) vs `immediate_burst` (`120` zero-delay synchronous back-to-back batches measuring queue depth, coalescing rate, and `dropped_or_overwritten: 0`).
   5. **Layered latency breakdown**: `T0 -> T1` (Scene apply), `T0 -> T2` (JSI entry to GPUI `Render` entry), `T2 -> T3` (`Render` body duration), and `T0 -> T3` (JSI entry to `Render` completion). Physical GPU Present / E2E display latency (`T4` / `gpu_present_latency_ms` / `end_to_end_latency_ms`) remains `null`, and physical hardware devices remain excluded from CI acceptance scope.
 
@@ -27,5 +27,24 @@
 - **Targeted Apple Metal Present Probe**: [`.github/workflows/t4-gpu-present-probe.yml`](.github/workflows/t4-gpu-present-probe.yml) (plus [`tools/patch_zed_apple_present.py`](tools/patch_zed_apple_present.py) and [`tools/extract_apple_present.py`](tools/extract_apple_present.py)) separates CPU `Render` from Metal GPU completion, `addPresentedHandler:` compositor latency, and iOS Simulator `GPUStartTime`/`targetPresentationTimestamp` diagnostics.
 - **Interactive Runner SSH Debug**: [`.github/workflows/ssh-debug.yml`](.github/workflows/ssh-debug.yml) opens an ephemeral Tailscale + public-key-only native `sshd` session on `macos-15`, `ubuntu-24.04`, `ubuntu-24.04-arm`, or `windows-latest` using repository secret `TS_API_KEY` and optional dispatch `ssh_public_key` (`prep_mode`: `none` | `zed_hbc` | `target_ready`, stop cleanly via `touch ~/STOP_DEBUG` to preserve Rust/Tailscale caches).
 
-See [docs/ARCHITECTURE_DECISION.md](docs/ARCHITECTURE_DECISION.md), [docs/FRAMEWORK_COMPARISON_ANALYSIS.md](docs/FRAMEWORK_COMPARISON_ANALYSIS.md), [docs/T4_GPU_PRESENT_VALIDATION.md](docs/T4_GPU_PRESENT_VALIDATION.md), [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status, decisions, and evidence constraints.
+See [the iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md), [docs/ARCHITECTURE_DECISION.md](docs/ARCHITECTURE_DECISION.md), [docs/FRAMEWORK_COMPARISON_ANALYSIS.md](docs/FRAMEWORK_COMPARISON_ANALYSIS.md), [docs/T4_GPU_PRESENT_VALIDATION.md](docs/T4_GPU_PRESENT_VALIDATION.md), [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status, decisions, and evidence constraints.
 
+## GPUI Agent GUI development runtime
+
+The target development architecture extends the same GPUI/Hermes runtime with self-owned inspection, debugging, Test Control and Scenario capabilities. It does not depend on third-party DevTools, CDP or browser automation products.
+
+- [Iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md)
+- [Accepted GUI testing, debugging and iteration plan](docs/GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
+- [Remote debugging for Agent](docs/REMOTE_DEBUGGING_DESIGN.md)
+- [Agent GUI runtime architecture](docs/AGENT_GUI_RUNTIME_ARCHITECTURE.md)
+- [Framework Host contract](docs/FRAMEWORK_HOST_CONTRACT.md)
+- [Development Runtime design](docs/DEVELOPMENT_RUNTIME_DESIGN.md)
+- [Persistent evidence store design](docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md)
+- [Agent Operation Result 0.2 schema](schemas/agent/0.2/operation-result.schema.json)
+- [Development Runtime Scenario Result 0.1 schema](schemas/dev-runtime/0.1/scenario-result.schema.json)
+- [Development Runtime Evidence Status 0.1 schema](schemas/dev-runtime/0.1/evidence-status.schema.json)
+- [D0 Hermes scope-debugger feasibility report](docs/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
+- [D0 Hermes scope-debugger execution plan](docs/D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
+- [Implementation plan and acceptance gates](docs/AGENT_GUI_RUNTIME_PLAN.md)
+
+These documents describe planned architecture. They do not imply that the Host Renderer, bidirectional event bridge or Development Runtime capabilities are already implemented.

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gpui-runtime-lab.invalid/schemas/gcp/0.1/snapshot.schema.json",
+  "title": "GCP 0.1 Semantic Snapshot",
+  "type": "object",
+  "required": [
+    "protocolVersion",
+    "application",
+    "window",
+    "revision",
+    "eventStreamId",
+    "eventSequence",
+    "capturedAtMonotonicNs",
+    "root"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "0.1"
+    },
+    "application": {
+      "type": "object",
+      "required": [
+        "id",
+        "instanceId"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "id",
+        "instanceId"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "eventSequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "capturedAtMonotonicNs": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "root": {
+      "$ref": "element.schema.json"
+    },
+    "eventStreamId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Probe event stream whose sequence is referenced by eventSequence."
+    }
+  },
+  "additionalProperties": false
+}
