@@ -1084,6 +1084,82 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.hook.registered"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/hookConfig"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.hook.enabled"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/hookConfig"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.hook.disabled"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/hookConfig"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.hook.unregistered"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/hookConfig"
+          }
+        }
+      }
     }
   ]
 }
