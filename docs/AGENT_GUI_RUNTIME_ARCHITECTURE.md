@@ -72,6 +72,11 @@ For application-facing platform capabilities, TS/JS uses the actual host API thr
 
 Do not introduce a universal Capability API, Provider Registry or cross-platform service facade by default. A shared wrapper is an optional upper-layer adapter and requires a concrete use case. The normative decision and review requirements are defined in [Host-First Platform API Design](./PLATFORM_NATIVE_API_DESIGN.md).
 
+The application HTTP/HTTPS egress path is the explicit security-boundary exception: TS/JS requests pass through the GPUI Network Gateway, implemented with native reqwest on native targets and browser Fetch on Web. This does not standardize camera, storage, permissions or other OS services. See [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md).
+
+Existing Debug Providers, Framework Inspection Adapters and Test Control dependency providers remain valid within their inspection/testing boundaries. They are not an OS capability facade.
+
+
 ## 3. Four-framework execution model
 
 All frameworks execute in Hermes and retain their own framework semantics and reactive systems. The Lab does not replace their official testing libraries.
