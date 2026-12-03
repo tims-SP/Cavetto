@@ -35,7 +35,50 @@
     },
     "event_name": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "enum": [
+        "span.started",
+        "span.ended",
+        "span.interrupted",
+        "runtime.process.started",
+        "runtime.process.stopped",
+        "runtime.process.recovered",
+        "runtime.session.attached",
+        "runtime.session.detached",
+        "runtime.lease.acquired",
+        "runtime.lease.renewed",
+        "runtime.lease.released",
+        "runtime.lease.fenced",
+        "runtime.capture_policy.changed",
+        "runtime.capture.loss_reported",
+        "operation.accepted",
+        "operation.stage.completed",
+        "operation.stage.failed",
+        "operation.stage.timed_out",
+        "operation.stage.unsupported",
+        "test_control.intervention.activation_requested",
+        "test_control.intervention.activated",
+        "test_control.intervention.activation_failed",
+        "test_control.intervention.deactivation_requested",
+        "test_control.intervention.deactivated",
+        "test_control.intervention.deactivation_failed",
+        "test_control.fault.triggered",
+        "test_control.hook.registered",
+        "test_control.hook.enabled",
+        "test_control.hook.disabled",
+        "test_control.hook.unregistered",
+        "causal_link.created",
+        "route.changed",
+        "scenario.run.started",
+        "scenario.run.terminal",
+        "scenario.assertion.recorded",
+        "gpui.input.dispatched",
+        "scene.committed",
+        "frame.completed",
+        "framework.flush.completed",
+        "log.recorded",
+        "observation.captured"
+      ]
     },
     "payload_version": {
       "type": "integer",
@@ -252,7 +295,6 @@
         },
         "level": {
           "enum": [
-            "off",
             "lifecycle",
             "selected",
             "verbose"
@@ -430,7 +472,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/operationStage"
+            "$ref": "./event.schema.json#/$defs/operationStageCompleted"
           }
         }
       }
@@ -449,7 +491,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/operationStage"
+            "$ref": "./event.schema.json#/$defs/operationStageFailed"
           }
         }
       }
@@ -468,7 +510,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/operationStage"
+            "$ref": "./event.schema.json#/$defs/operationStageTimedOut"
           }
         }
       }
@@ -487,7 +529,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/operationStage"
+            "$ref": "./event.schema.json#/$defs/operationStageUnsupported"
           }
         }
       }
@@ -506,7 +548,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/intervention"
+            "$ref": "./event.schema.json#/$defs/intervention_activation_requested"
           }
         }
       }
@@ -525,7 +567,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/intervention"
+            "$ref": "./event.schema.json#/$defs/intervention_activated"
           }
         }
       }
@@ -544,7 +586,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/intervention"
+            "$ref": "./event.schema.json#/$defs/intervention_activation_failed"
           }
         }
       }
@@ -563,7 +605,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/intervention"
+            "$ref": "./event.schema.json#/$defs/intervention_deactivation_requested"
           }
         }
       }
@@ -582,7 +624,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/intervention"
+            "$ref": "./event.schema.json#/$defs/intervention_deactivated"
           }
         }
       }
@@ -601,7 +643,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "./event.schema.json#/$defs/intervention"
+            "$ref": "./event.schema.json#/$defs/intervention_deactivation_failed"
           }
         }
       }
