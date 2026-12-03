@@ -1,6 +1,6 @@
 # Platform Test Runtime — Historical Design
 
-> **Status:** Superseded as an architecture document by [Agent-Native GUI Runtime Architecture](AGENT_GUI_RUNTIME_ARCHITECTURE.md). Retained for source material. Do not implement the older per-platform GUI Driver hierarchy.
+> **Status:** Superseded as an architecture document by [Agent-Native GUI Runtime Architecture](../AGENT_GUI_RUNTIME_ARCHITECTURE.md). Retained for source material. Do not implement the older per-platform GUI Driver hierarchy.
 
 - **Current authority:** AGENT_GUI_RUNTIME_ARCHITECTURE.md
 - **Current plan:** AGENT_GUI_RUNTIME_PLAN.md

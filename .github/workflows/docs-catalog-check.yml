@@ -1,0 +1,39 @@
+name: Docs Catalog & Traceability Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'schemas/**'
+      - 'tools/**'
+      - 'README.md'
+      - 'AGENTS.md'
+      - '.github/workflows/docs-catalog-check.yml'
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'schemas/**'
+      - 'tools/**'
+      - 'README.md'
+      - 'AGENTS.md'
+      - '.github/workflows/docs-catalog-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs-check:
+    name: validate-catalog-and-python-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check feature catalog SSOT, DAG, paths, and markdown links
+        run: python3 tools/docs_catalog.py --check
+      - name: Run Python tools unit tests
+        run: python3 -m unittest discover -s tools/tests -v

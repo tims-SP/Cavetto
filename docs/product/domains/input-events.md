@@ -1,0 +1,30 @@
+# DOM-INP — Input & Event
+
+- **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-INP`)
+
+## 1. Domain Boundary & Responsibilities
+
+Owns real GPUI host input normalization (pointer, keyboard, text/IME, focus, scroll), reverse GPUI-to-Hermes event routing, thread-affine Hermes command queuing, listener registration/disposal lifecycle, and framework flush/commit completion signals.
+
+## 2. Explicit Non-Goals
+
+- Does **not** treat direct JS `dispatchEvent` calls (`shared/scene.js`, `click.js`) as proof of GPUI host input or hit testing.
+- Does **not** allow Rust to re-enter Hermes while `eval_hbc` is actively executing on the foreground thread.
+- Does **not** allow mutating Scene control values directly as a substitute for framework state updates.
+
+## 3. Capabilities
+
+### Host-to-Hermes Event Bridge
+- `FTR-INP-001`: Reverse GPUI host element event normalization and delivery to Hermes listener closures (`P2`).
+- `FTR-INP-002`: Thread-affine Hermes owner-thread command queue preventing runtime re-entry.
+
+### Listener & Commit Synchronization
+- `FTR-INP-003`: Versioned event listener registration, replacement, and subtree disposal lifecycle.
+- `FTR-INP-004`: Deterministic framework flush and Scene commit completion signaling for stage-aware barriers.
+
+## 4. Authoritative Contracts & References
+
+- [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md) (Sections 5–6)
+- [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](../../GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
+- [`schemas/gcp/0.1/event.schema.json`](../../../schemas/gcp/0.1/event.schema.json)
+- [`AGENT_GUI_RUNTIME_PLAN.md`](../../AGENT_GUI_RUNTIME_PLAN.md) (`P2`, `P3`)

@@ -4,7 +4,7 @@
 
 ## Current implemented scope
 
-- **Frameworks**: Svelte 5.59 experimental custom renderer (`adapters/svelte`) and SolidJS 1.9.15 universal renderer (`adapters/solid`), compiled to HBC (`v99`) from `HEAD` on every CI run.
+- **Frameworks**: Svelte 5.59 experimental custom renderer ([`apps/svelte`](apps/svelte), [`renderers/svelte.js`](renderers/svelte.js)) and SolidJS 1.9.15 universal renderer ([`apps/solid`](apps/solid), [`renderers/solid.js`](renderers/solid.js)), compiled to HBC (`v99`) from `HEAD` on every CI run.
 - **Native & Web Hermes**: `expo/ibex` (`24cd0ae8cdd20106bed04cd3a4a2378d1dd81995` v5 + `hermes-vanilla-d412d3bd8512-v7` for Android `x86_64`, upstream Hermes `d412d3bd851278712c20cca25d094e32641a0465`) using `hermes-lean-sys` with `features = ["link-lean"]` natively and Emscripten WASM in Chromium.
 - **Mutation engine**: `crates/ui-mutation` provides a typed `Mutation` enum (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`) with positional JSON array + tagged object decoding, transactional batch rollback on failure, deep-tree/adversarial validation tests, and matched control batch helpers.
 - **Official Zed GPUI (`v1.30.2`)**: Linux (`x86_64`, `aarch64`), Windows (`x86_64`), macOS (`arm64`, `x86_64` + Universal `lipo`), Web (`wasm32`, `gpui_web`), and iOS (`arm64-sim` live, `x86_64-sim` packaged, `arm64-device` unsigned `.ipa` via `crates/gpui_ios`).
@@ -48,3 +48,10 @@ The target development architecture extends the same GPUI/Hermes runtime with se
 - [Implementation plan and acceptance gates](docs/AGENT_GUI_RUNTIME_PLAN.md)
 
 These documents describe planned architecture. They do not imply that the Host Renderer, bidirectional event bridge or Development Runtime capabilities are already implemented.
+
+## Feature specification system & Agent navigation
+
+- **Coding Agent guide**: [`AGENTS.md`](AGENTS.md)
+- **Documentation map**: [`docs/README.md`](docs/README.md)
+- **Feature catalog (generated view)**: [`docs/product/feature-catalog.md`](docs/product/feature-catalog.md) (single structured source of truth: [`docs/product/catalog.json`](docs/product/catalog.json))
+
