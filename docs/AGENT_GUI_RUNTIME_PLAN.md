@@ -252,6 +252,8 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 - keep Native SQLite baseline semantics separate from Android/iOS/Web/WASM physical storage guarantees;
 - do not fork GUI input or observation logic by platform.
 
+**Boundary clarification:** this shared P9 operation model is the Agent Runtime's own control/observation protocol. It does not require application-facing TS/JS APIs for networking, storage, devices or OS services to be unified. Those APIs follow [Host-First Platform API Design](./PLATFORM_NATIVE_API_DESIGN.md); application HTTP/HTTPS egress follows [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md).
+
 **Deliverables:** Target capability matrix and integration report, including DB5 per-platform persistence capability evidence.
 
 **Gate:** Same framework app, action semantics and Agent API work on each claimed supported target. Missing capabilities are explicit and evidence-backed.
