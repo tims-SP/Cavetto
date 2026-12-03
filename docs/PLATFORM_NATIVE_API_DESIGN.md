@@ -118,6 +118,44 @@ Small internal metadata or diagnostics are acceptable when needed to report fact
 
 Permission checks and security governance may share narrowly scoped enforcement, auditing or policy infrastructure where necessary. They must preserve native authorization flows, scopes, platform-specific states and user-facing behavior.
 
+### 7.1 Existing Runtime Provider mechanisms are not prohibited
+
+This decision does not remove or prohibit the following bounded mechanisms already defined in the Development Runtime:
+
+- Module registration and DebugStateProvider / Debug Provider for explicit application-state inspection.
+- Framework Inspection Adapters for framework-owned reactive/component state.
+- Test Control dependency ports and registered providers for Stub, Fake, Spy and Fault Injection.
+- Optional Route Provider for read-only route observation and declared test-entry behavior.
+
+These are opt-in inspection and test-control extension points with their own bounded contracts. They are not a universal provider interface for operating-system or hardware services. Preserve their existing semantics and ownership.
+
+Likewise, a target-support matrix used by documentation, build verification or diagnostics is evidence metadata, not a runtime Capability Registry.
+
+### 7.2 Permission boundary
+
+A narrow internal authorization layer may enforce GPUI-specific application policy, URL scopes, target/session ownership, audit and request admission. It must not replace or imitate OS/browser authorization.
+
+The native host remains responsible for prompting, grant scope, one-time/limited access, revocation and platform-specific permission states. A Gateway or runtime policy grant does not imply that the OS has granted access.
+
+### 7.3 Lifecycle and background work boundary
+
+Runtime Process Instance, App Generation and Development Session lifecycle are internal Runtime concepts. They do not define a universal OS application lifecycle.
+
+Do not infer that a task can continue in the background because the Runtime has a task queue, session or persistent evidence store. Background execution, scheduled work, push-triggered work and OS-managed transfers require their actual host APIs and target-specific constraints.
+
+### 7.4 Resource and cancellation boundary
+
+The bridge may share opaque-handle ownership, callback routing, cancellation signaling and release mechanics when they are necessary to cross JS/Rust/native boundaries.
+
+The resource itself keeps host semantics. A camera capture session, audio stream, file handle, HTTP response body, BLE connection and OS background transfer must not be forced into one common resource lifecycle.
+
+Cancellation requests local work to stop; it does not guarantee rollback of external side effects. Terminal states and late callbacks must be defined by each host integration.
+
+### 7.5 Network Gateway exception
+
+HTTP/HTTPS application egress has an explicitly chosen security boundary: application TS/JS requests pass through the GPUI Network Gateway. Native uses a Rust reqwest Client; Web uses browser Fetch without bypassing browser security. This is a narrow, security-driven transport boundary, not a precedent for introducing a generic facade for all platform services. Its normative design is [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md).
+
+
 ## 8. Implementation and review requirements
 
 Before introducing an application-facing platform API or abstraction, answer:
