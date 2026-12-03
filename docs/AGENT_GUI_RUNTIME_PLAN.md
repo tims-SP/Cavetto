@@ -536,3 +536,26 @@ That document is the accepted sequencing amendment to P0-P9. Preserve the existi
 In particular, prove the shared Runtime with Svelte and Solid before implementing Vue and React. P4 remains required for the four-framework target, but it is not a prerequisite for the first Agent Runtime vertical slice. MCP remote transport follows the stable local Runtime/CLI protocol and continues to use Streamable HTTP over HTTPS; SSH is excluded.
 
 This is a planning amendment only. It does not mark any runtime phase as implemented or accepted.
+
+
+## 5. Runtime Evidence Event Catalog dependency amendment
+
+The normative record model and schemas are defined in [Runtime Evidence Event Catalog](./RUNTIME_EVIDENCE_EVENT_CATALOG.md) and `schemas/evidence/0.1/`. D4, D5, D6 and P8 MUST consume that shared contract; they must not introduce independent event, Span, Mock-call or Trace formats.
+
+- **D4 Test Control:** emits typed intervention lifecycle Events, Fixture setup/cleanup Spans, Hook invocation Spans, Fault trigger Events and Dependency Call Spans using the common Envelope and Execution Context.
+- **D5 Trace / Span / Operation receipts:** owns the common Execution Context propagation, Span lifecycle, causal links, Operation Span and stage evidence. The Store's `spans` table is a projection of lifecycle records.
+- **D6 Scenario:** consumes the same records and declares required evidence. Scenario Outcome and Evidence Status remain separate; PASS requires all required evidence committed.
+- **P8:** adds trace/scenario query, replay/promotion, retention and DB4b diagnostic bundle/export capability. It does not create a second Trace or Scenario evidence store.
+
+### 5.1 Artifact sequencing amendment
+
+Split DB4 into:
+
+- **DB4a in P6, before D5/D6 depend on Artifact references:** content-addressed write, hash verification, metadata registration and bounded read/reference validation.
+- **DB4b in P8:** consistent database snapshot, diagnostic bundle, manifest, bundle validation and retention orchestration.
+
+This is a sequencing clarification, not a claim that either capability is implemented. Existing P-phase IDs and gates remain unchanged; the relevant deliverables gain this prerequisite relationship.
+
+### 5.2 Evidence implementation gates
+
+Schema/document validation does not pass D4/D5/D6 or P6/P8. Acceptance requires executable conformance tests for Span terminal uniqueness/recovery, async context isolation, Test Control provenance, bounded payload safety, persistence failure handling and Scenario PASS evidence integrity.
