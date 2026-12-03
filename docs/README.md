@@ -16,6 +16,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | Document | Authority & Role | Implementation Status |
 |---|---|---|
 | [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](AGENT_GUI_RUNTIME_ARCHITECTURE.md) | Top-level target architecture and non-negotiable constraints | Design accepted; implementation pending |
+| [`PLATFORM_NATIVE_API_DESIGN.md`](PLATFORM_NATIVE_API_DESIGN.md) | Normative Host-first rule for application-facing OS, device, browser-host and platform-service APIs; preserves native semantics and makes adapters optional | Accepted architectural principle |
 | [`FRAMEWORK_HOST_CONTRACT.md`](FRAMEWORK_HOST_CONTRACT.md) | Retained Scene element, property, layout, geometry, and event contract | Proposed v0.1 contract |
 | [`GUI_CONTRACT_SPEC.md`](GUI_CONTRACT_SPEC.md) | Semantic UI projection (GCP 0.1) and boundary with Development Runtime | Proposed v0.1 contract |
 | [`DEVELOPMENT_RUNTIME_DESIGN.md`](DEVELOPMENT_RUNTIME_DESIGN.md) | Inspection, Debug Providers, Test Control, Trace, Scenario IR, Protocol | Accepted design direction |
