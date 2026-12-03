@@ -35,6 +35,8 @@ Required responsibilities:
 
 This shared boundary is justified by security and resource-lifecycle requirements. It does not justify flattening every networking feature or unrelated OS service into a universal API.
 
+This decision covers application HTTP/HTTPS traffic. It does not silently authorize direct WebSocket, raw TCP/UDP, QUIC or other transport access. Those transports remain unsupported by this decision and require a separately reviewed host path and policy. Application code must not use an ungoverned raw transport as a way to bypass the HTTP/HTTPS Gateway; until a transport has an approved boundary, it is not part of the supported application network surface.
+
 ## 3. Execution paths
 
 ~~~text
@@ -134,6 +136,8 @@ Every redirect hop is a new authorization decision.
 
 The Gateway must not treat authorization of the initial URL as authorization of all redirect destinations. HTTPS-to-HTTP downgrade policy must be explicit and secure by default.
 
+Redirect handling must also avoid forwarding credentials or sensitive headers across an origin change unless the host's documented rules and the active authorization explicitly permit it. Redirect method/body rewriting must be specified and tested rather than inferred from a generic cross-platform assumption.
+
 The exact implementation must also evaluate DNS rebinding and resolved-address policy, including loopback, private, link-local and reserved destinations where relevant. Hostname scope alone may be insufficient for applications that can reach privileged local services. This threat model and its allow/deny rules remain an implementation review item; do not claim SSRF protection until tested.
 
 ## 7. Request, response and body resources
@@ -151,6 +155,8 @@ Required lifecycle properties:
 - A handle is invalidated after terminal release and stale access returns a defined error.
 - Concurrent reads must have explicit semantics. The implementation must serialize, reject or safely coordinate concurrent consumers; it must never silently duplicate, reorder or lose body bytes.
 - Request upload streams follow the same ownership, backpressure and cancellation discipline.
+- A response that has no body must complete without allocating a body handle; HEAD and bodyless status responses must not leak resources.
+- Redirect, request failure, cancellation, timeout and application-generation teardown must release all resources owned by the abandoned request.
 
 Exact handle IDs and wire messages belong to the bridge implementation contract and must be versioned and tested.
 
