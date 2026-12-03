@@ -5,6 +5,7 @@
 - **Authority:** Canonical architecture for four-framework GPUI runtime and Agent-driven GUI development
 - **Scope:** Hermes-hosted Svelte, Vue, React and Solid UI rendered and interacted with through GPUI
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
+- **Platform API boundary:** [Host-First Platform API Design](./PLATFORM_NATIVE_API_DESIGN.md)
 
 ## 1. Product goal
 
@@ -62,6 +63,14 @@ The Agent Runtime is not an LLM or planner. It is a deterministic Rust capabilit
 Use distinct identities for Project (source project/worktree), Target Environment (platform/device/browser execution context), Runtime Process Instance (one Runtime process lifetime), App Generation (one loaded app build/incarnation) and Development Session (a logical activity that may span app generations and explicitly resumed process lifetimes). Hot reload changes App Generation; a full Runtime process restart creates a new Runtime Process Instance and a new App Generation. Resuming a Session restores history, not old control leases or process-bound handles. Session Controller/Owner acquisition, renewal and release use atomic Store transactions and monotonically increasing fencing tokens; stale process tokens are rejected.
 
 The Persistent Evidence Store is scoped by Project + Target Environment and survives Runtime Process Instance and App Generation changes. Each Runtime Process Instance owns a dedicated writer thread/queue; SQLite serializes write transactions when multiple Runtime Process Instances access the same local database. This does not require a separate Store daemon. Remote clients continue to use the shared Runtime protocol and never open the database file.
+
+### 2.2 Platform API boundary
+
+GPUI owns the UI-level platform abstraction required for windows, layout, focus, input and rendering. This does not require the runtime to flatten unrelated OS, device or browser-host services into one application-facing API.
+
+For application-facing platform capabilities, TS/JS uses the actual host API through the appropriate native bridge or browser API. Preserve platform-specific signatures, behavior, permissions, lifecycle and unsupported cases. Common bridge transport and resource-management mechanics may be shared, but they do not define a common business API.
+
+Do not introduce a universal Capability API, Provider Registry or cross-platform service facade by default. A shared wrapper is an optional upper-layer adapter and requires a concrete use case. The normative decision and review requirements are defined in [Host-First Platform API Design](./PLATFORM_NATIVE_API_DESIGN.md).
 
 ## 3. Four-framework execution model
 
