@@ -603,3 +603,30 @@ Acceptance is not satisfied by a successful in-process query. The restart-and-re
 - [SQLite WASM persistence and OPFS](https://sqlite.org/wasm/doc/trunk/persistence.md)
 - [rusqlite documentation](https://docs.rs/rusqlite/latest/rusqlite/)
 - [SQLx SQLite documentation](https://docs.rs/sqlx/latest/sqlx/sqlite/index.html)
+
+
+## 15. Runtime Evidence Event Catalog integration
+
+The normative record semantics, Common Envelope, Event Catalog, Span lifecycle, async Trace Context, Test Control provenance, Log/Observation payload rules and conformance requirements are defined in [Runtime Evidence Event Catalog](./RUNTIME_EVIDENCE_EVENT_CATALOG.md). That document and `schemas/evidence/0.1/` are the authority for Runtime evidence records. This section records their storage-specific integration.
+
+### 15.1 Authoritative records and projections
+
+- `event_records` stores append-only Span lifecycle facts (`span.started`, `span.ended`, `span.interrupted`), Events and Logs.
+- `spans` is a rebuildable materialized projection, not a second source of truth.
+- `causal_links` is a projection of explicit causal-link records.
+- Span lifecycle record insertion and projection update occur in the same SQLite transaction.
+- A Span has at most one terminal state. Conflicting terminal writes are integrity failures; identical record-ID retries are idempotent.
+- Recovery appends `span.interrupted` for committed starts without a terminal. It never fabricates a successful end. Unfinished Operation/Scenario evidence is marked incomplete independently.
+
+### 15.2 Artifact capability sequencing
+
+Split the former DB4 work into two increments:
+
+- **DB4a (P6/D5 prerequisite):** content-addressed artifact write, hash verification, metadata registration, bounded read and reference validation. This is required for frame/screenshot/debugger observation references used by Trace and Scenario.
+- **DB4b (P8):** consistent evidence snapshot, diagnostic bundle export, manifest generation, bundle validation and retention orchestration.
+
+DB4a does not imply completion of the P8 export/bundle capability.
+
+### 15.3 Schema version separation
+
+Envelope version, per-event payload version, Runtime wire protocol version and SQLite schema version are independent. The JSON Schema files under `schemas/evidence/0.1/` validate record envelopes and payload families; Rust typed models/validators enforce the same contract at runtime. SQLite migrations remain independently versioned.
