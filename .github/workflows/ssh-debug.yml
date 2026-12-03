@@ -1,0 +1,289 @@
+name: Interactive Tailscale SSH Debug
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner OS/arch target to open SSH debug session on"
+        type: choice
+        required: true
+        default: macos-15
+        options:
+          - macos-15
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - windows-latest
+      prep_mode:
+        description: "Pre-stage debug environment before starting sshd"
+        type: choice
+        required: true
+        default: zed_hbc
+        options:
+          - none
+          - zed_hbc
+          - target_ready
+      timeout_minutes:
+        description: "Max minutes to hold the SSH session open (1-180)"
+        type: string
+        required: false
+        default: '45'
+      ssh_public_key:
+        description: "Optional extra SSH public key (also reads secrets.SSH_PUBLIC_KEY and github.com/<actor>.keys)"
+        type: string
+        required: false
+        default: ''
+      note:
+        description: "Optional session label (appears in Tailscale hostname suffix)"
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  ssh-debug:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.prep_mode != 'none' }}
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pre-stage Zed v1.30.2 & Rust toolchain (prep_mode != none)
+        if: ${{ inputs.prep_mode != 'none' }}
+        uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+
+      - name: Setup Rust 1.98.1 & patches (prep_mode != none)
+        if: ${{ inputs.prep_mode != 'none' }}
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          cache: false
+
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ inputs.prep_mode != 'none' }}
+        with:
+          workspaces: crates/hermes-gpui-spike
+          prefix-key: hermes-hbc-spike
+          cache-on-failure: false
+
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ inputs.prep_mode != 'none' && inputs.runner == 'macos-15' }}
+        with:
+          workspaces: .zed-source
+          prefix-key: v1.30.2-ios-t4-probe
+          cache-on-failure: false
+
+      - name: Prepare Apple patches, HEAD HBC & target extras
+        if: ${{ inputs.prep_mode != 'none' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            python3 tools/patch_zed_macos.py .zed-source/crates/gpui_macos/src/window.rs
+            python3 tools/patch_zed_apple_present.py .zed-source/crates/gpui_apple/src/metal_renderer.rs
+            if [[ "${{ inputs.prep_mode }}" == "target_ready" ]]; then
+              rustup target add aarch64-apple-ios-sim aarch64-apple-darwin || true
+              udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((x["udid"] for g in d["devices"].values() for x in g if x["isAvailable"] and x["name"].startswith("iPhone")), ""))')"
+              if [[ -n "$udid" ]]; then
+                xcrun simctl boot "$udid" 2>/dev/null || true
+                echo "Pre-booted iOS Simulator UDID: $udid"
+              fi
+            fi
+          elif [[ "${{ runner.os }}" == "Linux" && "${{ inputs.prep_mode }}" == "target_ready" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends \
+              build-essential pkg-config clang cmake ninja-build \
+              libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+              libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+              libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth
+          fi
+          if command -v npm >/dev/null 2>&1; then
+            npm ci && npm run build
+            cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
+          fi
+
+      - name: Mint ephemeral Tailscale authkey from TS_API_KEY
+        id: mint-ts
+        shell: bash
+        env:
+          TS_API_KEY: ${{ secrets.TS_API_KEY }}
+          TARGET_RUNNER: ${{ inputs.runner }}
+          NOTE: ${{ inputs.note }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TS_API_KEY" ]]; then
+            echo "::error::Missing repository secret TS_API_KEY. Set it with: gh secret set TS_API_KEY"
+            exit 1
+          fi
+          ts_hostname="$(python3 - <<'PYHOST'
+          import os, re
+          base = f"gh-{os.environ['TARGET_RUNNER']}-{os.environ['RUN_ID']}"
+          note = re.sub(r"[^a-z0-9-]+", "-", os.environ.get("NOTE", "").lower()).strip("-")
+          label = f"{base}-{note}" if note else base
+          label = re.sub(r"[^a-z0-9-]+", "-", label.lower()).strip("-")[:63].strip("-")
+          print(label)
+          PYHOST
+          )"
+          resp="$(curl -sSf -u "${TS_API_KEY}:" \
+            -H "Content-Type: application/json" \
+            -X POST "https://api.tailscale.com/api/v2/tailnet/-/keys" \
+            -d '{"capabilities":{"devices":{"create":{"reusable":false,"ephemeral":true,"preauthorized":true}}},"expirySeconds":10800,"description":"gh-actions-ssh-debug"}')"
+          authkey="$(python3 -c 'import json,sys; d=json.load(sys.stdin); k=d.get("key",""); assert k.startswith("tskey-auth-"), d; print(k)' <<< "$resp")"
+          echo "::add-mask::$authkey"
+          echo "authkey=$authkey" >> "$GITHUB_OUTPUT"
+          echo "hostname=$ts_hostname" >> "$GITHUB_OUTPUT"
+
+      - name: Connect runner to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ steps.mint-ts.outputs.authkey }}
+          hostname: ${{ steps.mint-ts.outputs.hostname }}
+
+      - name: Restore macOS DHCP DNS after Tailscale setup
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          sudo networksetup -setdnsservers Ethernet Empty || true
+
+      - name: Configure and start native OpenSSH server (public-key only)
+        id: sshd
+        shell: bash
+        env:
+          EXTRA_KEY: ${{ inputs.ssh_public_key }}
+          SECRET_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          keys_tmp="$(mktemp)"
+          trap 'rm -f "$keys_tmp"' EXIT
+          [[ -n "$EXTRA_KEY" ]] && printf '%s\n' "$EXTRA_KEY" >> "$keys_tmp"
+          [[ -n "$SECRET_KEY" ]] && printf '%s\n' "$SECRET_KEY" >> "$keys_tmp"
+          curl -fsSL "https://github.com/${ACTOR}.keys" >> "$keys_tmp" || true
+
+          valid_keys="$(python3 - "$keys_tmp" <<'PYKEYS'
+          import sys
+          from pathlib import Path
+          prefixes = ("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-", "sk-ssh-ed25519@", "sk-ecdsa-sha2-")
+          seen = []
+          for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="ignore").splitlines():
+              s = line.strip()
+              if s and s.startswith(prefixes) and s not in seen:
+                  seen.append(s)
+          print("\n".join(seen))
+          PYKEYS
+          )"
+
+          if [[ -z "$valid_keys" ]]; then
+            echo "::error::No SSH public keys found in ssh_public_key input, secrets.SSH_PUBLIC_KEY, or https://github.com/${ACTOR}.keys"
+            exit 1
+          fi
+
+          key_count="$(printf '%s\n' "$valid_keys" | wc -l | tr -d ' ')"
+          echo "Configured $key_count authorized SSH public key(s) (password auth disabled)."
+
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            export VALID_KEYS_B64="$(printf '%s' "$valid_keys" | base64 -w0)"
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -Command '
+              $ErrorActionPreference = "Stop"
+              $keys = $env:VALID_KEYS_B64
+              $decoded = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($keys))
+              $cap = Get-WindowsCapability -Online | Where-Object Name -like "OpenSSH.Server*"
+              if ($cap.State -ne "Installed") { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
+              $sshDir = Join-Path $env:USERPROFILE ".ssh"
+              New-Item -ItemType Directory -Force -Path $sshDir | Out-Null
+              [System.IO.File]::WriteAllText((Join-Path $sshDir "authorized_keys"), $decoded + "`n")
+              $adminKeys = "C:\ProgramData\ssh\administrators_authorized_keys"
+              [System.IO.File]::WriteAllText($adminKeys, $decoded + "`n")
+              icacls $adminKeys /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F" | Out-Null
+              $cfg = "C:\ProgramData\ssh\sshd_config"
+              if (Test-Path $cfg) {
+                $content = Get-Content $cfg -Raw
+                $content = $content -replace "(?m)^#?PasswordAuthentication\s+.*", "PasswordAuthentication no"
+                $content = $content -replace "(?m)^#?PubkeyAuthentication\s+.*", "PubkeyAuthentication yes"
+                Set-Content -Path $cfg -Value $content -Encoding UTF8
+              }
+              Restart-Service sshd -Force -ErrorAction SilentlyContinue
+              Start-Service sshd
+              New-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -DisplayName "OpenSSH Server (sshd)" -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -ErrorAction SilentlyContinue | Out-Null
+              $tsBin = (Get-Command tailscale -ErrorAction SilentlyContinue).Source
+              if (-not $tsBin) { $tsBin = "C:\Program Files\Tailscale\tailscale.exe" }
+              $tsIp = (& $tsBin ip -4).Trim()
+              Write-Host "TS_IP=$tsIp"
+              Add-Content -Path $env:GITHUB_OUTPUT -Value "ts_ip=$tsIp"
+              Add-Content -Path $env:GITHUB_OUTPUT -Value "ssh_user=$env:USERNAME"
+            '
+          elif [[ "${{ runner.os }}" == "macOS" ]]; then
+            mkdir -p "$HOME/.ssh"
+            chmod 700 "$HOME/.ssh"
+            printf '%s\n' "$valid_keys" > "$HOME/.ssh/authorized_keys"
+            chmod 600 "$HOME/.ssh/authorized_keys"
+            sudo mkdir -p /etc/ssh/sshd_config.d
+            printf "PasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\n" | sudo tee /etc/ssh/sshd_config.d/99-ci-debug.conf >/dev/null
+            sudo systemsetup -setremotelogin on >/dev/null 2>&1 || sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist >/dev/null 2>&1 || true
+            ts_bin="$(command -v tailscale || echo /usr/local/bin/tailscale)"
+            ts_ip="$("$ts_bin" ip -4 | head -n1 | tr -d '\r\n')"
+            echo "ts_ip=$ts_ip" >> "$GITHUB_OUTPUT"
+            echo "ssh_user=$USER" >> "$GITHUB_OUTPUT"
+          else
+            if ! command -v sshd >/dev/null 2>&1; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends openssh-server
+            fi
+            mkdir -p "$HOME/.ssh"
+            chmod 700 "$HOME/.ssh"
+            printf '%s\n' "$valid_keys" > "$HOME/.ssh/authorized_keys"
+            chmod 600 "$HOME/.ssh/authorized_keys"
+            sudo mkdir -p /etc/ssh/sshd_config.d /run/sshd
+            printf "PasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\n" | sudo tee /etc/ssh/sshd_config.d/99-ci-debug.conf >/dev/null
+            sudo systemctl restart ssh || sudo service ssh restart || sudo /usr/sbin/sshd
+            ts_ip="$(tailscale ip -4 | head -n1 | tr -d '\r\n')"
+            echo "ts_ip=$ts_ip" >> "$GITHUB_OUTPUT"
+            echo "ssh_user=$USER" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Hold interactive SSH debug session
+        shell: bash
+        env:
+          TS_IP: ${{ steps.sshd.outputs.ts_ip }}
+          TS_HOST: ${{ steps.mint-ts.outputs.hostname }}
+          SSH_USER: ${{ steps.sshd.outputs.ssh_user }}
+          TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+        run: |
+          set -euo pipefail
+          mins="$(python3 -c 'import os; v=int(os.environ.get("TIMEOUT_MIN","45")); print(max(1, min(180, v)))')"
+          stop_file="$HOME/STOP_DEBUG"
+          rm -f "$stop_file"
+          echo "================================================================"
+          echo "Tailscale OpenSSH debug session READY"
+          echo "Runner:    ${{ inputs.runner }} | prep_mode=${{ inputs.prep_mode }}"
+          echo "Hostname:  $TS_HOST"
+          echo "Tailscale: $TS_IP"
+          echo "Connect:   ssh ${SSH_USER}@${TS_IP}"
+          echo "Or DNS:    ssh ${SSH_USER}@${TS_HOST}"
+          echo "Stop early inside SSH: touch ~/STOP_DEBUG"
+          echo "Timeout:   ${mins} minutes"
+          echo "================================================================"
+          deadline=$(( $(date +%s) + mins * 60 ))
+          while [[ $(date +%s) -lt $deadline ]]; do
+            if [[ -f "$stop_file" ]]; then
+              echo "Detected $stop_file — ending debug session cleanly."
+              rm -f "$stop_file"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Reached ${mins}m timeout — closing debug session cleanly."

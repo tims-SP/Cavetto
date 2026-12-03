@@ -237,8 +237,6 @@ fn default_backend_label() -> &'static str {
 
 impl Render for BenchView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(target_os = "macos")]
-        _window.request_animation_frame();
         // T2: GPUI Render callback entry.
         let t2_render_entry = Instant::now();
         let mut raw_pending_captured: Option<(PendingRenderSample, u64, u64)> = None;

@@ -21,7 +21,13 @@
   4. **Split stress benchmarks**: `timed_burst` (`60` timer-driven 2 ms bursts) vs `immediate_burst` (`120` zero-delay synchronous back-to-back batches measuring queue depth, coalescing rate, and `dropped_or_overwritten: 0`).
   5. **Layered latency breakdown**: `T0 -> T1` (Scene apply), `T0 -> T2` (JSI entry to GPUI `Render` entry), `T2 -> T3` (`Render` body duration), and `T0 -> T3` (JSI entry to `Render` completion). Physical GPU Present / E2E display latency (`T4` / `gpu_present_latency_ms` / `end_to_end_latency_ms`) remains `null`, and physical hardware devices remain excluded from CI acceptance scope.
 
-See [the iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md), [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status and evidence constraints.
+## Diagnostic workflows & artifacts
+
+- **Authoritative matrix baseline**: [`benchmarks/results/live-hermes.json`](benchmarks/results/live-hermes.json) (`Run 46936065076`, strictly validated by `tools/collect_matrix.py`). Early `latest.json` and `hermes-rust-apply.json` files in `benchmarks/results/` are retained historical snapshots only.
+- **Targeted Apple Metal Present Probe**: [`.github/workflows/t4-gpu-present-probe.yml`](.github/workflows/t4-gpu-present-probe.yml) (plus [`tools/patch_zed_apple_present.py`](tools/patch_zed_apple_present.py) and [`tools/extract_apple_present.py`](tools/extract_apple_present.py)) separates CPU `Render` from Metal GPU completion, `addPresentedHandler:` compositor latency, and iOS Simulator `GPUStartTime`/`targetPresentationTimestamp` diagnostics.
+- **Interactive Runner SSH Debug**: [`.github/workflows/ssh-debug.yml`](.github/workflows/ssh-debug.yml) opens an ephemeral Tailscale + public-key-only native `sshd` session on `macos-15`, `ubuntu-24.04`, `ubuntu-24.04-arm`, or `windows-latest` using repository secret `TS_API_KEY` and optional dispatch `ssh_public_key` (`prep_mode`: `none` | `zed_hbc` | `target_ready`, stop cleanly via `touch ~/STOP_DEBUG` to preserve Rust/Tailscale caches).
+
+See [the iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md), [docs/ARCHITECTURE_DECISION.md](docs/ARCHITECTURE_DECISION.md), [docs/FRAMEWORK_COMPARISON_ANALYSIS.md](docs/FRAMEWORK_COMPARISON_ANALYSIS.md), [docs/T4_GPU_PRESENT_VALIDATION.md](docs/T4_GPU_PRESENT_VALIDATION.md), [docs/EXECUTION_STATUS.md](docs/EXECUTION_STATUS.md), [docs/ANDROID_GPUI_PORTING.md](docs/ANDROID_GPUI_PORTING.md), and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for detailed status, decisions, and evidence constraints.
 
 ## GPUI Agent GUI development runtime
 

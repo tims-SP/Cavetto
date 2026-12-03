@@ -1,0 +1,284 @@
+name: T4 GPU Present Probe (macOS + iOS Simulator)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-hbc:
+    name: build-live-hermes-hbc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build JS bundles
+        run: npm ci && npm run build
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/hermes-gpui-spike
+          prefix-key: hermes-hbc-spike
+          cache-on-failure: false
+      - name: Compile fresh HEAD HBC bundles
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
+          for f in bootstrap.hbc click.hbc dynamic_step.hbc matched_step.hbc svelte.hbc solid.hbc; do
+            test -s "crates/hermes-gpui-spike/target/$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t4-probe-hermes-hbc-head
+          path: |
+            crates/hermes-gpui-spike/target/bootstrap.hbc
+            crates/hermes-gpui-spike/target/click.hbc
+            crates/hermes-gpui-spike/target/dynamic_step.hbc
+            crates/hermes-gpui-spike/target/matched_step.hbc
+            crates/hermes-gpui-spike/target/svelte.hbc
+            crates/hermes-gpui-spike/target/solid.hbc
+          retention-days: 7
+
+  macos-arm64-t4-probe:
+    needs: build-hbc
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: t4-probe-hermes-hbc-head
+          path: results/live-hermes/crates/hermes-gpui-spike/target
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          target: aarch64-apple-darwin
+          cache: false
+      - name: Patch Zed v1.30.2 macOS (R07 + Metal T4 Present Probe) & bench_view
+        run: |
+          set -euo pipefail
+          python3 tools/patch_zed_macos.py .zed-source/crates/gpui_macos/src/window.rs
+          python3 tools/patch_zed_apple_present.py .zed-source/crates/gpui_apple/src/metal_renderer.rs
+          cp platforms/native/bench_view.rs .zed-source/crates/gpui/examples/hello_world.rs
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('.zed-source/crates/gpui/Cargo.toml')
+          content = manifest.read_text()
+          marker = "[dev-dependencies]\n"
+          deps = 'gpui-hermes-live-spike = { path = "../../../crates/hermes-gpui-spike" }\nserde_json = "1"\n'
+          if 'gpui-hermes-live-spike' not in content:
+              assert content.count(marker) == 1
+              content = content.replace(marker, marker + deps, 1)
+              manifest.write_text(content)
+          PY
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .zed-source
+          prefix-key: v1.30.2-macos-t4-probe
+          cache-on-failure: false
+      - name: Compile Release arm64 & run Metal T4 Present probe (Svelte & Solid)
+        shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
+          GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK: '1'
+          GPUI_APPLE_PROBE_PRESENT: '1'
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/results/t4-probe/macos"
+          hbc="$GITHUB_WORKSPACE/results/live-hermes/crates/hermes-gpui-spike/target"
+          mkdir -p "$out"
+          caffeinate -d -i -u -s &
+          caff_pid=$!
+          trap 'kill "$caff_pid" 2>/dev/null || true' EXIT
+
+          cd "$GITHUB_WORKSPACE/.zed-source"
+          CARGO_BUILD_JOBS=3 cargo build -p gpui --example hello_world \
+            --target aarch64-apple-darwin --release \
+            --message-format=json-render-diagnostics > "$out/build.json"
+          exe="$(python3 -c 'import json,sys; ev=[json.loads(l) for l in open(sys.argv[1]) if l.strip().startswith("{")]; ex=[e["executable"] for e in ev if e.get("reason")=="compiler-artifact" and e.get("target",{}).get("name")=="hello_world" and "example" in e.get("target",{}).get("kind",[]) and e.get("executable")]; assert len(ex)==1, ex; print(ex[0])' "$out/build.json")"
+          for fw in svelte solid; do
+            export HERMES_FRAMEWORK="$fw"
+            export HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
+            export HERMES_CLICK_HBC="$hbc/click.hbc"
+            export HERMES_DYNAMIC_HBC="$hbc/dynamic_step.hbc"
+            export HERMES_MATCHED_HBC="$hbc/matched_step.hbc"
+            export HERMES_FRAMEWORK_HBC="$hbc/$fw.hbc"
+            export GPUI_GIT_COMMIT_SHA="$GITHUB_SHA"
+            export GPUI_RUNNER_TYPE="github-hosted-macos-15-apple-silicon"
+            export GPUI_GPU_BACKEND="macos-metal"
+            export GPUI_RUST_TARGET_TRIPLE="aarch64-apple-darwin"
+            export GPUI_PACKAGE_VARIANT="macos-arm64-app-probe"
+            "$exe" > "$out/$fw-runtime.log" 2>&1 &
+            pid=$!
+            passed=false
+            for _ in $(seq 1 120); do
+              if grep -q "GPUI_REPLAY_BENCH_PASS:$fw" "$out/$fw-runtime.log" && grep -q "GPUI_APPLE_PRESENT_PROBE:" "$out/$fw-runtime.log"; then
+                passed=true
+                break
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            sleep 1
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            [[ "$passed" == true ]] || { tail -n 80 "$out/$fw-runtime.log"; exit 1; }
+            python3 "$GITHUB_WORKSPACE/tools/extract-gpui-replay.py" \
+              --log "$out/$fw-runtime.log" --framework "$fw" --platform macos \
+              --out "$out/$fw-replay.json" --commit-sha "$GITHUB_SHA" \
+              --runner-type "github-hosted-macos-15-apple-silicon" \
+              --gpu-backend "macos-metal" --gpui-backend "zed-v1.30.2-gpui_macos" \
+              --rust-target "aarch64-apple-darwin" --require-extended
+            python3 "$GITHUB_WORKSPACE/tools/extract_apple_present.py" \
+              --log "$out/$fw-runtime.log" --framework "$fw" --platform macos \
+              --target-triple "aarch64-apple-darwin" --commit-sha "$GITHUB_SHA" \
+              --out "$out/$fw-t4-present.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t4-probe-macos-arm64
+          path: results/t4-probe/macos/
+          retention-days: 14
+
+  ios-arm64-sim-t4-probe:
+    needs: build-hbc
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: t4-probe-hermes-hbc-head
+          path: results/live-hermes/crates/hermes-gpui-spike/target
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          target: aarch64-apple-ios-sim
+          cache: false
+      - name: Patch Zed v1.30.2 gpui_apple & gpui_ios example
+        run: |
+          set -euo pipefail
+          python3 tools/patch_zed_apple_present.py .zed-source/crates/gpui_apple/src/metal_renderer.rs
+          cp platforms/mobile/ios_official_live.rs .zed-source/crates/gpui_ios/examples/ios.rs
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('.zed-source/crates/gpui_ios/Cargo.toml')
+          content = manifest.read_text()
+          marker = "[target.'cfg(target_os = \"ios\")'.dev-dependencies]\n"
+          deps = 'gpui-hermes-live-spike = { path = "../../../crates/hermes-gpui-spike" }\nserde_json = "1"\n'
+          if 'gpui-hermes-live-spike' not in content:
+              content = content.replace(marker, marker + deps, 1)
+              manifest.write_text(content)
+          PY
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .zed-source
+          prefix-key: v1.30.2-ios-t4-probe
+          cache-on-failure: false
+      - name: Compile Release arm64-sim & run Metal T4 Present probe (Svelte & Solid)
+        shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
+          IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/results/t4-probe/ios"
+          hbc="$GITHUB_WORKSPACE/results/live-hermes/crates/hermes-gpui-spike/target"
+          plist="$GITHUB_WORKSPACE/.zed-source/crates/gpui_ios/examples/ios/app/Info.plist"
+          mkdir -p "$out"
+          xcrun simctl list devices available -j > "$out/devices.json"
+          udid="$(python3 -c 'import json; d=json.load(open("'"$out/devices.json"'")); print(next(x["udid"] for group in d["devices"].values() for x in group if x["isAvailable"] and x["name"].startswith("iPhone")))')"
+          xcrun simctl boot "$udid" 2>/dev/null || true
+          xcrun simctl bootstatus "$udid" -b
+
+          cd "$GITHUB_WORKSPACE/.zed-source"
+          for fw in svelte solid; do
+            bid="dev.zed.gpui-ios-example.$fw"
+            if [[ "$fw" == "svelte" ]]; then bname="GPUISvelte"; dname="GPUI Svelte"; else bname="GPUISolid"; dname="GPUI Solid"; fi
+            export GPUI_LIVE_HERMES_FRAMEWORK="$fw"
+            export GPUI_LIVE_HERMES_BOOTSTRAP_HBC="$hbc/bootstrap.hbc"
+            export GPUI_LIVE_HERMES_CLICK_HBC="$hbc/click.hbc"
+            export GPUI_LIVE_HERMES_DYNAMIC_HBC="$hbc/dynamic_step.hbc"
+            export GPUI_LIVE_HERMES_MATCHED_HBC="$hbc/matched_step.hbc"
+            export GPUI_LIVE_HERMES_FRAMEWORK_HBC="$hbc/$fw.hbc"
+            export GPUI_GIT_COMMIT_SHA="$GITHUB_SHA"
+            export GPUI_RUNNER_TYPE="github-hosted-macos-15-ios-simulator-arm64"
+            export GPUI_RUST_TARGET_TRIPLE="aarch64-apple-ios-sim"
+            export GPUI_PACKAGE_VARIANT="ios-arm64-simulator-probe"
+            CARGO_BUILD_JOBS=3 cargo build -p gpui_ios --example ios \
+              --target aarch64-apple-ios-sim --release \
+              --message-format=json-render-diagnostics > "$out/$fw-build.json"
+            exe="$(python3 -c 'import json,sys; ev=[json.loads(l) for l in open(sys.argv[1]) if l.strip().startswith("{")]; ex=[e["executable"] for e in ev if e.get("reason")=="compiler-artifact" and e.get("target",{}).get("name")=="ios" and "example" in e.get("target",{}).get("kind",[]) and e.get("executable")]; assert len(ex)==1, ex; print(ex[0])' "$out/$fw-build.json")"
+
+            app="$GITHUB_WORKSPACE/.ios-t4-sim-$fw/$bname.app"
+            rm -rf "$app" && mkdir -p "$app"
+            cp "$exe" "$app/gpui_ios_example"
+            python3 - "$plist" "$app/Info.plist" "$bid" "$bname" "$dname" <<'PYPLIST'
+          import plistlib, sys
+          src, dst, bundle_id, bundle_name, display_name = sys.argv[1:]
+          with open(src, "rb") as f: data = plistlib.load(f)
+          data["CFBundleIdentifier"] = bundle_id
+          data["CFBundleName"] = bundle_name
+          data["CFBundleDisplayName"] = display_name
+          with open(dst, "wb") as f: plistlib.dump(data, f)
+          PYPLIST
+            codesign --force --sign - "$app"
+
+            xcrun simctl terminate "$udid" "$bid" >/dev/null 2>&1 || true
+            xcrun simctl install "$udid" "$app"
+            SIMCTL_CHILD_GPUI_APPLE_PROBE_PRESENT=1 xcrun simctl launch --console-pty "$udid" "$bid" > "$out/$fw-runtime.log" 2>&1 &
+            logpid=$!
+            passed=false
+            for _ in $(seq 1 150); do
+              if grep -q "GPUI_LIVE_HERMES_PASS:$fw" "$out/$fw-runtime.log" && grep -q "GPUI_APPLE_PRESENT_PROBE:" "$out/$fw-runtime.log"; then
+                passed=true
+                break
+              fi
+              if ! kill -0 "$logpid" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            sleep 1
+            kill "$logpid" 2>/dev/null || true
+            wait "$logpid" 2>/dev/null || true
+            xcrun simctl terminate "$udid" "$bid" >/dev/null 2>&1 || true
+            [[ "$passed" == true ]] || { tail -n 80 "$out/$fw-runtime.log"; exit 1; }
+            python3 "$GITHUB_WORKSPACE/tools/extract-gpui-replay.py" \
+              --log "$out/$fw-runtime.log" --framework "$fw" --platform ios \
+              --out "$out/$fw-replay.json" --commit-sha "$GITHUB_SHA" \
+              --runner-type "github-hosted-macos-15-ios-simulator-arm64" \
+              --gpu-backend "ios-simulator-metal" --gpui-backend "official-zed-gpui_ios-v1.30.2" \
+              --rust-target "aarch64-apple-ios-sim" --require-extended
+            python3 "$GITHUB_WORKSPACE/tools/extract_apple_present.py" \
+              --log "$out/$fw-runtime.log" --framework "$fw" --platform ios \
+              --target-triple "aarch64-apple-ios-sim" --commit-sha "$GITHUB_SHA" \
+              --out "$out/$fw-t4-present.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t4-probe-ios-arm64-sim
+          path: results/t4-probe/ios/
+          retention-days: 14
