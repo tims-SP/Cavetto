@@ -3,69 +3,212 @@
   "$id": "https://gpui-runtime-lab.invalid/schemas/evidence/0.1/record.schema.json",
   "title": "GPUI Runtime Evidence Record 0.1",
   "type": "object",
-  "required": ["envelope_version", "record_id", "record_kind", "event_name", "payload_version", "occurred_at", "producer", "origin", "context", "capture", "persistence_class", "payload"],
+  "required": [
+    "envelope_version",
+    "record_id",
+    "record_kind",
+    "event_name",
+    "payload_version",
+    "occurred_at",
+    "producer",
+    "origin",
+    "context",
+    "capture",
+    "persistence_class",
+    "payload"
+  ],
   "properties": {
-    "envelope_version": { "const": 1 },
-    "record_id": { "type": "string", "minLength": 1 },
-    "record_kind": { "enum": ["span", "event", "log", "observation"] },
-    "event_name": { "type": "string", "minLength": 1 },
-    "payload_version": { "type": "integer", "minimum": 1 },
-    "occurred_at": { "$ref": "#/$defs/occurredAt" },
-    "observed_at_utc": { "type": "string", "format": "date-time" },
-    "producer": { "$ref": "#/$defs/producer" },
-    "origin": { "$ref": "#/$defs/origin" },
-    "context": { "$ref": "#/$defs/context" },
-    "intervention": { "$ref": "#/$defs/intervention" },
-    "capture": { "$ref": "#/$defs/capture" },
-    "persistence_class": { "enum": ["best_effort", "durable", "critical"] },
-    "payload": { "type": "object" }
+    "envelope_version": {
+      "const": 1
+    },
+    "record_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "record_kind": {
+      "enum": [
+        "span",
+        "event",
+        "log",
+        "observation"
+      ]
+    },
+    "event_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "payload_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "occurred_at": {
+      "$ref": "#/$defs/occurredAt"
+    },
+    "observed_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "producer": {
+      "$ref": "#/$defs/producer"
+    },
+    "origin": {
+      "$ref": "#/$defs/origin"
+    },
+    "context": {
+      "$ref": "#/$defs/context"
+    },
+    "intervention": {
+      "$ref": "#/$defs/intervention"
+    },
+    "capture": {
+      "$ref": "#/$defs/capture"
+    },
+    "persistence_class": {
+      "enum": [
+        "best_effort",
+        "durable",
+        "critical"
+      ]
+    },
+    "payload": {
+      "type": "object"
+    }
   },
   "$defs": {
     "occurredAt": {
       "type": "object",
-      "required": ["wall_time_utc", "monotonic_ns", "clock_id"],
+      "required": [
+        "wall_time_utc",
+        "monotonic_ns",
+        "clock_id"
+      ],
       "properties": {
-        "wall_time_utc": { "type": "string", "format": "date-time" },
-        "monotonic_ns": { "type": "string", "pattern": "^[0-9]+$" },
-        "clock_id": { "type": "string", "minLength": 1 }
+        "wall_time_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "monotonic_ns": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "clock_id": {
+          "type": "string",
+          "minLength": 1
+        }
       },
       "additionalProperties": false
     },
     "producer": {
       "type": "object",
-      "required": ["producer_id", "instance_id", "kind", "scope", "sequence"],
+      "required": [
+        "producer_id",
+        "instance_id",
+        "kind",
+        "scope",
+        "sequence"
+      ],
       "properties": {
-        "producer_id": { "type": "string", "minLength": 1 },
-        "instance_id": { "type": "string", "minLength": 1 },
-        "kind": { "enum": ["runtime", "gpui", "hermes", "framework", "application_provider", "test_control", "platform", "debugger"] },
-        "scope": { "type": "string", "minLength": 1 },
-        "sequence": { "type": "integer", "minimum": 1 }
+        "producer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instance_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "runtime",
+            "gpui",
+            "hermes",
+            "framework",
+            "application_provider",
+            "test_control",
+            "platform",
+            "debugger"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        }
       },
       "additionalProperties": false
     },
     "origin": {
       "type": "object",
-      "required": ["actor", "channel"],
+      "required": [
+        "actor",
+        "channel"
+      ],
       "properties": {
-        "actor": { "enum": ["user", "agent", "application", "runtime", "test_runner", "platform"] },
-        "channel": { "enum": ["gpui_ui", "cli", "mcp", "test_sdk", "deep_link", "framework_internal", "runtime_internal", "platform_callback"] }
+        "actor": {
+          "enum": [
+            "user",
+            "agent",
+            "application",
+            "runtime",
+            "test_runner",
+            "platform"
+          ]
+        },
+        "channel": {
+          "enum": [
+            "gpui_ui",
+            "cli",
+            "mcp",
+            "test_sdk",
+            "deep_link",
+            "framework_internal",
+            "runtime_internal",
+            "platform_callback"
+          ]
+        }
       },
       "additionalProperties": false
     },
     "context": {
       "type": "object",
       "properties": {
-        "runtime_process_instance_id": { "type": "string", "minLength": 1 },
-        "session_id": { "type": "string", "minLength": 1 },
-        "generation_id": { "type": "string", "minLength": 1 },
-        "operation_id": { "type": "string", "minLength": 1 },
-        "scenario_run_id": { "type": "string", "minLength": 1 },
+        "runtime_process_instance_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scenario_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
         "trace": {
           "type": "object",
-          "required": ["trace_id", "span_id"],
+          "required": [
+            "trace_id",
+            "span_id"
+          ],
           "properties": {
-            "trace_id": { "type": "string", "minLength": 1 },
-            "span_id": { "type": "string", "minLength": 1 }
+            "trace_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "span_id": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "additionalProperties": false
         }
@@ -74,22 +217,641 @@
     },
     "intervention": {
       "type": "object",
-      "required": ["kind", "id"],
+      "required": [
+        "kind",
+        "id"
+      ],
       "properties": {
-        "kind": { "enum": ["fixture", "dependency_override", "fault", "hook", "route_test_entry", "debugger_edit"] },
-        "id": { "type": "string", "minLength": 1 }
+        "kind": {
+          "enum": [
+            "fixture",
+            "dependency_override",
+            "fault",
+            "hook",
+            "route_test_entry",
+            "debugger_edit"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
       },
       "additionalProperties": false
     },
     "capture": {
       "type": "object",
-      "required": ["policy_id", "level"],
+      "required": [
+        "policy_id",
+        "level"
+      ],
       "properties": {
-        "policy_id": { "type": "string", "minLength": 1 },
-        "level": { "enum": ["off", "lifecycle", "selected", "verbose"] }
+        "policy_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "level": {
+          "enum": [
+            "off",
+            "lifecycle",
+            "selected",
+            "verbose"
+          ]
+        }
       },
       "additionalProperties": false
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "record_kind": {
+            "const": "span"
+          }
+        },
+        "required": [
+          "record_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./span.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_kind": {
+            "const": "event"
+          }
+        },
+        "required": [
+          "record_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_kind": {
+            "const": "log"
+          }
+        },
+        "required": [
+          "record_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./log.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_kind": {
+            "const": "observation"
+          }
+        },
+        "required": [
+          "record_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./observation.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "span.started"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./span.schema.json#/$defs/started"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "span.ended"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./span.schema.json#/$defs/ended"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "span.interrupted"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./span.schema.json#/$defs/interrupted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "operation.accepted"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/operationAccepted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "operation.stage.completed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/operationStage"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "operation.stage.failed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/operationStage"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "operation.stage.timed_out"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/operationStage"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "operation.stage.unsupported"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/operationStage"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.intervention.activation_requested"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/intervention"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.intervention.activated"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/intervention"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.intervention.activation_failed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/intervention"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.intervention.deactivation_requested"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/intervention"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.intervention.deactivated"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/intervention"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.intervention.deactivation_failed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/intervention"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "test_control.fault.triggered"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/faultTriggered"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "causal_link.created"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/causalLink"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "route.changed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/routeChanged"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "scenario.run.started"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/scenarioStarted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "scenario.run.terminal"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/scenarioTerminal"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "scenario.assertion.recorded"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/assertion"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "gpui.input.dispatched"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/gpuiInput"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "scene.committed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/sceneCommitted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "frame.completed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/frameCompleted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "framework.flush.completed"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/frameworkFlush"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "runtime.capture.loss_reported"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/captureLoss"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "log.recorded"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./log.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "observation.captured"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./observation.schema.json"
+          }
+        }
+      }
+    }
+  ]
 }
