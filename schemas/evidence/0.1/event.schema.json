@@ -98,6 +98,9 @@
     },
     {
       "$ref": "#/$defs/intervention_deactivation_failed"
+    },
+    {
+      "$ref": "#/$defs/hookConfig"
     }
   ],
   "$defs": {
@@ -1110,6 +1113,30 @@
         },
         "result": {
           "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "hookConfig": {
+      "type": "object",
+      "required": [
+        "hook_id",
+        "hook_version"
+      ],
+      "properties": {
+        "hook_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hook_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configuration_hash": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
