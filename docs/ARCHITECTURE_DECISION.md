@@ -31,7 +31,7 @@ Evidence Baseline:
 2. **Frame-Budget Headroom Under Backpressure**:
    - Under sparse `60 Hz` VSync-paced clicks, `T1→T2` frame waiting (`89%–96%` of `T0→T3` on Linux/iOS Sim) hides small JS deltas (`±0.1–0.2 ms`).
    - Once UI updates cross eager pipelines or multi-batch bursts (`windows-x86_64`, `android`, `immediate_burst`), JS/JSI emission speed dictates latency and tail behavior directly: on `android-arm64-v8a`, Solid drops raw `T0→T2` P99 from `46.8 ms` to `19.9 ms` (`-57.5%`) and `immediate_burst` blocking time from `600.5 ms` to `380.8 ms`.
-3. **Contract Compatibility**: Because both [`adapters/solid`](../adapters/solid) and [`adapters/svelte`](../adapters/svelte) compile to `v99` HBC against the exact same [`Mutation`](../crates/ui-mutation/src/lib.rs#L9-L39) schema (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`), retaining the typed adapter boundary preserves optionality at near-zero maintenance cost.
+3. **Contract Compatibility**: Because both Solid ([`apps/solid`](../apps/solid), [`renderers/solid.js`](../renderers/solid.js)) and Svelte ([`apps/svelte`](../apps/svelte), [`renderers/svelte.js`](../renderers/svelte.js)) compile to `v99` HBC against the exact same [`Mutation`](../crates/ui-mutation/src/lib.rs#L9-L39) schema (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`), retaining the typed adapter boundary preserves optionality at near-zero maintenance cost.
 
 ### 2.2 Threading, JSI Bridge & Frame Coalescing Contract
 - **Foreground Thread Affinity**: Hermes (`HermesBridge`) owns JS execution and synchronously invokes `gpuiEmit` (`MutationCallback`) on the foreground GPUI thread, avoiding cross-thread serialization locks per fine-grained reactive signal update.

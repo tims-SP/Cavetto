@@ -1,0 +1,158 @@
+<!-- GENERATED FROM docs/product/catalog.json BY tools/docs_catalog.py — DO NOT EDIT -->
+
+# GPUI Runtime Lab — Feature Catalog
+
+This file is a read-only human summary generated from [`docs/product/catalog.json`](./catalog.json) (`gpui-docs-catalog/0.1`).
+To add or update features, edit [`catalog.json`](./catalog.json) and run `python3 tools/docs_catalog.py --generate`.
+
+## Summary
+
+- **Domains:** 8
+- **Components:** 16 (9 existing, 7 planned)
+- **Contracts:** 20
+- **Features:** 41 total — Development: `13` implemented, `0` in_progress, `28` not_started, `0` blocked | Verification: `13` verified, `0` partial, `28` not_verified, `0` regressed
+
+## Domains & Features
+
+### DOM-FRM — [Framework Runtime](domains/framework-runtime.md)
+
+Hermes VM lifecycle, HBC v99 compilation, framework adapters (Svelte, Solid, planned Vue/React), and JS-to-Rust mutation bridge.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-FRM-001` | Lean Hermes VM Lifecycle | VM & Bytecode Execution | `accepted` | `implemented` | `verified` | [Spec](features/FTR-FRM-001-lean-hermes-vm-lifecycle.md) | — | `CMP-HERMES-SPIKE`, `CMP-PLATFORM-WEB`, `CMP-PLATFORM-MOBILE` |
+| `FTR-FRM-002` | HBC v99 Bytecode Compilation | VM & Bytecode Execution | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS`, `CMP-HERMES-SPIKE` |
+| `FTR-FRM-003` | Svelte 5 Custom Renderer | Framework Adapters | `accepted` | `implemented` | `verified` | — | `FTR-FRM-002`, `FTR-FRM-007`, `FTR-SCN-001` | `CMP-SVELTE-ADAPTER`, `CMP-SHARED-SCENE` |
+| `FTR-FRM-004` | SolidJS Universal Renderer | Framework Adapters | `accepted` | `implemented` | `verified` | — | `FTR-FRM-002`, `FTR-FRM-007`, `FTR-SCN-001` | `CMP-SOLID-ADAPTER`, `CMP-SHARED-SCENE` |
+| `FTR-FRM-005` | Vue Custom Renderer Adapter | Framework Adapters | `accepted` | `not_started` | `not_verified` | — | `FTR-SCN-002`, `FTR-INP-001` | `CMP-VUE-ADAPTER` |
+| `FTR-FRM-006` | React Reconciler Adapter | Framework Adapters | `accepted` | `not_started` | `not_verified` | — | `FTR-SCN-002`, `FTR-INP-001` | `CMP-REACT-ADAPTER` |
+| `FTR-FRM-007` | JSI Mutation Sink Bridge | JS-to-Rust Bridge | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-SCN-001` | `CMP-HERMES-SPIKE`, `CMP-PLATFORM-WEB` |
+
+### DOM-SCN — [Scene & Rendering](domains/scene-rendering.md)
+
+Retained Scene graph, transactional mutation engine, GPUI Framework Host Renderer, layout geometry bounds, and semantic projection.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-SCN-001` | Transactional Scene Mutation Engine | Retained Scene & Mutations | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-001-scene-mutation-engine.md) | — | `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
+| `FTR-SCN-002` | GPUI Framework Host Renderer | GPUI Host Rendering | `accepted` | `not_started` | `not_verified` | [Spec](features/FTR-SCN-002-gpui-framework-host-renderer.md) | `FTR-SCN-001` | `CMP-HOST-RENDERER` |
+| `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `not_started` | `not_verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
+| `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `not_started` | `not_verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
+
+### DOM-INP — [Input & Event](domains/input-events.md)
+
+GPUI host input normalization, reverse GPUI-to-Hermes event bridge, owner-thread command queue, listener lifecycle, and flush barriers.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-INP-001` | Bidirectional Hermes Event Bridge | Host-to-Hermes Event Bridge | `accepted` | `not_started` | `not_verified` | — | `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-002`, `FTR-INP-003` | `CMP-EVENT-BRIDGE` |
+| `FTR-INP-002` | Hermes Owner-Thread Command Queue | Host-to-Hermes Event Bridge | `accepted` | `not_started` | `not_verified` | — | `FTR-FRM-001` | `CMP-EVENT-BRIDGE`, `CMP-HERMES-SPIKE` |
+| `FTR-INP-003` | Event Listener Lifecycle | Listener & Commit Synchronization | `accepted` | `not_started` | `not_verified` | — | `FTR-SCN-001` | `CMP-EVENT-BRIDGE`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
+| `FTR-INP-004` | Framework Flush & Commit Barrier | Listener & Commit Synchronization | `accepted` | `not_started` | `not_verified` | — | `FTR-INP-001` | `CMP-EVENT-BRIDGE`, `CMP-AGENT-RUNTIME` |
+
+### DOM-DEV — [Development Runtime](domains/development-runtime.md)
+
+Development sessions, generation leases, bounded object inspection, framework inspection adapters, debug providers, and Hermes scope debugging.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-DEV-001` | Runtime Session & App Generation Lease | Session & Lease Management | `accepted` | `not_started` | `not_verified` | — | — | `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-002` | Bounded Object Inspector | State & Object Inspection | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-003` | Framework Inspection Adapters | State & Object Inspection | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-002`, `FTR-FRM-003`, `FTR-FRM-004` | `CMP-AGENT-RUNTIME`, `CMP-SVELTE-ADAPTER`, `CMP-SOLID-ADAPTER` |
+| `FTR-DEV-004` | Application Debug Providers & Watch/Diff | State & Object Inspection | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-002` | `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-005` | Hermes Scope Debugger | Execution Scope Debugging | `accepted` | `not_started` | `not_verified` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-HERMES-SPIKE`, `CMP-AGENT-RUNTIME` |
+
+### DOM-TST — [Test Control & Scenario](domains/test-control.md)
+
+Typed fixtures, dependency overrides (Stub/Fake/Spy/Fault Injection), registered hooks, route providers, and declarative Scenario IR replay.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-TST-001` | Scoped Fixture Lifecycle | Fixtures & Dependency Overrides | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-002` | Typed Dependency Overrides & Fault Injection | Fixtures & Dependency Overrides | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-INP-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-003` | Registered Typed Hooks | Hooks & Navigation Control | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-004` | Application Route Provider | Hooks & Navigation Control | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `not_started` | `not_verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+
+### DOM-OBS — [Observability & Evidence](domains/observability-evidence.md)
+
+Single Evidence Collector, function/dependency invocation spans, structured logs, causal traces, frame capture, and SQLite evidence store.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-OBS-001` | Function Invocation & Dependency Call Tracing | Invocation & Log Recording | `accepted` | `not_started` | `not_verified` | — | `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-OBS-002` | Structured Logging & Audit Events | Invocation & Log Recording | `accepted` | `not_started` | `not_verified` | — | `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-OBS-003` | Causal Trace & Stage-Aware Operation Receipts | Causal Correlation & Observations | `accepted` | `not_started` | `not_verified` | — | `FTR-INP-004`, `FTR-OBS-001`, `FTR-OBS-002`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-OBS-004` | Observation & Actual Frame Capture | Causal Correlation & Observations | `accepted` | `not_started` | `not_verified` | — | `FTR-SCN-003`, `FTR-SCN-004`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-HOST-RENDERER` |
+| `FTR-OBS-005` | Persistent SQLite Evidence Store | Persistent Evidence Storage | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001` | `CMP-EVIDENCE-STORE` |
+
+### DOM-IFC — [Developer Interface](domains/developer-interface.md)
+
+Versioned Development Runtime protocol, gpui-lab CLI, local/remote MCP adapters, Test SDK client, and CI SSH runner diagnostics.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-IFC-001` | Versioned Development Runtime Protocol | Shared Control Protocol | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-SCN-004` | `CMP-AGENT-RUNTIME` |
+| `FTR-IFC-002` | gpui-lab CLI | Agent & Developer Entrypoints | `accepted` | `not_started` | `not_verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
+| `FTR-IFC-003` | MCP Adapter & Streamable HTTP Remote Endpoint | Agent & Developer Entrypoints | `accepted` | `not_started` | `not_verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
+| `FTR-IFC-004` | Test SDK Client | Agent & Developer Entrypoints | `accepted` | `not_started` | `not_verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
+| `FTR-IFC-005` | Interactive CI Runner SSH Diagnostics | Cloud Diagnostics | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS` |
+| `FTR-IFC-006` | Feature Catalog & Traceability Validator | Catalog & Traceability Tooling | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS` |
+
+### DOM-PLT — [Platform & Benchmark](domains/platform-benchmark.md)
+
+Six-platform Release packaging, Zed GPUI v1.30.2 vs bounded Android alignment, layered T0-T3 matrix gates (G1-G5), and Metal T4 probes.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-PLT-001` | Six-Platform Release Packaging & Binary Verification | Cross-Platform Packaging & Backends | `accepted` | `implemented` | `verified` | — | `FTR-FRM-002` | `CMP-CI-TOOLS`, `CMP-PLATFORM-NATIVE`, `CMP-PLATFORM-WEB`, `CMP-PLATFORM-MOBILE` |
+| `FTR-PLT-002` | Official Zed GPUI v1.30.2 Target Alignment | Cross-Platform Packaging & Backends | `accepted` | `implemented` | `verified` | — | — | `CMP-PLATFORM-NATIVE`, `CMP-PLATFORM-WEB`, `CMP-PLATFORM-MOBILE`, `CMP-CI-TOOLS` |
+| `FTR-PLT-003` | Bounded Android gpui-mobile Backend | Cross-Platform Packaging & Backends | `accepted` | `implemented` | `verified` | — | — | `CMP-PLATFORM-MOBILE`, `CMP-CI-TOOLS` |
+| `FTR-PLT-004` | Layered T0-T3 Benchmark & G1-G5 Matrix Gate | Performance & Acceptance Gates | `accepted` | `implemented` | `verified` | [Spec](features/FTR-PLT-004-layered-benchmark-matrix-gate.md) | `FTR-FRM-001`, `FTR-FRM-003`, `FTR-FRM-004`, `FTR-FRM-007`, `FTR-PLT-001`, `FTR-PLT-002`, `FTR-PLT-003` | `CMP-SHARED-SCENE`, `CMP-PLATFORM-NATIVE`, `CMP-PLATFORM-WEB`, `CMP-PLATFORM-MOBILE`, `CMP-CI-TOOLS` |
+| `FTR-PLT-005` | Apple Metal T4 Diagnostic Probe | Performance & Acceptance Gates | `accepted` | `implemented` | `verified` | — | `FTR-PLT-002` | `CMP-CI-TOOLS` |
+
+## Components
+
+| Component ID | Name | Kind | Status | Owner | Source Paths |
+|---|---|---|---|---|---|
+| `CMP-UI-MUTATION` | gpui-ui-mutation crate | `crate` | `existing` | `DOM-SCN` | `crates/ui-mutation/Cargo.toml`, `crates/ui-mutation/src/lib.rs`, `crates/ui-mutation/src/bin/verify-trace.rs` |
+| `CMP-HERMES-SPIKE` | gpui-hermes-live-spike crate & C++ shim | `runtime` | `existing` | `DOM-FRM` | `crates/hermes-gpui-spike/Cargo.toml`, `crates/hermes-gpui-spike/Cargo.lock`, `crates/hermes-gpui-spike/build.rs`, `crates/hermes-gpui-spike/src/lib.rs`, `crates/hermes-gpui-spike/src/main.rs`, `crates/hermes-gpui-spike/src/hermes_shim.cc`, `crates/hermes-gpui-spike/bootstrap.js`, `crates/hermes-gpui-spike/click.js`, `crates/hermes-gpui-spike/dynamic_step.js`, `crates/hermes-gpui-spike/matched_step.js` |
+| `CMP-SHARED-SCENE` | Shared JS Scene & Workload | `runtime` | `existing` | `DOM-FRM` | `shared/scene.js`, `shared/workload.js` |
+| `CMP-SVELTE-ADAPTER` | Svelte 5 Custom Renderer & App | `adapter` | `existing` | `DOM-FRM` | `renderers/svelte.js`, `apps/svelte/App.svelte`, `apps/svelte/main.js` |
+| `CMP-SOLID-ADAPTER` | SolidJS Universal Renderer & App | `adapter` | `existing` | `DOM-FRM` | `renderers/solid.js`, `apps/solid/solid-renderer.js`, `apps/solid/App.jsx`, `apps/solid/main.jsx` |
+| `CMP-PLATFORM-NATIVE` | Native GPUI Benchmark Runner | `platform` | `existing` | `DOM-PLT` | `platforms/native/bench_view.rs`, `platforms/native/verify-image.py`, `platforms/native/verify-macos-image.py` |
+| `CMP-PLATFORM-WEB` | Web/WASM Hermes & gpui_web Runner | `platform` | `existing` | `DOM-PLT` | `platforms/web/bootstrap-web.js`, `platforms/web/gpui-web-live-driver.js`, `platforms/web/gpui-web-scene.html`, `platforms/web/gpui-web-scene.rs`, `platforms/web/host-polyfill.js`, `platforms/web/index.html`, `platforms/web/node-hbc.cjs`, `platforms/web/verify-browser.py`, `platforms/web/verify-gpui-canvas.py`, `platforms/web/verify-gpui-live.py` |
+| `CMP-PLATFORM-MOBILE` | iOS Zed gpui_ios & Android gpui-mobile Runners | `platform` | `existing` | `DOM-PLT` | `platforms/mobile/android-emulator-aarch64-package.xml`, `platforms/mobile/live_hermes.rs`, `platforms/mobile/ios_official_live.rs`, `platforms/mobile/prepare_live_hermes.py`, `platforms/mobile/vendor/gpui-pre-wgpu-0.3.6` |
+| `CMP-CI-TOOLS` | Build, Packaging, Matrix & Docs Tools | `tooling` | `existing` | `DOM-PLT` | `tools/build.mjs`, `tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_matrix.py`, `tools/collect-six-platform.py`, `tools/docs_catalog.py`, `tools/emit-mutations.mjs`, `tools/export-mutations.mjs`, `tools/extract-gpui-replay.py`, `tools/extract-gpui-web.py`, `tools/extract_apple_present.py`, `tools/hermes-mutation-trace.sh`, `tools/hermes-perf-report.py`, `tools/hermes-seven-trials.sh`, `tools/parse-hermes-mutations.py`, `tools/patch_zed_macos.py`, `tools/patch_zed_apple_present.py`, `tools/test-protocol.mjs`, `tools/verify-hermes.py`, `tools/verify-mobile-live-image.py`, `tools/verify-node.mjs` |
+| `CMP-VUE-ADAPTER` | Vue Custom Renderer Adapter | `planned` | `planned` | `DOM-FRM` | — |
+| `CMP-REACT-ADAPTER` | React Reconciler Adapter | `planned` | `planned` | `DOM-FRM` | — |
+| `CMP-HOST-RENDERER` | gpui-framework-host Renderer Crate | `planned` | `planned` | `DOM-SCN` | — |
+| `CMP-EVENT-BRIDGE` | Bidirectional GPUI-to-Hermes Event Bridge | `planned` | `planned` | `DOM-INP` | — |
+| `CMP-AGENT-RUNTIME` | gpui-agent-runtime Core Library | `planned` | `planned` | `DOM-DEV` | — |
+| `CMP-EVIDENCE-STORE` | SQLite Persistent Evidence Store | `planned` | `planned` | `DOM-OBS` | — |
+| `CMP-CLI-MCP-SDK` | gpui-lab CLI, MCP Server & Test SDK | `planned` | `planned` | `DOM-IFC` | — |
+
+## Contracts & Schemas
+
+| Contract ID | Name | Kind | Status | Version | Path |
+|---|---|---|---|---|---|
+| `CTR-HOST-CONTRACT-0.1` | GPUI Framework Host Contract | `spec` | `draft` | `0.1` | `docs/FRAMEWORK_HOST_CONTRACT.md` |
+| `CTR-GCP-0.1` | GUI Contract Protocol (GCP) 0.1 | `spec` | `draft` | `0.1` | `docs/GUI_CONTRACT_SPEC.md` |
+| `CTR-GCP-ELEMENT-0.1` | GCP Element Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/element.schema.json` |
+| `CTR-GCP-EVENT-0.1` | GCP Event Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/event.schema.json` |
+| `CTR-GCP-SNAPSHOT-0.1` | GCP Snapshot Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/snapshot.schema.json` |
+| `CTR-AGENT-OP-0.1` | Agent Operation Result Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/agent/0.1/operation-result.schema.json` |
+| `CTR-AGENT-OP-0.2` | Agent Operation Result Schema 0.2 | `schema` | `draft` | `0.2` | `schemas/agent/0.2/operation-result.schema.json` |
+| `CTR-DEV-RUNTIME-DESIGN` | Development Runtime Design | `spec` | `accepted` | `0.3` | `docs/DEVELOPMENT_RUNTIME_DESIGN.md` |
+| `CTR-DEV-SCENARIO-0.1` | Scenario Result Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/dev-runtime/0.1/scenario-result.schema.json` |
+| `CTR-DEV-EVIDENCE-0.1` | Evidence Status Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/dev-runtime/0.1/evidence-status.schema.json` |
+| `CTR-RUNTIME-EVENT-CATALOG` | Runtime Evidence Event Catalog | `spec` | `accepted` | `0.1` | `docs/RUNTIME_EVIDENCE_EVENT_CATALOG.md` |
+| `CTR-EVIDENCE-RECORD-0.1` | Evidence Record Envelope Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/record.schema.json` |
+| `CTR-EVIDENCE-SPAN-0.1` | Evidence Span Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/span.schema.json` |
+| `CTR-EVIDENCE-EVENT-0.1` | Evidence Event Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/event.schema.json` |
+| `CTR-EVIDENCE-LOG-0.1` | Evidence Log Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/log.schema.json` |
+| `CTR-EVIDENCE-OBS-0.1` | Evidence Observation Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/observation.schema.json` |
+| `CTR-EVIDENCE-STORE` | Persistent Evidence Store Design | `spec` | `accepted` | `0.2` | `docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md` |
+| `CTR-REMOTE-DEBUG` | Remote Debugging Design | `spec` | `draft` | `0.1` | `docs/REMOTE_DEBUGGING_DESIGN.md` |
+| `CTR-MATRIX-SPEC-V1` | Six-Platform Matrix & Hermes Spec v1 | `protocol` | `active` | `1` | `tools/matrix_spec.json` |
+| `CTR-DOCS-CATALOG-0.1` | Feature Catalog Schema 0.1 | `schema` | `active` | `0.1` | `schemas/docs/0.1/catalog.schema.json` |

@@ -1,0 +1,1718 @@
+{
+  "schema": "gpui-docs-catalog/0.1",
+  "version": "0.1.0",
+  "domains": [
+    {
+      "id": "DOM-FRM",
+      "slug": "framework-runtime",
+      "name": "Framework Runtime",
+      "summary": "Hermes VM lifecycle, HBC v99 compilation, framework adapters (Svelte, Solid, planned Vue/React), and JS-to-Rust mutation bridge.",
+      "doc_path": "docs/product/domains/framework-runtime.md",
+      "capabilities": [
+        "VM & Bytecode Execution",
+        "Framework Adapters",
+        "JS-to-Rust Bridge"
+      ]
+    },
+    {
+      "id": "DOM-SCN",
+      "slug": "scene-rendering",
+      "name": "Scene & Rendering",
+      "summary": "Retained Scene graph, transactional mutation engine, GPUI Framework Host Renderer, layout geometry bounds, and semantic projection.",
+      "doc_path": "docs/product/domains/scene-rendering.md",
+      "capabilities": [
+        "Retained Scene & Mutations",
+        "GPUI Host Rendering",
+        "Geometry & Semantics"
+      ]
+    },
+    {
+      "id": "DOM-INP",
+      "slug": "input-events",
+      "name": "Input & Event",
+      "summary": "GPUI host input normalization, reverse GPUI-to-Hermes event bridge, owner-thread command queue, listener lifecycle, and flush barriers.",
+      "doc_path": "docs/product/domains/input-events.md",
+      "capabilities": [
+        "Host-to-Hermes Event Bridge",
+        "Listener & Commit Synchronization"
+      ]
+    },
+    {
+      "id": "DOM-DEV",
+      "slug": "development-runtime",
+      "name": "Development Runtime",
+      "summary": "Development sessions, generation leases, bounded object inspection, framework inspection adapters, debug providers, and Hermes scope debugging.",
+      "doc_path": "docs/product/domains/development-runtime.md",
+      "capabilities": [
+        "Session & Lease Management",
+        "State & Object Inspection",
+        "Execution Scope Debugging"
+      ]
+    },
+    {
+      "id": "DOM-TST",
+      "slug": "test-control",
+      "name": "Test Control & Scenario",
+      "summary": "Typed fixtures, dependency overrides (Stub/Fake/Spy/Fault Injection), registered hooks, route providers, and declarative Scenario IR replay.",
+      "doc_path": "docs/product/domains/test-control.md",
+      "capabilities": [
+        "Fixtures & Dependency Overrides",
+        "Hooks & Navigation Control",
+        "Scenario Authoring & Replay"
+      ]
+    },
+    {
+      "id": "DOM-OBS",
+      "slug": "observability-evidence",
+      "name": "Observability & Evidence",
+      "summary": "Single Evidence Collector, function/dependency invocation spans, structured logs, causal traces, frame capture, and SQLite evidence store.",
+      "doc_path": "docs/product/domains/observability-evidence.md",
+      "capabilities": [
+        "Invocation & Log Recording",
+        "Causal Correlation & Observations",
+        "Persistent Evidence Storage"
+      ]
+    },
+    {
+      "id": "DOM-IFC",
+      "slug": "developer-interface",
+      "name": "Developer Interface",
+      "summary": "Versioned Development Runtime protocol, gpui-lab CLI, local/remote MCP adapters, Test SDK client, and CI SSH runner diagnostics.",
+      "doc_path": "docs/product/domains/developer-interface.md",
+      "capabilities": [
+        "Shared Control Protocol",
+        "Agent & Developer Entrypoints",
+        "Cloud Diagnostics",
+        "Catalog & Traceability Tooling"
+      ]
+    },
+    {
+      "id": "DOM-PLT",
+      "slug": "platform-benchmark",
+      "name": "Platform & Benchmark",
+      "summary": "Six-platform Release packaging, Zed GPUI v1.30.2 vs bounded Android alignment, layered T0-T3 matrix gates (G1-G5), and Metal T4 probes.",
+      "doc_path": "docs/product/domains/platform-benchmark.md",
+      "capabilities": [
+        "Cross-Platform Packaging & Backends",
+        "Performance & Acceptance Gates"
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "CMP-UI-MUTATION",
+      "name": "gpui-ui-mutation crate",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-SCN",
+      "source_paths": [
+        "crates/ui-mutation/Cargo.toml",
+        "crates/ui-mutation/src/lib.rs",
+        "crates/ui-mutation/src/bin/verify-trace.rs"
+      ],
+      "summary": "Typed Mutation enum decoder and transactional retained Scene graph."
+    },
+    {
+      "id": "CMP-HERMES-SPIKE",
+      "name": "gpui-hermes-live-spike crate & C++ shim",
+      "kind": "runtime",
+      "status": "existing",
+      "owner_domain": "DOM-FRM",
+      "source_paths": [
+        "crates/hermes-gpui-spike/Cargo.toml",
+        "crates/hermes-gpui-spike/Cargo.lock",
+        "crates/hermes-gpui-spike/build.rs",
+        "crates/hermes-gpui-spike/src/lib.rs",
+        "crates/hermes-gpui-spike/src/main.rs",
+        "crates/hermes-gpui-spike/src/hermes_shim.cc",
+        "crates/hermes-gpui-spike/bootstrap.js",
+        "crates/hermes-gpui-spike/click.js",
+        "crates/hermes-gpui-spike/dynamic_step.js",
+        "crates/hermes-gpui-spike/matched_step.js"
+      ],
+      "summary": "Thread-affine Hermes Lean VM bridge with JSI gpuiEmit sink and HBC runner."
+    },
+    {
+      "id": "CMP-SHARED-SCENE",
+      "name": "Shared JS Scene & Workload",
+      "kind": "runtime",
+      "status": "existing",
+      "owner_domain": "DOM-FRM",
+      "source_paths": [
+        "shared/scene.js",
+        "shared/workload.js"
+      ],
+      "summary": "Non-DOM JS retained Scene graph, listener table, and shared benchmark workloads."
+    },
+    {
+      "id": "CMP-SVELTE-ADAPTER",
+      "name": "Svelte 5 Custom Renderer & App",
+      "kind": "adapter",
+      "status": "existing",
+      "owner_domain": "DOM-FRM",
+      "source_paths": [
+        "renderers/svelte.js",
+        "apps/svelte/App.svelte",
+        "apps/svelte/main.js"
+      ],
+      "summary": "Svelte 5.59 experimental custom renderer targeting shared Scene."
+    },
+    {
+      "id": "CMP-SOLID-ADAPTER",
+      "name": "SolidJS Universal Renderer & App",
+      "kind": "adapter",
+      "status": "existing",
+      "owner_domain": "DOM-FRM",
+      "source_paths": [
+        "renderers/solid.js",
+        "apps/solid/solid-renderer.js",
+        "apps/solid/App.jsx",
+        "apps/solid/main.jsx"
+      ],
+      "summary": "SolidJS 1.9.15 universal renderer targeting shared Scene."
+    },
+    {
+      "id": "CMP-PLATFORM-NATIVE",
+      "name": "Native GPUI Benchmark Runner",
+      "kind": "platform",
+      "status": "existing",
+      "owner_domain": "DOM-PLT",
+      "source_paths": [
+        "platforms/native/bench_view.rs",
+        "platforms/native/verify-image.py",
+        "platforms/native/verify-macos-image.py"
+      ],
+      "summary": "Desktop GPUI BenchView runner and screenshot verification scripts."
+    },
+    {
+      "id": "CMP-PLATFORM-WEB",
+      "name": "Web/WASM Hermes & gpui_web Runner",
+      "kind": "platform",
+      "status": "existing",
+      "owner_domain": "DOM-PLT",
+      "source_paths": [
+        "platforms/web/bootstrap-web.js",
+        "platforms/web/gpui-web-live-driver.js",
+        "platforms/web/gpui-web-scene.html",
+        "platforms/web/gpui-web-scene.rs",
+        "platforms/web/host-polyfill.js",
+        "platforms/web/index.html",
+        "platforms/web/node-hbc.cjs",
+        "platforms/web/verify-browser.py",
+        "platforms/web/verify-gpui-canvas.py",
+        "platforms/web/verify-gpui-live.py"
+      ],
+      "summary": "WASM Hermes + gpui_web canvas/scene execution and browser verification."
+    },
+    {
+      "id": "CMP-PLATFORM-MOBILE",
+      "name": "iOS Zed gpui_ios & Android gpui-mobile Runners",
+      "kind": "platform",
+      "status": "existing",
+      "owner_domain": "DOM-PLT",
+      "source_paths": [
+        "platforms/mobile/android-emulator-aarch64-package.xml",
+        "platforms/mobile/live_hermes.rs",
+        "platforms/mobile/ios_official_live.rs",
+        "platforms/mobile/prepare_live_hermes.py",
+        "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"
+      ],
+      "summary": "iOS Simulator/device Zed gpui_ios and bounded Android gpui-mobile runners."
+    },
+    {
+      "id": "CMP-CI-TOOLS",
+      "name": "Build, Packaging, Matrix & Docs Tools",
+      "kind": "tooling",
+      "status": "existing",
+      "owner_domain": "DOM-PLT",
+      "source_paths": [
+        "tools/build.mjs",
+        "tools/matrix_spec.json",
+        "tools/verify_package.py",
+        "tools/collect_matrix.py",
+        "tools/collect-six-platform.py",
+        "tools/docs_catalog.py",
+        "tools/emit-mutations.mjs",
+        "tools/export-mutations.mjs",
+        "tools/extract-gpui-replay.py",
+        "tools/extract-gpui-web.py",
+        "tools/extract_apple_present.py",
+        "tools/hermes-mutation-trace.sh",
+        "tools/hermes-perf-report.py",
+        "tools/hermes-seven-trials.sh",
+        "tools/parse-hermes-mutations.py",
+        "tools/patch_zed_macos.py",
+        "tools/patch_zed_apple_present.py",
+        "tools/test-protocol.mjs",
+        "tools/verify-hermes.py",
+        "tools/verify-mobile-live-image.py",
+        "tools/verify-node.mjs"
+      ],
+      "summary": "Bundle builder, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
+    },
+    {
+      "id": "CMP-VUE-ADAPTER",
+      "name": "Vue Custom Renderer Adapter",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-FRM",
+      "source_paths": [],
+      "summary": "Planned Vue custom renderer targeting the shared Host Contract (P4)."
+    },
+    {
+      "id": "CMP-REACT-ADAPTER",
+      "name": "React Reconciler Adapter",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-FRM",
+      "source_paths": [],
+      "summary": "Planned pinned React reconciler host-config adapter (P4)."
+    },
+    {
+      "id": "CMP-HOST-RENDERER",
+      "name": "gpui-framework-host Renderer Crate",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-SCN",
+      "source_paths": [],
+      "summary": "Planned Rust GPUI Framework Host Renderer consuming committed Scene revisions (P1)."
+    },
+    {
+      "id": "CMP-EVENT-BRIDGE",
+      "name": "Bidirectional GPUI-to-Hermes Event Bridge",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-INP",
+      "source_paths": [],
+      "summary": "Planned host event normalization, owner-thread queue, and JS listener bridge (P2)."
+    },
+    {
+      "id": "CMP-AGENT-RUNTIME",
+      "name": "gpui-agent-runtime Core Library",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-DEV",
+      "source_paths": [],
+      "summary": "Planned in-process Rust Agent & Development Runtime core (P5, D1-D6)."
+    },
+    {
+      "id": "CMP-EVIDENCE-STORE",
+      "name": "SQLite Persistent Evidence Store",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-OBS",
+      "source_paths": [],
+      "summary": "Planned Runtime-owned SQLite store and content-addressed artifact engine (DB0-DB5)."
+    },
+    {
+      "id": "CMP-CLI-MCP-SDK",
+      "name": "gpui-lab CLI, MCP Server & Test SDK",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-IFC",
+      "source_paths": [],
+      "summary": "Planned unified external control clients sharing the Development Runtime protocol (P6, P7, RD3)."
+    }
+  ],
+  "contracts": [
+    {
+      "id": "CTR-HOST-CONTRACT-0.1",
+      "name": "GPUI Framework Host Contract",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/FRAMEWORK_HOST_CONTRACT.md",
+      "version": "0.1",
+      "summary": "Host primitives, typed properties, layout/geometry coordinates, and event contract."
+    },
+    {
+      "id": "CTR-GCP-0.1",
+      "name": "GUI Contract Protocol (GCP) 0.1",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/GUI_CONTRACT_SPEC.md",
+      "version": "0.1",
+      "summary": "Semantic UI projection and observation model."
+    },
+    {
+      "id": "CTR-GCP-ELEMENT-0.1",
+      "name": "GCP Element Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/gcp/0.1/element.schema.json",
+      "version": "0.1",
+      "summary": "JSON Schema for semantic UI elements."
+    },
+    {
+      "id": "CTR-GCP-EVENT-0.1",
+      "name": "GCP Event Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/gcp/0.1/event.schema.json",
+      "version": "0.1",
+      "summary": "JSON Schema for normalized GCP UI events."
+    },
+    {
+      "id": "CTR-GCP-SNAPSHOT-0.1",
+      "name": "GCP Snapshot Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/gcp/0.1/snapshot.schema.json",
+      "version": "0.1",
+      "summary": "JSON Schema for semantic observation snapshots."
+    },
+    {
+      "id": "CTR-AGENT-OP-0.1",
+      "name": "Agent Operation Result Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/agent/0.1/operation-result.schema.json",
+      "version": "0.1",
+      "summary": "Initial Agent operation receipt envelope schema."
+    },
+    {
+      "id": "CTR-AGENT-OP-0.2",
+      "name": "Agent Operation Result Schema 0.2",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/agent/0.2/operation-result.schema.json",
+      "version": "0.2",
+      "summary": "Stage-aware Agent operation receipt envelope with provenance."
+    },
+    {
+      "id": "CTR-DEV-RUNTIME-DESIGN",
+      "name": "Development Runtime Design",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/DEVELOPMENT_RUNTIME_DESIGN.md",
+      "version": "0.3",
+      "summary": "Inspection, Debug Providers, Test Control, Trace, Scenario IR, and protocol contracts."
+    },
+    {
+      "id": "CTR-DEV-SCENARIO-0.1",
+      "name": "Scenario Result Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/dev-runtime/0.1/scenario-result.schema.json",
+      "version": "0.1",
+      "summary": "Declarative Scenario execution result and independent outcome assertions."
+    },
+    {
+      "id": "CTR-DEV-EVIDENCE-0.1",
+      "name": "Evidence Status Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/dev-runtime/0.1/evidence-status.schema.json",
+      "version": "0.1",
+      "summary": "Evidence commit integrity and completeness schema."
+    },
+    {
+      "id": "CTR-RUNTIME-EVENT-CATALOG",
+      "name": "Runtime Evidence Event Catalog",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/RUNTIME_EVIDENCE_EVENT_CATALOG.md",
+      "version": "0.1",
+      "summary": "Closed envelope and exact payload catalog for Spans, Events, Logs, and Observations."
+    },
+    {
+      "id": "CTR-EVIDENCE-RECORD-0.1",
+      "name": "Evidence Record Envelope Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/evidence/0.1/record.schema.json",
+      "version": "0.1",
+      "summary": "Common record envelope binding record_kind, event_name, and payload_version."
+    },
+    {
+      "id": "CTR-EVIDENCE-SPAN-0.1",
+      "name": "Evidence Span Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/evidence/0.1/span.schema.json",
+      "version": "0.1",
+      "summary": "Span lifecycle and invocation payload schema."
+    },
+    {
+      "id": "CTR-EVIDENCE-EVENT-0.1",
+      "name": "Evidence Event Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/evidence/0.1/event.schema.json",
+      "version": "0.1",
+      "summary": "Closed evidence event payload variants."
+    },
+    {
+      "id": "CTR-EVIDENCE-LOG-0.1",
+      "name": "Evidence Log Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/evidence/0.1/log.schema.json",
+      "version": "0.1",
+      "summary": "Structured diagnostic log schema."
+    },
+    {
+      "id": "CTR-EVIDENCE-OBS-0.1",
+      "name": "Evidence Observation Schema 0.1",
+      "kind": "schema",
+      "status": "draft",
+      "path": "schemas/evidence/0.1/observation.schema.json",
+      "version": "0.1",
+      "summary": "Bounded point-in-time observation schema."
+    },
+    {
+      "id": "CTR-EVIDENCE-STORE",
+      "name": "Persistent Evidence Store Design",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md",
+      "version": "0.2",
+      "summary": "SQLite local store ownership, multi-process fencing, DB0-DB5 lifecycle."
+    },
+    {
+      "id": "CTR-REMOTE-DEBUG",
+      "name": "Remote Debugging Design",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/REMOTE_DEBUGGING_DESIGN.md",
+      "version": "0.1",
+      "summary": "Interactive pause controller, remote leases, and MCP Streamable HTTP endpoint."
+    },
+    {
+      "id": "CTR-MATRIX-SPEC-V1",
+      "name": "Six-Platform Matrix & Hermes Spec v1",
+      "kind": "protocol",
+      "status": "active",
+      "path": "tools/matrix_spec.json",
+      "version": "1",
+      "summary": "Authoritative target matrix, pinned Hermes commit, and unsupported target exclusions."
+    },
+    {
+      "id": "CTR-DOCS-CATALOG-0.1",
+      "name": "Feature Catalog Schema 0.1",
+      "kind": "schema",
+      "status": "active",
+      "path": "schemas/docs/0.1/catalog.schema.json",
+      "version": "0.1",
+      "summary": "Single structured source of truth schema for Domains, Components, Contracts, and Features."
+    }
+  ],
+  "features": [
+    {
+      "id": "FTR-FRM-001",
+      "title": "Lean Hermes VM Lifecycle",
+      "domain": "DOM-FRM",
+      "capability": "VM & Bytecode Execution",
+      "summary": "Thread-affine Hermes Lean VM (expo/ibex link-lean) and Web WASM runtime instantiation and bytecode evaluation.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": "docs/product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md",
+      "phase_refs": ["G1", "G3", "R01"],
+      "relations": {
+        "depends_on": [],
+        "enables": ["FTR-FRM-007", "FTR-INP-002", "FTR-DEV-005", "FTR-PLT-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-FRM-002"]
+      },
+      "implemented_by": ["CMP-HERMES-SPIKE", "CMP-PLATFORM-WEB", "CMP-PLATFORM-MOBILE"],
+      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "verified_by": [
+        ".github/workflows/six-platform-matrix.yml",
+        ".github/workflows/hermes-gpui-live-spike.yml",
+        ".github/workflows/hermes-web-frameworks.yml",
+        "tools/verify-hermes.py"
+      ],
+      "evidence": [
+        "Run 46936065076 (18/18 live cells)",
+        "benchmarks/results/live-hermes.json"
+      ],
+      "platforms": "Supported natively on Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), iOS, Android (arm64-v8a, x86_64), and Emscripten WASM on Web. windows-arm64 & android-armeabi-v7a unsupported."
+    },
+    {
+      "id": "FTR-FRM-002",
+      "title": "HBC v99 Bytecode Compilation",
+      "domain": "DOM-FRM",
+      "capability": "VM & Bytecode Execution",
+      "summary": "Compile JS/framework bundles from HEAD into Hermes v99 bytecode using pinned hermesc.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["G1", "G2"],
+      "relations": {
+        "depends_on": [],
+        "enables": ["FTR-FRM-003", "FTR-FRM-004", "FTR-PLT-001"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-FRM-001"]
+      },
+      "implemented_by": ["CMP-CI-TOOLS", "CMP-HERMES-SPIKE"],
+      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "verified_by": [
+        "tools/verify_package.py",
+        "tools/tests/test_verify_and_collect_matrix.py"
+      ],
+      "evidence": [
+        "Run 46936065076 (19/19 packages verified)"
+      ],
+      "platforms": "Built on CI runners and verified for bytecode_version 99 across all supported targets."
+    },
+    {
+      "id": "FTR-FRM-003",
+      "title": "Svelte 5 Custom Renderer",
+      "domain": "DOM-FRM",
+      "capability": "Framework Adapters",
+      "summary": "Svelte 5.59 experimental custom renderer emitting shared Scene mutations (retained as compatibility/comparison adapter per ADR).",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["G3", "G4", "P3"],
+      "relations": {
+        "depends_on": ["FTR-FRM-002", "FTR-FRM-007", "FTR-SCN-001"],
+        "enables": ["FTR-DEV-003", "FTR-PLT-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-FRM-004"]
+      },
+      "implemented_by": ["CMP-SVELTE-ADAPTER", "CMP-SHARED-SCENE"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [
+        "tools/test-protocol.mjs",
+        "tools/verify-node.mjs",
+        ".github/workflows/framework-hermes.yml",
+        ".github/workflows/six-platform-matrix.yml"
+      ],
+      "evidence": [
+        "Run 46936065076 (9/9 Svelte live targets)",
+        "docs/FRAMEWORK_COMPARISON_ANALYSIS.md"
+      ],
+      "platforms": "Verified across all 9 runnable benchmark targets; P3 full Host Renderer conformance pending FTR-SCN-002."
+    },
+    {
+      "id": "FTR-FRM-004",
+      "title": "SolidJS Universal Renderer",
+      "domain": "DOM-FRM",
+      "capability": "Framework Adapters",
+      "summary": "SolidJS 1.9.15 universal renderer emitting shared Scene mutations; selected primary production UI framework per ADR.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["G3", "G4", "P3"],
+      "relations": {
+        "depends_on": ["FTR-FRM-002", "FTR-FRM-007", "FTR-SCN-001"],
+        "enables": ["FTR-DEV-003", "FTR-PLT-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-FRM-003"]
+      },
+      "implemented_by": ["CMP-SOLID-ADAPTER", "CMP-SHARED-SCENE"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [
+        "tools/test-protocol.mjs",
+        "tools/verify-node.mjs",
+        ".github/workflows/framework-hermes.yml",
+        ".github/workflows/six-platform-matrix.yml"
+      ],
+      "evidence": [
+        "Run 46936065076 (9/9 Solid live targets)",
+        "docs/ARCHITECTURE_DECISION.md"
+      ],
+      "platforms": "Verified across all 9 runnable benchmark targets; P3 full Host Renderer conformance pending FTR-SCN-002."
+    },
+    {
+      "id": "FTR-FRM-005",
+      "title": "Vue Custom Renderer Adapter",
+      "domain": "DOM-FRM",
+      "capability": "Framework Adapters",
+      "summary": "Vue custom renderer adapter targeting the frozen Framework Host Contract.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P4"],
+      "relations": {
+        "depends_on": ["FTR-SCN-002", "FTR-INP-001"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-FRM-003", "FTR-FRM-004", "FTR-FRM-006"]
+      },
+      "implemented_by": ["CMP-VUE-ADAPTER"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Planned after P3 Svelte + Solid vertical slice."
+    },
+    {
+      "id": "FTR-FRM-006",
+      "title": "React Reconciler Adapter",
+      "domain": "DOM-FRM",
+      "capability": "Framework Adapters",
+      "summary": "Pinned, isolated React reconciler host-config adapter targeting the frozen Framework Host Contract.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P4"],
+      "relations": {
+        "depends_on": ["FTR-SCN-002", "FTR-INP-001"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-FRM-005"]
+      },
+      "implemented_by": ["CMP-REACT-ADAPTER"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Planned after P3 Svelte + Solid vertical slice."
+    },
+    {
+      "id": "FTR-FRM-007",
+      "title": "JSI Mutation Sink Bridge",
+      "domain": "DOM-FRM",
+      "capability": "JS-to-Rust Bridge",
+      "summary": "Synchronous in-process JSI gpuiEmit host function (and WASM host polyfill) forwarding mutation batches from Hermes to Rust.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["G3"],
+      "relations": {
+        "depends_on": ["FTR-FRM-001", "FTR-SCN-001"],
+        "enables": ["FTR-FRM-003", "FTR-FRM-004", "FTR-PLT-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-INP-001"]
+      },
+      "implemented_by": ["CMP-HERMES-SPIKE", "CMP-PLATFORM-WEB"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [
+        "tools/tests/test_extract_gpui_replay.py",
+        "tools/tests/test_extract_gpui_web.py",
+        ".github/workflows/six-platform-matrix.yml"
+      ],
+      "evidence": [
+        "Run 46936065076 (live_jsi_to_gpui=true on 18/18 cells)"
+      ],
+      "platforms": "Verified on all 9 runnable native, mobile simulator/AVD, and Web/WASM targets."
+    },
+    {
+      "id": "FTR-SCN-001",
+      "title": "Transactional Scene Mutation Engine",
+      "domain": "DOM-SCN",
+      "capability": "Retained Scene & Mutations",
+      "summary": "Typed Mutation enum (Create, Insert, Remove, Text, Attribute, Event) with positional/tagged JSON decoding and atomic batch rollback.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": "docs/product/features/FTR-SCN-001-scene-mutation-engine.md",
+      "phase_refs": ["G3", "P0"],
+      "relations": {
+        "depends_on": [],
+        "enables": ["FTR-FRM-003", "FTR-FRM-004", "FTR-FRM-007", "FTR-SCN-002", "FTR-INP-003"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-UI-MUTATION", "CMP-SHARED-SCENE"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [
+        "crates/ui-mutation/src/lib.rs",
+        "tools/test-protocol.mjs"
+      ],
+      "evidence": [
+        "10 cargo tests in crates/ui-mutation",
+        "Run 46936065076"
+      ],
+      "platforms": "Platform-independent Rust crate and JS module shared across native, Web/WASM, iOS, and Android."
+    },
+    {
+      "id": "FTR-SCN-002",
+      "title": "GPUI Framework Host Renderer",
+      "domain": "DOM-SCN",
+      "capability": "GPUI Host Rendering",
+      "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render complete interactive framework UIs in GPUI.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/product/features/FTR-SCN-002-gpui-framework-host-renderer.md",
+      "phase_refs": ["P0", "P1", "P3"],
+      "relations": {
+        "depends_on": ["FTR-SCN-001"],
+        "enables": ["FTR-SCN-003", "FTR-SCN-004", "FTR-INP-001", "FTR-FRM-005", "FTR-FRM-006"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-HOST-RENDERER"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Target: Zed GPUI v1.30.2 desktop/web/iOS first, then P9 target capability matrix."
+    },
+    {
+      "id": "FTR-SCN-003",
+      "title": "Layout & Geometry Bounds Projection",
+      "domain": "DOM-SCN",
+      "capability": "Geometry & Semantics",
+      "summary": "Window-logical bounding boxes captured from GPUI prepaint/layout and indexed by committed Scene revision and frame generation.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P1", "P5"],
+      "relations": {
+        "depends_on": ["FTR-SCN-002"],
+        "enables": ["FTR-INP-001", "FTR-OBS-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-SCN-004"]
+      },
+      "implemented_by": ["CMP-HOST-RENDERER", "CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1", "CTR-GCP-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Planned across all GPUI targets where window layout bounds are exposed."
+    },
+    {
+      "id": "FTR-SCN-004",
+      "title": "UI Semantic Projection (GCP 0.1)",
+      "domain": "DOM-SCN",
+      "capability": "Geometry & Semantics",
+      "summary": "Framework-neutral semantic tree projection (role, name, label, testId, control states) conforming to GCP 0.1 schemas.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P0", "P5"],
+      "relations": {
+        "depends_on": ["FTR-SCN-002"],
+        "enables": ["FTR-OBS-004", "FTR-IFC-001"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-SCN-003"]
+      },
+      "implemented_by": ["CMP-HOST-RENDERER", "CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-GCP-0.1", "CTR-GCP-ELEMENT-0.1", "CTR-GCP-SNAPSHOT-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Platform-neutral semantic model across all supported frameworks and GPUI targets."
+    },
+    {
+      "id": "FTR-INP-001",
+      "title": "Bidirectional Hermes Event Bridge",
+      "domain": "DOM-INP",
+      "capability": "Host-to-Hermes Event Bridge",
+      "summary": "Typed GPUI host pointer/keyboard/text/scroll event normalization routed from real GPUI elements back to Hermes framework listeners.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P2", "P3"],
+      "relations": {
+        "depends_on": ["FTR-SCN-002", "FTR-SCN-003", "FTR-INP-002", "FTR-INP-003"],
+        "enables": ["FTR-INP-004", "FTR-FRM-005", "FTR-FRM-006", "FTR-TST-002"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-FRM-007"]
+      },
+      "implemented_by": ["CMP-EVENT-BRIDGE"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1", "CTR-GCP-EVENT-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Planned starting with native desktop GPUI vertical slice, then P9 cross-target reuse."
+    },
+    {
+      "id": "FTR-INP-002",
+      "title": "Hermes Owner-Thread Command Queue",
+      "domain": "DOM-INP",
+      "capability": "Host-to-Hermes Event Bridge",
+      "summary": "Thread-affine command queue ensuring GPUI host events drain safely into Hermes without runtime re-entry during eval_hbc.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P2"],
+      "relations": {
+        "depends_on": ["FTR-FRM-001"],
+        "enables": ["FTR-INP-001"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-EVENT-BRIDGE", "CMP-HERMES-SPIKE"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Required on all native and Web/mobile Hermes host integrations."
+    },
+    {
+      "id": "FTR-INP-003",
+      "title": "Event Listener Lifecycle",
+      "domain": "DOM-INP",
+      "capability": "Listener & Commit Synchronization",
+      "summary": "Versioned listener registration, replacement, and subtree disposal rules preventing stale callbacks on unmounted nodes.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P0", "P2"],
+      "relations": {
+        "depends_on": ["FTR-SCN-001"],
+        "enables": ["FTR-INP-001"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-EVENT-BRIDGE", "CMP-UI-MUTATION", "CMP-SHARED-SCENE"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Shared across all four framework adapters."
+    },
+    {
+      "id": "FTR-INP-004",
+      "title": "Framework Flush & Commit Barrier",
+      "domain": "DOM-INP",
+      "capability": "Listener & Commit Synchronization",
+      "summary": "Deterministic signaling of framework reactive flush completion, Scene revision commit, and GPUI frame presentation readiness.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P2", "D5"],
+      "relations": {
+        "depends_on": ["FTR-INP-001"],
+        "enables": ["FTR-OBS-003"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-EVENT-BRIDGE", "CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-HOST-CONTRACT-0.1", "CTR-AGENT-OP-0.2"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Shared across native, Web, and mobile GPUI targets."
+    },
+    {
+      "id": "FTR-DEV-001",
+      "title": "Runtime Session & App Generation Lease",
+      "domain": "DOM-DEV",
+      "capability": "Session & Lease Management",
+      "summary": "Logical Development Session spanning Runtime Process Instances, App Generations across rebuilds, and fenced Observer/Controller/Owner leases.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P5", "P6", "DB0"],
+      "relations": {
+        "depends_on": [],
+        "enables": ["FTR-DEV-002", "FTR-DEV-005", "FTR-TST-001", "FTR-TST-002", "FTR-TST-003", "FTR-TST-004", "FTR-IFC-001", "FTR-OBS-005"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-EVIDENCE-STORE"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Core Rust Agent Runtime service."
+    },
+    {
+      "id": "FTR-DEV-002",
+      "title": "Bounded Object Inspector",
+      "domain": "DOM-DEV",
+      "capability": "State & Object Inspection",
+      "summary": "Read-only DebugValue inspection with generation-scoped handles, lazy expansion, pagination, cycle detection, and field redaction.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D1"],
+      "relations": {
+        "depends_on": ["FTR-DEV-001"],
+        "enables": ["FTR-DEV-003", "FTR-DEV-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Platform-independent Rust Inspection service and JS registration boundary."
+    },
+    {
+      "id": "FTR-DEV-003",
+      "title": "Framework Inspection Adapters",
+      "domain": "DOM-DEV",
+      "capability": "State & Object Inspection",
+      "summary": "Svelte, Solid, and future Vue/React inspection adapters projecting native component/reactive state without third-party DevTools.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D2"],
+      "relations": {
+        "depends_on": ["FTR-DEV-002", "FTR-FRM-003", "FTR-FRM-004"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-SVELTE-ADAPTER", "CMP-SOLID-ADAPTER"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Starts with Svelte and Solid; Vue and React follow P4."
+    },
+    {
+      "id": "FTR-DEV-004",
+      "title": "Application Debug Providers & Watch/Diff",
+      "domain": "DOM-DEV",
+      "capability": "State & Object Inspection",
+      "summary": "Registered JS/Rust module-root Debug Providers with read-only snapshots, watch subscriptions, typed diffs, and bounded history.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D3"],
+      "relations": {
+        "depends_on": ["FTR-DEV-002"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Shared JS/Rust registration surface."
+    },
+    {
+      "id": "FTR-DEV-005",
+      "title": "Hermes Scope Debugger",
+      "domain": "DOM-DEV",
+      "capability": "Execution Scope Debugging",
+      "summary": "Opt-in DebuggerAPI/AsyncDebuggerAPI pause, lexical scope, local/closure variable inspection, and source mapping gated by D0 proof.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D0", "D8", "RD0", "RD1", "RD5"],
+      "relations": {
+        "depends_on": ["FTR-FRM-001", "FTR-DEV-001"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-IFC-003"]
+      },
+      "implemented_by": ["CMP-HERMES-SPIKE", "CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-REMOTE-DEBUG"],
+      "verified_by": [],
+      "evidence": [
+        "docs/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md (source/API feasibility only; executable proof pending)"
+      ],
+      "platforms": "Opt-in scope-debug build profile; strictly gated by D0 Linux proof before D8/RD1."
+    },
+    {
+      "id": "FTR-TST-001",
+      "title": "Scoped Fixture Lifecycle",
+      "domain": "DOM-TST",
+      "capability": "Fixtures & Dependency Overrides",
+      "summary": "Deterministic test fixture setup/teardown lifecycle with declared scopes and DB3a intervention provenance.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D4"],
+      "relations": {
+        "depends_on": ["FTR-DEV-001", "FTR-OBS-005"],
+        "enables": ["FTR-TST-005"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-TST-002"]
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-RUNTIME-EVENT-CATALOG"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Shared Test Control subsystem."
+    },
+    {
+      "id": "FTR-TST-002",
+      "title": "Typed Dependency Overrides & Fault Injection",
+      "domain": "DOM-TST",
+      "capability": "Fixtures & Dependency Overrides",
+      "summary": "Pre-registered typed dependency ports supporting Stub, Fake, Spy, and controlled Fault Injection without arbitrary code injection.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D4"],
+      "relations": {
+        "depends_on": ["FTR-DEV-001", "FTR-INP-001", "FTR-OBS-005"],
+        "enables": ["FTR-TST-005"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-OBS-001"]
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-RUNTIME-EVENT-CATALOG"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Opt-in development builds only; disabled in release binaries."
+    },
+    {
+      "id": "FTR-TST-003",
+      "title": "Registered Typed Hooks",
+      "domain": "DOM-TST",
+      "capability": "Hooks & Navigation Control",
+      "summary": "Pre-registered Lifecycle, Observability, and Intervention Hooks emitting typed hook lifecycle spans and events.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D4"],
+      "relations": {
+        "depends_on": ["FTR-DEV-001", "FTR-OBS-005"],
+        "enables": ["FTR-TST-005"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-RUNTIME-EVENT-CATALOG"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Opt-in development builds only."
+    },
+    {
+      "id": "FTR-TST-004",
+      "title": "Application Route Provider",
+      "domain": "DOM-TST",
+      "capability": "Hooks & Navigation Control",
+      "summary": "Optional application Route Provider separating User Navigation, Deep Link, and Test Entry modes.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D4"],
+      "relations": {
+        "depends_on": ["FTR-DEV-001"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-TST-005"]
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Optional per application."
+    },
+    {
+      "id": "FTR-TST-005",
+      "title": "Scenario IR & Independent Replay",
+      "domain": "DOM-TST",
+      "capability": "Scenario Authoring & Replay",
+      "summary": "Declarative Scenario IR, trace-to-scenario promotion, independent initial state replay, multi-outcome assertions, and evidence integrity.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P8", "D6", "DB3b"],
+      "relations": {
+        "depends_on": ["FTR-TST-001", "FTR-TST-002", "FTR-TST-003", "FTR-OBS-003", "FTR-OBS-005"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-TST-004"]
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-EVIDENCE-STORE"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-DEV-SCENARIO-0.1", "CTR-DEV-EVIDENCE-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Shared across CLI, MCP, and Test SDK."
+    },
+    {
+      "id": "FTR-OBS-001",
+      "title": "Function Invocation & Dependency Call Tracing",
+      "domain": "DOM-OBS",
+      "capability": "Invocation & Log Recording",
+      "summary": "Record nested/async function and dependency calls as typed Spans with parent IDs, redaction, duration, and mock/hook origin.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D5"],
+      "relations": {
+        "depends_on": ["FTR-OBS-005"],
+        "enables": ["FTR-OBS-003"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-TST-002"]
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-EVIDENCE-STORE"],
+      "contracts": ["CTR-RUNTIME-EVENT-CATALOG", "CTR-EVIDENCE-RECORD-0.1", "CTR-EVIDENCE-SPAN-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "All Development Runtime builds."
+    },
+    {
+      "id": "FTR-OBS-002",
+      "title": "Structured Logging & Audit Events",
+      "domain": "DOM-OBS",
+      "capability": "Invocation & Log Recording",
+      "summary": "Closed typed Event and Log ingestion via Collector boundary with actor/intervention audit semantics.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["D4", "D5"],
+      "relations": {
+        "depends_on": ["FTR-OBS-005"],
+        "enables": ["FTR-OBS-003"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-EVIDENCE-STORE"],
+      "contracts": ["CTR-RUNTIME-EVENT-CATALOG", "CTR-EVIDENCE-RECORD-0.1", "CTR-EVIDENCE-EVENT-0.1", "CTR-EVIDENCE-LOG-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "All Development Runtime builds."
+    },
+    {
+      "id": "FTR-OBS-003",
+      "title": "Causal Trace & Stage-Aware Operation Receipts",
+      "domain": "DOM-OBS",
+      "capability": "Causal Correlation & Observations",
+      "summary": "Propagate Trace/Operation/Span context across GPUI input, Hermes flush, Scene commit, and frame completion with store_sequence ordering.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P5", "P8", "D5", "DB2"],
+      "relations": {
+        "depends_on": ["FTR-INP-004", "FTR-OBS-001", "FTR-OBS-002", "FTR-OBS-005"],
+        "enables": ["FTR-TST-005"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-EVIDENCE-STORE"],
+      "contracts": ["CTR-RUNTIME-EVENT-CATALOG", "CTR-AGENT-OP-0.2", "CTR-DEV-EVIDENCE-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Full UI E2E trace gated by P1/P2 Host Renderer & Event Bridge."
+    },
+    {
+      "id": "FTR-OBS-004",
+      "title": "Observation & Actual Frame Capture",
+      "domain": "DOM-OBS",
+      "capability": "Causal Correlation & Observations",
+      "summary": "Point-in-time semantic/geometry observation snapshots plus content-addressed real frame capture with explicit unsupported reporting.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P5", "DB4a"],
+      "relations": {
+        "depends_on": ["FTR-SCN-003", "FTR-SCN-004", "FTR-OBS-005"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-HOST-RENDERER"],
+      "contracts": ["CTR-EVIDENCE-OBS-0.1", "CTR-GCP-SNAPSHOT-0.1"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Per-target capture capability reported honestly in P9 capability matrix."
+    },
+    {
+      "id": "FTR-OBS-005",
+      "title": "Persistent SQLite Evidence Store",
+      "domain": "DOM-OBS",
+      "capability": "Persistent Evidence Storage",
+      "summary": "Runtime-owned local SQLite database (event_records, spans/causal_links projections, observations, content-addressed artifacts, DB0-DB5).",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P6", "P8", "P9", "DB0", "DB1", "DB2", "DB4a", "DB4b", "DB5"],
+      "relations": {
+        "depends_on": ["FTR-DEV-001"],
+        "enables": ["FTR-OBS-001", "FTR-OBS-002", "FTR-OBS-003", "FTR-OBS-004", "FTR-TST-001", "FTR-TST-002", "FTR-TST-003", "FTR-TST-005"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-EVIDENCE-STORE"],
+      "contracts": ["CTR-EVIDENCE-STORE", "CTR-RUNTIME-EVENT-CATALOG"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Native SQLite baseline (DB0-DB4); Android/iOS/Web persistence capability verified separately in DB5 (P9)."
+    },
+    {
+      "id": "FTR-IFC-001",
+      "title": "Versioned Development Runtime Protocol",
+      "domain": "DOM-IFC",
+      "capability": "Shared Control Protocol",
+      "summary": "Authenticated local loopback protocol exposing session, observe, query, inspect, act, wait, trace, Test Control, and Scenario RPCs.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P5", "P6", "RD2"],
+      "relations": {
+        "depends_on": ["FTR-DEV-001", "FTR-SCN-004"],
+        "enables": ["FTR-IFC-002", "FTR-IFC-003", "FTR-IFC-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-AGENT-RUNTIME"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.1", "CTR-AGENT-OP-0.2", "CTR-REMOTE-DEBUG"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Native loopback first; transport glue adapted for Web/mobile in P9."
+    },
+    {
+      "id": "FTR-IFC-002",
+      "title": "gpui-lab CLI",
+      "domain": "DOM-IFC",
+      "capability": "Agent & Developer Entrypoints",
+      "summary": "External CLI client for session attach, launch/rebuild orchestration, observation, interaction, trace queries, and Test Control.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P6", "D7"],
+      "relations": {
+        "depends_on": ["FTR-IFC-001"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-IFC-003", "FTR-IFC-004"]
+      },
+      "implemented_by": ["CMP-CLI-MCP-SDK"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.2"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Desktop development hosts."
+    },
+    {
+      "id": "FTR-IFC-003",
+      "title": "MCP Adapter & Streamable HTTP Remote Endpoint",
+      "domain": "DOM-IFC",
+      "capability": "Agent & Developer Entrypoints",
+      "summary": "MCP tool server and target-side authenticated HTTPS Streamable HTTP endpoint reusing the single Runtime protocol and Session Leases.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P7", "D7", "RD3", "RD4"],
+      "relations": {
+        "depends_on": ["FTR-IFC-001"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-DEV-005", "FTR-IFC-002"]
+      },
+      "implemented_by": ["CMP-CLI-MCP-SDK"],
+      "contracts": ["CTR-REMOTE-DEBUG", "CTR-AGENT-OP-0.2"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Local stdio/HTTP MCP and remote HTTPS Streamable HTTP (SSH explicitly excluded for remote debugging protocol)."
+    },
+    {
+      "id": "FTR-IFC-004",
+      "title": "Test SDK Client",
+      "domain": "DOM-IFC",
+      "capability": "Agent & Developer Entrypoints",
+      "summary": "Programmatic Test SDK client over the shared Runtime protocol producing identical validation, receipts, and Scenario conversion.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["P6", "D7"],
+      "relations": {
+        "depends_on": ["FTR-IFC-001"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-IFC-002", "FTR-IFC-003"]
+      },
+      "implemented_by": ["CMP-CLI-MCP-SDK"],
+      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.2"],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Cross-entrypoint conformance verified in D7."
+    },
+    {
+      "id": "FTR-IFC-005",
+      "title": "Interactive CI Runner SSH Diagnostics",
+      "domain": "DOM-IFC",
+      "capability": "Cloud Diagnostics",
+      "summary": "Ephemeral Tailscale + public-key-only native sshd session workflow across macos-15, ubuntu-24.04, ubuntu-24.04-arm, and windows-latest.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["R11"],
+      "relations": {
+        "depends_on": [],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-PLT-005"]
+      },
+      "implemented_by": ["CMP-CI-TOOLS"],
+      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "verified_by": [
+        ".github/workflows/ssh-debug.yml"
+      ],
+      "evidence": [
+        "Run 46987028728 (macos-15)",
+        "Run 46992486979 (ubuntu-24.04)",
+        "Run 46992491684 (ubuntu-24.04-arm)",
+        "Run 46992495463 (windows-latest)"
+      ],
+      "platforms": "CI diagnostics across macOS, Linux x86_64/arm64, and Windows runners."
+    },
+    {
+      "id": "FTR-IFC-006",
+      "title": "Feature Catalog & Traceability Validator",
+      "domain": "DOM-IFC",
+      "capability": "Catalog & Traceability Tooling",
+      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, markdown links, and read-only Markdown index freshness.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["Docs"],
+      "relations": {
+        "depends_on": [],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": ["CMP-CI-TOOLS"],
+      "contracts": ["CTR-DOCS-CATALOG-0.1"],
+      "verified_by": [
+        "tools/tests/test_docs_catalog.py",
+        ".github/workflows/docs-catalog-check.yml"
+      ],
+      "evidence": [
+        "python3 tools/docs_catalog.py --check",
+        "python3 -m unittest discover -s tools/tests -v (50/50 tests pass)"
+      ],
+      "platforms": "Pure Python 3 stdlib tooling running locally and on ubuntu-24.04 CI."
+    },
+    {
+      "id": "FTR-PLT-001",
+      "title": "Six-Platform Release Packaging & Binary Verification",
+      "domain": "DOM-PLT",
+      "capability": "Cross-Platform Packaging & Backends",
+      "summary": "Same-SHA Release packaging and independent ELF/PE/Mach-O/lipo/APK/AAB/IPA/WASM inspection (G1-G2).",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["G1", "G2", "R01", "R02"],
+      "relations": {
+        "depends_on": ["FTR-FRM-002"],
+        "enables": ["FTR-PLT-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-PLT-002", "FTR-PLT-003"]
+      },
+      "implemented_by": ["CMP-CI-TOOLS", "CMP-PLATFORM-NATIVE", "CMP-PLATFORM-WEB", "CMP-PLATFORM-MOBILE"],
+      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "verified_by": [
+        "tools/verify_package.py",
+        "tools/tests/test_verify_and_collect_matrix.py",
+        ".github/workflows/six-platform-matrix.yml",
+        ".github/workflows/gpui-platform-probes.yml"
+      ],
+      "evidence": [
+        "Run 46936065076 (19/19 Release packages verified)"
+      ],
+      "platforms": "11 supported build/package targets; windows-arm64 & android-armeabi-v7a explicitly unsupported."
+    },
+    {
+      "id": "FTR-PLT-002",
+      "title": "Official Zed GPUI v1.30.2 Target Alignment",
+      "domain": "DOM-PLT",
+      "capability": "Cross-Platform Packaging & Backends",
+      "summary": "Align Linux, Windows, macOS (with opt-in CVDisplayLink fallback for headless VMs), Web, and iOS onto upstream Zed v1.30.2.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["G5", "R07"],
+      "relations": {
+        "depends_on": [],
+        "enables": ["FTR-PLT-004", "FTR-PLT-005"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-PLT-003"]
+      },
+      "implemented_by": ["CMP-PLATFORM-NATIVE", "CMP-PLATFORM-WEB", "CMP-PLATFORM-MOBILE", "CMP-CI-TOOLS"],
+      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "verified_by": [
+        "tools/patch_zed_macos.py",
+        "tools/tests/test_verify_and_collect_matrix.py",
+        ".github/workflows/six-platform-matrix.yml",
+        ".github/workflows/gpui-native-linux.yml",
+        ".github/workflows/gpui-macos-real.yml",
+        ".github/workflows/gpui-windows-real.yml",
+        ".github/workflows/gpui-web-canvas.yml"
+      ],
+      "evidence": [
+        "Run 46936065076 (G5 pass; 0/120 >50ms outliers on macOS)",
+        "docs/R07_MACOS_LATENCY_ROOT_CAUSE.md"
+      ],
+      "platforms": "Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), Web (wasm32), iOS (arm64-sim, x86_64-sim, arm64-device)."
+    },
+    {
+      "id": "FTR-PLT-003",
+      "title": "Bounded Android gpui-mobile Backend",
+      "domain": "DOM-PLT",
+      "capability": "Cross-Platform Packaging & Backends",
+      "summary": "Bounded gpui-mobile (gpui-pre 0.3.6 GLES) Android Release APK/AAB and KVM Android 35 emulator runner.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["G5", "R03"],
+      "relations": {
+        "depends_on": [],
+        "enables": ["FTR-PLT-004"],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-PLT-002"]
+      },
+      "implemented_by": ["CMP-PLATFORM-MOBILE", "CMP-CI-TOOLS"],
+      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "verified_by": [
+        "tools/verify_package.py",
+        "tools/verify-mobile-live-image.py",
+        ".github/workflows/six-platform-matrix.yml"
+      ],
+      "evidence": [
+        "Run 46936065076 (arm64-v8a & x86_64 AVD live cells)",
+        "docs/ANDROID_GPUI_PORTING.md"
+      ],
+      "platforms": "Android arm64-v8a (libndk_translation) and x86_64 on KVM Android 35 AVD; armeabi-v7a unsupported; physical devices excluded."
+    },
+    {
+      "id": "FTR-PLT-004",
+      "title": "Layered T0-T3 Benchmark & G1-G5 Matrix Gate",
+      "domain": "DOM-PLT",
+      "capability": "Performance & Acceptance Gates",
+      "summary": "Same-SHA 18-cell benchmark collector enforcing matched controls, immediate_burst coalescing, T0-T3 percentiles, and T4=null integrity.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": "docs/product/features/FTR-PLT-004-layered-benchmark-matrix-gate.md",
+      "phase_refs": ["G3", "G4", "G5", "R04", "R05", "R06", "R08", "R09", "R10"],
+      "relations": {
+        "depends_on": ["FTR-FRM-001", "FTR-FRM-003", "FTR-FRM-004", "FTR-FRM-007", "FTR-PLT-001", "FTR-PLT-002", "FTR-PLT-003"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-PLT-005"]
+      },
+      "implemented_by": ["CMP-SHARED-SCENE", "CMP-PLATFORM-NATIVE", "CMP-PLATFORM-WEB", "CMP-PLATFORM-MOBILE", "CMP-CI-TOOLS"],
+      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "verified_by": [
+        "tools/collect_matrix.py",
+        "tools/collect-six-platform.py",
+        "tools/extract-gpui-replay.py",
+        "tools/extract-gpui-web.py",
+        "platforms/native/verify-image.py",
+        "platforms/native/verify-macos-image.py",
+        "platforms/web/verify-browser.py",
+        "platforms/web/verify-gpui-canvas.py",
+        "platforms/web/verify-gpui-live.py",
+        "tools/tests/test_collect_six_platform.py",
+        "tools/tests/test_extract_gpui_replay.py",
+        "tools/tests/test_extract_gpui_web.py",
+        "tools/tests/test_verify_and_collect_matrix.py",
+        ".github/workflows/six-platform-matrix.yml",
+        ".github/workflows/six-platform-evidence.yml",
+        ".github/workflows/hermes-seven-trials.yml"
+      ],
+      "evidence": [
+        "Run 46936065076 (10/10 jobs, 18/18 cells)",
+        "benchmarks/results/live-hermes.json"
+      ],
+      "platforms": "9 runnable targets x 2 frameworks (Svelte 5 & SolidJS); BenchView only, not Host Renderer."
+    },
+    {
+      "id": "FTR-PLT-005",
+      "title": "Apple Metal T4 Diagnostic Probe",
+      "domain": "DOM-PLT",
+      "capability": "Performance & Acceptance Gates",
+      "summary": "Targeted opt-in Metal present/compositor latency diagnostics separating CPU Render from GPU completion on macOS VM and iOS Simulator.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": ["R06", "R11"],
+      "relations": {
+        "depends_on": ["FTR-PLT-002"],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": ["FTR-PLT-004", "FTR-IFC-005"]
+      },
+      "implemented_by": ["CMP-CI-TOOLS"],
+      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "verified_by": [
+        "tools/patch_zed_apple_present.py",
+        "tools/extract_apple_present.py",
+        "tools/tests/test_verify_and_collect_matrix.py",
+        ".github/workflows/t4-gpu-present-probe.yml"
+      ],
+      "evidence": [
+        "Run 46970934870",
+        "Run 46992482234",
+        "docs/T4_GPU_PRESENT_VALIDATION.md"
+      ],
+      "platforms": "Targeted diagnostic probe for macOS Apple Silicon / x86_64 and iOS Simulator."
+    }
+  ]
+}
