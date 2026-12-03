@@ -735,3 +735,20 @@ The store persists Logs, Trace events, selected function Invocation spans, Opera
 CLI, MCP and Test SDK access the same bounded Runtime query protocol. Remote clients never open or mount the SQLite file. Large binary artifacts use content-addressed files indexed by SQLite. Critical evidence must be committed before a Scenario can report PASS; required persistence failure makes the result inconclusive and sets an explicit storage-degraded state.
 
 The complete identity model, SQLite multi-process concurrency profile, logical schema, GCP event mapping, record-loss semantics, result-state separation, platform strategy, retention rules and DB0–DB5 ownership mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). That document is the detailed authority for storage implementation. Its design status does not imply that the store is implemented.
+
+
+## 10. Runtime Evidence Event Catalog contract
+
+The normative Runtime record contract is [Runtime Evidence Event Catalog](./RUNTIME_EVIDENCE_EVENT_CATALOG.md), with JSON Schemas under `schemas/evidence/0.1/`. It supersedes the conceptual `RuntimeEvent` shape in Section 6 wherever that example permits `payload: unknown` or combines actor/channel/intervention in a single `origin` field.
+
+The following rules apply to all Development Runtime services:
+
+- Producer, Origin and Intervention are separate dimensions. Producer identifies the emitting component; Origin identifies actor and entry channel; Intervention identifies an associated Test Control/debug action.
+- Span is an execution record semantic. Span lifecycle facts are persisted in `event_records`; `spans` is a rebuildable query projection.
+- Operation execution is represented by an Operation Span plus stage events/receipts. Operation Status remains separate from Scenario Outcome and Evidence Status.
+- Rust Runtime owns canonical Execution Context. Context is explicitly carried across Future/Task, Hermes command queue, framework callback, dependency and Hook boundaries. Thread-local enter guards MUST NOT be held across `.await`.
+- One dependency invocation produces one `dependency_call` Span. Provider kind, override identity, Spy wrappers and actual Fault trigger are attributes/linked events, not duplicate invocation records.
+- Capture Policy and Persistence Class are independent. A record can be captured at any supported level and then be assigned the appropriate persistence guarantee.
+- Unbounded object serialization, Getter/Proxy execution and implicit `toJSON()` calls are prohibited.
+
+The Event Catalog does not promise automatic tracing of all arbitrary Hermes/JavaScript execution. First-version coverage is limited to explicit Runtime-managed and registered instrumentation boundaries. Unsupported or uncaptured paths must be reported honestly.
