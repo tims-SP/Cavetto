@@ -333,10 +333,13 @@ Small bounded values may be stored inline. Screenshots, recordings, memory dumps
 
 ### 8.1 Capture levels
 
-- `off`: do not capture the selected category.
-- `lifecycle`: capture Runtime/Operation and essential execution boundaries.
+Capture Policy may be set to `off` for a category, in which case no record is emitted for that category. Records that are emitted carry one of these levels:
+
+- `lifecycle`: Runtime/Operation and essential execution boundaries.
 - `selected`: additionally capture selected functions, modules and dependency ports.
 - `verbose`: capture more detail within an explicitly bounded selected scope.
+
+The Envelope's `capture.level` therefore excludes `off`; a record cannot claim to have been captured under an off policy.
 
 Every record references `policy_id` and level. Span capture decisions are made at Span start; do not persist only one side of a sampled Span. Filtering uses registered structured fields and identifiers, not arbitrary Agent-supplied regex or executable predicates.
 
