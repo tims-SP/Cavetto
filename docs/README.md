@@ -66,3 +66,15 @@ Retained in [`archive/`](archive) for historical context only; do **not** implem
 | [brand/brand-usage.md](brand/brand-usage.md) | Brand use across platform products and independent applications |
 | [brand/apple-app-icons.md](brand/apple-app-icons.md) | Apple app icon requirements and current Cavetto artwork handoff |
 | [../assets/brand/cavetto/](../assets/brand/cavetto/) | Editable SVG masters and preview assets |
+
+## 6. GPUI UI Kit & shadcn Adaptation
+
+- [GPUI UI Kit architecture](ui-kit/README.md)
+- [shadcn/ui upstream baseline and provenance](ui-kit/UPSTREAM_BASELINE.md)
+- [Original-to-GPUI component adaptation contract](ui-kit/ADAPTATION_CONTRACT.md)
+- [GPUI Native UI Primitive requirements](ui-kit/NATIVE_PRIMITIVES.md)
+- [Component catalog and adaptation queue](ui-kit/COMPONENT_CATALOG.md)
+- [Implementation plan and acceptance gates](ui-kit/IMPLEMENTATION_PLAN.md)
+- Product domain: [GPUI UI Kit & Components](product/domains/ui-kit.md)
+
+The GPUI UI Kit is a planned, project-owned component system. It uses shadcn/ui as a pinned design/API/behavior reference, not as a browser runtime dependency. Its metadata and feature status are tracked in `product/catalog.json`.
