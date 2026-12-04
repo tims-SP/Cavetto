@@ -18,6 +18,21 @@ Initial reference selection:
 
 This is a design/reference selection, not a dependency decision. Base UI is not installed as a runtime dependency in the GPUI application. The GPUI implementation owns its actual behavior.
 
+
+
+## 1.1 Current Official Source Map
+
+Use the [official component index](https://ui.shadcn.com/docs/components) to discover the current component catalog. For the v4 registry, the upstream repository documents these authored sources:
+
+- `apps/v4/registry/bases/base/`: authored Base UI implementation registry.
+- `apps/v4/registry/bases/radix/`: authored Radix implementation registry.
+- `apps/v4/registry/styles/style-*.css`: authored design-token/style definitions.
+- `apps/v4/scripts/build-registry.mts`: registry build and transformation pipeline.
+
+The `base-nova` identifier is a generated combination of the `base` component base and the `nova` style tokens; it is not a separate authored source directory. Therefore, source provenance must record the Base UI component file path and the Nova style source separately.
+
+These paths describe the upstream layout observed during planning. The U0 pinning gate must re-check them at the selected immutable commit before source snapshots are created.
+
 ## 2. Exact Pinning Gate
 
 Before importing or snapshotting any component source, record:
