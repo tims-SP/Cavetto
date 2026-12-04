@@ -21,13 +21,16 @@ The official [shadcn/ui Components page](https://ui.shadcn.com/docs/components) 
 | Aspect Ratio | intrinsic sizing | Base |
 | Avatar | image loading and fallback | Base |
 | Badge | variants and sizes | Base |
+| Bubble | message/bubble composition and content layout; verify upstream behavior | Content |
 | Breadcrumb | semantic navigation and separators | Base |
 | Button | variants, loading/disabled, keyboard | First vertical slice |
 | Button Group | grouping and shared borders | Base |
 | Card | slots and composition | Base |
+| Checkbox | checked/indeterminate state, label association and keyboard behavior | Input |
 | Code Block | code content, syntax highlighting and copy behavior; inspect exact upstream API | Content |
 | Empty | composition and typography | Base |
 | Field | labels, descriptions and validation links | Form |
+| Input | text editing, controlled value, focus and validation state | First vertical slice |
 | Input Group | prefix/suffix and focus styling | Form |
 | Item | list item composition | Base |
 | Kbd | typography and platform key labels | Base |
