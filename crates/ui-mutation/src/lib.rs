@@ -2,10 +2,17 @@
 //! Decodes both the compact positional JSON array wire format used by `shared/scene.js`
 //! (`["create", id, kind, name, data]`, ...) and strict tagged JSON objects
 //! (`{"op":"create", ...}`) into [`Mutation`] before applying batches transactionally.
+pub mod contract;
+
+use contract::{
+    extract_public_id, parse_layout_and_visual, AnimationAction, AnimationCommand, BoundsRect,
+    DiagnosticCode, DiagnosticSeverity, EventPhase, GcpElement, GcpStates, HostDiagnostic,
+    ListenerRegistration, NodeCategory,
+};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Mutation {
     Create {
         id: u64,
@@ -35,6 +42,18 @@ pub enum Mutation {
         id: u64,
         event: String,
         enabled: bool,
+    },
+    EventV2 {
+        id: u64,
+        event: String,
+        enabled: bool,
+        listener_id: Option<String>,
+        generation: Option<u64>,
+        phase: EventPhase,
+    },
+    Animation {
+        id: u64,
+        command: AnimationCommand,
     },
 }
 
@@ -110,13 +129,43 @@ impl Mutation {
                         value: if v.is_null() { None } else { Some(v.clone()) },
                     })
                 }
-                "event" => Ok(Self::Event {
-                    id: id(a, 1)?,
-                    event: string(a, 2)?.to_owned(),
-                    enabled: field(a, 3)?
+                "event" => {
+                    let enabled = field(a, 3)?
                         .as_bool()
-                        .ok_or_else(|| "invalid event toggle".to_owned())?,
-                }),
+                        .ok_or_else(|| "invalid event toggle".to_owned())?;
+                    if a.len() > 4 {
+                        let meta = field(a, 4)?;
+                        let listener_id = meta.get("listenerId").and_then(Value::as_str).map(str::to_string);
+                        let generation = meta.get("generation").and_then(Value::as_u64);
+                        let phase = match meta.get("phase").and_then(Value::as_str) {
+                            Some("capture") => EventPhase::Capture,
+                            Some("bubble") => EventPhase::Bubble,
+                            _ => EventPhase::Target,
+                        };
+                        Ok(Self::EventV2 {
+                            id: id(a, 1)?,
+                            event: string(a, 2)?.to_owned(),
+                            enabled,
+                            listener_id,
+                            generation,
+                            phase,
+                        })
+                    } else {
+                        Ok(Self::Event {
+                            id: id(a, 1)?,
+                            event: string(a, 2)?.to_owned(),
+                            enabled,
+                        })
+                    }
+                }
+                "anim" => {
+                    let cmd: AnimationCommand = serde_json::from_value(field(a, 2)?.clone())
+                        .map_err(|e| format!("invalid animation command: {e}"))?;
+                    Ok(Self::Animation {
+                        id: id(a, 1)?,
+                        command: cmd,
+                    })
+                }
                 op => Err(format!("unsupported mutation {op}")),
             };
         }
@@ -171,14 +220,42 @@ impl Mutation {
                         },
                     })
                 }
-                "event" => Ok(Self::Event {
-                    id: obj_u64(obj, "id")?,
-                    event: obj_str(obj, "event")?.to_owned(),
-                    enabled: obj
+                "event" => {
+                    let enabled = obj
                         .get("enabled")
                         .and_then(Value::as_bool)
-                        .ok_or_else(|| "missing or invalid 'enabled' bool".to_owned())?,
-                }),
+                        .ok_or_else(|| "missing or invalid 'enabled' bool".to_owned())?;
+                    if obj.contains_key("listenerId") || obj.contains_key("generation") || obj.contains_key("phase") {
+                        let phase = match obj.get("phase").and_then(Value::as_str) {
+                            Some("capture") => EventPhase::Capture,
+                            Some("bubble") => EventPhase::Bubble,
+                            _ => EventPhase::Target,
+                        };
+                        Ok(Self::EventV2 {
+                            id: obj_u64(obj, "id")?,
+                            event: obj_str(obj, "event")?.to_owned(),
+                            enabled,
+                            listener_id: obj.get("listenerId").and_then(Value::as_str).map(str::to_string),
+                            generation: obj.get("generation").and_then(Value::as_u64),
+                            phase,
+                        })
+                    } else {
+                        Ok(Self::Event {
+                            id: obj_u64(obj, "id")?,
+                            event: obj_str(obj, "event")?.to_owned(),
+                            enabled,
+                        })
+                    }
+                }
+                "anim" => {
+                    let cmd_val = obj.get("command").ok_or_else(|| "missing 'command'".to_owned())?;
+                    let cmd: AnimationCommand = serde_json::from_value(cmd_val.clone())
+                        .map_err(|e| format!("invalid animation command: {e}"))?;
+                    Ok(Self::Animation {
+                        id: obj_u64(obj, "id")?,
+                        command: cmd,
+                    })
+                }
                 op => Err(format!("unsupported mutation {op}")),
             };
         }
@@ -188,20 +265,25 @@ impl Mutation {
 }
 
 #[derive(Clone, Debug)]
-struct Node {
-    kind: String,
-    name: String,
-    data: String,
-    attrs: Map<String, Value>,
-    parent: Option<u64>,
-    children: Vec<u64>,
+pub struct SceneNode {
+    pub id: u64,
+    pub kind: String,
+    pub name: String,
+    pub data: String,
+    pub attrs: Map<String, Value>,
+    pub parent: Option<u64>,
+    pub children: Vec<u64>,
+    pub listeners: BTreeMap<String, ListenerRegistration>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
-    nodes: BTreeMap<u64, Node>,
+    nodes: BTreeMap<u64, SceneNode>,
     root: Option<u64>,
     operations: usize,
+    revision: u64,
+    animations: BTreeMap<(u64, String), AnimationCommand>,
+    diagnostics: Vec<HostDiagnostic>,
 }
 
 impl Scene {
@@ -214,11 +296,16 @@ impl Scene {
     }
 
     pub fn apply_mutations(&mut self, batch: &[Mutation]) -> Result<(), String> {
+        if batch.is_empty() {
+            return Ok(());
+        }
         // No half-applied visible batch on malformed bridge input.
         let mut candidate = self.clone();
         for mutation in batch {
             candidate.apply(mutation)?;
         }
+        candidate.revision += 1;
+        candidate.recompute_diagnostics();
         *self = candidate;
         Ok(())
     }
@@ -242,13 +329,15 @@ impl Scene {
                 }
                 self.nodes.insert(
                     *id,
-                    Node {
+                    SceneNode {
+                        id: *id,
                         kind: kind.clone(),
                         name: name.clone(),
                         data: text.clone(),
                         attrs: Map::new(),
                         parent: None,
                         children: vec![],
+                        listeners: BTreeMap::new(),
                     },
                 );
             }
@@ -344,20 +433,120 @@ impl Scene {
                     }
                 }
             }
-            Mutation::Event {
-                id,
-                event: _event_name,
-                enabled: _enabled,
-            } => {
-                let target = *id;
-                if !self.nodes.contains_key(&target) {
-                    return Err(format!("event target missing {target}"));
+            Mutation::Event { id, event, enabled } => {
+                let node = self
+                    .nodes
+                    .get_mut(id)
+                    .ok_or_else(|| format!("event target missing {id}"))?;
+                if *enabled {
+                    node.listeners.insert(
+                        event.clone(),
+                        ListenerRegistration {
+                            event: event.clone(),
+                            enabled: true,
+                            listener_id: None,
+                            generation: None,
+                            phase: EventPhase::Target,
+                        },
+                    );
+                } else {
+                    node.listeners.remove(event);
                 }
-                // Event callbacks remain in Hermes; only serializable toggle crosses JSI.
+            }
+            Mutation::EventV2 {
+                id,
+                event,
+                enabled,
+                listener_id,
+                generation,
+                phase,
+            } => {
+                let node = self
+                    .nodes
+                    .get_mut(id)
+                    .ok_or_else(|| format!("event target missing {id}"))?;
+                if *enabled {
+                    node.listeners.insert(
+                        event.clone(),
+                        ListenerRegistration {
+                            event: event.clone(),
+                            enabled: true,
+                            listener_id: listener_id.clone(),
+                            generation: *generation,
+                            phase: *phase,
+                        },
+                    );
+                } else {
+                    node.listeners.remove(event);
+                }
+            }
+            Mutation::Animation { id, command } => {
+                if !self.nodes.contains_key(id) {
+                    return Err(format!("animation target missing {id}"));
+                }
+                match command.action {
+                    AnimationAction::Cancel => {
+                        self.animations.remove(&(*id, command.track_id.clone()));
+                    }
+                    _ => {
+                        self.animations
+                            .insert((*id, command.track_id.clone()), command.clone());
+                    }
+                }
             }
         }
         self.operations += 1;
         Ok(())
+    }
+
+    fn recompute_diagnostics(&mut self) {
+        let mut diags = Vec::new();
+        let mut seen_public_ids: BTreeMap<String, u64> = BTreeMap::new();
+        for node in self.nodes.values() {
+            let public_id = extract_public_id(&node.attrs);
+            if let Some(pid) = &public_id {
+                if let Some(prev) = seen_public_ids.insert(pid.clone(), node.id) {
+                    diags.push(HostDiagnostic {
+                        code: DiagnosticCode::DuplicatePublicId,
+                        severity: DiagnosticSeverity::Warning,
+                        scene_node_id: Some(node.id),
+                        public_id: Some(pid.clone()),
+                        target: pid.clone(),
+                        explanation: format!("duplicate public id '{pid}' (first on node {prev})"),
+                    });
+                }
+            }
+            let cat = NodeCategory::from_node(&node.kind, &node.name);
+            if cat == NodeCategory::Unsupported {
+                diags.push(HostDiagnostic {
+                    code: DiagnosticCode::UnsupportedElement,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node.id),
+                    public_id: public_id.clone(),
+                    target: node.name.clone(),
+                    explanation: format!(
+                        "element '{}' (kind='{}') is not in Host Contract v0.1",
+                        node.name, node.kind
+                    ),
+                });
+            }
+            if cat == NodeCategory::Image && !node.attrs.contains_key("src") {
+                diags.push(HostDiagnostic {
+                    code: DiagnosticCode::MissingImageSource,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node.id),
+                    public_id: public_id.clone(),
+                    target: "src".into(),
+                    explanation: "image element missing required 'src' attribute".into(),
+                });
+            }
+            let _ = parse_layout_and_visual(node.id, public_id.as_deref(), &node.attrs, &mut diags);
+        }
+        self.diagnostics = diags;
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn operations(&self) -> usize {
@@ -366,6 +555,188 @@ impl Scene {
 
     pub fn node_count(&self) -> usize {
         self.nodes.len()
+    }
+
+    pub fn root_id(&self) -> Option<u64> {
+        self.root
+    }
+
+    pub fn node(&self, id: u64) -> Option<&SceneNode> {
+        self.nodes.get(&id)
+    }
+
+    pub fn nodes(&self) -> &BTreeMap<u64, SceneNode> {
+        &self.nodes
+    }
+
+    pub fn diagnostics(&self) -> &[HostDiagnostic] {
+        &self.diagnostics
+    }
+
+    pub fn animations(&self) -> &BTreeMap<(u64, String), AnimationCommand> {
+        &self.animations
+    }
+
+    pub fn has_listener(&self, id: u64, event: &str) -> bool {
+        self.nodes
+            .get(&id)
+            .and_then(|n| n.listeners.get(event))
+            .is_some_and(|reg| reg.enabled)
+    }
+
+    pub fn text_content(&self, id: u64) -> String {
+        let Some(node) = self.nodes.get(&id) else {
+            return String::new();
+        };
+        if node.kind == "text" {
+            return node.data.clone();
+        }
+        node.children
+            .iter()
+            .map(|c| self.text_content(*c))
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    pub fn find_by_public_id(&self, public_id: &str) -> Option<u64> {
+        let root = self.root?;
+        self.find_by_public_id_in(root, public_id)
+    }
+
+    fn find_by_public_id_in(&self, id: u64, public_id: &str) -> Option<u64> {
+        let node = self.nodes.get(&id)?;
+        if extract_public_id(&node.attrs).as_deref() == Some(public_id) {
+            return Some(id);
+        }
+        for &child in &node.children {
+            if let Some(found) = self.find_by_public_id_in(child, public_id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub fn to_gcp_element(
+        &self,
+        id: u64,
+        parent_public_id: Option<&str>,
+        bounds_map: &BTreeMap<u64, BoundsRect>,
+        focused_node: Option<u64>,
+    ) -> Result<GcpElement, String> {
+        let node = self
+            .nodes
+            .get(&id)
+            .ok_or_else(|| format!("gcp missing node {id}"))?;
+        let pub_id = extract_public_id(&node.attrs);
+        let cat = NodeCategory::from_node(&node.kind, &node.name);
+        let effective_id = pub_id
+            .clone()
+            .unwrap_or_else(|| format!("node-{}", node.id));
+        let role = node
+            .attrs
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| cat.default_role())
+            .to_string();
+        let mut name = node
+            .attrs
+            .get("name")
+            .or_else(|| node.attrs.get("label"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if name.is_none() && matches!(cat, NodeCategory::Button | NodeCategory::Text) {
+            let txt = self.text_content(id);
+            if !txt.trim().is_empty() {
+                name = Some(txt);
+            }
+        }
+        let disabled = node.attrs.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+        let hidden = node.attrs.get("hidden").and_then(Value::as_bool).unwrap_or(false)
+            || node.attrs.get("display").and_then(Value::as_str) == Some("none");
+        let states = GcpStates {
+            enabled: Some(!disabled),
+            focused: focused_node.map(|f| f == node.id),
+            visible: Some(!hidden),
+            selected: node.attrs.get("selected").and_then(Value::as_bool),
+            checked: node.attrs.get("checked").and_then(Value::as_bool),
+            expanded: node.attrs.get("expanded").and_then(Value::as_bool),
+            busy: node.attrs.get("busy").and_then(Value::as_bool),
+            required: node.attrs.get("required").and_then(Value::as_bool),
+            read_only: node.attrs.get("readOnly").and_then(Value::as_bool),
+            invalid: node.attrs.get("invalid").and_then(Value::as_bool),
+        };
+        let mut actions: Vec<String> = node.listeners.keys().cloned().collect();
+        if cat == NodeCategory::Button && !actions.iter().any(|a| a == "click") {
+            actions.push("click".to_string());
+        }
+        if matches!(cat, NodeCategory::Input | NodeCategory::Textarea)
+            && !actions.iter().any(|a| a == "input")
+        {
+            actions.push("input".to_string());
+        }
+        let mut children = Vec::new();
+        for &cid in &node.children {
+            if let Some(c) = self.nodes.get(&cid) {
+                if c.kind == "comment" {
+                    continue;
+                }
+                children.push(self.to_gcp_element(
+                    cid,
+                    Some(effective_id.as_str()),
+                    bounds_map,
+                    focused_node,
+                )?);
+            }
+        }
+        Ok(GcpElement {
+            id: effective_id,
+            instance_id: Some(format!("scene:{}:rev:{}", node.id, self.revision)),
+            parent_id: parent_public_id.map(str::to_string),
+            role,
+            name,
+            description: node
+                .attrs
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            value: node.attrs.get("value").cloned(),
+            states,
+            actions,
+            bounds: bounds_map.get(&node.id).cloned(),
+            children,
+        })
+    }
+
+    pub fn to_gcp_snapshot(
+        &self,
+        app_id: &str,
+        app_instance_id: &str,
+        window_id: &str,
+        window_instance_id: &str,
+        event_stream_id: &str,
+        event_sequence: u64,
+        captured_at_monotonic_ns: u64,
+        bounds_map: &BTreeMap<u64, BoundsRect>,
+        focused_node: Option<u64>,
+    ) -> Result<Value, String> {
+        let root_id = self.root.ok_or("no root fragment")?;
+        let root_el = self.to_gcp_element(root_id, None, bounds_map, focused_node)?;
+        Ok(serde_json::json!({
+            "protocolVersion": "0.1",
+            "application": {
+                "id": app_id,
+                "instanceId": app_instance_id
+            },
+            "window": {
+                "id": window_id,
+                "instanceId": window_instance_id
+            },
+            "revision": self.revision,
+            "eventStreamId": event_stream_id,
+            "eventSequence": event_sequence,
+            "capturedAtMonotonicNs": captured_at_monotonic_ns.to_string(),
+            "root": root_el
+        }))
     }
 
     fn snapshot_node(&self, id: u64) -> Result<Value, String> {
@@ -821,4 +1192,60 @@ mod tests {
         assert_eq!(scene.operations(), ops_before);
         assert_eq!(scene.snapshot().unwrap(), snap_before);
     }
+
+    #[test]
+    fn p0_contract_revision_diagnostics_event_v2_animation_and_gcp_projection() {
+        let mut scene = Scene::default();
+        assert_eq!(scene.revision(), 0);
+        scene
+            .apply_batch(
+                json!([
+                    ["create", 1, "fragment", "", ""],
+                    ["create", 2, "element", "button", ""],
+                    ["attr", 2, "id", "save-btn"],
+                    ["attr", 2, "background", "#2563eb"],
+                    ["attr", 2, "width", "120px"],
+                    ["event", 2, "click", true, {"listenerId": "l-1", "generation": 1, "phase": "bubble"}],
+                    ["anim", 2, {"track_id": "press", "action": {"op": "start"}, "property": "opacity", "from": 1.0, "to": 0.8, "duration_ms": 120}],
+                    ["create", 3, "text", "", "Save"],
+                    ["insert", 2, 3, null],
+                    ["insert", 1, 2, null],
+                    ["create", 4, "element", "unknown-widget", ""],
+                    ["attr", 4, "id", "save-btn"],
+                    ["attr", 4, "color", "not-a-color"],
+                    ["insert", 1, 4, null]
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(scene.revision(), 1);
+        assert!(scene.has_listener(2, "click"));
+        assert_eq!(scene.animations().len(), 1);
+        assert!(scene.diagnostics().iter().any(|d| d.code == DiagnosticCode::UnsupportedElement));
+        assert!(scene.diagnostics().iter().any(|d| d.code == DiagnosticCode::DuplicatePublicId));
+        assert!(scene.diagnostics().iter().any(|d| d.code == DiagnosticCode::InvalidColor));
+
+        let gcp = scene
+            .to_gcp_snapshot(
+                "settings-demo",
+                "proc-1:gen-1",
+                "main-window",
+                "win-1",
+                "stream-1",
+                42,
+                1000,
+                &BTreeMap::new(),
+                Some(2),
+            )
+            .unwrap();
+        assert_eq!(gcp["protocolVersion"], "0.1");
+        assert_eq!(gcp["revision"], 1);
+        let btn = &gcp["root"]["children"][0];
+        assert_eq!(btn["id"], "save-btn");
+        assert_eq!(btn["role"], "button");
+        assert_eq!(btn["name"], "Save");
+        assert_eq!(btn["states"]["focused"], true);
+    }
 }
+

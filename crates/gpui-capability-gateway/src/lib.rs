@@ -1,0 +1,167 @@
+pub mod linux_host;
+pub mod native_hosts;
+pub mod network;
+pub mod permission;
+
+pub use linux_host::*;
+pub use native_hosts::*;
+pub use network::*;
+pub use permission::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_evidence_store::{ExecutionContext, SqliteEvidenceStore};
+    use serde_json::json;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    fn ctx() -> ExecutionContext {
+        ExecutionContext {
+            runtime_process_instance_id: "proc-cap-1".into(),
+            session_id: "sess-cap-1".into(),
+            generation_id: "gen-1".into(),
+            operation_id: Some("op-cap-1".into()),
+            scenario_run_id: None,
+            trace_id: "trace-cap-1".into(),
+            current_span_id: Some("span-cap-1".into()),
+        }
+    }
+
+    #[test]
+    fn default_deny_prompt_persistence_revoke_and_lifecycle_cleanup() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(
+            SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts"))
+                .unwrap(),
+        );
+        let grants_path = dir.path().join("grants.json");
+        let engine = Arc::new(DynamicPermissionEngine::new(Some(grants_path.clone()), Some(store.clone())).unwrap());
+        let backend = LinuxHostBackend::new(dir.path().join("app"), engine.clone()).unwrap();
+        let c = ctx();
+
+        // Storage.app works without dynamic prompt; clipboard defaults to PromptRequired
+        let res = backend
+            .invoke(&c, "storage.app", "set", &json!({"key": "theme", "value": "dark"}))
+            .unwrap();
+        assert_eq!(res["ok"], true);
+        assert!(backend.invoke(&c, "clipboard", "write", &json!({"text": "hi"})).is_err());
+
+        let prompts = engine.pending_prompts();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].capability_id, "clipboard");
+
+        // Grant persistently and test across a reloaded PermissionEngine instance
+        engine
+            .resolve_prompt(&c, &prompts[0].prompt_id, true, GrantScope::Persistent)
+            .unwrap();
+        let h = engine.register_handle("clipboard", "gen-1", "stream").unwrap();
+        assert!(engine.is_handle_active(&h));
+
+        let engine2 = Arc::new(DynamicPermissionEngine::new(Some(grants_path), Some(store.clone())).unwrap());
+        let backend2 = LinuxHostBackend::new(dir.path().join("app"), engine2.clone()).unwrap();
+        assert_eq!(
+            backend2.invoke(&c, "clipboard", "read", &json!({}))
+                .unwrap()["text"],
+            ""
+        );
+
+        // OS revocation sync terminates active handle immediately
+        engine.deny_or_revoke(&c, "clipboard", true, "os permission revoked").unwrap();
+        assert!(!engine.is_handle_active(&h));
+
+        // AppLifecyclePhase transition deactivates handles cleanly
+        engine.grant(&c, "credentials.secure", GrantScope::Session).unwrap();
+        let h2 = engine.register_handle("credentials.secure", "gen-1", "session").unwrap();
+        assert_eq!(engine.set_lifecycle_phase(AppLifecyclePhase::Background), 1);
+        assert!(!engine.is_handle_active(&h2));
+
+        // Headless Linux VM honestly reports absent hardware as Unsupported
+        let hardware_eval = engine.evaluate(&c, "media.camera", None, None, true);
+        assert!(!hardware_eval.allowed);
+        assert_eq!(hardware_eval.state, PermissionState::Unsupported);
+    }
+
+    #[test]
+    fn network_gateway_enforces_ssrf_and_host_locked_scopes() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(
+            SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts"))
+                .unwrap(),
+        );
+        let engine = Arc::new(DynamicPermissionEngine::new(None, Some(store)).unwrap());
+        let gw = NetworkGateway::new(engine.clone(), None).unwrap();
+        let c = ctx();
+
+        // Loopback SSRF blocked even before permission check
+        let ssrf = gw.execute(
+            &c,
+            HttpRequestSpec {
+                method: "GET".into(),
+                url: "http://127.0.0.1:8787/control".into(),
+                headers: vec![],
+                body: None,
+                timeout_ms: 1000,
+                max_bytes: 1024,
+                max_redirects: 2,
+                allow_loopback_for_test: false,
+            },
+        );
+        assert!(ssrf.is_err());
+
+        // Host-locked scope allows only api.example.com, denies other.example.com
+        engine
+            .grant(
+                &c,
+                CAP_NET_HTTP,
+                GrantScope::HostLocked {
+                    hosts: vec!["api.example.com".into()],
+                },
+            )
+            .unwrap();
+        assert!(engine.evaluate(&c, CAP_NET_HTTP, Some("api.example.com"), None, false).allowed);
+        assert!(!engine.evaluate(&c, CAP_NET_HTTP, Some("evil.example.com"), None, false).allowed);
+    }
+
+    #[test]
+    fn cross_platform_capability_backends_preserve_host_semantics_and_honest_unsupported() {
+        let dir = TempDir::new().unwrap();
+        let c = ctx();
+
+        let mac_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let mac = MacosHostBackend::new(dir.path().join("mac"), mac_perms.clone()).unwrap();
+        assert_eq!(mac.platform_name(), "macos");
+        assert!(mac
+            .invoke(&c, "storage.app", "set", &json!({"key": "k", "value": "v"}))
+            .is_ok());
+        assert_eq!(
+            mac_perms.evaluate(&c, "device.nfc", None, None, true).state,
+            PermissionState::Unsupported
+        );
+
+        let win_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let win = WindowsHostBackend::new(dir.path().join("win"), win_perms.clone()).unwrap();
+        assert_eq!(win.platform_name(), "windows");
+        assert!(win.invoke(&c, "os.health", "probe", &json!({})).is_ok());
+        assert_eq!(
+            win_perms.evaluate(&c, "media.camera", None, None, true).state,
+            PermissionState::Unsupported
+        );
+
+        for target in ["ios", "android", "web"] {
+            let perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+            let be = TargetProfileHostBackend::for_target(target, dir.path().join(target), perms.clone())
+                .unwrap();
+            assert_eq!(be.platform_name(), target);
+            assert!(be.invoke(&c, "os.health", "probe", &json!({})).is_ok());
+            assert_eq!(
+                perms.evaluate(&c, "media.camera", None, None, true).state,
+                PermissionState::Unsupported
+            );
+        }
+
+        let def_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let def = default_host_backend(dir.path().join("default"), def_perms).unwrap();
+        assert_eq!(def.platform_name(), std::env::consts::OS);
+    }
+}

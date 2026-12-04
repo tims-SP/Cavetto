@@ -1,0 +1,316 @@
+import { createSignal, Show } from "solid-js";
+import { themes } from "../../packages/ui-kit/tokens.js";
+import {
+  Alert,
+  Attachment,
+  Badge,
+  Button,
+  ButtonGroup,
+  Calendar,
+  Card,
+  Chart,
+  Checkbox,
+  DataTable,
+  Dialog,
+  Field,
+  Input,
+  Pagination,
+  Select,
+  Separator,
+  Switch,
+  Tabs,
+  Toast,
+  Trace,
+  Typography,
+} from "../../packages/ui-kit/solid/index.jsx";
+
+const AUDIT_ROWS = Array.from({ length: 60 }, (_, i) => ({
+  id: `row-${i + 1}`,
+  seq: String(i + 1),
+  event: i % 3 === 0 ? "settings.saved" : i % 3 === 1 ? "capability.eval" : "network.egress",
+  status: i % 5 === 0 ? "retried" : "ok",
+}));
+
+export default function App() {
+  const [theme, setTheme] = createSignal("dark");
+  const [activeTab, setActiveTab] = createSignal("settings");
+  const [endpoint, setEndpoint] = createSignal("https://api.example.com/v1/settings");
+  const [telemetry, setTelemetry] = createSignal(true);
+  const [autoRetry, setAutoRetry] = createSignal(true);
+  const [saveState, setSaveState] = createSignal("idle"); // idle | fault | saved
+  const [retryCount, setRetryCount] = createSignal(0);
+  const [dialogOpen, setDialogOpen] = createSignal(false);
+  const [selectedEnv, setSelectedEnv] = createSignal("staging");
+  const [selectedDay, setSelectedDay] = createSignal(4);
+  const [attachmentName, setAttachmentName] = createSignal("");
+  const [capStatus, setCapStatus] = createSignal("unprobed");
+  const [page, setPage] = createSignal(1);
+  const [sortAsc, setSortAsc] = createSignal(true);
+
+  function syncInspector(nextState = {}) {
+    globalThis.__gpuiInspectorPublish?.("settings", {
+      theme: theme(),
+      activeTab: activeTab(),
+      endpoint: endpoint(),
+      telemetry: telemetry(),
+      autoRetry: autoRetry(),
+      saveState: saveState(),
+      retryCount: retryCount(),
+      selectedEnv: selectedEnv(),
+      selectedDay: selectedDay(),
+      capStatus: capStatus(),
+      apiKey: "demo-secret-key-do-not-leak",
+      ...nextState,
+    });
+  }
+
+  function handleSave(isRetry = false) {
+    // Fault-injection & retry demo: first save hits simulated transient fault unless override/retry clears it.
+    const injectFirstFault = globalThis.__gpuiFaultMode !== "disabled" && retryCount() === 0 && !isRetry;
+    if (injectFirstFault) {
+      setSaveState("fault");
+      setRetryCount((c) => c + 1);
+      syncInspector({ saveState: "fault" });
+      return;
+    }
+    setSaveState("saved");
+    if (isRetry) setRetryCount((c) => c + 1);
+    syncInspector({ saveState: "saved" });
+  }
+
+  function handlePickAttachment() {
+    if (typeof globalThis.__gpuiCapabilityCall === "function") {
+      const res = globalThis.__gpuiCapabilityCall("file.picker", "pick", {});
+      setCapStatus(res?.status || "invoked");
+    }
+    setAttachmentName("config-backup.json");
+    syncInspector({ attachmentName: "config-backup.json" });
+  }
+
+  function handleProbeCamera() {
+    if (typeof globalThis.__gpuiCapabilityCall === "function") {
+      const res = globalThis.__gpuiCapabilityCall("media.camera", "probe", {});
+      setCapStatus(res?.status || "unsupported");
+    } else {
+      setCapStatus("unsupported");
+    }
+    syncInspector();
+  }
+
+  globalThis.__gpuiAppDrive = (cmd, arg) => {
+    if (cmd === "tab") setActiveTab(arg);
+    else if (cmd === "theme") setTheme(arg);
+    else if (cmd === "endpoint") setEndpoint(String(arg));
+    else if (cmd === "reset_fault") { setSaveState("idle"); setRetryCount(0); }
+    syncInspector();
+  };
+
+  syncInspector();
+  const t = () => themes[theme()] || themes.dark;
+  const sortedRows = () => (sortAsc() ? AUDIT_ROWS : [...AUDIT_ROWS].reverse());
+
+  return (
+    <column
+      id="settings-app"
+      theme={theme()}
+      background={t().background}
+      color={t().foreground}
+      width="full"
+      height="full"
+      padding={16}
+      gap={12}
+    >
+      <row id="header-bar" justify="between" align="center" gap={8}>
+        <column gap={2}>
+          <Typography id="app-title" variant="h2">GPUI Settings & Capability Console</Typography>
+          <Badge id="status-badge" theme={theme()} variant={saveState() === "fault" ? "destructive" : "default"}>
+            {`status:${saveState()} retries:${retryCount()}`}
+          </Badge>
+        </column>
+        <ButtonGroup id="header-actions">
+          <Button
+            id="theme-toggle-btn"
+            theme={theme()}
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const next = theme() === "dark" ? "light" : "dark";
+              setTheme(next);
+              syncInspector({ theme: next });
+            }}
+          >
+            {theme() === "dark" ? "Light Mode" : "Dark Mode"}
+          </Button>
+          <Button
+            id="open-dialog-btn"
+            theme={theme()}
+            variant="secondary"
+            size="sm"
+            onClick={() => setDialogOpen(true)}
+          >
+            Reset Profile
+          </Button>
+        </ButtonGroup>
+      </row>
+
+      <Separator id="header-sep" />
+
+      <Tabs
+        id="main-tabs"
+        value={activeTab()}
+        onValueChange={(v) => { setActiveTab(v); syncInspector({ activeTab: v }); }}
+        items={[
+          { value: "settings", label: "Settings & Retry" },
+          { value: "data", label: "Data & Chart" },
+          { value: "capabilities", label: "Capabilities" },
+        ]}
+      />
+
+      <Show when={activeTab() === "settings"}>
+        <row gap={12}>
+          <column flex={1} gap={10}>
+            <Card id="settings-card" theme={theme()} title="Runtime Endpoint" description="Validated via P0 contract + D4 retry">
+              <Field id="endpoint-field" label="API Endpoint URL">
+                <Input
+                  id="endpoint-input"
+                  value={endpoint()}
+                  placeholder="https://..."
+                  onInput={(v) => { setEndpoint(v); syncInspector({ endpoint: v }); }}
+                />
+              </Field>
+              <row gap={12} align="center">
+                <Checkbox
+                  id="telemetry-check"
+                  label="Emit Structured Evidence"
+                  checked={telemetry()}
+                  onCheckedChange={(v) => { setTelemetry(v); syncInspector({ telemetry: v }); }}
+                />
+                <Switch
+                  id="auto-retry-switch"
+                  label="Auto Retry"
+                  checked={autoRetry()}
+                  onCheckedChange={(v) => { setAutoRetry(v); syncInspector({ autoRetry: v }); }}
+                />
+              </row>
+              <row gap={8} align="center">
+                <Select
+                  id="env-select"
+                  value={selectedEnv()}
+                  options={[
+                    { value: "staging", label: "Staging" },
+                    { value: "production", label: "Production" },
+                  ]}
+                  onValueChange={(v) => { setSelectedEnv(v); syncInspector({ selectedEnv: v }); }}
+                />
+                <Attachment
+                  id="attach-file-btn"
+                  label="Attach Config"
+                  fileName={attachmentName()}
+                  onPick={handlePickAttachment}
+                />
+              </row>
+              <Show when={saveState() === "fault"}>
+                <Alert id="save-fault-alert" variant="destructive" title="Transient Save Failure">
+                  <label id="fault-msg">Temporary I/O timeout — click Retry Save to recover.</label>
+                </Alert>
+              </Show>
+              <row gap={8}>
+                <Button id="save-settings-btn" theme={theme()} onClick={() => handleSave(false)}>
+                  Save Settings
+                </Button>
+                <Show when={saveState() === "fault"}>
+                  <Button id="retry-save-btn" theme={theme()} variant="destructive" onClick={() => handleSave(true)}>
+                    Retry Save
+                  </Button>
+                </Show>
+              </row>
+            </Card>
+          </column>
+          <column width={260} gap={10}>
+            <Card id="schedule-card" theme={theme()} title="Maintenance Window">
+              <Calendar
+                id="schedule-calendar"
+                selectedDay={selectedDay()}
+                onSelectDay={(d) => { setSelectedDay(d); syncInspector({ selectedDay: d }); }}
+              />
+            </Card>
+          </column>
+        </row>
+      </Show>
+
+      <Show when={activeTab() === "data"}>
+        <row gap={12}>
+          <column flex={1} gap={8}>
+            <DataTable
+              id="audit-table"
+              columns={[
+                { key: "seq", header: "#" },
+                { key: "event", header: "Event" },
+                { key: "status", header: "Outcome" },
+              ]}
+              rows={sortedRows()}
+              onSort={() => setSortAsc((a) => !a)}
+            />
+            <Pagination id="audit-pagination" page={page()} totalPages={6} onPageChange={setPage} />
+          </column>
+          <column width={260} gap={8}>
+            <Card id="chart-card" theme={theme()} title="Frame & JSI Latency">
+              <Chart id="latency-chart" values={[22, 48, 35, 82, 54]} />
+            </Card>
+            <Trace
+              id="trace-panel"
+              spans={[
+                { name: "ui.act", status: "complete" },
+                { name: "scene.commit", status: "complete" },
+              ]}
+            />
+          </column>
+        </row>
+      </Show>
+
+      <Show when={activeTab() === "capabilities"}>
+        <Card id="cap-card" theme={theme()} title="Host Capability & Permission Probes">
+          <label id="cap-status-label">{`Capability Probe Status: ${capStatus()}`}</label>
+          <row gap={8}>
+            <Button id="probe-camera-btn" theme={theme()} variant="outline" onClick={handleProbeCamera}>
+              Probe Linux Camera (Honest Unsupported)
+            </Button>
+            <Button id="pick-file-cap-btn" theme={theme()} variant="secondary" onClick={handlePickAttachment}>
+              Invoke File Picker Capability
+            </Button>
+          </row>
+        </Card>
+      </Show>
+
+      <Show when={saveState() === "saved"}>
+        <Toast id="saved-toast" open={true} title="Settings Saved" description={`Endpoint ${endpoint()} committed.`} />
+      </Show>
+
+      <Dialog
+        id="confirm-dialog"
+        open={dialogOpen()}
+        onOpenChange={setDialogOpen}
+        title="Confirm Profile Reset"
+        description="Reset transient retry counter and restore default staging state."
+      >
+        <row gap={8}>
+          <Button
+            id="dialog-confirm-btn"
+            variant="destructive"
+            onClick={() => {
+              setSaveState("idle");
+              setRetryCount(0);
+              setDialogOpen(false);
+              syncInspector({ saveState: "idle", retryCount: 0 });
+            }}
+          >
+            Confirm Reset
+          </Button>
+          <Button id="dialog-cancel-btn" variant="outline" onClick={() => setDialogOpen(false)}>
+            Cancel
+          </Button>
+        </row>
+      </Dialog>
+    </column>
+  );
+}

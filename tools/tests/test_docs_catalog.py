@@ -53,7 +53,13 @@ class TestDocsCatalog(unittest.TestCase):
 
     def test_rejects_implemented_with_only_planned_component(self):
         cat = self._load_repo_catalog()
+        for cmp_obj in cat["components"]:
+            if cmp_obj["id"] == "CMP-HOST-RENDERER":
+                cmp_obj["status"] = "planned"
+                cmp_obj["kind"] = "planned"
+                cmp_obj["source_paths"] = []
         by_id = {f["id"]: f for f in cat["features"]}
+        by_id["FTR-SCN-002"]["implemented_by"] = ["CMP-HOST-RENDERER"]
         by_id["FTR-SCN-002"]["status"]["development"] = "implemented"
         with self.assertRaisesRegex(ValueError, "existing component"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)

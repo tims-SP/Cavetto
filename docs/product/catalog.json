@@ -135,6 +135,7 @@
       "source_paths": [
         "crates/ui-mutation/Cargo.toml",
         "crates/ui-mutation/src/lib.rs",
+        "crates/ui-mutation/src/contract.rs",
         "crates/ui-mutation/src/bin/verify-trace.rs"
       ],
       "summary": "Typed Mutation enum decoder and transactional retained Scene graph."
@@ -273,135 +274,218 @@
         "tools/test-protocol.mjs",
         "tools/verify-hermes.py",
         "tools/verify-mobile-live-image.py",
-        "tools/verify-node.mjs"
+        "tools/verify-node.mjs",
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-sdk-and-replay.mjs",
+        "tools/verify-hermes-scope-debugger.py",
+        "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-cross-platform-e2e.py",
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "summary": "Bundle builder, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
     },
     {
       "id": "CMP-VUE-ADAPTER",
       "name": "Vue Custom Renderer Adapter",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "adapter",
+      "status": "existing",
       "owner_domain": "DOM-FRM",
-      "source_paths": [],
-      "summary": "Planned Vue custom renderer targeting the shared Host Contract (P4)."
+      "source_paths": [
+        "renderers/vue.js",
+        "apps/settings-vue/main.js"
+      ],
+      "summary": "Vue 3 custom renderer targeting the shared Host Contract (P4)."
     },
     {
       "id": "CMP-REACT-ADAPTER",
       "name": "React Reconciler Adapter",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "adapter",
+      "status": "existing",
       "owner_domain": "DOM-FRM",
-      "source_paths": [],
-      "summary": "Planned pinned React reconciler host-config adapter (P4)."
+      "source_paths": [
+        "renderers/react.js",
+        "apps/settings-react/main.jsx"
+      ],
+      "summary": "Pinned react-reconciler host-config adapter targeting the shared Host Contract (P4)."
     },
     {
       "id": "CMP-HOST-RENDERER",
       "name": "gpui-framework-host Renderer Crate",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "crate",
+      "status": "existing",
       "owner_domain": "DOM-SCN",
-      "source_paths": [],
-      "summary": "Planned Rust GPUI Framework Host Renderer consuming committed Scene revisions (P1)."
+      "source_paths": [
+        "crates/gpui-framework-host/Cargo.toml",
+        "crates/gpui-framework-host/src/lib.rs",
+        "crates/gpui-framework-host/src/host_state.rs",
+        "crates/gpui-framework-host/src/renderer.rs",
+        "crates/gpui-dev-app/Cargo.toml",
+        "crates/gpui-dev-app/src/main.rs"
+      ],
+      "summary": "Rust GPUI v1.30.2 Framework Host Renderer with FocusHandle, ScrollHandle, input epoch guard, overlay snapshots, uniform_list, canvas, and live Xvfb/Wayland host (P1)."
     },
     {
       "id": "CMP-EVENT-BRIDGE",
       "name": "Bidirectional GPUI-to-Hermes Event Bridge",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "runtime",
+      "status": "existing",
       "owner_domain": "DOM-INP",
-      "source_paths": [],
-      "summary": "Planned host event normalization, owner-thread queue, and JS listener bridge (P2)."
+      "source_paths": [
+        "crates/ui-mutation/src/contract.rs",
+        "crates/gpui-framework-host/src/host_state.rs",
+        "crates/gpui-framework-host/src/renderer.rs",
+        "crates/hermes-gpui-spike/src/lib.rs",
+        "crates/hermes-gpui-spike/src/hermes_shim.cc",
+        "shared/scene.js"
+      ],
+      "summary": "Host event normalization, Target+Bubble listener propagation, owner-thread command queue, Dual JSI (JSON + binary TypedArray), and JS __gpuiDispatchEvent bridge (P2)."
     },
     {
       "id": "CMP-AGENT-RUNTIME",
       "name": "gpui-agent-runtime Core Library",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "crate",
+      "status": "existing",
       "owner_domain": "DOM-DEV",
-      "source_paths": [],
-      "summary": "Planned in-process Rust Agent & Development Runtime core (P5, D1-D6)."
+      "source_paths": [
+        "crates/gpui-agent-runtime/Cargo.toml",
+        "crates/gpui-agent-runtime/src/lib.rs",
+        "crates/gpui-agent-runtime/src/debugger.rs",
+        "crates/gpui-agent-runtime/src/inspector.rs",
+        "crates/gpui-agent-runtime/src/operations.rs",
+        "crates/gpui-agent-runtime/src/protocol.rs",
+        "crates/gpui-agent-runtime/src/scenario.rs",
+        "crates/gpui-agent-runtime/src/session.rs",
+        "crates/gpui-agent-runtime/src/test_control.rs"
+      ],
+      "summary": "In-process Rust Agent & Development Runtime core with single hierarchical lease, bounded inspector, D4 test control, Scenario IR 20x replay, and Hermes debugger controller (P5, P8, D1-D8)."
     },
     {
       "id": "CMP-EVIDENCE-STORE",
       "name": "SQLite Persistent Evidence Store",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "crate",
+      "status": "existing",
       "owner_domain": "DOM-OBS",
-      "source_paths": [],
-      "summary": "Planned Runtime-owned SQLite store and content-addressed artifact engine (DB0-DB5)."
+      "source_paths": [
+        "crates/gpui-evidence-store/Cargo.toml",
+        "crates/gpui-evidence-store/src/lib.rs",
+        "crates/gpui-evidence-store/src/envelope.rs",
+        "crates/gpui-evidence-store/src/store.rs"
+      ],
+      "summary": "Runtime-owned SQLite WAL evidence store, single-writer fencing token, SHA-256 content-addressed artifact store, and online backup diagnostic bundle export (DB0-DB4)."
     },
     {
       "id": "CMP-CLI-MCP-SDK",
       "name": "gpui-lab CLI, MCP Server & Test SDK",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "tooling",
+      "status": "existing",
       "owner_domain": "DOM-IFC",
-      "source_paths": [],
-      "summary": "Planned unified external control clients sharing the Development Runtime protocol (P6, P7, RD3)."
+      "source_paths": [
+        "crates/gpui-dev-cli/Cargo.toml",
+        "crates/gpui-dev-cli/src/main.rs",
+        "crates/gpui-mcp-server/Cargo.toml",
+        "crates/gpui-mcp-server/src/lib.rs",
+        "crates/gpui-test-sdk/Cargo.toml",
+        "crates/gpui-test-sdk/src/lib.rs",
+        "packages/gpui-test-sdk/index.mjs"
+      ],
+      "summary": "Unified external control clients: gpui-dev CLI, stdio & RD3 loopback HTTPS MCP server, and Rust/Node Test SDKs sharing Agent 0.2 RPC (P6, P7, RD3, D7)."
     },
     {
       "id": "CMP-UIK-UPSTREAM",
       "name": "shadcn/ui Upstream Reference",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "tooling",
+      "status": "existing",
       "owner_domain": "DOM-UIK",
-      "source_paths": [],
-      "summary": "Selective upstream source provenance and comparison snapshots."
+      "source_paths": [
+        "docs/ui-kit/UPSTREAM_BASELINE.md",
+        "docs/ui-kit/baseline-pin.json"
+      ],
+      "summary": "Immutable upstream shadcn-ui/ui commit f171c8ff pin with SHA-256 verified file provenance manifest (U0)."
     },
     {
       "id": "CMP-UIK-DESIGN",
       "name": "GPUI UI Kit Design System",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "adapter",
+      "status": "existing",
       "owner_domain": "DOM-UIK",
-      "source_paths": [],
-      "summary": "Typed design tokens, themes, typography, style recipes and variants."
+      "source_paths": [
+        "packages/ui-kit/tokens.js",
+        "docs/ui-kit/README.md"
+      ],
+      "summary": "Typed light/dark semantic design tokens, typography scale, radius, and variant recipes (U1)."
     },
     {
       "id": "CMP-UIK-PRIMITIVES",
       "name": "GPUI Native UI Primitive Contracts",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "runtime",
+      "status": "existing",
       "owner_domain": "DOM-UIK",
-      "source_paths": [],
-      "summary": "Bounded requirements for native layout, overlay, focus, input, collection, scroll and animation."
+      "source_paths": [
+        "crates/ui-mutation/src/contract.rs",
+        "crates/gpui-framework-host/src/renderer.rs",
+        "docs/ui-kit/NATIVE_PRIMITIVES.md"
+      ],
+      "summary": "P0 Host Contract categories and GPUI v1.30.2 primitives for layout, overlay, focus, input, collection, scroll, and animation (U2)."
     },
     {
       "id": "CMP-UIK-COMPONENTS",
       "name": "GPUI UI Kit Components",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "adapter",
+      "status": "existing",
       "owner_domain": "DOM-UIK",
-      "source_paths": [],
-      "summary": "Project-owned component implementations for supported framework adapters."
+      "source_paths": [
+        "packages/ui-kit/solid/index.jsx",
+        "packages/ui-kit/svelte/index.js",
+        "packages/ui-kit/vue/index.js",
+        "packages/ui-kit/react/index.js",
+        "apps/settings-solid/App.jsx",
+        "apps/settings-svelte/App.svelte",
+        "apps/settings-vue/main.js",
+        "apps/settings-react/main.jsx"
+      ],
+      "summary": "66 project-owned shadcn/ui + extended UI Kit components implemented across Solid, Svelte, Vue, and React with unified Settings/Retry/Capability demos (U3-U7)."
     },
     {
       "id": "CMP-UIK-REGISTRY",
       "name": "GPUI UI Kit Registry",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "tooling",
+      "status": "existing",
       "owner_domain": "DOM-UIK",
-      "source_paths": [],
-      "summary": "Component dependency metadata, framework variants and distribution metadata."
+      "source_paths": [
+        "packages/ui-kit/registry.json",
+        "docs/ui-kit/COMPONENT_CATALOG.md"
+      ],
+      "summary": "Machine-readable UI Kit component metadata, categories, and cross-framework export registry (U6)."
     },
     {
       "id": "CMP-UIK-CONFORMANCE",
       "name": "GPUI UI Kit Conformance Suite",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "tooling",
+      "status": "existing",
       "owner_domain": "DOM-UIK",
-      "source_paths": [],
-      "summary": "Shared component contract, visual, interaction and lifecycle test vectors."
+      "source_paths": [
+        "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-sdk-and-replay.mjs"
+      ],
+      "summary": "Automated 66x4 export parity, Settings/Retry/Capability conformance, and live Xvfb GPUI E2E verification suite (U8)."
     },
     {
       "id": "CMP-CAPABILITY-GATEWAY",
       "name": "gpui-capability-gateway crate (planned)",
-      "kind": "planned",
-      "status": "planned",
+      "kind": "crate",
+      "status": "existing",
       "owner_domain": "DOM-CAP",
-      "source_paths": [],
-      "summary": "Unified Rust Capability Registry, Dynamic Permission Engine, persistent grant store, async GPUI prompt/OS-revocation sync, AppLifecyclePhase resource cleanup, Host-first native OS/device adapters, and Network Gateway."
+      "source_paths": [
+        "crates/gpui-capability-gateway/Cargo.toml",
+        "crates/gpui-capability-gateway/src/lib.rs",
+        "crates/gpui-capability-gateway/src/linux_host.rs",
+        "crates/gpui-capability-gateway/src/network.rs",
+        "crates/gpui-capability-gateway/src/permission.rs",
+        "crates/gpui-capability-gateway/src/native_hosts.rs"
+      ],
+      "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2)."
     }
   ],
   "contracts": [
@@ -854,8 +938,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -883,8 +967,14 @@
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & DEMO_CONFORMANCE_OK:vue)",
+        "python3 tools/e2e/run-xvfb-e2e.py --framework vue (XVFB_E2E_PASS)"
+      ],
       "platforms": "Planned after P3 Svelte + Solid vertical slice."
     },
     {
@@ -896,8 +986,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -923,8 +1013,14 @@
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & DEMO_CONFORMANCE_OK:react)",
+        "python3 tools/e2e/run-xvfb-e2e.py --framework react (XVFB_E2E_PASS)"
+      ],
       "platforms": "Planned after P3 Svelte + Solid vertical slice."
     },
     {
@@ -1032,8 +1128,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-SCN-002-gpui-framework-host-renderer.md",
       "phase_refs": [
@@ -1067,8 +1163,16 @@
         "CTR-HOST-CONTRACT-0.1",
         "CTR-UIK-PRIM-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-framework-host/src/host_state.rs",
+        "crates/gpui-framework-host/src/renderer.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-framework-host",
+        "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks live Xvfb Lavapipe GPUI E2E pass)",
+        "cargo check -p gpui-framework-host across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc"
+      ],
       "platforms": "Target: Zed GPUI v1.30.2 desktop/web/iOS first, then P9 target capability matrix."
     },
     {
@@ -1080,8 +1184,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1112,8 +1216,13 @@
         "CTR-HOST-CONTRACT-0.1",
         "CTR-GCP-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-framework-host/src/renderer.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "python3 tools/e2e/run-xvfb-e2e.py (live GPUI BoundsRect layout hit-test via xdotool click)"
+      ],
       "platforms": "Planned across all GPUI targets where window layout bounds are exposed."
     },
     {
@@ -1125,8 +1234,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1156,8 +1265,15 @@
         "CTR-GCP-ELEMENT-0.1",
         "CTR-GCP-SNAPSHOT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/ui-mutation/src/lib.rs",
+        "crates/gpui-agent-runtime/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-ui-mutation (p0_contract_revision_diagnostics_event_v2_animation_and_gcp_projection)",
+        "python3 tools/e2e/run-xvfb-e2e.py (ui.observe & ui.query GCP 0.1)"
+      ],
       "platforms": "Platform-neutral semantic model across all supported frameworks and GPUI targets."
     },
     {
@@ -1169,8 +1285,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1207,8 +1323,15 @@
         "CTR-HOST-CONTRACT-0.1",
         "CTR-GCP-EVENT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-framework-host/src/host_state.rs",
+        "crates/hermes-gpui-spike/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-framework-host (target_and_bubble_dispatch_preserves_order_and_epoch)",
+        "cargo test -p gpui-hermes-live-spike (binary_jsi_and_bidirectional_event_dispatch_work)"
+      ],
       "platforms": "Planned starting with native desktop GPUI vertical slice, then P9 cross-target reuse."
     },
     {
@@ -1220,8 +1343,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1245,8 +1368,14 @@
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-dev-app/src/main.rs",
+        "crates/hermes-gpui-spike/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "python3 tools/e2e/run-xvfb-e2e.py (thread-affine hermes-js-worker command queue & X11 click dispatch)"
+      ],
       "platforms": "Required on all native and Web/mobile Hermes host integrations."
     },
     {
@@ -1258,8 +1387,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1285,8 +1414,15 @@
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-framework-host/src/host_state.rs",
+        "shared/scene.js",
+        "tools/test-protocol.mjs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-framework-host (target_and_bubble_dispatch_preserves_order_and_epoch)",
+        "npm run test:protocol (GPUI_MUTATION_PROTOCOL_OK)"
+      ],
       "platforms": "Shared across all four framework adapters."
     },
     {
@@ -1298,8 +1434,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1325,8 +1461,14 @@
         "CTR-HOST-CONTRACT-0.1",
         "CTR-AGENT-OP-0.2"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-dev-app/src/main.rs",
+        "crates/gpui-agent-runtime/src/operations.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "python3 tools/e2e/run-xvfb-e2e.py (FrameComplete stage receipt synchronized on RootHostView paint)"
+      ],
       "platforms": "Shared across native, Web, and mobile GPUI targets."
     },
     {
@@ -1338,8 +1480,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1371,8 +1513,14 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-EVIDENCE-STORE"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime",
+        "python3 tools/e2e/run-xvfb-e2e.py (controller lease retained across hot_reload gen-1->gen-2)"
+      ],
       "platforms": "Core Rust Agent Runtime service."
     },
     {
@@ -1384,8 +1532,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1409,8 +1557,14 @@
       "contracts": [
         "CTR-DEV-RUNTIME-DESIGN"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/inspector.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime",
+        "python3 tools/e2e/run-xvfb-e2e.py (apiKey redacted to [REDACTED] & stale gen-1 handle rejected)"
+      ],
       "platforms": "Platform-independent Rust Inspection service and JS registration boundary."
     },
     {
@@ -1422,8 +1576,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1448,8 +1602,15 @@
       "contracts": [
         "CTR-DEV-RUNTIME-DESIGN"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "apps/settings-solid/App.jsx",
+        "apps/settings-svelte/App.svelte",
+        "crates/gpui-dev-app/src/main.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "python3 tools/e2e/run-xvfb-e2e.py (live __gpuiInspectorPublish read & expand)"
+      ],
       "platforms": "Starts with Svelte and Solid; Vue and React follow P4."
     },
     {
@@ -1461,8 +1622,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1483,8 +1644,13 @@
       "contracts": [
         "CTR-DEV-RUNTIME-DESIGN"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/inspector.rs",
+        "crates/gpui-agent-runtime/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime (bounded watch/diff history across generations)"
+      ],
       "platforms": "Shared JS/Rust registration surface."
     },
     {
@@ -1496,8 +1662,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1527,9 +1693,15 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-REMOTE-DEBUG"
       ],
-      "verified_by": [],
+      "verified_by": [
+        "tools/verify-hermes-scope-debugger.py",
+        "crates/hermes-gpui-spike/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
       "evidence": [
-        "docs/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md (source/API feasibility only; executable proof pending)"
+        "python3 tools/verify-hermes-scope-debugger.py",
+        "cargo test --features scope-debug -p gpui-hermes-live-spike",
+        "python3 tools/e2e/run-xvfb-e2e.py --tls --expect-scope-debug"
       ],
       "platforms": "Opt-in scope-debug build profile; strictly gated by D0 Linux proof before D8/RD1."
     },
@@ -1542,8 +1714,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1570,8 +1742,13 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/test_control.rs",
+        "crates/gpui-agent-runtime/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime"
+      ],
       "platforms": "Shared Test Control subsystem."
     },
     {
@@ -1583,8 +1760,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1612,8 +1789,15 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/test_control.rs",
+        "crates/gpui-agent-runtime/src/lib.rs",
+        "tools/e2e/run-sdk-and-replay.mjs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime",
+        "node tools/e2e/run-sdk-and-replay.mjs"
+      ],
       "platforms": "Opt-in development builds only; disabled in release binaries."
     },
     {
@@ -1625,8 +1809,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1651,8 +1835,13 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/test_control.rs",
+        "crates/gpui-agent-runtime/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime"
+      ],
       "platforms": "Opt-in development builds only."
     },
     {
@@ -1664,8 +1853,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1688,8 +1877,13 @@
       "contracts": [
         "CTR-DEV-RUNTIME-DESIGN"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/test_control.rs",
+        "crates/gpui-agent-runtime/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime"
+      ],
       "platforms": "Optional per application."
     },
     {
@@ -1701,8 +1895,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1734,8 +1928,17 @@
         "CTR-DEV-SCENARIO-0.1",
         "CTR-DEV-EVIDENCE-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/scenario.rs",
+        "crates/gpui-agent-runtime/src/lib.rs",
+        "tools/e2e/run-sdk-and-replay.mjs",
+        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime (20x scenario replay)",
+        "node tools/e2e/run-sdk-and-replay.mjs (20x replay OK)",
+        "cargo test -p gpui-test-sdk"
+      ],
       "platforms": "Shared across CLI, MCP, and Test SDK."
     },
     {
@@ -1747,8 +1950,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1776,8 +1979,14 @@
         "CTR-EVIDENCE-RECORD-0.1",
         "CTR-EVIDENCE-SPAN-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/lib.rs",
+        "crates/gpui-evidence-store/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime",
+        "cargo test -p gpui-evidence-store"
+      ],
       "platforms": "All Development Runtime builds."
     },
     {
@@ -1789,8 +1998,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1821,8 +2030,14 @@
         "CTR-EVIDENCE-EVENT-0.1",
         "CTR-EVIDENCE-LOG-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-evidence-store/src/envelope.rs",
+        "crates/gpui-evidence-store/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-evidence-store",
+        "cargo test -p gpui-test-sdk"
+      ],
       "platforms": "All Development Runtime builds."
     },
     {
@@ -1834,8 +2049,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1867,8 +2082,15 @@
         "CTR-AGENT-OP-0.2",
         "CTR-DEV-EVIDENCE-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/operations.rs",
+        "crates/gpui-agent-runtime/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime",
+        "cargo test -p gpui-test-sdk (trace_query spans/events)"
+      ],
       "platforms": "Full UI E2E trace gated by P1/P2 Host Renderer & Event Bridge."
     },
     {
@@ -1880,8 +2102,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1907,8 +2129,17 @@
         "CTR-EVIDENCE-OBS-0.1",
         "CTR-GCP-SNAPSHOT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-framework-host/src/host_state.rs",
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-cross-platform-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-framework-host (frame_capture_reports_unsupported_without_display)",
+        "python3 tools/e2e/run-xvfb-e2e.py (Xvfb PNG capture & ui.capture_frame)",
+        "python3 tools/e2e/run-web-chrome-e2e.py (4/4 Chrome Xvfb Canvas captures)"
+      ],
       "platforms": "Per-target capture capability reported honestly in P9 capability matrix."
     },
     {
@@ -1920,8 +2151,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1961,8 +2192,15 @@
         "CTR-EVIDENCE-STORE",
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-evidence-store/src/lib.rs",
+        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-evidence-store (artifacts_sha256_integrity_and_online_backup_bundle & span_terminal_uniqueness_idempotency_and_crash_recovery)",
+        "cargo test -p gpui-test-sdk (DB4b diagnostic bundle)",
+        "cargo test -p gpui-evidence-store (DB5 PersistenceCapabilityReport)"
+      ],
       "platforms": "Native SQLite baseline (DB0-DB4); Android/iOS/Web persistence capability verified separately in DB5 (P9)."
     },
     {
@@ -1974,8 +2212,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2006,8 +2244,15 @@
         "CTR-AGENT-OP-0.2",
         "CTR-REMOTE-DEBUG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-agent-runtime/src/protocol.rs",
+        "crates/gpui-agent-runtime/src/lib.rs",
+        "crates/gpui-mcp-server/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-agent-runtime",
+        "cargo test -p gpui-mcp-server"
+      ],
       "platforms": "Native loopback first; transport glue adapted for Web/mobile in P9."
     },
     {
@@ -2019,8 +2264,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2046,8 +2291,15 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-AGENT-OP-0.2"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-dev-cli/src/main.rs",
+        "tools/e2e/run-xvfb-e2e.py",
+        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs"
+      ],
+      "evidence": [
+        "python3 tools/e2e/run-xvfb-e2e.py (gpui-dev CLI drives full Xvfb E2E)",
+        "cargo test -p gpui-test-sdk (gpui-dev mcp-stdio subprocess)"
+      ],
       "platforms": "Desktop development hosts."
     },
     {
@@ -2059,8 +2311,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2088,8 +2340,16 @@
         "CTR-REMOTE-DEBUG",
         "CTR-AGENT-OP-0.2"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-mcp-server/src/lib.rs",
+        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-mcp-server (stdio + RD3 HTTPS auth/origin/observer enforcement)",
+        "cargo test -p gpui-test-sdk",
+        "python3 tools/e2e/run-xvfb-e2e.py (--tls /mcp check)"
+      ],
       "platforms": "Local stdio/HTTP MCP and remote HTTPS Streamable HTTP (SSH explicitly excluded for remote debugging protocol)."
     },
     {
@@ -2101,8 +2361,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2128,8 +2388,14 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-AGENT-OP-0.2"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs",
+        "tools/e2e/run-sdk-and-replay.mjs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-test-sdk",
+        "node tools/e2e/run-sdk-and-replay.mjs"
+      ],
       "platforms": "Cross-entrypoint conformance verified in D7."
     },
     {
@@ -2498,8 +2764,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2522,8 +2788,13 @@
         "CTR-UIK-UPSTREAM-0.1",
         "CTR-UIK-ADAPT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "docs/ui-kit/baseline-pin.json",
+        "docs/ui-kit/UPSTREAM_BASELINE.md"
+      ],
+      "evidence": [
+        "docs/ui-kit/baseline-pin.json (65 upstream shadcn-ui/ui files SHA-256 verified against commit f171c8ffcd10316e1133fc176d5c67cbe862c03c)"
+      ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
     {
@@ -2535,8 +2806,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2561,8 +2832,13 @@
         "CTR-UIK-ARCH-0.1",
         "CTR-UIK-ADAPT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "packages/ui-kit/tokens.js",
+        "tools/tests/test_uikit_parity.mjs"
+      ],
+      "evidence": [
+        "node tools/tests/test_uikit_parity.mjs"
+      ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
     {
@@ -2574,8 +2850,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-UIK-003-native-primitives.md",
       "phase_refs": [
@@ -2602,8 +2878,15 @@
         "CTR-UIK-ARCH-0.1",
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/ui-mutation/src/contract.rs",
+        "crates/gpui-framework-host/src/renderer.rs",
+        "tools/tests/test_uikit_parity.mjs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-ui-mutation",
+        "cargo test -p gpui-framework-host"
+      ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
     {
@@ -2615,8 +2898,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2645,8 +2928,14 @@
         "CTR-UIK-ADAPT-0.1",
         "CTR-UIK-PRIM-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK)",
+        "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks)"
+      ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
     {
@@ -2658,8 +2947,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-UIK-005-overlay-components.md",
       "phase_refs": [
@@ -2688,8 +2977,14 @@
         "CTR-UIK-PRIM-0.1",
         "CTR-UIK-ADAPT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "tools/tests/test_uikit_parity.mjs",
+        "crates/gpui-framework-host/src/renderer.rs"
+      ],
+      "evidence": [
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK)",
+        "python3 tools/e2e/run-xvfb-e2e.py (Dialog/Toast/Tabs overlays & focus)"
+      ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
     {
@@ -2701,8 +2996,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-UIK-006-data-content-components.md",
       "phase_refs": [
@@ -2731,8 +3026,13 @@
         "CTR-UIK-PRIM-0.1",
         "CTR-UIK-ADAPT-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "tools/tests/test_uikit_parity.mjs",
+        "crates/gpui-framework-host/src/renderer.rs"
+      ],
+      "evidence": [
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & Demo Table/Chart/MessageScroller)"
+      ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
     {
@@ -2744,8 +3044,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2767,8 +3067,13 @@
         "CTR-UIK-ARCH-0.1",
         "CTR-UIK-UPSTREAM-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "packages/ui-kit/registry.json",
+        "tools/tests/test_uikit_parity.mjs"
+      ],
+      "evidence": [
+        "node tools/tests/test_uikit_parity.mjs (66 components verified across Solid, Svelte, Vue, React)"
+      ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
     {
@@ -2780,8 +3085,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-UIK-008-framework-conformance.md",
       "phase_refs": [
@@ -2807,8 +3112,14 @@
         "CTR-UIK-ADAPT-0.1",
         "CTR-UIK-PRIM-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "node tools/tests/test_uikit_parity.mjs (DEMO_CONFORMANCE_OK solid/svelte/vue/react)",
+        "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks live Xvfb)"
+      ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
     {
@@ -2820,8 +3131,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2850,8 +3161,14 @@
         "CTR-PLATFORM-NATIVE-API",
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-capability-gateway/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-capability-gateway (default_deny_prompt_persistence_revoke_and_lifecycle_cleanup)",
+        "python3 tools/e2e/run-xvfb-e2e.py"
+      ],
       "platforms": "Core Rust security kernel implemented first on Linux, then shared across P9 targets."
     },
     {
@@ -2863,8 +3180,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2888,8 +3205,13 @@
         "CTR-PLATFORM-NATIVE-API",
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-capability-gateway/src/lib.rs",
+        "crates/gpui-mcp-server/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p gpui-capability-gateway (network_gateway_enforces_ssrf_and_host_locked_scopes)"
+      ],
       "platforms": "Linux reqwest gateway first; Fetch adapter and mobile transports in P9."
     },
     {
@@ -2901,8 +3223,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2927,8 +3249,15 @@
       "contracts": [
         "CTR-PLATFORM-NATIVE-API"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/gpui-capability-gateway/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p gpui-capability-gateway",
+        "python3 tools/e2e/run-xvfb-e2e.py (media.camera honest deny/unsupported on Linux)",
+        "cargo test -p gpui-capability-gateway (macOS/Windows/iOS/Android/Web host backends & honest unsupported)"
+      ],
       "platforms": "Linux Host-first backends first; Windows/macOS/Android/iOS hardware backends in P9."
     }
   ]

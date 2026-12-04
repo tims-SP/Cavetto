@@ -1,0 +1,380 @@
+//! D1–D3: Bounded Object Inspector, Generation-Scoped Handles, Redaction,
+//! Framework Inspection Adapter Normalization, and Change Tracking (watch/diff/history).
+
+use chrono::Utc;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, VecDeque};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DebugValue {
+    Null,
+    Boolean { value: bool },
+    Number { value: f64 },
+    String { value: String },
+    Object {
+        handle_id: String,
+        type_name: String,
+        field_count: usize,
+    },
+    Array {
+        handle_id: String,
+        len: usize,
+    },
+    Function {
+        name: String,
+        arity: Option<u32>,
+    },
+    Reference {
+        handle_id: String,
+    },
+    Native {
+        type_name: String,
+        summary: String,
+    },
+    Accessor {
+        key: String,
+        has_getter: bool,
+        has_setter: bool,
+    },
+    Redacted,
+    Unavailable {
+        reason: String,
+    },
+    OutOfScope,
+    OptimizedOut,
+    NotCaptured,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModuleSummary {
+    pub module_id: String,
+    pub owner_kind: String, // "application_provider" | "framework_adapter" | "rust_provider"
+    pub generation_id: String,
+    pub root_handle_id: String,
+    pub capability_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeRecord {
+    pub change_id: u64,
+    pub module_id: String,
+    pub generation_id: String,
+    pub recorded_utc: String,
+    pub diff_keys: Vec<String>,
+    pub snapshot_summary: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpandPage {
+    pub handle_id: String,
+    pub generation_id: String,
+    pub total_items: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub entries: Vec<(String, DebugValue)>,
+}
+
+struct StoredObject {
+    generation_id: String,
+    raw: Value,
+}
+
+struct InspectorInner {
+    modules: BTreeMap<String, (ModuleSummary, Value)>,
+    handles: BTreeMap<String, StoredObject>,
+    redact_keys: Vec<String>,
+    watched_modules: Vec<String>,
+    history: VecDeque<ChangeRecord>,
+    next_seq: u64,
+}
+
+pub struct InspectorRegistry {
+    inner: Mutex<InspectorInner>,
+}
+
+impl Default for InspectorRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InspectorRegistry {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(InspectorInner {
+                modules: BTreeMap::new(),
+                handles: BTreeMap::new(),
+                redact_keys: vec![
+                    "password".into(),
+                    "token".into(),
+                    "secret".into(),
+                    "apikey".into(),
+                    "api_key".into(),
+                    "authorization".into(),
+                ],
+                watched_modules: Vec::new(),
+                history: VecDeque::with_capacity(256),
+                next_seq: 1,
+            }),
+        }
+    }
+
+    pub fn add_redacted_key(&self, key: impl Into<String>) {
+        let mut g = self.inner.lock();
+        let k = key.into().to_ascii_lowercase();
+        if !g.redact_keys.contains(&k) {
+            g.redact_keys.push(k);
+        }
+    }
+
+    pub fn register_module(
+        &self,
+        module_id: impl Into<String>,
+        owner_kind: impl Into<String>,
+        generation_id: &str,
+        value: Value,
+        capability_note: impl Into<String>,
+    ) -> ModuleSummary {
+        let mid = module_id.into();
+        let mut g = self.inner.lock();
+        g.next_seq += 1;
+        let handle_id = format!("h-{}-{}", generation_id, g.next_seq);
+        let prev = g.modules.get(&mid).map(|(_, v)| v.clone());
+        g.handles.insert(
+            handle_id.clone(),
+            StoredObject {
+                generation_id: generation_id.to_string(),
+                raw: value.clone(),
+            },
+        );
+        let summary = ModuleSummary {
+            module_id: mid.clone(),
+            owner_kind: owner_kind.into(),
+            generation_id: generation_id.to_string(),
+            root_handle_id: handle_id,
+            capability_note: capability_note.into(),
+        };
+        g.modules.insert(mid.clone(), (summary.clone(), value.clone()));
+
+        if g.watched_modules.contains(&mid) || prev.is_some() {
+            let mut diff_keys = Vec::new();
+            if let (Some(Value::Object(old_m)), Value::Object(new_m)) = (&prev, &value) {
+                for (k, nv) in new_m {
+                    if old_m.get(k) != Some(nv) {
+                        diff_keys.push(k.clone());
+                    }
+                }
+            }
+            let cid = g.next_seq;
+            g.next_seq += 1;
+            if g.history.len() >= 256 {
+                g.history.pop_front();
+            }
+            g.history.push_back(ChangeRecord {
+                change_id: cid,
+                module_id: mid,
+                generation_id: generation_id.to_string(),
+                recorded_utc: Utc::now().to_rfc3339(),
+                diff_keys,
+                snapshot_summary: Value::String("bounded_update".into()),
+            });
+        }
+        summary
+    }
+
+    pub fn catalog(&self, current_generation: &str) -> Vec<ModuleSummary> {
+        self.inner
+            .lock()
+            .modules
+            .values()
+            .filter(|(s, _)| s.generation_id == current_generation)
+            .map(|(s, _)| s.clone())
+            .collect()
+    }
+
+    fn to_debug_value(
+        inner: &mut InspectorInner,
+        generation_id: &str,
+        key_hint: Option<&str>,
+        val: &Value,
+        depth: usize,
+    ) -> DebugValue {
+        if let Some(k) = key_hint {
+            let kl = k.to_ascii_lowercase();
+            if inner.redact_keys.iter().any(|r| kl.contains(r)) {
+                return DebugValue::Redacted;
+            }
+        }
+        match val {
+            Value::Null => DebugValue::Null,
+            Value::Bool(b) => DebugValue::Boolean { value: *b },
+            Value::Number(n) => DebugValue::Number {
+                value: n.as_f64().unwrap_or(0.0),
+            },
+            Value::String(s) => {
+                if s == "[function]" {
+                    DebugValue::Function {
+                        name: key_hint.unwrap_or("anonymous").to_string(),
+                        arity: None,
+                    }
+                } else {
+                    let bounded = if s.len() > 2048 {
+                        format!("{}...(truncated)", &s[..2048])
+                    } else {
+                        s.clone()
+                    };
+                    DebugValue::String { value: bounded }
+                }
+            }
+            Value::Array(arr) => {
+                inner.next_seq += 1;
+                let hid = format!("h-{}-{}", generation_id, inner.next_seq);
+                if depth < 8 {
+                    inner.handles.insert(
+                        hid.clone(),
+                        StoredObject {
+                            generation_id: generation_id.to_string(),
+                            raw: val.clone(),
+                        },
+                    );
+                }
+                DebugValue::Array {
+                    handle_id: hid,
+                    len: arr.len(),
+                }
+            }
+            Value::Object(map) => {
+                if map.get("__accessor").and_then(Value::as_bool) == Some(true) {
+                    return DebugValue::Accessor {
+                        key: key_hint.unwrap_or("").to_string(),
+                        has_getter: map.get("get").and_then(Value::as_bool).unwrap_or(true),
+                        has_setter: map.get("set").and_then(Value::as_bool).unwrap_or(false),
+                    };
+                }
+                inner.next_seq += 1;
+                let hid = format!("h-{}-{}", generation_id, inner.next_seq);
+                if depth < 8 {
+                    inner.handles.insert(
+                        hid.clone(),
+                        StoredObject {
+                            generation_id: generation_id.to_string(),
+                            raw: val.clone(),
+                        },
+                    );
+                }
+                DebugValue::Object {
+                    handle_id: hid,
+                    type_name: map
+                        .get("__type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Object")
+                        .to_string(),
+                    field_count: map.len(),
+                }
+            }
+        }
+    }
+
+    pub fn read_module(
+        &self,
+        module_id: &str,
+        current_generation: &str,
+    ) -> Result<DebugValue, String> {
+        let mut g = self.inner.lock();
+        let (summary, val) = g
+            .modules
+            .get(module_id)
+            .cloned()
+            .ok_or_else(|| format!("module '{module_id}' not registered"))?;
+        if summary.generation_id != current_generation {
+            return Err(format!(
+                "stale module '{module_id}' belongs to generation {} (current {current_generation})",
+                summary.generation_id
+            ));
+        }
+        Ok(Self::to_debug_value(&mut g, current_generation, None, &val, 0))
+    }
+
+    pub fn expand_handle(
+        &self,
+        handle_id: &str,
+        current_generation: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ExpandPage, String> {
+        let mut g = self.inner.lock();
+        let obj = g
+            .handles
+            .get(handle_id)
+            .ok_or_else(|| format!("invalid or disposed handle '{handle_id}'"))?;
+        if obj.generation_id != current_generation {
+            return Err(format!(
+                "stale handle '{handle_id}' from generation {} (current {current_generation})",
+                obj.generation_id
+            ));
+        }
+        let raw = obj.raw.clone();
+        let limit = limit.clamp(1, 100);
+        let mut entries = Vec::new();
+        let total = match &raw {
+            Value::Object(map) => {
+                for (k, v) in map.iter().skip(offset).take(limit) {
+                    let dv = Self::to_debug_value(&mut g, current_generation, Some(k), v, 1);
+                    entries.push((k.clone(), dv));
+                }
+                map.len()
+            }
+            Value::Array(arr) => {
+                for (idx, v) in arr.iter().enumerate().skip(offset).take(limit) {
+                    let dv = Self::to_debug_value(&mut g, current_generation, None, v, 1);
+                    entries.push((idx.to_string(), dv));
+                }
+                arr.len()
+            }
+            _ => {
+                entries.push((
+                    "value".to_string(),
+                    Self::to_debug_value(&mut g, current_generation, None, &raw, 1),
+                ));
+                1
+            }
+        };
+        Ok(ExpandPage {
+            handle_id: handle_id.to_string(),
+            generation_id: current_generation.to_string(),
+            total_items: total,
+            offset,
+            limit,
+            entries,
+        })
+    }
+
+    pub fn watch(&self, module_id: &str) {
+        let mut g = self.inner.lock();
+        let m = module_id.to_string();
+        if !g.watched_modules.contains(&m) {
+            g.watched_modules.push(m);
+        }
+    }
+
+    pub fn history(&self, module_id: Option<&str>, limit: usize) -> Vec<ChangeRecord> {
+        self.inner
+            .lock()
+            .history
+            .iter()
+            .rev()
+            .filter(|r| module_id.is_none_or(|m| r.module_id == m))
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    pub fn teardown_generation(&self, old_generation: &str) {
+        let mut g = self.inner.lock();
+        g.handles.retain(|_, obj| obj.generation_id != old_generation);
+        g.modules.retain(|_, (s, _)| s.generation_id != old_generation);
+    }
+}

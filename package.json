@@ -10,8 +10,12 @@
     "ci": "npm run build && npm run test:protocol && npm run test:node"
   },
   "dependencies": {
+    "@vue/runtime-core": "^3.5.47",
+    "react": "^19.3.1",
+    "react-reconciler": "^0.34.0",
+    "solid-js": "1.9.15",
     "svelte": "5.59.0",
-    "solid-js": "1.9.15"
+    "vue": "^3.5.47"
   },
   "devDependencies": {
     "@babel/core": "7.28.5",

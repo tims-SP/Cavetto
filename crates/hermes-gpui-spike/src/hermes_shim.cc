@@ -2,10 +2,17 @@
 #include <hermes/Public/JSOutOfMemoryError.h>
 #include <jsi/jsi.h>
 
+#ifdef HERMES_ENABLE_DEBUGGER
+#include <hermes/DebuggerAPI.h>
+#endif
+
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,19 +21,6 @@ using namespace facebook;
 
 namespace {
 using MutationCallback = int (*)(void *, const uint8_t *, size_t);
-
-struct RuntimeHandle {
-  std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
-};
-
-class OwnedBytes final : public jsi::Buffer {
-public:
-  explicit OwnedBytes(std::vector<uint8_t> bytes) : bytes_(std::move(bytes)) {}
-  size_t size() const override { return bytes_.size(); }
-  const uint8_t *data() const override { return bytes_.data(); }
-private:
-  std::vector<uint8_t> bytes_;
-};
 
 char *copy_string(const std::string &value) {
   auto *result = static_cast<char *>(std::malloc(value.size() + 1));
@@ -39,6 +33,225 @@ char *copy_string(const std::string &value) {
 void set_error(char **out, const std::string &message) {
   if (out != nullptr) *out = copy_string(message);
 }
+
+#ifdef HERMES_ENABLE_DEBUGGER
+std::string json_escape(const std::string &s) {
+  std::string out;
+  out.reserve(s.size() + 8);
+  out.push_back('"');
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+          out += buf;
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
+std::string pause_reason_str(facebook::hermes::debugger::PauseReason r) {
+  using PR = facebook::hermes::debugger::PauseReason;
+  switch (r) {
+    case PR::ScriptLoaded: return "script_loaded";
+    case PR::DebuggerStatement: return "debugger_statement";
+    case PR::Breakpoint: return "breakpoint";
+    case PR::StepFinish: return "step_finish";
+    case PR::Exception: return "exception";
+    case PR::AsyncTriggerImplicit: return "async_implicit";
+    case PR::AsyncTriggerExplicit: return "interrupt";
+    case PR::EvalComplete: return "eval_complete";
+  }
+  return "unknown";
+}
+
+std::string jsi_value_to_json(jsi::Runtime &rt, const jsi::Value &val) {
+  if (val.isUndefined()) return R"({"kind":"undefined"})";
+  if (val.isNull()) return R"({"kind":"null"})";
+  if (val.isBool()) {
+    return std::string(R"({"kind":"boolean","value":)") + (val.getBool() ? "true}" : "false}");
+  }
+  if (val.isNumber()) {
+    std::ostringstream os;
+    os << val.asNumber();
+    return std::string(R"({"kind":"number","value":)") + os.str() + "}";
+  }
+  if (val.isString()) {
+    try {
+      return std::string(R"({"kind":"string","value":)") + json_escape(val.asString(rt).utf8(rt)) + "}";
+    } catch (...) {
+      return R"({"kind":"string","value":"[unreadable]"})";
+    }
+  }
+  if (val.isSymbol()) {
+    return R"({"kind":"symbol"})";
+  }
+  if (val.isObject()) {
+    try {
+      auto obj = val.asObject(rt);
+      if (obj.isFunction(rt)) {
+        return R"({"kind":"function"})";
+      }
+      if (obj.isArray(rt)) {
+        return R"({"kind":"array"})";
+      }
+      return R"({"kind":"object"})";
+    } catch (...) {
+      return R"({"kind":"object"})";
+    }
+  }
+  return R"({"kind":"unknown"})";
+}
+
+class GpuiDebugObserver final : public facebook::hermes::debugger::EventObserver {
+ public:
+  explicit GpuiDebugObserver(facebook::hermes::HermesRuntime *rt) : runtime_(rt) {}
+
+  facebook::hermes::debugger::Command didPause(
+      facebook::hermes::debugger::Debugger &debugger) override {
+    const auto &state = debugger.getProgramState();
+    std::string snapshot = serialize_state(state);
+
+    std::unique_lock<std::mutex> lk(mu_);
+    last_pause_json_ = snapshot;
+    if (!hold_on_pause_) {
+      return facebook::hermes::debugger::Command::continueExecution();
+    }
+    paused_ = true;
+    pending_action_.clear();
+    cv_.wait(lk, [&] { return !pending_action_.empty() || shutdown_; });
+    paused_ = false;
+    if (shutdown_ || pending_action_ == "continue") {
+      return facebook::hermes::debugger::Command::continueExecution();
+    }
+    if (pending_action_ == "step_over") {
+      return facebook::hermes::debugger::Command::step(
+          facebook::hermes::debugger::StepMode::Over);
+    }
+    if (pending_action_ == "step_into") {
+      return facebook::hermes::debugger::Command::step(
+          facebook::hermes::debugger::StepMode::Into);
+    }
+    if (pending_action_ == "step_out") {
+      return facebook::hermes::debugger::Command::step(
+          facebook::hermes::debugger::StepMode::Out);
+    }
+    return facebook::hermes::debugger::Command::continueExecution();
+  }
+
+  void set_hold_on_pause(bool hold) {
+    std::lock_guard<std::mutex> lk(mu_);
+    hold_on_pause_ = hold;
+  }
+
+  bool is_paused() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return paused_;
+  }
+
+  std::string take_last_pause() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return last_pause_json_;
+  }
+
+  bool resume_with(const std::string &action) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!paused_) return false;
+    pending_action_ = action;
+    cv_.notify_all();
+    return true;
+  }
+
+  void shutdown() {
+    std::lock_guard<std::mutex> lk(mu_);
+    shutdown_ = true;
+    cv_.notify_all();
+  }
+
+ private:
+  std::string serialize_state(const facebook::hermes::debugger::ProgramState &state) {
+    std::ostringstream os;
+    os << "{\"reason\":" << json_escape(pause_reason_str(state.getPauseReason()))
+       << ",\"frames\":[";
+    const auto &stack = state.getStackTrace();
+    const uint32_t count = stack.callFrameCount();
+    for (uint32_t fi = 0; fi < count; ++fi) {
+      if (fi > 0) os << ",";
+      auto frame = stack.callFrameForIndex(fi);
+      os << "{\"frameIndex\":" << fi
+         << ",\"functionName\":" << json_escape(frame.functionName)
+         << ",\"fileName\":" << json_escape(frame.location.fileName)
+         << ",\"line\":" << frame.location.line
+         << ",\"column\":" << frame.location.column;
+      try {
+        auto thisVar = state.getVariableInfoForThis(fi);
+        os << ",\"thisValue\":" << jsi_value_to_json(*runtime_, thisVar.value);
+      } catch (...) {
+        os << ",\"thisValue\":{\"kind\":\"unavailable\"}";
+      }
+      os << ",\"scopes\":[";
+      try {
+        auto lex = state.getLexicalInfo(fi);
+        auto sc_count = lex.getScopesCount();
+        for (uint32_t si = 0; si < sc_count; ++si) {
+          if (si > 0) os << ",";
+          os << "{\"depth\":" << si << ",\"variables\":[";
+          auto vc = lex.getVariablesCountInScope(si);
+          for (uint32_t vi = 0; vi < vc; ++vi) {
+            if (vi > 0) os << ",";
+            auto var = state.getVariableInfo(fi, si, vi);
+            os << "{\"name\":" << json_escape(var.name)
+               << ",\"value\":" << jsi_value_to_json(*runtime_, var.value) << "}";
+          }
+          os << "]}";
+        }
+      } catch (...) {
+      }
+      os << "]}";
+    }
+    os << "]}";
+    return os.str();
+  }
+
+  facebook::hermes::HermesRuntime *runtime_;
+  std::mutex mu_;
+  std::condition_variable cv_;
+  bool hold_on_pause_ = false;
+  bool paused_ = false;
+  bool shutdown_ = false;
+  std::string pending_action_;
+  std::string last_pause_json_;
+};
+#endif
+
+struct RuntimeHandle {
+  std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
+#ifdef HERMES_ENABLE_DEBUGGER
+  std::unique_ptr<GpuiDebugObserver> debug_observer;
+#endif
+};
+
+class OwnedBytes final : public jsi::Buffer {
+ public:
+  explicit OwnedBytes(std::vector<uint8_t> bytes) : bytes_(std::move(bytes)) {}
+  size_t size() const override { return bytes_.size(); }
+  const uint8_t *data() const override { return bytes_.data(); }
+ private:
+  std::vector<uint8_t> bytes_;
+};
+
 } // namespace
 
 extern "C" {
@@ -54,11 +267,26 @@ void *gpui_hermes_create() {
   if (!runtime) return nullptr;
   auto *handle = new RuntimeHandle();
   handle->runtime = std::move(runtime);
+#ifdef HERMES_ENABLE_DEBUGGER
+  handle->debug_observer = std::make_unique<GpuiDebugObserver>(handle->runtime.get());
+  handle->runtime->getDebugger().setIsDebuggerAttached(true);
+  handle->runtime->getDebugger().setEventObserver(handle->debug_observer.get());
+#endif
   return handle;
 }
 
 void gpui_hermes_destroy(void *raw) {
-  delete static_cast<RuntimeHandle *>(raw);
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle) return;
+#ifdef HERMES_ENABLE_DEBUGGER
+  if (handle->debug_observer) {
+    handle->debug_observer->shutdown();
+    if (handle->runtime) {
+      handle->runtime->getDebugger().setEventObserver(nullptr);
+    }
+  }
+#endif
+  delete handle;
 }
 
 int gpui_hermes_install_mutation_sink(void *raw, MutationCallback callback,
@@ -70,6 +298,8 @@ int gpui_hermes_install_mutation_sink(void *raw, MutationCallback callback,
   }
   try {
     jsi::Runtime &runtime = *handle->runtime;
+
+    // 1. Standard JSON JSI batch sink (preserves G1-G5 compatibility)
     auto name = jsi::PropNameID::forUtf8(runtime, std::string("gpuiEmit"));
     auto function = jsi::Function::createFromHostFunction(
         runtime, name, 1,
@@ -88,10 +318,129 @@ int gpui_hermes_install_mutation_sink(void *raw, MutationCallback callback,
           return jsi::Value::undefined();
         });
     runtime.global().setProperty(runtime, name, std::move(function));
+
+    // 2. Dual JSI ArrayBuffer binary channel (avoids UTF-16 <-> UTF-8 JS stringify copy on binary ops)
+    auto bin_name = jsi::PropNameID::forUtf8(runtime, std::string("gpuiEmitBinary"));
+    auto bin_fn = jsi::Function::createFromHostFunction(
+        runtime, bin_name, 1,
+        [callback, user_data](jsi::Runtime &rt, const jsi::Value &,
+                              const jsi::Value *args, size_t count) -> jsi::Value {
+          if (count != 1 || !args[0].isObject()) {
+            throw jsi::JSError(rt, "gpuiEmitBinary expects one ArrayBuffer");
+          }
+          auto obj = args[0].asObject(rt);
+          if (!obj.isArrayBuffer(rt)) {
+            throw jsi::JSError(rt, "gpuiEmitBinary argument must be ArrayBuffer");
+          }
+          auto ab = obj.getArrayBuffer(rt);
+          const int status = callback(user_data, ab.data(rt), ab.size(rt));
+          if (status != 0) {
+            throw jsi::JSError(rt, "Rust GPUI binary sink rejected the batch");
+          }
+          return jsi::Value::undefined();
+        });
+    runtime.global().setProperty(runtime, bin_name, std::move(bin_fn));
+
+    // 3. Minimal host shims (only installed if caller has not provided them)
+    if (runtime.global().getProperty(runtime, "console").isUndefined()) {
+      auto console_obj = jsi::Object(runtime);
+      for (const char *m : {"log", "info", "warn", "error", "debug"}) {
+        bool is_err = (std::strcmp(m, "error") == 0 || std::strcmp(m, "warn") == 0);
+        auto mid = jsi::PropNameID::forUtf8(runtime, std::string(m));
+        auto mfn = jsi::Function::createFromHostFunction(
+            runtime, mid, 0,
+            [is_err, m](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+              if (is_err) {
+                std::fprintf(stderr, "[hermes:%s]", m);
+                for (size_t i = 0; i < count; ++i) {
+                  try {
+                    std::fprintf(stderr, " %s", args[i].toString(rt).utf8(rt).c_str());
+                  } catch (...) {
+                    std::fprintf(stderr, " [unprintable]");
+                  }
+                }
+                std::fprintf(stderr, "\n");
+              }
+              return jsi::Value::undefined();
+            });
+        console_obj.setProperty(runtime, mid, std::move(mfn));
+      }
+      runtime.global().setProperty(runtime, "console", std::move(console_obj));
+    }
+    if (runtime.global().getProperty(runtime, "setTimeout").isUndefined()) {
+      auto st_name = jsi::PropNameID::forUtf8(runtime, std::string("setTimeout"));
+      auto st_fn = jsi::Function::createFromHostFunction(
+          runtime, st_name, 1,
+          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+            if (count >= 1 && args[0].isObject() && args[0].asObject(rt).isFunction(rt)) {
+              auto promise_ctor = rt.global().getPropertyAsObject(rt, "Promise");
+              auto resolve = promise_ctor.getPropertyAsFunction(rt, "resolve");
+              auto p = resolve.callWithThis(rt, promise_ctor).asObject(rt);
+              auto then_fn = p.getPropertyAsFunction(rt, "then");
+              then_fn.callWithThis(rt, p, args[0]);
+            }
+            return jsi::Value(1);
+          });
+      runtime.global().setProperty(runtime, st_name, std::move(st_fn));
+      auto ct_name = jsi::PropNameID::forUtf8(runtime, std::string("clearTimeout"));
+      auto ct_fn = jsi::Function::createFromHostFunction(
+          runtime, ct_name, 1,
+          [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+            return jsi::Value::undefined();
+          });
+      runtime.global().setProperty(runtime, ct_name, std::move(ct_fn));
+    }
+    if (runtime.global().getProperty(runtime, "performance").isUndefined()) {
+      auto perf = jsi::Object(runtime);
+      auto now_name = jsi::PropNameID::forUtf8(runtime, std::string("now"));
+      auto now_fn = jsi::Function::createFromHostFunction(
+          runtime, now_name, 0,
+          [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+            return jsi::Value(0.0);
+          });
+      perf.setProperty(runtime, now_name, std::move(now_fn));
+      runtime.global().setProperty(runtime, "performance", std::move(perf));
+    }
+
     return 0;
   } catch (const ::hermes::vm::JSOutOfMemoryError &) {
     set_error(out_error, "Hermes out of memory while installing gpuiEmit");
     return 2;
+  } catch (const std::exception &error) {
+    set_error(out_error, error.what());
+    return 1;
+  }
+}
+
+int gpui_hermes_install_inspector_bridge(void *raw, MutationCallback callback,
+                                         void *user_data, char **out_error) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (handle == nullptr || handle->runtime == nullptr || callback == nullptr) {
+    set_error(out_error, "invalid inspector bridge args");
+    return 1;
+  }
+  try {
+    jsi::Runtime &runtime = *handle->runtime;
+    auto name = jsi::PropNameID::forUtf8(runtime, std::string("__gpuiInspectorPublish"));
+    auto fn = jsi::Function::createFromHostFunction(
+        runtime, name, 2,
+        [callback, user_data](jsi::Runtime &rt, const jsi::Value &,
+                              const jsi::Value *args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isString()) return jsi::Value::undefined();
+          auto json_obj = rt.global().getPropertyAsObject(rt, "JSON");
+          auto stringify = json_obj.getPropertyAsFunction(rt, "stringify");
+          auto obj = jsi::Object(rt);
+          obj.setProperty(rt, "module", args[0]);
+          obj.setProperty(rt, "value", args[1]);
+          auto str_val = stringify.call(rt, jsi::Value(rt, std::move(obj)));
+          if (str_val.isString()) {
+            const std::string payload = str_val.asString(rt).utf8(rt);
+            callback(user_data, reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
+          }
+          return jsi::Value::undefined();
+        });
+    runtime.global().setProperty(runtime, name, std::move(fn));
+    return 0;
   } catch (const std::exception &error) {
     set_error(out_error, error.what());
     return 1;
@@ -124,6 +473,173 @@ int gpui_hermes_eval_hbc(void *raw, const uint8_t *data, size_t length,
     set_error(out_error, error.what());
     return 1;
   }
+}
+
+int gpui_hermes_eval_source(void *raw, const uint8_t *data, size_t length,
+                            const char *source_url,
+                            char **out_value, char **out_error) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (handle == nullptr || handle->runtime == nullptr || data == nullptr || length == 0) {
+    set_error(out_error, "invalid Hermes source evaluation arguments");
+    return 1;
+  }
+  try {
+    auto buffer = std::make_shared<OwnedBytes>(std::vector<uint8_t>(data, data + length));
+    const std::string url = source_url ? std::string(source_url) : std::string("<gpui-js>");
+    jsi::Value value = handle->runtime->evaluateJavaScript(buffer, url);
+    handle->runtime->drainMicrotasks();
+    const std::string result = value.isUndefined()
+        ? std::string("undefined")
+        : value.toString(*handle->runtime).utf8(*handle->runtime);
+    if (out_value != nullptr) *out_value = copy_string(result);
+    return 0;
+  } catch (const jsi::JSError &error) {
+    set_error(out_error, error.getMessage());
+    return 1;
+  } catch (const ::hermes::vm::JSOutOfMemoryError &) {
+    set_error(out_error, "Hermes out of memory while evaluating source");
+    return 2;
+  } catch (const std::exception &error) {
+    set_error(out_error, error.what());
+    return 1;
+  }
+}
+
+int gpui_hermes_dispatch_event(void *raw, const uint8_t *json_bytes, size_t length,
+                               char **out_error) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (handle == nullptr || handle->runtime == nullptr || json_bytes == nullptr) {
+    set_error(out_error, "invalid dispatch_event args");
+    return 1;
+  }
+  try {
+    jsi::Runtime &rt = *handle->runtime;
+    auto global = rt.global();
+    auto dispatch_prop = global.getProperty(rt, "__gpuiDispatchEvent");
+    if (!dispatch_prop.isObject() || !dispatch_prop.asObject(rt).isFunction(rt)) {
+      set_error(out_error, "globalThis.__gpuiDispatchEvent is not registered");
+      return 1;
+    }
+    auto json_obj = global.getPropertyAsObject(rt, "JSON");
+    auto parse_fn = json_obj.getPropertyAsFunction(rt, "parse");
+    auto json_str = jsi::String::createFromUtf8(rt, json_bytes, length);
+    auto parsed = parse_fn.call(rt, jsi::Value(rt, std::move(json_str)));
+    dispatch_prop.asObject(rt).asFunction(rt).call(rt, parsed);
+    rt.drainMicrotasks();
+    auto tick_prop = global.getProperty(rt, "__gpuiTick");
+    if (tick_prop.isObject() && tick_prop.asObject(rt).isFunction(rt)) {
+      tick_prop.asObject(rt).asFunction(rt).call(rt);
+      rt.drainMicrotasks();
+    }
+    return 0;
+  } catch (const jsi::JSError &error) {
+    set_error(out_error, error.getMessage());
+    return 1;
+  } catch (const std::exception &error) {
+    set_error(out_error, error.what());
+    return 1;
+  }
+}
+
+int gpui_hermes_debugger_is_supported() {
+#ifdef HERMES_ENABLE_DEBUGGER
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+void gpui_hermes_debugger_set_mode(void *raw, int hold_on_pause) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (handle && handle->debug_observer) {
+    handle->debug_observer->set_hold_on_pause(hold_on_pause != 0);
+  }
+#else
+  (void)raw;
+  (void)hold_on_pause;
+#endif
+}
+
+int gpui_hermes_debugger_is_paused(void *raw) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (handle && handle->debug_observer) {
+    return handle->debug_observer->is_paused() ? 1 : 0;
+  }
+  return 0;
+#else
+  (void)raw;
+  return 0;
+#endif
+}
+
+int gpui_hermes_debugger_take_last_pause(void *raw, char **out_json) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle || !handle->debug_observer || !out_json) return 1;
+  std::string s = handle->debug_observer->take_last_pause();
+  *out_json = copy_string(s);
+  return s.empty() ? 1 : 0;
+#else
+  (void)raw;
+  (void)out_json;
+  return 1;
+#endif
+}
+
+int gpui_hermes_debugger_trigger_async_pause(void *raw) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle || !handle->runtime) return 1;
+  handle->runtime->getDebugger().triggerAsyncPause(
+      facebook::hermes::debugger::AsyncPauseKind::Explicit);
+  return 0;
+#else
+  (void)raw;
+  return 1;
+#endif
+}
+
+int gpui_hermes_debugger_set_breakpoint(void *raw, const char *file, uint32_t line,
+                                        uint64_t *out_id, char **out_err) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle || !handle->runtime || !file) {
+    set_error(out_err, "invalid breakpoint args");
+    return 1;
+  }
+  facebook::hermes::debugger::SourceLocation loc;
+  loc.fileName = file;
+  loc.line = line;
+  loc.column = 1;
+  auto bp_id = handle->runtime->getDebugger().setBreakpoint(loc);
+  if (out_id) *out_id = bp_id;
+  return bp_id == facebook::hermes::debugger::kInvalidBreakpoint ? 1 : 0;
+#else
+  (void)raw; (void)file; (void)line; (void)out_id;
+  set_error(out_err, "Hermes debugger disabled in this build profile");
+  return 1;
+#endif
+}
+
+int gpui_hermes_debugger_resume(void *raw, const char *action, char **out_err) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle || !handle->debug_observer || !action) {
+    set_error(out_err, "invalid debugger resume args");
+    return 1;
+  }
+  if (!handle->debug_observer->resume_with(action)) {
+    set_error(out_err, "runtime is not currently paused");
+    return 1;
+  }
+  return 0;
+#else
+  (void)raw; (void)action;
+  set_error(out_err, "Hermes debugger disabled in this build profile");
+  return 1;
+#endif
 }
 
 void gpui_hermes_free_string(char *value) { std::free(value); }

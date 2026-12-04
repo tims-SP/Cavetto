@@ -269,19 +269,19 @@ This section is the accepted execution-order amendment to the existing [P0-P9 pl
 
 | Order | Existing phase | Focus | Exit evidence |
 |---|---|---|---|
-| A | P0 | Freeze Host Contract and core identity/revision semantics | every required node/property/event mapped or explicitly unsupported |
-| B | P1 | Real GPUI Framework Host Renderer | complete Solid Scene rendered (`NodeHostState`, bounds, frame evidence) |
-| C | P2 | Bidirectional Hermes event bridge | real host click invokes original Solid callback and produces state/Scene/frame update |
-| D | P3 | Solid then Svelte conformance | same host and semantic operations work in both |
-| E | P5 | Rust Agent Runtime observation/action | Rust client observes and operates real app with stage-aware receipts |
-| F | P6 | CLI, session lifecycle and Test Control | composable CLI query/input/wait/assert; fixtures and dependency controls |
-| G | P8 + Development Runtime | Trace, Inspection, Scenario and debugger integration | causal trace and independently replayed scenario |
-| H | P7 | MCP adapter and remote Streamable HTTP | same protocol, permissions and receipts remotely |
-| I | P4, P9 | Vue/React and additional target platforms | framework/platform conformance and explicit capability evidence |
+| A | `Workspace + P0 + D0` | Freeze Host Contract & prove Hermes `DebuggerAPI` synchronous scope capture | node/property/event contracts frozen; `D0` executable proof passes |
+| B | `P1` | Minimal Real GPUI Host Renderer (`Solid`) | live Solid Scene rendered (`NodeHostState`, bounds, frame evidence) |
+| C | `P2` | Bidirectional Hermes event bridge (`Solid`) | real host click invokes original Solid callback -> new Scene rev -> frame |
+| D | `P5 + P6 (CLI + DB0/DB1/DB4a)` | Rust Agent Runtime + **`gpui-dev` CLI** + Session/Lease + SQLite store | live `gpui-dev` CLI observes, clicks, types, waits, and records durable evidence |
+| E | `D1–D5 + D8 (RD0–RD1) + P7` | **Inspection, Test Control (`D4`), Trace (`D5`), Scope Debugger (`D8`), stdio MCP** | agent/dev uses `gpui-dev` CLI + Scope Debugger + Trace for self-hosted iteration |
+| F | `P3` | Solid then Svelte conformance + `D2` Svelte Adapter | same host, CLI, debugger, and semantic actions work identically in Solid & Svelte |
+| G | `P8 (D6–D7, DB2–DB4b, RD2–RD5)` | Scenario IR, Test SDK, diagnostic bundle, Streamable HTTP remote endpoint | causal trace & 20x independent scenario replay; loopback HTTPS MCP |
+| H | `UIK U0–U6 + CAP0–CAP2` | Full 50+ UI Kit + Capability Registry, Dynamic Permissions, Network Gateway, Linux Host APIs | built & verified interactively via `gpui-dev` CLI/Debugger on unified Settings Demo |
+| I | `P4 + UIK U7–U8 + P9` | Vue/React parity, UI Kit registry, cross-platform (`v1.30.2` backends) | framework/platform conformance and explicit capability matrix |
 
-**Sequencing decision:** complete the first **Solid-first, Svelte-second** Runtime vertical slice (`Button -> Input -> Dialog` UI Kit primitives + Settings/Retry Demo) before implementing Vue and React. The four-framework target remains unchanged; those adapters are not prerequisites for proving the shared Runtime. This avoids expanding the first integration/debugging surface prematurely.
+**Sequencing decision (Debug & CLI Self-Hosting First):** build and verify the `gpui-dev` CLI, Runtime observation/action, Inspection (`D1/D2`), Test Control (`D4`), Trace (`D5`), and Hermes Scope Debugger (`D0/D8/RD0-RD1`) **immediately after the minimal Solid `P1 + P2` round trip**, before expanding to `P3` Svelte conformance, the full 50+ UI Kit (`UIK U0–U6`), `CAP0–CAP2`, or `P4` (Vue/React). From Stage `E` onward, all UI components, capabilities, and frameworks are developed and verified **using the working CLI and Debugger** for rapid iteration.
 
-MCP is added after the local protocol and CLI behavior are stable. Remote debugging is not implemented as a separate engine or transport. It uses the target-side MCP Streamable HTTP adapter over HTTPS, mapped to the same Runtime operations. SSH is excluded.
+MCP (`P7` local `stdio`, then `RD3` remote `Streamable HTTP over HTTPS`) reuses the exact same Runtime protocol and leases. SSH is excluded.
 
 ## 10. First vertical slice and acceptance
 
@@ -342,4 +342,4 @@ Scenario promotion starts with 20 consecutive successful replays in the same con
 
 This document records the accepted plan only. It does not mean Host Renderer, bidirectional event bridge, Rust Development Runtime, CLI, MCP server, Test Control, Trace, Scenario or interactive Hermes debugger have been implemented.
 
-Existing G1-G5 platform/benchmark acceptance remains separate. Existing D0 Hermes scope-debugger source/API audit and execution plan remain separate. The first implementation task is to align the P0 Host Contract with the core identity, revision and operation-receipt model, then execute the real Svelte Host render/input vertical slice. Persistent evidence identity, per-process writer ownership and DB0–DB5 phase mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md).
+Existing G1-G5 platform/benchmark acceptance remains separate. Existing D0 Hermes scope-debugger source/API audit and execution plan remain separate. The first implementation task is to align the P0 Host Contract with the core identity, revision and operation-receipt model (alongside `D0`), execute the minimal Solid Host render/input vertical slice (`P1 + P2`), and immediately stand up the CLI + Debug self-hosting spine (`P5/P6/D1–D5/D8`). Persistent evidence identity, per-process writer ownership and DB0–DB5 phase mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md).

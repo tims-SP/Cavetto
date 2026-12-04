@@ -1,0 +1,21 @@
+[package]
+name = "gpui-test-sdk"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+gpui-agent-runtime = { path = "../gpui-agent-runtime" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+gpui-capability-gateway = { path = "../gpui-capability-gateway" }
+gpui-evidence-store = { path = "../gpui-evidence-store" }
+gpui-mcp-server = { path = "../gpui-mcp-server" }
+gpui-ui-mutation = { path = "../ui-mutation" }
+parking_lot = "0.12"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros", "net"] }

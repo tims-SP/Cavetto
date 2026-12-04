@@ -1,0 +1,39 @@
+[package]
+name = "gpui-dev-app"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+scope-debug = ["gpui-hermes-live-spike/scope-debug"]
+
+[dependencies]
+async-channel = "2"
+clap = { version = "4.4", features = ["derive", "env"] }
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
+gpui-agent-runtime = { path = "../gpui-agent-runtime" }
+gpui-capability-gateway = { path = "../gpui-capability-gateway" }
+gpui-evidence-store = { path = "../gpui-evidence-store" }
+gpui-framework-host = { path = "../gpui-framework-host" }
+gpui-hermes-live-spike = { path = "../hermes-gpui-spike" }
+gpui-mcp-server = { path = "../gpui-mcp-server" }
+gpui-ui-mutation = { path = "../ui-mutation" }
+parking_lot = { version = "0.12" }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["font-kit"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["x11", "wayland"] }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["font-kit"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["windows-manifest"] }

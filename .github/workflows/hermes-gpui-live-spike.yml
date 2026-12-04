@@ -21,6 +21,12 @@ jobs:
     timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

@@ -1,0 +1,602 @@
+//! P7 (local stdio MCP) & RD3 (remote Streamable HTTP over HTTPS) adapter
+//! over the single Rust AgentRuntimeCore. No separate debugger or control engine.
+
+use gpui_agent_runtime::{AgentRuntimeCore, LeaseRole, RuntimeRequest};
+use rustls::ServerConfig;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenPrincipal {
+    pub principal_id: String,
+    pub max_role: LeaseRole,
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoteEndpointConfig {
+    pub allowed_origins: Vec<String>,
+    pub bearer_tokens: std::collections::BTreeMap<String, TokenPrincipal>,
+    pub default_remote_role: LeaseRole,
+    pub max_body_bytes: usize,
+}
+
+impl RemoteEndpointConfig {
+    pub fn loopback_dev(local_token: String, remote_observer_token: String) -> Self {
+        let mut tokens = std::collections::BTreeMap::new();
+        tokens.insert(
+            local_token,
+            TokenPrincipal {
+                principal_id: "local-dev".to_string(),
+                max_role: LeaseRole::Owner,
+            },
+        );
+        tokens.insert(
+            remote_observer_token,
+            TokenPrincipal {
+                principal_id: "remote-agent".to_string(),
+                max_role: LeaseRole::Observer,
+            },
+        );
+        Self {
+            allowed_origins: vec![
+                "https://127.0.0.1".to_string(),
+                "https://localhost".to_string(),
+                "http://127.0.0.1".to_string(),
+                "http://localhost".to_string(),
+            ],
+            bearer_tokens: tokens,
+            default_remote_role: LeaseRole::Observer,
+            max_body_bytes: 1024 * 1024,
+        }
+    }
+}
+
+pub fn mcp_tools_manifest() -> Value {
+    let tools = [
+        ("session.status", "Inspect current Session, App Generation, target capabilities, and Evidence Store health"),
+        ("session.lease.acquire", "Acquire or inspect Observer/Controller/Owner session lease"),
+        ("session.hot_reload", "Trigger hot reload and advance App Generation cleanly"),
+        ("ui.observe", "Capture current GCP 0.1 semantic snapshot, revision, bounds, and diagnostics"),
+        ("ui.query", "Query rendered UI elements by id, role, name, or text"),
+        ("ui.act", "Dispatch real GPUI host UI action (click/type/toggle) with stage-aware receipt"),
+        ("ui.capture_frame", "Capture real window/GPUI PNG frame artifact if supported"),
+        ("inspect.catalog", "List registered application and framework inspection modules"),
+        ("inspect.read", "Read bounded DebugValue summary of a registered module"),
+        ("inspect.expand", "Lazily expand generation-scoped object handle with pagination & redaction"),
+        ("inspect.history", "Read bounded change tracking history"),
+        ("debug.targets.list", "List reachable debug targets and Hermes capabilities"),
+        ("debug.pause", "Request asynchronous Hermes pause at safe VM boundary"),
+        ("debug.stack", "Inspect call stack, lexical scopes, and bounded locals for active pause_id"),
+        ("debug.step_over", "Step over in paused Hermes frame"),
+        ("debug.step_into", "Step into in paused Hermes frame"),
+        ("debug.step_out", "Step out of current paused Hermes frame"),
+        ("debug.continue", "Resume execution of paused Hermes VM"),
+        ("debug.breakpoints.set", "Set breakpoint bound to active generation"),
+        ("trace.query", "Query correlated Evidence Store events and spans"),
+        ("test_control.fixture.load", "Load scoped D4 Fixture with critical persistence provenance"),
+        ("test_control.override.install", "Install D4 DependencyOverride / FaultProfile"),
+        ("test_control.route.navigate", "Navigate route provider explicitly (user_navigation/deep_link/test_entry)"),
+        ("scenario.run", "Execute declarative Scenario IR with multi-assertion outcomes and evidence verification"),
+        ("capability.list", "List Capability Registry descriptors, support probes, and permission states"),
+        ("capability.grant", "Grant capability authorization scope dynamically"),
+        ("capability.revoke", "Revoke capability and terminate bound handles"),
+        ("capability.invoke", "Invoke registered host capability (subject to default-deny permissions)"),
+        ("capability.network.request", "Execute HTTP/HTTPS request through GPUI Network Gateway"),
+        ("lifecycle.phase.set", "Transition unified AppLifecyclePhase (active/inactive/background/suspended/terminating)"),
+    ];
+    let defs: Vec<Value> = tools
+        .into_iter()
+        .map(|(name, desc)| {
+            json!({
+                "name": name,
+                "description": desc,
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": true
+                }
+            })
+        })
+        .collect();
+    json!({ "tools": defs })
+}
+
+pub fn handle_mcp_jsonrpc(
+    runtime: &AgentRuntimeCore,
+    principal: &TokenPrincipal,
+    req_json: &Value,
+) -> Value {
+    let id = req_json.get("id").cloned().unwrap_or(Value::Null);
+    let method = req_json.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = req_json.get("params").cloned().unwrap_or_else(|| json!({}));
+
+    match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2025-11-25",
+                "serverInfo": { "name": "gpui-runtime-mcp", "version": "0.1.0" },
+                "capabilities": { "tools": { "listChanged": false } },
+                "authenticatedPrincipal": principal
+            }
+        }),
+        "tools/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": mcp_tools_manifest()
+        }),
+        "tools/call" => {
+            let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let requires_controller = matches!(
+                tool_name,
+                "ui.act"
+                    | "session.hot_reload"
+                    | "debug.pause"
+                    | "debug.continue"
+                    | "debug.step_over"
+                    | "debug.step_into"
+                    | "debug.step_out"
+                    | "debug.breakpoints.set"
+                    | "test_control.fixture.load"
+                    | "test_control.override.install"
+                    | "test_control.route.navigate"
+                    | "scenario.run"
+                    | "capability.grant"
+                    | "capability.revoke"
+            );
+            if requires_controller && principal.max_role < LeaseRole::Controller {
+                return json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "isError": true,
+                        "content": [{
+                            "type": "text",
+                            "text": serde_json::to_string(&json!({
+                                "schemaVersion": "0.2",
+                                "ok": false,
+                                "status": "failed",
+                                "error": {
+                                    "code": "PERMISSION_DENIED",
+                                    "message": format!("principal '{}' with max role {:?} cannot invoke mutating tool '{}'", principal.principal_id, principal.max_role, tool_name)
+                                }
+                            })).unwrap()
+                        }]
+                    }
+                });
+            }
+            if tool_name == "session.lease.acquire" {
+                let req_role = args.get("role").and_then(Value::as_str).unwrap_or("controller");
+                let r = match req_role {
+                    "owner" => LeaseRole::Owner,
+                    "controller" => LeaseRole::Controller,
+                    _ => LeaseRole::Observer,
+                };
+                if r > principal.max_role {
+                    return json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "isError": true,
+                            "content": [{
+                                "type": "text",
+                                "text": format!("cannot elevate remote role {:?} above token limit {:?}", r, principal.max_role)
+                            }]
+                        }
+                    });
+                }
+            }
+            let rt_req = RuntimeRequest {
+                request_id: format!("mcp-{}", Uuid::new_v4()),
+                principal_id: principal.principal_id.clone(),
+                lease_epoch: args.get("leaseEpoch").and_then(Value::as_u64),
+                method: tool_name.to_string(),
+                params: args,
+            };
+            let op_res = runtime.handle_request(rt_req);
+            let is_err = !op_res.get("ok").and_then(Value::as_bool).unwrap_or(false);
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "isError": is_err,
+                    "structuredContent": op_res,
+                    "content": [{
+                        "type": "text",
+                        "text": serde_json::to_string(&op_res).unwrap()
+                    }]
+                }
+            })
+        }
+        other => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("method not found: {other}") }
+        }),
+    }
+}
+
+/// Runs synchronous P7 local MCP `stdio` transport loop.
+pub fn run_stdio_mcp(
+    runtime: Arc<AgentRuntimeCore>,
+    stdin: impl BufRead,
+    mut stdout: impl Write,
+) -> Result<(), String> {
+    let local_principal = TokenPrincipal {
+        principal_id: "local-dev".to_string(),
+        max_role: LeaseRole::Owner,
+    };
+    for line in stdin.lines() {
+        let line = line.map_err(|e| format!("stdio read: {e}"))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let req: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_resp = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":e.to_string()}});
+                writeln!(stdout, "{}", serde_json::to_string(&err_resp).unwrap())
+                    .map_err(|w| w.to_string())?;
+                stdout.flush().map_err(|w| w.to_string())?;
+                continue;
+            }
+        };
+        let resp = handle_mcp_jsonrpc(&runtime, &local_principal, &req);
+        writeln!(stdout, "{}", serde_json::to_string(&resp).unwrap())
+            .map_err(|w| w.to_string())?;
+        stdout.flush().map_err(|w| w.to_string())?;
+    }
+    Ok(())
+}
+
+/// Generates an ephemeral loopback self-signed certificate & ServerConfig for RD3 TLS verification.
+pub fn build_loopback_tls_config() -> Result<(Vec<u8>, Arc<ServerConfig>), String> {
+    let cert = rcgen::generate_simple_self_signed(vec![
+        "127.0.0.1".to_string(),
+        "localhost".to_string(),
+    ])
+    .map_err(|e| format!("rcgen loopback cert: {e}"))?;
+    let pem = cert.cert.pem().into_bytes();
+    let cert_der = CertificateDer::from(cert.cert.der().to_vec());
+    let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let cfg = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_der], key_der)
+        .map_err(|e| format!("rustls ServerConfig: {e}"))?;
+    Ok((pem, Arc::new(cfg)))
+}
+
+pub struct RunningServer {
+    pub addr: SocketAddr,
+    pub cert_pem: Vec<u8>,
+}
+
+/// Starts loopback plain-HTTP internal Runtime server (local CLI/SDK only) OR HTTPS RD3 MCP server.
+pub async fn spawn_http_server(
+    runtime: Arc<AgentRuntimeCore>,
+    config: Arc<RemoteEndpointConfig>,
+    bind_addr: &str,
+    tls: Option<(Vec<u8>, Arc<ServerConfig>)>,
+) -> Result<RunningServer, String> {
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .map_err(|e| format!("bind {bind_addr}: {e}"))?;
+    let local_addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let (cert_pem, acceptor) = match tls {
+        Some((pem, sc)) => (pem, Some(TlsAcceptor::from(sc))),
+        None => (Vec::new(), None),
+    };
+
+    tokio::spawn(async move {
+        while let Ok((stream, _peer)) = listener.accept().await {
+            let rt = Arc::clone(&runtime);
+            let cfg = Arc::clone(&config);
+            let acc = acceptor.clone();
+            tokio::spawn(async move {
+                if let Some(tls_acc) = acc {
+                    if let Ok(tls_stream) = tls_acc.accept(stream).await {
+                        let _ = serve_one_http(tls_stream, &rt, &cfg).await;
+                    }
+                } else {
+                    let _ = serve_one_http(stream, &rt, &cfg).await;
+                }
+            });
+        }
+    });
+
+    Ok(RunningServer {
+        addr: local_addr,
+        cert_pem,
+    })
+}
+
+async fn serve_one_http<S>(
+    mut stream: S,
+    runtime: &AgentRuntimeCore,
+    config: &RemoteEndpointConfig,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut buf = vec![0u8; 65536];
+    let mut total = 0usize;
+    let header_end;
+    loop {
+        if total == buf.len() {
+            buf.resize(buf.len() * 2, 0);
+        }
+        let n = stream.read(&mut buf[total..]).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(());
+        }
+        total += n;
+        if let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = pos + 4;
+            break;
+        }
+        if total > 16384 {
+            write_http(&mut stream, 431, json!({"error": "headers too large"})).await;
+            return Ok(());
+        }
+    }
+
+    let (method, path, content_len, auth_header, origin_header) = {
+        let mut headers = [httparse::EMPTY_HEADER; 64];
+        let mut req = httparse::Request::new(&mut headers);
+        let _ = req.parse(&buf[..header_end]).map_err(|e| e.to_string())?;
+        let method = req.method.unwrap_or("").to_string();
+        let path = req.path.unwrap_or("/").to_string();
+
+        let mut content_len = 0usize;
+        let mut auth_header: Option<String> = None;
+        let mut origin_header: Option<String> = None;
+        for h in req.headers.iter() {
+            if h.name.eq_ignore_ascii_case("content-length") {
+                content_len = std::str::from_utf8(h.value).unwrap_or("0").trim().parse().unwrap_or(0);
+            } else if h.name.eq_ignore_ascii_case("authorization") {
+                auth_header = Some(String::from_utf8_lossy(h.value).trim().to_string());
+            } else if h.name.eq_ignore_ascii_case("origin") {
+                origin_header = Some(String::from_utf8_lossy(h.value).trim().to_string());
+            }
+        }
+        (method, path, content_len, auth_header, origin_header)
+    };
+
+    if content_len > config.max_body_bytes {
+        write_http(&mut stream, 413, json!({"error": "request body too large"})).await;
+        return Ok(());
+    }
+
+    while total < header_end + content_len {
+        if total == buf.len() {
+            buf.resize(header_end + content_len, 0);
+        }
+        let n = stream.read(&mut buf[total..]).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+    }
+
+    // Validate Origin if supplied
+    if let Some(ref orig) = origin_header {
+        if !config.allowed_origins.iter().any(|a| orig.starts_with(a)) {
+            write_http(&mut stream, 403, json!({"error": "origin not allowed", "origin": orig})).await;
+            return Ok(());
+        }
+    }
+
+    // Authenticate Bearer token
+    let token = auth_header
+        .as_deref()
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    let Some(principal) = config.bearer_tokens.get(token) else {
+        write_http(&mut stream, 401, json!({"error": "unauthorized bearer token"})).await;
+        return Ok(());
+    };
+
+    let body_slice = &buf[header_end..(header_end + content_len).min(total)];
+    let parsed_body: Value = match serde_json::from_slice(body_slice) {
+        Ok(v) => v,
+        Err(e) => {
+            write_http(&mut stream, 400, json!({"error": format!("invalid json: {e}")})).await;
+            return Ok(());
+        }
+    };
+
+    if method == "POST" && path == "/mcp" {
+        let resp = handle_mcp_jsonrpc(runtime, principal, &parsed_body);
+        write_http(&mut stream, 200, resp).await;
+    } else if method == "POST" && path == "/runtime/v1/rpc" {
+        let mut rt_req: RuntimeRequest = match serde_json::from_value(parsed_body) {
+            Ok(r) => r,
+            Err(e) => {
+                write_http(&mut stream, 400, json!({"error": format!("bad RuntimeRequest: {e}")})).await;
+                return Ok(());
+            }
+        };
+        // Enforce authenticated principal identity
+        rt_req.principal_id = principal.principal_id.clone();
+        if rt_req.method == "session.lease.acquire" {
+            let role_s = rt_req.params.get("role").and_then(Value::as_str).unwrap_or("observer");
+            let requested = match role_s {
+                "owner" => LeaseRole::Owner,
+                "controller" => LeaseRole::Controller,
+                _ => LeaseRole::Observer,
+            };
+            if requested > principal.max_role {
+                write_http(&mut stream, 403, json!({"ok": false, "error": "role exceeds token limit"})).await;
+                return Ok(());
+            }
+        }
+        let resp = runtime.handle_request(rt_req);
+        write_http(&mut stream, 200, resp).await;
+    } else {
+        write_http(&mut stream, 404, json!({"error": "not found"})).await;
+    }
+    Ok(())
+}
+
+async fn write_http<S>(stream: &mut S, status: u16, body: Value)
+where
+    S: AsyncWrite + Unpin,
+{
+    let text = serde_json::to_string(&body).unwrap();
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        413 => "Payload Too Large",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        text.len()
+    );
+    let _ = stream.write_all(head.as_bytes()).await;
+    let _ = stream.write_all(text.as_bytes()).await;
+    let _ = stream.flush().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_agent_runtime::{DebugTargetDescriptor, HostDriver, SessionState};
+    use gpui_capability_gateway::{DynamicPermissionEngine, LinuxHostBackend, NetworkGateway};
+    use gpui_evidence_store::SqliteEvidenceStore;
+    use gpui_ui_mutation::{contract::BoundsRect, Scene};
+    use std::collections::BTreeMap;
+    use std::io::Cursor;
+    use tempfile::TempDir;
+
+    struct DummyHost;
+    impl HostDriver for DummyHost {
+        fn snapshot_scene(&self) -> Scene {
+            let mut s = Scene::default();
+            s.apply_batch(
+                json!([["create", 1, "fragment", "", ""], ["create", 2, "element", "button", ""], ["attr", 2, "id", "b1"], ["insert", 1, 2, null]])
+                    .as_array()
+                    .unwrap(),
+            )
+            .unwrap();
+            s
+        }
+        fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> { BTreeMap::new() }
+        fn focused_node(&self) -> Option<u64> { None }
+        fn frame_id(&self) -> Option<String> { Some("f1".into()) }
+        fn capture_frame_png(&self) -> Result<Vec<u8>, String> { Err("unsupported".into()) }
+        fn dispatch_ui_action(&self, _: Option<&str>, _: Option<[f32; 2]>, _: &str, _: Option<&Value>) -> Result<(u64, String, u64), String> {
+            Ok((2, "f2".into(), 2))
+        }
+        fn trigger_hot_reload(&self) -> Result<u64, String> { Ok(1) }
+        fn target_descriptor(&self) -> DebugTargetDescriptor {
+            DebugTargetDescriptor {
+                session_id: "s".into(), generation_id: "g".into(), process_instance_id: "p".into(),
+                framework: "solid".into(), hermes_engine_digest: "d".into(), bytecode_version: "99".into(),
+                build_profile: "debug".into(), scope_debug_supported: false, source_breakpoints_supported: false,
+            }
+        }
+        fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> { Ok(None) }
+        fn step_or_continue_debugger(&self, _: &str) -> Result<(), String> { Ok(()) }
+    }
+
+    fn make_rt() -> (TempDir, Arc<AgentRuntimeCore>) {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let cap = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let rt = Arc::new(AgentRuntimeCore::new(
+            SessionState::new("lab", "linux", "demo", "solid", "debug"),
+            store, perms, net, cap, Arc::new(DummyHost),
+        ));
+        (dir, rt)
+    }
+
+    #[test]
+    fn stdio_mcp_initialize_list_and_observe() {
+        let (_dir, rt) = make_rt();
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, "\n",
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui.observe","arguments":{}}}"#, "\n"
+        );
+        let mut out = Vec::new();
+        run_stdio_mcp(rt, Cursor::new(input), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines[0]["result"]["protocolVersion"], "2025-11-25");
+        assert!(lines[1]["result"]["tools"].as_array().unwrap().len() >= 25);
+        assert_eq!(lines[2]["result"]["structuredContent"]["ok"], true);
+    }
+
+    #[tokio::test]
+    async fn rd3_loopback_https_streamable_http_enforces_bearer_origin_and_observer_default() {
+        let (_dir, rt) = make_rt();
+        let cfg = Arc::new(RemoteEndpointConfig::loopback_dev("owner-tok".into(), "obs-tok".into()));
+        let tls = build_loopback_tls_config().unwrap();
+        let srv = spawn_http_server(rt, cfg, "127.0.0.1:0", Some(tls)).await.unwrap();
+
+        let cert = reqwest::Certificate::from_pem(&srv.cert_pem).unwrap();
+        let client = reqwest::Client::builder()
+            .add_root_certificate(cert)
+            .build()
+            .unwrap();
+        let url = format!("https://127.0.0.1:{}/mcp", srv.addr.port());
+
+        // Missing auth rejected (401)
+        let r401 = client.post(&url).json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).send().await.unwrap();
+        assert_eq!(r401.status().as_u16(), 401);
+
+        // Bad origin rejected (403)
+        let r403 = client
+            .post(&url)
+            .header("Authorization", "Bearer obs-tok")
+            .header("Origin", "https://evil.example.com")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r403.status().as_u16(), 403);
+
+        // Observer can inspect, but CANNOT perform mutating ui.act
+        let r_obs = client
+            .post(&url)
+            .header("Authorization", "Bearer obs-tok")
+            .header("Origin", "https://127.0.0.1")
+            .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ui.observe","arguments":{}}}))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(r_obs["result"]["structuredContent"]["ok"], true);
+
+        let r_denied = client
+            .post(&url)
+            .header("Authorization", "Bearer obs-tok")
+            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui.act","arguments":{"targetId":"b1"}}}))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(r_denied["result"]["isError"], true);
+    }
+}

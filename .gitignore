@@ -4,6 +4,7 @@ target/
 results/
 .ibex-source/
 .hermes-source/
+.zed-source/
 *.log
 .DS_Store
 __pycache__/

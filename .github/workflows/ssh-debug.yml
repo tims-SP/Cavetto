@@ -112,7 +112,12 @@ jobs:
           fi
           if command -v npm >/dev/null 2>&1; then
             npm ci && npm run build
-            cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
+            if [[ "${{ inputs.prep_mode }}" == "target_ready" ]]; then
+              node tools/build.mjs --all --profile=debug
+              cargo build -p gpui-dev-cli -p gpui-dev-app
+            else
+              cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
+            fi
           fi
 
       - name: Mint ephemeral Tailscale authkey from TS_API_KEY

@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+exclude = [".zed-source", ".ibex-source"]
+members = [
+    "crates/ui-mutation",
+    "crates/hermes-gpui-spike",
+    "crates/gpui-evidence-store",
+    "crates/gpui-capability-gateway",
+    "crates/gpui-agent-runtime",
+    "crates/gpui-mcp-server",
+    "crates/gpui-test-sdk",
+    "crates/gpui-dev-cli",
+    "crates/gpui-framework-host",
+    "crates/gpui-dev-app",
+]

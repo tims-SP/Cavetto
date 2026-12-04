@@ -1,15 +1,44 @@
 // Shared non-DOM scene graph. Each framework uses the same host protocol.
 // The mutations can be emitted to JSI without serializing JS callback closures.
-let nextId=1, ops=[], root=null;
+let nextId=1, listenerSeq=1, generation=1, ops=[], root=null;
+const nodeMap=new Map();
 const scalar=v=>typeof v==="function"?"[function]":v===undefined?null:v;
 function record(op){ops.push(op);}
+export function currentGeneration(){return generation;}
+export function nextGeneration(){generation+=1;return generation;}
 export function makeNode(type,name="",data=""){
   const n={id:nextId++,type,name,data:String(data),attrs:{},children:[],parent:null,listeners:{}};
+  nodeMap.set(n.id,n);
   record(["create",n.id,type,name,String(data)]);return n;
 }
-export function resetScene(){nextId=1;ops=[];root=makeNode("fragment");return root;}
+export function resetScene(){nextId=1;ops=[];nodeMap.clear();root=makeNode("fragment");return root;}
 export function getRoot(){return root;}
-export function flush(){const batch=ops;ops=[];if(typeof globalThis.gpuiEmit==="function")globalThis.gpuiEmit(JSON.stringify(batch));return batch;}
+export function findByNumericId(id){return nodeMap.get(id)??null;}
+function encodeUtf8Bytes(str){
+  if(typeof TextEncoder==="function")return new TextEncoder().encode(str).buffer;
+  const out=[];
+  for(let i=0;i<str.length;i++){
+    const c=str.charCodeAt(i);
+    if(c<0x80)out.push(c);
+    else if(c<0x800)out.push(0xc0|(c>>6),0x80|(c&0x3f));
+    else out.push(0xe0|(c>>12),0x80|((c>>6)&0x3f),0x80|(c&0x3f));
+  }
+  return new Uint8Array(out).buffer;
+}
+export function flush(){
+  const batch=ops;ops=[];
+  if(batch.length && globalThis.__GPUI_USE_BINARY__ && typeof globalThis.gpuiEmitBinary==="function"){
+    globalThis.gpuiEmitBinary(encodeUtf8Bytes(JSON.stringify(batch)));
+  }else if(typeof globalThis.gpuiEmit==="function"){
+    globalThis.gpuiEmit(JSON.stringify(batch));
+  }
+  return batch;
+}
+export function emitAnimation(node,trackId,prop,fromValue,toValue,durationMs=180,easing="ease-out"){
+  const nid=typeof node==="number"?node:node?.id;
+  if(!nid)return;
+  record(["animate",nid,String(trackId),{prop,fromValue,toValue,durationMs,easing}]);
+}
 export function attach(parent,node,before=null){
   if(node.type==="fragment"){for(const child of [...node.children])attach(parent,child,before);return;}
   // Solid's keyed reconciliation may insert an existing node before itself.
@@ -34,13 +63,41 @@ export function setAttr(node,key,value){node.attrs[key]=value;record(["attr",nod
 export function removeAttr(node,key){delete node.attrs[key];record(["attr",node.id,key,null]);}
 export function setListener(node,type,handler,enabled=true){
   if(!node.listeners[type])node.listeners[type]=new Set();
-  if(enabled)node.listeners[type].add(handler);else node.listeners[type].delete(handler);
+  if(enabled){
+    handler.__gpuiMeta={listenerId:listenerSeq++,generation};
+    node.listeners[type].add(handler);
+  }else{
+    node.listeners[type].delete(handler);
+  }
   record(["event",node.id,type,node.listeners[type].size>0]);
 }
 export function findById(node,id){
+  if(!node)return null;
   if(node.attrs?.id===id)return node;
   for(const child of node.children){const x=findById(child,id);if(x)return x;}return null;
 }
+export function dispatchHostEvent(payload){
+  const list=Array.isArray(payload)?payload:[payload];
+  let stopped=false;
+  for(const ev of list){
+    if(stopped||!ev)break;
+    const node=findByNumericId(ev.targetNodeId??ev.target_node_id)??(ev.publicId?findById(root,ev.publicId):null);
+    if(!node)continue;
+    const evType=ev.eventType??ev.type??"click";
+    const handlers=node.listeners[evType];
+    if(!handlers||handlers.size===0)continue;
+    const eventObj={
+      ...ev,
+      type:evType,
+      target:node,
+      currentTarget:node,
+      stopPropagation(){stopped=true;},
+    };
+    for(const cb of [...handlers])cb(eventObj);
+  }
+  return true;
+}
+globalThis.__gpuiDispatchEvent=dispatchHostEvent;
 export function dispatchEvent(id,type="click"){
   const node=findById(root,id);
   if(!node)throw Error("Event target not found: "+id);
