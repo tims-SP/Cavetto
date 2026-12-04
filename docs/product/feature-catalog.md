@@ -7,10 +7,10 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 
 ## Summary
 
-- **Domains:** 8
-- **Components:** 16 (9 existing, 7 planned)
-- **Contracts:** 20
-- **Features:** 41 total — Development: `13` implemented, `0` in_progress, `28` not_started, `0` blocked | Verification: `13` verified, `0` partial, `28` not_verified, `0` regressed
+- **Domains:** 9
+- **Components:** 22 (9 existing, 13 planned)
+- **Contracts:** 24
+- **Features:** 49 total — Development: `13` implemented, `0` in_progress, `36` not_started, `0` blocked | Verification: `13` verified, `0` partial, `36` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -111,6 +111,21 @@ Six-platform Release packaging, Zed GPUI v1.30.2 vs bounded Android alignment, l
 | `FTR-PLT-004` | Layered T0-T3 Benchmark & G1-G5 Matrix Gate | Performance & Acceptance Gates | `accepted` | `implemented` | `verified` | [Spec](features/FTR-PLT-004-layered-benchmark-matrix-gate.md) | `FTR-FRM-001`, `FTR-FRM-003`, `FTR-FRM-004`, `FTR-FRM-007`, `FTR-PLT-001`, `FTR-PLT-002`, `FTR-PLT-003` | `CMP-SHARED-SCENE`, `CMP-PLATFORM-NATIVE`, `CMP-PLATFORM-WEB`, `CMP-PLATFORM-MOBILE`, `CMP-CI-TOOLS` |
 | `FTR-PLT-005` | Apple Metal T4 Diagnostic Probe | Performance & Acceptance Gates | `accepted` | `implemented` | `verified` | — | `FTR-PLT-002` | `CMP-CI-TOOLS` |
 
+### DOM-UIK — [GPUI UI Kit & Components](domains/ui-kit.md)
+
+In-repository GPUI-native component system adapted from shadcn/ui, including upstream provenance, design tokens, component contracts, native primitive requirements, framework implementations, tests and registry.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-UIK-001` | shadcn/ui Upstream Baseline & Adaptation | Upstream Reference & Adaptation | `accepted` | `not_started` | `not_verified` | — | — | `CMP-UIK-UPSTREAM` |
+| `FTR-UIK-002` | GPUI UI Kit Design System | Design System & Component Contracts | `accepted` | `not_started` | `not_verified` | — | `FTR-UIK-001` | `CMP-UIK-DESIGN` |
+| `FTR-UIK-003` | GPUI Native UI Primitive Contract | Native Component Primitives | `accepted` | `not_started` | `not_verified` | [Spec](features/FTR-UIK-003-native-primitives.md) | `FTR-UIK-001` | `CMP-UIK-PRIMITIVES` |
+| `FTR-UIK-004` | GPUI Base Components | Base and Composite Components | `accepted` | `not_started` | `not_verified` | — | `FTR-UIK-002`, `FTR-UIK-003`, `FTR-SCN-002`, `FTR-INP-001` | `CMP-UIK-COMPONENTS` |
+| `FTR-UIK-005` | GPUI Overlay & Composite Interaction Components | Base and Composite Components | `accepted` | `not_started` | `not_verified` | [Spec](features/FTR-UIK-005-overlay-components.md) | `FTR-UIK-003`, `FTR-UIK-004`, `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-001` | `CMP-UIK-COMPONENTS`, `CMP-UIK-PRIMITIVES` |
+| `FTR-UIK-006` | GPUI Data, Date, Visualization & Content Components | Data, Date & Content Components | `accepted` | `not_started` | `not_verified` | [Spec](features/FTR-UIK-006-data-content-components.md) | `FTR-UIK-002`, `FTR-UIK-003`, `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-001` | `CMP-UIK-COMPONENTS`, `CMP-UIK-PRIMITIVES` |
+| `FTR-UIK-007` | GPUI UI Kit Component Registry | Registry & Framework Conformance | `accepted` | `not_started` | `not_verified` | — | `FTR-UIK-004` | `CMP-UIK-REGISTRY` |
+| `FTR-UIK-008` | Cross-Framework UI Kit Conformance | Registry & Framework Conformance | `accepted` | `not_started` | `not_verified` | [Spec](features/FTR-UIK-008-framework-conformance.md) | `FTR-UIK-004`, `FTR-UIK-005`, `FTR-UIK-006`, `FTR-FRM-005`, `FTR-FRM-006` | `CMP-UIK-CONFORMANCE` |
+
 ## Components
 
 | Component ID | Name | Kind | Status | Owner | Source Paths |
@@ -131,6 +146,12 @@ Six-platform Release packaging, Zed GPUI v1.30.2 vs bounded Android alignment, l
 | `CMP-AGENT-RUNTIME` | gpui-agent-runtime Core Library | `planned` | `planned` | `DOM-DEV` | — |
 | `CMP-EVIDENCE-STORE` | SQLite Persistent Evidence Store | `planned` | `planned` | `DOM-OBS` | — |
 | `CMP-CLI-MCP-SDK` | gpui-lab CLI, MCP Server & Test SDK | `planned` | `planned` | `DOM-IFC` | — |
+| `CMP-UIK-UPSTREAM` | shadcn/ui Upstream Reference | `planned` | `planned` | `DOM-UIK` | — |
+| `CMP-UIK-DESIGN` | GPUI UI Kit Design System | `planned` | `planned` | `DOM-UIK` | — |
+| `CMP-UIK-PRIMITIVES` | GPUI Native UI Primitive Contracts | `planned` | `planned` | `DOM-UIK` | — |
+| `CMP-UIK-COMPONENTS` | GPUI UI Kit Components | `planned` | `planned` | `DOM-UIK` | — |
+| `CMP-UIK-REGISTRY` | GPUI UI Kit Registry | `planned` | `planned` | `DOM-UIK` | — |
+| `CMP-UIK-CONFORMANCE` | GPUI UI Kit Conformance Suite | `planned` | `planned` | `DOM-UIK` | — |
 
 ## Contracts & Schemas
 
@@ -156,3 +177,7 @@ Six-platform Release packaging, Zed GPUI v1.30.2 vs bounded Android alignment, l
 | `CTR-REMOTE-DEBUG` | Remote Debugging Design | `spec` | `draft` | `0.1` | `docs/REMOTE_DEBUGGING_DESIGN.md` |
 | `CTR-MATRIX-SPEC-V1` | Six-Platform Matrix & Hermes Spec v1 | `protocol` | `active` | `1` | `tools/matrix_spec.json` |
 | `CTR-DOCS-CATALOG-0.1` | Feature Catalog Schema 0.1 | `schema` | `active` | `0.1` | `schemas/docs/0.1/catalog.schema.json` |
+| `CTR-UIK-ARCH-0.1` | GPUI UI Kit Architecture | `spec` | `draft` | `0.1` | `docs/ui-kit/README.md` |
+| `CTR-UIK-ADAPT-0.1` | GPUI UI Kit Component Adaptation Contract | `spec` | `draft` | `0.1` | `docs/ui-kit/ADAPTATION_CONTRACT.md` |
+| `CTR-UIK-PRIM-0.1` | GPUI UI Kit Native Primitive Requirements | `spec` | `draft` | `0.1` | `docs/ui-kit/NATIVE_PRIMITIVES.md` |
+| `CTR-UIK-UPSTREAM-0.1` | shadcn/ui Upstream Baseline | `spec` | `draft` | `0.1` | `docs/ui-kit/UPSTREAM_BASELINE.md` |

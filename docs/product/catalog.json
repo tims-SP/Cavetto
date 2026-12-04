@@ -96,6 +96,21 @@
         "Cross-Platform Packaging & Backends",
         "Performance & Acceptance Gates"
       ]
+    },
+    {
+      "id": "DOM-UIK",
+      "slug": "gpui-ui-kit",
+      "name": "GPUI UI Kit & Components",
+      "summary": "In-repository GPUI-native component system adapted from shadcn/ui, including upstream provenance, design tokens, component contracts, native primitive requirements, framework implementations, tests and registry.",
+      "doc_path": "docs/product/domains/ui-kit.md",
+      "capabilities": [
+        "Upstream Reference & Adaptation",
+        "Design System & Component Contracts",
+        "Native Component Primitives",
+        "Base and Composite Components",
+        "Data, Date & Content Components",
+        "Registry & Framework Conformance"
+      ]
     }
   ],
   "components": [
@@ -312,6 +327,60 @@
       "owner_domain": "DOM-IFC",
       "source_paths": [],
       "summary": "Planned unified external control clients sharing the Development Runtime protocol (P6, P7, RD3)."
+    },
+    {
+      "id": "CMP-UIK-UPSTREAM",
+      "name": "shadcn/ui Upstream Reference",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-UIK",
+      "source_paths": [],
+      "summary": "Selective upstream source provenance and comparison snapshots."
+    },
+    {
+      "id": "CMP-UIK-DESIGN",
+      "name": "GPUI UI Kit Design System",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-UIK",
+      "source_paths": [],
+      "summary": "Typed design tokens, themes, typography, style recipes and variants."
+    },
+    {
+      "id": "CMP-UIK-PRIMITIVES",
+      "name": "GPUI Native UI Primitive Contracts",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-UIK",
+      "source_paths": [],
+      "summary": "Bounded requirements for native layout, overlay, focus, input, collection, scroll and animation."
+    },
+    {
+      "id": "CMP-UIK-COMPONENTS",
+      "name": "GPUI UI Kit Components",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-UIK",
+      "source_paths": [],
+      "summary": "Project-owned component implementations for supported framework adapters."
+    },
+    {
+      "id": "CMP-UIK-REGISTRY",
+      "name": "GPUI UI Kit Registry",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-UIK",
+      "source_paths": [],
+      "summary": "Component dependency metadata, framework variants and distribution metadata."
+    },
+    {
+      "id": "CMP-UIK-CONFORMANCE",
+      "name": "GPUI UI Kit Conformance Suite",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-UIK",
+      "source_paths": [],
+      "summary": "Shared component contract, visual, interaction and lifecycle test vectors."
     }
   ],
   "contracts": [
@@ -494,6 +563,42 @@
       "path": "schemas/docs/0.1/catalog.schema.json",
       "version": "0.1",
       "summary": "Single structured source of truth schema for Domains, Components, Contracts, and Features."
+    },
+    {
+      "id": "CTR-UIK-ARCH-0.1",
+      "name": "GPUI UI Kit Architecture",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/ui-kit/README.md",
+      "version": "0.1",
+      "summary": "Product boundary, source separation, ownership and overall architecture for the GPUI-native shadcn adaptation."
+    },
+    {
+      "id": "CTR-UIK-ADAPT-0.1",
+      "name": "GPUI UI Kit Component Adaptation Contract",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/ui-kit/ADAPTATION_CONTRACT.md",
+      "version": "0.1",
+      "summary": "Rules for preserving useful shadcn component API concepts while replacing DOM, CSS and browser behavior."
+    },
+    {
+      "id": "CTR-UIK-PRIM-0.1",
+      "name": "GPUI UI Kit Native Primitive Requirements",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/ui-kit/NATIVE_PRIMITIVES.md",
+      "version": "0.1",
+      "summary": "Host ownership and requirements for layout, overlays, focus, input, collections, animation and presentation."
+    },
+    {
+      "id": "CTR-UIK-UPSTREAM-0.1",
+      "name": "shadcn/ui Upstream Baseline",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/ui-kit/UPSTREAM_BASELINE.md",
+      "version": "0.1",
+      "summary": "Reproducible upstream selection, pinning, source provenance, licensing and update policy."
     }
   ],
   "features": [
@@ -510,16 +615,33 @@
         "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md",
-      "phase_refs": ["G1", "G3", "R01"],
+      "phase_refs": [
+        "G1",
+        "G3",
+        "R01"
+      ],
       "relations": {
         "depends_on": [],
-        "enables": ["FTR-FRM-007", "FTR-INP-002", "FTR-DEV-005", "FTR-PLT-004"],
+        "enables": [
+          "FTR-FRM-007",
+          "FTR-INP-002",
+          "FTR-DEV-005",
+          "FTR-PLT-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-FRM-002"]
+        "related_to": [
+          "FTR-FRM-002"
+        ]
       },
-      "implemented_by": ["CMP-HERMES-SPIKE", "CMP-PLATFORM-WEB", "CMP-PLATFORM-MOBILE"],
-      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "implemented_by": [
+        "CMP-HERMES-SPIKE",
+        "CMP-PLATFORM-WEB",
+        "CMP-PLATFORM-MOBILE"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
       "verified_by": [
         ".github/workflows/six-platform-matrix.yml",
         ".github/workflows/hermes-gpui-live-spike.yml",
@@ -545,16 +667,30 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["G1", "G2"],
+      "phase_refs": [
+        "G1",
+        "G2"
+      ],
       "relations": {
         "depends_on": [],
-        "enables": ["FTR-FRM-003", "FTR-FRM-004", "FTR-PLT-001"],
+        "enables": [
+          "FTR-FRM-003",
+          "FTR-FRM-004",
+          "FTR-PLT-001"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-FRM-001"]
+        "related_to": [
+          "FTR-FRM-001"
+        ]
       },
-      "implemented_by": ["CMP-CI-TOOLS", "CMP-HERMES-SPIKE"],
-      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "implemented_by": [
+        "CMP-CI-TOOLS",
+        "CMP-HERMES-SPIKE"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
       "verified_by": [
         "tools/verify_package.py",
         "tools/tests/test_verify_and_collect_matrix.py"
@@ -577,16 +713,34 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["G3", "G4", "P3"],
+      "phase_refs": [
+        "G3",
+        "G4",
+        "P3"
+      ],
       "relations": {
-        "depends_on": ["FTR-FRM-002", "FTR-FRM-007", "FTR-SCN-001"],
-        "enables": ["FTR-DEV-003", "FTR-PLT-004"],
+        "depends_on": [
+          "FTR-FRM-002",
+          "FTR-FRM-007",
+          "FTR-SCN-001"
+        ],
+        "enables": [
+          "FTR-DEV-003",
+          "FTR-PLT-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-FRM-004"]
+        "related_to": [
+          "FTR-FRM-004"
+        ]
       },
-      "implemented_by": ["CMP-SVELTE-ADAPTER", "CMP-SHARED-SCENE"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-SVELTE-ADAPTER",
+        "CMP-SHARED-SCENE"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [
         "tools/test-protocol.mjs",
         "tools/verify-node.mjs",
@@ -612,16 +766,34 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["G3", "G4", "P3"],
+      "phase_refs": [
+        "G3",
+        "G4",
+        "P3"
+      ],
       "relations": {
-        "depends_on": ["FTR-FRM-002", "FTR-FRM-007", "FTR-SCN-001"],
-        "enables": ["FTR-DEV-003", "FTR-PLT-004"],
+        "depends_on": [
+          "FTR-FRM-002",
+          "FTR-FRM-007",
+          "FTR-SCN-001"
+        ],
+        "enables": [
+          "FTR-DEV-003",
+          "FTR-PLT-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-FRM-003"]
+        "related_to": [
+          "FTR-FRM-003"
+        ]
       },
-      "implemented_by": ["CMP-SOLID-ADAPTER", "CMP-SHARED-SCENE"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-SOLID-ADAPTER",
+        "CMP-SHARED-SCENE"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [
         "tools/test-protocol.mjs",
         "tools/verify-node.mjs",
@@ -647,16 +819,29 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P4"],
+      "phase_refs": [
+        "P4"
+      ],
       "relations": {
-        "depends_on": ["FTR-SCN-002", "FTR-INP-001"],
+        "depends_on": [
+          "FTR-SCN-002",
+          "FTR-INP-001"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-FRM-003", "FTR-FRM-004", "FTR-FRM-006"]
+        "related_to": [
+          "FTR-FRM-003",
+          "FTR-FRM-004",
+          "FTR-FRM-006"
+        ]
       },
-      "implemented_by": ["CMP-VUE-ADAPTER"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-VUE-ADAPTER"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Planned after P3 Svelte + Solid vertical slice."
@@ -674,16 +859,27 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P4"],
+      "phase_refs": [
+        "P4"
+      ],
       "relations": {
-        "depends_on": ["FTR-SCN-002", "FTR-INP-001"],
+        "depends_on": [
+          "FTR-SCN-002",
+          "FTR-INP-001"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-FRM-005"]
+        "related_to": [
+          "FTR-FRM-005"
+        ]
       },
-      "implemented_by": ["CMP-REACT-ADAPTER"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-REACT-ADAPTER"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Planned after P3 Svelte + Solid vertical slice."
@@ -701,16 +897,32 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["G3"],
+      "phase_refs": [
+        "G3"
+      ],
       "relations": {
-        "depends_on": ["FTR-FRM-001", "FTR-SCN-001"],
-        "enables": ["FTR-FRM-003", "FTR-FRM-004", "FTR-PLT-004"],
+        "depends_on": [
+          "FTR-FRM-001",
+          "FTR-SCN-001"
+        ],
+        "enables": [
+          "FTR-FRM-003",
+          "FTR-FRM-004",
+          "FTR-PLT-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-INP-001"]
+        "related_to": [
+          "FTR-INP-001"
+        ]
       },
-      "implemented_by": ["CMP-HERMES-SPIKE", "CMP-PLATFORM-WEB"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-HERMES-SPIKE",
+        "CMP-PLATFORM-WEB"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [
         "tools/tests/test_extract_gpui_replay.py",
         "tools/tests/test_extract_gpui_web.py",
@@ -734,16 +946,30 @@
         "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-SCN-001-scene-mutation-engine.md",
-      "phase_refs": ["G3", "P0"],
+      "phase_refs": [
+        "G3",
+        "P0"
+      ],
       "relations": {
         "depends_on": [],
-        "enables": ["FTR-FRM-003", "FTR-FRM-004", "FTR-FRM-007", "FTR-SCN-002", "FTR-INP-003"],
+        "enables": [
+          "FTR-FRM-003",
+          "FTR-FRM-004",
+          "FTR-FRM-007",
+          "FTR-SCN-002",
+          "FTR-INP-003"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-UI-MUTATION", "CMP-SHARED-SCENE"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-UI-MUTATION",
+        "CMP-SHARED-SCENE"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [
         "crates/ui-mutation/src/lib.rs",
         "tools/test-protocol.mjs"
@@ -767,16 +993,32 @@
         "verification": "not_verified"
       },
       "spec_path": "docs/product/features/FTR-SCN-002-gpui-framework-host-renderer.md",
-      "phase_refs": ["P0", "P1", "P3"],
+      "phase_refs": [
+        "P0",
+        "P1",
+        "P3"
+      ],
       "relations": {
-        "depends_on": ["FTR-SCN-001"],
-        "enables": ["FTR-SCN-003", "FTR-SCN-004", "FTR-INP-001", "FTR-FRM-005", "FTR-FRM-006"],
+        "depends_on": [
+          "FTR-SCN-001"
+        ],
+        "enables": [
+          "FTR-SCN-003",
+          "FTR-SCN-004",
+          "FTR-INP-001",
+          "FTR-FRM-005",
+          "FTR-FRM-006"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-HOST-RENDERER"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-HOST-RENDERER"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Target: Zed GPUI v1.30.2 desktop/web/iOS first, then P9 target capability matrix."
@@ -794,16 +1036,32 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P1", "P5"],
+      "phase_refs": [
+        "P1",
+        "P5"
+      ],
       "relations": {
-        "depends_on": ["FTR-SCN-002"],
-        "enables": ["FTR-INP-001", "FTR-OBS-004"],
+        "depends_on": [
+          "FTR-SCN-002"
+        ],
+        "enables": [
+          "FTR-INP-001",
+          "FTR-OBS-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-SCN-004"]
+        "related_to": [
+          "FTR-SCN-004"
+        ]
       },
-      "implemented_by": ["CMP-HOST-RENDERER", "CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1", "CTR-GCP-0.1"],
+      "implemented_by": [
+        "CMP-HOST-RENDERER",
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-GCP-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Planned across all GPUI targets where window layout bounds are exposed."
@@ -821,16 +1079,33 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P0", "P5"],
+      "phase_refs": [
+        "P0",
+        "P5"
+      ],
       "relations": {
-        "depends_on": ["FTR-SCN-002"],
-        "enables": ["FTR-OBS-004", "FTR-IFC-001"],
+        "depends_on": [
+          "FTR-SCN-002"
+        ],
+        "enables": [
+          "FTR-OBS-004",
+          "FTR-IFC-001"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-SCN-003"]
+        "related_to": [
+          "FTR-SCN-003"
+        ]
       },
-      "implemented_by": ["CMP-HOST-RENDERER", "CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-GCP-0.1", "CTR-GCP-ELEMENT-0.1", "CTR-GCP-SNAPSHOT-0.1"],
+      "implemented_by": [
+        "CMP-HOST-RENDERER",
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-GCP-0.1",
+        "CTR-GCP-ELEMENT-0.1",
+        "CTR-GCP-SNAPSHOT-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Platform-neutral semantic model across all supported frameworks and GPUI targets."
@@ -848,16 +1123,36 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P2", "P3"],
+      "phase_refs": [
+        "P2",
+        "P3"
+      ],
       "relations": {
-        "depends_on": ["FTR-SCN-002", "FTR-SCN-003", "FTR-INP-002", "FTR-INP-003"],
-        "enables": ["FTR-INP-004", "FTR-FRM-005", "FTR-FRM-006", "FTR-TST-002"],
+        "depends_on": [
+          "FTR-SCN-002",
+          "FTR-SCN-003",
+          "FTR-INP-002",
+          "FTR-INP-003"
+        ],
+        "enables": [
+          "FTR-INP-004",
+          "FTR-FRM-005",
+          "FTR-FRM-006",
+          "FTR-TST-002"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-FRM-007"]
+        "related_to": [
+          "FTR-FRM-007"
+        ]
       },
-      "implemented_by": ["CMP-EVENT-BRIDGE"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1", "CTR-GCP-EVENT-0.1"],
+      "implemented_by": [
+        "CMP-EVENT-BRIDGE"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-GCP-EVENT-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Planned starting with native desktop GPUI vertical slice, then P9 cross-target reuse."
@@ -875,16 +1170,27 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P2"],
+      "phase_refs": [
+        "P2"
+      ],
       "relations": {
-        "depends_on": ["FTR-FRM-001"],
-        "enables": ["FTR-INP-001"],
+        "depends_on": [
+          "FTR-FRM-001"
+        ],
+        "enables": [
+          "FTR-INP-001"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-EVENT-BRIDGE", "CMP-HERMES-SPIKE"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-EVENT-BRIDGE",
+        "CMP-HERMES-SPIKE"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Required on all native and Web/mobile Hermes host integrations."
@@ -902,16 +1208,29 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P0", "P2"],
+      "phase_refs": [
+        "P0",
+        "P2"
+      ],
       "relations": {
-        "depends_on": ["FTR-SCN-001"],
-        "enables": ["FTR-INP-001"],
+        "depends_on": [
+          "FTR-SCN-001"
+        ],
+        "enables": [
+          "FTR-INP-001"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-EVENT-BRIDGE", "CMP-UI-MUTATION", "CMP-SHARED-SCENE"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1"],
+      "implemented_by": [
+        "CMP-EVENT-BRIDGE",
+        "CMP-UI-MUTATION",
+        "CMP-SHARED-SCENE"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Shared across all four framework adapters."
@@ -929,16 +1248,29 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P2", "D5"],
+      "phase_refs": [
+        "P2",
+        "D5"
+      ],
       "relations": {
-        "depends_on": ["FTR-INP-001"],
-        "enables": ["FTR-OBS-003"],
+        "depends_on": [
+          "FTR-INP-001"
+        ],
+        "enables": [
+          "FTR-OBS-003"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-EVENT-BRIDGE", "CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-HOST-CONTRACT-0.1", "CTR-AGENT-OP-0.2"],
+      "implemented_by": [
+        "CMP-EVENT-BRIDGE",
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-AGENT-OP-0.2"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Shared across native, Web, and mobile GPUI targets."
@@ -956,16 +1288,34 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P5", "P6", "DB0"],
+      "phase_refs": [
+        "P5",
+        "P6",
+        "DB0"
+      ],
       "relations": {
         "depends_on": [],
-        "enables": ["FTR-DEV-002", "FTR-DEV-005", "FTR-TST-001", "FTR-TST-002", "FTR-TST-003", "FTR-TST-004", "FTR-IFC-001", "FTR-OBS-005"],
+        "enables": [
+          "FTR-DEV-002",
+          "FTR-DEV-005",
+          "FTR-TST-001",
+          "FTR-TST-002",
+          "FTR-TST-003",
+          "FTR-TST-004",
+          "FTR-IFC-001",
+          "FTR-OBS-005"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-EVIDENCE-STORE"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-EVIDENCE-STORE"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Core Rust Agent Runtime service."
@@ -983,16 +1333,27 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D1"],
+      "phase_refs": [
+        "D1"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-001"],
-        "enables": ["FTR-DEV-003", "FTR-DEV-004"],
+        "depends_on": [
+          "FTR-DEV-001"
+        ],
+        "enables": [
+          "FTR-DEV-003",
+          "FTR-DEV-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Platform-independent Rust Inspection service and JS registration boundary."
@@ -1010,16 +1371,28 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D2"],
+      "phase_refs": [
+        "D2"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-002", "FTR-FRM-003", "FTR-FRM-004"],
+        "depends_on": [
+          "FTR-DEV-002",
+          "FTR-FRM-003",
+          "FTR-FRM-004"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-SVELTE-ADAPTER", "CMP-SOLID-ADAPTER"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-SVELTE-ADAPTER",
+        "CMP-SOLID-ADAPTER"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Starts with Svelte and Solid; Vue and React follow P4."
@@ -1037,16 +1410,24 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D3"],
+      "phase_refs": [
+        "D3"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-002"],
+        "depends_on": [
+          "FTR-DEV-002"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Shared JS/Rust registration surface."
@@ -1064,16 +1445,33 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D0", "D8", "RD0", "RD1", "RD5"],
+      "phase_refs": [
+        "D0",
+        "D8",
+        "RD0",
+        "RD1",
+        "RD5"
+      ],
       "relations": {
-        "depends_on": ["FTR-FRM-001", "FTR-DEV-001"],
+        "depends_on": [
+          "FTR-FRM-001",
+          "FTR-DEV-001"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-IFC-003"]
+        "related_to": [
+          "FTR-IFC-003"
+        ]
       },
-      "implemented_by": ["CMP-HERMES-SPIKE", "CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-REMOTE-DEBUG"],
+      "implemented_by": [
+        "CMP-HERMES-SPIKE",
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-REMOTE-DEBUG"
+      ],
       "verified_by": [],
       "evidence": [
         "docs/D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md (source/API feasibility only; executable proof pending)"
@@ -1093,16 +1491,30 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D4"],
+      "phase_refs": [
+        "D4"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-001", "FTR-OBS-005"],
-        "enables": ["FTR-TST-005"],
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-OBS-005"
+        ],
+        "enables": [
+          "FTR-TST-005"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-TST-002"]
+        "related_to": [
+          "FTR-TST-002"
+        ]
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-RUNTIME-EVENT-CATALOG"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Shared Test Control subsystem."
@@ -1120,16 +1532,31 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D4"],
+      "phase_refs": [
+        "D4"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-001", "FTR-INP-001", "FTR-OBS-005"],
-        "enables": ["FTR-TST-005"],
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-INP-001",
+          "FTR-OBS-005"
+        ],
+        "enables": [
+          "FTR-TST-005"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-OBS-001"]
+        "related_to": [
+          "FTR-OBS-001"
+        ]
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-RUNTIME-EVENT-CATALOG"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Opt-in development builds only; disabled in release binaries."
@@ -1147,16 +1574,28 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D4"],
+      "phase_refs": [
+        "D4"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-001", "FTR-OBS-005"],
-        "enables": ["FTR-TST-005"],
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-OBS-005"
+        ],
+        "enables": [
+          "FTR-TST-005"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-RUNTIME-EVENT-CATALOG"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Opt-in development builds only."
@@ -1174,16 +1613,26 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D4"],
+      "phase_refs": [
+        "D4"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-001"],
+        "depends_on": [
+          "FTR-DEV-001"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-TST-005"]
+        "related_to": [
+          "FTR-TST-005"
+        ]
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Optional per application."
@@ -1201,16 +1650,35 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P8", "D6", "DB3b"],
+      "phase_refs": [
+        "P8",
+        "D6",
+        "DB3b"
+      ],
       "relations": {
-        "depends_on": ["FTR-TST-001", "FTR-TST-002", "FTR-TST-003", "FTR-OBS-003", "FTR-OBS-005"],
+        "depends_on": [
+          "FTR-TST-001",
+          "FTR-TST-002",
+          "FTR-TST-003",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-TST-004"]
+        "related_to": [
+          "FTR-TST-004"
+        ]
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-EVIDENCE-STORE"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-DEV-SCENARIO-0.1", "CTR-DEV-EVIDENCE-0.1"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-EVIDENCE-STORE"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-DEV-SCENARIO-0.1",
+        "CTR-DEV-EVIDENCE-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Shared across CLI, MCP, and Test SDK."
@@ -1228,16 +1696,31 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D5"],
+      "phase_refs": [
+        "D5"
+      ],
       "relations": {
-        "depends_on": ["FTR-OBS-005"],
-        "enables": ["FTR-OBS-003"],
+        "depends_on": [
+          "FTR-OBS-005"
+        ],
+        "enables": [
+          "FTR-OBS-003"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-TST-002"]
+        "related_to": [
+          "FTR-TST-002"
+        ]
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-EVIDENCE-STORE"],
-      "contracts": ["CTR-RUNTIME-EVENT-CATALOG", "CTR-EVIDENCE-RECORD-0.1", "CTR-EVIDENCE-SPAN-0.1"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-EVIDENCE-STORE"
+      ],
+      "contracts": [
+        "CTR-RUNTIME-EVENT-CATALOG",
+        "CTR-EVIDENCE-RECORD-0.1",
+        "CTR-EVIDENCE-SPAN-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "All Development Runtime builds."
@@ -1255,16 +1738,31 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["D4", "D5"],
+      "phase_refs": [
+        "D4",
+        "D5"
+      ],
       "relations": {
-        "depends_on": ["FTR-OBS-005"],
-        "enables": ["FTR-OBS-003"],
+        "depends_on": [
+          "FTR-OBS-005"
+        ],
+        "enables": [
+          "FTR-OBS-003"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-EVIDENCE-STORE"],
-      "contracts": ["CTR-RUNTIME-EVENT-CATALOG", "CTR-EVIDENCE-RECORD-0.1", "CTR-EVIDENCE-EVENT-0.1", "CTR-EVIDENCE-LOG-0.1"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-EVIDENCE-STORE"
+      ],
+      "contracts": [
+        "CTR-RUNTIME-EVENT-CATALOG",
+        "CTR-EVIDENCE-RECORD-0.1",
+        "CTR-EVIDENCE-EVENT-0.1",
+        "CTR-EVIDENCE-LOG-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "All Development Runtime builds."
@@ -1282,16 +1780,35 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P5", "P8", "D5", "DB2"],
+      "phase_refs": [
+        "P5",
+        "P8",
+        "D5",
+        "DB2"
+      ],
       "relations": {
-        "depends_on": ["FTR-INP-004", "FTR-OBS-001", "FTR-OBS-002", "FTR-OBS-005"],
-        "enables": ["FTR-TST-005"],
+        "depends_on": [
+          "FTR-INP-004",
+          "FTR-OBS-001",
+          "FTR-OBS-002",
+          "FTR-OBS-005"
+        ],
+        "enables": [
+          "FTR-TST-005"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-EVIDENCE-STORE"],
-      "contracts": ["CTR-RUNTIME-EVENT-CATALOG", "CTR-AGENT-OP-0.2", "CTR-DEV-EVIDENCE-0.1"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-EVIDENCE-STORE"
+      ],
+      "contracts": [
+        "CTR-RUNTIME-EVENT-CATALOG",
+        "CTR-AGENT-OP-0.2",
+        "CTR-DEV-EVIDENCE-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Full UI E2E trace gated by P1/P2 Host Renderer & Event Bridge."
@@ -1309,16 +1826,29 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P5", "DB4a"],
+      "phase_refs": [
+        "P5",
+        "DB4a"
+      ],
       "relations": {
-        "depends_on": ["FTR-SCN-003", "FTR-SCN-004", "FTR-OBS-005"],
+        "depends_on": [
+          "FTR-SCN-003",
+          "FTR-SCN-004",
+          "FTR-OBS-005"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME", "CMP-HOST-RENDERER"],
-      "contracts": ["CTR-EVIDENCE-OBS-0.1", "CTR-GCP-SNAPSHOT-0.1"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-HOST-RENDERER"
+      ],
+      "contracts": [
+        "CTR-EVIDENCE-OBS-0.1",
+        "CTR-GCP-SNAPSHOT-0.1"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Per-target capture capability reported honestly in P9 capability matrix."
@@ -1336,16 +1866,42 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P6", "P8", "P9", "DB0", "DB1", "DB2", "DB4a", "DB4b", "DB5"],
+      "phase_refs": [
+        "P6",
+        "P8",
+        "P9",
+        "DB0",
+        "DB1",
+        "DB2",
+        "DB4a",
+        "DB4b",
+        "DB5"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-001"],
-        "enables": ["FTR-OBS-001", "FTR-OBS-002", "FTR-OBS-003", "FTR-OBS-004", "FTR-TST-001", "FTR-TST-002", "FTR-TST-003", "FTR-TST-005"],
+        "depends_on": [
+          "FTR-DEV-001"
+        ],
+        "enables": [
+          "FTR-OBS-001",
+          "FTR-OBS-002",
+          "FTR-OBS-003",
+          "FTR-OBS-004",
+          "FTR-TST-001",
+          "FTR-TST-002",
+          "FTR-TST-003",
+          "FTR-TST-005"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-EVIDENCE-STORE"],
-      "contracts": ["CTR-EVIDENCE-STORE", "CTR-RUNTIME-EVENT-CATALOG"],
+      "implemented_by": [
+        "CMP-EVIDENCE-STORE"
+      ],
+      "contracts": [
+        "CTR-EVIDENCE-STORE",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Native SQLite baseline (DB0-DB4); Android/iOS/Web persistence capability verified separately in DB5 (P9)."
@@ -1363,16 +1919,34 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P5", "P6", "RD2"],
+      "phase_refs": [
+        "P5",
+        "P6",
+        "RD2"
+      ],
       "relations": {
-        "depends_on": ["FTR-DEV-001", "FTR-SCN-004"],
-        "enables": ["FTR-IFC-002", "FTR-IFC-003", "FTR-IFC-004"],
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-SCN-004"
+        ],
+        "enables": [
+          "FTR-IFC-002",
+          "FTR-IFC-003",
+          "FTR-IFC-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-AGENT-RUNTIME"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.1", "CTR-AGENT-OP-0.2", "CTR-REMOTE-DEBUG"],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-AGENT-OP-0.1",
+        "CTR-AGENT-OP-0.2",
+        "CTR-REMOTE-DEBUG"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Native loopback first; transport glue adapted for Web/mobile in P9."
@@ -1390,16 +1964,29 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P6", "D7"],
+      "phase_refs": [
+        "P6",
+        "D7"
+      ],
       "relations": {
-        "depends_on": ["FTR-IFC-001"],
+        "depends_on": [
+          "FTR-IFC-001"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-IFC-003", "FTR-IFC-004"]
+        "related_to": [
+          "FTR-IFC-003",
+          "FTR-IFC-004"
+        ]
       },
-      "implemented_by": ["CMP-CLI-MCP-SDK"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.2"],
+      "implemented_by": [
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-AGENT-OP-0.2"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Desktop development hosts."
@@ -1417,16 +2004,31 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P7", "D7", "RD3", "RD4"],
+      "phase_refs": [
+        "P7",
+        "D7",
+        "RD3",
+        "RD4"
+      ],
       "relations": {
-        "depends_on": ["FTR-IFC-001"],
+        "depends_on": [
+          "FTR-IFC-001"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-DEV-005", "FTR-IFC-002"]
+        "related_to": [
+          "FTR-DEV-005",
+          "FTR-IFC-002"
+        ]
       },
-      "implemented_by": ["CMP-CLI-MCP-SDK"],
-      "contracts": ["CTR-REMOTE-DEBUG", "CTR-AGENT-OP-0.2"],
+      "implemented_by": [
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-REMOTE-DEBUG",
+        "CTR-AGENT-OP-0.2"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Local stdio/HTTP MCP and remote HTTPS Streamable HTTP (SSH explicitly excluded for remote debugging protocol)."
@@ -1444,16 +2046,29 @@
         "verification": "not_verified"
       },
       "spec_path": null,
-      "phase_refs": ["P6", "D7"],
+      "phase_refs": [
+        "P6",
+        "D7"
+      ],
       "relations": {
-        "depends_on": ["FTR-IFC-001"],
+        "depends_on": [
+          "FTR-IFC-001"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-IFC-002", "FTR-IFC-003"]
+        "related_to": [
+          "FTR-IFC-002",
+          "FTR-IFC-003"
+        ]
       },
-      "implemented_by": ["CMP-CLI-MCP-SDK"],
-      "contracts": ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.2"],
+      "implemented_by": [
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-AGENT-OP-0.2"
+      ],
       "verified_by": [],
       "evidence": [],
       "platforms": "Cross-entrypoint conformance verified in D7."
@@ -1471,16 +2086,24 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["R11"],
+      "phase_refs": [
+        "R11"
+      ],
       "relations": {
         "depends_on": [],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-PLT-005"]
+        "related_to": [
+          "FTR-PLT-005"
+        ]
       },
-      "implemented_by": ["CMP-CI-TOOLS"],
-      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "implemented_by": [
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
       "verified_by": [
         ".github/workflows/ssh-debug.yml"
       ],
@@ -1506,7 +2129,9 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["Docs"],
+      "phase_refs": [
+        "Docs"
+      ],
       "relations": {
         "depends_on": [],
         "enables": [],
@@ -1514,8 +2139,12 @@
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": ["CMP-CI-TOOLS"],
-      "contracts": ["CTR-DOCS-CATALOG-0.1"],
+      "implemented_by": [
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
       "verified_by": [
         "tools/tests/test_docs_catalog.py",
         ".github/workflows/docs-catalog-check.yml"
@@ -1539,16 +2168,35 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["G1", "G2", "R01", "R02"],
+      "phase_refs": [
+        "G1",
+        "G2",
+        "R01",
+        "R02"
+      ],
       "relations": {
-        "depends_on": ["FTR-FRM-002"],
-        "enables": ["FTR-PLT-004"],
+        "depends_on": [
+          "FTR-FRM-002"
+        ],
+        "enables": [
+          "FTR-PLT-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-PLT-002", "FTR-PLT-003"]
+        "related_to": [
+          "FTR-PLT-002",
+          "FTR-PLT-003"
+        ]
       },
-      "implemented_by": ["CMP-CI-TOOLS", "CMP-PLATFORM-NATIVE", "CMP-PLATFORM-WEB", "CMP-PLATFORM-MOBILE"],
-      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "implemented_by": [
+        "CMP-CI-TOOLS",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-PLATFORM-MOBILE"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
       "verified_by": [
         "tools/verify_package.py",
         "tools/tests/test_verify_and_collect_matrix.py",
@@ -1573,16 +2221,31 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["G5", "R07"],
+      "phase_refs": [
+        "G5",
+        "R07"
+      ],
       "relations": {
         "depends_on": [],
-        "enables": ["FTR-PLT-004", "FTR-PLT-005"],
+        "enables": [
+          "FTR-PLT-004",
+          "FTR-PLT-005"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-PLT-003"]
+        "related_to": [
+          "FTR-PLT-003"
+        ]
       },
-      "implemented_by": ["CMP-PLATFORM-NATIVE", "CMP-PLATFORM-WEB", "CMP-PLATFORM-MOBILE", "CMP-CI-TOOLS"],
-      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "implemented_by": [
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
       "verified_by": [
         "tools/patch_zed_macos.py",
         "tools/tests/test_verify_and_collect_matrix.py",
@@ -1611,16 +2274,28 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["G5", "R03"],
+      "phase_refs": [
+        "G5",
+        "R03"
+      ],
       "relations": {
         "depends_on": [],
-        "enables": ["FTR-PLT-004"],
+        "enables": [
+          "FTR-PLT-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-PLT-002"]
+        "related_to": [
+          "FTR-PLT-002"
+        ]
       },
-      "implemented_by": ["CMP-PLATFORM-MOBILE", "CMP-CI-TOOLS"],
-      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "implemented_by": [
+        "CMP-PLATFORM-MOBILE",
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
       "verified_by": [
         "tools/verify_package.py",
         "tools/verify-mobile-live-image.py",
@@ -1645,16 +2320,44 @@
         "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-PLT-004-layered-benchmark-matrix-gate.md",
-      "phase_refs": ["G3", "G4", "G5", "R04", "R05", "R06", "R08", "R09", "R10"],
+      "phase_refs": [
+        "G3",
+        "G4",
+        "G5",
+        "R04",
+        "R05",
+        "R06",
+        "R08",
+        "R09",
+        "R10"
+      ],
       "relations": {
-        "depends_on": ["FTR-FRM-001", "FTR-FRM-003", "FTR-FRM-004", "FTR-FRM-007", "FTR-PLT-001", "FTR-PLT-002", "FTR-PLT-003"],
+        "depends_on": [
+          "FTR-FRM-001",
+          "FTR-FRM-003",
+          "FTR-FRM-004",
+          "FTR-FRM-007",
+          "FTR-PLT-001",
+          "FTR-PLT-002",
+          "FTR-PLT-003"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-PLT-005"]
+        "related_to": [
+          "FTR-PLT-005"
+        ]
       },
-      "implemented_by": ["CMP-SHARED-SCENE", "CMP-PLATFORM-NATIVE", "CMP-PLATFORM-WEB", "CMP-PLATFORM-MOBILE", "CMP-CI-TOOLS"],
-      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "implemented_by": [
+        "CMP-SHARED-SCENE",
+        "CMP-PLATFORM-NATIVE",
+        "CMP-PLATFORM-WEB",
+        "CMP-PLATFORM-MOBILE",
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
       "verified_by": [
         "tools/collect_matrix.py",
         "tools/collect-six-platform.py",
@@ -1692,16 +2395,28 @@
         "verification": "verified"
       },
       "spec_path": null,
-      "phase_refs": ["R06", "R11"],
+      "phase_refs": [
+        "R06",
+        "R11"
+      ],
       "relations": {
-        "depends_on": ["FTR-PLT-002"],
+        "depends_on": [
+          "FTR-PLT-002"
+        ],
         "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": ["FTR-PLT-004", "FTR-IFC-005"]
+        "related_to": [
+          "FTR-PLT-004",
+          "FTR-IFC-005"
+        ]
       },
-      "implemented_by": ["CMP-CI-TOOLS"],
-      "contracts": ["CTR-MATRIX-SPEC-V1"],
+      "implemented_by": [
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-MATRIX-SPEC-V1"
+      ],
       "verified_by": [
         "tools/patch_zed_apple_present.py",
         "tools/extract_apple_present.py",
@@ -1714,6 +2429,327 @@
         "docs/T4_GPU_PRESENT_VALIDATION.md"
       ],
       "platforms": "Targeted diagnostic probe for macOS Apple Silicon / x86_64 and iOS Simulator."
+    },
+    {
+      "id": "FTR-UIK-001",
+      "title": "shadcn/ui Upstream Baseline & Adaptation",
+      "domain": "DOM-UIK",
+      "capability": "Upstream Reference & Adaptation",
+      "summary": "Pin the selected shadcn/ui reference, record source provenance and licensing, and define the original-versus-GPUI adaptation rules.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "UIK-U0"
+      ],
+      "relations": {
+        "depends_on": [],
+        "enables": [
+          "FTR-UIK-002",
+          "FTR-UIK-003"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-UIK-UPSTREAM"
+      ],
+      "contracts": [
+        "CTR-UIK-UPSTREAM-0.1",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+    },
+    {
+      "id": "FTR-UIK-002",
+      "title": "GPUI UI Kit Design System",
+      "domain": "DOM-UIK",
+      "capability": "Design System & Component Contracts",
+      "summary": "Provide typed semantic tokens, themes, typography, style recipes, component slots and variants without a general CSS/Tailwind runtime.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "UIK-U1"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-UIK-001"
+        ],
+        "enables": [
+          "FTR-UIK-004",
+          "FTR-UIK-006"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-UIK-DESIGN"
+      ],
+      "contracts": [
+        "CTR-UIK-ARCH-0.1",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+    },
+    {
+      "id": "FTR-UIK-003",
+      "title": "GPUI Native UI Primitive Contract",
+      "domain": "DOM-UIK",
+      "capability": "Native Component Primitives",
+      "summary": "Define reusable host requirements and ownership for native layout, overlay, focus, input, collection, scroll, animation and lifecycle behavior.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/product/features/FTR-UIK-003-native-primitives.md",
+      "phase_refs": [
+        "UIK-U2"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-UIK-001"
+        ],
+        "enables": [
+          "FTR-UIK-004",
+          "FTR-UIK-005",
+          "FTR-UIK-006"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "contracts": [
+        "CTR-UIK-PRIM-0.1",
+        "CTR-UIK-ARCH-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+    },
+    {
+      "id": "FTR-UIK-004",
+      "title": "GPUI Base Components",
+      "domain": "DOM-UIK",
+      "capability": "Base and Composite Components",
+      "summary": "Implement foundational visual and input components using typed recipes and the shared GPUI Host primitives.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "UIK-U4"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-UIK-002",
+          "FTR-UIK-003",
+          "FTR-SCN-002",
+          "FTR-INP-001"
+        ],
+        "enables": [
+          "FTR-UIK-005",
+          "FTR-UIK-007",
+          "FTR-UIK-008"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-UIK-COMPONENTS"
+      ],
+      "contracts": [
+        "CTR-UIK-ADAPT-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+    },
+    {
+      "id": "FTR-UIK-005",
+      "title": "GPUI Overlay & Composite Interaction Components",
+      "domain": "DOM-UIK",
+      "capability": "Base and Composite Components",
+      "summary": "Implement dialog, popover, menu, tooltip, sheet and drawer behavior using semantic overlay scopes, focus, anchoring, dismissal and animation.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/product/features/FTR-UIK-005-overlay-components.md",
+      "phase_refs": [
+        "UIK-U5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-UIK-003",
+          "FTR-UIK-004",
+          "FTR-SCN-002",
+          "FTR-SCN-003",
+          "FTR-INP-001"
+        ],
+        "enables": [
+          "FTR-UIK-008"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "contracts": [
+        "CTR-UIK-PRIM-0.1",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+    },
+    {
+      "id": "FTR-UIK-006",
+      "title": "GPUI Data, Date, Visualization & Content Components",
+      "domain": "DOM-UIK",
+      "capability": "Data, Date & Content Components",
+      "summary": "Implement data/date/content components with explicit framework-owned data contracts and bounded host virtualization, input, resource and custom-paint capabilities.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/product/features/FTR-UIK-006-data-content-components.md",
+      "phase_refs": [
+        "UIK-U6"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-UIK-002",
+          "FTR-UIK-003",
+          "FTR-SCN-002",
+          "FTR-SCN-003",
+          "FTR-INP-001"
+        ],
+        "enables": [
+          "FTR-UIK-008"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-UIK-COMPONENTS",
+        "CMP-UIK-PRIMITIVES"
+      ],
+      "contracts": [
+        "CTR-UIK-PRIM-0.1",
+        "CTR-UIK-ADAPT-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+    },
+    {
+      "id": "FTR-UIK-007",
+      "title": "GPUI UI Kit Component Registry",
+      "domain": "DOM-UIK",
+      "capability": "Registry & Framework Conformance",
+      "summary": "Describe component source, framework variants, primitive dependencies, theme requirements and install/copy metadata.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "UIK-U8"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-UIK-004"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-UIK-REGISTRY"
+      ],
+      "contracts": [
+        "CTR-UIK-ARCH-0.1",
+        "CTR-UIK-UPSTREAM-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+    },
+    {
+      "id": "FTR-UIK-008",
+      "title": "Cross-Framework UI Kit Conformance",
+      "domain": "DOM-UIK",
+      "capability": "Registry & Framework Conformance",
+      "summary": "Verify consistent component behavior across Solid, Svelte, React and Vue while preserving each framework's native composition and reactivity.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/product/features/FTR-UIK-008-framework-conformance.md",
+      "phase_refs": [
+        "UIK-U7"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-UIK-004",
+          "FTR-UIK-005",
+          "FTR-UIK-006",
+          "FTR-FRM-005",
+          "FTR-FRM-006"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-UIK-CONFORMANCE"
+      ],
+      "contracts": [
+        "CTR-UIK-ADAPT-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     }
   ]
 }
