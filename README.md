@@ -57,4 +57,11 @@ These documents describe planned architecture. They do not imply that the Host R
 - **Coding Agent guide**: [`AGENTS.md`](AGENTS.md)
 - **Documentation map**: [`docs/README.md`](docs/README.md)
 - **Feature catalog (generated view)**: [`docs/product/feature-catalog.md`](docs/product/feature-catalog.md) (single structured source of truth: [`docs/product/catalog.json`](docs/product/catalog.json))
+## Brand identity
 
+- [Cavetto brand overview](docs/brand/README.md)
+- [Logo standards](docs/brand/logo.md)
+- [Color system](docs/brand/color-system.md)
+- [Brand usage](docs/brand/brand-usage.md)
+- [Apple app icons](docs/brand/apple-app-icons.md)
+- [Cavetto brand assets](assets/brand/cavetto/)
