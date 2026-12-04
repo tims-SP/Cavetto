@@ -56,3 +56,13 @@ Retained in [`archive/`](archive) for historical context only; do **not** implem
 - [`archive/AGENT_DEVELOPMENT_INTERFACE.md`](archive/AGENT_DEVELOPMENT_INTERFACE.md) — Consolidated into `AGENT_GUI_RUNTIME_ARCHITECTURE.md`
 - [`archive/PLATFORM_TEST_RUNTIME_SPEC.md`](archive/PLATFORM_TEST_RUNTIME_SPEC.md) — Superseded per-platform driver hierarchy
 - [`archive/JS_TS_UI_TESTING_SPEC.md`](archive/JS_TS_UI_TESTING_SPEC.md) — Rejected JS/TS widget test runner direction
+## 6. Brand & Visual Identity
+
+| Document | Role |
+|---|---|
+| [brand/README.md](brand/README.md) | Cavetto brand overview and asset index |
+| [brand/logo.md](brand/logo.md) | Symbol, custom wordmark, lockups, geometry, spacing, and size guidance |
+| [brand/color-system.md](brand/color-system.md) | Retained six-color brand palette |
+| [brand/brand-usage.md](brand/brand-usage.md) | Brand use across platform products and independent applications |
+| [brand/apple-app-icons.md](brand/apple-app-icons.md) | Apple app icon requirements and current Cavetto artwork handoff |
+| [../assets/brand/cavetto/](../assets/brand/cavetto/) | Editable SVG masters and preview assets |
