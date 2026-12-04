@@ -32,3 +32,14 @@ Validation invariants enforced by [`tools/docs_catalog.py`](../../tools/docs_cat
 2. **[`feature-catalog.md`](feature-catalog.md) is read-only.** Regenerate it via `python3 tools/docs_catalog.py --generate`.
 3. **Behavioral specs (`features/FTR-*.md`) describe behavior and acceptance criteria.** Simple features remain catalog-only until they require detailed behavioral or failure semantics.
 4. **Intake candidates start in [`feature-inbox.md`](feature-inbox.md)** before being promoted with a permanent `FTR-*` ID.
+
+## 4. UI Kit Domain
+
+The `DOM-UIK` domain tracks the in-repository GPUI-native component system adapted from shadcn/ui. The upstream reference is kept separate from project-owned implementations. Component status and dependencies live only in `catalog.json`.
+
+- [UI Kit architecture](../ui-kit/README.md)
+- [Upstream baseline](../ui-kit/UPSTREAM_BASELINE.md)
+- [Adaptation contract](../ui-kit/ADAPTATION_CONTRACT.md)
+- [Native primitive requirements](../ui-kit/NATIVE_PRIMITIVES.md)
+- [Component catalog](../ui-kit/COMPONENT_CATALOG.md)
+- [Implementation plan](../ui-kit/IMPLEMENTATION_PLAN.md)
