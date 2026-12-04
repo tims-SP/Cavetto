@@ -12,6 +12,8 @@ Each component is implemented once per supported framework, with shared design t
 
 ## 2. Base and Visual Components
 
+The official [shadcn/ui Components page](https://ui.shadcn.com/docs/components) is the current discovery index. It currently lists core components including Code Block and Trace; exact component names and source availability must be reconciled against the immutable upstream commit selected in U0.
+
 | Component | Adaptation focus | Initial group |
 |---|---|---|
 | Accordion | state, keyboard, height/opacity animation | Composite |
@@ -23,6 +25,7 @@ Each component is implemented once per supported framework, with shared design t
 | Button | variants, loading/disabled, keyboard | First vertical slice |
 | Button Group | grouping and shared borders | Base |
 | Card | slots and composition | Base |
+| Code Block | code content, syntax highlighting and copy behavior; inspect exact upstream API | Content |
 | Empty | composition and typography | Base |
 | Field | labels, descriptions and validation links | Form |
 | Input Group | prefix/suffix and focus styling | Form |
@@ -39,6 +42,7 @@ Each component is implemented once per supported framework, with shared design t
 | Spinner | native animation | Base |
 | Switch | controlled checked state | Input |
 | Table | semantic table and layout | Data |
+| Trace | structured trace presentation; inspect exact upstream data/API contract | Content |
 | Tabs | selected tab and keyboard behavior | Composite |
 | Textarea | text input, IME and selection | First vertical slice |
 | Toggle | pressed state | Input |
