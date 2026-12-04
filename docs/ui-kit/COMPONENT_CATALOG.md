@@ -83,6 +83,7 @@ The official [shadcn/ui Components page](https://ui.shadcn.com/docs/components) 
 | Date Picker | calendar plus anchored/modal presentation | Date / Overlay |
 | Pagination | page state and navigation semantics | State |
 | Resizable | pointer capture and constraint solving | Pointer / Layout |
+| Select | collection, selection and anchored popup behavior | Input / Collection / Overlay |
 | Sidebar | responsive state, navigation and scroll | Layout / Scroll |
 | Toast | notification queue, timeout and announcement | Overlay / Animation |
 | Input OTP | segmented input, paste, cursor and IME | Input / Focus |
