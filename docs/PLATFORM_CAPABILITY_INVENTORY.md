@@ -1,26 +1,22 @@
 # Platform Capability Investigation Inventory
 
-- **Status:** Research inventory; no platform-service API decisions implied
-- **Authority:** Scope/navigation aid for future platform-specific investigations
-- **Related decision:** [Host-First Platform API Design](./PLATFORM_NATIVE_API_DESIGN.md)
+- **Status:** Accepted capability inventory for unified Capability Registry integration
+- **Authority:** Scope/navigation aid for host capability implementations behind the Rust Capability Registry
+- **Related decision:** [Host-First Platform API & Capability Authorization Design](./PLATFORM_NATIVE_API_DESIGN.md)
 
 ## 1. Purpose and interpretation
 
-This document records platform capability areas previously identified for GPUI Runtime investigation. It is not a runtime subsystem specification, API catalogue, Provider Registry, Capability Registry, feature commitment or requirement to implement every item.
+This document records platform capability areas integrated into or evaluated for the GPUI Runtime `Capability Registry` and `Dynamic Permission Framework`.
 
-The inventory exists to prevent previous research topics from disappearing while keeping undecided topics undecided.
-
-Each item must be promoted only when a concrete application/runtime requirement exists. Its investigation must identify the real host API/library, supported targets, platform-specific behavior, security and permission requirements, lifecycle, failure modes and verification evidence.
-
-Do not create a generic TypeScript facade or a mandatory common provider interface from this list.
+Under the Linux-first full-stack execution plan, capabilities available on the active host (such as the `GPUI Network Gateway`, application/file storage, secure credentials, clipboard, notifications, OS/shell integration, and environment/platform health) are registered in the `Capability Registry`, governed by the dynamic permission engine, and backed by genuine Linux host APIs. Capabilities requiring hardware or OS services absent on a target (such as camera, microphone, BLE, NFC, or biometrics on a headless Linux VM) MUST still be modeled cleanly in the registry and explicitly report `unsupported` with factual diagnostics—never mocked as fake successes.
 
 ## 2. Decision status
 
 | Area | Current decision/status | Boundary |
 |---|---|---|
-| HTTP/HTTPS networking | **Architecture accepted:** GPUI Network Gateway; native reqwest, Web Fetch; URL scope and per-redirect authorization | See [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md). Exact TS API and per-target implementation remain pending |
-| Runtime evidence persistence | **Design accepted:** project + target-scoped SQLite evidence store, with target-specific persistence behavior | See [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). This is not an application database API |
-| Application database and business storage | **Not decided** | Application storage remains separate from Runtime evidence. Select database/library based on application needs and target constraints |
+| HTTP/HTTPS networking | **Accepted & registered:** GPUI Network Gateway; native reqwest, Web Fetch; URL scope, per-redirect authorization, and Capability Permission Engine integration | See [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md). |
+| Runtime evidence persistence | **Design accepted:** project + target-scoped SQLite evidence store, with target-specific persistence behavior | See [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). Separate from application storage. |
+| Application database and business storage | **Capability Registry target (Linux-first):** App-private storage / SQLite behind host capability binding | Application storage remains separate from Runtime evidence. |
 | Filesystem and document access | **Not decided** | Preserve OS sandbox, file picker, bookmark/URI grant, permission and browser File System Access differences |
 | Secure storage and credentials | **Not decided** | Keychain, Android Keystore, desktop credential stores and browser storage have different guarantees; no common security claim yet |
 | Runtime/OS permissions | **Partially constrained** | Internal policy/audit may be shared where necessary; native prompts, scopes, statuses and revocation remain host-specific |
@@ -89,17 +85,14 @@ A target support matrix is evidence documentation, not an application-facing cap
 
 Do not report support from compile-time presence alone.
 
-## 4. Promotion and review
+## 4. Promotion and registration
 
-A capability area should receive a dedicated design only when a real requirement or concrete blocker exists. The design should be as small as possible and answer:
+Every host capability exposed to JS/TS must be registered in the Rust `Capability Registry` and declare:
 
-1. What application or runtime behavior requires it?
-2. Which actual host API or established library implements it?
-3. Which platform differences must remain visible?
-4. What is the minimum bridge required, if any?
-5. What security, privacy, permission and lifecycle behavior applies?
-6. What concrete test proves the claimed behavior on each target?
+1. Which real host API or established library implements it on each supported platform.
+2. Which platform differences in parameters, errors, permissions, and lifecycle remain visible.
+3. Its permission scope schema, default-deny rule, and dynamic prompt/policy behavior.
+4. Which targets return `unsupported` honestly (e.g. absent physical hardware on headless VMs).
+5. Which concrete automated tests verify both authorized execution and permission denial on each claimed target.
 
-Do not create a product Domain, Feature ID, generic facade or shared provider contract merely to make this inventory look complete.
-
-**Default:** investigate a real capability, expose the real host, and stop when the requirement is met. Do not build a platform-services framework in advance.
+**Default:** expose real host behavior behind the unified Capability Registry and Dynamic Permission Engine; never flatten OS semantics or fabricate unsupported hardware results.

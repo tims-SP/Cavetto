@@ -280,16 +280,20 @@ Every framework adapter must pass the same cases:
 
 Svelte and Solid establish the initial common contract. Vue and React must implement the same contract without adding framework-specific branches to the Rust Host Renderer or Agent Runtime.
 
-## 12. Open decisions to resolve before implementation
+## 12. Resolved directional decisions for implementation
 
-P0 must resolve these with source inspection and a minimal host-renderer prototype:
-- exact GPUI Element composition strategy for dynamic Scene children;
-- how stable Scene identity is retained through GPUI element construction and prepaint;
-- whether the first event contract needs capture/bubble phases or target-only semantics;
-- how React custom renderer event props map into the common listener registry;
-- exact style value representation (typed properties versus structured style object);
-- text input and IME support boundary;
-- whether list virtualization belongs in the first Host contract or a later extension;
-- actual frame capture path for the pinned GPUI renderer.
+P0 locks the following directional resolutions (leaving exact internal Rust struct/wire field names to the implementation crate while keeping tests, schemas, and `docs/ui-kit/NATIVE_PRIMITIVES.md` aligned):
 
-Do not resolve these by assuming browser DOM/CSS behavior. Prototype against the pinned GPUI source and record the result.
+- **Rust `NodeHostState` persistence & GPUI Element composition:** Render recursively from the committed `Scene` revision inside a unified root Cargo workspace pinned to Zed `v1.30.2`, **while persisting transient host machinery (`FocusHandle`, `ScrollHandle`, text cursor/selection + input revision, active `AnimationTrack`s, closing overlay exit snapshots, and native `Surface` bindings) in a Rust-side `NodeHostState` table keyed by `Scene NodeId`**—never discard focus or scroll offsets on GPUI element tree rebuilds.
+- **Controlled `Input` revision coordination:** Maintain an input-epoch/revision guard in `NodeHostState` so asynchronous Hermes reactive commits do not clobber newer local keystrokes or jump the cursor.
+- **Extended Intermediate Node & Mutation primitives (for 4 frameworks + GPUI UI Kit):** Extend `Scene` / `Mutation` cleanly from the start to support:
+  1. **Semantic Overlay / Portal & Exit Retention:** `overlay_scope` / `anchor_ref` presentation intent (escaping parent `clip` without exposing raw browser `z-index`), plus visual exit retention so logically removed nodes can complete exit animations as render-only snapshots without firing stale framework callbacks;
+  2. **Typed `StyleRecipe` / `ThemeTokens` & Host Interaction States:** support state-specific recipe maps (`normal` / `hover` / `pressed` / `focused` / `disabled`) resolved inside GPUI without per-hover JSI round trips or a browser CSS/Tailwind runtime;
+  3. **Independent Animation Track commands:** drive GPUI animations via typed track commands without emitting per-frame `Scene` mutations;
+  4. **`CustomPaint` / Native `Surface` node:** host canvas/chart painting (`FTR-UIK-006`) and opaque native hardware media/camera preview textures (`CAP2`) without serializing pixel frames over JS/JSON;
+  5. **Windowed `VirtualList`:** promote windowed/virtualized list rendering (GPUI `UniformList` or windowed viewport) alongside standard `list` so `Data Table` and large lists scale without breaking 1,000-row keyed reorder conformance.
+- **Event model & listener lifecycle:** Use **Target + Bubble** dispatch (with `Capture` phase reserved in the protocol enum, `stopPropagation` / `preventDefault`, and pointer capture for Slider/Resizable). Upgrade `Mutation::Event` to carry versioned listener/generation metadata so unmounted nodes and replaced closures never fire stale callbacks. React commit-phase buffering and Vue `<Teleport>`/`patchProp` differences are absorbed in their JS adapters with zero framework branches in Rust.
+- **Dual JSI Channel:** Retain JSON mutation batches for `G1–G5` benchmark parity while permitting typed binary / JSI `ArrayBuffer` channels for high-frequency events, animation ticks, and capability streams.
+- **Text input / IME boundary:** `input` and `textarea` use GPUI `FocusHandle` + `EntityInputHandler` (cursor, selection, backspace, text insertion, basic IME commit).
+- **Conformance order:** Verify **Solid first, Svelte second** across `P3` and `docs/ui-kit/` (`Button -> Input -> Dialog` vertical slice first), followed by Vue and React in `P4` / `U7`.
+- **Frame capture path:** Expose a narrow `FrameCapture` capability interface; use real GPUI/window pixel capture where supported (including Linux Xvfb/Mesa window capture fallback if `v1.30.2` Blade lacks direct offscreen readback) and report `unsupported` honestly wherever pixels cannot be captured.

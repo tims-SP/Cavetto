@@ -16,9 +16,9 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | Document | Authority & Role | Implementation Status |
 |---|---|---|
 | [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](AGENT_GUI_RUNTIME_ARCHITECTURE.md) | Top-level target architecture and non-negotiable constraints | Design accepted; implementation pending |
-| [`PLATFORM_NATIVE_API_DESIGN.md`](PLATFORM_NATIVE_API_DESIGN.md) | Normative Host-first rule for application-facing OS, device, browser-host and platform-service APIs; preserves native semantics and makes adapters optional | Accepted architectural principle |
+| [`PLATFORM_NATIVE_API_DESIGN.md`](PLATFORM_NATIVE_API_DESIGN.md) | Normative Host-first rule, unified Rust `Capability Registry`, and `Dynamic Permission Engine` for application-facing OS, device, browser-host and platform-service APIs | Accepted architecture & design; implementation pending |
 | [`NETWORK_GATEWAY_DESIGN.md`](NETWORK_GATEWAY_DESIGN.md) | Application HTTP/HTTPS egress boundary; native reqwest, browser Fetch, URL scope, redirect checks, streaming and cancellation | Accepted architecture direction; implementation pending |
-| [`PLATFORM_CAPABILITY_INVENTORY.md`](PLATFORM_CAPABILITY_INVENTORY.md) | Research navigation list distinguishing decided platform topics from topics still requiring concrete requirements and host investigation | Research inventory; no API decisions implied |
+| [`PLATFORM_CAPABILITY_INVENTORY.md`](PLATFORM_CAPABILITY_INVENTORY.md) | Platform capability target matrix registered under the Capability Registry & Dynamic Permission Center | Accepted matrix; implementation pending |
 | [`FRAMEWORK_HOST_CONTRACT.md`](FRAMEWORK_HOST_CONTRACT.md) | Retained Scene element, property, layout, geometry, and event contract | Proposed v0.1 contract |
 | [`GUI_CONTRACT_SPEC.md`](GUI_CONTRACT_SPEC.md) | Semantic UI projection (GCP 0.1) and boundary with Development Runtime | Proposed v0.1 contract |
 | [`DEVELOPMENT_RUNTIME_DESIGN.md`](DEVELOPMENT_RUNTIME_DESIGN.md) | Inspection, Debug Providers, Test Control, Trace, Scenario IR, Protocol | Accepted design direction |
@@ -67,7 +67,7 @@ Retained in [`archive/`](archive) for historical context only; do **not** implem
 | [brand/apple-app-icons.md](brand/apple-app-icons.md) | Apple app icon requirements and current Cavetto artwork handoff |
 | [../assets/brand/cavetto/](../assets/brand/cavetto/) | Editable SVG masters and preview assets |
 
-## 6. GPUI UI Kit & shadcn Adaptation
+## 7. GPUI UI Kit & shadcn Adaptation
 
 - [GPUI UI Kit architecture](ui-kit/README.md)
 - [shadcn/ui upstream baseline and provenance](ui-kit/UPSTREAM_BASELINE.md)

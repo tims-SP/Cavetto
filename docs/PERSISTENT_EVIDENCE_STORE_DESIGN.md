@@ -68,8 +68,8 @@ The lifecycle rules are normative:
 1. Hot reload changes App Generation but does not by itself create a new Runtime Process Instance.
 2. A full Runtime process restart creates a new Runtime Process Instance. The restored application creates a new App Generation.
 3. A Development Session may continue across these boundaries when explicitly resumed.
-4. Session history may be resumed after process restart, but Observer/Controller/Owner leases and process-bound handles are not implicitly restored. Control ownership must be reacquired.
-5. Session Controller/Owner lease acquisition, renewal and release must be atomic Store transactions. A monotonically increasing lease epoch/fencing token is recorded with the owning Runtime Process Instance; every state-changing control request validates the current token, and stale process tokens are rejected. Lease expiry/recovery must not allow two active Controllers.
+4. Session history may be resumed after process restart, but `Observer`/`Controller`/`Owner` leases and process-bound handles are not implicitly restored. Control ownership must be reacquired. On hot reload within the same Runtime Process Instance (new `App Generation`), the logical Session and active `Controller` lease persist while old `pause_id`s, object handles, and UI element references become stale.
+5. Keep **process-level SQLite fencing** (`fencing_token` serializing competing Runtime Process Instances writing to the same local store) strictly separate from **client-level Session Control Leases** (`Observer < Controller < Owner` arbitrating external CLI/MCP/Test SDK clients). Both use atomic Store transactions and monotonically increasing epochs, and stale epochs are rejected.
 6. A Runtime Process Instance ID is never reused. A store-assigned sequence is allocated transactionally and is independent of process-local counters.
 
 The database persists across Session, Runtime Process Instance and App Generation boundaries. Restarting the app does not create a new evidence database or erase previous evidence.
@@ -537,7 +537,7 @@ These DB milestones are implementation slices within the existing Development Ru
 
 ### 12.1 First vertical-slice acceptance
 
-Use the existing GPUI Settings Demo and its two-stage test plan.
+Create and use the **Settings / Retry / Capability Demo** (`apps/settings-svelte` and `apps/settings-solid`) and its two-stage test plan.
 
 1. Start a Development Runtime Session and record its app Generation.
 2. Load a declared Settings Fixture and activate a controllable Storage Provider.

@@ -11,5 +11,6 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 
 ## Open Candidates
 
-- *Virtual Scrolling / List Windowing Contract Extension*: Evaluate whether virtualized list item recycling belongs in `DOM-SCN` as a separate `FTR-SCN-*` extension after P1 `FTR-SCN-002` baseline list rendering lands (referenced in [`FRAMEWORK_HOST_CONTRACT.md`](../FRAMEWORK_HOST_CONTRACT.md#L292)).
-- *Android Official `crates/gpui_android` Port*: Track promotion from `FTR-PLT-003` bounded `gpui-mobile` once physical ARM64 Android QA enters scope (referenced in [`ANDROID_GPUI_PORTING.md`](../ANDROID_GPUI_PORTING.md)).
+- *Android Official `crates/gpui_android` Port*: Track promotion from `FTR-PLT-003` bounded `gpui-mobile` into `P9` cross-platform unification on Zed `v1.30.2` (referenced in [`ANDROID_GPUI_PORTING.md`](../ANDROID_GPUI_PORTING.md)).
+
+*(Promoted: `Virtual Scrolling / List Windowing` has been promoted into the extended Host Contract [`FRAMEWORK_HOST_CONTRACT.md`](../FRAMEWORK_HOST_CONTRACT.md#L291) and [`FTR-UIK-003`](features/FTR-UIK-003-native-primitives.md) / [`FTR-UIK-006`](features/FTR-UIK-006-data-content-components.md).)*

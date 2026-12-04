@@ -60,21 +60,23 @@ The Agent Runtime is not an LLM or planner. It is a deterministic Rust capabilit
 
 ### 2.1 Runtime and evidence identity
 
-Use distinct identities for Project (source project/worktree), Target Environment (platform/device/browser execution context), Runtime Process Instance (one Runtime process lifetime), App Generation (one loaded app build/incarnation) and Development Session (a logical activity that may span app generations and explicitly resumed process lifetimes). Hot reload changes App Generation; a full Runtime process restart creates a new Runtime Process Instance and a new App Generation. Resuming a Session restores history, not old control leases or process-bound handles. Session Controller/Owner acquisition, renewal and release use atomic Store transactions and monotonically increasing fencing tokens; stale process tokens are rejected.
+Use distinct identities for Project (source project/worktree), Target Environment (platform/device/browser execution context), Runtime Process Instance (one Runtime process lifetime), App Generation (one loaded app build/incarnation) and Development Session (a logical activity that may span app generations and explicitly resumed process lifetimes). Hot reload changes App Generation; a full Runtime process restart creates a new Runtime Process Instance and a new App Generation. Resuming a Session restores history, not old control leases or process-bound handles.
+
+Separate the two locking layers cleanly:
+- **Process-level SQLite fencing (`fencing_token`):** serializes competing Runtime Process Instances accessing the same local `Project + Target Environment` Evidence Store.
+- **Client-level Session Control Lease (`Observer < Controller < Owner`):** arbitrates external clients (CLI, MCP, Test SDK) attaching to the live Runtime. `Controller` is the single exclusive control role covering UI actions, Test Control, and Hermes Debug control (no competing `Debug Controller` lock). On hot reload (same process, new `App Generation`), the logical Session and active `Controller` lease persist while old `pause_id`s, object handles, and UI element references become stale.
 
 The Persistent Evidence Store is scoped by Project + Target Environment and survives Runtime Process Instance and App Generation changes. Each Runtime Process Instance owns a dedicated writer thread/queue; SQLite serializes write transactions when multiple Runtime Process Instances access the same local database. This does not require a separate Store daemon. Remote clients continue to use the shared Runtime protocol and never open the database file.
 
-### 2.2 Platform API boundary
+### 2.2 Platform API & Capability Authorization boundary
 
-GPUI owns the UI-level platform abstraction required for windows, layout, focus, input and rendering. This does not require the runtime to flatten unrelated OS, device or browser-host services into one application-facing API.
+GPUI owns the UI-level platform abstraction required for windows, layout, focus, input and rendering. Application-facing TS/JS calls to OS, device, storage, browser-host, and network services pass through one **Rust Capability Registry & Dynamic Permission Framework** while preserving **Host-First native semantics**:
 
-For application-facing platform capabilities, TS/JS uses the actual host API through the appropriate native bridge or browser API. Preserve platform-specific signatures, behavior, permissions, lifecycle and unsupported cases. Common bridge transport and resource-management mechanics may be shared, but they do not define a common business API.
-
-Do not introduce a universal Capability API, Provider Registry or cross-platform service facade by default. A shared wrapper is an optional upper-layer adapter and requires a concrete use case. The normative decision and review requirements are defined in [Host-First Platform API Design](./PLATFORM_NATIVE_API_DESIGN.md).
-
-The application HTTP/HTTPS egress path is the explicit security-boundary exception: TS/JS requests pass through the GPUI Network Gateway, implemented with native reqwest on native targets and browser Fetch on Web. This does not standardize camera, storage, permissions or other OS services. See [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md).
-
-Existing Debug Providers, Framework Inspection Adapters and Test Control dependency providers remain valid within their inspection/testing boundaries. They are not an OS capability facade.
+- Every exposed host capability registers in the Rust `Capability Registry` with explicit target support (`supported` vs `unsupported`), scope schema, and host backend.
+- The **Dynamic Permission Engine** enforces default-deny admission, a persistent grant store, dynamic GPUI authorization prompts (or explicit Test Control operator policies), and Evidence Catalog audit logging (`capability.permission.evaluated`).
+- Native platform signatures, errors, lifecycle, and OS/browser authorization boundaries (macOS TCC, Android runtime permissions, browser CORS/CSP) remain authentic and are never flattened or bypassed by an internal Capability grant. See [Host-First Platform API & Capability Authorization Design](./PLATFORM_NATIVE_API_DESIGN.md).
+- Application HTTP/HTTPS egress passes through the [GPUI Network Gateway](./NETWORK_GATEWAY_DESIGN.md) registered as a first-class capability in the `Capability Registry` (native `reqwest` vs browser `Fetch`, default-deny URL scopes, redirect re-authorization, loopback/private-network isolation).
+- Existing Debug Providers, Framework Inspection Adapters, and Test Control dependency providers remain bounded inspection/testing extension points separate from OS hardware capability providers.
 
 
 ## 3. Four-framework execution model
@@ -256,24 +258,18 @@ MCP is a thin adapter over the same Rust operations. CLI remains independently u
 GUI control implementation is in Rust and shared. CLI, MCP and Test SDK are entry points over the same versioned operation protocol, not separate GUI or testing engines.
 
 Native first slice:
-- Agent Runtime is registered inside the target GPUI process.
-- A loopback-only authenticated endpoint exposes bounded typed requests.
+- Agent Runtime is registered inside the target GPUI process within a unified Cargo workspace pinned to Zed `v1.30.2`.
+- A loopback-only authenticated endpoint exposes bounded typed requests; on local development launch, the host prints/issues a session-scoped `Owner`/`Controller` token for CLI/Test SDK ergonomic development, while remote network access enforces default-`Observer` authorization.
 - CLI connects to that endpoint for interactive operation and scripting.
-- MCP maps tools to the same protocol operations.
-- Test SDK is an external client of the same protocol; it is not an in-Hermes widget/component testing framework.
-- All entry points share validation, permissions, Session Lease, execution semantics and operation receipts.
-- Session tokens are random, development-only by default, and never exposed on a non-loopback interface.
+- MCP supports local `stdio` subprocess transport and remote `Streamable HTTP over HTTPS` (`RD3`) mapping tools to the same protocol operations.
+- Test SDK is an external client of the same protocol (Rust core client + thin TS/Node client); it is not an in-Hermes widget/component testing framework.
+- All entry points share validation, permissions, Session Lease, execution semantics, and operation receipts.
 
 ### Remote Agent access
 
-Remote debugging and remote UI control use the same versioned Rust Runtime protocol; they do not introduce a second debugger server. The first remote topology is a target-side MCP adapter exposed through MCP Streamable HTTP over HTTPS. It maps remote tool calls to the same Rust Runtime operations, while the internal app Runtime endpoint remains loopback-only when a process boundary is used. The MCP adapter applies authentication, target/app-generation authorization, Observer/Debug Controller/Owner permissions and the existing Session Lease. Do not expose a raw Hermes debugger port or duplicate GUI/debugger logic in MCP. See [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md).
+Remote debugging and remote UI control use the same versioned Rust Runtime protocol; they do not introduce a second debugger server. The first remote topology is a target-side MCP adapter exposed through MCP Streamable HTTP over HTTPS. It maps remote tool calls to the same Rust Runtime operations, while the internal app Runtime endpoint remains loopback-only when a process boundary is used. The MCP adapter applies authentication, target/app-generation authorization, `Observer < Controller < Owner` permissions, and the existing Session Lease. Do not expose a raw Hermes debugger port or duplicate GUI/debugger logic in MCP. See [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md).
 
-Web/WASM later:
-- reuse the same Rust Agent Runtime operations and schemas;
-- use the existing WASM host communication boundary where a native loopback listener is unavailable;
-- do not fork GUI semantics or interaction logic.
-
-Other GPUI targets are integration work only after the shared runtime is established. Do not create per-platform Agent Drivers.
+Cross-platform expansion (`P9`) keeps the `gpui-framework-host`, `gpui-agent-runtime`, and `Capability/Gateway` cores platform-independent on Zed `v1.30.2` behind narrow `Transport`, `EvidenceStore`, `FrameCapture`, and platform `CapabilityBackend` interfaces. Web/WASM adapts transport and OPFS persistence without forking UI semantics; Android transitions to an official-shaped `crates/gpui_android` aligned with `v1.30.2` rather than maintaining dual `gpui-pre 0.3.6` compatibility shims.
 
 ## 9. Observation, evidence and revisions
 

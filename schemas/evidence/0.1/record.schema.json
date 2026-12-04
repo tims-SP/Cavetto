@@ -77,7 +77,9 @@
         "frame.completed",
         "framework.flush.completed",
         "log.recorded",
-        "observation.captured"
+        "observation.captured",
+        "capability.permission.evaluated",
+        "network.gateway.request"
       ]
     },
     "payload_version": {
@@ -269,7 +271,7 @@
           "enum": [
             "fixture",
             "dependency_override",
-            "fault",
+            "fault_profile",
             "hook",
             "route_test_entry",
             "debugger_edit"
@@ -1165,6 +1167,44 @@
       "if": {
         "properties": {
           "event_name": {
+            "const": "capability.permission.evaluated"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/capabilityPermissionEvaluated"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "network.gateway.request"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "./event.schema.json#/$defs/networkGatewayRequest"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
             "const": "span.started"
           }
         },
@@ -1926,6 +1966,44 @@
         "properties": {
           "event_name": {
             "const": "observation.captured"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload_version": {
+            "const": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "capability.permission.evaluated"
+          }
+        },
+        "required": [
+          "event_name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload_version": {
+            "const": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_name": {
+            "const": "network.gateway.request"
           }
         },
         "required": [

@@ -210,14 +210,16 @@ Event names are stable dotted identifiers. Payload versions are independent of e
 | `runtime.process.started` | `runtime_build_id`, `target_descriptor`, `capabilities` |
 | `runtime.process.stopped` | `shutdown_reason`, `final_store_sequence` |
 | `runtime.process.recovered` | `previous_process_instance_id`, `recovery_result` |
-| `runtime.session.attached` | `session_id`, `generation_id`, `role` |
+| `runtime.session.attached` | `session_id`, `generation_id`, `role` (`observer`/`controller`/`owner`) |
 | `runtime.session.detached` | `session_id`, `detach_reason` |
-| `runtime.lease.acquired` | `lease_epoch`, `holder_instance_id`, `expires_at_utc` |
+| `runtime.lease.acquired` | `lease_epoch`, `holder_instance_id`, `expires_at_utc`, optional `role`/`principal_id` |
 | `runtime.lease.renewed` | `lease_epoch`, `expires_at_utc` |
 | `runtime.lease.released` | `lease_epoch`, `release_reason` |
 | `runtime.lease.fenced` | `rejected_epoch`, `current_epoch`, `rejection_reason` |
 | `runtime.capture_policy.changed` | `policy_id`, `scope`, `previous_policy_id`, `new_policy_id` |
 | `runtime.capture.loss_reported` | `producer_instance_id`, `window_start`, `window_end`, `counts_by_reason` |
+| `capability.permission.evaluated` | `capability_id`, `decision`, `permission_state`, optional `scope_summary`, `reason` |
+| `network.gateway.request` | `capability_id`, `method`, `url_redacted`, `decision`, `outcome`, optional `status_code` |
 
 A dead process cannot emit its own stopped event. A later process records the observed recovery.
 
@@ -292,7 +294,7 @@ The common Event family is:
 - `test_control.intervention.deactivated`
 - `test_control.intervention.deactivation_failed`
 
-Payload includes `intervention_kind`, `intervention_id`, `profile_id`, scope, configuration hash and result. Kinds are `fixture`, `dependency_override`, `fault_profile`, `hook`. Full sensitive configuration is referenced by version/hash rather than copied into every event.
+Payload includes `intervention_kind`, `intervention_id`, `profile_id`, scope, configuration hash and result. Envelope `intervention.kind` and event `intervention_kind` share the canonical kinds: `fixture`, `dependency_override`, `fault_profile`, `hook`, `route_test_entry`, `debugger_edit`. Full sensitive configuration is referenced by version/hash rather than copied into every event.
 
 For critical activation: commit activation intent first, apply intervention second, then record activated/activation_failed. If the critical intent cannot commit, reject activation. Deactivation failures remain explicit and must not be represented as successful cleanup.
 

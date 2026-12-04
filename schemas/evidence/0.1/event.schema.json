@@ -101,6 +101,12 @@
     },
     {
       "$ref": "#/$defs/hookConfig"
+    },
+    {
+      "$ref": "#/$defs/capabilityPermissionEvaluated"
+    },
+    {
+      "$ref": "#/$defs/networkGatewayRequest"
     }
   ],
   "$defs": {
@@ -190,7 +196,9 @@
             "fixture",
             "dependency_override",
             "fault_profile",
-            "hook"
+            "hook",
+            "route_test_entry",
+            "debugger_edit"
           ]
         },
         "intervention_id": {
@@ -631,7 +639,11 @@
           "type": "string"
         },
         "role": {
-          "type": "string"
+          "enum": [
+            "observer",
+            "controller",
+            "owner"
+          ]
         }
       },
       "additionalProperties": false
@@ -670,6 +682,17 @@
         "expires_at_utc": {
           "type": "string",
           "format": "date-time"
+        },
+        "role": {
+          "enum": [
+            "observer",
+            "controller",
+            "owner"
+          ]
+        },
+        "principal_id": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false
@@ -886,7 +909,9 @@
             "fixture",
             "dependency_override",
             "fault_profile",
-            "hook"
+            "hook",
+            "route_test_entry",
+            "debugger_edit"
           ]
         },
         "intervention_id": {
@@ -927,7 +952,9 @@
             "fixture",
             "dependency_override",
             "fault_profile",
-            "hook"
+            "hook",
+            "route_test_entry",
+            "debugger_edit"
           ]
         },
         "intervention_id": {
@@ -968,7 +995,9 @@
             "fixture",
             "dependency_override",
             "fault_profile",
-            "hook"
+            "hook",
+            "route_test_entry",
+            "debugger_edit"
           ]
         },
         "intervention_id": {
@@ -1009,7 +1038,9 @@
             "fixture",
             "dependency_override",
             "fault_profile",
-            "hook"
+            "hook",
+            "route_test_entry",
+            "debugger_edit"
           ]
         },
         "intervention_id": {
@@ -1050,7 +1081,9 @@
             "fixture",
             "dependency_override",
             "fault_profile",
-            "hook"
+            "hook",
+            "route_test_entry",
+            "debugger_edit"
           ]
         },
         "intervention_id": {
@@ -1091,7 +1124,9 @@
             "fixture",
             "dependency_override",
             "fault_profile",
-            "hook"
+            "hook",
+            "route_test_entry",
+            "debugger_edit"
           ]
         },
         "intervention_id": {
@@ -1137,6 +1172,94 @@
         },
         "enabled": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "capabilityPermissionEvaluated": {
+      "type": "object",
+      "required": [
+        "capability_id",
+        "decision",
+        "permission_state"
+      ],
+      "properties": {
+        "capability_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision": {
+          "enum": [
+            "allow",
+            "deny",
+            "prompt",
+            "unsupported"
+          ]
+        },
+        "permission_state": {
+          "enum": [
+            "not_requested",
+            "prompt_required",
+            "granted",
+            "denied",
+            "revoked",
+            "unsupported"
+          ]
+        },
+        "scope_summary": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "networkGatewayRequest": {
+      "type": "object",
+      "required": [
+        "capability_id",
+        "method",
+        "url_redacted",
+        "decision",
+        "outcome"
+      ],
+      "properties": {
+        "capability_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url_redacted": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision": {
+          "enum": [
+            "allow",
+            "deny_scope",
+            "deny_redirect",
+            "deny_ssrf",
+            "deny_permission"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "rejected",
+            "transport_error",
+            "timed_out",
+            "cancelled",
+            "unsupported"
+          ]
+        },
+        "status_code": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
         }
       },
       "additionalProperties": false

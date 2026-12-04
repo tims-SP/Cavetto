@@ -250,13 +250,11 @@ Remote debugging grants powerful access to live application state. The remote pe
 
 | Role | Permissions |
 |---|---|
-| Observer | Read status, logs, copied snapshots and permitted inspection data |
-| Debug Controller | Request pause, set/remove breakpoints, inspect paused state, step and continue |
-| Session Owner | Grant/revoke controllers, manage target lifecycle and terminate the debug session |
+| `observer` | Read status, logs, copied snapshots and permitted inspection data |
+| `controller` | Single exclusive control role: UI actions, approved Test Control, and interactive Hermes debug control (pause, breakpoints, inspect paused state, step, continue) |
+| `owner` | Grant/revoke controller leases, manage target lifecycle and terminate the debug session |
 
-Only one Debug Controller owns a target at a time. Multiple Observers may inspect permitted snapshots. Controller transfer is explicit and revokes the previous controller's ability to mutate debugger state.
-
-The existing Session Lease remains authoritative. Debug Controller is a scoped capability within that lease, not a parallel ownership system.
+Only one `controller` owns a target at a time across local CLI/Test SDK and remote MCP clients; "Debug Controller" in earlier drafts refers to the `controller` role exercising debugger operations, not a parallel or competing lock. Multiple `observer`s may inspect permitted snapshots. Controller transfer is explicit and revokes the previous controller's ability to mutate UI, Test Control, or debugger state (and if the VM is paused when revoked, immediately enforces the pause-watchdog safe-continue policy).
 
 ### 8.2 Default-deny operations
 
@@ -275,11 +273,11 @@ Local-variable writes and expression evaluation can execute user code, trigger g
 
 ### 8.3 Authentication, authorization and audit
 
-- HTTPS protects the remote MCP transport; a trusted deployment may terminate TLS at its reverse proxy.
+- HTTPS protects the remote MCP transport; a trusted deployment may terminate TLS at its reverse proxy, and single-host/CI verification of `RD3` uses loopback HTTPS (self-signed dev TLS + test Bearer token) without weakening auth/Origin enforcement.
 - MCP authentication uses the deployment's approved OAuth/bearer-token mechanism or an equivalent strong credential system.
 - The MCP adapter maps the authenticated principal to a short-lived Development Runtime session capability.
 - Authorization is scoped to target, app generation, role and individual operation family.
-- Observer is the default role; pause/step/breakpoint permissions require explicit grant.
+- `observer` is the default role for remote connections; pause/step/breakpoint (`controller`) permissions require explicit `owner` grant. (Local loopback/stdio development launches may issue a local `owner`/`controller` token explicitly.)
 - Every command and state transition records principal, Agent/client identity, target, operation ID, pause ID, origin and result.
 - Tokens and sensitive local values are redacted from logs and Trace.
 - Remote access is opt-in, disabled for Release builds and revocable by the target owner.
@@ -292,7 +290,8 @@ Local-variable writes and expression evaluation can execute user code, trigger g
 | MCP transport lost | Target app follows pause-lease policy; active pause enters disconnect grace/watchdog |
 | Agent client process exits | Release its controller lease; invalidate its transport subscriptions |
 | Target app exits | Emit target-exited event; invalidate all VM, frame, scope and object handles |
-| App reload/restart | Increment app generation; require fresh attach and fresh capabilities |
+| App hot reload (same process) | Increment app generation; preserve logical Session and active `controller` lease while invalidating stale `pause_id`, frame/scope, and element handles |
+| Full process restart | Create new Runtime Process Instance and app generation; require fresh attach and lease reacquisition |
 | Hermes lacks debugger support | Report scope/debugger capability unavailable; ordinary UI observe may remain available |
 | HBC lacks lexical metadata | Stack/source location may remain available; locals report unavailable/not-captured |
 | Pause request cannot reach a safe point | Stay pending until deadline, then return timed_out; do not fabricate a pause |

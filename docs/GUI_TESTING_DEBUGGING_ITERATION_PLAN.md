@@ -270,42 +270,42 @@ This section is the accepted execution-order amendment to the existing [P0-P9 pl
 | Order | Existing phase | Focus | Exit evidence |
 |---|---|---|---|
 | A | P0 | Freeze Host Contract and core identity/revision semantics | every required node/property/event mapped or explicitly unsupported |
-| B | P1 | Real GPUI Framework Host Renderer | complete Svelte Scene rendered; actual bounds and frame evidence |
-| C | P2 | Bidirectional Hermes event bridge | real host click invokes original Svelte callback and produces state/Scene/frame update |
-| D | P3 | Svelte then Solid conformance | same host and semantic operations work in both |
+| B | P1 | Real GPUI Framework Host Renderer | complete Solid Scene rendered (`NodeHostState`, bounds, frame evidence) |
+| C | P2 | Bidirectional Hermes event bridge | real host click invokes original Solid callback and produces state/Scene/frame update |
+| D | P3 | Solid then Svelte conformance | same host and semantic operations work in both |
 | E | P5 | Rust Agent Runtime observation/action | Rust client observes and operates real app with stage-aware receipts |
 | F | P6 | CLI, session lifecycle and Test Control | composable CLI query/input/wait/assert; fixtures and dependency controls |
 | G | P8 + Development Runtime | Trace, Inspection, Scenario and debugger integration | causal trace and independently replayed scenario |
 | H | P7 | MCP adapter and remote Streamable HTTP | same protocol, permissions and receipts remotely |
 | I | P4, P9 | Vue/React and additional target platforms | framework/platform conformance and explicit capability evidence |
 
-**Sequencing decision:** complete the first Svelte + Solid Runtime vertical slice before implementing Vue and React. The four-framework target remains unchanged; those adapters are not prerequisites for proving the shared Runtime. This avoids expanding the first integration/debugging surface prematurely.
+**Sequencing decision:** complete the first **Solid-first, Svelte-second** Runtime vertical slice (`Button -> Input -> Dialog` UI Kit primitives + Settings/Retry Demo) before implementing Vue and React. The four-framework target remains unchanged; those adapters are not prerequisites for proving the shared Runtime. This avoids expanding the first integration/debugging surface prematurely.
 
 MCP is added after the local protocol and CLI behavior are stable. Remote debugging is not implemented as a separate engine or transport. It uses the target-side MCP Streamable HTTP adapter over HTTPS, mapped to the same Runtime operations. SSH is excluded.
 
 ## 10. First vertical slice and acceptance
 
-Use a small real GPUI Settings application, not a benchmark summary view.
+Create and use a small real GPUI **Settings / Retry / Capability Demo** (`apps/settings-solid` primary, `apps/settings-svelte` second conformance, separate from the `apps/svelte` / `apps/solid` G1–G5 benchmark apps). It combines real form controls (`input`, `checkbox`/`switch`, `button`, `list`, `dialog` overlay), an asynchronous storage/network action with retry, and Capability/Network Gateway authorization.
 
 ### Slice 1: real interaction round trip
 
-1. Render a complete Svelte Settings Scene in GPUI.
+1. Render a complete Solid Settings Scene in GPUI.
 2. Query a Save button by stable ID/semantics.
 3. Trigger input through the actual GPUI Host.
-4. Deliver the original registered Svelte listener in Hermes.
-5. Verify Svelte reactive state change.
+4. Deliver the original registered Solid listener in Hermes.
+5. Verify Solid reactive state change.
 6. Verify a new Scene revision.
 7. Verify the corresponding actual GPUI frame.
 8. Return a stage-aware receipt and correlated evidence.
 
-### Slice 2: asynchronous persistence and failure
+### Slice 2: asynchronous persistence, network & failure
 
 1. Load a declared default Settings Fixture.
-2. Install a controllable Storage Provider.
-3. Click Save through GPUI Host.
-4. Wait for the persistence event.
-5. Assert persisted value and call count.
-6. Repeat with an injected storage failure.
+2. Install controllable Storage and Network Dependency Providers (`D4`) alongside Capability/Gateway scope checks.
+3. Click Save/Sync through GPUI Host.
+4. Wait for the persistence/network event.
+5. Assert persisted value, Capability audit event, and call count.
+6. Repeat with an injected failure.
 7. Verify error UI and retry behavior.
 8. Save the resulting evidence as a candidate Scenario and replay from independent initial state.
 

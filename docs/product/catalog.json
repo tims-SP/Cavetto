@@ -111,6 +111,18 @@
         "Data, Date & Content Components",
         "Registry & Framework Conformance"
       ]
+    },
+    {
+      "id": "DOM-CAP",
+      "slug": "platform-capabilities",
+      "name": "Platform Capabilities, Permissions & Network Gateway",
+      "summary": "Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native OS capability backends (storage, XDG pickers, credentials, notifications, honest Linux hardware probing), unified AppLifecyclePhase & OS revocation sync, and bounded HTTP/HTTPS Network Gateway.",
+      "doc_path": "docs/product/domains/platform-capabilities.md",
+      "capabilities": [
+        "Capability Registry & Dynamic Permission Engine",
+        "Network Gateway & URL Scope Enforcement",
+        "Host-First OS & Device Capabilities"
+      ]
     }
   ],
   "components": [
@@ -381,6 +393,15 @@
       "owner_domain": "DOM-UIK",
       "source_paths": [],
       "summary": "Shared component contract, visual, interaction and lifecycle test vectors."
+    },
+    {
+      "id": "CMP-CAPABILITY-GATEWAY",
+      "name": "gpui-capability-gateway crate (planned)",
+      "kind": "planned",
+      "status": "planned",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [],
+      "summary": "Unified Rust Capability Registry, Dynamic Permission Engine, persistent grant store, async GPUI prompt/OS-revocation sync, AppLifecyclePhase resource cleanup, Host-first native OS/device adapters, and Network Gateway."
     }
   ],
   "contracts": [
@@ -599,6 +620,24 @@
       "path": "docs/ui-kit/UPSTREAM_BASELINE.md",
       "version": "0.1",
       "summary": "Reproducible upstream selection, pinning, source provenance, licensing and update policy."
+    },
+    {
+      "id": "CTR-PLATFORM-NATIVE-API",
+      "name": "Platform Native API & Capability Permission Contract",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/PLATFORM_NATIVE_API_DESIGN.md",
+      "version": "0.1",
+      "summary": "Host-first native OS API design, unified Rust Capability Registry, Dynamic Permission Engine, honest unsupported hardware probing, async prompt/stream handles, and AppLifecyclePhase synchronization."
+    },
+    {
+      "id": "CTR-NETWORK-GATEWAY",
+      "name": "GPUI Network Gateway Boundary",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/NETWORK_GATEWAY_DESIGN.md",
+      "version": "0.1",
+      "summary": "Controlled HTTP/HTTPS application egress gateway with default-deny URL scopes, redirect re-authorization, loopback/SSRF isolation, and capability audit logging."
     }
   ],
   "features": [
@@ -827,7 +866,9 @@
           "FTR-SCN-002",
           "FTR-INP-001"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-UIK-008"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -867,7 +908,9 @@
           "FTR-SCN-002",
           "FTR-INP-001"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-UIK-008"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -985,7 +1028,7 @@
       "title": "GPUI Framework Host Renderer",
       "domain": "DOM-SCN",
       "capability": "GPUI Host Rendering",
-      "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render complete interactive framework UIs in GPUI.",
+      "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render complete interactive Solid (primary) and Svelte (second) UIs in GPUI with persistent NodeHostState.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -1007,7 +1050,11 @@
           "FTR-SCN-004",
           "FTR-INP-001",
           "FTR-FRM-005",
-          "FTR-FRM-006"
+          "FTR-FRM-006",
+          "FTR-CAP-001",
+          "FTR-UIK-004",
+          "FTR-UIK-005",
+          "FTR-UIK-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1017,7 +1064,8 @@
         "CMP-HOST-RENDERER"
       ],
       "contracts": [
-        "CTR-HOST-CONTRACT-0.1"
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UIK-PRIM-0.1"
       ],
       "verified_by": [],
       "evidence": [],
@@ -1046,7 +1094,9 @@
         ],
         "enables": [
           "FTR-INP-001",
-          "FTR-OBS-004"
+          "FTR-OBS-004",
+          "FTR-UIK-005",
+          "FTR-UIK-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1115,8 +1165,8 @@
       "title": "Bidirectional Hermes Event Bridge",
       "domain": "DOM-INP",
       "capability": "Host-to-Hermes Event Bridge",
-      "summary": "Typed GPUI host pointer/keyboard/text/scroll event normalization routed from real GPUI elements back to Hermes framework listeners.",
-      "complexity": "simple",
+      "summary": "Typed GPUI host Target+Bubble event normalization, pointer capture, Dual JSI channel, and versioned Mutation::Event dispatch from real GPUI elements back to Hermes listeners.",
+      "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "not_started",
@@ -1138,7 +1188,11 @@
           "FTR-INP-004",
           "FTR-FRM-005",
           "FTR-FRM-006",
-          "FTR-TST-002"
+          "FTR-TST-002",
+          "FTR-CAP-001",
+          "FTR-UIK-004",
+          "FTR-UIK-005",
+          "FTR-UIK-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1280,8 +1334,8 @@
       "title": "Runtime Session & App Generation Lease",
       "domain": "DOM-DEV",
       "capability": "Session & Lease Management",
-      "summary": "Logical Development Session spanning Runtime Process Instances, App Generations across rebuilds, and fenced Observer/Controller/Owner leases.",
-      "complexity": "simple",
+      "summary": "Logical Development Session spanning Runtime Process Instances, fresh Hermes VM recreation per App Generation on reload, and hierarchical Observer < Controller < Owner leases separated from SQLite fencing_token.",
+      "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "not_started",
@@ -1303,7 +1357,8 @@
           "FTR-TST-003",
           "FTR-TST-004",
           "FTR-IFC-001",
-          "FTR-OBS-005"
+          "FTR-OBS-005",
+          "FTR-CAP-001"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1437,8 +1492,8 @@
       "title": "Hermes Scope Debugger",
       "domain": "DOM-DEV",
       "capability": "Execution Scope Debugging",
-      "summary": "Opt-in DebuggerAPI/AsyncDebuggerAPI pause, lexical scope, local/closure variable inspection, and source mapping gated by D0 proof.",
-      "complexity": "simple",
+      "summary": "Opt-in DebuggerAPI/AsyncDebuggerAPI pause under the unified Controller lease, generation-scoped lexical scope/closure inspection, and source mapping gated by D0 proof.",
+      "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "not_started",
@@ -1643,7 +1698,7 @@
       "domain": "DOM-TST",
       "capability": "Scenario Authoring & Replay",
       "summary": "Declarative Scenario IR, trace-to-scenario promotion, independent initial state replay, multi-outcome assertions, and evidence integrity.",
-      "complexity": "simple",
+      "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "not_started",
@@ -1747,7 +1802,10 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-OBS-003"
+          "FTR-OBS-003",
+          "FTR-CAP-001",
+          "FTR-CAP-002",
+          "FTR-CAP-003"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1859,7 +1917,7 @@
       "domain": "DOM-OBS",
       "capability": "Persistent Evidence Storage",
       "summary": "Runtime-owned local SQLite database (event_records, spans/causal_links projections, observations, content-addressed artifacts, DB0-DB5).",
-      "complexity": "simple",
+      "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "not_started",
@@ -1889,7 +1947,8 @@
           "FTR-TST-001",
           "FTR-TST-002",
           "FTR-TST-003",
-          "FTR-TST-005"
+          "FTR-TST-005",
+          "FTR-CAP-001"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1997,7 +2056,7 @@
       "domain": "DOM-IFC",
       "capability": "Agent & Developer Entrypoints",
       "summary": "MCP tool server and target-side authenticated HTTPS Streamable HTTP endpoint reusing the single Runtime protocol and Session Leases.",
-      "complexity": "simple",
+      "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "not_started",
@@ -2511,7 +2570,7 @@
       "title": "GPUI Native UI Primitive Contract",
       "domain": "DOM-UIK",
       "capability": "Native Component Primitives",
-      "summary": "Define reusable host requirements and ownership for native layout, overlay, focus, input, collection, scroll, animation and lifecycle behavior.",
+      "summary": "Define reusable host requirements and ownership for NodeHostState, layout, exit-retained overlay_scope, focus, input epoch guard, virtual_list, AnimationTrack, CustomPaint/Surface and lifecycle behavior.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -2540,7 +2599,8 @@
       ],
       "contracts": [
         "CTR-UIK-PRIM-0.1",
-        "CTR-UIK-ARCH-0.1"
+        "CTR-UIK-ARCH-0.1",
+        "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [],
       "evidence": [],
@@ -2750,6 +2810,126 @@
       "verified_by": [],
       "evidence": [],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+    },
+    {
+      "id": "FTR-CAP-001",
+      "title": "Capability Registry & Dynamic Permission Engine",
+      "domain": "DOM-CAP",
+      "capability": "Capability Registry & Dynamic Permission Engine",
+      "summary": "Default-deny Rust Capability Registry, permission state machine (not_requested/prompt_required/granted/denied/revoked/unsupported), persistent grant store, async non-blocking GPUI prompt, OS revocation sync, AppLifecyclePhase handle teardown, and capability.permission.evaluated audit records.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "CAP0"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-OBS-002",
+          "FTR-OBS-005",
+          "FTR-SCN-002",
+          "FTR-INP-001"
+        ],
+        "enables": [
+          "FTR-CAP-002",
+          "FTR-CAP-003"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-CAPABILITY-GATEWAY"
+      ],
+      "contracts": [
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Core Rust security kernel implemented first on Linux, then shared across P9 targets."
+    },
+    {
+      "id": "FTR-CAP-002",
+      "title": "GPUI Network Gateway & Scope Enforcement",
+      "domain": "DOM-CAP",
+      "capability": "Network Gateway & URL Scope Enforcement",
+      "summary": "Controlled HTTP/HTTPS application egress (reqwest native / Fetch Web) enforcing default-deny host-locked URL scopes, per-redirect re-authorization, loopback/private-network SSRF isolation, bounded response streams, and network.gateway.request audit evidence.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "CAP1"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-CAP-001",
+          "FTR-OBS-002"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-CAPABILITY-GATEWAY"
+      ],
+      "contracts": [
+        "CTR-NETWORK-GATEWAY",
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Linux reqwest gateway first; Fetch adapter and mobile transports in P9."
+    },
+    {
+      "id": "FTR-CAP-003",
+      "title": "Host-First Linux Native Capabilities & Honest Support Probing",
+      "domain": "DOM-CAP",
+      "capability": "Host-First OS & Device Capabilities",
+      "summary": "Host-first native Linux backends for storage, XDG Desktop Portal pickers, credentials, clipboard, notifications, OS health, and real V4L2/PipeWire/BlueZ/GeoClue2/sysfs probing that honestly reports unsupported when hardware is absent without fabricating fake readings.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "CAP2",
+        "P9"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-CAP-001",
+          "FTR-OBS-002"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-UIK-006"
+        ]
+      },
+      "implemented_by": [
+        "CMP-CAPABILITY-GATEWAY"
+      ],
+      "contracts": [
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Linux Host-first backends first; Windows/macOS/Android/iOS hardware backends in P9."
     }
   ]
 }

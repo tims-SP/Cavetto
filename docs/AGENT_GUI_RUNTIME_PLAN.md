@@ -109,13 +109,13 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 - keep benchmark instrumentation separate from production Host Renderer.
 
 **Deliverables:**
-- a dedicated Rust crate/module, proposed name gpui-framework-host;
-- native live app renders a complete Svelte Scene using GPUI;
+- a dedicated Rust crate/module, proposed name `gpui-framework-host`, inside the unified Zed `v1.30.2` Cargo workspace;
+- native live app renders a complete **Solid** Scene using GPUI with persistent Rust-side `NodeHostState` (focus, scroll, input epoch guard, exit-retained overlays, animation tracks, and `CustomPaint`/`Surface` nodes);
 - Scene revision to GPUI geometry map.
 
 **Gate:**
 - Visible interface corresponds to the complete framework Scene.
-- Text, nested containers, button, input and scroll behavior render correctly.
+- Text, nested containers, button, input, `virtual_list`, overlay, and scroll behavior render correctly.
 - Bounds correspond to actual rendered elements and correct Scene revision.
 - No benchmark-specific hardcoded field extraction exists in the Host Renderer.
 
@@ -124,10 +124,10 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 **Problem:** Existing JSI bridge sends mutations Hermes → Rust only. Listener closures remain in Hermes, and direct JS dispatch bypasses actual GPUI host input.
 
 **Work:**
-- design typed GPUI host event → Scene node → Hermes event command;
-- preserve listener add/remove and node disposal;
+- design typed GPUI host event → Scene node → Hermes event command (Target + Bubble with pointer capture and versioned `Mutation::Event`);
+- preserve listener add/remove, node disposal, and Generation-scoped teardown;
 - route events from actual GPUI host elements;
-- implement thread-affine Hermes command queue to prevent runtime re-entry while HBC evaluation is active;
+- implement thread-affine Hermes command queue to prevent runtime re-entry while HBC evaluation is active, plus the TypedArray/binary side-channel for high-frequency events/streams/animations alongside JSON batches;
 - define pointer, keyboard, text, focus, scroll and form event normalization;
 - define framework flush/commit completion signal;
 - return event delivery and Scene commit receipts;
@@ -139,23 +139,23 @@ The native benchmark view is a benchmark/summary view, not the framework Host Re
 - documented callback lifecycle and thread ownership.
 
 **Gate:**
-- Clicking a GPUI-rendered Svelte button invokes its original Svelte callback in Hermes.
-- Svelte reactive state changes and emits Scene mutations.
+- Clicking a GPUI-rendered Solid button invokes its original Solid callback in Hermes.
+- Solid reactive state changes and emits Scene mutations.
 - Rust commits a new Scene revision.
 - GPUI renders the updated value.
-- Acceptance path does not call the direct JS dispatchEvent helper.
+- Acceptance path does not call the direct JS `dispatchEvent` helper.
 
-### P3 — Framework Host conformance: Svelte then Solid
+### P3 — Framework Host conformance: Solid first, Svelte second
 
 **Problem:** Validate the shared Host contract against more than one framework before freezing the boundary.
 
 **Work:**
-- implement a real Svelte application against Host Renderer;
-- verify mount/update/unmount, listener lifecycle, nested layout, form controls, list insert/move/remove;
-- port the same app/interaction cases to Solid;
+- implement a real Solid application (and UI Kit conformance components) against Host Renderer;
+- verify mount/update/unmount, listener lifecycle, nested layout, form controls, overlays, `virtual_list`, and list insert/move/remove;
+- port the same app/interaction cases to Svelte;
 - compare behavior and diagnostics without framework internals in Agent Runtime.
 
-**Deliverables:** Svelte and Solid live applications on the same GPUI Host and shared conformance evidence.
+**Deliverables:** Solid (primary) and Svelte (second) live applications on the same GPUI Host and shared conformance evidence.
 
 **Gate:** Same semantic observations and user actions work in both frameworks. No framework-specific code is added to Agent Runtime or GPUI Host Renderer.
 
@@ -426,19 +426,19 @@ Detailed design and acceptance gates: [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBU
 
 The first vertical slice is not a GPUI-native test button and not a Scene JSON smoke test.
 
-1. Run the existing Svelte application inside Hermes.
-2. Render its complete shared Scene through the new GPUI Framework Host Renderer.
+1. Run the existing **Solid** application inside Hermes.
+2. Render its complete shared Scene through the new GPUI Framework Host Renderer (with Rust `NodeHostState`).
 3. Display actual nested content and interactive controls in the GPUI window.
 4. Agent Runtime observes the real rendered Scene and bounds.
 5. A click reaches the GPUI host element.
-6. Host event bridge routes to the original Svelte callback in Hermes.
-7. Svelte updates reactive state and emits mutations.
+6. Host event bridge routes to the original Solid callback in Hermes.
+7. Solid updates reactive state and emits mutations.
 8. Rust commits the next Scene revision.
 9. GPUI renders the updated interface.
 10. Runtime returns updated semantics and actual frame evidence.
-11. Repeat the same contract with Solid before declaring the Host framework-neutral.
+11. Repeat the same contract with **Svelte** before declaring the Host framework-neutral.
 
-Minimum UI coverage: nested container/text, button/counter, text input, scrollable list with insert/move/remove, mount/unmount and listener cleanup.
+Minimum UI coverage: nested container/text, button/counter, text input (with controlled revision guard), overlay/exit retention, `virtual_list`, scrollable list with insert/move/remove, mount/unmount and listener cleanup.
 
 ## 5. Critical path
 
@@ -531,23 +531,30 @@ Design documentation does not pass an implementation gate. Every status changes 
 
 The detailed product model, Runtime contract, test layers, assertion evidence, Host input semantics, Test Control, Trace, Scenario and first vertical-slice acceptance are defined in [GUI_TESTING_DEBUGGING_ITERATION_PLAN.md](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md).
 
-That document is the accepted sequencing amendment to P0-P9. Preserve the existing P-phase IDs and deliverables, but execute the first Runtime vertical slice in this order:
+That document is the accepted sequencing amendment to P0-P9. Preserve the existing P-phase IDs and deliverables, and execute via **spine-first incremental vertical delivery** in this order:
 
-`P0 -> P1 -> P2 -> P3 (Svelte + Solid) -> P5 -> P6 -> P8 / Development Runtime -> P7 -> P4 / P9`.
+`Workspace (root Cargo + Zed v1.30.2) + P0 -> P1 -> P2 -> P3 (Solid primary, Svelte second) -> P5 -> P6 (DB0/DB1/DB4a) -> D1-D7 / P8 (DB2-DB4b) -> D0 / D8 / RD0-RD5 -> P7 (local stdio MCP) -> UIK U0-U6 (Full 50+ shadcn components for Solid & Svelte) -> CAP0-CAP2 (Capability Registry, Dynamic Permissions, Network Gateway, Linux Native Capabilities) -> P4 (Vue + React) & UIK U7-U8 -> P9 (Win/macOS/Web/iOS + Android gpui_android on v1.30.2)`.
 
-In particular, prove the shared Runtime with Svelte and Solid before implementing Vue and React. P4 remains required for the four-framework target, but it is not a prerequisite for the first Agent Runtime vertical slice. MCP remote transport follows the stable local Runtime/CLI protocol and continues to use Streamable HTTP over HTTPS; SSH is excluded.
-
-This is a planning amendment only. It does not mark any runtime phase as implemented or accepted.
-
+In particular:
+- **Linux-first full-stack finish line:** On Linux (Xvfb + Mesa software rendering), deliver the complete stack through `UIK U0–U6`, `CAP0–CAP2`, `P4`, and `UIK U7–U8` using a single unified **Settings / Retry / Capability Demo** (`apps/settings-solid` primary, `apps/settings-svelte` second, plus Vue/React parity in `P4`) while keeping `apps/svelte`/`apps/solid` intact for `G1–G5` benchmarks.
+- **Intermediate Scene & Node State Architecture (`P1–P3` / `U2`):** `gpui-framework-host` maintains persistent Rust `NodeHostState` keyed by `Scene NodeId` (`FocusHandle`, `ScrollHandle`, cursor/selection + input-epoch anti-bounce guard, active `AnimationTrack`s, closing overlay exit snapshots, and native `Surface` bindings), alongside extended `FRAMEWORK_HOST_CONTRACT.md` primitives (`virtual_list`, semantic `overlay_scope`/`anchor_ref`, typed `StyleRecipe`/tokens + interaction states, `AnimationTrack`, `custom_paint`/`surface`), Target+Bubble event dispatch with pointer capture, and the Dual JSI channel (JSON mutation batches for `G1–G5` parity + TypedArray/binary side-channel for high-frequency events/streams/animations).
+- **UI Kit Scope (`UIK U0–U8`):** `U0` pins an immutable `shadcn-ui/ui` commit SHA + per-component metadata/hashes without mirroring the full upstream repo; `U0–U6` covers all 50+ components in `COMPONENT_CATALOG.md` (including Chart, Calendar/Date Picker, Data Table via `virtual_list`, Navigation Menu, and Form) on Solid and Svelte, with `U7–U8` completing Vue/React parity and registry conformance after `P4`.
+- **P7 vs RD3 separation:** `P7` covers local MCP (`stdio` / loopback adapter); `RD3` covers remote MCP `Streamable HTTP over HTTPS` (verifiable on single-host Linux via loopback self-signed TLS + test Bearer token + Origin validation).
+- **Unified Permission & Lease rules + Generation Isolation:** Development Runtime external control uses one hierarchical lease (`observer < controller < owner`), cleanly separated from SQLite multi-process `fencing_token`. Local dev launches issue a usable `owner`/`controller` token; remote endpoints default to `observer`. Hot reload increments `App Generation` while keeping the logical `Session` and active `controller` lease, and **recreates a fresh Hermes VM per `App Generation`** so stale listeners, timers, overlays, hardware handles, and `pause_id`s are dropped automatically.
+- **Cross-platform kernel rule (`P9`):** Keep `gpui-framework-host`, `gpui-agent-runtime`, and `Capability/Gateway` cores platform-independent behind narrow `Transport`, `EvidenceStore`, `FrameCapture`, and `CapabilityBackend` traits. Never write compatibility shims for legacy Android `gpui-pre 0.3.6`; Android cross-platform coverage ports `crates/gpui_android` to Zed `v1.30.2`.
 
 ## 5. Runtime Evidence Event Catalog dependency amendment
 
-The normative record model and schemas are defined in [Runtime Evidence Event Catalog](./RUNTIME_EVIDENCE_EVENT_CATALOG.md) and `schemas/evidence/0.1/`. D4, D5, D6 and P8 MUST consume that shared contract; they must not introduce independent event, Span, Mock-call or Trace formats.
+The normative record model and schemas are defined in [Runtime Evidence Event Catalog](./RUNTIME_EVIDENCE_EVENT_CATALOG.md) and `schemas/evidence/0.1/`. D4, D5, D6, P8, and CAP0–CAP2 MUST consume that shared contract; they must not introduce independent event, Span, Mock-call or Trace formats.
 
-- **D4 Test Control:** emits typed intervention lifecycle Events, Fixture setup/cleanup Spans, Hook invocation Spans, Fault trigger Events and Dependency Call Spans using the common Envelope and Execution Context.
+- **D4 Test Control:** emits typed intervention lifecycle Events, Fixture setup/cleanup Spans, Hook invocation Spans, Fault trigger Events and Dependency Call Spans using the common Envelope and Execution Context (`fault_profile` + `route_test_entry` + `debugger_edit`).
 - **D5 Trace / Span / Operation receipts:** owns the common Execution Context propagation, Span lifecycle, causal links, Operation Span and stage evidence. The Store's `spans` table is a projection of lifecycle records.
 - **D6 Scenario:** consumes the same records and declares required evidence. Scenario Outcome and Evidence Status remain separate; PASS requires all required evidence committed.
 - **P8:** adds trace/scenario query, replay/promotion, retention and DB4b diagnostic bundle/export capability. It does not create a second Trace or Scenario evidence store.
+- **CAP0–CAP2 (Capability Registry, Dynamic Permissions, Network Gateway, Linux Host Capabilities):**
+  - **CAP0:** Build the Rust `Capability Registry`, permission state machine (`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`), persistent grant store, async non-blocking GPUI authorization prompt / Test Control policy, OS permission-revocation sync, unified `AppLifecyclePhase` handle cleanup, and `capability.permission.evaluated` audit logging.
+  - **CAP1:** Implement the [GPUI Network Gateway](./NETWORK_GATEWAY_DESIGN.md) (`reqwest` native client, default-deny URL scopes locked by host/store, per-redirect re-authorization, loopback/private-network SSRF isolation, bounded streaming/cancellation, and `network.gateway.request` audit events).
+  - **CAP2:** Bind Host-First native capabilities from [Platform Capability Inventory](./PLATFORM_CAPABILITY_INVENTORY.md) on Linux (app/file storage, XDG Desktop Portal pickers, secure credentials, clipboard, notifications, OS/env health, plus real OS probes for `V4L2`/`PipeWire`/`cpal`, `BlueZ D-Bus`, `GeoClue2 D-Bus`, `sysfs`/`iio`), while honestly reporting `unsupported` when hardware/services are absent (never fabricating fake hardware readings outside explicit `D4` Test Control injection).
 
 ### 5.1 Artifact sequencing amendment
 
@@ -560,4 +567,4 @@ This is a sequencing clarification, not a claim that either capability is implem
 
 ### 5.2 Evidence implementation gates
 
-Schema/document validation does not pass D4/D5/D6 or P6/P8. Acceptance requires executable conformance tests for Span terminal uniqueness/recovery, async context isolation, Test Control provenance, bounded payload safety, persistence failure handling and Scenario PASS evidence integrity.
+Schema/document validation does not pass D4/D5/D6, P6/P8, or CAP0–CAP2. Acceptance requires executable conformance tests for Span terminal uniqueness/recovery, async context isolation, Test Control provenance, bounded payload safety, persistence failure handling, Scenario PASS evidence integrity, and default-deny Capability/Gateway enforcement (plus honest `unsupported` probing).

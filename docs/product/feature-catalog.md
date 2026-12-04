@@ -7,10 +7,10 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 
 ## Summary
 
-- **Domains:** 9
-- **Components:** 22 (9 existing, 13 planned)
-- **Contracts:** 24
-- **Features:** 49 total — Development: `13` implemented, `0` in_progress, `36` not_started, `0` blocked | Verification: `13` verified, `0` partial, `36` not_verified, `0` regressed
+- **Domains:** 10
+- **Components:** 23 (9 existing, 14 planned)
+- **Contracts:** 26
+- **Features:** 52 total — Development: `13` implemented, `0` in_progress, `39` not_started, `0` blocked | Verification: `13` verified, `0` partial, `39` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -126,6 +126,16 @@ In-repository GPUI-native component system adapted from shadcn/ui, including ups
 | `FTR-UIK-007` | GPUI UI Kit Component Registry | Registry & Framework Conformance | `accepted` | `not_started` | `not_verified` | — | `FTR-UIK-004` | `CMP-UIK-REGISTRY` |
 | `FTR-UIK-008` | Cross-Framework UI Kit Conformance | Registry & Framework Conformance | `accepted` | `not_started` | `not_verified` | [Spec](features/FTR-UIK-008-framework-conformance.md) | `FTR-UIK-004`, `FTR-UIK-005`, `FTR-UIK-006`, `FTR-FRM-005`, `FTR-FRM-006` | `CMP-UIK-CONFORMANCE` |
 
+### DOM-CAP — [Platform Capabilities, Permissions & Network Gateway](domains/platform-capabilities.md)
+
+Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native OS capability backends (storage, XDG pickers, credentials, notifications, honest Linux hardware probing), unified AppLifecyclePhase & OS revocation sync, and bounded HTTP/HTTPS Network Gateway.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+| `FTR-CAP-001` | Capability Registry & Dynamic Permission Engine | Capability Registry & Dynamic Permission Engine | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-OBS-002`, `FTR-OBS-005`, `FTR-SCN-002`, `FTR-INP-001` | `CMP-CAPABILITY-GATEWAY` |
+| `FTR-CAP-002` | GPUI Network Gateway & Scope Enforcement | Network Gateway & URL Scope Enforcement | `accepted` | `not_started` | `not_verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
+| `FTR-CAP-003` | Host-First Linux Native Capabilities & Honest Support Probing | Host-First OS & Device Capabilities | `accepted` | `not_started` | `not_verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
+
 ## Components
 
 | Component ID | Name | Kind | Status | Owner | Source Paths |
@@ -152,6 +162,7 @@ In-repository GPUI-native component system adapted from shadcn/ui, including ups
 | `CMP-UIK-COMPONENTS` | GPUI UI Kit Components | `planned` | `planned` | `DOM-UIK` | — |
 | `CMP-UIK-REGISTRY` | GPUI UI Kit Registry | `planned` | `planned` | `DOM-UIK` | — |
 | `CMP-UIK-CONFORMANCE` | GPUI UI Kit Conformance Suite | `planned` | `planned` | `DOM-UIK` | — |
+| `CMP-CAPABILITY-GATEWAY` | gpui-capability-gateway crate (planned) | `planned` | `planned` | `DOM-CAP` | — |
 
 ## Contracts & Schemas
 
@@ -181,3 +192,5 @@ In-repository GPUI-native component system adapted from shadcn/ui, including ups
 | `CTR-UIK-ADAPT-0.1` | GPUI UI Kit Component Adaptation Contract | `spec` | `draft` | `0.1` | `docs/ui-kit/ADAPTATION_CONTRACT.md` |
 | `CTR-UIK-PRIM-0.1` | GPUI UI Kit Native Primitive Requirements | `spec` | `draft` | `0.1` | `docs/ui-kit/NATIVE_PRIMITIVES.md` |
 | `CTR-UIK-UPSTREAM-0.1` | shadcn/ui Upstream Baseline | `spec` | `draft` | `0.1` | `docs/ui-kit/UPSTREAM_BASELINE.md` |
+| `CTR-PLATFORM-NATIVE-API` | Platform Native API & Capability Permission Contract | `spec` | `accepted` | `0.1` | `docs/PLATFORM_NATIVE_API_DESIGN.md` |
+| `CTR-NETWORK-GATEWAY` | GPUI Network Gateway Boundary | `spec` | `accepted` | `0.1` | `docs/NETWORK_GATEWAY_DESIGN.md` |

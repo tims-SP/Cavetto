@@ -1,41 +1,39 @@
 # GPUI Network Gateway Design
 
-- **Status:** Accepted architecture direction; detailed API contract and executable implementation pending
+- **Status:** Accepted architecture; registered under unified `Capability Registry` & `Dynamic Permission Framework`
 - **Authority:** Application-layer HTTP/HTTPS egress boundary for TS/JS running in the GPUI Runtime
 - **Scope:** Native GPUI targets and Web/WASM browser target
-- **Related decision:** [Host-First Platform API Design](./PLATFORM_NATIVE_API_DESIGN.md)
+- **Related decision:** [Host-First Platform API & Capability Authorization Design](./PLATFORM_NATIVE_API_DESIGN.md)
 
 ## 1. Decision summary
 
-Application-layer HTTP/HTTPS requests issued by TS/JS application code must pass through the GPUI Network Gateway. Application code must not bypass this boundary by calling an unrestricted native networking entry point or the browser's raw Fetch API directly.
+Application-layer HTTP/HTTPS requests issued by TS/JS application code must pass through the GPUI Network Gateway, registered as a first-class capability inside the Rust **Capability Registry & Dynamic Permission Framework**. Application code must not bypass this boundary by calling an unrestricted native networking entry point or the browser's raw Fetch API directly.
 
-The Gateway is a deliberately narrow host/security boundary, not a universal cross-platform networking abstraction and not a replacement for platform networking stacks.
+The Gateway is a controlled egress and resource-lifecycle boundary, not a replacement for OS TLS/proxy stacks or browser CORS/CSP policy.
 
-Use different host implementations:
+Use different host implementations behind the Gateway capability:
 
-- **Native targets:** a Rust-owned Gateway backed by a reusable reqwest Client.
+- **Native targets:** a Rust-owned Gateway backed by a reusable `reqwest::Client`.
 - **Web/WASM:** a browser-host Gateway backed by the browser Fetch API.
 
-The JavaScript-facing request shape may be Fetch-oriented where that is useful, but the implementation must preserve native/browser differences, browser security enforcement, platform networking options and host-specific errors. No exact package name, global name, method signature or option schema is frozen by this document.
+Note on Test Control (`D4`) interaction: application-level Stub/Fake/Spy/Fault-Injection overrides operate at declared `D4` dependency ports above or injected alongside the HTTP boundary; real network egress always traverses the Gateway's permission, URL-scope, redirect, and audit enforcement.
 
-Reference Tauri's HTTP plugin for the general JS API → IPC → Rust command → reqwest structure, URL scope concept, cancellation mapping and body-resource lifecycle. This is an implementation reference only: GPUI must not depend on Tauri Runtime or copy its contracts without review.
+Reference Tauri's HTTP plugin for the general JS API → capability command → Rust `reqwest` structure, URL scope concept, cancellation mapping and body-resource lifecycle. This is an implementation reference only: GPUI must not depend on Tauri Runtime or copy its contracts without review.
 
 ## 2. Why a Gateway is required
 
-The Gateway provides one controlled egress point for application HTTP/HTTPS traffic so that the runtime can enforce and audit policy before data leaves the application boundary.
+The Gateway provides one controlled egress point for application HTTP/HTTPS traffic so that the `Capability Registry & Dynamic Permission Engine` can enforce and audit policy before data leaves the application boundary.
 
 Required responsibilities:
 
-1. Apply application/target-scoped URL authorization before dispatch.
+1. Enforce Permission Engine admission (`granted` state + URL Scope) before dispatch; missing grant triggers dynamic prompt/policy failure rather than silent access.
 2. Re-check authorization for every redirect destination before following it.
 3. Bound request and response resource ownership, streaming and cancellation.
 4. Preserve host-specific networking behavior and failure details.
 5. Reuse native connection pools instead of constructing a new HTTP client for every request.
-6. Produce diagnostics that distinguish policy rejection, transport failure, timeout, cancellation and body/resource failure.
+6. Emit redacted `network.gateway.request` and `capability.permission.evaluated` audit events distinguishing policy rejection, transport failure, timeout, cancellation and body/resource failure.
 
-This shared boundary is justified by security and resource-lifecycle requirements. It does not justify flattening every networking feature or unrelated OS service into a universal API.
-
-This decision covers application HTTP/HTTPS traffic. It does not silently authorize direct WebSocket, raw TCP/UDP, QUIC or other transport access. Those transports remain unsupported by this decision and require a separately reviewed host path and policy. Application code must not use an ungoverned raw transport as a way to bypass the HTTP/HTTPS Gateway; until a transport has an approved boundary, it is not part of the supported application network surface.
+This does not authorize direct WebSocket, raw TCP/UDP, QUIC or other non-HTTP transports until separately registered and approved in the `Capability Registry`.
 
 ## 3. Execution paths
 
@@ -112,9 +110,9 @@ The Gateway must report browser policy failures as host/network failures with th
 
 ## 6. URL scope and redirect authorization
 
-URL Scope is a required security boundary for application requests.
+URL Scope is a required security boundary enforced by the Rust **Capability Registry & Dynamic Permission Engine**.
 
-Before dispatch, the Gateway must verify the request against the active application's granted scope. The exact configuration schema is intentionally not frozen here, but the authorization model must be capable of constraining at least:
+Before dispatch, the Gateway must verify the request against the active application's granted scope in the Runtime-owned Permission Store (static app manifest / host configuration plus any dynamic user-approved grants). JS/TS application code may request a capability or URL scope, but **cannot write, forge, or self-approve scopes** in the Permission Store. The authorization model must constrain at least:
 
 - scheme;
 - hostname, with strict label-boundary matching rather than unsafe substring matching;
@@ -122,7 +120,7 @@ Before dispatch, the Gateway must verify the request against the active applicat
 - path boundary;
 - HTTP method.
 
-A wildcard or broader grant must be explicit, reviewable and auditable. Missing scope means deny, not unrestricted access.
+A wildcard or broader grant must be explicit, reviewable and auditable. Missing scope or `not_requested`/`denied` permission state means deny (or prompt when interactive), never unrestricted access.
 
 ### 6.1 Redirects
 

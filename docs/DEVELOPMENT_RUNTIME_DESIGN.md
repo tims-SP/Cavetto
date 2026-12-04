@@ -267,7 +267,7 @@ A narrowly scoped compile-time instrumentation fallback may be considered only f
 
 Remote debugging is a transport/access capability over this same Development Runtime, not a second VM debugger or a separate server. A remote Agent must be able to attach to a selected application generation, request an asynchronous pause, receive a real paused event, inspect copied call-stack/scope/local snapshots, step and continue, and correlate the stop with the shared Trace. D0's synchronous observer is only the engine-feasibility proof; it does not provide a remotely controllable paused session.
 
-The first remote topology uses a target-side MCP adapter exposed through MCP Streamable HTTP over HTTPS. A remote Agent connects to that MCP endpoint; the adapter maps tool calls to the same Rust Development Runtime operations used locally. If the internal app Runtime endpoint is process-separated, it remains loopback-only. MCP authentication is mapped to the Runtime's target/app-generation authorization, Session Lease and distinct Observer, Debug Controller and Session Owner permissions. Only one Debug Controller may own execution control at a time. No raw Hermes/CDP port is exposed.
+The first remote topology uses a target-side MCP adapter exposed through MCP Streamable HTTP over HTTPS. A remote Agent connects to that MCP endpoint; the adapter maps tool calls to the same Rust Development Runtime operations used locally. If the internal app Runtime endpoint is process-separated, it remains loopback-only. MCP authentication is mapped to the Runtime's target/app-generation authorization, Session Lease and distinct `observer`, `controller`, and `owner` permissions (`controller` unifies UI, Test Control, and Hermes pause/step control). Only one `controller` may own execution control at a time. No raw Hermes/CDP port is exposed.
 
 Pause, step, breakpoint and resume requests must be dispatched on the Hermes owner thread. Only explicitly thread-safe AsyncDebuggerAPI methods may be called from a foreign thread. A pause lease and target-owned watchdog prevent a lost network connection from leaving the VM paused indefinitely. Pause-scoped frame/scope selectors are opaque IDs and are invalidated on resume, detach, target exit or app-generation change. The Agent receives bounded copies of values, never `ProgramState`, frame pointers or JSI handles. Arbitrary evaluation, local-variable writes, shell/filesystem access and unrestricted heap serialization are excluded from the first remote debugger.
 
@@ -464,15 +464,15 @@ No entry point may implement a different interpretation of an operation. Interfa
 
 A live application Session can have multiple observers but only one active controller by default.
 
-- **Observer:** read-only inspection and evidence access.
-- **Controller:** UI actions and approved Test Control changes.
-- **Owner:** session lifecycle, app generation and lease transfer.
+- **Observer:** read-only UI/state inspection, logs, trace, and evidence access.
+- **Controller:** single exclusive control role covering UI actions, approved Test Control changes, and Hermes pause/step/breakpoint debugging (no separate competing `Debug Controller` lock).
+- **Owner:** session lifecycle, app generation, and lease grant/transfer/revocation.
 
-Lease acquisition and transfer are explicit. Concurrent control attempts are rejected or queued according to a documented policy; silent last-writer-wins behavior is not allowed.
+Keep client-level Session Leases strictly distinct from SQLite multi-process `fencing_token` serialization. On hot reload (same Runtime Process Instance, new App Generation), the logical Session and active `Controller` lease persist while old `pause_id`s, object handles, and UI element references become stale. Lease acquisition and transfer are explicit; silent last-writer-wins behavior is not allowed.
 
 ### 8.2 Test SDK
 
-The Test SDK is a client API over the same protocol, not a new widget-testing framework inside Hermes. Its structured operations should map directly to the common command model.
+The Test SDK is a client API over the same protocol (Rust core client library plus thin TypeScript/Node binding over the shared endpoint), not a new widget-testing framework inside Hermes. Its structured operations should map directly to the common command model.
 
 Tests may use ordinary programming-language control flow. Structured SDK calls are convertible to Scenario IR; arbitrary loops, calculations and custom logic may remain as named code extensions. Conversion must report complete, partial or unsupported coverage rather than silently dropping logic.
 
@@ -596,6 +596,8 @@ The Persistent Evidence Store scope is Project + Target Environment, not a Runti
 
 Build flags and bytecode compiler options must be verified against the exact pinned Hermes fork. This table defines product behavior, not unverified compiler switches.
 
+In addition, `tools/build.mjs` MUST separate `release` builds (`minify: true`, `svelte dev: false`) from `dev`/`debug` builds (`minify: false`, source maps enabled, `svelte dev: true` where supported) so `D2` inspection adapters and `D0/D8` `-Og -Xg3` scope debugging preserve real variable and component names.
+
 Test builds should preserve production-like optimization unless a scenario explicitly requires debug metadata. Every observation reports its build profile and capability set.
 
 ## 13. Proposed implementation milestones
@@ -631,16 +633,16 @@ D0 starts early because it is the largest technical uncertainty. D1 and D3 can b
 
 ## 14. End-to-end acceptance scenario
 
-Use a realistic player retry workflow to validate the whole system after the required Host Runtime gates exist.
+Use the unified **Settings / Retry / Capability Demo** (`apps/settings-svelte` and `apps/settings-solid`, separate from `apps/svelte`/`apps/solid` G1–G5 benchmarks) to validate the whole system after the required Host Runtime gates exist:
 
-1. Start a development Session and acquire the Controller lease.
-2. Prepare a user and playlist through Fixture.
-3. Configure a typed audio-output Mock to fail once and succeed on retry.
-4. Use the real GPUI UI action to click Play.
+1. Start a development Session and acquire the `Controller` lease.
+2. Prepare initial settings/user state through Fixture, and configure Capability/Network Gateway permissions.
+3. Configure a typed Storage/Network dependency override (`D4`) to fail once and succeed on retry.
+4. Use the real GPUI UI action to edit an input, toggle a setting, and click Save/Sync.
 5. Verify the original framework callback is delivered through Hermes.
-6. Inspect the relevant component, registered player module and supported execution scope.
-7. Watch playback state and collect all independent outcome assertions.
-8. Verify Mock call history and any registered error Hook.
+6. Inspect the relevant component, registered module provider and supported execution scope.
+7. Watch state changes and collect all independent outcome assertions.
+8. Verify dependency call history, Capability/Gateway audit events, and any registered error Hook.
 9. Verify the error UI through Scene semantics and actual GPUI frame evidence.
 10. Trigger Retry through the real UI.
 11. Verify recovered domain state, Scene revision, frame and dependency call count.
@@ -688,7 +690,7 @@ The Development Runtime extends the existing Agent GUI architecture. It must reu
 
 - `element.schema.json` defines semantic UI elements, identity, role, states, actions, bounds and children.
 - `snapshot.schema.json` defines a revisioned semantic UI snapshot and its event-stream reference.
-- `event.schema.json` defines the GCP observation event envelope, including stream/producer/clock identity, sequence, source, application instance, revision and correlation fields.
+- `event.schema.json` defines the GCP observation event envelope, including stream/producer/clock identity, sequence, source, application instance, revision and correlation fields. (Legacy `probe`/`driver` `source` values in `gcp/0.1/event.schema.json` are retained only for 0.1 schema compatibility; active runtime events use `schemas/evidence/0.1/`.)
 
 These schemas describe the UI-facing semantic projection and its observation stream. They are not a general application object-inspection schema, a Hermes execution trace schema, a Mock/Hook protocol or a Scenario format.
 
@@ -737,7 +739,7 @@ CLI, MCP and Test SDK access the same bounded Runtime query protocol. Remote cli
 The complete identity model, SQLite multi-process concurrency profile, logical schema, GCP event mapping, record-loss semantics, result-state separation, platform strategy, retention rules and DB0–DB5 ownership mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). That document is the detailed authority for storage implementation. Its design status does not imply that the store is implemented.
 
 
-## 10. Runtime Evidence Event Catalog contract
+## 18. Runtime Evidence Event Catalog contract
 
 The normative Runtime record contract is [Runtime Evidence Event Catalog](./RUNTIME_EVIDENCE_EVENT_CATALOG.md), with JSON Schemas under `schemas/evidence/0.1/`. It supersedes the conceptual `RuntimeEvent` shape in Section 6 wherever that example permits `payload: unknown` or combines actor/channel/intervention in a single `origin` field.
 
