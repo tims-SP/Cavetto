@@ -35,6 +35,7 @@ The official [shadcn/ui Components page](https://ui.shadcn.com/docs/components) 
 | Item | list item composition | Base |
 | Kbd | typography and platform key labels | Base |
 | Label | control association | Form |
+| Marker | compact state/status marker | Base |
 | Native Select | explicit platform-native control behavior | Input |
 | Progress | determinate/indeterminate progress | Input |
 | Radio Group | selection and roving focus | Input |
