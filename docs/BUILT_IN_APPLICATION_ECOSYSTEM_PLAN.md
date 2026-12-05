@@ -293,6 +293,7 @@ The follow-up contracts cover:
 7. **Application authorization:** caller/provider identity, Feature/Operation scope, Model/Entity/Resource scope, user intent, revocation, and audit.
 8. **Composition:** Composition Blueprint, typed ports, Model Mapping/Transformation, temporary and saved compositions.
 9. **Provider lifecycle:** application instances, operation/task lifecycle, availability, teardown, and recovery.
+10. **Task & Event delivery:** provider-owned Task state machine, cancellation acknowledgement, Task lifetime, typed Domain Events, push subscriptions, cursor/replay/resynchronization, and bounded backpressure. See [Application Task & Event Delivery Design](./APPLICATION_TASK_EVENT_DESIGN.md).
 
 These contracts use existing Host-first permission and lifecycle mechanisms where appropriate. They do not turn the Runtime into an OS IPC compatibility layer, nor require every Model to expose generic CRUD.
 
@@ -320,7 +321,8 @@ The sequence reduces uncertainty before expanding the built-in product portfolio
 
 ### Phase D — Define application invocation, data models, and resource exchange
 
-- Specify Query/Command/Event/Task, Invocation Session, EntityRef, ResourceRef, projections, collections, streams, and lifecycle.
+- Specify Query/Command/Event/Task and Invocation Session contracts, including Task state transitions, cancellation, Event stream delivery, cursor-based recovery, and bounded push subscriptions.
+- Specify EntityRef, ResourceRef, projections, collections, and bounded streams.
 - Keep application Feature authorization separate from OS Host Capability permission. A provider's network/filesystem work uses the Host Capability Registry; A-to-B calls do not use OS IPC.
 
 ### Phase E — Prove a narrow vertical slice
