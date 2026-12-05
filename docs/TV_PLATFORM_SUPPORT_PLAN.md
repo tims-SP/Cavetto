@@ -175,7 +175,7 @@ Do not hard-code a single resolution or assume every TV is exactly 1920×1080. T
 
 - Implement against the official gpui_android backend on Zed v1.30.2 after the P9 backend convergence gate.
 - Preserve D-pad, center/enter, back, key repeat and long-press details through the Android host input path.
-- Add Android TV manifest declarations, Leanback launcher entry, localized banner/icon assets and TV-specific resource/configuration handling.
+- Add the Android TV manifest declarations: android.software.leanback (required=false when the same app also targets handheld Android), android.hardware.touchscreen (required=false), a CATEGORY_LEANBACK_LAUNCHER intent filter, and android:banner resources. Add localized banner/icon assets and TV-specific resource/configuration handling.
 - If one package supports both mobile and TV, declare Leanback support as optional and touchscreen as not required; avoid making phone installation unavailable.
 - Review manifest permissions and implied hardware requirements so camera, microphone and other phone-only features do not exclude TV devices.
 - Use the shared Host focus model; do not implement a parallel Android-only focus graph.
@@ -199,7 +199,7 @@ Official Android references:
 - Add explicit tvOS target dispatch and platform identity; do not silently report tvOS as iOS.
 - Reuse the iOS UIKit/Metal implementation only where tvOS SDK and runtime availability are confirmed.
 - Separate tvOS-specific application lifecycle, window/surface initialization, input, text-entry and capability behavior from iOS-only behavior.
-- Prototype native focus integration for GPUI-drawn controls. Compare focus proxies/custom focus environments with a GPUI-managed path driven by native remote events.
+- Prototype native focus integration for GPUI-drawn controls. First test native focus-proxy UIViews mapped to Scene nodes, with UIKit focus updates synchronized back into the GPUI Host. Test a custom focus environment only if proxy mapping proves unsuitable; do not assume the app can programmatically drive UIKit's directional Focus Engine.
 - Handle Siri Remote directional navigation, selection, back/menu and touch-surface gestures only where available in the supported tvOS versions.
 - Validate on-screen keyboard/search entry, focus restoration, app suspension/resumption and controller attachment/disconnection.
 - Produce a tvOS application bundle with the correct SDK, signing and provisioning configuration.
