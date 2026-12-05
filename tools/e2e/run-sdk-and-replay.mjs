@@ -84,10 +84,20 @@ try {
 
   console.log(JSON.stringify({ ok: true, endpoint: ready.endpoint, replays: 20, eventsRecorded: tr.data.events.length }));
 } finally {
-  if (process.platform === "win32") {
-    appProc.kill();
-  } else {
-    appProc.kill("SIGTERM");
+  if (!appProc.killed && appProc.exitCode === null) {
+    if (process.platform === "win32") {
+      appProc.kill();
+    } else {
+      appProc.kill("SIGTERM");
+    }
+    await Promise.race([
+      new Promise((resolve) => appProc.once("exit", resolve)),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]);
   }
-  fs.rmSync(dataDir, { recursive: true, force: true });
+  try {
+    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  } catch {
+    // Best-effort temp dir cleanup on Windows file locks
+  }
 }
