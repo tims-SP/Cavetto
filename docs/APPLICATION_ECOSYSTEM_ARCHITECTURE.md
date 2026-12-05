@@ -4,6 +4,7 @@
 - **Scope:** Application identity, feature contracts, provider-owned operations and surfaces, application data models, in-runtime data exchange, and composition inside one GPUI Runtime Program
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](./BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - **Related runtime boundaries:** [Agent-Native GPUI Framework Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md), [Host-first Platform API](./PLATFORM_NATIVE_API_DESIGN.md), [Network Gateway](./NETWORK_GATEWAY_DESIGN.md), [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md), [GPUI UI Kit](./ui-kit/README.md)
+- **Task/Event contract:** [Application Task & Event Delivery Design](./APPLICATION_TASK_EVENT_DESIGN.md)
 
 ## 1. Purpose
 
@@ -250,11 +251,11 @@ A Feature Contract should describe:
 - Surface and Component declarations;
 - input and output schemas;
 - EntityRef, ResourceRef, TaskRef, and ArtifactRef semantics where used;
-- Events and subscription rules;
+- Event schemas, stream identity/ordering, delivery class, retention, and subscription/recovery rules;
 - typed errors and recoverability;
 - permission scopes and user-confirmation requirements;
 - declared side effects and idempotency behavior;
-- cancellation and concurrency semantics;
+- Task lifecycle, cancellation acknowledgement, Task lifetime, and concurrency semantics;
 - lifecycle and availability requirements.
 
 The contract describes public behavior, not the provider's internal database, encryption format, framework internals, or private service graph.
@@ -336,6 +337,14 @@ A result should state what actually happened, for example:
 - an upload task failed and expose a recoverable failure class.
 
 Do not report success merely because the UI closed or a request was accepted.
+
+### 6.5 Task and Event delivery
+
+A short Operation may return a completed typed result. Work that continues beyond the initial invocation returns a provider-owned TaskRef. The provider owns Task state, cancellation handling, final result, and declared retention/recovery policy; the Runtime provides lifecycle validation, routing, subscriptions, and bounded delivery mechanics.
+
+Task state and Event notifications are not interchangeable. A Task snapshot is authoritative for current work state. Task lifecycle notifications report changes to that Task. Domain Events report application facts such as `file.saved` or `image.edited`. A Task may cause a Domain Event, but neither replaces the other.
+
+The normative lifecycle, cancellation, delivery, cursor, replay, resynchronization, and backpressure contract is defined in [Application Task & Event Delivery Design](./APPLICATION_TASK_EVENT_DESIGN.md).
 
 ## 7. Provider-owned Surfaces and Components
 
@@ -516,7 +525,7 @@ An Event reports a typed fact or state change. An Activity may express who perfo
 
 Entity state answers what is true now; Events answer what happened. Event payloads should carry entity references and bounded change information rather than duplicate entire entities.
 
-Subscriptions need filters, bounded delivery, cancellation, and a defined recovery/resynchronization story. Do not promise lossless infinite in-memory event history.
+Subscriptions need filters, bounded push delivery, cancellation, and a defined recovery/resynchronization story. Do not promise lossless infinite in-memory event history. Application Domain Event streams and Task lifecycle notifications follow [Application Task & Event Delivery Design](./APPLICATION_TASK_EVENT_DESIGN.md); they are separate from Development Runtime evidence Events.
 
 ### 8.11 Drafts, Edit Sessions, and Transactions
 
@@ -882,7 +891,7 @@ The sequence validates the contracts before creating a broad platform ecosystem.
 
 ### Phase C — Provider-owned Operations and resources
 
-- Query/Command/Event/Task semantics.
+- Query/Command/Event/Task semantics, including provider-owned Task lifecycle and push-based Event delivery.
 - Invocation Session.
 - Resource ID/Handle/Lease.
 - Ownership, read/copy/transfer/write transaction.
@@ -937,6 +946,8 @@ Production Automation must remain distinct from the Development Runtime Scenario
 - Semantic data Models are distinct from Resource transport and include entities, relationships, collections, events, drafts, transactions, and context.
 - EntityRef and ResourceRef are separate concepts.
 - The Runtime must support lazy projections, bounded collections, streams, backpressure, cancellation, and resource quotas.
+- Task observation uses a race-free snapshot/cursor/live-stream handshake; it does not rely on polling.
+- Task lifecycle notifications, application Domain Events, and Development Runtime evidence Events remain separate contracts.
 - AI may compose declared provider capabilities but cannot bypass their contracts or permissions.
 - Host OS capabilities remain behind the existing Host Capability Registry.
 
