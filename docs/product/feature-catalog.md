@@ -7,9 +7,9 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 
 ## Summary
 
-- **Domains:** 10
+- **Domains:** 11
 - **Components:** 23 (23 existing, 0 planned)
-- **Contracts:** 26
+- **Contracts:** 27
 - **Features:** 52 total — Development: `52` implemented, `0` in_progress, `0` not_started, `0` blocked | Verification: `52` verified, `0` partial, `0` not_verified, `0` regressed
 
 ## Domains & Features
@@ -136,6 +136,13 @@ Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native O
 | `FTR-CAP-002` | GPUI Network Gateway & Scope Enforcement | Network Gateway & URL Scope Enforcement | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 | `FTR-CAP-003` | Host-First Linux Native Capabilities & Honest Support Probing | Host-First OS & Device Capabilities | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 
+### DOM-ECO — [In-Program Application Ecosystem](domains/application-ecosystem.md)
+
+Logical Applications hosted by one GPUI Runtime Program: package dependencies, Feature invocation, provider-owned Operations and Surfaces, semantic data models, resource exchange, and application composition.
+
+| Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
+|---|---|---|---|---|---|---|---|---|
+
 ## Components
 
 | Component ID | Name | Kind | Status | Owner | Source Paths |
@@ -194,3 +201,4 @@ Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native O
 | `CTR-UIK-UPSTREAM-0.1` | shadcn/ui Upstream Baseline | `spec` | `draft` | `0.1` | `docs/ui-kit/UPSTREAM_BASELINE.md` |
 | `CTR-PLATFORM-NATIVE-API` | Platform Native API & Capability Permission Contract | `spec` | `accepted` | `0.1` | `docs/PLATFORM_NATIVE_API_DESIGN.md` |
 | `CTR-NETWORK-GATEWAY` | GPUI Network Gateway Boundary | `spec` | `accepted` | `0.1` | `docs/NETWORK_GATEWAY_DESIGN.md` |
+| `CTR-APP-ECOSYSTEM-ARCH` | In-Program Application Ecosystem Architecture | `spec` | `draft` | `0.1` | `docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md` |
