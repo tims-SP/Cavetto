@@ -16,6 +16,8 @@ The built-in applications are **Platform Built-in Foundation Applications**. The
 
 The intended outcome is that developers can build independently, reuse mature implementations where useful, and connect applications when a concrete workflow benefits from it.
 
+The detailed in-runtime identity, Feature, Operation, Surface, application data-model, resource, invocation, and composition architecture is defined in [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). That document is the technical design reference for the boundaries summarized here.
+
 ## 2. Non-negotiable principles
 
 ### 2.1 Low-level APIs remain open
@@ -66,15 +68,15 @@ The exact distribution mechanism (source copy, package dependency, generated pro
 
 ### 3.3 Invoke provider-owned runtime capabilities
 
-An application may invoke an interface or capability that remains owned and executed by another running application. This is useful when the caller needs the provider's live behavior rather than a copy of its implementation.
+An application may invoke an interface or capability that remains owned and executed by another logical application inside the same GPUI Runtime Program. Application A and Application B are not separate operating-system applications or processes in this model. The Runtime resolves the provider and dispatches typed in-process operations through the Application API Broker.
 
-Runtime invocation is different from importing a template or component:
+Runtime invocation is different from incorporating reusable implementation:
 
-- **Reusable implementation:** the caller incorporates an editable implementation into its own application.
-- **Provider-owned runtime surface:** the provider owns the live interface and behavior; the caller requests and hosts it through an explicit contract.
-- **Service/resource invocation:** the caller uses the provider's business capability or data without adopting its UI.
+- **Reusable implementation:** the caller incorporates an editable implementation or package asset into its own application.
+- **Provider-owned runtime capability:** the provider retains ownership of the live business operation, private state, data, credentials, backend services, and any exposed UI.
+- **Service/model invocation:** the caller uses a provider's operation, model, query, event, or resource contract without adopting its UI.
 
-The runtime must not assume that arbitrary native views from one process can be embedded identically on all six targets. A provider-owned UI surface needs an explicit host/runtime composition contract, with target-specific support reported honestly.
+Provider-owned UI roots are composed by the GPUI Host within the current program. This does not use OS-level cross-application IPC or arbitrary native-view embedding. Platform differences matter only when a provider performs an actual host operation, such as filesystem or network access, through the existing Host Capability Registry.
 
 ### 3.4 Combine approaches freely
 
@@ -86,13 +88,16 @@ The following capability categories describe what an application may choose to e
 
 | Capability | Meaning | Example |
 |---|---|---|
-| **UI Surface** | A provider-owned interface that another application can request or host through a runtime contract | Image picker, article reader, subtitle selector |
-| **Service** | A callable business operation without requiring the provider's UI | Image conversion, feed refresh, media metadata lookup |
-| **Resource** | Data or resource access under an explicit ownership and authorization contract | Photo collection, article, book, file stream |
-| **Workflow** | A composed operation with inputs, progress, results, and possible user interaction | Import a book, collect and deliver content |
-| **Background Capability** | A provider-owned task or subscription that continues under runtime lifecycle policy | Feed refresh, synchronization, media indexing |
+| **Feature** | A versioned business capability boundary containing the public contracts it chooses to expose | Photo viewing, note capture, file storage |
+| **Operation / API** | A provider-owned business action with typed inputs, outputs, errors, side effects, and lifecycle | Save content, edit photo, search notes |
+| **UI Surface** | A provider-owned interactive experience; not limited to editors | File picker, destination selector, note editor, upload/retry flow |
+| **Component** | A smaller stable interactive unit that can be composed into a Surface | Image thumbnail selector, account selector, upload status card |
+| **Model** | A semantic data contract for values, entities, relationships, collections, drafts, or context | Note, Photo, Comment, Person, Conversation |
+| **Event / Task** | A provider-owned notification or long-running operation state | Photo edited, upload progress, export completed |
+| **Resource** | Content access with explicit identity, ownership, permission, and lifetime | Image bytes, audio stream, document content |
+| **Workflow** | A composed sequence/graph of provider-owned operations | Import a book, collect and deliver content |
 
-An application may expose one or several categories. A UI surface does not have to expose its underlying data model; a service does not have to provide a UI; a resource provider does not have to expose a complete application workflow.
+An application may expose any useful subset. A Surface may execute a complete provider-owned workflow and hide private implementation details; it is not merely a view over data that the caller must process itself. A Feature may expose headless APIs without a Surface. Model contracts describe semantic data and are distinct from Resource transport representations.
 
 ### 4.1 Multiple providers and selection
 
@@ -227,33 +232,41 @@ Do not promote candidates merely to increase the application count:
 - Maps require a realistic plan for map data, tiles, geocoding, routing, offline datasets, and operating cost. Open map rendering does not imply free global map services. Keep map-provider choice open rather than making a public tile service a platform dependency.
 - Browser, password manager, email, and similarly security-sensitive products need separate scope and risk analysis before selection.
 
-## 7. Application-to-application composition and data exchange
+## 7. Application composition and data exchange inside the Runtime
 
-Application integration is an internal capability of the GPUI Runtime ecosystem. It should not depend on Windows App Services, macOS XPC, iOS app extensions, Android Binder/Intents, Linux D-Bus, or other OS-level cross-process mechanisms as the common foundation. Those mechanisms remain relevant only when a genuine integration with external OS processes or services is required.
+Application integration is an internal capability of one GPUI Runtime Program. Application A and Application B are logical applications hosted by that program. Their calls use Runtime-managed in-process dispatch and typed contracts. The design does not depend on OS-level cross-application IPC, native app identities, or separate OS application installation.
 
-Within the runtime, applications should exchange more than files. The model needs to accommodate:
+The detailed normative proposal is in [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). This product plan records the important product-level consequences:
 
-- Typed structured data and domain objects.
-- Resource references with explicit ownership, access rights, and lifetime.
-- Bounded data streams for large or incremental content.
-- Operation requests, progress, cancellation, and typed results.
-- User-mediated selection or confirmation when the operation requires it.
-
-The runtime should mediate provider discovery, authorization, invocation, lifecycle, and result delivery. This is distinct from the lower-level OS Capability Registry: application-level capabilities build on platform capabilities but do not replace or bypass them.
+- Providers expose selected Features; consumers depend on Feature contracts, not provider internals.
+- A provider may expose a complete provider-owned Operation, including UI, private state, accounts, credentials, data access, backend execution, retry, and result handling.
+- A Surface may be a picker, destination selector, editor, browser, confirmation flow, task monitor, or another purposeful interaction. It is not limited to a document or media editor.
+- Consumers supply declared input and user intent, then receive typed results, EntityRefs, ResourceRefs, TaskRefs, or receipts as appropriate.
+- Provider-owned Models remain authoritative in their provider. Model contracts are distinct from internal database schemas and from Resource transport.
+- Data exchanged between applications includes primitive values, structured data, domain entities, relationships, collections, documents/media, events, drafts, transactions, context, resources, streams, tasks, and artifacts.
+- Large data uses references, projections, cursors, lazy access, bounded streams, backpressure, and cancellation. It is not Base64-encoded into ordinary JSON messages or pushed through Scene mutations.
+- The Runtime coordinates discovery, invocation, permission, resource access, Surface composition, lifecycle, and result delivery.
+- Host filesystem, network, device, and security operations remain under the existing Host Capability Registry. The Host layer is not the A-to-B application communication channel.
 
 ### 7.1 Example workflows
 
-- A comic application requests an image from the Staging Board; the selected image is delivered through an authorized resource reference, with File Manager available as a storage provider where needed.
-- Video Player requests a subtitle from File Manager, including a remote subtitle stream when supported.
-- File Manager hands an image to Image Library for editing.
-- A browser or another application imports an article into Feed Reader.
-- Feed Reader delivers an article to Notes.
-- E-book Reader sends an excerpt to Staging Board while preserving the source book, chapter, and reading location.
-- A chat application requests an image picker from Image Library.
-- Notes saves an attachment through File Manager.
-- A third-party mapping application exposes a place selector to a travel application.
+- Comic Reader invokes File Manager's save Operation. File Manager presents its own destination/account UI and owns WebDAV credentials, encryption, upload, retries, and the final SaveReceipt.
+- Notes invokes File Manager's pick Operation and receives an authorized ResourceRef without learning the remote storage credentials or private path.
+- Video Player invokes Image Library's photo-edit Operation, then routes the edited result to Notes capture. Notes owns its draft, editor, encryption, and persistence.
+- Video Player requests a subtitle Model/Resource from File Manager, including an incremental stream when needed.
+- File Manager hands a Photo Entity/Resource to Image Library for editing.
+- Feed Reader delivers an Article Model to Notes while preserving source metadata.
+- E-book Reader delivers an excerpt Model to Staging Board with source book, chapter, and reading location.
+- A chat or AI application requests an image picker, file selector, note editor, or storage workflow from a provider.
+- A mapping application may expose a Place selector and Route Models to a travel application within the same Runtime Program.
 
-The relationship is bidirectional: one application can request a capability from another, and it can also expose its own capabilities to callers. This is not limited to a system share sheet.
+The relationship is bidirectional: each application may both consume and selectively expose Features. This is not limited to a share-sheet action or file transfer.
+
+### 7.2 No platform IPC dependency for internal application calls
+
+Do not introduce Windows App Services, macOS XPC, iOS App Extensions, Android Intents/Binder, Linux D-Bus, browser MessagePort, or other OS cross-application mechanisms as the common transport between applications hosted by the GPUI Runtime.
+
+Those mechanisms solve a different problem: communication between external OS processes or applications. They are outside this internal ecosystem design. A provider may still use platform-specific Host Capability implementations to access external files, networks, credentials, devices, or services; those host operations remain separate from internal application invocation.
 
 ## 8. Resource and cost principles
 
@@ -265,19 +278,23 @@ The relationship is bidirectional: one application can request a capability from
 - Do not build a commercial platform dependency on public free quotas or undocumented third-party allowances.
 - Optional online services must state their cost, data flow, and provider dependency clearly.
 
-## 9. Architecture boundaries and later technical contracts
+## 9. Architecture boundaries and technical contracts
 
-This plan establishes product direction, not the final implementation protocol. Follow-up design must define, without prematurely forcing a universal abstraction:
+The technical design reference is [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). It defines the proposed boundaries and the unresolved contracts without implying implementation.
 
-1. **Provider description and discovery:** identity, exposed capability categories, operations, versioning, target support, and compatibility.
-2. **Reusable implementation distribution:** source/package boundaries, licensing and provenance, pinning, upgrades, local modifications, and removal.
-3. **Runtime UI surface:** host composition contract, input/focus/accessibility behavior, lifecycle, sizing, and target-specific limitations.
-4. **Invocation contract:** typed inputs/results, progress, cancellation, errors, reentrancy, concurrency, and provider availability.
-5. **Resource exchange:** reference versus copy, streams, ownership, permissions, lifetime, persistence, and large-resource handling.
-6. **Authorization and user intent:** provider permissions, caller permissions, data-specific grants, user confirmation, revocation, and auditability.
-7. **Background capability lifecycle:** foreground/background restrictions, scheduling, synchronization, teardown, and resource release.
+The follow-up contracts cover:
 
-These contracts should use the existing Host-first permission and lifecycle architecture where appropriate. They must not turn the runtime into an OS IPC compatibility layer or flatten all provider capabilities into one generic CRUD interface.
+1. **Application/package identity and trusted sources:** Application, Publisher, Package, Package Source, Package Release, integrity, pinning, upgrade, and removal.
+2. **Feature discovery and dependency resolution:** provider discovery, Feature identity, contract compatibility, required/optional dependencies, and on-demand installation into the current Runtime Program.
+3. **Feature Contract and provider-owned Operation:** typed inputs/results, APIs, Actions, side effects, errors, progress, cancellation, concurrency, and Invocation Session lifecycle.
+4. **Application Data Model:** Model Schema, Entity identity, EntityRef, relationships, projections, collection queries, drafts, transactions, events, and Context.
+5. **Surface and Component:** provider-owned interactive workflows, isolated UI roots, composition, focus/input, lifecycle, and result delivery.
+6. **Resource/data exchange:** EntityRef versus ResourceRef, ownership, read/copy/transfer/write transaction, streams, bounded buffers, backpressure, and cleanup.
+7. **Application authorization:** caller/provider identity, Feature/Operation scope, Model/Entity/Resource scope, user intent, revocation, and audit.
+8. **Composition:** Composition Blueprint, typed ports, Model Mapping/Transformation, temporary and saved compositions.
+9. **Provider lifecycle:** application instances, operation/task lifecycle, availability, teardown, and recovery.
+
+These contracts use existing Host-first permission and lifecycle mechanisms where appropriate. They do not turn the Runtime into an OS IPC compatibility layer, nor require every Model to expose generic CRUD.
 
 ## 10. Recommended implementation sequence
 
@@ -285,9 +302,9 @@ The sequence reduces uncertainty before expanding the built-in product portfolio
 
 ### Phase A — Freeze the ecosystem model
 
-- Confirm the distinction between platform APIs, reusable implementation assets, provider-owned runtime surfaces, and service/resource/workflow invocation.
-- Define the provider and caller roles, opt-in exposure, and multiple-provider selection principles.
-- Keep this architecture independent of operating-system cross-process IPC.
+- Freeze Application/Publisher/Package identity and Feature-level dependency declarations inside the GPUI Runtime Program.
+- Define Feature Contract, Model Contract, provider-owned Operations, and Invocation Sessions.
+- Keep application calls in-process; do not add OS IPC or native external-app identity mappings.
 
 ### Phase B — Specify the first six applications
 
@@ -301,10 +318,10 @@ The sequence reduces uncertainty before expanding the built-in product portfolio
 - Validate editability and replacement before optimizing for black-box runtime reuse.
 - Do not assume arbitrary provider UI can be embedded uniformly across all targets.
 
-### Phase D — Define application invocation and resource exchange
+### Phase D — Define application invocation, data models, and resource exchange
 
-- Specify discovery, authorization, invocation, result delivery, resource references, streams, and lifecycle.
-- Keep application capability authorization separate from OS-level capability permission, while routing both through the correct runtime boundaries.
+- Specify Query/Command/Event/Task, Invocation Session, EntityRef, ResourceRef, projections, collections, streams, and lifecycle.
+- Keep application Feature authorization separate from OS Host Capability permission. A provider's network/filesystem work uses the Host Capability Registry; A-to-B calls do not use OS IPC.
 
 ### Phase E — Prove a narrow vertical slice
 
@@ -324,8 +341,8 @@ Use the vertical-slice evidence to refine the contracts before expanding the oth
 - Do not classify built-in foundation applications as third-party plugins or demo projects.
 - Do not require every application to expose its UI or internal services.
 - Do not treat copying a UI implementation and invoking a provider-owned runtime UI as the same mechanism.
-- Do not assume all platforms support arbitrary cross-application view embedding.
-- Do not adopt OS-specific cross-process IPC as the common internal application integration layer.
+- Do not treat provider Surfaces as OS-level cross-application native views; they are roots composed by the GPUI Host inside the current program.
+- Do not adopt OS-specific cross-process IPC as the internal application integration layer.
 - Do not add Notes, Audio Player, or other candidates to the approved first group without a separate decision.
 - Do not claim that these planned capabilities are implemented or verified.
 
@@ -335,7 +352,7 @@ Use the vertical-slice evidence to refine the contracts before expanding the oth
 - First-party built-in foundation applications are complete, directly usable products and optional ecosystem providers.
 - Low-level development APIs and drawing capabilities remain open.
 - Developers may independently build, reuse editable implementations, invoke provider-owned runtime capabilities, or combine these approaches.
-- Third-party applications may selectively expose their own UI, services, resources, workflows, and background capabilities.
+- Applications inside the GPUI Runtime Program may selectively expose Features, provider-owned Operations, Surfaces/Components, Models, Events, Resources, Tasks, and Workflows.
 - Multiple providers may coexist; caller choice is preserved.
 - The first accepted application group contains the six applications in Section 5.
 
@@ -347,4 +364,4 @@ Use the vertical-slice evidence to refine the contracts before expanding the oth
 - Final typed data/resource exchange schemas and permission granularity.
 - Whether and when Notes, Audio Player, or other candidates are promoted.
 
-This document records planning decisions only. Each independently implementable capability should be promoted into the product catalog with explicit behavioral scope and acceptance criteria before implementation status is tracked.
+This document records product planning decisions only. The corresponding proposed technical boundaries are documented in [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Each independently implementable capability should be promoted into the product catalog with explicit behavioral scope and acceptance criteria before implementation status is tracked.
