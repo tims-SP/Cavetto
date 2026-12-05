@@ -8,6 +8,7 @@
         android:label="GPUI Dev App">
         <activity
             android:name=".GpuiDevActivity"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode">

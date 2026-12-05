@@ -251,6 +251,11 @@ impl AndroidPlatformState {
                         self.with_windows(|win| {
                             let scale = win.scale_factor.get();
                             let pos = point(px(raw_x / scale), px(raw_y / scale));
+                            log::info!(
+                                "gpui_android: touch phase={phase:?} raw=({raw_x},{raw_y}) scale={scale} dp=({},{})",
+                                raw_x / scale,
+                                raw_y / scale
+                            );
                             win.dispatch_input(gpui::PlatformInput::Touch(TouchEvent {
                                 id: pid,
                                 phase,
@@ -401,12 +406,13 @@ impl Platform for AndroidPlatform {
                         if let Some(nw) = self.0.app.native_window() {
                             if let Some(cb) = finish_cb.take() {
                                 cb();
+                            } else {
+                                self.0.with_windows(|win| {
+                                    if let Err(err) = win.attach_native_window(nw.clone()) {
+                                        log::error!("gpui_android: attach_native_window failed: {err:#}");
+                                    }
+                                });
                             }
-                            self.0.with_windows(|win| {
-                                if let Err(err) = win.attach_native_window(nw.clone()) {
-                                    log::error!("gpui_android: attach_native_window failed: {err:#}");
-                                }
-                            });
                         }
                     }
                     MainEvent::WindowResized { .. }

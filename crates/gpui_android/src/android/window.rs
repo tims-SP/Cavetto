@@ -183,8 +183,12 @@ impl AndroidWindowState {
     pub(crate) fn attach_native_window(&self, nw: NativeWindow) -> anyhow::Result<()> {
         let width_px = nw.width().max(1);
         let height_px = nw.height().max(1);
-        let density = self.app.config().density().unwrap_or(420) as f32;
+        let raw_density = self.app.config().density();
+        let density = raw_density.unwrap_or(420) as f32;
         let scale = (density / 160.0).max(1.0);
+        log::info!(
+            "gpui_android: attach_native_window size={width_px}x{height_px} raw_density={raw_density:?} scale={scale}"
+        );
         self.size_px.set((width_px, height_px));
         self.scale_factor.set(scale);
 
@@ -558,7 +562,17 @@ impl PlatformWindow for AndroidWindow {
 
     fn draw(&self, scene: &Scene) {
         if let Some(ref mut renderer) = *self.0.renderer.borrow_mut() {
-            let _ = renderer.draw(scene);
+            let ok = renderer.draw(scene);
+            log::info!(
+                "gpui_android: draw ok={ok} quads={} shadows={} sprites={}",
+                scene.quads.len(),
+                scene.shadows.len(),
+                scene.monochrome_sprites.len() + scene.polychrome_sprites.len()
+            );
+            if !ok {
+                self.0.frame_pending.set(true);
+                self.0.waker.wake();
+            }
         }
     }
 
