@@ -3,6 +3,7 @@
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - **Technical architecture:** [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- **Task/Event contract:** [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
 
 ## 1. Domain Boundary & Responsibilities
 
@@ -14,7 +15,7 @@ The domain covers:
 - Feature publication, discovery, contract compatibility, and Application API Broker invocation;
 - provider-owned Operations and Feature Invocation Sessions;
 - semantic Application Data Model contracts, Entity identity, relationships, projections, collections, and mappings;
-- Resource ownership and exchange, bounded streams, Tasks, and result Artifacts;
+- Resource ownership and exchange, bounded streams, provider-owned Task lifecycle, Task results, application Domain Events, and result Artifacts;
 - provider-owned Surfaces and Embeddable Components;
 - composition of Applications and Features, including AI-assisted temporary and saved personal compositions.
 
@@ -57,7 +58,9 @@ Feature IDs will be assigned only after each behavior has an independent scope a
 
 - Resource IDs, Handles, and Leases.
 - Inline values, EntityRefs, ResourceRefs, bounded streams, Collections, Tasks, and Artifacts.
-- Ownership, backpressure, cancellation, quotas, and release.
+- Task state transitions, cancellation acknowledgement, lifetime, snapshot/watch, and recovery.
+- Typed Domain Event streams, stream-scoped ordering/cursors, durable replay, transient updates, and bounded push delivery.
+- Ownership, backpressure, quotas, and release.
 
 ### Provider-owned Surface & Composition
 
@@ -70,6 +73,7 @@ Feature IDs will be assigned only after each behavior has an independent scope a
 
 - [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
 - [Host-first Platform API & Capability Authorization](../../PLATFORM_NATIVE_API_DESIGN.md)
 - [GPUI Framework Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
 - [GPUI UI Kit Architecture](../../ui-kit/README.md)
