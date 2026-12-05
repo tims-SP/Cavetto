@@ -29,20 +29,82 @@ fn main() {
         .and_then(|s| s.to_str())
         .expect("Hermes archive stem must be UTF-8")
         .to_owned();
+    let target = env::var("TARGET").unwrap_or_default();
+    let host = env::var("HOST").unwrap_or_default();
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_vendor = env::var("CARGO_CFG_TARGET_VENDOR").unwrap_or_default();
     let vm_lib = if target_os == "windows" {
         vm_stem_raw
     } else {
-        vm_stem_raw.trim_start_matches("lib").to_owned()
+        vm_stem_raw.strip_prefix("lib").unwrap_or(&vm_stem_raw).to_owned()
     };
+
+    let mut link_search_dir = PathBuf::from(&lib_root);
+    if target_vendor == "apple" && host.contains("apple-darwin") {
+        let sim_arch = match target.as_str() {
+            "aarch64-apple-ios-sim" | "aarch64-apple-tvos-sim" => Some("arm64"),
+            "x86_64-apple-ios" | "x86_64-apple-tvos" => Some("x86_64"),
+            _ => None,
+        };
+        if let Some(sim_arch) = sim_arch {
+            let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
+            let thin_dir = out_dir.join("hermes-apple-sim-thin");
+            std::fs::create_dir_all(&thin_dir)
+                .expect("failed to create hermes-apple-sim-thin directory");
+            let vm_src = PathBuf::from(&vm_archive_path);
+            let vm_file = vm_src
+                .file_name()
+                .and_then(|s| s.to_str())
+                .expect("Hermes VM archive must have UTF-8 file name")
+                .to_owned();
+            let candidates = [
+                (vm_src, vm_file.as_str()),
+                (PathBuf::from(&lib_root).join("libjsi.a"), "libjsi.a"),
+                (PathBuf::from(&lib_root).join("libboost_context.a"), "libboost_context.a"),
+            ];
+            for (src, fname) in candidates {
+                let dst = thin_dir.join(fname);
+                let archs_out = std::process::Command::new("lipo")
+                    .arg("-archs")
+                    .arg(&src)
+                    .output()
+                    .unwrap_or_else(|e| panic!("failed to run lipo -archs on {}: {e}", src.display()));
+                assert!(
+                    archs_out.status.success(),
+                    "lipo -archs failed for {}: {}",
+                    src.display(),
+                    String::from_utf8_lossy(&archs_out.stderr)
+                );
+                let archs: Vec<&str> = std::str::from_utf8(&archs_out.stdout)
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect();
+                if archs.len() > 1 {
+                    let status = std::process::Command::new("lipo")
+                        .arg(&src)
+                        .arg("-thin")
+                        .arg(sim_arch)
+                        .arg("-output")
+                        .arg(&dst)
+                        .status()
+                        .unwrap_or_else(|e| panic!("failed to run lipo -thin on {}: {e}", src.display()));
+                    assert!(status.success(), "lipo -thin failed for {}", src.display());
+                } else {
+                    std::fs::copy(&src, &dst).unwrap_or_else(|e| {
+                        panic!("failed to copy thin archive {} to {}: {e}", src.display(), dst.display())
+                    });
+                }
+            }
+            link_search_dir = thin_dir;
+        }
+    }
 
     let bytecode_version = env::var("DEP_HERMES_LEAN_BYTECODE_VERSION")
         .expect("hermes-lean-sys must export the HBC bytecode version");
     println!("cargo:rustc-env=HERMESC_PATH={hermesc}");
     println!("cargo:rustc-env=HERMES_ENGINE_DIGEST={engine_digest}");
     println!("cargo:rustc-env=HERMES_BYTECODE_VERSION={bytecode_version}");
-    println!("cargo:rustc-link-search=native={lib_root}");
+    println!("cargo:rustc-link-search=native={}", link_search_dir.display());
     println!("cargo:rustc-link-lib=static={vm_lib}");
     println!("cargo:rustc-link-lib=static=jsi");
     println!("cargo:rustc-link-lib=static=boost_context");

@@ -56,7 +56,9 @@ def main() -> int:
 
     env = dict(os.environ)
     xvfb = None
-    if platform.system() == "Linux" and not env.get("DISPLAY"):
+    if platform.system() == "Darwin":
+        env.setdefault("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", "1")
+    elif platform.system() == "Linux" and not env.get("DISPLAY"):
         disp = ":94"
         xvfb = subprocess.Popen(
             ["Xvfb", disp, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],

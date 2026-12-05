@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = [".zed-source", ".ibex-source"]
+exclude = [".zed-source", ".ibex-source", ".gpui-mobile", ".gpui-mobile/example", "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"]
 members = [
     "crates/ui-mutation",
     "crates/hermes-gpui-spike",
