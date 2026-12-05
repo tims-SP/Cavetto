@@ -1,77 +1,80 @@
 # DOM-ECO — In-Program Application Ecosystem
 
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
-- **Parent plan:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+- **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+- **Technical architecture:** [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 
 ## 1. Domain Boundary & Responsibilities
 
 Owns the logical application ecosystem hosted inside one GPUI Runtime Program.
 
 The domain covers:
-- Application, Publisher, Package, Installation, and Application Instance identity;
-- internal package dependency declaration and resolution;
+- Application, Publisher, Package, Package Source, Package Release, Installation, and Application Instance identity;
+- internal package dependency declaration, installation, and resolution;
 - Feature publication, discovery, contract compatibility, and Application API Broker invocation;
 - provider-owned Operations and Feature Invocation Sessions;
-- public Application Data Model contracts, Entity references, queries, projections, and model mappings;
-- Resource ownership and exchange, bounded streams, collections, task references, and result artifacts;
+- semantic Application Data Model contracts, Entity identity, relationships, projections, collections, and mappings;
+- Resource ownership and exchange, bounded streams, Tasks, and result Artifacts;
 - provider-owned Surfaces and Embeddable Components;
-- composition of Application Features and Surfaces, including AI-assisted personal compositions.
+- composition of Applications and Features, including AI-assisted temporary and saved personal compositions.
 
-The Application Ecosystem is an in-program logical system. It does not use operating-system cross-process application APIs as its common integration model.
+Application A and Application B are logical applications hosted by the same Runtime Program. Their internal calls use Runtime-managed in-process dispatch and typed contracts. This domain does not depend on operating-system cross-process IPC.
 
 ## 2. Explicit Non-Goals
 
-- Does not define OS-level IPC, cross-process native application integration, external app installation, or native app identity mapping.
+- Does not define OS-level IPC, external native application integration, external app installation, or platform-native application identity mapping.
 - Does not replace the Host Capability Registry, Dynamic Permission Engine, or Network Gateway.
-- Does not merge application business data with the Development Runtime Evidence Store.
+- Does not merge Application business data with the Development Runtime Evidence Store.
 - Does not expose provider-private databases, credentials, secrets, internal objects, or component trees.
 - Does not require every Application to publish Features, Models, Operations, or Surfaces.
-- Does not make every domain model a Resource or every Operation a CRUD endpoint.
+- Does not make every Domain Model a Resource or every Operation a CRUD endpoint.
 - Does not claim that in-process logical isolation is an OS process security boundary.
-- Does not mark the proposed protocols as implemented or verified.
+- Does not mark the proposed architecture as implemented or verified.
 
-## 3. Capabilities
+## 3. Capability Areas
 
-The domain tracks these design areas; feature IDs will be assigned after behavioral boundaries and acceptance criteria are independently frozen.
+Feature IDs will be assigned only after each behavior has an independent scope and acceptance criteria.
 
 ### Application Identity & Dependencies
 
 - Application and Publisher identity.
-- Package releases, sources, and integrity.
+- Package releases, trusted sources, provenance, and integrity.
 - Application and Feature dependency manifests.
 - Internal package installation and dependency resolution.
 
 ### Feature Discovery & Invocation
 
-- Feature Contract and Model/Operation discovery.
+- Feature Contract and Operation discovery.
 - Application API Broker.
 - Feature Invocation Session.
-- Application-to-application authorization and lifecycle.
+- Application-to-application authorization, error handling, and lifecycle.
 
 ### Application Data Models
 
-- Semantic Model Contracts, Entity identity, relationships, projections, Collections, Events, Drafts, and Model Mapping.
+- Semantic Model Contracts, Entity identity, relationships, projections, Collections, Events, Drafts, Transactions, Context Bundles, and Model Mapping.
 
 ### Resource & Task Exchange
 
-- Resource IDs, Handles and Leases.
-- Inline values, Resource references, bounded streams, collections, Tasks, and Artifacts.
+- Resource IDs, Handles, and Leases.
+- Inline values, EntityRefs, ResourceRefs, bounded streams, Collections, Tasks, and Artifacts.
 - Ownership, backpressure, cancellation, quotas, and release.
 
 ### Provider-owned Surface & Composition
 
 - Provider-owned Operations and interactive Surfaces.
-- Embeddable Components and independent UI roots.
-- Surface Host and Composition Blueprint.
-- Temporary, saved, and later publishable personal compositions.
+- Embeddable Components and independent logical UI roots.
+- Surface lifecycle and GPUI Host composition.
+- Composition Blueprint and AI-assisted temporary/saved compositions.
 
-## 4. Authoritative Contracts & References
+## 4. Authoritative References
 
 - [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
-- [Application Interoperability & Dependency Design](../../APPLICATION_INTEROPERABILITY_DESIGN.md)
-- [Application Data Model & Model Contract Design](../../APPLICATION_DATA_MODEL_DESIGN.md)
-- [Application Resource & Data Exchange Design](../../APPLICATION_RESOURCE_EXCHANGE_DESIGN.md)
-- [Provider-owned Surface & Application Composition Design](../../APPLICATION_SURFACE_COMPOSITION_DESIGN.md)
+- [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 - [Host-first Platform API & Capability Authorization](../../PLATFORM_NATIVE_API_DESIGN.md)
 - [GPUI Framework Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
 - [GPUI UI Kit Architecture](../../ui-kit/README.md)
+- [Development Runtime Design](../../DEVELOPMENT_RUNTIME_DESIGN.md)
+
+## 5. Promotion Rule
+
+The architecture document is the current consolidated proposal. Do not create one Feature ID per vocabulary term. Promote independently implementable behavior into catalog Features only when its provider/caller contract, dependencies, failure semantics, and acceptance criteria are clear.
