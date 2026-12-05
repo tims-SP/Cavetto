@@ -253,10 +253,10 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME" results/android-e2e
           printf 'no\n' | avdmanager create avd --force --name gpui-xplat-avd --package "system-images;android-35;google_apis;x86_64"
           cat >> "$ANDROID_AVD_HOME/gpui-xplat-avd.avd/config.ini" <<'CFG'
-          hw.lcd.width=1440
-          hw.lcd.height=2560
-          hw.lcd.density=320
-          skin.name=1440x2560
+          hw.lcd.width=1920
+          hw.lcd.height=1200
+          hw.lcd.density=240
+          skin.name=1920x1200
           CFG
           sudo chmod 666 /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd gpui-xplat-avd -no-window -no-audio -no-boot-anim \
