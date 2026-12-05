@@ -262,9 +262,21 @@
         "platforms/mobile/live_hermes.rs",
         "platforms/mobile/ios_official_live.rs",
         "platforms/mobile/prepare_live_hermes.py",
-        "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"
+        "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6",
+        "crates/gpui_android/Cargo.toml",
+        "crates/gpui_android/src/gpui_android.rs",
+        "crates/gpui_android/src/android/mod.rs",
+        "crates/gpui_android/src/android/dispatcher.rs",
+        "crates/gpui_android/src/android/display.rs",
+        "crates/gpui_android/src/android/platform.rs",
+        "crates/gpui_android/src/android/window.rs",
+        "crates/gpui-android-dev-app/Cargo.toml",
+        "crates/gpui-android-dev-app/src/lib.rs",
+        "platforms/mobile/android-dev-app/app/build.gradle.kts",
+        "platforms/mobile/android-dev-app/app/src/main/AndroidManifest.xml",
+        "crates/gpui-dev-app/src/bin/gpui-ios-dev-app.rs"
       ],
-      "summary": "iOS Simulator/device Zed gpui_ios and bounded Android gpui-mobile runners."
+      "summary": "Zed v1.30.2 gpui_ios Simulator/device & gpui_android KVM AVD/arm64-v8a Dev App runners, plus bounded benchmark gpui-mobile runners."
     },
     {
       "id": "CMP-CI-TOOLS",
@@ -300,7 +312,12 @@
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml",
+        "tools/patch_zed_android.py",
+        "tools/build_mobile_hbc.py",
+        "tools/e2e/run-ios-e2e.py",
+        "tools/e2e/run-android-e2e.py",
+        "tools/tests/test_patch_zed_android.py"
       ],
       "summary": "Bundle builder, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
     },
@@ -340,7 +357,10 @@
         "crates/gpui-framework-host/src/host_state.rs",
         "crates/gpui-framework-host/src/renderer.rs",
         "crates/gpui-dev-app/Cargo.toml",
-        "crates/gpui-dev-app/src/main.rs"
+        "crates/gpui-dev-app/src/main.rs",
+        "crates/gpui-dev-app/src/lib.rs",
+        "crates/gpui-dev-app/src/bin/gpui-ios-dev-app.rs",
+        "crates/gpui-android-dev-app/src/lib.rs"
       ],
       "summary": "Rust GPUI v1.30.2 Framework Host Renderer with FocusHandle, ScrollHandle, input epoch guard, overlay snapshots, uniform_list, canvas, and live Xvfb/Wayland host (P1)."
     },
@@ -1200,14 +1220,17 @@
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml",
+        "tools/e2e/run-ios-e2e.py",
+        "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
         "cargo test -p gpui-framework-host",
         "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe GPUI E2E pass on solid & svelte)",
         "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (real Zed v1.30.2 gpui_web WASM + ANGLE SwiftShader WebGL2 + xdotool clicks across solid, svelte, vue, react & 66-component uikit-showcase)",
         "cargo check -p gpui-framework-host across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc",
-        "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass)"
+        "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass)",
+        "GitHub Actions Run 47558965029 (4/4 jobs, 6/6 live platforms: XVFB_E2E_PASS, WEB_CHROME_E2E_PASS 6/6, XPLAT_E2E_PASS macOS & Windows 5/5 + 20x replay, IOS_E2E_PASS 5/5 1206x2622, ANDROID_E2E_PASS 5/5 1920x1200 + arm64-v8a NDK build)"
       ],
       "platforms": "Zed GPUI v1.30.2 across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2 (gpui_web), iOS Simulator Metal (gpui_ios), and Android gpui_android (Vulkan-first / GLES fallback)."
     },
@@ -1362,11 +1385,16 @@
       "verified_by": [
         "crates/gpui-framework-host/src/host_state.rs",
         "crates/hermes-gpui-spike/src/lib.rs",
-        "tools/e2e/run-xvfb-e2e.py"
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-cross-platform-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-ios-e2e.py",
+        "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
         "cargo test -p gpui-framework-host (target_and_bubble_dispatch_preserves_order_and_epoch)",
-        "cargo test -p gpui-hermes-live-spike (binary_jsi_and_bidirectional_event_dispatch_work)"
+        "cargo test -p gpui-hermes-live-spike (binary_jsi_and_bidirectional_event_dispatch_work)",
+        "GitHub Actions Run 47558965029 (XVFB_E2E_PASS, WEB_CHROME_E2E_PASS xdotool, XPLAT_E2E_PASS & XPLAT_REPLAY_20X_PASS macOS/Windows, IOS_E2E_PASS Simulator, ANDROID_E2E_PASS real_input_tap on KVM AVD)"
       ],
       "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android)."
     },
@@ -2169,13 +2197,16 @@
         "crates/gpui-framework-host/src/host_state.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
-        "tools/e2e/run-web-chrome-e2e.py"
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-ios-e2e.py",
+        "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
         "cargo test -p gpui-framework-host (frame_capture_reports_unsupported_without_display)",
         "python3 tools/e2e/run-xvfb-e2e.py (Xvfb PNG capture & ui.capture_frame)",
         "python3 tools/e2e/run-web-chrome-e2e.py (4/4 Chrome Xvfb Canvas captures)",
-        "GitHub Actions Run 47469291426 (XPLAT_E2E_PASS frame_capture_ok:true on darwin arm64 screencapture & windows AMD64 CopyFromScreen)"
+        "GitHub Actions Run 47469291426 (XPLAT_E2E_PASS frame_capture_ok:true on darwin arm64 screencapture & windows AMD64 CopyFromScreen)",
+        "GitHub Actions Run 47558965029 (IOS_E2E_PASS 1206x2622 Metal screencapture max_stddev 52.15..74.54; ANDROID_E2E_PASS 1920x1200 AVD screencap max_stddev 34.83..48.61)"
       ],
       "platforms": "Per-target capture capability reported honestly in P9 capability matrix."
     },
@@ -2231,13 +2262,18 @@
       ],
       "verified_by": [
         "crates/gpui-evidence-store/src/lib.rs",
-        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs"
+        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-cross-platform-e2e.py",
+        "tools/e2e/run-ios-e2e.py",
+        "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
         "cargo test -p gpui-evidence-store (artifacts_sha256_integrity_and_online_backup_bundle & span_terminal_uniqueness_idempotency_and_crash_recovery)",
         "cargo test -p gpui-test-sdk (DB4b diagnostic bundle)",
         "cargo test -p gpui-evidence-store (DB5 PersistenceCapabilityReport)",
-        "GitHub Actions Run 47469291426 (DB5 native_sqlite_wal on Linux/macOS/Windows + web_volatile_memory on 4/4 Web Chrome E2E)"
+        "GitHub Actions Run 47469291426 (DB5 native_sqlite_wal on Linux/macOS/Windows + web_volatile_memory on 4/4 Web Chrome E2E)",
+        "GitHub Actions Run 47558965029 (DB5 verified live across all 6 platforms: native_sqlite_wal on Linux/macOS/Windows, web_opfs_worker + web_volatile_memory reload persistence on Chrome Web, mobile_sandbox_sqlite on iOS Simulator & Android KVM AVD)"
       ],
       "platforms": "Native SQLite baseline (DB0-DB4); Android/iOS/Web persistence capability verified separately in DB5 (P9)."
     },
@@ -2576,7 +2612,7 @@
       "title": "Official Zed GPUI v1.30.2 Target Alignment",
       "domain": "DOM-PLT",
       "capability": "Cross-Platform Packaging & Backends",
-      "summary": "Align Linux, Windows, macOS (with opt-in CVDisplayLink fallback for headless VMs), Web, and iOS onto upstream Zed v1.30.2.",
+      "summary": "Align Linux, Windows, macOS (with opt-in CVDisplayLink fallback for headless VMs), Web, iOS, and Android (crates/gpui_android) onto upstream Zed v1.30.2.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -2616,13 +2652,19 @@
         ".github/workflows/gpui-native-linux.yml",
         ".github/workflows/gpui-macos-real.yml",
         ".github/workflows/gpui-windows-real.yml",
-        ".github/workflows/gpui-web-canvas.yml"
+        ".github/workflows/gpui-web-canvas.yml",
+        "tools/patch_zed_android.py",
+        "tools/tests/test_patch_zed_android.py",
+        "tools/e2e/run-ios-e2e.py",
+        "tools/e2e/run-android-e2e.py",
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (G5 pass; 0/120 >50ms outliers on macOS)",
-        "docs/R07_MACOS_LATENCY_ROOT_CAUSE.md"
+        "docs/R07_MACOS_LATENCY_ROOT_CAUSE.md",
+        "GitHub Actions Run 47558965029 (official Zed v1.30.2 runtime E2E passing on all 6 targets including gpui_ios Simulator & gpui_android KVM AVD + arm64-v8a NDK)"
       ],
-      "platforms": "Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), Web (wasm32), iOS (arm64-sim, x86_64-sim, arm64-device)."
+      "platforms": "Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), Web (wasm32), iOS (arm64-sim, x86_64-sim, arm64-device), and Android (arm64-v8a, x86_64 via crates/gpui_android)."
     },
     {
       "id": "FTR-PLT-003",
@@ -2662,11 +2704,15 @@
       "verified_by": [
         "tools/verify_package.py",
         "tools/verify-mobile-live-image.py",
-        ".github/workflows/six-platform-matrix.yml"
+        ".github/workflows/six-platform-matrix.yml",
+        "tools/patch_zed_android.py",
+        "tools/e2e/run-android-e2e.py",
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (arm64-v8a & x86_64 AVD live cells)",
-        "docs/ANDROID_GPUI_PORTING.md"
+        "docs/ANDROID_GPUI_PORTING.md",
+        "GitHub Actions Run 47558965029 (P9 Runtime: official Zed v1.30.2 crates/gpui_android ANDROID_E2E_PASS 5/5 on KVM Android 35 AVD + arm64-v8a NDK APK; kept distinct from G5 R03 benchmark Run 46936065076)"
       ],
       "platforms": "Android arm64-v8a (libndk_translation) and x86_64 on KVM Android 35 AVD; armeabi-v7a unsupported; physical devices excluded."
     },
@@ -3153,12 +3199,17 @@
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-xvfb-e2e.py",
-        "tools/e2e/run-web-chrome-e2e.py"
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-cross-platform-e2e.py",
+        "tools/e2e/run-ios-e2e.py",
+        "tools/e2e/run-android-e2e.py",
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (DEMO_CONFORMANCE_OK solid/svelte/vue/react)",
         "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe solid & svelte)",
-        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome gpui_web WASM WebGL2 + xdotool clicks across solid/svelte/vue/react + 66-component uikit-showcase)"
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome gpui_web WASM WebGL2 + xdotool clicks across solid/svelte/vue/react + 66-component uikit-showcase)",
+        "GitHub Actions Run 47558965029 (4 frameworks solid/svelte/vue/react + 66-component uikit parity verified live across all 6 platforms: XVFB_E2E_PASS, WEB_CHROME_E2E_PASS, XPLAT_E2E_PASS macOS/Windows, IOS_E2E_PASS, ANDROID_E2E_PASS)"
       ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
@@ -3297,16 +3348,19 @@
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml",
+        "tools/e2e/run-ios-e2e.py",
+        "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
         "cargo test -p gpui-capability-gateway",
         "python3 tools/e2e/run-xvfb-e2e.py (media.camera honest deny/unsupported on Linux)",
         "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome OPFS+IndexedDB DB5 reload persistence, --no-coop-coep web_volatile_memory fallback, storage.app, clipboard & honest unsupported camera/nfc)",
         "cargo test -p gpui-capability-gateway (macOS/Windows/iOS/Android/Web host backends & honest unsupported)",
-        "GitHub Actions Run 47469291426 (MacosHostBackend, WindowsHostBackend, LinuxHostBackend capability checks on live darwin/windows/linux targets)"
+        "GitHub Actions Run 47469291426 (MacosHostBackend, WindowsHostBackend, LinuxHostBackend capability checks on live darwin/windows/linux targets)",
+        "GitHub Actions Run 47558965029 (all 6 platforms verified live: Linux/macOS/Windows host backends, Chrome web_opfs_worker + web_volatile_memory + fetch gateway, iOS Simulator & Android KVM AVD mobile_sandbox_sqlite)"
       ],
-      "platforms": "Host-first Linux/macOS/Windows/Chrome Web backends verified live; iOS/Android target profiles tested & compile-checked."
+      "platforms": "Host-first Linux/macOS/Windows/Chrome Web/iOS Simulator/Android KVM AVD backends verified live across all 6 target profiles."
     }
   ]
 }

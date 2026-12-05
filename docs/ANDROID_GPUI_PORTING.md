@@ -85,3 +85,16 @@ When moving to Option 3, [`crates/gpui_ios`](https://github.com/zed-industries/z
    - Begin the `gpui_android` port only after:
      1. Framework selection (`Svelte` vs `Solid`) and core JSI `Mutation` / `Scene` runtime architecture are locked down; **and**
      2. Physical ARM64 Android test hardware (Vulkan + OEM GLES drivers + soft keyboard IME + background/foreground lifecycle QA) is available in the verification loop.
+
+## Zed v1.30.2 `crates/gpui_android` Live KVM AVD Alignment (CI Run `47558965029`)
+
+In addition to keeping the bounded G5/R03 `gpui-mobile` (`gpui-pre 0.3.6`) benchmark baseline (`Run 46936065076`, `six-platform-matrix.yml`) isolated and intact, the P9 Agent GUI Runtime now ships and verifies an official Zed `v1.30.2` Android platform crate (`crates/gpui_android`) with no `gpui-pre 0.3.6` compatibility shims:
+
+- **Implementation**: [`crates/gpui_android`](../crates/gpui_android/Cargo.toml), [`crates/gpui-android-dev-app`](../crates/gpui-android-dev-app/Cargo.toml), and [`platforms/mobile/android-dev-app`](../platforms/mobile/android-dev-app/app/build.gradle.kts) with [`tools/patch_zed_android.py`](../tools/patch_zed_android.py) (idempotent `gpui_wgpu` `downlevel_webgl2_defaults()`, `Rgba8Unorm` on Android GL, and `uses_webgl_instance_data` patch).
+- **Verified Fixes**:
+  - `AndroidPriorityChannel` dispatcher replacement without host-gated `PriorityQueue*` internals (`crates/gpui_android/src/android/dispatcher.rs`).
+  - `android-activity 0.6` event & lifecycle mapping, double `attach_native_window` guard, and `/system/fonts` + `Roboto` fallback (`crates/gpui_android/src/android/platform.rs`).
+  - `RequestFrameOptions` scheduling, `PresentMode::Fifo` swapchain match on GLES, and `draw()` retry handling (`crates/gpui_android/src/android/window.rs`).
+  - Fullscreen manifest theme, `__android_log_write` sink, and `cfg(target_os = "android")` dependency gating so workspace Linux checks compile cleanly with zero warnings.
+- **CI Acceptance (`Run 47558965029`, `.github/workflows/gpui-cross-platform-runtime.yml`)**:
+  - `arm64-v8a` & `x86_64` NDK + Gradle APK built; KVM Android 35 AVD (`1920x1200@240dpi`) emitted `ANDROID_E2E_PASS` across all 5 suites (`solid`, `svelte`, `vue`, `react`, `uikit`) with `mobile_sandbox_sqlite`, real `adb shell input tap` (`[1730, 70]` / `[1578, 49]`), and non-uniform `screencap` frames (`max_stddev` `34.83..48.61`).
