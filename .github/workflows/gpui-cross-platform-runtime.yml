@@ -69,7 +69,9 @@ jobs:
           for fw in solid svelte vue react; do
             python3 tools/e2e/run-xvfb-e2e.py --framework "$fw" --bundle "dist/settings-$fw.debug.js" --tls
           done
-          node tools/e2e/run-sdk-and-replay.mjs
+          VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json LIBGL_ALWAYS_SOFTWARE=1 \
+            xvfb-run -a -s "-screen 0 1280x800x24 -ac +extension GLX +render" \
+            node tools/e2e/run-sdk-and-replay.mjs
           if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
             for fw in solid svelte vue react; do
               python3 tools/e2e/run-web-chrome-e2e.py --framework "$fw"

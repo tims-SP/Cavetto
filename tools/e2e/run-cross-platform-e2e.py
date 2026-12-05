@@ -14,7 +14,6 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
-from PIL import Image, ImageStat
 
 
 def free_port() -> int:
