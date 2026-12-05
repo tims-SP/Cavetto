@@ -16,7 +16,9 @@ use gpui::{
 };
 use gpui_wgpu::{CosmicTextSystem, GpuContext};
 use parking_lot::Mutex;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -57,6 +59,103 @@ impl Default for AndroidPlatform {
     }
 }
 
+fn collect_android_system_fonts() -> Vec<Cow<'static, [u8]>> {
+    let dirs = ["/system/fonts", "/product/fonts", "/system_ext/fonts"];
+    let preferred_prefixes = [
+        "Roboto",
+        "DroidSans",
+        "NotoSans",
+        "NotoSerif",
+        "CutiveMono",
+    ];
+    let mut preferred_blobs: Vec<Cow<'static, [u8]>> = Vec::new();
+    let mut fallback_blobs: Vec<Cow<'static, [u8]>> = Vec::new();
+
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase());
+            if !matches!(ext.as_deref(), Some("ttf" | "otf")) {
+                continue;
+            }
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            let is_preferred = preferred_prefixes
+                .iter()
+                .any(|prefix| fname.starts_with(prefix));
+            if let Ok(meta) = fs::metadata(&path) {
+                if meta.len() > 4 * 1024 * 1024 {
+                    continue;
+                }
+            }
+            if is_preferred && preferred_blobs.len() < 24 {
+                if let Ok(bytes) = fs::read(&path) {
+                    preferred_blobs.push(Cow::Owned(bytes));
+                }
+            } else if fallback_blobs.len() < 8 {
+                if let Ok(bytes) = fs::read(&path) {
+                    fallback_blobs.push(Cow::Owned(bytes));
+                }
+            }
+        }
+    }
+
+    if !preferred_blobs.is_empty() {
+        preferred_blobs
+    } else {
+        fallback_blobs
+    }
+}
+
+fn build_android_text_system() -> Arc<dyn PlatformTextSystem> {
+    let probe = CosmicTextSystem::new("Roboto");
+    if probe.font_id(&gpui::font(".SystemUIFont")).is_ok() {
+        log::info!("gpui_android: resolved .SystemUIFont via default FontSystem");
+        return Arc::new(probe);
+    }
+
+    let font_blobs = collect_android_system_fonts();
+    log::info!(
+        "gpui_android: loaded {} system font file(s) from /system/fonts",
+        font_blobs.len()
+    );
+    if !font_blobs.is_empty() {
+        if let Err(err) = probe.add_fonts(font_blobs.clone()) {
+            log::warn!("gpui_android: add_fonts error: {err:#}");
+        }
+    }
+
+    if probe.font_id(&gpui::font(".SystemUIFont")).is_ok() {
+        log::info!("gpui_android: resolved .SystemUIFont -> Roboto");
+        return Arc::new(probe);
+    }
+
+    let names = probe.all_font_names();
+    log::info!("gpui_android: available font families: {:?}", &names[..names.len().min(12)]);
+    let preferred_families = ["Roboto", "Roboto Flex", "Noto Sans", "Droid Sans"];
+    let chosen = preferred_families
+        .iter()
+        .map(|s| (*s).to_string())
+        .chain(names.into_iter())
+        .find(|fam| probe.font_id(&gpui::font(fam.clone())).is_ok())
+        .unwrap_or_else(|| "Roboto".to_string());
+
+    log::info!("gpui_android: selected system_font_fallback={chosen}");
+    let ts = CosmicTextSystem::new_without_system_fonts(&chosen);
+    if !font_blobs.is_empty() {
+        let _ = ts.add_fonts(font_blobs);
+    }
+    Arc::new(ts)
+}
+
 impl AndroidPlatform {
     pub fn new() -> Self {
         let app = android_app()
@@ -65,8 +164,7 @@ impl AndroidPlatform {
         let dispatcher = Arc::new(AndroidDispatcher::new(waker));
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(dispatcher.clone());
-        let text_system: Arc<dyn PlatformTextSystem> =
-            Arc::new(CosmicTextSystem::new("Roboto"));
+        let text_system = build_android_text_system();
 
         Self(Rc::new(AndroidPlatformState {
             app,
