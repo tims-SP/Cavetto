@@ -13,7 +13,6 @@ anyhow = "1.0.86"
 futures = "0.3"
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
 gpui_util = { path = "../../.zed-source/crates/gpui_util" }
-gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu" }
 log = "0.4"
 parking_lot = "0.12.1"
 raw-window-handle = "0.6"
@@ -22,4 +21,5 @@ uuid = { version = "1.1", features = ["v5"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
+gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu" }
 ndk = "0.9"

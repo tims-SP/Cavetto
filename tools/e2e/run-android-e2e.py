@@ -125,6 +125,20 @@ def run_framework(
             time.sleep(0.15)
         assert bounds is not None, f"Timed out waiting for GPUI Android prepaint bounds on '{tap_target}'"
 
+        # Wait until GLES/Vulkan first frame has finished presenting and GpuiDevActivity holds focus
+        for _ in range(120):
+            log_fh.flush()
+            log_txt = log_path.read_text(encoding="utf-8", errors="ignore")
+            if "gpui_android: draw ok=true" in log_txt:
+                focus_out = subprocess.check_output(
+                    ["adb", "shell", "dumpsys", "window", "displays"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                )
+                if f"{pkg_id}/{pkg_id}{activity}" in focus_out or pkg_id in focus_out:
+                    break
+            time.sleep(0.25)
+
         # Capture screenshot dimensions to map logical bounds -> physical device pixels for `adb shell input tap`
         png_path = out_dir / f"android-{framework}.png"
         with open(png_path, "wb") as pf:
@@ -151,15 +165,18 @@ def run_framework(
             f"Computed tap ({tap_x},{tap_y}) is outside Android framebuffer {png_stats['width']}x{png_stats['height']} "
             f"(bounds={bounds}, scale={scale_x})"
         )
-        subprocess.check_call(["adb", "shell", "input", "tap", str(tap_x), str(tap_y)])
 
         tapped_ok = False
-        for _ in range(40):
-            obs_after = run_cli(cli_bin, endpoint, token, epoch, "observe")
-            if obs_after["data"]["sceneRevision"] > rev_before:
-                tapped_ok = True
+        for _attempt in range(3):
+            subprocess.check_call(["adb", "shell", "input", "tap", str(tap_x), str(tap_y)])
+            for _ in range(20):
+                obs_after = run_cli(cli_bin, endpoint, token, epoch, "observe")
+                if obs_after["data"]["sceneRevision"] > rev_before:
+                    tapped_ok = True
+                    break
+                time.sleep(0.15)
+            if tapped_ok:
                 break
-            time.sleep(0.15)
         assert tapped_ok, f"Real Android `input tap` at ({tap_x},{tap_y}) did not trigger Scene revision change!"
 
         if framework == "uikit":
