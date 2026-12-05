@@ -45,6 +45,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`ARCHITECTURE_DECISION.md`](ARCHITECTURE_DECISION.md) | Post-convergence ADR (Solid primary vs Svelte compatibility, Hermes JSI, Zed `v1.30.2`, Android) |
 | [`FRAMEWORK_COMPARISON_ANALYSIS.md`](FRAMEWORK_COMPARISON_ANALYSIS.md) | Cross-platform empirical comparison of Svelte 5 vs Solid (`Run 46936065076`) |
 | [`ANDROID_GPUI_PORTING.md`](ANDROID_GPUI_PORTING.md) | Bounded `gpui-mobile` (`gpui-pre 0.3.6`) boundary and future `gpui_android` blueprint |
+| [`TV_PLATFORM_SUPPORT_PLAN.md`](TV_PLATFORM_SUPPORT_PLAN.md) | Candidate post-P9 plan for Android TV and Apple TV/tvOS; no TV target is currently claimed as supported |
 | [`R07_MACOS_LATENCY_ROOT_CAUSE.md`](R07_MACOS_LATENCY_ROOT_CAUSE.md) | Root cause & `CVDisplayLink` fallback for headless macOS `CAMetalDisplayLink` stalls |
 | [`T4_GPU_PRESENT_VALIDATION.md`](T4_GPU_PRESENT_VALIDATION.md) | Empirical Metal `T4` probe findings on headless macOS VM and iOS Simulator |
 | [`SSH_DEBUG_GUIDE.md`](SSH_DEBUG_GUIDE.md) | Reusable Tailscale + public-key-only OpenSSH runner debugging runbook |
