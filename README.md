@@ -38,6 +38,7 @@ The target development architecture extends the same GPUI/Hermes runtime with se
 - [Remote debugging for Agent](docs/REMOTE_DEBUGGING_DESIGN.md)
 - [Agent GUI runtime architecture](docs/AGENT_GUI_RUNTIME_ARCHITECTURE.md)
 - [Built-in foundation applications & open application ecosystem plan](docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) — planned product direction; capability protocols and implementation remain pending
+- [Application ecosystem architecture](docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md) — proposed in-runtime contracts for provider-owned operations, surfaces, data models, resources, and composition
 - [Host-first platform API design](docs/PLATFORM_NATIVE_API_DESIGN.md)
 - [Network Gateway design](docs/NETWORK_GATEWAY_DESIGN.md)
 - [Platform capability investigation inventory](docs/PLATFORM_CAPABILITY_INVENTORY.md)
