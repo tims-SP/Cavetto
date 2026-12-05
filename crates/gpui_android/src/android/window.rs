@@ -2,11 +2,11 @@ use super::display::AndroidDisplay;
 use android_activity::{AndroidApp, AndroidAppWaker};
 use futures::channel::oneshot;
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, GpuSpecs, HeadlessAtlas,
-    Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets,
-    WindowParams, WindowVisibility, px, size,
+    AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, FrameRequestSource,
+    GpuSpecs, HeadlessAtlas, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    WindowInsets, WindowParams, WindowVisibility, px, size,
 };
 use gpui_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use ndk::native_window::NativeWindow;
@@ -198,42 +198,46 @@ impl AndroidWindowState {
             preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
         };
 
-        let mut renderer_slot = self.renderer.borrow_mut();
-        if let Some(ref mut renderer) = *renderer_slot {
-            let instance = self
-                .gpu_context
-                .borrow()
-                .as_ref()
-                .map(|c| c.instance.clone());
-            if let Some(ref inst) = instance {
-                if let Err(err) = renderer.replace_surface(&handle, config, inst) {
-                    log::warn!("gpui_android: replace_surface failed ({err:#}), recreating renderer");
-                    drop(renderer_slot);
-                    *self.renderer.borrow_mut() = None;
-                    let fresh = self.create_renderer_for_window(
-                        &handle,
-                        WgpuSurfaceConfig {
-                            size: Size {
-                                width: DevicePixels(width_px),
-                                height: DevicePixels(height_px),
-                            },
-                            transparent: false,
-                            preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
-                        },
-                    )?;
-                    *self.renderer.borrow_mut() = Some(fresh);
-                } else {
-                    renderer.update_drawable_size(Size {
+        let mut needs_recreate = false;
+        {
+            let mut renderer_slot = self.renderer.borrow_mut();
+            if let Some(ref mut renderer) = *renderer_slot {
+                let instance = self
+                    .gpu_context
+                    .borrow()
+                    .as_ref()
+                    .map(|c| c.instance.clone());
+                if let Some(ref inst) = instance {
+                    if let Err(err) = renderer.replace_surface(&handle, config, inst) {
+                        log::warn!("gpui_android: replace_surface failed ({err:#}), recreating renderer");
+                        needs_recreate = true;
+                    } else {
+                        renderer.update_drawable_size(Size {
+                            width: DevicePixels(width_px),
+                            height: DevicePixels(height_px),
+                        });
+                    }
+                }
+            } else {
+                let fresh = self.create_renderer_for_window(&handle, config)?;
+                *renderer_slot = Some(fresh);
+            }
+        }
+        if needs_recreate {
+            *self.renderer.borrow_mut() = None;
+            let fresh = self.create_renderer_for_window(
+                &handle,
+                WgpuSurfaceConfig {
+                    size: Size {
                         width: DevicePixels(width_px),
                         height: DevicePixels(height_px),
-                    });
-                }
-            }
-        } else {
-            let fresh = self.create_renderer_for_window(&handle, config)?;
-            *renderer_slot = Some(fresh);
+                    },
+                    transparent: false,
+                    preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
+                },
+            )?;
+            *self.renderer.borrow_mut() = Some(fresh);
         }
-        drop(renderer_slot);
 
         *self.native_window.borrow_mut() = Some(nw);
         let prev_vis = self.visibility.replace(WindowVisibility::Visible);
@@ -363,6 +367,8 @@ impl AndroidWindowState {
             cb(RequestFrameOptions {
                 require_presentation: false,
                 force_render: false,
+                signal_at: None,
+                signal_source: FrameRequestSource::LocalSchedule,
             });
             let mut cbs = self.callbacks.borrow_mut();
             if cbs.request_frame.is_none() {

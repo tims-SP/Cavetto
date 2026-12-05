@@ -1,14 +1,95 @@
 use android_activity::AndroidAppWaker;
-use gpui::{
-    PlatformDispatcher, Priority, PriorityQueueReceiver, PriorityQueueSender, RunnableVariant,
-    profiler,
-};
+use gpui::{PlatformDispatcher, Priority, RunnableVariant, profiler};
 use parking_lot::{Condvar, Mutex};
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, VecDeque};
 use std::cmp::Reverse;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+struct PriorityBuckets<T> {
+    high: VecDeque<T>,
+    medium: VecDeque<T>,
+    low: VecDeque<T>,
+    closed: bool,
+}
+
+impl<T> PriorityBuckets<T> {
+    fn new() -> Self {
+        Self {
+            high: VecDeque::new(),
+            medium: VecDeque::new(),
+            low: VecDeque::new(),
+            closed: false,
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        self.high
+            .pop_front()
+            .or_else(|| self.medium.pop_front())
+            .or_else(|| self.low.pop_front())
+    }
+}
+
+struct PriorityQueueState<T> {
+    buckets: Mutex<PriorityBuckets<T>>,
+    cv: Condvar,
+}
+
+#[derive(Clone)]
+struct AndroidQueueSender<T>(Arc<PriorityQueueState<T>>);
+
+#[derive(Clone)]
+struct AndroidQueueReceiver<T>(Arc<PriorityQueueState<T>>);
+
+fn priority_channel<T>() -> (AndroidQueueSender<T>, AndroidQueueReceiver<T>) {
+    let state = Arc::new(PriorityQueueState {
+        buckets: Mutex::new(PriorityBuckets::new()),
+        cv: Condvar::new(),
+    });
+    (AndroidQueueSender(Arc::clone(&state)), AndroidQueueReceiver(state))
+}
+
+impl<T> AndroidQueueSender<T> {
+    fn send(&self, priority: Priority, item: T) -> Result<(), T> {
+        let mut guard = self.0.buckets.lock();
+        if guard.closed {
+            return Err(item);
+        }
+        match priority {
+            Priority::RealtimeAudio | Priority::High => guard.high.push_back(item),
+            Priority::Medium => guard.medium.push_back(item),
+            Priority::Low => guard.low.push_back(item),
+        }
+        self.0.cv.notify_one();
+        Ok(())
+    }
+
+    fn close(&self) {
+        self.0.buckets.lock().closed = true;
+        self.0.cv.notify_all();
+    }
+}
+
+impl<T> AndroidQueueReceiver<T> {
+    fn try_recv(&self) -> Option<T> {
+        self.0.buckets.lock().pop()
+    }
+
+    fn recv(&self) -> Option<T> {
+        let mut guard = self.0.buckets.lock();
+        loop {
+            if let Some(item) = guard.pop() {
+                return Some(item);
+            }
+            if guard.closed {
+                return None;
+            }
+            self.0.cv.wait(&mut guard);
+        }
+    }
+}
 
 struct TimerEntry {
     deadline: Instant,
@@ -36,10 +117,10 @@ impl Ord for TimerEntry {
 }
 
 pub struct AndroidDispatcher {
-    main_sender: PriorityQueueSender<RunnableVariant>,
-    main_receiver: PriorityQueueReceiver<RunnableVariant>,
+    main_sender: AndroidQueueSender<RunnableVariant>,
+    main_receiver: AndroidQueueReceiver<RunnableVariant>,
     waker: AndroidAppWaker,
-    background_sender: PriorityQueueSender<RunnableVariant>,
+    background_sender: AndroidQueueSender<RunnableVariant>,
     _background_threads: Vec<thread::JoinHandle<()>>,
     timers: Arc<(Mutex<(BinaryHeap<Reverse<TimerEntry>>, u64, bool)>, Condvar)>,
     main_thread_id: thread::ThreadId,
@@ -47,8 +128,8 @@ pub struct AndroidDispatcher {
 
 impl AndroidDispatcher {
     pub fn new(waker: AndroidAppWaker) -> Self {
-        let (main_sender, main_receiver) = PriorityQueueReceiver::new();
-        let (background_sender, background_receiver) = PriorityQueueReceiver::new();
+        let (main_sender, main_receiver) = priority_channel();
+        let (background_sender, background_receiver) = priority_channel();
 
         let thread_count = std::thread::available_parallelism()
             .map_or(2, |n| n.get().clamp(2, 4));
@@ -58,7 +139,7 @@ impl AndroidDispatcher {
                 thread::Builder::new()
                     .name(format!("gpui-android-worker-{i}"))
                     .spawn(move || {
-                        for runnable in receiver.iter() {
+                        while let Some(runnable) = receiver.recv() {
                             let location = runnable.metadata().location;
                             let spawned = runnable.metadata().spawned;
                             profiler::update_running_task(spawned, location);
@@ -120,7 +201,7 @@ impl AndroidDispatcher {
     }
 
     pub fn drain_main_thread(&self) {
-        while let Ok(runnable) = self.main_receiver.try_recv() {
+        while let Some(runnable) = self.main_receiver.try_recv() {
             let location = runnable.metadata().location;
             let spawned = runnable.metadata().spawned;
             profiler::update_running_task(spawned, location);
@@ -132,6 +213,8 @@ impl AndroidDispatcher {
 
 impl Drop for AndroidDispatcher {
     fn drop(&mut self) {
+        self.main_sender.close();
+        self.background_sender.close();
         let (lock, cv) = &*self.timers;
         lock.lock().2 = true;
         cv.notify_all();

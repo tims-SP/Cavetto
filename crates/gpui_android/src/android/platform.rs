@@ -133,7 +133,7 @@ impl AndroidPlatformState {
                     _ => None,
                 };
                 if let Some(phase) = phase {
-                    let action_idx = motion.action_index();
+                    let action_idx = motion.pointer_index();
                     let pointers: Vec<_> = motion.pointers().collect();
                     let target_ptrs: Vec<_> = if matches!(
                         action,
@@ -316,13 +316,13 @@ impl Platform for AndroidPlatform {
                     | MainEvent::ContentRectChanged { .. } => {
                         self.0.with_windows(|win| win.handle_resize());
                     }
-                    MainEvent::TermWindow { .. } => {
+                    MainEvent::TerminateWindow { .. } => {
                         self.0.with_windows(|win| win.detach_native_window());
                     }
                     MainEvent::Start => {
                         self.0.emit_lifecycle(AppLifecyclePhase::Foreground);
                     }
-                    MainEvent::Resume => {
+                    MainEvent::Resume { .. } => {
                         self.0.with_windows(|win| win.notify_active(true));
                         self.0.emit_lifecycle(AppLifecyclePhase::Active);
                     }
