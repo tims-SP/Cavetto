@@ -61,6 +61,7 @@ jobs:
           node tools/tests/test_uikit_parity.mjs
           npm run test:protocol
           python3 tools/docs_catalog.py --check
+          python3 tools/patch_zed_android.py
           python3 -m unittest discover -s tools/tests -v
           cargo build -p gpui-dev-cli -p gpui-dev-app
           cargo test --workspace
@@ -84,7 +85,7 @@ jobs:
   macos-real-runtime:
     name: macos-15-cocoa-metal-and-ios-sim
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -105,20 +106,24 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: gpui-xplat-macos-v1
+          prefix-key: gpui-xplat-macos-v2
           cache-on-failure: false
-      - name: Build bundles & verify macOS native runtime + iOS Simulator compile
+      - name: Build bundles & verify macOS 4-framework/UIKit/20x + live iOS Simulator E2E
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
           node tools/build.mjs
           node tools/build.mjs --all --profile=debug
           python3 tools/patch_zed_macos.py
-          cargo build -p gpui-dev-cli -p gpui-dev-app
+          cargo build -p gpui-dev-cli -p gpui-dev-app --release
           cargo test --workspace
           cargo check -p gpui-ui-mutation --target aarch64-apple-ios-sim
           cargo check -p gpui-framework-host --target aarch64-apple-ios-sim
-          python3 tools/e2e/run-cross-platform-e2e.py --framework solid --profile release --tls
+          python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture
+          ios_venv="$RUNNER_TEMP/gpui-ios-venv"
+          python3 -m venv "$ios_venv"
+          "$ios_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
+          "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --cli-bin target/release/gpui-dev
 
   windows-real-runtime:
     name: windows-latest-win32-dx11
@@ -143,15 +148,130 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: gpui-xplat-windows-v1
+          prefix-key: gpui-xplat-windows-v2
           cache-on-failure: false
-      - name: Build bundles & verify Windows native runtime
+      - name: Build bundles & verify Windows 4-framework, UIKit & 20x replay E2E
         shell: bash
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
           node tools/build.mjs
           node tools/build.mjs --all --profile=debug
-          cargo build -p gpui-dev-cli -p gpui-dev-app
+          cargo build -p gpui-dev-cli -p gpui-dev-app --release
           cargo test --workspace
-          python3 tools/e2e/run-cross-platform-e2e.py --framework solid --profile release --tls
+          python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture
+
+  android-zed-v1-30-2-runtime:
+    name: android-kvm-avd-gpui-android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          target: x86_64-linux-android
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: gpui-xplat-android-v1
+          cache-on-failure: false
+      - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD & Hermes v7 bundle
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android x86_64-linux-android
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake ninja-build \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libpulse0 libpcre2-16-0 curl unzip
+          set +o pipefail; yes | sdkmanager --licenses; set -o pipefail
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "emulator" "system-images;android-35;google_apis;x86_64"
+          if ! command -v cargo-ndk >/dev/null 2>&1; then cargo install cargo-ndk --locked; fi
+
+          emulator_zip="$RUNNER_TEMP/emulator-linux_x64-16740729.zip"
+          curl --fail --location --retry 3 "https://dl.google.com/android/repository/emulator-linux_x64-16740729.zip" --output "$emulator_zip"
+          echo "cbc7c3cfb83220b8a0f9c513fdab557712e74d339ec19ddffa43f23350ae9bdd  $emulator_zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/pinned-emulator"
+          unzip -q "$emulator_zip" -d "$RUNNER_TEMP/pinned-emulator"
+          cp "$ANDROID_HOME/emulator/package.xml" "$RUNNER_TEMP/emulator-package.xml"
+          rm -rf "$ANDROID_HOME/emulator"
+          mv "$RUNNER_TEMP/pinned-emulator/emulator" "$ANDROID_HOME/emulator"
+          cp "$RUNNER_TEMP/emulator-package.xml" "$ANDROID_HOME/emulator/package.xml"
+
+          hermes_x64_tgz="$RUNNER_TEMP/hermes-vanilla-x86_64-linux-android.tar.gz"
+          hermes_x64_url="https://github.com/expo/ibex/releases/download/hermes-vanilla-d412d3bd8512-v7/hermes-vanilla-x86_64-linux-android.tar.gz"
+          hermes_x64_sha="acb4986fa61307d108dcd229591aa4ef23fd6f936041a8b4abb752c86f5f09f6"
+          curl --fail --location --retry 3 "$hermes_x64_url" --output "$hermes_x64_tgz"
+          echo "$hermes_x64_sha  $hermes_x64_tgz" | sha256sum --check
+          hermes_x64_dir="$RUNNER_TEMP/hermes-x86_64-linux-android"
+          mkdir -p "$hermes_x64_dir"
+          tar -xzf "$hermes_x64_tgz" -C "$hermes_x64_dir"
+          test -s "$hermes_x64_dir/lib/libhermesvmlean_a.a"
+
+          echo "HERMES_LEAN_SYS_DIR_x86_64_linux_android=$hermes_x64_dir" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/gpui-android-user" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$RUNNER_TEMP/gpui-android-user/avd" >> "$GITHUB_ENV"
+          echo "PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH" >> "$GITHUB_ENV"
+
+          android_venv="$RUNNER_TEMP/gpui-android-venv"
+          python3 -m venv "$android_venv"
+          "$android_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
+          echo "GPUI_ANDROID_PYTHON=$android_venv/bin/python" >> "$GITHUB_ENV"
+      - name: Patch Zed v1.30.2 gpui_android, build arm64/x86_64 & run KVM AVD E2E
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          node tools/build.mjs --all --profile=debug
+          python3 tools/patch_zed_android.py
+          cargo build -p gpui-dev-cli --release
+          python3 tools/build_mobile_hbc.py --out-dir target/dev-hbc --github-env
+          # Verify arm64-v8a official gpui_android compilation as well
+          cargo ndk -t arm64-v8a -P 31 -o /tmp/gpui-arm64-jnilibs build -p gpui-android-dev-app --lib
+
+          mkdir -p "$ANDROID_AVD_HOME" results/android-e2e
+          printf 'no\n' | avdmanager create avd --force --name gpui-xplat-avd --package "system-images;android-35;google_apis;x86_64"
+          cat >> "$ANDROID_AVD_HOME/gpui-xplat-avd.avd/config.ini" <<'CFG'
+          hw.lcd.width=1080
+          hw.lcd.height=1920
+          hw.lcd.density=420
+          skin.name=1080x1920
+          CFG
+          sudo chmod 666 /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd gpui-xplat-avd -no-window -no-audio -no-boot-anim \
+            -accel on -gpu swiftshader_indirect -cores 2 -no-snapshot -no-snapshot-load -no-snapshot-save -no-metrics \
+            > results/android-e2e/emulator.log 2>&1 &
+          emu_pid=$!
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+
+          for tick in $(seq 1 450); do
+            if timeout 5s adb get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 2
+          done
+          for tick in $(seq 1 450); do
+            if [[ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then break; fi
+            sleep 2
+          done
+          adb shell input keyevent 82 || true
+
+          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --cli-bin target/release/gpui-dev

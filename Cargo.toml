@@ -13,4 +13,6 @@ members = [
     "crates/gpui-framework-host",
     "crates/gpui-dev-app",
     "crates/gpui-web-host",
+    "crates/gpui_android",
+    "crates/gpui-android-dev-app",
 ]

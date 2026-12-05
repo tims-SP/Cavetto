@@ -38,3 +38,7 @@ gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["windows-manifest"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_ios = { path = "../../.zed-source/crates/gpui_ios" }
+

@@ -84,6 +84,10 @@ try {
 
   console.log(JSON.stringify({ ok: true, endpoint: ready.endpoint, replays: 20, eventsRecorded: tr.data.events.length }));
 } finally {
-  appProc.kill("SIGTERM");
+  if (process.platform === "win32") {
+    appProc.kill();
+  } else {
+    appProc.kill("SIGTERM");
+  }
   fs.rmSync(dataDir, { recursive: true, force: true });
 }

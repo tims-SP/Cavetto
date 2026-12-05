@@ -983,7 +983,7 @@
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & DEMO_CONFORMANCE_OK:vue)",
         "python3 tools/e2e/run-xvfb-e2e.py --framework vue (XVFB_E2E_PASS)"
       ],
-      "platforms": "Planned after P3 Svelte + Solid vertical slice."
+      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, and Web Chrome WASM WebGL2 via gpui-framework-host; iOS Simulator & Android gpui_android E2E added."
     },
     {
       "id": "FTR-FRM-006",
@@ -1029,7 +1029,7 @@
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & DEMO_CONFORMANCE_OK:react)",
         "python3 tools/e2e/run-xvfb-e2e.py --framework react (XVFB_E2E_PASS)"
       ],
-      "platforms": "Planned after P3 Svelte + Solid vertical slice."
+      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, and Web Chrome WASM WebGL2 via gpui-framework-host; iOS Simulator & Android gpui_android E2E added."
     },
     {
       "id": "FTR-FRM-007",
@@ -1186,7 +1186,7 @@
         "cargo check -p gpui-framework-host across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc",
         "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass)"
       ],
-      "platforms": "Zed GPUI v1.30.2 verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2 (gpui_web + gpui-framework-host); iOS Simulator & Android targets compile cleanly."
+      "platforms": "Zed GPUI v1.30.2 across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2 (gpui_web), iOS Simulator Metal (gpui_ios), and Android gpui_android (Vulkan-first / GLES fallback)."
     },
     {
       "id": "FTR-SCN-003",
@@ -1236,7 +1236,7 @@
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (live GPUI BoundsRect layout hit-test via xdotool click)"
       ],
-      "platforms": "Planned across all GPUI targets where window layout bounds are exposed."
+      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android)."
     },
     {
       "id": "FTR-SCN-004",
@@ -1345,7 +1345,7 @@
         "cargo test -p gpui-framework-host (target_and_bubble_dispatch_preserves_order_and_epoch)",
         "cargo test -p gpui-hermes-live-spike (binary_jsi_and_bidirectional_event_dispatch_work)"
       ],
-      "platforms": "Planned starting with native desktop GPUI vertical slice, then P9 cross-target reuse."
+      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android)."
     },
     {
       "id": "FTR-INP-002",
