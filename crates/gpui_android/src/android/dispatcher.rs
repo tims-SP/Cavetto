@@ -161,7 +161,10 @@ impl AndroidDispatcher {
             })
             .collect::<Vec<_>>();
 
-        let timers = Arc::new((Mutex::new((BinaryHeap::new(), 0u64, false)), Condvar::new()));
+        let timers = Arc::new((
+            Mutex::new((BinaryHeap::<Reverse<TimerEntry>>::new(), 0u64, false)),
+            Condvar::new(),
+        ));
         let timers_bg = Arc::clone(&timers);
         let timer_thread = thread::Builder::new()
             .name("gpui-android-timer".to_string())
