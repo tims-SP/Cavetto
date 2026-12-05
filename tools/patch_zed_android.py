@@ -63,17 +63,56 @@ def patch_wgpu_context(path: Path) -> bool:
         src = src.replace(old_sel, new_sel, 1)
         changed = True
 
-    old_webgl = """    pub fn uses_webgl_instance_data(&self) -> bool {
+    old_limits = """        #[cfg(not(target_family = "wasm"))]
+        let required_limits = wgpu::Limits::downlevel_defaults()
+            .using_resolution(adapter.limits())
+            .using_alignment(adapter.limits());"""
+    new_limits = """        #[cfg(not(target_family = "wasm"))]
+        let required_limits = if adapter.get_info().backend == wgpu::Backend::Gl {
+            wgpu::Limits::downlevel_webgl2_defaults()
+                .using_resolution(adapter.limits())
+                .using_alignment(adapter.limits())
+        } else {
+            wgpu::Limits::downlevel_defaults()
+                .using_resolution(adapter.limits())
+                .using_alignment(adapter.limits())
+        };"""
+    if new_limits not in src:
+        assert old_limits in src, f"create_device required_limits block not found in {path}"
+        src = src.replace(old_limits, new_limits, 1)
+        changed = True
+
+    old_fmt = """        #[cfg(target_family = "wasm")]
+        if adapter.get_info().backend == wgpu::Backend::Gl"""
+    new_fmt = """        #[cfg(any(target_family = "wasm", target_os = "android"))]
+        if adapter.get_info().backend == wgpu::Backend::Gl"""
+    if new_fmt not in src:
+        assert old_fmt in src, f"select_color_texture_format block not found in {path}"
+        src = src.replace(old_fmt, new_fmt, 1)
+        changed = True
+
+    old_webgl_orig = """    pub fn uses_webgl_instance_data(&self) -> bool {
         matches!(self.backend, WgpuBackend::Gl) && cfg!(target_family = "wasm")
     }"""
-    new_webgl = """    pub fn uses_webgl_instance_data(&self) -> bool {
+    old_webgl_prev = """    pub fn uses_webgl_instance_data(&self) -> bool {
         matches!(self.backend, WgpuBackend::Gl)
             && (cfg!(target_family = "wasm")
                 || self.adapter.limits().max_storage_buffers_per_shader_stage == 0)
     }"""
-    if "max_storage_buffers_per_shader_stage == 0" not in src:
-        assert old_webgl in src, f"uses_webgl_instance_data block not found in {path}"
-        src = src.replace(old_webgl, new_webgl, 1)
+    new_webgl = """    pub fn uses_webgl_instance_data(&self) -> bool {
+        matches!(
+            self.backend,
+            WgpuBackend::Gl | WgpuBackend::Native(wgpu::Backend::Gl)
+        ) && (cfg!(target_family = "wasm")
+            || cfg!(target_os = "android")
+            || self.adapter.limits().max_storage_buffers_per_shader_stage == 0)
+    }"""
+    if "WgpuBackend::Native(wgpu::Backend::Gl)" not in src:
+        if old_webgl_prev in src:
+            src = src.replace(old_webgl_prev, new_webgl, 1)
+        else:
+            assert old_webgl_orig in src, f"uses_webgl_instance_data block not found in {path}"
+            src = src.replace(old_webgl_orig, new_webgl, 1)
         changed = True
 
     if changed:

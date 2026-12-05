@@ -25,8 +25,42 @@ mod android_entry {
         }
     }
 
+    struct AndroidLogSink;
+
+    impl log::Log for AndroidLogSink {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() <= log::Level::Info
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if !self.enabled(record.metadata()) {
+                return;
+            }
+            let prio = match record.level() {
+                log::Level::Error => 6,
+                log::Level::Warn => 5,
+                log::Level::Info => 4,
+                log::Level::Debug => 3,
+                log::Level::Trace => 2,
+            };
+            let msg = format!("[{}] {}", record.target(), record.args());
+            if let (Ok(tag), Ok(text)) = (CString::new("gpui-rust"), CString::new(msg)) {
+                unsafe {
+                    __android_log_write(prio, tag.as_ptr(), text.as_ptr());
+                }
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    static ANDROID_LOGGER: AndroidLogSink = AndroidLogSink;
+
     #[no_mangle]
+    #[allow(improper_ctypes_definitions)]
     pub extern "C" fn android_main(app: AndroidApp) {
+        let _ = log::set_logger(&ANDROID_LOGGER);
+        log::set_max_level(log::LevelFilter::Info);
         let files_dir = app
             .internal_data_path()
             .unwrap_or_else(|| PathBuf::from("/data/local/tmp/gpui-dev-android"));
