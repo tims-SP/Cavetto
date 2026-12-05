@@ -1166,14 +1166,18 @@
       "verified_by": [
         "crates/gpui-framework-host/src/host_state.rs",
         "crates/gpui-framework-host/src/renderer.rs",
-        "tools/e2e/run-xvfb-e2e.py"
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-cross-platform-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py",
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "cargo test -p gpui-framework-host",
         "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks live Xvfb Lavapipe GPUI E2E pass)",
-        "cargo check -p gpui-framework-host across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc"
+        "cargo check -p gpui-framework-host across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc",
+        "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass; XPLAT_E2E_PASS on darwin/windows/linux + WEB_CHROME_E2E_PASS x4)"
       ],
-      "platforms": "Target: Zed GPUI v1.30.2 desktop/web/iOS first, then P9 target capability matrix."
+      "platforms": "Zed GPUI v1.30.2 verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome Xvfb Canvas; iOS Simulator & Android targets compile cleanly."
     },
     {
       "id": "FTR-SCN-003",
@@ -2138,7 +2142,8 @@
       "evidence": [
         "cargo test -p gpui-framework-host (frame_capture_reports_unsupported_without_display)",
         "python3 tools/e2e/run-xvfb-e2e.py (Xvfb PNG capture & ui.capture_frame)",
-        "python3 tools/e2e/run-web-chrome-e2e.py (4/4 Chrome Xvfb Canvas captures)"
+        "python3 tools/e2e/run-web-chrome-e2e.py (4/4 Chrome Xvfb Canvas captures)",
+        "GitHub Actions Run 47469291426 (XPLAT_E2E_PASS frame_capture_ok:true on darwin arm64 screencapture & windows AMD64 CopyFromScreen)"
       ],
       "platforms": "Per-target capture capability reported honestly in P9 capability matrix."
     },
@@ -2199,7 +2204,8 @@
       "evidence": [
         "cargo test -p gpui-evidence-store (artifacts_sha256_integrity_and_online_backup_bundle & span_terminal_uniqueness_idempotency_and_crash_recovery)",
         "cargo test -p gpui-test-sdk (DB4b diagnostic bundle)",
-        "cargo test -p gpui-evidence-store (DB5 PersistenceCapabilityReport)"
+        "cargo test -p gpui-evidence-store (DB5 PersistenceCapabilityReport)",
+        "GitHub Actions Run 47469291426 (DB5 native_sqlite_wal on Linux/macOS/Windows + web_volatile_memory on 4/4 Web Chrome E2E)"
       ],
       "platforms": "Native SQLite baseline (DB0-DB4); Android/iOS/Web persistence capability verified separately in DB5 (P9)."
     },
@@ -3251,14 +3257,18 @@
       ],
       "verified_by": [
         "crates/gpui-capability-gateway/src/lib.rs",
-        "tools/e2e/run-xvfb-e2e.py"
+        "crates/gpui-capability-gateway/src/native_hosts.rs",
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-cross-platform-e2e.py",
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "cargo test -p gpui-capability-gateway",
         "python3 tools/e2e/run-xvfb-e2e.py (media.camera honest deny/unsupported on Linux)",
-        "cargo test -p gpui-capability-gateway (macOS/Windows/iOS/Android/Web host backends & honest unsupported)"
+        "cargo test -p gpui-capability-gateway (macOS/Windows/iOS/Android/Web host backends & honest unsupported)",
+        "GitHub Actions Run 47469291426 (MacosHostBackend, WindowsHostBackend, LinuxHostBackend capability checks on live darwin/windows/linux targets)"
       ],
-      "platforms": "Linux Host-first backends first; Windows/macOS/Android/iOS hardware backends in P9."
+      "platforms": "Host-first Linux/macOS/Windows backends verified live; iOS/Android/Web target profiles tested & compile-checked."
     }
   ]
 }
