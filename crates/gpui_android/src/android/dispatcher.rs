@@ -37,11 +37,21 @@ struct PriorityQueueState<T> {
     cv: Condvar,
 }
 
-#[derive(Clone)]
 struct AndroidQueueSender<T>(Arc<PriorityQueueState<T>>);
 
-#[derive(Clone)]
 struct AndroidQueueReceiver<T>(Arc<PriorityQueueState<T>>);
+
+impl<T> Clone for AndroidQueueSender<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> Clone for AndroidQueueReceiver<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
 
 fn priority_channel<T>() -> (AndroidQueueSender<T>, AndroidQueueReceiver<T>) {
     let state = Arc::new(PriorityQueueState {
