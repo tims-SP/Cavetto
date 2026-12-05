@@ -219,8 +219,13 @@
       "status": "existing",
       "owner_domain": "DOM-PLT",
       "source_paths": [
+        "crates/gpui-web-host/Cargo.toml",
+        "crates/gpui-web-host/src/lib.rs",
+        "crates/gpui-dev-app/src/bin/gpui-web-bridge.rs",
         "platforms/web/bootstrap-web.js",
         "platforms/web/gpui-web-live-driver.js",
+        "platforms/web/gpui-web-runtime.html",
+        "platforms/web/gpui-web-runtime.js",
         "platforms/web/gpui-web-scene.html",
         "platforms/web/gpui-web-scene.rs",
         "platforms/web/host-polyfill.js",
@@ -230,7 +235,7 @@
         "platforms/web/verify-gpui-canvas.py",
         "platforms/web/verify-gpui-live.py"
       ],
-      "summary": "WASM Hermes + gpui_web canvas/scene execution and browser verification."
+      "summary": "WASM Hermes + single-threaded Zed v1.30.2 gpui_web WASM host, loopback bridge, and real Chrome WebGL2/xdotool verification."
     },
     {
       "id": "CMP-PLATFORM-MOBILE",
@@ -442,9 +447,11 @@
         "apps/settings-solid/App.jsx",
         "apps/settings-svelte/App.svelte",
         "apps/settings-vue/main.js",
-        "apps/settings-react/main.jsx"
+        "apps/settings-react/main.jsx",
+        "apps/uikit-showcase/App.jsx",
+        "apps/uikit-showcase/main.jsx"
       ],
-      "summary": "66 project-owned shadcn/ui + extended UI Kit components implemented across Solid, Svelte, Vue, and React with unified Settings/Retry/Capability demos (U3-U7)."
+      "summary": "66 project-owned shadcn/ui + extended UI Kit components implemented across Solid, Svelte, Vue, and React with unified Settings/Retry/Capability demos and 66-component showcase (U3-U7)."
     },
     {
       "id": "CMP-UIK-REGISTRY",
@@ -467,9 +474,10 @@
       "source_paths": [
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-sdk-and-replay.mjs"
       ],
-      "summary": "Automated 66x4 export parity, Settings/Retry/Capability conformance, and live Xvfb GPUI E2E verification suite (U8)."
+      "summary": "Automated 66x4 export parity, Settings/Retry/Capability conformance, live Xvfb GPUI E2E, and Chrome WASM 66-component verification suite (U8)."
     },
     {
       "id": "CMP-CAPABILITY-GATEWAY",
@@ -1173,11 +1181,12 @@
       ],
       "evidence": [
         "cargo test -p gpui-framework-host",
-        "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks live Xvfb Lavapipe GPUI E2E pass)",
+        "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe GPUI E2E pass on solid & svelte)",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (real Zed v1.30.2 gpui_web WASM + ANGLE SwiftShader WebGL2 + xdotool clicks across solid, svelte, vue, react & 66-component uikit-showcase)",
         "cargo check -p gpui-framework-host across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc",
-        "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass; XPLAT_E2E_PASS on darwin/windows/linux + WEB_CHROME_E2E_PASS x4)"
+        "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass)"
       ],
-      "platforms": "Zed GPUI v1.30.2 verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome Xvfb Canvas; iOS Simulator & Android targets compile cleanly."
+      "platforms": "Zed GPUI v1.30.2 verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2 (gpui_web + gpui-framework-host); iOS Simulator & Android targets compile cleanly."
     },
     {
       "id": "FTR-SCN-003",
@@ -3120,11 +3129,13 @@
       ],
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
-        "tools/e2e/run-xvfb-e2e.py"
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (DEMO_CONFORMANCE_OK solid/svelte/vue/react)",
-        "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks live Xvfb)"
+        "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe solid & svelte)",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome gpui_web WASM WebGL2 + xdotool clicks across solid/svelte/vue/react + 66-component uikit-showcase)"
       ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
@@ -3213,12 +3224,14 @@
       ],
       "verified_by": [
         "crates/gpui-capability-gateway/src/lib.rs",
-        "crates/gpui-mcp-server/src/lib.rs"
+        "crates/gpui-mcp-server/src/lib.rs",
+        "tools/e2e/run-web-chrome-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-capability-gateway (network_gateway_enforces_ssrf_and_host_locked_scopes)"
+        "cargo test -p gpui-capability-gateway (network_gateway_enforces_ssrf_and_host_locked_scopes)",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome Fetch Gateway default-deny, SSRF metadata/private IP block, host-locked allow, and 302 redirect-to-private block)"
       ],
-      "platforms": "Linux reqwest gateway first; Fetch adapter and mobile transports in P9."
+      "platforms": "Linux reqwest gateway and Chrome Fetch adapter verified live; mobile transports use host-locked clients."
     },
     {
       "id": "FTR-CAP-003",
@@ -3259,16 +3272,18 @@
         "crates/gpui-capability-gateway/src/lib.rs",
         "crates/gpui-capability-gateway/src/native_hosts.rs",
         "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "cargo test -p gpui-capability-gateway",
         "python3 tools/e2e/run-xvfb-e2e.py (media.camera honest deny/unsupported on Linux)",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome OPFS+IndexedDB DB5 reload persistence, --no-coop-coep web_volatile_memory fallback, storage.app, clipboard & honest unsupported camera/nfc)",
         "cargo test -p gpui-capability-gateway (macOS/Windows/iOS/Android/Web host backends & honest unsupported)",
         "GitHub Actions Run 47469291426 (MacosHostBackend, WindowsHostBackend, LinuxHostBackend capability checks on live darwin/windows/linux targets)"
       ],
-      "platforms": "Host-first Linux/macOS/Windows backends verified live; iOS/Android/Web target profiles tested & compile-checked."
+      "platforms": "Host-first Linux/macOS/Windows/Chrome Web backends verified live; iOS/Android target profiles tested & compile-checked."
     }
   ]
 }

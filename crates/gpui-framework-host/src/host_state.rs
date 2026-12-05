@@ -5,7 +5,8 @@ use gpui_ui_mutation::contract::{AnimationCommand, BoundsRect, EventPhase, HostE
 use gpui_ui_mutation::Scene;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 #[derive(Debug, Clone)]
 pub struct InputHostState {

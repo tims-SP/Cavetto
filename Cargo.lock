@@ -1982,6 +1982,7 @@ dependencies = [
  "gpui-ui-mutation",
  "gpui_platform",
  "parking_lot",
+ "serde",
  "serde_json",
  "tokio",
  "uuid",
@@ -2020,6 +2021,7 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -2077,6 +2079,22 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gpui-web-host"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "gpui-framework-host",
+ "gpui-ui-mutation",
+ "gpui_platform",
+ "gpui_web",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

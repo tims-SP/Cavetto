@@ -53,6 +53,7 @@ const demoTargets = [
   ["settings-svelte", "apps/settings-svelte/main.js", [sveltePlugin]],
   ["settings-vue", "apps/settings-vue/main.js", []],
   ["settings-react", "apps/settings-react/main.jsx", []],
+  ["uikit-showcase", "apps/uikit-showcase/main.jsx", [solidPlugin]],
 ];
 
 let selected = baselineTargets;

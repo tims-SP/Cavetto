@@ -1,0 +1,724 @@
+//! `gpui-web-bridge`: Hosts the real `gpui_web` WASM + Chrome E2E HTTP/Bridge server
+//! alongside `AgentRuntimeCore`, `SqliteEvidenceStore`, `DynamicPermissionEngine`,
+//! `NetworkGateway`, and `/runtime/v1/rpc` + `/mcp` (`gpui-dev` CLI & MCP compatible).
+
+use clap::Parser;
+use gpui_agent_runtime::{
+    AgentRuntimeCore, DebugTargetDescriptor, HostDriver, OperationStage, OperationTracker,
+    SessionState, StageStatus,
+};
+use gpui_capability_gateway::{
+    DynamicPermissionEngine, NetworkGateway, TargetProfileHostBackend,
+};
+use gpui_evidence_store::{OriginActor, OriginChannel, SqliteEvidenceStore};
+use gpui_framework_host::{FrameCaptureBackend, NativeFrameCapture};
+use gpui_mcp_server::{build_loopback_tls_config, spawn_http_server, RemoteEndpointConfig};
+use gpui_ui_mutation::contract::{BoundsRect, EventPhase, HostEvent};
+use gpui_ui_mutation::Scene;
+use parking_lot::{Condvar, Mutex};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, VecDeque};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
+
+#[derive(Parser, Clone)]
+#[command(name = "gpui-web-bridge", about = "Chrome WASM <-> AgentRuntimeCore Bridge")]
+struct Args {
+    #[arg(long, default_value = "dist/settings-solid.debug.js")]
+    bundle: PathBuf,
+    #[arg(long, default_value = "solid")]
+    framework: String,
+    #[arg(long, default_value = ".")]
+    web_root: PathBuf,
+    #[arg(long, default_value = "127.0.0.1:0")]
+    web_listen: String,
+    #[arg(long, default_value = "127.0.0.1:0")]
+    listen: String,
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+    #[arg(long, env = "GPUI_RUNTIME_TOKEN", default_value = "local-dev-token")]
+    token: String,
+    #[arg(long, default_value_t = false)]
+    tls: bool,
+    #[arg(long, default_value_t = false)]
+    no_coop_coep: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BridgeCmd {
+    cmd_id: String,
+    cmd_type: String,
+    payload: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BridgeCmdResult {
+    cmd_id: String,
+    ok: bool,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    data: Value,
+}
+
+struct SharedWebState {
+    scene: Scene,
+    bounds_by_node: BTreeMap<u64, BoundsRect>,
+    focused_node: Option<u64>,
+    frame_seq: u64,
+    generation: u64,
+    telemetry_count: u64,
+    pending_cmds: VecDeque<BridgeCmd>,
+    cmd_results: BTreeMap<String, BridgeCmdResult>,
+    browser_reports: Value,
+}
+
+impl Default for SharedWebState {
+    fn default() -> Self {
+        Self {
+            scene: Scene::default(),
+            bounds_by_node: BTreeMap::new(),
+            focused_node: None,
+            frame_seq: 0,
+            generation: 1,
+            telemetry_count: 0,
+            pending_cmds: VecDeque::new(),
+            cmd_results: BTreeMap::new(),
+            browser_reports: Value::Null,
+        }
+    }
+}
+
+struct WebProxyHostDriver {
+    shared: Arc<(Mutex<SharedWebState>, Condvar)>,
+    cmd_notify: Arc<Notify>,
+    framework: String,
+    session_id: String,
+    process_id: String,
+}
+
+impl WebProxyHostDriver {
+    fn queue_and_wait(&self, cmd_type: &str, payload: Value, timeout: Duration) -> Result<Value, String> {
+        let cmd_id = format!("cmd-{}", uuid::Uuid::new_v4());
+        {
+            let (lock, cv) = &*self.shared;
+            let mut g = lock.lock();
+            g.pending_cmds.push_back(BridgeCmd {
+                cmd_id: cmd_id.clone(),
+                cmd_type: cmd_type.to_string(),
+                payload,
+            });
+            cv.notify_all();
+        }
+        let wait_fn = || {
+            let (lock, cv) = &*self.shared;
+            let mut g = lock.lock();
+            let deadline = Instant::now() + timeout;
+            loop {
+                if let Some(res) = g.cmd_results.remove(&cmd_id) {
+                    return if res.ok {
+                        Ok(res.data)
+                    } else {
+                        Err(res.error.unwrap_or_else(|| "browser command failed".into()))
+                    };
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!("timed out waiting for browser command '{cmd_type}'"));
+                }
+                cv.wait_until(&mut g, deadline);
+            }
+        };
+        let _ = &self.cmd_notify;
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(wait_fn)
+        } else {
+            wait_fn()
+        }
+    }
+}
+
+impl HostDriver for WebProxyHostDriver {
+    fn snapshot_scene(&self) -> Scene {
+        self.shared.0.lock().scene.clone()
+    }
+
+    fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> {
+        self.shared.0.lock().bounds_by_node.clone()
+    }
+
+    fn focused_node(&self) -> Option<u64> {
+        self.shared.0.lock().focused_node
+    }
+
+    fn frame_id(&self) -> Option<String> {
+        Some(format!("web-frame-{}", self.shared.0.lock().frame_seq))
+    }
+
+    fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
+        NativeFrameCapture.capture_png()
+    }
+
+    fn dispatch_ui_action(
+        &self,
+        target_id: Option<&str>,
+        point: Option<[f32; 2]>,
+        action: &str,
+        value: Option<&Value>,
+    ) -> Result<(u64, String, u64), String> {
+        let (scene, bounds, frame_before) = {
+            let g = self.shared.0.lock();
+            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq)
+        };
+
+        let nid = if let Some(tid) = target_id {
+            scene
+                .find_by_public_id(tid)
+                .ok_or_else(|| format!("NODE_NOT_FOUND: id='{tid}'"))?
+        } else if let Some([x, y]) = point {
+            bounds
+                .iter()
+                .rev()
+                .find(|(_, b)| x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
+                .map(|(id, _)| *id)
+                .ok_or_else(|| format!("NODE_NOT_FOUND: no layout bounds at [{x}, {y}]"))?
+        } else {
+            return Err("ui.act requires targetId or point".into());
+        };
+
+        let ev_type = match action {
+            "type" | "input" => "input",
+            "toggle" | "change" => "change",
+            "dismiss" => "dismiss",
+            _ => "click",
+        };
+
+        let mut chain = Vec::new();
+        let mut cursor = Some(nid);
+        let mut is_target = true;
+        while let Some(cur) = cursor {
+            if let Some(node) = scene.node(cur) {
+                if node.listeners.get(ev_type).is_some_and(|r| r.enabled) || (is_target && ev_type == "click") {
+                    chain.push(HostEvent {
+                        event_id: frame_before + 1,
+                        event_type: ev_type.to_string(),
+                        target_node_id: cur,
+                        public_id: gpui_ui_mutation::contract::extract_public_id(&node.attrs),
+                        window_id: "web-main".to_string(),
+                        scene_revision: scene.revision(),
+                        frame_id: Some(format!("web-frame-{frame_before}")),
+                        phase: if is_target { EventPhase::Target } else { EventPhase::Bubble },
+                        point,
+                        key: None,
+                        modifiers: None,
+                        text: value.and_then(|v| v.as_str().map(str::to_string)),
+                        value: value.cloned(),
+                        checked: value.and_then(|v| v.as_bool()),
+                        input_epoch: Some(1),
+                        scroll_delta: None,
+                        scroll_offset: None,
+                        pointer_capture: false,
+                        sequence: frame_before + 1,
+                        timestamp_monotonic_ns: (frame_before + 1) * 1_000,
+                    });
+                }
+                cursor = node.parent;
+            } else {
+                cursor = None;
+            }
+            is_target = false;
+        }
+
+        let _ = self.queue_and_wait(
+            "dispatch_events",
+            json!({ "events": chain }),
+            Duration::from_secs(6),
+        )?;
+
+        let g = self.shared.0.lock();
+        Ok((nid, format!("web-frame-{}", g.frame_seq), g.scene.revision()))
+    }
+
+    fn trigger_hot_reload(&self) -> Result<u64, String> {
+        let next_gen = {
+            let mut g = self.shared.0.lock();
+            g.generation += 1;
+            g.generation
+        };
+        let data = self.queue_and_wait(
+            "hot_reload",
+            json!({ "generation": next_gen }),
+            Duration::from_secs(10),
+        )?;
+        Ok(data
+            .get("sceneRevision")
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| self.shared.0.lock().scene.revision()))
+    }
+
+    fn target_descriptor(&self) -> DebugTargetDescriptor {
+        let gen = self.shared.0.lock().generation;
+        DebugTargetDescriptor {
+            session_id: self.session_id.clone(),
+            generation_id: format!("gen-{gen}"),
+            process_instance_id: self.process_id.clone(),
+            framework: self.framework.clone(),
+            hermes_engine_digest: "browser-v8-wasm".to_string(),
+            bytecode_version: "web-es2020".to_string(),
+            build_profile: "web-wasm32".to_string(),
+            scope_debug_supported: false,
+            source_breakpoints_supported: false,
+        }
+    }
+
+    fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+        Err("UNSUPPORTED_CAPABILITY: Hermes scope debugger is unavailable inside browser JS engine".into())
+    }
+
+    fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: Hermes scope debugger is unavailable inside browser JS engine".into())
+    }
+}
+
+fn content_type_for(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "wasm" => "application/wasm",
+        "json" => "application/json; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn safe_rel_path(raw: &str) -> Option<PathBuf> {
+    let rel_str = raw.trim_start_matches('/').split('?').next().unwrap_or("");
+    let mut out = PathBuf::new();
+    for comp in Path::new(rel_str).components() {
+        match comp {
+            Component::Normal(p) => out.push(p),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() > 65536 {
+            return None;
+        }
+        match stream.read(&mut tmp).await {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+    };
+
+    let head = String::from_utf8_lossy(&buf[..header_end]);
+    let mut lines = head.split("\r\n");
+    let req_line = lines.next()?;
+    let mut parts = req_line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.to_string();
+    let mut content_len = 0usize;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    while buf.len() < header_end + content_len {
+        let mut chunk = vec![0u8; (header_end + content_len) - buf.len()];
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let body = buf[header_end..buf.len().min(header_end + content_len)].to_vec();
+    Some((method, path, body))
+}
+
+async fn send_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+    coop_coep: bool,
+    extra_headers: &str,
+) {
+    let isolation_headers = if coop_coep {
+        "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\n"
+    } else {
+        ""
+    };
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{isolation_headers}{extra_headers}Connection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes()).await;
+    let _ = stream.write_all(body).await;
+    let _ = stream.flush().await;
+}
+
+async fn handle_web_conn(
+    mut stream: TcpStream,
+    web_root: PathBuf,
+    bundle_path: PathBuf,
+    coop_coep: bool,
+    shared: Arc<(Mutex<SharedWebState>, Condvar)>,
+    cmd_notify: Arc<Notify>,
+    rt_core: Arc<AgentRuntimeCore>,
+) {
+    let Some((method, raw_path, body)) = read_http_request(&mut stream).await else {
+        return;
+    };
+    let path_only = raw_path.split('?').next().unwrap_or("/");
+
+    if method == "OPTIONS" {
+        send_response(
+            &mut stream,
+            "204 No Content",
+            "text/plain",
+            b"",
+            coop_coep,
+            "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n",
+        )
+        .await;
+        return;
+    }
+
+    if method == "GET" && (path_only == "/" || path_only == "/index.html") {
+        let p = web_root.join("platforms/web/gpui-web-runtime.html");
+        match fs::read(&p) {
+            Ok(bytes) => send_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes, coop_coep, "").await,
+            Err(e) => send_response(&mut stream, "500 Internal Server Error", "text/plain", e.to_string().as_bytes(), coop_coep, "").await,
+        }
+        return;
+    }
+
+    if method == "GET" && path_only == "/bundle.js" {
+        match fs::read(&bundle_path) {
+            Ok(bytes) => send_response(&mut stream, "200 OK", "application/javascript; charset=utf-8", &bytes, coop_coep, "").await,
+            Err(e) => send_response(&mut stream, "404 Not Found", "text/plain", e.to_string().as_bytes(), coop_coep, "").await,
+        }
+        return;
+    }
+
+    if method == "GET" && path_only == "/bridge/poll" {
+        let cmd = {
+            let mut g = shared.0.lock();
+            g.pending_cmds.pop_front()
+        };
+        let payload = serde_json::to_vec(&json!({ "command": cmd })).unwrap();
+        send_response(&mut stream, "200 OK", "application/json", &payload, coop_coep, "").await;
+        return;
+    }
+
+    if method == "POST" && path_only == "/bridge/telemetry" {
+        let parsed: Value = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(e) => {
+                send_response(&mut stream, "400 Bad Request", "application/json", json!({"error": e.to_string()}).to_string().as_bytes(), coop_coep, "").await;
+                return;
+            }
+        };
+        let reset = parsed.get("resetScene").and_then(Value::as_bool).unwrap_or(false);
+        let (gen_num, rev_now, fseq_now) = {
+            let (lock, cv) = &*shared;
+            let mut g = lock.lock();
+            if reset {
+                g.scene = Scene::default();
+            }
+            if let Some(batches) = parsed.get("batchOps").and_then(Value::as_array) {
+                for b in batches {
+                    if let Some(arr) = b.as_array() {
+                        let _ = g.scene.apply_batch(arr);
+                    }
+                }
+            }
+            if let Some(bmap) = parsed.get("boundsByNode").and_then(Value::as_object) {
+                g.bounds_by_node.clear();
+                for (k, v) in bmap {
+                    if let (Ok(nid), Ok(rect)) = (k.parse::<u64>(), serde_json::from_value::<BoundsRect>(v.clone())) {
+                        g.bounds_by_node.insert(nid, rect);
+                    }
+                }
+            }
+            if let Some(fnode) = parsed.get("focusedNode") {
+                g.focused_node = fnode.as_u64();
+            }
+            if let Some(fseq) = parsed.get("frameSeq").and_then(Value::as_u64) {
+                g.frame_seq = g.frame_seq.max(fseq);
+            }
+            if let Some(rep) = parsed.get("browserReports") {
+                if !rep.is_null() {
+                    g.browser_reports = rep.clone();
+                }
+            }
+            g.telemetry_count += 1;
+            cv.notify_all();
+            (g.generation, g.scene.revision(), g.frame_seq)
+        };
+        if let Some(hevs) = parsed.get("hostEvents").and_then(Value::as_array) {
+            if !hevs.is_empty() {
+                let s = rt_core.session_snapshot();
+                let ev_store = Arc::clone(rt_core.evidence_store());
+                let frame_id = format!("web-frame-{fseq_now}");
+                for hev in hevs {
+                    let ev_name = hev.get("event_type").or_else(|| hev.get("eventType")).and_then(Value::as_str).unwrap_or("click");
+                    let ctx = s.execution_context(Some(format!("web-gui-{}", uuid::Uuid::new_v4())));
+                    if let Ok(mut tracker) = OperationTracker::begin(
+                        Arc::clone(&ev_store),
+                        ctx,
+                        &format!("gui.{ev_name}"),
+                        OriginActor::User,
+                        OriginChannel::GpuiUi,
+                    ) {
+                        tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, Some(rev_now), None, None);
+                        tracker.record_stage(OperationStage::FrameComplete, StageStatus::Complete, Some(rev_now), Some(&frame_id), None);
+                        let _ = tracker.finish(true, json!({ "hostEvent": hev, "scene_revision": rev_now, "frame_id": frame_id }));
+                    }
+                }
+            }
+        }
+        if let Some(insp) = parsed.get("inspectorUpdates").and_then(Value::as_object) {
+            let gen_str = format!("gen-{gen_num}");
+            for (module_id, val) in insp {
+                rt_core.inspector.register_module(
+                    module_id.clone(),
+                    "application_provider",
+                    &gen_str,
+                    val.clone(),
+                    "live Chrome WASM inspector",
+                );
+            }
+        }
+        send_response(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#, coop_coep, "").await;
+        return;
+    }
+
+    if method == "POST" && path_only == "/bridge/cmd-result" {
+        if let Ok(res) = serde_json::from_slice::<BridgeCmdResult>(&body) {
+            let (lock, cv) = &*shared;
+            let mut g = lock.lock();
+            g.cmd_results.insert(res.cmd_id.clone(), res);
+            cv.notify_all();
+            cmd_notify.notify_waiters();
+        }
+        send_response(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#, coop_coep, "").await;
+        return;
+    }
+
+    if method == "POST" && path_only == "/bridge/queue-cmd" {
+        let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let cmd_type = req.get("cmd_type").and_then(Value::as_str).unwrap_or("").to_string();
+        let payload = req.get("payload").cloned().unwrap_or(Value::Null);
+        let cmd_id = format!("e2e-{}", uuid::Uuid::new_v4());
+        {
+            let (lock, cv) = &*shared;
+            let mut g = lock.lock();
+            g.pending_cmds.push_back(BridgeCmd {
+                cmd_id: cmd_id.clone(),
+                cmd_type,
+                payload,
+            });
+            cv.notify_all();
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let res = loop {
+            {
+                let mut g = shared.0.lock();
+                if let Some(r) = g.cmd_results.remove(&cmd_id) {
+                    break Some(r);
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break None;
+            }
+            let _ = tokio::time::timeout_at(deadline, cmd_notify.notified()).await;
+        };
+        let out = match res {
+            Some(r) => serde_json::to_vec(&r).unwrap(),
+            None => serde_json::to_vec(&json!({"ok": false, "error": "timeout"})).unwrap(),
+        };
+        send_response(&mut stream, "200 OK", "application/json", &out, coop_coep, "").await;
+        return;
+    }
+
+    if method == "GET" && path_only == "/bridge/state" {
+        let out = {
+            let g = shared.0.lock();
+            serde_json::to_vec(&json!({
+                "ok": true,
+                "telemetryCount": g.telemetry_count,
+                "frameSeq": g.frame_seq,
+                "sceneRevision": g.scene.revision(),
+                "nodeCount": g.scene.node_count(),
+                "generation": g.generation,
+                "browserReports": g.browser_reports,
+            }))
+            .unwrap()
+        };
+        send_response(&mut stream, "200 OK", "application/json", &out, coop_coep, "").await;
+        return;
+    }
+
+    // Static assets under web_root
+    if method == "GET" {
+        if let Some(rel) = safe_rel_path(path_only) {
+            let candidate = web_root.join(&rel);
+            if candidate.is_file() {
+                if let Ok(bytes) = fs::read(&candidate) {
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        content_type_for(&candidate),
+                        &bytes,
+                        coop_coep,
+                        "",
+                    )
+                    .await;
+                    return;
+                }
+            }
+        }
+    }
+
+    send_response(&mut stream, "404 Not Found", "text/plain", b"not found", coop_coep, "").await;
+}
+
+async fn handle_echo_conn(mut stream: TcpStream) {
+    let Some((method, raw_path, _body)) = read_http_request(&mut stream).await else {
+        return;
+    };
+    let path_only = raw_path.split('?').next().unwrap_or("/");
+    let cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Location\r\nCross-Origin-Resource-Policy: cross-origin\r\n";
+    if method == "OPTIONS" {
+        send_response(&mut stream, "204 No Content", "text/plain", b"", false, cors).await;
+        return;
+    }
+    if path_only == "/echo/redirect-private" {
+        let extra = format!("{cors}Location: http://10.0.0.1/forbidden\r\n");
+        send_response(&mut stream, "302 Found", "text/plain", b"redirect", false, &extra).await;
+        return;
+    }
+    let body = json!({ "ok": true, "path": path_only, "echo": "gpui-network-gateway-target" }).to_string();
+    send_response(&mut stream, "200 OK", "application/json", body.as_bytes(), false, cors).await;
+}
+
+#[tokio::main]
+async fn main() {
+    let args = Args::parse();
+    let data_dir = args.data_dir.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("gpui-web-bridge-{}", std::process::id()))
+    });
+    fs::create_dir_all(&data_dir).expect("create web bridge data dir");
+
+    let store = Arc::new(
+        SqliteEvidenceStore::open(data_dir.join("evidence.sqlite"), data_dir.join("artifacts"))
+            .expect("open SqliteEvidenceStore"),
+    );
+    let perms = Arc::new(
+        DynamicPermissionEngine::new(Some(data_dir.join("grants.json")), Some(store.clone()))
+            .expect("init DynamicPermissionEngine"),
+    );
+    let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).expect("init NetworkGateway"));
+    let cap: Arc<dyn gpui_capability_gateway::CapabilityBackend> = Arc::new(
+        TargetProfileHostBackend::for_target("web", data_dir.join("app_storage"), perms.clone())
+            .expect("init web TargetProfileHostBackend"),
+    );
+
+    let session = SessionState::new(
+        "gpui-web-host",
+        "web-wasm32",
+        args.bundle.to_string_lossy(),
+        args.framework.clone(),
+        "web-wasm32",
+    );
+    let session_id = session.session_id.clone();
+    let process_id = session.runtime_process_instance_id.clone();
+
+    let shared = Arc::new((Mutex::new(SharedWebState::default()), Condvar::new()));
+    let cmd_notify = Arc::new(Notify::new());
+    let driver = Arc::new(WebProxyHostDriver {
+        shared: shared.clone(),
+        cmd_notify: cmd_notify.clone(),
+        framework: args.framework.clone(),
+        session_id,
+        process_id,
+    });
+
+    let rt_core = Arc::new(AgentRuntimeCore::new(
+        session, store, perms, net, cap, driver,
+    ));
+
+    let cfg = Arc::new(RemoteEndpointConfig::loopback_dev(args.token.clone(), "observer-token".into()));
+    let cert_path = data_dir.join("rd3-cert.pem");
+    let tls = if args.tls {
+        let (pem, srv_cfg) = build_loopback_tls_config().expect("build RD3 TLS");
+        let _ = fs::write(&cert_path, &pem);
+        Some((pem, srv_cfg))
+    } else {
+        None
+    };
+    let rpc_srv = spawn_http_server(rt_core.clone(), cfg, &args.listen, tls)
+        .await
+        .expect("bind RPC/MCP server");
+
+    let web_listener = TcpListener::bind(&args.web_listen).await.expect("bind web server");
+    let web_addr = web_listener.local_addr().unwrap();
+
+    let echo_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind echo server");
+    let echo_addr = echo_listener.local_addr().unwrap();
+
+    let coop_coep = !args.no_coop_coep;
+    let scheme = if args.tls { "https" } else { "http" };
+    println!(
+        "GPUI_WEB_BRIDGE_READY:{}",
+        json!({
+            "rpc_endpoint": format!("{scheme}://{}", rpc_srv.addr),
+            "web_url": format!("http://{}/", web_addr),
+            "echo_url": format!("http://{}/echo/ok", echo_addr),
+            "echo_origin": format!("127.0.0.1:{}", echo_addr.port()),
+            "echo_redirect_url": format!("http://{}/echo/redirect-private", echo_addr),
+            "coop_coep": coop_coep,
+            "pid": std::process::id(),
+        })
+    );
+
+    let web_root = args.web_root.clone();
+    let bundle_path = args.bundle.clone();
+    let shared_web = shared.clone();
+    let notify_web = cmd_notify.clone();
+    let rt_web = rt_core.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Ok((stream, _)) = web_listener.accept().await {
+                let wr = web_root.clone();
+                let bp = bundle_path.clone();
+                let sh = shared_web.clone();
+                let cn = notify_web.clone();
+                let rt = rt_web.clone();
+                tokio::spawn(handle_web_conn(stream, wr, bp, coop_coep, sh, cn, rt));
+            }
+        }
+    });
+
+    loop {
+        if let Ok((stream, _)) = echo_listener.accept().await {
+            tokio::spawn(handle_echo_conn(stream));
+        }
+    }
+}

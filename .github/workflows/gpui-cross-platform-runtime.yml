@@ -40,6 +40,9 @@ jobs:
         with:
           prefix-key: gpui-xplat-linux-v1
           cache-on-failure: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
       - name: Install Linux Xvfb, Mesa Vulkan Lavapipe & Chrome deps
         run: |
           sudo apt-get update -qq
@@ -63,7 +66,9 @@ jobs:
           cargo test --workspace
           cargo check -p gpui-ui-mutation --target wasm32-unknown-unknown
           cargo check -p gpui-framework-host --target wasm32-unknown-unknown
-      - name: Verify live Xvfb GPUI + 20x replay + Chrome Web E2E
+          cargo build -p gpui-web-host --target wasm32-unknown-unknown --release
+          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/gpui_web_host.wasm
+      - name: Verify live Xvfb GPUI + 20x replay + Chrome Web WASM E2E
         run: |
           set -euo pipefail
           for fw in solid svelte vue react; do
@@ -73,9 +78,7 @@ jobs:
             xvfb-run -a -s "-screen 0 1280x800x24 -ac +extension GLX +render" \
             node tools/e2e/run-sdk-and-replay.mjs
           if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
-            for fw in solid svelte vue react; do
-              python3 tools/e2e/run-web-chrome-e2e.py --framework "$fw"
-            done
+            python3 tools/e2e/run-web-chrome-e2e.py --all --tls
           fi
 
   macos-real-runtime:

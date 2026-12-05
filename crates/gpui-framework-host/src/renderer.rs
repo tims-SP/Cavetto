@@ -170,6 +170,17 @@ pub fn render_scene_tree(
     wrapper.into_any_element()
 }
 
+fn is_non_visual_node(node: &SceneNode) -> bool {
+    let cat = NodeCategory::from_node(&node.kind, &node.name);
+    if cat == NodeCategory::Comment {
+        return true;
+    }
+    if node.kind == "text" && node.children.is_empty() && node.data.trim().is_empty() {
+        return true;
+    }
+    false
+}
+
 fn render_node(
     scene: &Scene,
     node_id: u64,
@@ -182,13 +193,16 @@ fn render_node(
     let Some(node) = scene.node(node_id) else {
         return div().into_any_element();
     };
-    let cat = NodeCategory::from_node(&node.kind, &node.name);
-    if cat == NodeCategory::Comment {
+    if is_non_visual_node(&node) {
         return div().into_any_element();
     }
+    let cat = NodeCategory::from_node(&node.kind, &node.name);
     if cat == NodeCategory::Fragment {
         let mut frag = div().flex().flex_col().size_full();
         for &cid in &node.children {
+            if scene.node(cid).is_some_and(|ch| is_non_visual_node(&ch)) {
+                continue;
+            }
             frag = frag.child(render_node(
                 scene,
                 cid,
@@ -201,12 +215,8 @@ fn render_node(
         }
         return frag.into_any_element();
     }
-    if cat == NodeCategory::Text {
-        let txt = if node.data.is_empty() {
-            " ".to_string()
-        } else {
-            node.data.clone()
-        };
+    if node.kind == "text" && node.children.is_empty() {
+        let txt = node.data.clone();
         return div()
             .relative()
             .child(txt)
@@ -398,6 +408,18 @@ fn render_node(
     if let Some(op) = visual.opacity {
         box_el = box_el.opacity(op);
     }
+    if let Some(fs) = visual.font_size {
+        box_el = box_el.text_size(px(fs));
+    }
+    if let Some(fw) = visual.font_weight {
+        use gpui_ui_mutation::contract::FontWeightProp;
+        box_el = box_el.font_weight(match fw {
+            FontWeightProp::Normal => FontWeight::NORMAL,
+            FontWeightProp::Medium => FontWeight::MEDIUM,
+            FontWeightProp::Semibold => FontWeight::SEMIBOLD,
+            FontWeightProp::Bold => FontWeight::BOLD,
+        });
+    }
     let disabled = node.attrs.get("disabled").and_then(Value::as_bool).unwrap_or(false);
     if disabled {
         box_el = box_el.opacity(0.5);
@@ -489,7 +511,7 @@ fn render_node(
                 }
                 if changed {
                     entry.input.local_epoch += 1;
-                    entry.input.last_local_edit_at = Some(std::time::Instant::now());
+                    entry.input.last_local_edit_at = Some(web_time::Instant::now());
                     let next_val = entry.input.value.clone();
                     let chain = hs.build_dispatch_chain(
                         &sc_key,
@@ -564,10 +586,27 @@ fn render_node(
                     box_el = box_el.child(lbl.to_string());
                 }
             }
+            NodeCategory::Text => {
+                let txt = node
+                    .attrs
+                    .get("text")
+                    .or_else(|| node.attrs.get("label"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| node.data.clone());
+                if !txt.is_empty() {
+                    box_el = box_el.child(txt);
+                }
+            }
             _ => {}
         }
     } else {
+        let mut rendered_any = false;
         for &cid in &node.children {
+            if scene.node(cid).is_some_and(|ch| is_non_visual_node(&ch)) {
+                continue;
+            }
+            rendered_any = true;
             box_el = box_el.child(render_node(
                 scene,
                 cid,
@@ -577,6 +616,24 @@ fn render_node(
                 window,
                 cx,
             ));
+        }
+        if !rendered_any {
+            if cat == NodeCategory::Button {
+                if let Some(lbl) = node.attrs.get("label").and_then(Value::as_str) {
+                    box_el = box_el.child(lbl.to_string());
+                }
+            } else if cat == NodeCategory::Text {
+                let txt = node
+                    .attrs
+                    .get("text")
+                    .or_else(|| node.attrs.get("label"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| node.data.clone());
+                if !txt.is_empty() {
+                    box_el = box_el.child(txt);
+                }
+            }
         }
     }
 
@@ -699,6 +756,9 @@ fn render_overlay_scope(
         .shadow_lg();
 
     for &cid in &node.children {
+        if scene.node(cid).is_some_and(|ch| is_non_visual_node(&ch)) {
+            continue;
+        }
         content = content.child(render_node(
             scene,
             cid,
