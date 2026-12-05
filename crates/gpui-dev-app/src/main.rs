@@ -692,11 +692,14 @@ fn main() {
 
     let win_w = args.width;
     let win_h = args.height;
+    #[cfg(target_os = "linux")]
     let app = if std::env::var_os("DISPLAY").is_some() {
         gpui_platform::linux(gpui::WindowingModes::X11)
     } else {
         gpui_platform::application()
     };
+    #[cfg(not(target_os = "linux"))]
+    let app = gpui_platform::application();
     app.run(move |cx: &mut App| {
         let displays = cx.displays();
         eprintln!("gpui-dev-app: displays={}", displays.len());

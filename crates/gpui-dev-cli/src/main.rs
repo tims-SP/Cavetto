@@ -116,7 +116,9 @@ fn main() {
     let cli = Cli::parse();
     match run(&cli) {
         Ok(val) => {
-            println!("{}", serde_json::to_string_pretty(&val).unwrap());
+            if !matches!(cli.cmd, Cmd::McpStdio) {
+                println!("{}", serde_json::to_string_pretty(&val).unwrap());
+            }
             if val.get("ok").and_then(Value::as_bool) == Some(false) {
                 std::process::exit(2);
             }

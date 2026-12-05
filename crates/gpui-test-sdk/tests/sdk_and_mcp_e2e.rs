@@ -208,13 +208,21 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
         "0.1"
     );
 
-    // 3. Also test `gpui-dev mcp-stdio` subprocess if binary exists next to test executable.
+    // 3. Also test `gpui-dev mcp-stdio` subprocess if binary exists next to test executable or in workspace target/debug.
+    let bin_name = if cfg!(windows) { "gpui-dev.exe" } else { "gpui-dev" };
     let mut exe_dir = std::env::current_exe().unwrap();
     exe_dir.pop(); // test binary
     if exe_dir.ends_with("deps") {
         exe_dir.pop();
     }
-    let gpui_dev_bin = exe_dir.join("gpui-dev");
+    let workspace_dbg = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/debug")
+        .join(bin_name);
+    let gpui_dev_bin = if exe_dir.join(bin_name).exists() {
+        exe_dir.join(bin_name)
+    } else {
+        workspace_dbg
+    };
     if gpui_dev_bin.exists() {
         let endpoint_cli = base_url.clone();
         let bin = gpui_dev_bin.clone();
