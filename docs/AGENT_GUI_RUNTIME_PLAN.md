@@ -569,3 +569,15 @@ This is a sequencing clarification, not a claim that either capability is implem
 ### 5.2 Evidence implementation gates
 
 Schema/document validation does not pass D4/D5/D6, P6/P8, or CAP0–CAP2. Acceptance requires executable conformance tests for Span terminal uniqueness/recovery, async context isolation, Test Control provenance, bounded payload safety, persistence failure handling, Scenario PASS evidence integrity, and default-deny Capability/Gateway enforcement (plus honest `unsupported` probing).
+
+## 6. Post-P9 platform expansion: TV targets (candidate)
+
+The P0–P9 plan remains unchanged. P9 continues to cover the existing desktop, Web, iOS and Android execution-target integration, including the official-shaped Android backend convergence. The following TV work is a separate post-P9 candidate and does not modify current six-platform benchmark acceptance or support claims.
+
+- **Android TV / Google TV:** start with a remote-only feasibility slice, then productize against the official gpui_android backend on Zed v1.30.2. Do not extend the legacy gpui-pre 0.3.6 backend for production TV support.
+- **Apple TV / tvOS:** reuse eligible iOS UIKit/Metal foundations, but add a distinct tvOS target/platform dispatch and prove how UIKit Focus Engine interacts with GPUI controls drawn inside a Metal-backed view before implementing the full backend.
+- **Shared prerequisite:** define Host-level focus navigation and focused-state semantics on top of persistent NodeHostState/FocusHandle. Keep Android KeyEvent/D-pad and tvOS remote/Focus Engine behavior in their native adapters; do not flatten them into a new public JS/TS universal remote API.
+
+The candidate execution sequence is TV0 feasibility and toolchain audit → TV1 focus/input contract → TV2 Android TV → TV3 tvOS → TV4 target-specific packaging and physical-device acceptance. Detailed scope, risks, source references and gates are in [TV_PLATFORM_SUPPORT_PLAN.md](./TV_PLATFORM_SUPPORT_PLAN.md).
+
+This roadmap entry is planning only. It does not create new P-phase IDs, pass P9, change the current target matrix, or claim Android TV/tvOS support. Promote the work into the product catalog only after the Feature Inbox promotion criteria are met.
