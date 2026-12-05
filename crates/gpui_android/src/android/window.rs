@@ -195,7 +195,7 @@ impl AndroidWindowState {
                 height: DevicePixels(height_px),
             },
             transparent: false,
-            preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
+            preferred_present_mode: Some(wgpu::PresentMode::Fifo),
         };
 
         let mut needs_recreate = false;
@@ -233,7 +233,7 @@ impl AndroidWindowState {
                         height: DevicePixels(height_px),
                     },
                     transparent: false,
-                    preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
+                    preferred_present_mode: Some(wgpu::PresentMode::Fifo),
                 },
             )?;
             *self.renderer.borrow_mut() = Some(fresh);
