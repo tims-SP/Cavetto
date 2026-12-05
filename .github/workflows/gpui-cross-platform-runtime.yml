@@ -230,6 +230,7 @@ jobs:
           echo "HERMES_LEAN_SYS_DIR_x86_64_linux_android=$hermes_x64_dir" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_USER_HOME=$RUNNER_TEMP/gpui-android-user" >> "$GITHUB_ENV"
           echo "ANDROID_AVD_HOME=$RUNNER_TEMP/gpui-android-user/avd" >> "$GITHUB_ENV"
           echo "PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH" >> "$GITHUB_ENV"
@@ -252,10 +253,10 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME" results/android-e2e
           printf 'no\n' | avdmanager create avd --force --name gpui-xplat-avd --package "system-images;android-35;google_apis;x86_64"
           cat >> "$ANDROID_AVD_HOME/gpui-xplat-avd.avd/config.ini" <<'CFG'
-          hw.lcd.width=1080
-          hw.lcd.height=1920
-          hw.lcd.density=420
-          skin.name=1080x1920
+          hw.lcd.width=1440
+          hw.lcd.height=2560
+          hw.lcd.density=320
+          skin.name=1440x2560
           CFG
           sudo chmod 666 /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd gpui-xplat-avd -no-window -no-audio -no-boot-anim \

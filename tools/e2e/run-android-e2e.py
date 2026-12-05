@@ -134,15 +134,23 @@ def run_framework(
         obs_before = run_cli(cli_bin, endpoint, token, epoch, "observe")
         rev_before = obs_before["data"]["sceneRevision"]
 
-        # Scale logical DP bounds -> device px using device density (420dpi = 2.625x on AVD, or derive from screen width / root bounds)
-        root_matches = run_cli(cli_bin, endpoint, token, epoch, "observe")["data"].get("nodes", [])
-        scale_x = 2.625
-        if root_matches:
-            root_b = root_matches[0].get("bounds") or {}
-            if root_b.get("width", 0) > 0:
-                scale_x = float(png_stats["width"]) / float(root_b["width"])
+        # Scale logical DP bounds -> device px using GCP root bounds or `adb shell wm density`
+        root_b = (obs_before["data"].get("gcp", {}).get("root") or {}).get("bounds") or {}
+        if root_b.get("width", 0) > 0:
+            scale_x = float(png_stats["width"]) / float(root_b["width"])
+        else:
+            wm_out = subprocess.check_output(["adb", "shell", "wm", "density"], text=True)
+            dpi = 420.0
+            for line in wm_out.splitlines():
+                if ":" in line and ("Override" in line or "Physical" in line):
+                    dpi = float(line.split(":")[-1].strip())
+            scale_x = dpi / 160.0
         tap_x = int(round((bounds["x"] + bounds["width"] / 2.0) * scale_x))
         tap_y = int(round((bounds["y"] + bounds["height"] / 2.0) * scale_x))
+        assert 0 <= tap_x < png_stats["width"] and 0 <= tap_y < png_stats["height"], (
+            f"Computed tap ({tap_x},{tap_y}) is outside Android framebuffer {png_stats['width']}x{png_stats['height']} "
+            f"(bounds={bounds}, scale={scale_x})"
+        )
         subprocess.check_call(["adb", "shell", "input", "tap", str(tap_x), str(tap_y)])
 
         tapped_ok = False
