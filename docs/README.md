@@ -15,64 +15,71 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 
 | Document | Authority & Role | Implementation Status |
 |---|---|---|
-| [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](AGENT_GUI_RUNTIME_ARCHITECTURE.md) | Top-level target architecture and non-negotiable constraints | Design accepted; implementation pending |
-| [`BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md`](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) | Product direction for first-party foundation applications, reusable implementations, provider-exposed capabilities, and internal application composition | Planning only; capability protocols and implementation pending |
-| [`APPLICATION_ECOSYSTEM_ARCHITECTURE.md`](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) | Proposed in-program application identity, dependency resolution, Feature/Model contracts, provider-owned Operations and Surfaces, resource exchange, and AI composition | Proposed architecture; documentation only; implementation not implied |
-| [`APPLICATION_ECOSYSTEM_ARCHITECTURE.md`](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) | Proposed in-runtime application identity, Feature/Operation contracts, provider-owned Surfaces, application data models, Resource exchange, and AI composition | Proposed architecture; implementation not implied |
-| [`APPLICATION_TASK_EVENT_DESIGN.md`](APPLICATION_TASK_EVENT_DESIGN.md) | Task state machine, cancellation, Domain Event delivery, race-free snapshot/cursor subscriptions, replay, and bounded backpressure | Proposed application-ecosystem contract; implementation not implied |
-| [`PLATFORM_NATIVE_API_DESIGN.md`](PLATFORM_NATIVE_API_DESIGN.md) | Normative Host-first rule, unified Rust `Capability Registry`, and `Dynamic Permission Engine` for application-facing OS, device, browser-host and platform-service APIs | Accepted architecture & design; implementation pending |
-| [`NETWORK_GATEWAY_DESIGN.md`](NETWORK_GATEWAY_DESIGN.md) | Application HTTP/HTTPS egress boundary; native reqwest, browser Fetch, URL scope, redirect checks, streaming and cancellation | Accepted architecture direction; implementation pending |
-| [`PLATFORM_CAPABILITY_INVENTORY.md`](PLATFORM_CAPABILITY_INVENTORY.md) | Platform capability target matrix registered under the Capability Registry & Dynamic Permission Center | Accepted matrix; implementation pending |
-| [`FRAMEWORK_HOST_CONTRACT.md`](FRAMEWORK_HOST_CONTRACT.md) | Retained Scene element, property, layout, geometry, and event contract | Proposed v0.1 contract |
-| [`GUI_CONTRACT_SPEC.md`](GUI_CONTRACT_SPEC.md) | Semantic UI projection (GCP 0.1) and boundary with Development Runtime | Proposed v0.1 contract |
-| [`DEVELOPMENT_RUNTIME_DESIGN.md`](DEVELOPMENT_RUNTIME_DESIGN.md) | Inspection, Debug Providers, Test Control, Trace, Scenario IR, Protocol | Accepted design direction |
-| [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](RUNTIME_EVIDENCE_EVENT_CATALOG.md) | Closed typed envelope, Span/Event/Log/Observation catalog (`schemas/evidence/0.1/`) | Design contract v0.1 |
-| [`PERSISTENT_EVIDENCE_STORE_DESIGN.md`](PERSISTENT_EVIDENCE_STORE_DESIGN.md) | Local SQLite evidence store ownership, DB0–DB5 lifecycle, artifacts | Accepted design direction |
-| [`REMOTE_DEBUGGING_DESIGN.md`](REMOTE_DEBUGGING_DESIGN.md) | Interactive pause controller, remote leases, MCP Streamable HTTP transport | Proposed v0.1 design |
+| [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](AGENT_GUI_RUNTIME_ARCHITECTURE.md) | Top-level architecture for the four-framework runtime and Agent-driven GUI development | Accepted design direction; implementation tracked separately |
+| [`BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md`](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) | Product direction for first-party foundation applications, reusable implementations, provider-exposed capabilities, and internal application composition | Planning and architecture; implementation tracked separately |
+| [`APPLICATION_ECOSYSTEM_ARCHITECTURE.md`](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) | In-program application identity, dependencies, Feature/Model contracts, provider-owned Operations and Surfaces, resources, and composition | Architecture proposal; implementation not implied |
+| [`APPLICATION_TASK_EVENT_DESIGN.md`](APPLICATION_TASK_EVENT_DESIGN.md) | Task state machine, cancellation, Domain Event delivery, race-free snapshot/cursor subscriptions, replay, and bounded backpressure | Design contract; implementation tracked separately |
+| [`PLATFORM_NATIVE_API_DESIGN.md`](PLATFORM_NATIVE_API_DESIGN.md) | Host-first Rust Capability Registry and Dynamic Permission Engine for OS, device, browser-host, and platform services | Accepted architecture; implementation tracked separately |
+| [`NETWORK_GATEWAY_DESIGN.md`](NETWORK_GATEWAY_DESIGN.md) | Application HTTP/HTTPS egress boundary, URL scope, redirects, streaming, and cancellation | Accepted architecture; implementation tracked separately |
+| [`PLATFORM_CAPABILITY_INVENTORY.md`](PLATFORM_CAPABILITY_INVENTORY.md) | Platform capability target matrix registered under the Capability Registry | Accepted matrix; implementation tracked separately |
+| [`FRAMEWORK_HOST_CONTRACT.md`](FRAMEWORK_HOST_CONTRACT.md) | Retained Scene element, property, layout, geometry, and event contract | Versioned contract |
+| [`GUI_CONTRACT_SPEC.md`](GUI_CONTRACT_SPEC.md) | Semantic UI projection and boundary with Development Runtime | Proposed contract |
+| [`DEVELOPMENT_RUNTIME_DESIGN.md`](DEVELOPMENT_RUNTIME_DESIGN.md) | Inspection, Debug Providers, Test Control, Trace, Scenario IR, and protocol | Accepted design direction |
+| [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](RUNTIME_EVIDENCE_EVENT_CATALOG.md) | Typed Span/Event/Log/Observation catalog | Design contract |
+| [`PERSISTENT_EVIDENCE_STORE_DESIGN.md`](PERSISTENT_EVIDENCE_STORE_DESIGN.md) | Local SQLite evidence store ownership, lifecycle, and artifacts | Accepted design direction |
+| [`REMOTE_DEBUGGING_DESIGN.md`](REMOTE_DEBUGGING_DESIGN.md) | Interactive pause controller, remote leases, and MCP Streamable HTTP transport | Proposed design |
 
 ## 3. Execution Plans, Iteration Guides & Acceptance Status
 
 | Document | Role |
 |---|---|
-| [`EXECUTION_STATUS.md`](EXECUTION_STATUS.md) | Verified R01–R11 six-platform benchmark & packaging baseline (`Run 46936065076`) |
-| [`ACCEPTANCE.md`](ACCEPTANCE.md) | G1–G5 acceptance gates and strict verification boundaries (`T4=null`) |
-| [`AGENT_GUI_RUNTIME_PLAN.md`](AGENT_GUI_RUNTIME_PLAN.md) | Master P0–P9, D0–D8, DB0–DB5, RD0–RD5 phased plan and execution amendments |
-| [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](GUI_TESTING_DEBUGGING_ITERATION_PLAN.md) | Accepted sequencing amendment and vertical-slice test/debug gates |
-| [`ITERATIVE_TESTING_AND_DEBUGGING.md`](ITERATIVE_TESTING_AND_DEBUGGING.md) | Developer/Agent iterative test, debug, and regression promotion workflow |
-| [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) | Source/API audit for pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` |
-| [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for D0 synchronous scope-capture proof |
+| [`EXECUTION_STATUS.md`](EXECUTION_STATUS.md) | Verified six-platform benchmark and packaging baseline |
+| [`ACCEPTANCE.md`](ACCEPTANCE.md) | G1–G5 acceptance gates and verification boundaries |
+| [`AGENT_GUI_RUNTIME_PLAN.md`](AGENT_GUI_RUNTIME_PLAN.md) | Master implementation and acceptance plan |
+| [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](GUI_TESTING_DEBUGGING_ITERATION_PLAN.md) | Accepted testing, debugging, and iteration sequence |
+| [`ITERATIVE_TESTING_AND_DEBUGGING.md`](ITERATIVE_TESTING_AND_DEBUGGING.md) | Developer/Agent iterative test, debug, and regression workflow |
+| [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) | Source/API feasibility report for Hermes scope debugging |
+| [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for Hermes scope-capture proof |
 
 ## 4. Platform Decisions, Runbooks & Benchmark Evidence Reports
 
 | Document | Role |
 |---|---|
-| [`ARCHITECTURE_DECISION.md`](ARCHITECTURE_DECISION.md) | Post-convergence ADR (Solid primary vs Svelte compatibility, Hermes JSI, Zed `v1.30.2`, Android) |
-| [`FRAMEWORK_COMPARISON_ANALYSIS.md`](FRAMEWORK_COMPARISON_ANALYSIS.md) | Cross-platform empirical comparison of Svelte 5 vs Solid (`Run 46936065076`) |
-| [`ANDROID_GPUI_PORTING.md`](ANDROID_GPUI_PORTING.md) | Bounded `gpui-mobile` (`gpui-pre 0.3.6`) boundary and future `gpui_android` blueprint |
-| [`TV_PLATFORM_SUPPORT_PLAN.md`](TV_PLATFORM_SUPPORT_PLAN.md) | Candidate post-P9 plan for Android TV and Apple TV/tvOS; no TV target is currently claimed as supported |
-| [`R07_MACOS_LATENCY_ROOT_CAUSE.md`](R07_MACOS_LATENCY_ROOT_CAUSE.md) | Root cause & `CVDisplayLink` fallback for headless macOS `CAMetalDisplayLink` stalls |
-| [`T4_GPU_PRESENT_VALIDATION.md`](T4_GPU_PRESENT_VALIDATION.md) | Empirical Metal `T4` probe findings on headless macOS VM and iOS Simulator |
-| [`SSH_DEBUG_GUIDE.md`](SSH_DEBUG_GUIDE.md) | Reusable Tailscale + public-key-only OpenSSH runner debugging runbook |
+| [`ARCHITECTURE_DECISION.md`](ARCHITECTURE_DECISION.md) | Framework, Hermes, GPUI, and platform architecture decisions |
+| [`FRAMEWORK_COMPARISON_ANALYSIS.md`](FRAMEWORK_COMPARISON_ANALYSIS.md) | Empirical comparison of Svelte 5 and Solid |
+| [`ANDROID_GPUI_PORTING.md`](ANDROID_GPUI_PORTING.md) | Android GPUI backend boundary and porting plan |
+| [`TV_PLATFORM_SUPPORT_PLAN.md`](TV_PLATFORM_SUPPORT_PLAN.md) | Candidate Android TV and Apple TV/tvOS support plan |
+| [`R07_MACOS_LATENCY_ROOT_CAUSE.md`](R07_MACOS_LATENCY_ROOT_CAUSE.md) | macOS display-link latency analysis |
+| [`T4_GPU_PRESENT_VALIDATION.md`](T4_GPU_PRESENT_VALIDATION.md) | Metal GPU presentation validation |
+| [`SSH_DEBUG_GUIDE.md`](SSH_DEBUG_GUIDE.md) | Tailscale and OpenSSH runner debugging guide |
 
 ## 5. Archived / Superseded Documents
 
-Retained in [`archive/`](archive) for historical context only; do **not** implement these as the active architecture:
+Retained in [`archive/`](archive) for historical context only; do not implement these as the active architecture:
 
 - [`archive/AGENT_DEVELOPMENT_INTERFACE.md`](archive/AGENT_DEVELOPMENT_INTERFACE.md) — Consolidated into `AGENT_GUI_RUNTIME_ARCHITECTURE.md`
 - [`archive/PLATFORM_TEST_RUNTIME_SPEC.md`](archive/PLATFORM_TEST_RUNTIME_SPEC.md) — Superseded per-platform driver hierarchy
 - [`archive/JS_TS_UI_TESTING_SPEC.md`](archive/JS_TS_UI_TESTING_SPEC.md) — Rejected JS/TS widget test runner direction
+
 ## 6. Brand & Visual Identity
 
 | Document | Role |
 |---|---|
-| [brand/README.md](brand/README.md) | Cavetto brand overview and asset index |
-| [brand/logo.md](brand/logo.md) | Symbol, custom wordmark, lockups, geometry, spacing, and size guidance |
-| [brand/color-system.md](brand/color-system.md) | Retained six-color brand palette |
-| [brand/brand-usage.md](brand/brand-usage.md) | Brand use across platform products and independent applications |
-| [brand/apple-app-icons.md](brand/apple-app-icons.md) | Apple app icon requirements and current Cavetto artwork handoff |
-| [../assets/brand/cavetto/](../assets/brand/cavetto/) | Editable SVG masters and preview assets |
+| [`brand/README.md`](brand/README.md) | Cavetto brand overview and asset index |
+| [`brand/logo.md`](brand/logo.md) | Symbol, custom wordmark, lockups, geometry, spacing, and size guidance |
+| [`brand/color-system.md`](brand/color-system.md) | Retained six-color brand palette |
+| [`brand/brand-usage.md`](brand/brand-usage.md) | Brand use across platform products and independent applications |
+| [`brand/apple-app-icons.md`](brand/apple-app-icons.md) | Apple app icon requirements and current Cavetto artwork handoff |
+| [`../assets/brand/cavetto/`](../assets/brand/cavetto/) | Editable SVG masters and preview assets |
 
-## 7. GPUI UI Kit & shadcn Adaptation
+## 7. Cavetto Design System
+
+- [Design System overview](design-system/README.md)
+- [Design Philosophy and Product Scope (P0)](design-system/PHILOSOPHY.md)
+
+The Design System defines Cavetto's product design philosophy and, in subsequent phases, its own visual language, platform interaction adaptation, motion rules, component guidelines, and cross-platform validation. It consumes the existing brand assets and governs the design direction implemented by the GPUI UI Kit; it does not create a second UI runtime.
+
+## 8. GPUI UI Kit & shadcn Adaptation
 
 - [GPUI UI Kit architecture](ui-kit/README.md)
 - [shadcn/ui upstream baseline and provenance](ui-kit/UPSTREAM_BASELINE.md)
@@ -82,4 +89,4 @@ Retained in [`archive/`](archive) for historical context only; do **not** implem
 - [Implementation plan and acceptance gates](ui-kit/IMPLEMENTATION_PLAN.md)
 - Product domain: [GPUI UI Kit & Components](product/domains/ui-kit.md)
 
-The GPUI UI Kit is a planned, project-owned component system. It uses shadcn/ui as a pinned design/API/behavior reference, not as a browser runtime dependency. Its metadata and feature status are tracked in `product/catalog.json`.
+The GPUI UI Kit is a project-owned component system. It uses shadcn/ui as a pinned design/API/behavior reference, not as a browser runtime dependency. Its implementation and verification status are tracked in `product/catalog.json`.
