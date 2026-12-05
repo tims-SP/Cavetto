@@ -123,6 +123,20 @@
         "Network Gateway & URL Scope Enforcement",
         "Host-First OS & Device Capabilities"
       ]
+    },
+    {
+      "id": "DOM-ECO",
+      "slug": "application-ecosystem",
+      "name": "In-Program Application Ecosystem",
+      "summary": "Logical Applications hosted by one GPUI Runtime Program: package dependencies, Feature invocation, provider-owned Operations and Surfaces, semantic data models, resource exchange, and application composition.",
+      "doc_path": "docs/product/domains/application-ecosystem.md",
+      "capabilities": [
+        "Application Identity & Dependencies",
+        "Feature Discovery & Invocation",
+        "Application Data Models",
+        "Resource & Task Exchange",
+        "Provider-owned Surface & Composition"
+      ]
     }
   ],
   "components": [
@@ -730,6 +744,15 @@
       "path": "docs/NETWORK_GATEWAY_DESIGN.md",
       "version": "0.1",
       "summary": "Controlled HTTP/HTTPS application egress gateway with default-deny URL scopes, redirect re-authorization, loopback/SSRF isolation, and capability audit logging."
+    },
+    {
+      "id": "CTR-APP-ECOSYSTEM-ARCH",
+      "name": "In-Program Application Ecosystem Architecture",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
+      "version": "0.1",
+      "summary": "Proposed in-program application identity and dependencies, Feature and Model contracts, provider-owned Operations and Surfaces, Resource exchange, and AI-assisted composition."
     }
   ],
   "features": [
