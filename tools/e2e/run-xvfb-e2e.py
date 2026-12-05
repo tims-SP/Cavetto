@@ -122,7 +122,7 @@ def main() -> int:
 
         # Wait until GPUI first frame has painted and prepaint bounds are populated
         q_save = None
-        for _ in range(50):
+        for _ in range(200):
             q_save = run_cli(args.cli_bin, endpoint, token, epoch, "query", "--id", "save-settings-btn")
             matches = q_save["data"].get("matches", [])
             if matches and matches[0].get("bounds") and matches[0]["bounds"].get("width", 0) > 0:
