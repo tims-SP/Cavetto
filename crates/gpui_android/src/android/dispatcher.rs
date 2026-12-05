@@ -128,8 +128,8 @@ pub struct AndroidDispatcher {
 
 impl AndroidDispatcher {
     pub fn new(waker: AndroidAppWaker) -> Self {
-        let (main_sender, main_receiver) = priority_channel();
-        let (background_sender, background_receiver) = priority_channel();
+        let (main_sender, main_receiver) = priority_channel::<RunnableVariant>();
+        let (background_sender, background_receiver) = priority_channel::<RunnableVariant>();
 
         let thread_count = std::thread::available_parallelism()
             .map_or(2, |n| n.get().clamp(2, 4));
