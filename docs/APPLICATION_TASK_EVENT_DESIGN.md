@@ -157,7 +157,7 @@ Keep these categories distinct:
 | Category | Meaning | Examples |
 |---|---|---|
 | Task state | The provider's current work state | running, current progress, final result |
-| Task lifecycle notification | A typed notification that Task state changed | task.started, task.progress, task.completed |
+| Task lifecycle notification | A typed notification that Task state changed | task.accepted, task.queued, task.started, task.progress, task.succeeded, task.failed, task.cancelled |
 | Domain Event | A business fact that occurred in the application domain | file.saved, image.edited, playback.changed |
 
 Task lifecycle notifications are associated with a Task and follow its Task contract. Domain Events are defined and versioned by the publishing Feature. A Domain Event may be caused by a Task, but it remains a business fact rather than another representation of Task status.
@@ -165,8 +165,10 @@ Task lifecycle notifications are associated with a Task and follow its Task cont
 Examples:
 
 - `task.progress` says how far a particular export has progressed. It is not a durable business fact that every subscriber must retain.
-- `task.completed` says the Task reached a successful terminal state. The authoritative result is still in the Task snapshot/result contract.
+- `task.succeeded`, `task.failed`, and `task.cancelled` are distinct, mutually exclusive terminal notifications. Avoid an ambiguous generic `task.completed` event.
 - `file.saved` says the File Manager committed a save operation. A consumer may need to process that fact even when it was not watching the original Task.
+
+The standard Task lifecycle notification names are `task.accepted`, `task.queued`, `task.started`, `task.cancellation_requested`, `task.succeeded`, `task.failed`, and `task.cancelled`. `task.progress` is a separate transient update, not a durable lifecycle milestone.
 
 The provider's current Entity/Task state answers what is true now. Events answer what happened. Event payloads should carry typed identity references and bounded change information, not duplicate complete entities or large Resources.
 
@@ -203,6 +205,8 @@ Ordering is guaranteed only within a declared stream:
 The sequence is the ordering authority. Timestamps are not. Close timestamps do not prove causality; causal relationships use explicit Invocation, Task, and parent-event references.
 
 A redelivered event keeps the same `event_id` and sequence. Consumers deduplicate by event identity and apply events idempotently. The contract offers at-least-once delivery for durable events; it does not promise exactly-once processing of consumer side effects.
+
+A consumer may observe sequence gaps when transient progress updates were coalesced or dropped; that is expected and the current Task snapshot is authoritative for progress. A durable event missing inside the provider's valid replay window is not an ordinary gap: the provider must replay it or return `RESYNC_REQUIRED`.
 
 ## 6. Delivery guarantees and provider persistence
 
