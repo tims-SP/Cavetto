@@ -192,6 +192,80 @@ The priority labels express dependency and leverage, not a commitment to impleme
 - Investigate fractional positioning, rasterization quality and platform/backend controls.
 - Promote only with reproducible text-rendering defects and measurable acceptance criteria.
 
+
+## 4.1 Reference implementations and source-level findings
+
+**Research date:** 2026-12-07. These repositories are implementation references, not approved replacement dependencies. The project remains pinned to Zed GPUI `v1.30.2`. A feature present in a fork does not become available in Cavetto until its API, renderer behavior, target backends, license/provenance, and maintenance cost have been audited against the pinned baseline.
+
+### Reference projects
+
+| Reference | Existing implementation evidence | What Cavetto should study | What must not be assumed |
+|---|---|---|---|
+| [GPUI-CE](https://github.com/gpui-ce/gpui-ce) | [`Window::paint_backdrop_filter` and `with_filter_layer`](https://github.com/gpui-ce/gpui-ce/blob/main/crates/gpui/src/window.rs); [`Filter`, `FilterBoundary`, `BackdropFilter`, and render plan](https://github.com/gpui-ce/gpui-ce/blob/main/crates/gpui/src/scene.rs); [Style filter and backdrop-filter integration](https://github.com/gpui-ce/gpui-ce/blob/main/crates/gpui/src/style.rs) | Scene-level filter boundary representation; pairing start/end boundaries; offscreen isolation for a subtree; separate content filter and backdrop filter semantics; bounds, corner radius and corner smoothing propagation; render-plan ordering | Current exposed `Filter` variants show Gaussian Blur, not a complete arbitrary shader/material, color-matrix, blend-mode or refraction system. The fork is not binary/API-compatible by assumption with pinned Zed `v1.30.2`. |
+| [Sonora GPUI](https://github.com/sonorahq/gpui) | [Feature inventory and backend claims](https://github.com/sonorahq/gpui/blob/main/README.md); [window/layer implementation](https://github.com/sonorahq/gpui/blob/main/crates/gpui/src/window.rs); [scene and filter representation](https://github.com/sonorahq/gpui/blob/main/crates/gpui/src/scene.rs) | Dual-Kawase blur for larger radii and Gaussian for small radii; merging neighboring layers with matching filters; paint-only scale/translate for animation; offscreen target reuse/idle release; squircle, text shadow and edge fades | README statements that the fork works on wgpu, Metal and DirectX are upstream project claims, not Cavetto's cross-platform acceptance evidence. Validate implementation and limitations per backend before adapting. |
+| [Pinned Zed GPUI v1.30.2](https://github.com/zed-industries/zed/tree/v1.30.2/crates/gpui) | [Window paint APIs](https://github.com/zed-industries/zed/blob/v1.30.2/crates/gpui/src/window.rs); [Style](https://github.com/zed-industries/zed/blob/v1.30.2/crates/gpui/src/style.rs); [Scene geometry and primitives](https://github.com/zed-industries/zed/blob/v1.30.2/crates/gpui/src/scene.rs) | Treat this as the implementation truth for immediate Host mapping. Reuse its APIs before changing GPUI. | `paint_layer()` is a scene ordering/layer primitive; it is not equivalent to a general subtree offscreen filter target. |
+
+### Confirmed pinned-baseline facts relevant to the backlog
+
+| Capability | Zed GPUI v1.30.2 evidence | Cavetto Host state found in source | Classification |
+|---|---|---|---|
+| Linear gradient | GPUI background representation and painting understand a linear-gradient background | `VisualProps.background` is only `RgbaColor`; no typed gradient model/renderer mapping | Host Contract + Renderer mapping |
+| Radial gradient | No complete radial-gradient Host path established by this audit | No typed representation or mapping | Keep conditional; verify exact pinned API before task commitment |
+| Box shadow | `Style` contains `box_shadow: Vec<BoxShadow>`; Window exposes drop and inset shadow painting | No shadow fields/parser in `VisualProps` and no mapping in Host renderer | Host mapping |
+| Path drawing | Window exposes `paint_path()`; GPUI Scene has path primitives | `PaintCommand` contains Rect/Line/Text, but renderer currently paints only Rect; no path command | Host mapping and bounded command extension |
+| 2D transform | GPUI has `TransformationMatrix` and transformed primitive bounds | Host has no general transform property/transform stack or inverse-hit-test mapping | Existing primitive reuse plus Host/Scene geometry work |
+| Clipping | GPUI content masks and element overflow clipping exist; pinned content mask is rectangular | Host maps basic overflow-hidden/clip only | Basic clip mapping exists; arbitrary path/alpha mask remains a core gap |
+| Text rendering | GPUI exposes an application-level `TextRenderingMode` control and platform recommendations | No Host-facing control mapping found | Host/app configuration mapping; do not treat as glyph-pipeline rewrite |
+| Offscreen/filter isolation | Pinned `paint_layer()` records paint-layer ordering; no equivalent generic Host-callable `with_filter_layer()` / backdrop-filter API was established | No filter boundaries or effect passes in Host contract | Genuine compositor/core gap |
+| GPU resources | Backends naturally own GPU resources internally; this audit did not establish a public reusable generic subtree Render Target contract | No Host-side target pool, effect resource cache or lifecycle contract | Core/backend architecture gap |
+
+The audit must retain source references and compile/render evidence when it becomes a permanent capability matrix. “Not found in the inspected API” means the capability is not currently available through the inspected public path; it does not prove that no private backend helper exists.
+
+### Implementation difficulty and feasibility
+
+Difficulty describes engineering complexity, not calendar duration. “Feasible” means technically implementable within the existing project direction, subject to backend-specific validation.
+
+| Backlog item | Difficulty | Feasibility / implementation boundary |
+|---|---:|---|
+| P0.1 pinned API and backend audit | Low–Medium | Direct source audit and minimal compile/render probes |
+| P0.2 linear/radial gradient mapping | Low–Medium | Linear is a Host mapping; radial remains conditional on pinned API proof |
+| P0.3 box shadow mapping | Low | Host Contract/parser/Renderer mapping to existing GPUI API |
+| P0.4 CustomPaint and Path | Medium | Expand typed commands and implement all supported variants; no arbitrary SVG promise |
+| P0.5 text rendering controls | Low | Reuse existing GPUI app-level control; decide whether Host config or application config owns it |
+| P0.6 existing transform/animation path audit | Medium | Audit primitive and animation execution; distinguish single primitive from subtree transform |
+| P1.1 offscreen target | High | Requires backend Render Target allocation, resize, format, scale and lifetime |
+| P1.2 layer isolation/group compositing | High | Requires correct subtree boundaries, paint order, opacity and clipping |
+| P1.3 multi-pass effect graph | Very High | Requires ordered pass scheduling, intermediate-resource dependencies and invalidation |
+| P1.4 texture/backdrop sampling | Very High | Requires correct prior-content capture and feedback/recursion prevention |
+| P1.5 shader/material interface | Very High | Feasible as a curated built-in pipeline; arbitrary user shader execution is not required |
+| P1.6 blend modes | High | Standard blend operations are simpler; advanced destination-dependent modes need sampling/intermediate targets |
+| P1.7 GPU resource lifecycle/cache | High | Must be designed with P1.1, not deferred until after effects |
+| P1.8 subtree transform/hit testing | High | 2D is feasible; full perspective/3D is deferred |
+| P1.9 path clipping/alpha mask | High | Stencil, path coverage or mask textures; nested clipping and transform semantics are key risks |
+| P2.1 Blur/backdrop blur | High | Feasible after compositor and sampling foundations |
+| P2.2 saturation/color matrix | Low–Medium | Small built-in shader or fused color-effect pass |
+| P2.3 gradient masks | Medium | Composition of mask primitive, sampling and clipping |
+| P2.4 Bloom/true Glow | High | Multi-pass bright extraction, downsample/blur and composite |
+| P2.5 dynamic highlight | Medium–High | Feasible with bounded material parameters and animation/input |
+| P2.6 displacement/refraction | Very High | Needs backdrop texture, stable UV mapping and explicit sampling bounds |
+| P3.1 3D transform/perspective | Very High | Technically feasible, but requires 3D geometry/depth/clipping and hit-test decisions |
+| P3.2 continuous corners/squircle | Medium | GPUI-CE/Sonora provide implementation references; still needs clipping parity in pinned backend |
+| P3.3 reflection | Low static / High dynamic | Static image composition is upper-layer; dynamic subtree reflection needs compositor |
+| P3.4 noise/grain | Low static / Medium procedural | Prefer texture overlay unless a measured need justifies shader generation |
+| P3.5 advanced shadows | Low mapping / Medium–High refinements | Reuse pinned shadows first; contact/environment effects require separate research |
+| P3.6 glyph effects | High | Needs glyph masks/atlas treatment while preserving text layout, selection and accessibility |
+| P3.7 subpixel controls | Low–Medium | Expose existing global mode first; per-node controls require separate proof |
+
+### Reference-adaptation rules
+
+1. Keep Zed GPUI `v1.30.2` as the baseline. Do not switch the workspace to GPUI-CE or Sonora merely to obtain visual effects.
+2. Prefer small, reviewable cherry-picks only after comparing the exact upstream source, dependency delta, renderer backend coverage and tests. If an implementation is tightly coupled to a fork's Scene/Renderer architecture, port the design rather than copying isolated methods.
+3. Treat GPUI-CE's Scene filter boundary and render-plan model as the primary reference for compositing architecture; treat Sonora's blur strategy, adjacent-layer merging, paint-only transforms and resource reuse as secondary references.
+4. Keep the Host Contract backend-neutral. A backend may use Metal, wgpu/Vulkan, DirectX or GLES-specific implementations, but all must expose the same semantic effect contract and honest capability reporting.
+5. Do not claim cross-platform support from source inspection or a fork README. Require compile/render evidence for every backend marked supported.
+6. Implement resource pooling, memory budgeting, resize invalidation, device-loss recovery and disposal in the first offscreen prototype. They are not late-stage cleanup tasks.
+7. Prefer built-in effects with typed parameters. Arbitrary user-authored GPU shader code is explicitly out of the initial scope.
+
 ## 5. Upper-layer effects that must not block the renderer roadmap
 
 The following can be implemented or approximated by existing TS/JS composition and should not become standalone GPUI-core blockers:
