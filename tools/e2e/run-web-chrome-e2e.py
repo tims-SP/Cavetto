@@ -105,6 +105,7 @@ def verify_single_target(
     tls: bool,
     coop_coep: bool,
     full_suite: bool,
+    suite_dir: Path,
 ) -> dict:
     assert bundle_path.exists(), f"Missing bundle: {bundle_path}"
     assert Path("pkg/gpui_web_host_bg.wasm").exists(), "Missing pkg/gpui_web_host_bg.wasm (run wasm-bindgen)"
@@ -362,6 +363,7 @@ def verify_single_target(
             summary["coop_coep"] = coop_coep
             summary["fetch_gateway_verified"] = bool(gateway_res)
             summary["db5_reload_persisted"] = reload_persisted
+            out_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
             return summary
         finally:
             if chrome_proc:
