@@ -1,6 +1,6 @@
-# GPUI Runtime Lab — R01–R11 Execution & Acceptance Status
+# Cavetto — R01–R11 Execution & Acceptance Status
 
-Authoritative historical R01–R11 baseline: same-SHA CI run [`46936065076`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46936065076) on `main` commit `1b13e98988cbc82d3a6d31fa3131758e2b5a9b09` via retired `.github/workflows/six-platform-matrix.yml` (`10/10` jobs `success`, collected by [`tools/collect_matrix.py`](../tools/collect_matrix.py); superseded by [`.github/workflows/gpui-cross-platform-runtime.yml`](../.github/workflows/gpui-cross-platform-runtime.yml)). This file records R01–R11 benchmark history in Sections 1–3 and the active P9+ Standard 6-Platform Runtime Acceptance below.
+Authoritative historical R01–R11 baseline: same-SHA CI run [`46936065076`](https://github.com/tims-SP/Cavetto/actions/runs/46936065076) on `main` commit `1b13e98988cbc82d3a6d31fa3131758e2b5a9b09` via retired `.github/workflows/six-platform-matrix.yml` (`10/10` jobs `success`, collected by [`tools/collect_matrix.py`](../tools/collect_matrix.py); superseded by [`.github/workflows/cavetto-cross-platform-runtime.yml`](../.github/workflows/cavetto-cross-platform-runtime.yml)). This file records R01–R11 benchmark history in Sections 1–3 and the active P9+ Standard 6-Platform Runtime Acceptance below.
 
 ## 1. Acceptance Gates (G1–G5)
 
@@ -29,12 +29,12 @@ Authoritative historical R01–R11 baseline: same-SHA CI run [`46936065076`](htt
 ## 3. Retained Scope Boundaries
 
 - `gpu_present_latency_ms` (`T4`) and `end_to_end_latency_ms` remain `null` across the 18-cell CI matrix (`tools/collect_matrix.py`). Targeted Metal `T4` validation ([`docs/T4_GPU_PRESENT_VALIDATION.md`](T4_GPU_PRESENT_VALIDATION.md), Runs `46970934870` & `46992482234` + live SSH Run `46987028728` on `iPhone 16 Pro` Simulator) proved why: macOS VMs execute `MTLDrawable::addPresentedHandler` with `presentedTime() == 0.0` (while revealing `402–1,655 ms` P99 compositor handoff stalls), and `iOS Simulator` strips `addPresentedHandler:` / `presentedTime` (exposing `MTLCommandBuffer` `GPUStartTime`/`GPUEndTime`, cold-launch frames `1..10` attribution, `addPresentScheduledHandler:`, and scheduled `targetPresentationTimestamp`).
-- G3 is live runtime/benchmark integration evidence, not full interactive GPUI E2E. A real GPUI event/hit-test path and complete framework Scene Host Renderer remain pending under P1/P2 in [`AGENT_GUI_RUNTIME_PLAN.md`](AGENT_GUI_RUNTIME_PLAN.md).
+- G3 is live runtime/benchmark integration evidence, not full interactive GPUI E2E. A real GPUI event/hit-test path and complete framework Scene Host Renderer remain pending under P1/P2 in [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](DEVTOOLS_IMPLEMENTATION_PLAN.md).
 - Physical mobile devices (`arm64` Android hardware / iPhone hardware) are excluded from CI acceptance scope; iOS live runs target Simulator and Android live runs target KVM Android 35 AVD (`libndk_translation` + native `x86_64`).
 
 ## P9 Six-Platform Runtime Alignment Acceptance (CI Run `47558965029`)
 
-Full six-platform Agent GUI Runtime E2E acceptance on `.github/workflows/gpui-cross-platform-runtime.yml` (CI Run `47558965029`, commit `fbd19b7`) passed `4/4` jobs across all 6 live Zed `v1.30.2` targets:
+Full six-platform Agent GUI Runtime E2E acceptance on `.github/workflows/cavetto-cross-platform-runtime.yml` (CI Run `47558965029`, commit `fbd19b7`) passed `4/4` jobs across all 6 live Zed `v1.30.2` targets:
 
 | Job | Target & Backend | Frameworks & UIKit | Key Runtime / Persistence / Input Evidence |
 | --- | --- | --- | --- |
@@ -43,11 +43,11 @@ Full six-platform Agent GUI Runtime E2E acceptance on `.github/workflows/gpui-cr
 | `windows-latest-win32-dx11` | Windows Win32/DX11 (`windows/AMD64`) | `solid`, `svelte`, `vue`, `react`, `uikit` (66 components) | `XPLAT_E2E_PASS` (`uikit_66_verified: true`, `frame_capture_ok: true`) + `XPLAT_REPLAY_20X_PASS` (`replays: 20, eventsRecorded: 41`) |
 | `android-kvm-avd-gpui-android` | Android KVM AVD `x86_64` + `arm64-v8a` NDK (`official-zed-v1.30.2-gpui_android`) | `solid`, `svelte`, `vue`, `react`, `uikit` | `ANDROID_E2E_PASS` (`5/5`, `mobile_sandbox_sqlite`, `real_input_tap`, `1920x1200`, `max_stddev` `34.83..48.61`) |
 
-- **Benchmark & Exclusion Boundaries**: The historical six-platform Hermes benchmark matrix (retired `six-platform-matrix.yml`, `Run 46936065076`, G1–G5 / R01–R11, strict `T4 = null` in `collect_matrix.py`) was superseded by the unified 6-platform × 4-framework + UIKit standard runtime & baseline suite on real `gpui-framework-host`. `windows-arm64`, `android-armeabi-v7a`, physical mobile devices, and post-P9 TV (`Android TV`/`tvOS`) remain unsupported/out of CI scope.
+- **Benchmark & Exclusion Boundaries**: The historical six-platform Hermes benchmark matrix (retired `six-platform-matrix.yml`, `Run 46936065076`, G1–G5 / R01–R11, strict `T4 = null` in `collect_matrix.py`) was superseded by the unified 6-platform × 4-framework + UIKit standard runtime & baseline suite on real `cavetto-gpui-host-renderer`. `windows-arm64`, `android-armeabi-v7a`, physical mobile devices, and post-P9 TV (`Android TV`/`tvOS`) remain unsupported/out of CI scope.
 
 ## P10 Unified 6-Platform × 4-Framework + UIKit Standard Baseline (CI Run `47639392930`)
 
-Full two-tier `.github/workflows/gpui-cross-platform-runtime.yml` acceptance on CI Run [`47639392930`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/47639392930) (`main` commit `aff8dcbbbc4df4537ce43e6797a5e14376af5962`) passed `5/5` jobs (`0` warnings, `0` violations across `43` standard cells collected into [`benchmarks/results/standard-baseline.json`](../benchmarks/results/standard-baseline.json) and [`benchmarks/results/README.md`](../benchmarks/results/README.md), with `t4_gpu_present_latency_ms = null`):
+Full two-tier `.github/workflows/cavetto-cross-platform-runtime.yml` acceptance on CI Run [`47639392930`](https://github.com/tims-SP/Cavetto/actions/runs/47639392930) (`main` commit `aff8dcbbbc4df4537ce43e6797a5e14376af5962`) passed `5/5` jobs (`0` warnings, `0` violations across `43` standard cells collected into [`benchmarks/results/standard-baseline.json`](../benchmarks/results/standard-baseline.json) and [`benchmarks/results/README.md`](../benchmarks/results/README.md), with `t4_gpu_present_latency_ms = null`):
 
 | Job | Platform Targets | Suite & Baseline Scope | Result |
 |---|---|---|---|
@@ -57,11 +57,11 @@ Full two-tier `.github/workflows/gpui-cross-platform-runtime.yml` acceptance on 
 | `gate2-android-kvm-avd-gpui-android` | Android KVM AVD `x86_64` + `arm64-v8a` NDK (`gpui_android`) | Android 5 cells (`4-fw` + `uikit` + real `adb input tap` smoke + `mobile_sandbox_sqlite`) | PASS (`6m53s`) |
 | `gate2-collect-standard-baseline-and-gate` | All 6 Platforms aggregated (`43` cells) | [`tools/collect_standard_baseline.py`](../tools/collect_standard_baseline.py) schema, 6-platform coverage, `T4 = null`, and tiered regression gate | PASS (`10s`) |
 
-- Note: Following the 4-framework UIKit & renderer alignment (`360/360/360/360` settings theme toggle op parity across `solid`, `svelte`, `vue`, and `react`), all 43 standardized functional cells were updated in [`benchmarks/results/standard-baseline.json`](../benchmarks/results/standard-baseline.json) and [`benchmarks/results/README.md`](../benchmarks/results/README.md) from CI Run [`47661156251`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/47661156251) (with all 4 live platform jobs passing again in Run [`47664606664`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/47664606664)).
+- Note: Following the 4-framework UIKit & renderer alignment (`360/360/360/360` settings theme toggle op parity across `solid`, `svelte`, `vue`, and `react`), all 43 standardized functional cells were updated in [`benchmarks/results/standard-baseline.json`](../benchmarks/results/standard-baseline.json) and [`benchmarks/results/README.md`](../benchmarks/results/README.md) from CI Run [`47661156251`](https://github.com/tims-SP/Cavetto/actions/runs/47661156251) (with all 4 live platform jobs passing again in Run [`47664606664`](https://github.com/tims-SP/Cavetto/actions/runs/47664606664)).
 
 ## P11 Dedicated 24-Package Standalone Release Performance Suite (CI Run `47664606635`)
 
-Full `.github/workflows/gpui-performance-suite.yml` acceptance on CI Run [`47664606635`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/47664606635) (`main` commit `0d9415251b36f32e76f6593e45e344d35a515277`) passed `5/5` jobs (`0` hard violations, `0` soft warnings across `24/24` completely independent Release packages — stripped of dev RPC/Inspector/debugger and bundling 1 production-minified framework HBC/WASM per artifact — recorded in [`benchmarks/results/perf-baseline.json`](../benchmarks/results/perf-baseline.json) and [`benchmarks/results/PERFORMANCE_REPORT.md`](../benchmarks/results/PERFORMANCE_REPORT.md), with `t4_gpu_present_latency_ms = null`):
+Full `.github/workflows/cavetto-performance-suite.yml` acceptance on CI Run [`47664606635`](https://github.com/tims-SP/Cavetto/actions/runs/47664606635) (`main` commit `0d9415251b36f32e76f6593e45e344d35a515277`) passed `5/5` jobs (`0` hard violations, `0` soft warnings across `24/24` completely independent Release packages — stripped of dev RPC/Inspector/debugger and bundling 1 production-minified framework HBC/WASM per artifact — recorded in [`benchmarks/results/perf-baseline.json`](../benchmarks/results/perf-baseline.json) and [`benchmarks/results/PERFORMANCE_REPORT.md`](../benchmarks/results/PERFORMANCE_REPORT.md), with `t4_gpu_present_latency_ms = null`):
 
 | Job | Standalone Packages (`4` fw/platform) | Benchmark Scope | Result |
 |---|---|---|---|

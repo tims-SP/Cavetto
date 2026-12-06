@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the application-facing **Rust Capability Registry**, **Dynamic Permission Framework** (default-deny admission, permission state machine, persistent grant store, dynamic authorization prompts/policies, and Evidence Catalog audit events), the **GPUI Network Gateway** (`reqwest` native / `Fetch` Web, URL scopes, redirect re-authorization, SSRF isolation, and bounded streaming), and Host-First native OS/system capability integrations.
+Owns the application-facing **Rust Capability Registry**, **Dynamic Permission Framework** (default-deny admission, permission state machine, persistent grant store, dynamic authorization prompts/policies, and Evidence Catalog audit events), the **Cavetto Network Gateway** (`reqwest` native / `Fetch` Web, URL scopes, redirect re-authorization, SSRF isolation, and bounded streaming), and Host-First native OS/system capability integrations.
 
 ## 2. Explicit Non-Goals
 
@@ -19,7 +19,7 @@ Owns the application-facing **Rust Capability Registry**, **Dynamic Permission F
 - `FTR-CAP-001`: Unified Rust Capability Registry, permission state machine (`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`), persistent grant store, dynamic GPUI prompt/policy handling, and `capability.permission.evaluated` audit logging.
 
 ### Controlled Network Egress
-- `FTR-CAP-002`: GPUI Network Gateway (`reqwest` native + browser `Fetch`, default-deny URL scopes, per-redirect re-authorization, loopback/private-network isolation, bounded body streaming/cancellation, and `network.gateway.request` audit events).
+- `FTR-CAP-002`: Cavetto Network Gateway (`reqwest` native + browser `Fetch`, default-deny URL scopes, per-redirect re-authorization, loopback/private-network isolation, bounded body streaming/cancellation, and `network.gateway.request` audit events).
 
 ### Host-First Native Capabilities
 - `FTR-CAP-003`: Native OS/host capability bindings behind the Capability Registry (app/file storage, secure credentials, clipboard, notifications, OS integration, environment/platform health on supported hosts, and explicit `unsupported` descriptors for absent hardware).
@@ -30,4 +30,4 @@ Owns the application-facing **Rust Capability Registry**, **Dynamic Permission F
 - [`NETWORK_GATEWAY_DESIGN.md`](../../NETWORK_GATEWAY_DESIGN.md)
 - [`PLATFORM_CAPABILITY_INVENTORY.md`](../../PLATFORM_CAPABILITY_INVENTORY.md)
 - [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](../../RUNTIME_EVIDENCE_EVENT_CATALOG.md)
-- [`AGENT_GUI_RUNTIME_PLAN.md`](../../AGENT_GUI_RUNTIME_PLAN.md) (`CAP0–CAP2`, `P9`)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`CAP0–CAP2`, `P9`)

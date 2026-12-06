@@ -56,7 +56,7 @@ See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.m
 Do not promote every term into an independent Feature. Promote only behavior with a distinct owner, contract, dependency boundary, and acceptance criteria.
 
 
-- *Android Official `crates/gpui_android` Port*: Track promotion from `FTR-PLT-003` bounded `gpui-mobile` into `P9` cross-platform unification on Zed `v1.30.2` (referenced in [`ANDROID_GPUI_PORTING.md`](../ANDROID_GPUI_PORTING.md)).
+- *Android Official `crates/cavetto-gpui-android-backend` Port*: Track promotion from `FTR-PLT-003` bounded `gpui-mobile` into `P9` cross-platform unification on Zed `v1.30.2` (referenced in [`ANDROID_GPUI_PORTING.md`](../ANDROID_GPUI_PORTING.md)).
 - *TV Platform Support (Android TV + Apple TV/tvOS)*: Candidate post-P9 platform expansion. Track remote-only operation, TV application packaging, lifecycle and physical-device acceptance separately from phone targets; see [TV Platform Support Plan](../TV_PLATFORM_SUPPORT_PLAN.md). Owning domains: DOM-PLT and DOM-INP. Do not promote to a permanent FTR until the focus/input contract, dependencies and independent acceptance criteria are frozen.
 - *Directional Focus Navigation & Remote Input*: Candidate Host-level behavior required by TV and useful for other non-pointer environments. Define focusability, scopes, directional traversal, activation, back/cancel, focused presentation, restoration across Scene updates/virtualized lists, and the boundary with native accessibility focus. See [TV Platform Support Plan](../TV_PLATFORM_SUPPORT_PLAN.md). Owning domain: DOM-INP; depends on the Host Renderer and real GPUI input path.
 

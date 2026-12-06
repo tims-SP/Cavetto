@@ -10,7 +10,7 @@ globalThis.cancelAnimationFrame = function () {};
 (function () {
   var nextBatchId = 1;
   var CHUNK_SIZE = 32768;
-  globalThis.gpuiEmit = function (payload) {
+  globalThis.cavettoEmit = function (payload) {
     var text = String(payload);
     if (text.length <= CHUNK_SIZE) {
       console.log("HERMES_MUTATION_BATCH:" + text);

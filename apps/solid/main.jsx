@@ -6,4 +6,4 @@ import {runBenchmark} from "../../shared/workload.js";
  const root=resetScene();
  render(()=><App/>,root);
  await runBenchmark("solid",()=>Promise.resolve());
-})().catch(e=>{console.error("GPUI_FATAL:"+e.stack);throw e;});
+})().catch(e=>{console.error("CAVETTO_FATAL:"+e.stack);throw e;});

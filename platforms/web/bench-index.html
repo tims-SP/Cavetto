@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>GPUI Standalone Benchmark</title>
+  <title>Cavetto Standalone Benchmark</title>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #09090b; overflow: hidden; }
     canvas { width: 100%; height: 100%; display: block; }
@@ -16,10 +16,10 @@ const FW = params.get("fw") || "solid";
 const REPORT_URL = "/__bench_report";
 
 import init, {
-  gpui_web_bench_start,
-  gpui_web_bench_commit_batch,
-  gpui_web_bench_memory_kib,
-} from "./gpui_web_bench.js";
+  cavetto_bench_web_start,
+  cavetto_bench_web_commit_batch,
+  cavetto_bench_web_memory_kib,
+} from "./cavetto_bench_web.js";
 
 function summarizeUs(samples) {
   if (!samples.length) {
@@ -49,8 +49,8 @@ let firstFrameMs = null;
 let lastPaintBodyUs = 0;
 let frameWaiters = [];
 
-globalThis.__gpuiWebBenchOnEvents = () => {};
-globalThis.__gpuiWebBenchOnFrame = (seq, _rev, renderBodyMs) => {
+globalThis.__cavettoWebBenchOnEvents = () => {};
+globalThis.__cavettoWebBenchOnFrame = (seq, _rev, renderBodyMs) => {
   frameSeq = Number(seq);
   lastPaintBodyUs = Math.round(Number(renderBodyMs) * 1000);
   if (firstFrameMs === null) {
@@ -73,29 +73,29 @@ function waitNextFrame(timeoutMs = 5000) {
 
 let currentBatchOps = 0;
 let pendingCommitMs = 0;
-globalThis.gpuiEmit = (batchJson) => {
+globalThis.cavettoEmit = (batchJson) => {
   const arr = JSON.parse(batchJson);
   if (!arr.length) return;
-  const res = JSON.parse(gpui_web_bench_commit_batch(batchJson));
+  const res = JSON.parse(cavetto_bench_web_commit_batch(batchJson));
   currentBatchOps += Number(res.ops || arr.length);
   pendingCommitMs = performance.now();
 };
 
 await init();
-gpui_web_bench_start(window.innerWidth || 1280, window.innerHeight || 800);
+cavetto_bench_web_start(window.innerWidth || 1280, window.innerHeight || 800);
 
 // Load the single minified production benchmark bundle for this package
 const scriptRes = await fetch(`./bench-${FW}.prod.js`);
 const scriptText = await scriptRes.text();
 (0, eval)(scriptText);
 await Promise.resolve();
-globalThis.__gpuiTick?.();
+globalThis.__cavettoTick?.();
 
 // Wait for first WebGL2 frame paint
 if (frameSeq === 0) await waitNextFrame(10000);
-let peakRssKib = Number(gpui_web_bench_memory_kib());
+let peakRssKib = Number(cavetto_bench_web_memory_kib());
 const sampleMem = () => {
-  const m = Number(gpui_web_bench_memory_kib());
+  const m = Number(cavetto_bench_web_memory_kib());
   if (m > peakRssKib) peakRssKib = m;
 };
 
@@ -103,10 +103,10 @@ async function runStepAndWaitFrame(caseName, seq) {
   currentBatchOps = 0;
   const fWait = waitNextFrame(5000);
   const t0 = performance.now();
-  globalThis.__gpuiDispatchEvent([{ event_type: "__gpui_bench_step", text: caseName, sequence: seq }]);
+  globalThis.__cavettoDispatchEvent([{ event_type: "__cavetto_bench_step", text: caseName, sequence: seq }]);
   await Promise.resolve();
   await Promise.resolve();
-  globalThis.__gpuiTick?.();
+  globalThis.__cavettoTick?.();
   const t1 = performance.now();
   const t3 = await fWait;
   const t0_to_t1_us = Math.max(0, Math.round((t1 - t0) * 1000));
@@ -119,10 +119,10 @@ async function runStepAndWaitFrame(caseName, seq) {
 async function runJsOnly(caseName, seq) {
   currentBatchOps = 0;
   const t0 = performance.now();
-  globalThis.__gpuiDispatchEvent([{ event_type: "__gpui_bench_step", text: caseName, sequence: seq }]);
+  globalThis.__cavettoDispatchEvent([{ event_type: "__cavetto_bench_step", text: caseName, sequence: seq }]);
   await Promise.resolve();
   await Promise.resolve();
-  globalThis.__gpuiTick?.();
+  globalThis.__cavettoTick?.();
   const t1 = performance.now();
   return { ops: currentBatchOps, t01: Math.max(0, Math.round((t1 - t0) * 1000)) };
 }
@@ -201,7 +201,7 @@ sampleMem();
 await runStepAndWaitFrame("create_1k", 999);
 
 const report = {
-  schema: "gpui-perf-package/v1",
+  schema: "cavetto-perf-package/v1",
   framework: FW,
   os: "web",
   arch: "wasm32",
@@ -227,7 +227,7 @@ await fetch(REPORT_URL, {
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(report),
 });
-document.title = `GPUI_PERF_READY_${FW}`;
+document.title = `CAVETTO_PERF_READY_${FW}`;
 </script>
 </body>
 </html>

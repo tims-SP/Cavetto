@@ -1,15 +1,15 @@
 <!-- GENERATED FROM docs/product/catalog.json BY tools/docs_catalog.py — DO NOT EDIT -->
 
-# GPUI Runtime Lab — Feature Catalog
+# Cavetto — Feature Catalog
 
-This file is a read-only human summary generated from [`docs/product/catalog.json`](./catalog.json) (`gpui-docs-catalog/0.1`).
+This file is a read-only human summary generated from [`docs/product/catalog.json`](./catalog.json) (`cavetto-docs-catalog/0.1`).
 To add or update features, edit [`catalog.json`](./catalog.json) and run `python3 tools/docs_catalog.py --generate`.
 
 ## Summary
 
 - **Domains:** 11
 - **Components:** 23 (23 existing, 0 planned)
-- **Contracts:** 27
+- **Contracts:** 26
 - **Features:** 52 total — Development: `52` implemented, `0` in_progress, `0` not_started, `0` blocked | Verification: `52` verified, `0` partial, `0` not_verified, `0` regressed
 
 ## Domains & Features
@@ -30,12 +30,12 @@ Hermes VM lifecycle, HBC v99 compilation, framework adapters (Svelte, Solid, pla
 
 ### DOM-SCN — [Scene & Rendering](domains/scene-rendering.md)
 
-Retained Scene graph, transactional mutation engine, GPUI Framework Host Renderer, layout geometry bounds, and semantic projection.
+Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer, layout geometry bounds, and semantic projection.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
 | `FTR-SCN-001` | Transactional Scene Mutation Engine | Retained Scene & Mutations | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-001-scene-mutation-engine.md) | — | `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
-| `FTR-SCN-002` | GPUI Framework Host Renderer | GPUI Host Rendering | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-002-gpui-framework-host-renderer.md) | `FTR-SCN-001` | `CMP-HOST-RENDERER` |
+| `FTR-SCN-002` | Cavetto GPUI Host Renderer | GPUI Host Rendering | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-002-cavetto-gpui-host-renderer.md) | `FTR-SCN-001` | `CMP-HOST-RENDERER` |
 | `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 | `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 
@@ -88,12 +88,12 @@ Single Evidence Collector, function/dependency invocation spans, structured logs
 
 ### DOM-IFC — [Developer Interface](domains/developer-interface.md)
 
-Versioned Development Runtime protocol, gpui-lab CLI, local/remote MCP adapters, Test SDK client, and CI SSH runner diagnostics.
+Versioned Development Runtime protocol, cavetto-dev CLI, local/remote MCP adapters, Test SDK client, and CI SSH runner diagnostics.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
 | `FTR-IFC-001` | Versioned Development Runtime Protocol | Shared Control Protocol | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-SCN-004` | `CMP-AGENT-RUNTIME` |
-| `FTR-IFC-002` | gpui-lab CLI | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
+| `FTR-IFC-002` | cavetto-dev CLI | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
 | `FTR-IFC-003` | MCP Adapter & Streamable HTTP Remote Endpoint | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
 | `FTR-IFC-004` | Test SDK Client | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
 | `FTR-IFC-005` | Interactive CI Runner SSH Diagnostics | Cloud Diagnostics | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS` |
@@ -111,19 +111,19 @@ Six-platform Release packaging, Zed GPUI v1.30.2 vs bounded Android alignment, l
 | `FTR-PLT-004` | Layered T0-T3 Benchmark & G1-G5 Matrix Gate | Performance & Acceptance Gates | `accepted` | `implemented` | `verified` | [Spec](features/FTR-PLT-004-layered-benchmark-matrix-gate.md) | `FTR-FRM-001`, `FTR-FRM-003`, `FTR-FRM-004`, `FTR-FRM-007`, `FTR-PLT-001`, `FTR-PLT-002`, `FTR-PLT-003` | `CMP-SHARED-SCENE`, `CMP-PLATFORM-NATIVE`, `CMP-PLATFORM-WEB`, `CMP-PLATFORM-MOBILE`, `CMP-CI-TOOLS` |
 | `FTR-PLT-005` | Apple Metal T4 Diagnostic Probe | Performance & Acceptance Gates | `accepted` | `implemented` | `verified` | — | `FTR-PLT-002` | `CMP-CI-TOOLS` |
 
-### DOM-UIK — [GPUI UI Kit & Components](domains/ui-kit.md)
+### DOM-UIK — [Cavetto UI Kit & Components](domains/ui-kit.md)
 
 In-repository GPUI-native component system adapted from shadcn/ui, including upstream provenance, design tokens, component contracts, native primitive requirements, framework implementations, tests and registry.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
 | `FTR-UIK-001` | shadcn/ui Upstream Baseline & Adaptation | Upstream Reference & Adaptation | `accepted` | `implemented` | `verified` | — | — | `CMP-UIK-UPSTREAM` |
-| `FTR-UIK-002` | GPUI UI Kit Design System | Design System & Component Contracts | `accepted` | `implemented` | `verified` | — | `FTR-UIK-001` | `CMP-UIK-DESIGN` |
+| `FTR-UIK-002` | Cavetto UI Kit Design System | Design System & Component Contracts | `accepted` | `implemented` | `verified` | — | `FTR-UIK-001` | `CMP-UIK-DESIGN` |
 | `FTR-UIK-003` | GPUI Native UI Primitive Contract | Native Component Primitives | `accepted` | `implemented` | `verified` | [Spec](features/FTR-UIK-003-native-primitives.md) | `FTR-UIK-001` | `CMP-UIK-PRIMITIVES` |
 | `FTR-UIK-004` | GPUI Base Components | Base and Composite Components | `accepted` | `implemented` | `verified` | — | `FTR-UIK-002`, `FTR-UIK-003`, `FTR-SCN-002`, `FTR-INP-001` | `CMP-UIK-COMPONENTS` |
 | `FTR-UIK-005` | GPUI Overlay & Composite Interaction Components | Base and Composite Components | `accepted` | `implemented` | `verified` | [Spec](features/FTR-UIK-005-overlay-components.md) | `FTR-UIK-003`, `FTR-UIK-004`, `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-001` | `CMP-UIK-COMPONENTS`, `CMP-UIK-PRIMITIVES` |
 | `FTR-UIK-006` | GPUI Data, Date, Visualization & Content Components | Data, Date & Content Components | `accepted` | `implemented` | `verified` | [Spec](features/FTR-UIK-006-data-content-components.md) | `FTR-UIK-002`, `FTR-UIK-003`, `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-001` | `CMP-UIK-COMPONENTS`, `CMP-UIK-PRIMITIVES` |
-| `FTR-UIK-007` | GPUI UI Kit Component Registry | Registry & Framework Conformance | `accepted` | `implemented` | `verified` | — | `FTR-UIK-004` | `CMP-UIK-REGISTRY` |
+| `FTR-UIK-007` | Cavetto UI Kit Component Registry | Registry & Framework Conformance | `accepted` | `implemented` | `verified` | — | `FTR-UIK-004` | `CMP-UIK-REGISTRY` |
 | `FTR-UIK-008` | Cross-Framework UI Kit Conformance | Registry & Framework Conformance | `accepted` | `implemented` | `verified` | [Spec](features/FTR-UIK-008-framework-conformance.md) | `FTR-UIK-004`, `FTR-UIK-005`, `FTR-UIK-006`, `FTR-FRM-005`, `FTR-FRM-006` | `CMP-UIK-CONFORMANCE` |
 
 ### DOM-CAP — [Platform Capabilities, Permissions & Network Gateway](domains/platform-capabilities.md)
@@ -133,7 +133,7 @@ Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native O
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
 | `FTR-CAP-001` | Capability Registry & Dynamic Permission Engine | Capability Registry & Dynamic Permission Engine | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-OBS-002`, `FTR-OBS-005`, `FTR-SCN-002`, `FTR-INP-001` | `CMP-CAPABILITY-GATEWAY` |
-| `FTR-CAP-002` | GPUI Network Gateway & Scope Enforcement | Network Gateway & URL Scope Enforcement | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
+| `FTR-CAP-002` | Cavetto Network Gateway & Scope Enforcement | Network Gateway & URL Scope Enforcement | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 | `FTR-CAP-003` | Host-First Linux Native Capabilities & Honest Support Probing | Host-First OS & Device Capabilities | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 
 ### DOM-ECO — [In-Program Application Ecosystem](domains/application-ecosystem.md)
@@ -147,42 +147,41 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 
 | Component ID | Name | Kind | Status | Owner | Source Paths |
 |---|---|---|---|---|---|
-| `CMP-UI-MUTATION` | gpui-ui-mutation crate | `crate` | `existing` | `DOM-SCN` | `crates/ui-mutation/Cargo.toml`, `crates/ui-mutation/src/lib.rs`, `crates/ui-mutation/src/contract.rs`, `crates/ui-mutation/src/bin/verify-trace.rs` |
-| `CMP-HERMES-SPIKE` | gpui-hermes-live-spike crate & C++ shim | `runtime` | `existing` | `DOM-FRM` | `crates/hermes-gpui-spike/Cargo.toml`, `crates/hermes-gpui-spike/Cargo.lock`, `crates/hermes-gpui-spike/build.rs`, `crates/hermes-gpui-spike/src/lib.rs`, `crates/hermes-gpui-spike/src/main.rs`, `crates/hermes-gpui-spike/src/hermes_shim.cc`, `crates/hermes-gpui-spike/bootstrap.js`, `crates/hermes-gpui-spike/click.js`, `crates/hermes-gpui-spike/dynamic_step.js`, `crates/hermes-gpui-spike/matched_step.js` |
+| `CMP-UI-MUTATION` | cavetto-scene-mutation crate | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-scene-mutation/Cargo.toml`, `crates/cavetto-scene-mutation/src/lib.rs`, `crates/cavetto-scene-mutation/src/contract.rs`, `crates/cavetto-scene-mutation/src/bin/verify-trace.rs` |
+| `CMP-HERMES-SPIKE` | cavetto-hermes-bridge crate & C++ shim | `runtime` | `existing` | `DOM-FRM` | `crates/cavetto-hermes-bridge/Cargo.toml`, `crates/cavetto-hermes-bridge/Cargo.lock`, `crates/cavetto-hermes-bridge/build.rs`, `crates/cavetto-hermes-bridge/src/lib.rs`, `crates/cavetto-hermes-bridge/src/hermes_shim.cc` |
 | `CMP-SHARED-SCENE` | Shared JS Scene & Workload | `runtime` | `existing` | `DOM-FRM` | `shared/scene.js`, `shared/workload.js` |
 | `CMP-SVELTE-ADAPTER` | Svelte 5 Custom Renderer & App | `adapter` | `existing` | `DOM-FRM` | `renderers/svelte.js`, `apps/svelte/App.svelte`, `apps/svelte/main.js` |
 | `CMP-SOLID-ADAPTER` | SolidJS Universal Renderer & App | `adapter` | `existing` | `DOM-FRM` | `renderers/solid.js`, `apps/solid/solid-renderer.js`, `apps/solid/App.jsx`, `apps/solid/main.jsx` |
-| `CMP-PLATFORM-NATIVE` | Native GPUI Benchmark Runner | `platform` | `existing` | `DOM-PLT` | `platforms/native/bench_view.rs`, `platforms/native/verify-image.py`, `platforms/native/verify-macos-image.py`, `crates/gpui-bench-core/Cargo.toml`, `crates/gpui-bench-core/build.rs`, `crates/gpui-bench-core/src/lib.rs`, `crates/gpui-bench-app/Cargo.toml`, `crates/gpui-bench-app/src/main.rs` |
-| `CMP-PLATFORM-WEB` | Web/WASM Hermes & gpui_web Runner | `platform` | `existing` | `DOM-PLT` | `crates/gpui-web-host/Cargo.toml`, `crates/gpui-web-host/src/lib.rs`, `crates/gpui-web-bench/Cargo.toml`, `crates/gpui-web-bench/src/lib.rs`, `crates/gpui-dev-app/src/bin/gpui-web-bridge.rs`, `platforms/web/bench-index.html`, `platforms/web/bootstrap-web.js`, `platforms/web/gpui-web-live-driver.js`, `platforms/web/gpui-web-runtime.html`, `platforms/web/gpui-web-runtime.js`, `platforms/web/gpui-web-scene.html`, `platforms/web/gpui-web-scene.rs`, `platforms/web/host-polyfill.js`, `platforms/web/index.html`, `platforms/web/node-hbc.cjs`, `platforms/web/verify-browser.py`, `platforms/web/verify-gpui-canvas.py`, `platforms/web/verify-gpui-live.py` |
-| `CMP-PLATFORM-MOBILE` | iOS Zed gpui_ios & Android gpui-mobile Runners | `platform` | `existing` | `DOM-PLT` | `platforms/mobile/android-emulator-aarch64-package.xml`, `platforms/mobile/live_hermes.rs`, `platforms/mobile/ios_official_live.rs`, `platforms/mobile/prepare_live_hermes.py`, `platforms/mobile/vendor/gpui-pre-wgpu-0.3.6`, `crates/gpui_android/Cargo.toml`, `crates/gpui_android/src/gpui_android.rs`, `crates/gpui_android/src/android/mod.rs`, `crates/gpui_android/src/android/dispatcher.rs`, `crates/gpui_android/src/android/display.rs`, `crates/gpui_android/src/android/platform.rs`, `crates/gpui_android/src/android/window.rs`, `crates/gpui-android-dev-app/Cargo.toml`, `crates/gpui-android-dev-app/src/lib.rs`, `crates/gpui-android-bench-app/Cargo.toml`, `crates/gpui-android-bench-app/src/lib.rs`, `platforms/mobile/android-dev-app/app/build.gradle.kts`, `platforms/mobile/android-dev-app/app/src/main/AndroidManifest.xml`, `platforms/mobile/android-bench-app/app/build.gradle.kts`, `platforms/mobile/android-bench-app/app/src/main/AndroidManifest.xml`, `crates/gpui-dev-app/src/bin/gpui-ios-dev-app.rs` |
-| `CMP-CI-TOOLS` | Build, Packaging, Matrix & Docs Tools | `tooling` | `existing` | `DOM-PLT` | `tools/build.mjs`, `tools/build_bench.mjs`, `tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_matrix.py`, `tools/collect-six-platform.py`, `tools/docs_catalog.py`, `tools/emit-mutations.mjs`, `tools/export-mutations.mjs`, `tools/extract-gpui-replay.py`, `tools/extract-gpui-web.py`, `tools/extract_apple_present.py`, `tools/hermes-mutation-trace.sh`, `tools/hermes-perf-report.py`, `tools/hermes-seven-trials.sh`, `tools/parse-hermes-mutations.py`, `tools/patch_zed_macos.py`, `tools/patch_zed_apple_present.py`, `tools/test-protocol.mjs`, `tools/verify-hermes.py`, `tools/verify-mobile-live-image.py`, `tools/verify-node.mjs`, `tools/bench/build_bench_hbc.py`, `tools/bench/run-desktop-bench.py`, `tools/bench/run-web-bench.py`, `tools/bench/run-ios-bench.py`, `tools/bench/run-android-bench.py`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs`, `tools/verify-hermes-scope-debugger.py`, `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-cross-platform-e2e.py`, `.github/workflows/gpui-cross-platform-runtime.yml`, `.github/workflows/gpui-performance-suite.yml`, `tools/patch_zed_android.py`, `tools/build_mobile_hbc.py`, `tools/e2e/run-ios-e2e.py`, `tools/e2e/run-android-e2e.py`, `tools/tests/test_patch_zed_android.py`, `tools/run-ts.mjs`, `tools/collect_standard_baseline.py`, `tools/tests/test_collect_standard_baseline.py`, `tools/collect_perf_baseline.py`, `tools/tests/test_collect_perf_baseline.py`, `tests/ts/run-contract-and-parity.ts`, `tests/ts/run-runtime-suite.ts` |
+| `CMP-PLATFORM-NATIVE` | Native Cavetto Benchmark Runner | `platform` | `existing` | `DOM-PLT` | `platforms/native/verify-image.py`, `platforms/native/verify-macos-image.py`, `crates/cavetto-bench-core/Cargo.toml`, `crates/cavetto-bench-core/build.rs`, `crates/cavetto-bench-core/src/lib.rs`, `crates/cavetto-bench-runner/Cargo.toml`, `crates/cavetto-bench-runner/src/main.rs` |
+| `CMP-PLATFORM-WEB` | Web/WASM Hermes & gpui_web Runner | `platform` | `existing` | `DOM-PLT` | `crates/cavetto-gpui-web-host/Cargo.toml`, `crates/cavetto-gpui-web-host/src/lib.rs`, `crates/cavetto-bench-web/Cargo.toml`, `crates/cavetto-bench-web/src/lib.rs`, `crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs`, `platforms/web/bench-index.html`, `platforms/web/bootstrap-web.js`, `platforms/web/cavetto-web-runtime.html`, `platforms/web/cavetto-web-runtime.js`, `platforms/web/index.html`, `platforms/web/node-hbc.cjs`, `platforms/web/verify-browser.py`, `platforms/web/verify-cavetto-canvas.py`, `platforms/web/verify-cavetto-live.py` |
+| `CMP-PLATFORM-MOBILE` | iOS Zed gpui_ios & Android gpui-mobile Runners | `platform` | `existing` | `DOM-PLT` | `platforms/mobile/android-emulator-aarch64-package.xml`, `platforms/mobile/vendor/gpui-pre-wgpu-0.3.6`, `crates/cavetto-gpui-android-backend/Cargo.toml`, `crates/cavetto-gpui-android-backend/src/lib.rs`, `crates/cavetto-gpui-android-backend/src/android/mod.rs`, `crates/cavetto-gpui-android-backend/src/android/dispatcher.rs`, `crates/cavetto-gpui-android-backend/src/android/display.rs`, `crates/cavetto-gpui-android-backend/src/android/platform.rs`, `crates/cavetto-gpui-android-backend/src/android/window.rs`, `crates/cavetto-dev-host-android/Cargo.toml`, `crates/cavetto-dev-host-android/src/lib.rs`, `crates/cavetto-bench-android/Cargo.toml`, `crates/cavetto-bench-android/src/lib.rs`, `platforms/mobile/cavetto-dev-host/app/build.gradle.kts`, `platforms/mobile/cavetto-dev-host/app/src/main/AndroidManifest.xml`, `platforms/mobile/cavetto-bench/app/build.gradle.kts`, `platforms/mobile/cavetto-bench/app/src/main/AndroidManifest.xml`, `crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs` |
+| `CMP-CI-TOOLS` | Build, Packaging, Matrix & Docs Tools | `tooling` | `existing` | `DOM-PLT` | `tools/build.mjs`, `tools/build_bench.mjs`, `tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_matrix.py`, `tools/docs_catalog.py`, `tools/emit-mutations.mjs`, `tools/export-mutations.mjs`, `tools/extract_apple_present.py`, `tools/hermes-mutation-trace.sh`, `tools/hermes-perf-report.py`, `tools/hermes-seven-trials.sh`, `tools/parse-hermes-mutations.py`, `tools/patch_zed_macos.py`, `tools/patch_zed_apple_present.py`, `tools/test-protocol.mjs`, `tools/verify-hermes.py`, `tools/verify-mobile-live-image.py`, `tools/verify-node.mjs`, `tools/bench/build_bench_hbc.py`, `tools/bench/run-desktop-bench.py`, `tools/bench/run-web-bench.py`, `tools/bench/run-ios-bench.py`, `tools/bench/run-android-bench.py`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs`, `tools/verify-hermes-scope-debugger.py`, `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-cross-platform-e2e.py`, `.github/workflows/cavetto-cross-platform-runtime.yml`, `.github/workflows/cavetto-performance-suite.yml`, `tools/patch_zed_android.py`, `tools/build_mobile_hbc.py`, `tools/e2e/run-ios-e2e.py`, `tools/e2e/run-android-e2e.py`, `tools/tests/test_patch_zed_android.py`, `tools/run-ts.mjs`, `tools/collect_standard_baseline.py`, `tools/tests/test_collect_standard_baseline.py`, `tools/collect_perf_baseline.py`, `tools/tests/test_collect_perf_baseline.py`, `tests/ts/run-contract-and-parity.ts`, `tests/ts/run-runtime-suite.ts` |
 | `CMP-VUE-ADAPTER` | Vue Custom Renderer Adapter | `adapter` | `existing` | `DOM-FRM` | `renderers/vue.js`, `apps/settings-vue/main.js`, `apps/vue/App.js`, `apps/vue/main.js` |
 | `CMP-REACT-ADAPTER` | React Reconciler Adapter | `adapter` | `existing` | `DOM-FRM` | `renderers/react.js`, `apps/settings-react/main.jsx`, `apps/react/App.jsx`, `apps/react/main.jsx` |
-| `CMP-HOST-RENDERER` | gpui-framework-host Renderer Crate | `crate` | `existing` | `DOM-SCN` | `crates/gpui-framework-host/Cargo.toml`, `crates/gpui-framework-host/src/lib.rs`, `crates/gpui-framework-host/src/host_state.rs`, `crates/gpui-framework-host/src/renderer.rs`, `crates/gpui-dev-app/Cargo.toml`, `crates/gpui-dev-app/src/main.rs`, `crates/gpui-dev-app/src/lib.rs`, `crates/gpui-dev-app/src/bin/gpui-ios-dev-app.rs`, `crates/gpui-android-dev-app/src/lib.rs` |
-| `CMP-EVENT-BRIDGE` | Bidirectional GPUI-to-Hermes Event Bridge | `runtime` | `existing` | `DOM-INP` | `crates/ui-mutation/src/contract.rs`, `crates/gpui-framework-host/src/host_state.rs`, `crates/gpui-framework-host/src/renderer.rs`, `crates/hermes-gpui-spike/src/lib.rs`, `crates/hermes-gpui-spike/src/hermes_shim.cc`, `shared/scene.js` |
-| `CMP-AGENT-RUNTIME` | gpui-agent-runtime Core Library | `crate` | `existing` | `DOM-DEV` | `crates/gpui-agent-runtime/Cargo.toml`, `crates/gpui-agent-runtime/src/lib.rs`, `crates/gpui-agent-runtime/src/debugger.rs`, `crates/gpui-agent-runtime/src/inspector.rs`, `crates/gpui-agent-runtime/src/operations.rs`, `crates/gpui-agent-runtime/src/protocol.rs`, `crates/gpui-agent-runtime/src/scenario.rs`, `crates/gpui-agent-runtime/src/session.rs`, `crates/gpui-agent-runtime/src/test_control.rs` |
-| `CMP-EVIDENCE-STORE` | SQLite Persistent Evidence Store | `crate` | `existing` | `DOM-OBS` | `crates/gpui-evidence-store/Cargo.toml`, `crates/gpui-evidence-store/src/lib.rs`, `crates/gpui-evidence-store/src/envelope.rs`, `crates/gpui-evidence-store/src/store.rs` |
-| `CMP-CLI-MCP-SDK` | gpui-lab CLI, MCP Server & Test SDK | `tooling` | `existing` | `DOM-IFC` | `crates/gpui-dev-cli/Cargo.toml`, `crates/gpui-dev-cli/src/main.rs`, `crates/gpui-mcp-server/Cargo.toml`, `crates/gpui-mcp-server/src/lib.rs`, `crates/gpui-test-sdk/Cargo.toml`, `crates/gpui-test-sdk/src/lib.rs`, `packages/gpui-test-sdk/index.mjs`, `packages/gpui-test-sdk/src/index.ts`, `packages/gpui-test-sdk/index.d.ts` |
+| `CMP-HOST-RENDERER` | cavetto-gpui-host-renderer Renderer Crate | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-gpui-host-renderer/Cargo.toml`, `crates/cavetto-gpui-host-renderer/src/lib.rs`, `crates/cavetto-gpui-host-renderer/src/host_state.rs`, `crates/cavetto-gpui-host-renderer/src/renderer.rs`, `crates/cavetto-dev-host/Cargo.toml`, `crates/cavetto-dev-host/src/main.rs`, `crates/cavetto-dev-host/src/lib.rs`, `crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs`, `crates/cavetto-dev-host-android/src/lib.rs` |
+| `CMP-EVENT-BRIDGE` | Bidirectional GPUI-to-Hermes Event Bridge | `runtime` | `existing` | `DOM-INP` | `crates/cavetto-scene-mutation/src/contract.rs`, `crates/cavetto-gpui-host-renderer/src/host_state.rs`, `crates/cavetto-gpui-host-renderer/src/renderer.rs`, `crates/cavetto-hermes-bridge/src/lib.rs`, `crates/cavetto-hermes-bridge/src/hermes_shim.cc`, `shared/scene.js` |
+| `CMP-AGENT-RUNTIME` | cavetto-dev-runtime Core Library | `crate` | `existing` | `DOM-DEV` | `crates/cavetto-dev-runtime/Cargo.toml`, `crates/cavetto-dev-runtime/src/lib.rs`, `crates/cavetto-dev-runtime/src/debugger.rs`, `crates/cavetto-dev-runtime/src/inspector.rs`, `crates/cavetto-dev-runtime/src/operations.rs`, `crates/cavetto-dev-runtime/src/protocol.rs`, `crates/cavetto-dev-runtime/src/scenario.rs`, `crates/cavetto-dev-runtime/src/session.rs`, `crates/cavetto-dev-runtime/src/test_control.rs` |
+| `CMP-EVIDENCE-STORE` | SQLite Persistent Evidence Store | `crate` | `existing` | `DOM-OBS` | `crates/cavetto-evidence-store/Cargo.toml`, `crates/cavetto-evidence-store/src/lib.rs`, `crates/cavetto-evidence-store/src/envelope.rs`, `crates/cavetto-evidence-store/src/store.rs` |
+| `CMP-CLI-MCP-SDK` | cavetto-dev CLI, MCP Server & Test SDK | `tooling` | `existing` | `DOM-IFC` | `crates/cavetto-dev-cli/Cargo.toml`, `crates/cavetto-dev-cli/src/main.rs`, `crates/cavetto-dev-mcp/Cargo.toml`, `crates/cavetto-dev-mcp/src/lib.rs`, `crates/cavetto-test-sdk/Cargo.toml`, `crates/cavetto-test-sdk/src/lib.rs`, `packages/cavetto-test-sdk/index.mjs`, `packages/cavetto-test-sdk/src/index.ts`, `packages/cavetto-test-sdk/index.d.ts` |
 | `CMP-UIK-UPSTREAM` | shadcn/ui Upstream Reference | `tooling` | `existing` | `DOM-UIK` | `docs/ui-kit/UPSTREAM_BASELINE.md`, `docs/ui-kit/baseline-pin.json` |
-| `CMP-UIK-DESIGN` | GPUI UI Kit Design System | `adapter` | `existing` | `DOM-UIK` | `packages/ui-kit/tokens.js`, `docs/ui-kit/README.md` |
-| `CMP-UIK-PRIMITIVES` | GPUI Native UI Primitive Contracts | `runtime` | `existing` | `DOM-UIK` | `crates/ui-mutation/src/contract.rs`, `crates/gpui-framework-host/src/renderer.rs`, `docs/ui-kit/NATIVE_PRIMITIVES.md` |
-| `CMP-UIK-COMPONENTS` | GPUI UI Kit Components | `adapter` | `existing` | `DOM-UIK` | `packages/ui-kit/solid/index.jsx`, `packages/ui-kit/svelte/index.js`, `packages/ui-kit/vue/index.js`, `packages/ui-kit/react/index.js`, `apps/settings-solid/App.jsx`, `apps/settings-svelte/App.svelte`, `apps/settings-vue/main.js`, `apps/settings-react/main.jsx`, `apps/uikit-showcase/App.jsx`, `apps/uikit-showcase/main.jsx` |
-| `CMP-UIK-REGISTRY` | GPUI UI Kit Registry | `tooling` | `existing` | `DOM-UIK` | `packages/ui-kit/registry.json`, `docs/ui-kit/COMPONENT_CATALOG.md` |
-| `CMP-UIK-CONFORMANCE` | GPUI UI Kit Conformance Suite | `tooling` | `existing` | `DOM-UIK` | `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs` |
-| `CMP-CAPABILITY-GATEWAY` | gpui-capability-gateway crate (planned) | `crate` | `existing` | `DOM-CAP` | `crates/gpui-capability-gateway/Cargo.toml`, `crates/gpui-capability-gateway/src/lib.rs`, `crates/gpui-capability-gateway/src/linux_host.rs`, `crates/gpui-capability-gateway/src/network.rs`, `crates/gpui-capability-gateway/src/permission.rs`, `crates/gpui-capability-gateway/src/native_hosts.rs` |
+| `CMP-UIK-DESIGN` | Cavetto UI Kit Design System | `adapter` | `existing` | `DOM-UIK` | `packages/ui-kit/tokens.js`, `docs/ui-kit/README.md` |
+| `CMP-UIK-PRIMITIVES` | GPUI Native UI Primitive Contracts | `runtime` | `existing` | `DOM-UIK` | `crates/cavetto-scene-mutation/src/contract.rs`, `crates/cavetto-gpui-host-renderer/src/renderer.rs`, `docs/ui-kit/NATIVE_PRIMITIVES.md` |
+| `CMP-UIK-COMPONENTS` | Cavetto UI Kit Components | `adapter` | `existing` | `DOM-UIK` | `packages/ui-kit/solid/index.jsx`, `packages/ui-kit/svelte/index.js`, `packages/ui-kit/vue/index.js`, `packages/ui-kit/react/index.js`, `apps/settings-solid/App.jsx`, `apps/settings-svelte/App.svelte`, `apps/settings-vue/main.js`, `apps/settings-react/main.jsx`, `apps/uikit-showcase/App.jsx`, `apps/uikit-showcase/main.jsx` |
+| `CMP-UIK-REGISTRY` | Cavetto UI Kit Registry | `tooling` | `existing` | `DOM-UIK` | `packages/ui-kit/registry.json`, `docs/ui-kit/COMPONENT_CATALOG.md` |
+| `CMP-UIK-CONFORMANCE` | Cavetto UI Kit Conformance Suite | `tooling` | `existing` | `DOM-UIK` | `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs` |
+| `CMP-CAPABILITY-GATEWAY` | cavetto-capability-gateway crate | `crate` | `existing` | `DOM-CAP` | `crates/cavetto-capability-gateway/Cargo.toml`, `crates/cavetto-capability-gateway/src/lib.rs`, `crates/cavetto-capability-gateway/src/linux_host.rs`, `crates/cavetto-capability-gateway/src/network.rs`, `crates/cavetto-capability-gateway/src/permission.rs`, `crates/cavetto-capability-gateway/src/native_hosts.rs` |
 
 ## Contracts & Schemas
 
 | Contract ID | Name | Kind | Status | Version | Path |
 |---|---|---|---|---|---|
-| `CTR-HOST-CONTRACT-0.1` | GPUI Framework Host Contract | `spec` | `draft` | `0.1` | `docs/FRAMEWORK_HOST_CONTRACT.md` |
+| `CTR-HOST-CONTRACT-0.1` | Cavetto GPUI Host Contract | `spec` | `draft` | `0.1` | `docs/FRAMEWORK_HOST_CONTRACT.md` |
 | `CTR-GCP-0.1` | GUI Contract Protocol (GCP) 0.1 | `spec` | `draft` | `0.1` | `docs/GUI_CONTRACT_SPEC.md` |
 | `CTR-GCP-ELEMENT-0.1` | GCP Element Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/element.schema.json` |
 | `CTR-GCP-EVENT-0.1` | GCP Event Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/event.schema.json` |
 | `CTR-GCP-SNAPSHOT-0.1` | GCP Snapshot Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/snapshot.schema.json` |
-| `CTR-AGENT-OP-0.1` | Agent Operation Result Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/agent/0.1/operation-result.schema.json` |
-| `CTR-AGENT-OP-0.2` | Agent Operation Result Schema 0.2 | `schema` | `draft` | `0.2` | `schemas/agent/0.2/operation-result.schema.json` |
-| `CTR-DEV-RUNTIME-DESIGN` | Development Runtime Design | `spec` | `accepted` | `0.3` | `docs/DEVELOPMENT_RUNTIME_DESIGN.md` |
+| `CTR-AGENT-OP-0.2` | Dev Runtime Operation Result Schema 0.2 | `schema` | `draft` | `0.2` | `schemas/dev-runtime/0.2/operation-result.schema.json` |
+| `CTR-DEV-RUNTIME-DESIGN` | Cavetto Dev Runtime Design | `spec` | `accepted` | `0.3` | `docs/DEV_RUNTIME_DESIGN.md` |
 | `CTR-DEV-SCENARIO-0.1` | Scenario Result Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/dev-runtime/0.1/scenario-result.schema.json` |
 | `CTR-DEV-EVIDENCE-0.1` | Evidence Status Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/dev-runtime/0.1/evidence-status.schema.json` |
 | `CTR-RUNTIME-EVENT-CATALOG` | Runtime Evidence Event Catalog | `spec` | `accepted` | `0.1` | `docs/RUNTIME_EVIDENCE_EVENT_CATALOG.md` |
@@ -195,10 +194,10 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CTR-REMOTE-DEBUG` | Remote Debugging Design | `spec` | `draft` | `0.1` | `docs/REMOTE_DEBUGGING_DESIGN.md` |
 | `CTR-MATRIX-SPEC-V1` | Six-Platform Matrix & Hermes Spec v1 | `protocol` | `active` | `1` | `tools/matrix_spec.json` |
 | `CTR-DOCS-CATALOG-0.1` | Feature Catalog Schema 0.1 | `schema` | `active` | `0.1` | `schemas/docs/0.1/catalog.schema.json` |
-| `CTR-UIK-ARCH-0.1` | GPUI UI Kit Architecture | `spec` | `draft` | `0.1` | `docs/ui-kit/README.md` |
-| `CTR-UIK-ADAPT-0.1` | GPUI UI Kit Component Adaptation Contract | `spec` | `draft` | `0.1` | `docs/ui-kit/ADAPTATION_CONTRACT.md` |
-| `CTR-UIK-PRIM-0.1` | GPUI UI Kit Native Primitive Requirements | `spec` | `draft` | `0.1` | `docs/ui-kit/NATIVE_PRIMITIVES.md` |
+| `CTR-UIK-ARCH-0.1` | Cavetto UI Kit Architecture | `spec` | `draft` | `0.1` | `docs/ui-kit/README.md` |
+| `CTR-UIK-ADAPT-0.1` | Cavetto UI Kit Component Adaptation Contract | `spec` | `draft` | `0.1` | `docs/ui-kit/ADAPTATION_CONTRACT.md` |
+| `CTR-UIK-PRIM-0.1` | Cavetto UI Kit Native Primitive Requirements | `spec` | `draft` | `0.1` | `docs/ui-kit/NATIVE_PRIMITIVES.md` |
 | `CTR-UIK-UPSTREAM-0.1` | shadcn/ui Upstream Baseline | `spec` | `draft` | `0.1` | `docs/ui-kit/UPSTREAM_BASELINE.md` |
 | `CTR-PLATFORM-NATIVE-API` | Platform Native API & Capability Permission Contract | `spec` | `accepted` | `0.1` | `docs/PLATFORM_NATIVE_API_DESIGN.md` |
-| `CTR-NETWORK-GATEWAY` | GPUI Network Gateway Boundary | `spec` | `accepted` | `0.1` | `docs/NETWORK_GATEWAY_DESIGN.md` |
+| `CTR-NETWORK-GATEWAY` | Cavetto Network Gateway Boundary | `spec` | `accepted` | `0.1` | `docs/NETWORK_GATEWAY_DESIGN.md` |
 | `CTR-APP-ECOSYSTEM-ARCH` | In-Program Application Ecosystem Architecture | `spec` | `draft` | `0.1` | `docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md` |

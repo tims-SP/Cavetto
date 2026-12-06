@@ -334,7 +334,7 @@ The product CLI is a generic adapter over the Application Feature API. Its respo
 
 It does not own or redefine authorization, permission grants, permission prompts, OS permission interactions, or provider policy. Those remain in the existing application/runtime/host authorization boundaries. The CLI must not create its own permission model or add permission-management commands merely to expose a capability.
 
-The existing `gpui-lab` / `gpui-dev-cli` Development Runtime tooling and its protocol remain a separate development interface. This document does not reclassify that CLI as the Cavetto product CLI.
+The existing `cavetto-dev` / `cavetto-dev-cli` Development Runtime tooling and its protocol remain a separate development interface. This document does not reclassify that CLI as the Cavetto product CLI.
 
 ## 10. Client-facing command shape
 

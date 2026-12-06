@@ -115,4 +115,4 @@ function BenchApp() {
 const root = resetScene();
 render(() => <BenchApp />, root);
 flush();
-globalThis.__gpuiTick = () => flush();
+globalThis.__cavettoTick = () => flush();

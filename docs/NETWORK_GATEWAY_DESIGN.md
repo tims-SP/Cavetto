@@ -1,4 +1,4 @@
-# GPUI Network Gateway Design
+# Cavetto Network Gateway Design
 
 - **Status:** Accepted architecture; registered under unified `Capability Registry` & `Dynamic Permission Framework`
 - **Authority:** Application-layer HTTP/HTTPS egress boundary for TS/JS running in the GPUI Runtime
@@ -7,7 +7,7 @@
 
 ## 1. Decision summary
 
-Application-layer HTTP/HTTPS requests issued by TS/JS application code must pass through the GPUI Network Gateway, registered as a first-class capability inside the Rust **Capability Registry & Dynamic Permission Framework**. Application code must not bypass this boundary by calling an unrestricted native networking entry point or the browser's raw Fetch API directly.
+Application-layer HTTP/HTTPS requests issued by TS/JS application code must pass through the Cavetto Network Gateway, registered as a first-class capability inside the Rust **Capability Registry & Dynamic Permission Framework**. Application code must not bypass this boundary by calling an unrestricted native networking entry point or the browser's raw Fetch API directly.
 
 The Gateway is a controlled egress and resource-lifecycle boundary, not a replacement for OS TLS/proxy stacks or browser CORS/CSP policy.
 
@@ -42,7 +42,7 @@ TS/JS application
        |
        | authorized HTTP/HTTPS request
        v
-GPUI Network Gateway
+Cavetto Network Gateway
        |
        +--------------------------+
        |                          |

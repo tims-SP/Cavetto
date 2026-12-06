@@ -1,5 +1,5 @@
 {
-  "schema": "gpui-runtime-matrix-spec/v1",
+  "schema": "cavetto-runtime-matrix-spec/v1",
   "hermes_engine": {
     "repo": "expo/ibex",
     "pinned_rev": "24cd0ae8cdd20106bed04cd3a4a2378d1dd81995",

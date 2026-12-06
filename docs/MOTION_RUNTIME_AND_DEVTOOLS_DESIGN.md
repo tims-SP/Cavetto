@@ -101,16 +101,16 @@ Ownership constraints:
 
 ## 4. Existing repository baseline and gaps
 
-The initial source audit was performed against the current repository before the Clean Break rename.
+The initial source audit corresponds to the following Cavetto crate locations:
 
 | Current source location | Observed baseline | Consequence |
 |---|---|---|
-| `crates/ui-mutation/src/contract.rs` | `AnimationCommand` has one track ID, action, string property, scalar `f32` from/to, duration, and optional easing. Actions are Start, Pause, Resume, Cancel, Finish. | Narrow command shape, not a typed multi-property model or complete transition graph. |
-| `crates/gpui-framework-host/src/host_state.rs` | `AnimationTrackRuntime` stores command, `started_at`, and paused state. | Stored track state does not prove the motion is sampled and applied to final rendered properties. |
-| `crates/gpui-framework-host/src/host_state.rs` | `sync_with_scene()` reinserts observed tracks with `started_at = now`; `render_scene_tree()` calls this reconciliation. | Repeated reconciliation can reset a running track's start time. Reconciliation must preserve unchanged active state and only create/retarget when its descriptor or lifecycle changes. |
-| `crates/gpui-framework-host/src/renderer.rs` | The inspected renderer synchronizes HostState and builds GPUI elements; the initial audit did not identify a complete sampler-to-effective-property-to-frame path. | M0 must trace and verify the complete execution path before adding inspection commands. |
-| `crates/gpui-agent-runtime/src/scenario.rs` | Scenario steps are generic UI actions and assertions cover general UI/application outcomes. No motion-specific clock, gesture trajectory, or continuity assertions were identified. | Extend the existing Scenario IR/Test Control instead of creating a motion runner. |
-| `crates/gpui-dev-cli/src/main.rs` | The current command enum has no Motion command group. | Add Motion under the renamed `cavetto-dev` after Dev Runtime operations exist. |
+| `crates/cavetto-scene-mutation/src/contract.rs` | `AnimationCommand` has one track ID, action, string property, scalar `f32` from/to, duration, and optional easing. Actions are Start, Pause, Resume, Cancel, Finish. | Narrow command shape, not a typed multi-property model or complete transition graph. |
+| `crates/cavetto-gpui-host-renderer/src/host_state.rs` | `AnimationTrackRuntime` stores command, `started_at`, and paused state. | Stored track state does not prove the motion is sampled and applied to final rendered properties. |
+| `crates/cavetto-gpui-host-renderer/src/host_state.rs` | `sync_with_scene()` reinserts observed tracks with `started_at = now`; `render_scene_tree()` calls this reconciliation. | Repeated reconciliation can reset a running track's start time. Reconciliation must preserve unchanged active state and only create/retarget when its descriptor or lifecycle changes. |
+| `crates/cavetto-gpui-host-renderer/src/renderer.rs` | The inspected renderer synchronizes HostState and builds GPUI elements; the initial audit did not identify a complete sampler-to-effective-property-to-frame path. | M0 must trace and verify the complete execution path before adding inspection commands. |
+| `crates/cavetto-dev-runtime/src/scenario.rs` | Scenario steps are generic UI actions and assertions cover general UI/application outcomes. No motion-specific clock, gesture trajectory, or continuity assertions were identified. | Extend the existing Scenario IR/Test Control instead of creating a motion runner. |
+| `crates/cavetto-dev-cli/src/main.rs` | The current command enum has no Motion command group. | Add Motion under `cavetto-dev` after Dev Runtime operations exist. |
 
 These findings are a starting audit, not a claim that every call site has been exhaustively inspected. M0 must trace declaration/mutation, Scene storage, HostState reconciliation, scheduling, sampling, composition, GPUI layout/render, frame identity, Trace, and evidence.
 

@@ -8,13 +8,13 @@
 
 This document records platform capability areas integrated into or evaluated for the GPUI Runtime `Capability Registry` and `Dynamic Permission Framework`.
 
-Under the Linux-first full-stack execution plan, capabilities available on the active host (such as the `GPUI Network Gateway`, application/file storage, secure credentials, clipboard, notifications, OS/shell integration, and environment/platform health) are registered in the `Capability Registry`, governed by the dynamic permission engine, and backed by genuine Linux host APIs. Capabilities requiring hardware or OS services absent on a target (such as camera, microphone, BLE, NFC, or biometrics on a headless Linux VM) MUST still be modeled cleanly in the registry and explicitly report `unsupported` with factual diagnostics—never mocked as fake successes.
+Under the Linux-first full-stack execution plan, capabilities available on the active host (such as the `Cavetto Network Gateway`, application/file storage, secure credentials, clipboard, notifications, OS/shell integration, and environment/platform health) are registered in the `Capability Registry`, governed by the dynamic permission engine, and backed by genuine Linux host APIs. Capabilities requiring hardware or OS services absent on a target (such as camera, microphone, BLE, NFC, or biometrics on a headless Linux VM) MUST still be modeled cleanly in the registry and explicitly report `unsupported` with factual diagnostics—never mocked as fake successes.
 
 ## 2. Decision status
 
 | Area | Current decision/status | Boundary |
 |---|---|---|
-| HTTP/HTTPS networking | **Accepted & registered:** GPUI Network Gateway; native reqwest, Web Fetch; URL scope, per-redirect authorization, and Capability Permission Engine integration | See [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md). |
+| HTTP/HTTPS networking | **Accepted & registered:** Cavetto Network Gateway; native reqwest, Web Fetch; URL scope, per-redirect authorization, and Capability Permission Engine integration | See [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md). |
 | Runtime evidence persistence | **Design accepted:** project + target-scoped SQLite evidence store, with target-specific persistence behavior | See [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). Separate from application storage. |
 | Application database and business storage | **Capability Registry target (Linux-first):** App-private storage / SQLite behind host capability binding | Application storage remains separate from Runtime evidence. |
 | Filesystem and document access | **Not decided** | Preserve OS sandbox, file picker, bookmark/URI grant, permission and browser File System Access differences |

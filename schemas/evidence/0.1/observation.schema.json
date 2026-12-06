@@ -1,26 +1,77 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gpui-runtime-lab.invalid/schemas/evidence/0.1/observation.schema.json",
-  "title": "GPUI Runtime Evidence Observation Payload 0.1",
+  "$id": "https://tims-sp.github.io/Cavetto/schemas/evidence/0.1/observation.schema.json",
+  "title": "Cavetto Runtime Evidence Observation Payload 0.1",
   "type": "object",
-  "required": ["observation_id", "observation_kind", "source", "snapshot_schema_id", "snapshot_schema_version", "artifact_refs", "availability"],
+  "required": [
+    "observation_id",
+    "observation_kind",
+    "source",
+    "snapshot_schema_id",
+    "snapshot_schema_version",
+    "artifact_refs",
+    "availability"
+  ],
   "properties": {
-    "observation_id": { "type": "string", "minLength": 1 },
-    "observation_kind": { "enum": ["ui_state", "framework_state", "application_state", "debugger_scope", "route_state", "test_control_state", "frame_state"] },
-    "source": { "type": "string", "minLength": 1 },
-    "snapshot_schema_id": { "type": "string", "minLength": 1 },
-    "snapshot_schema_version": { "type": "integer", "minimum": 1 },
+    "observation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "observation_kind": {
+      "enum": [
+        "ui_state",
+        "framework_state",
+        "application_state",
+        "debugger_scope",
+        "route_state",
+        "test_control_state",
+        "frame_state"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1
+    },
+    "snapshot_schema_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "snapshot_schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
     "revision": {
       "type": "object",
       "properties": {
-        "scene_revision": { "type": "integer", "minimum": 0 },
-        "frame_id": { "type": "string" }
+        "scene_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_id": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     },
-    "artifact_refs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
-    "availability": { "enum": ["captured", "partial", "unavailable", "not_captured"] },
-    "inline_summary": { "type": "object" }
+    "artifact_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "availability": {
+      "enum": [
+        "captured",
+        "partial",
+        "unavailable",
+        "not_captured"
+      ]
+    },
+    "inline_summary": {
+      "type": "object"
+    }
   },
   "additionalProperties": false
 }

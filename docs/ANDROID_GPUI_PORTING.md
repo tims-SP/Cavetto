@@ -21,12 +21,12 @@ Updated: 2026-12-02 UTC (Baseline: `zed-industries/zed` `v1.30.2` vs `itsbalamur
 
 ## 2. Observed Defects & Constraints in the Current `gpui-mobile` Backend
 
-Direct inspection and CI verification across [`platforms/mobile/vendor/gpui-pre-wgpu-0.3.6`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/Cargo.toml) and [`platforms/mobile/live_hermes.rs`](../platforms/mobile/live_hermes.rs) establish five concrete technical constraints/defects:
+Direct inspection and CI verification across [`platforms/mobile/vendor/gpui-pre-wgpu-0.3.6`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/Cargo.toml) and the retired `platforms/mobile/live_hermes.rs` harness establish five concrete technical constraints/defects:
 
 1. **API & Crate-Line Divergence (`gpui-pre 0.3.6` vs Zed `v1.30.2`)**:
    - Android links against an external `zed@bcf6582` snapshot (`gpui-pre = "=0.3.6"`), while the other five platforms link Zed `v1.30.2`.
    - Zed `v1.30.2` already introduces first-class mobile hooks directly on `gpui::Platform` (`crates/gpui/src/platform.rs`: `on_app_lifecycle(AppLifecyclePhase)`, `on_memory_warning()`, and `gestures() -> Option<Rc<dyn PlatformGestures>>` explicitly documented for iOS and Android), none of which exist in `gpui-pre 0.3.6`.
-   - Because of API skew, Android requires a separate live harness ([`platforms/mobile/live_hermes.rs`](../platforms/mobile/live_hermes.rs)) instead of compiling directly against the Zed `v1.30.2` app code.
+   - Because of API skew, Android originally required a separate live harness (retired `platforms/mobile/live_hermes.rs`) instead of compiling directly against the Zed `v1.30.2` app code.
 2. **Surface & Instance Creation `EGL_BAD_ALLOC` / SwiftShader Vulkan Crash**:
    - In [`wgpu_context.rs`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/src/wgpu_context.rs#L295-L313), requesting `wgpu::Backends::VULKAN | wgpu::Backends::GL` against a single `ANativeWindow` fails with `EGL_BAD_ALLOC` (or `SPIR-V ERROR: 0:0 Invalid source language operand: 10` on Android 35 KVM SwiftShader Vulkan) because `wgpu` initializes surface wrappers for all requested backends before fallback.
    - Our CI currently requires the opt-in `android-gles-only` compile-time feature (`wgpu::Backends::GL`), whereas [`wgpu_atlas.rs`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/src/wgpu_atlas.rs#L405) still defaults to `wgpu::Backends::all()`. A production backend needs runtime Vulkan-first / GLES-fallback surface creation rather than a compile-time GLES-only toggle.
@@ -59,7 +59,7 @@ Zed `v1.30.2` inspection (`crates/gpui_platform/src/gpui_platform.rs`, `crates/g
 
 ---
 
-## 4. Required Surface for Future `crates/gpui_android` (`Zed v1.30.2`)
+## 4. Required Surface for Future `crates/cavetto-gpui-android-backend` (`Zed v1.30.2`)
 
 When moving to Option 3, [`crates/gpui_ios`](https://github.com/zed-industries/zed/tree/v1.30.2/crates/gpui_ios) provides the direct structural blueprint:
 
@@ -86,15 +86,15 @@ When moving to Option 3, [`crates/gpui_ios`](https://github.com/zed-industries/z
      1. Framework selection (`Svelte` vs `Solid`) and core JSI `Mutation` / `Scene` runtime architecture are locked down; **and**
      2. Physical ARM64 Android test hardware (Vulkan + OEM GLES drivers + soft keyboard IME + background/foreground lifecycle QA) is available in the verification loop.
 
-## Zed v1.30.2 `crates/gpui_android` Live KVM AVD Alignment (CI Run `47558965029`)
+## Zed v1.30.2 `crates/cavetto-gpui-android-backend` Live KVM AVD Alignment (CI Run `47558965029`)
 
-In addition to keeping the bounded G5/R03 `gpui-mobile` (`gpui-pre 0.3.6`) benchmark baseline (`Run 46936065076`, `six-platform-matrix.yml`) isolated and intact, the P9 Agent GUI Runtime now ships and verifies an official Zed `v1.30.2` Android platform crate (`crates/gpui_android`) with no `gpui-pre 0.3.6` compatibility shims:
+In addition to keeping the bounded G5/R03 `gpui-mobile` (`gpui-pre 0.3.6`) benchmark baseline (`Run 46936065076`, `six-platform-matrix.yml`) isolated and intact, the P9 Agent GUI Runtime now ships and verifies an official Zed `v1.30.2` Android platform crate (`crates/cavetto-gpui-android-backend`) with no `gpui-pre 0.3.6` compatibility shims:
 
-- **Implementation**: [`crates/gpui_android`](../crates/gpui_android/Cargo.toml), [`crates/gpui-android-dev-app`](../crates/gpui-android-dev-app/Cargo.toml), and [`platforms/mobile/android-dev-app`](../platforms/mobile/android-dev-app/app/build.gradle.kts) with [`tools/patch_zed_android.py`](../tools/patch_zed_android.py) (idempotent `gpui_wgpu` `downlevel_webgl2_defaults()`, `Rgba8Unorm` on Android GL, and `uses_webgl_instance_data` patch).
+- **Implementation**: [`crates/cavetto-gpui-android-backend`](../crates/cavetto-gpui-android-backend/Cargo.toml), [`crates/cavetto-dev-host-android`](../crates/cavetto-dev-host-android/Cargo.toml), and [`platforms/mobile/cavetto-dev-host`](../platforms/mobile/cavetto-dev-host/app/build.gradle.kts) with [`tools/patch_zed_android.py`](../tools/patch_zed_android.py) (idempotent `gpui_wgpu` `downlevel_webgl2_defaults()`, `Rgba8Unorm` on Android GL, and `uses_webgl_instance_data` patch).
 - **Verified Fixes**:
-  - `AndroidPriorityChannel` dispatcher replacement without host-gated `PriorityQueue*` internals (`crates/gpui_android/src/android/dispatcher.rs`).
-  - `android-activity 0.6` event & lifecycle mapping, double `attach_native_window` guard, and `/system/fonts` + `Roboto` fallback (`crates/gpui_android/src/android/platform.rs`).
-  - `RequestFrameOptions` scheduling, `PresentMode::Fifo` swapchain match on GLES, and `draw()` retry handling (`crates/gpui_android/src/android/window.rs`).
+  - `AndroidPriorityChannel` dispatcher replacement without host-gated `PriorityQueue*` internals (`crates/cavetto-gpui-android-backend/src/android/dispatcher.rs`).
+  - `android-activity 0.6` event & lifecycle mapping, double `attach_native_window` guard, and `/system/fonts` + `Roboto` fallback (`crates/cavetto-gpui-android-backend/src/android/platform.rs`).
+  - `RequestFrameOptions` scheduling, `PresentMode::Fifo` swapchain match on GLES, and `draw()` retry handling (`crates/cavetto-gpui-android-backend/src/android/window.rs`).
   - Fullscreen manifest theme, `__android_log_write` sink, and `cfg(target_os = "android")` dependency gating so workspace Linux checks compile cleanly with zero warnings.
-- **CI Acceptance (`Run 47558965029`, `.github/workflows/gpui-cross-platform-runtime.yml`)**:
+- **CI Acceptance (`Run 47558965029`, `.github/workflows/cavetto-cross-platform-runtime.yml`)**:
   - `arm64-v8a` & `x86_64` NDK + Gradle APK built; KVM Android 35 AVD (`1920x1200@240dpi`) emitted `ANDROID_E2E_PASS` across all 5 suites (`solid`, `svelte`, `vue`, `react`, `uikit`) with `mobile_sandbox_sqlite`, real `adb shell input tap` (`[1730, 70]` / `[1578, 49]`), and non-uniform `screencap` frames (`max_stddev` `34.83..48.61`).

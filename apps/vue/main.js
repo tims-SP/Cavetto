@@ -14,6 +14,6 @@ if (typeof globalThis.queueMicrotask !== "function") {
   await nextTick();
   await runBenchmark("vue", () => nextTick());
 })().catch((e) => {
-  console.error("GPUI_FATAL:" + (e?.stack || e));
+  console.error("CAVETTO_FATAL:" + (e?.stack || e));
   throw e;
 });

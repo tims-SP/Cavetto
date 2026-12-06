@@ -1,4 +1,4 @@
-# GPUI UI Kit — Implementation Plan
+# Cavetto UI Kit — Implementation Plan
 
 - **Status:** Planned
 - **Owner:** `DOM-UIK`

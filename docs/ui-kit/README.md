@@ -1,4 +1,4 @@
-# GPUI UI Kit
+# Cavetto UI Kit
 
 - **Status:** Planned
 - **Product Domain:** `DOM-UIK`
@@ -7,7 +7,7 @@
 
 ## 1. Product Decision
 
-Build a project-owned **GPUI UI Kit** inside this repository. Use shadcn/ui as an upstream reference for component inventory, composition patterns, public API conventions, visual design, accessibility expectations, and source-distribution practices. Do not import its browser runtime as the implementation foundation.
+Build a project-owned **Cavetto UI Kit** inside this repository. Use shadcn/ui as an upstream reference for component inventory, composition patterns, public API conventions, visual design, accessibility expectations, and source-distribution practices. Do not import its browser runtime as the implementation foundation.
 
 The two codebases have different purposes:
 

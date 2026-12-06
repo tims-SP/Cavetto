@@ -15,7 +15,7 @@ export default function ShowcaseApp() {
     <UI.ScrollArea id="uikit-showcase-root" height={780} width={1240}>
       <column gap={12} padding={16} background={themes.dark.background} color={themes.dark.foreground}>
         <row justify="between" align="center" gap={8}>
-          <UI.Typography id="uikit-title" variant="h2">GPUI UI Kit 66-Component WebGL2 Showcase</UI.Typography>
+          <UI.Typography id="uikit-title" variant="h2">Cavetto UI Kit 66-Component WebGL2 Showcase</UI.Typography>
           <UI.ButtonGroup id="showcase-tabs-btns">
             <UI.Button id="tab-base-btn" size="sm" onClick={() => setSection("base")}>Base & Inputs</UI.Button>
             <UI.Button id="tab-overlays-btn" size="sm" onClick={() => setSection("overlays")}>Overlays & Data</UI.Button>

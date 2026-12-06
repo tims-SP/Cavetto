@@ -1,0 +1,34 @@
+[package]
+name = "cavetto-bench-runner"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+fw-solid = ["cavetto-bench-core/fw-solid"]
+fw-svelte = ["cavetto-bench-core/fw-svelte"]
+fw-vue = ["cavetto-bench-core/fw-vue"]
+fw-react = ["cavetto-bench-core/fw-react"]
+
+[dependencies]
+clap = { version = "4.4", features = ["derive", "env"] }
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
+cavetto-bench-core = { path = "../cavetto-bench-core" }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["font-kit"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["x11", "wayland"] }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["font-kit"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["windows-manifest"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_ios = { path = "../../.zed-source/crates/gpui_ios" }

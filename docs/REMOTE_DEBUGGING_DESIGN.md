@@ -2,8 +2,8 @@
 
 - **Status:** Proposed design; not implemented
 - **Version:** 0.1
-- **Parent architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
-- **Development Runtime:** [Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
+- **Development Runtime:** [Design](./DEV_RUNTIME_DESIGN.md)
 - **Iteration workflow:** [Testing and Debugging Guide](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Hermes feasibility gate:** [D0 feasibility](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) · [D0 execution plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 
@@ -349,4 +349,4 @@ The remote design uses the official MCP Streamable HTTP transport, not a project
 
 The specification defines both stdio and Streamable HTTP transports. Streamable HTTP is the network transport; stdio is the local spawned-process transport. The official TypeScript SDK guide recommends Streamable HTTP for remote servers and stdio for local process-spawned integrations.
 
-The MCP transport does not replace application authorization. The GPUI Development Runtime still owns target selection, app-generation binding, Session Lease, Debug Controller permission, pause lease and audit records. MCP connection/session identity and debugger pause identity remain separate.
+The MCP transport does not replace application authorization. The Cavetto Dev Runtime still owns target selection, app-generation binding, Session Lease, Debug Controller permission, pause lease and audit records. MCP connection/session identity and debugger pause identity remain separate.

@@ -1,5 +1,5 @@
 {
-  "schema": "gpui-docs-catalog/0.1",
+  "schema": "cavetto-docs-catalog/0.1",
   "version": "0.1.0",
   "domains": [
     {
@@ -18,7 +18,7 @@
       "id": "DOM-SCN",
       "slug": "scene-rendering",
       "name": "Scene & Rendering",
-      "summary": "Retained Scene graph, transactional mutation engine, GPUI Framework Host Renderer, layout geometry bounds, and semantic projection.",
+      "summary": "Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer, layout geometry bounds, and semantic projection.",
       "doc_path": "docs/product/domains/scene-rendering.md",
       "capabilities": [
         "Retained Scene & Mutations",
@@ -77,7 +77,7 @@
       "id": "DOM-IFC",
       "slug": "developer-interface",
       "name": "Developer Interface",
-      "summary": "Versioned Development Runtime protocol, gpui-lab CLI, local/remote MCP adapters, Test SDK client, and CI SSH runner diagnostics.",
+      "summary": "Versioned Development Runtime protocol, cavetto-dev CLI, local/remote MCP adapters, Test SDK client, and CI SSH runner diagnostics.",
       "doc_path": "docs/product/domains/developer-interface.md",
       "capabilities": [
         "Shared Control Protocol",
@@ -99,8 +99,8 @@
     },
     {
       "id": "DOM-UIK",
-      "slug": "gpui-ui-kit",
-      "name": "GPUI UI Kit & Components",
+      "slug": "cavetto-ui-kit",
+      "name": "Cavetto UI Kit & Components",
       "summary": "In-repository GPUI-native component system adapted from shadcn/ui, including upstream provenance, design tokens, component contracts, native primitive requirements, framework implementations, tests and registry.",
       "doc_path": "docs/product/domains/ui-kit.md",
       "capabilities": [
@@ -142,37 +142,32 @@
   "components": [
     {
       "id": "CMP-UI-MUTATION",
-      "name": "gpui-ui-mutation crate",
+      "name": "cavetto-scene-mutation crate",
       "kind": "crate",
       "status": "existing",
       "owner_domain": "DOM-SCN",
       "source_paths": [
-        "crates/ui-mutation/Cargo.toml",
-        "crates/ui-mutation/src/lib.rs",
-        "crates/ui-mutation/src/contract.rs",
-        "crates/ui-mutation/src/bin/verify-trace.rs"
+        "crates/cavetto-scene-mutation/Cargo.toml",
+        "crates/cavetto-scene-mutation/src/lib.rs",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "crates/cavetto-scene-mutation/src/bin/verify-trace.rs"
       ],
       "summary": "Typed Mutation enum decoder and transactional retained Scene graph."
     },
     {
       "id": "CMP-HERMES-SPIKE",
-      "name": "gpui-hermes-live-spike crate & C++ shim",
+      "name": "cavetto-hermes-bridge crate & C++ shim",
       "kind": "runtime",
       "status": "existing",
       "owner_domain": "DOM-FRM",
       "source_paths": [
-        "crates/hermes-gpui-spike/Cargo.toml",
-        "crates/hermes-gpui-spike/Cargo.lock",
-        "crates/hermes-gpui-spike/build.rs",
-        "crates/hermes-gpui-spike/src/lib.rs",
-        "crates/hermes-gpui-spike/src/main.rs",
-        "crates/hermes-gpui-spike/src/hermes_shim.cc",
-        "crates/hermes-gpui-spike/bootstrap.js",
-        "crates/hermes-gpui-spike/click.js",
-        "crates/hermes-gpui-spike/dynamic_step.js",
-        "crates/hermes-gpui-spike/matched_step.js"
+        "crates/cavetto-hermes-bridge/Cargo.toml",
+        "crates/cavetto-hermes-bridge/Cargo.lock",
+        "crates/cavetto-hermes-bridge/build.rs",
+        "crates/cavetto-hermes-bridge/src/lib.rs",
+        "crates/cavetto-hermes-bridge/src/hermes_shim.cc"
       ],
-      "summary": "Thread-affine Hermes Lean VM bridge with JSI gpuiEmit sink and HBC runner."
+      "summary": "Thread-affine Hermes Lean VM bridge with JSI cavettoEmit sink and HBC compiler."
     },
     {
       "id": "CMP-SHARED-SCENE",
@@ -215,21 +210,20 @@
     },
     {
       "id": "CMP-PLATFORM-NATIVE",
-      "name": "Native GPUI Benchmark Runner",
+      "name": "Native Cavetto Benchmark Runner",
       "kind": "platform",
       "status": "existing",
       "owner_domain": "DOM-PLT",
       "source_paths": [
-        "platforms/native/bench_view.rs",
         "platforms/native/verify-image.py",
         "platforms/native/verify-macos-image.py",
-        "crates/gpui-bench-core/Cargo.toml",
-        "crates/gpui-bench-core/build.rs",
-        "crates/gpui-bench-core/src/lib.rs",
-        "crates/gpui-bench-app/Cargo.toml",
-        "crates/gpui-bench-app/src/main.rs"
+        "crates/cavetto-bench-core/Cargo.toml",
+        "crates/cavetto-bench-core/build.rs",
+        "crates/cavetto-bench-core/src/lib.rs",
+        "crates/cavetto-bench-runner/Cargo.toml",
+        "crates/cavetto-bench-runner/src/main.rs"
       ],
-      "summary": "Desktop/iOS standalone Release GPUI benchmark binaries, BenchView runner, and screenshot verification scripts."
+      "summary": "Desktop/iOS standalone Release benchmark binaries (`cavetto-bench-runner`) and screenshot verification scripts."
     },
     {
       "id": "CMP-PLATFORM-WEB",
@@ -238,24 +232,20 @@
       "status": "existing",
       "owner_domain": "DOM-PLT",
       "source_paths": [
-        "crates/gpui-web-host/Cargo.toml",
-        "crates/gpui-web-host/src/lib.rs",
-        "crates/gpui-web-bench/Cargo.toml",
-        "crates/gpui-web-bench/src/lib.rs",
-        "crates/gpui-dev-app/src/bin/gpui-web-bridge.rs",
+        "crates/cavetto-gpui-web-host/Cargo.toml",
+        "crates/cavetto-gpui-web-host/src/lib.rs",
+        "crates/cavetto-bench-web/Cargo.toml",
+        "crates/cavetto-bench-web/src/lib.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
         "platforms/web/bench-index.html",
         "platforms/web/bootstrap-web.js",
-        "platforms/web/gpui-web-live-driver.js",
-        "platforms/web/gpui-web-runtime.html",
-        "platforms/web/gpui-web-runtime.js",
-        "platforms/web/gpui-web-scene.html",
-        "platforms/web/gpui-web-scene.rs",
-        "platforms/web/host-polyfill.js",
+        "platforms/web/cavetto-web-runtime.html",
+        "platforms/web/cavetto-web-runtime.js",
         "platforms/web/index.html",
         "platforms/web/node-hbc.cjs",
         "platforms/web/verify-browser.py",
-        "platforms/web/verify-gpui-canvas.py",
-        "platforms/web/verify-gpui-live.py"
+        "platforms/web/verify-cavetto-canvas.py",
+        "platforms/web/verify-cavetto-live.py"
       ],
       "summary": "WASM Hermes + single-threaded Zed v1.30.2 gpui_web WASM host, standalone Release WebGL2 perf runner, loopback bridge, and Chrome verification."
     },
@@ -267,26 +257,23 @@
       "owner_domain": "DOM-PLT",
       "source_paths": [
         "platforms/mobile/android-emulator-aarch64-package.xml",
-        "platforms/mobile/live_hermes.rs",
-        "platforms/mobile/ios_official_live.rs",
-        "platforms/mobile/prepare_live_hermes.py",
         "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6",
-        "crates/gpui_android/Cargo.toml",
-        "crates/gpui_android/src/gpui_android.rs",
-        "crates/gpui_android/src/android/mod.rs",
-        "crates/gpui_android/src/android/dispatcher.rs",
-        "crates/gpui_android/src/android/display.rs",
-        "crates/gpui_android/src/android/platform.rs",
-        "crates/gpui_android/src/android/window.rs",
-        "crates/gpui-android-dev-app/Cargo.toml",
-        "crates/gpui-android-dev-app/src/lib.rs",
-        "crates/gpui-android-bench-app/Cargo.toml",
-        "crates/gpui-android-bench-app/src/lib.rs",
-        "platforms/mobile/android-dev-app/app/build.gradle.kts",
-        "platforms/mobile/android-dev-app/app/src/main/AndroidManifest.xml",
-        "platforms/mobile/android-bench-app/app/build.gradle.kts",
-        "platforms/mobile/android-bench-app/app/src/main/AndroidManifest.xml",
-        "crates/gpui-dev-app/src/bin/gpui-ios-dev-app.rs"
+        "crates/cavetto-gpui-android-backend/Cargo.toml",
+        "crates/cavetto-gpui-android-backend/src/lib.rs",
+        "crates/cavetto-gpui-android-backend/src/android/mod.rs",
+        "crates/cavetto-gpui-android-backend/src/android/dispatcher.rs",
+        "crates/cavetto-gpui-android-backend/src/android/display.rs",
+        "crates/cavetto-gpui-android-backend/src/android/platform.rs",
+        "crates/cavetto-gpui-android-backend/src/android/window.rs",
+        "crates/cavetto-dev-host-android/Cargo.toml",
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-bench-android/Cargo.toml",
+        "crates/cavetto-bench-android/src/lib.rs",
+        "platforms/mobile/cavetto-dev-host/app/build.gradle.kts",
+        "platforms/mobile/cavetto-dev-host/app/src/main/AndroidManifest.xml",
+        "platforms/mobile/cavetto-bench/app/build.gradle.kts",
+        "platforms/mobile/cavetto-bench/app/src/main/AndroidManifest.xml",
+        "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs"
       ],
       "summary": "Zed v1.30.2 gpui_ios Simulator/device & gpui_android KVM AVD/arm64-v8a Dev & standalone flavor APK perf runners."
     },
@@ -302,12 +289,9 @@
         "tools/matrix_spec.json",
         "tools/verify_package.py",
         "tools/collect_matrix.py",
-        "tools/collect-six-platform.py",
         "tools/docs_catalog.py",
         "tools/emit-mutations.mjs",
         "tools/export-mutations.mjs",
-        "tools/extract-gpui-replay.py",
-        "tools/extract-gpui-web.py",
         "tools/extract_apple_present.py",
         "tools/hermes-mutation-trace.sh",
         "tools/hermes-perf-report.py",
@@ -330,8 +314,8 @@
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml",
-        ".github/workflows/gpui-performance-suite.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-performance-suite.yml",
         "tools/patch_zed_android.py",
         "tools/build_mobile_hbc.py",
         "tools/e2e/run-ios-e2e.py",
@@ -377,20 +361,20 @@
     },
     {
       "id": "CMP-HOST-RENDERER",
-      "name": "gpui-framework-host Renderer Crate",
+      "name": "cavetto-gpui-host-renderer Renderer Crate",
       "kind": "crate",
       "status": "existing",
       "owner_domain": "DOM-SCN",
       "source_paths": [
-        "crates/gpui-framework-host/Cargo.toml",
-        "crates/gpui-framework-host/src/lib.rs",
-        "crates/gpui-framework-host/src/host_state.rs",
-        "crates/gpui-framework-host/src/renderer.rs",
-        "crates/gpui-dev-app/Cargo.toml",
-        "crates/gpui-dev-app/src/main.rs",
-        "crates/gpui-dev-app/src/lib.rs",
-        "crates/gpui-dev-app/src/bin/gpui-ios-dev-app.rs",
-        "crates/gpui-android-dev-app/src/lib.rs"
+        "crates/cavetto-gpui-host-renderer/Cargo.toml",
+        "crates/cavetto-gpui-host-renderer/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-dev-host/Cargo.toml",
+        "crates/cavetto-dev-host/src/main.rs",
+        "crates/cavetto-dev-host/src/lib.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs",
+        "crates/cavetto-dev-host-android/src/lib.rs"
       ],
       "summary": "Rust GPUI v1.30.2 Framework Host Renderer with FocusHandle, ScrollHandle, input epoch guard, overlay snapshots, uniform_list, canvas, and live Xvfb/Wayland host (P1)."
     },
@@ -401,31 +385,31 @@
       "status": "existing",
       "owner_domain": "DOM-INP",
       "source_paths": [
-        "crates/ui-mutation/src/contract.rs",
-        "crates/gpui-framework-host/src/host_state.rs",
-        "crates/gpui-framework-host/src/renderer.rs",
-        "crates/hermes-gpui-spike/src/lib.rs",
-        "crates/hermes-gpui-spike/src/hermes_shim.cc",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
+        "crates/cavetto-hermes-bridge/src/lib.rs",
+        "crates/cavetto-hermes-bridge/src/hermes_shim.cc",
         "shared/scene.js"
       ],
-      "summary": "Host event normalization, Target+Bubble listener propagation, owner-thread command queue, Dual JSI (JSON + binary TypedArray), and JS __gpuiDispatchEvent bridge (P2)."
+      "summary": "Host event normalization, Target+Bubble listener propagation, owner-thread command queue, Dual JSI (JSON + binary TypedArray), and JS __cavettoDispatchEvent bridge (P2)."
     },
     {
       "id": "CMP-AGENT-RUNTIME",
-      "name": "gpui-agent-runtime Core Library",
+      "name": "cavetto-dev-runtime Core Library",
       "kind": "crate",
       "status": "existing",
       "owner_domain": "DOM-DEV",
       "source_paths": [
-        "crates/gpui-agent-runtime/Cargo.toml",
-        "crates/gpui-agent-runtime/src/lib.rs",
-        "crates/gpui-agent-runtime/src/debugger.rs",
-        "crates/gpui-agent-runtime/src/inspector.rs",
-        "crates/gpui-agent-runtime/src/operations.rs",
-        "crates/gpui-agent-runtime/src/protocol.rs",
-        "crates/gpui-agent-runtime/src/scenario.rs",
-        "crates/gpui-agent-runtime/src/session.rs",
-        "crates/gpui-agent-runtime/src/test_control.rs"
+        "crates/cavetto-dev-runtime/Cargo.toml",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/debugger.rs",
+        "crates/cavetto-dev-runtime/src/inspector.rs",
+        "crates/cavetto-dev-runtime/src/operations.rs",
+        "crates/cavetto-dev-runtime/src/protocol.rs",
+        "crates/cavetto-dev-runtime/src/scenario.rs",
+        "crates/cavetto-dev-runtime/src/session.rs",
+        "crates/cavetto-dev-runtime/src/test_control.rs"
       ],
       "summary": "In-process Rust Agent & Development Runtime core with single hierarchical lease, bounded inspector, D4 test control, Scenario IR 20x replay, and Hermes debugger controller (P5, P8, D1-D8)."
     },
@@ -436,31 +420,31 @@
       "status": "existing",
       "owner_domain": "DOM-OBS",
       "source_paths": [
-        "crates/gpui-evidence-store/Cargo.toml",
-        "crates/gpui-evidence-store/src/lib.rs",
-        "crates/gpui-evidence-store/src/envelope.rs",
-        "crates/gpui-evidence-store/src/store.rs"
+        "crates/cavetto-evidence-store/Cargo.toml",
+        "crates/cavetto-evidence-store/src/lib.rs",
+        "crates/cavetto-evidence-store/src/envelope.rs",
+        "crates/cavetto-evidence-store/src/store.rs"
       ],
       "summary": "Runtime-owned SQLite WAL evidence store, single-writer fencing token, SHA-256 content-addressed artifact store, and online backup diagnostic bundle export (DB0-DB4)."
     },
     {
       "id": "CMP-CLI-MCP-SDK",
-      "name": "gpui-lab CLI, MCP Server & Test SDK",
+      "name": "cavetto-dev CLI, MCP Server & Test SDK",
       "kind": "tooling",
       "status": "existing",
       "owner_domain": "DOM-IFC",
       "source_paths": [
-        "crates/gpui-dev-cli/Cargo.toml",
-        "crates/gpui-dev-cli/src/main.rs",
-        "crates/gpui-mcp-server/Cargo.toml",
-        "crates/gpui-mcp-server/src/lib.rs",
-        "crates/gpui-test-sdk/Cargo.toml",
-        "crates/gpui-test-sdk/src/lib.rs",
-        "packages/gpui-test-sdk/index.mjs",
-        "packages/gpui-test-sdk/src/index.ts",
-        "packages/gpui-test-sdk/index.d.ts"
+        "crates/cavetto-dev-cli/Cargo.toml",
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-mcp/Cargo.toml",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-test-sdk/Cargo.toml",
+        "crates/cavetto-test-sdk/src/lib.rs",
+        "packages/cavetto-test-sdk/index.mjs",
+        "packages/cavetto-test-sdk/src/index.ts",
+        "packages/cavetto-test-sdk/index.d.ts"
       ],
-      "summary": "Unified external control clients: gpui-dev CLI, stdio & RD3 loopback HTTPS MCP server, and Rust/Node Test SDKs sharing Agent 0.2 RPC (P6, P7, RD3, D7)."
+      "summary": "Unified external control clients: cavetto-dev CLI, stdio & RD3 loopback HTTPS MCP server, and Rust/Node Test SDKs sharing Agent 0.2 RPC (P6, P7, RD3, D7)."
     },
     {
       "id": "CMP-UIK-UPSTREAM",
@@ -476,7 +460,7 @@
     },
     {
       "id": "CMP-UIK-DESIGN",
-      "name": "GPUI UI Kit Design System",
+      "name": "Cavetto UI Kit Design System",
       "kind": "adapter",
       "status": "existing",
       "owner_domain": "DOM-UIK",
@@ -493,15 +477,15 @@
       "status": "existing",
       "owner_domain": "DOM-UIK",
       "source_paths": [
-        "crates/ui-mutation/src/contract.rs",
-        "crates/gpui-framework-host/src/renderer.rs",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
         "docs/ui-kit/NATIVE_PRIMITIVES.md"
       ],
       "summary": "P0 Host Contract categories and GPUI v1.30.2 primitives for layout, overlay, focus, input, collection, scroll, and animation (U2)."
     },
     {
       "id": "CMP-UIK-COMPONENTS",
-      "name": "GPUI UI Kit Components",
+      "name": "Cavetto UI Kit Components",
       "kind": "adapter",
       "status": "existing",
       "owner_domain": "DOM-UIK",
@@ -521,7 +505,7 @@
     },
     {
       "id": "CMP-UIK-REGISTRY",
-      "name": "GPUI UI Kit Registry",
+      "name": "Cavetto UI Kit Registry",
       "kind": "tooling",
       "status": "existing",
       "owner_domain": "DOM-UIK",
@@ -533,7 +517,7 @@
     },
     {
       "id": "CMP-UIK-CONFORMANCE",
-      "name": "GPUI UI Kit Conformance Suite",
+      "name": "Cavetto UI Kit Conformance Suite",
       "kind": "tooling",
       "status": "existing",
       "owner_domain": "DOM-UIK",
@@ -547,17 +531,17 @@
     },
     {
       "id": "CMP-CAPABILITY-GATEWAY",
-      "name": "gpui-capability-gateway crate (planned)",
+      "name": "cavetto-capability-gateway crate",
       "kind": "crate",
       "status": "existing",
       "owner_domain": "DOM-CAP",
       "source_paths": [
-        "crates/gpui-capability-gateway/Cargo.toml",
-        "crates/gpui-capability-gateway/src/lib.rs",
-        "crates/gpui-capability-gateway/src/linux_host.rs",
-        "crates/gpui-capability-gateway/src/network.rs",
-        "crates/gpui-capability-gateway/src/permission.rs",
-        "crates/gpui-capability-gateway/src/native_hosts.rs"
+        "crates/cavetto-capability-gateway/Cargo.toml",
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/linux_host.rs",
+        "crates/cavetto-capability-gateway/src/network.rs",
+        "crates/cavetto-capability-gateway/src/permission.rs",
+        "crates/cavetto-capability-gateway/src/native_hosts.rs"
       ],
       "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2)."
     }
@@ -565,7 +549,7 @@
   "contracts": [
     {
       "id": "CTR-HOST-CONTRACT-0.1",
-      "name": "GPUI Framework Host Contract",
+      "name": "Cavetto GPUI Host Contract",
       "kind": "spec",
       "status": "draft",
       "path": "docs/FRAMEWORK_HOST_CONTRACT.md",
@@ -609,29 +593,20 @@
       "summary": "JSON Schema for semantic observation snapshots."
     },
     {
-      "id": "CTR-AGENT-OP-0.1",
-      "name": "Agent Operation Result Schema 0.1",
-      "kind": "schema",
-      "status": "draft",
-      "path": "schemas/agent/0.1/operation-result.schema.json",
-      "version": "0.1",
-      "summary": "Initial Agent operation receipt envelope schema."
-    },
-    {
       "id": "CTR-AGENT-OP-0.2",
-      "name": "Agent Operation Result Schema 0.2",
+      "name": "Dev Runtime Operation Result Schema 0.2",
       "kind": "schema",
       "status": "draft",
-      "path": "schemas/agent/0.2/operation-result.schema.json",
+      "path": "schemas/dev-runtime/0.2/operation-result.schema.json",
       "version": "0.2",
       "summary": "Stage-aware Agent operation receipt envelope with provenance."
     },
     {
       "id": "CTR-DEV-RUNTIME-DESIGN",
-      "name": "Development Runtime Design",
+      "name": "Cavetto Dev Runtime Design",
       "kind": "spec",
       "status": "accepted",
-      "path": "docs/DEVELOPMENT_RUNTIME_DESIGN.md",
+      "path": "docs/DEV_RUNTIME_DESIGN.md",
       "version": "0.3",
       "summary": "Inspection, Debug Providers, Test Control, Trace, Scenario IR, and protocol contracts."
     },
@@ -745,7 +720,7 @@
     },
     {
       "id": "CTR-UIK-ARCH-0.1",
-      "name": "GPUI UI Kit Architecture",
+      "name": "Cavetto UI Kit Architecture",
       "kind": "spec",
       "status": "draft",
       "path": "docs/ui-kit/README.md",
@@ -754,7 +729,7 @@
     },
     {
       "id": "CTR-UIK-ADAPT-0.1",
-      "name": "GPUI UI Kit Component Adaptation Contract",
+      "name": "Cavetto UI Kit Component Adaptation Contract",
       "kind": "spec",
       "status": "draft",
       "path": "docs/ui-kit/ADAPTATION_CONTRACT.md",
@@ -763,7 +738,7 @@
     },
     {
       "id": "CTR-UIK-PRIM-0.1",
-      "name": "GPUI UI Kit Native Primitive Requirements",
+      "name": "Cavetto UI Kit Native Primitive Requirements",
       "kind": "spec",
       "status": "draft",
       "path": "docs/ui-kit/NATIVE_PRIMITIVES.md",
@@ -790,7 +765,7 @@
     },
     {
       "id": "CTR-NETWORK-GATEWAY",
-      "name": "GPUI Network Gateway Boundary",
+      "name": "Cavetto Network Gateway Boundary",
       "kind": "spec",
       "status": "accepted",
       "path": "docs/NETWORK_GATEWAY_DESIGN.md",
@@ -850,7 +825,7 @@
       ],
       "verified_by": [
         "tools/verify-hermes.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (18/18 live cells)",
@@ -948,7 +923,7 @@
       "verified_by": [
         "tools/test-protocol.mjs",
         "tools/verify-node.mjs",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (9/9 Svelte live targets)",
@@ -1000,7 +975,7 @@
       "verified_by": [
         "tools/test-protocol.mjs",
         "tools/verify-node.mjs",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (9/9 Solid live targets)",
@@ -1054,7 +1029,7 @@
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & DEMO_CONFORMANCE_OK:vue)",
         "python3 tools/e2e/run-xvfb-e2e.py --framework vue (XVFB_E2E_PASS)"
       ],
-      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, and Web Chrome WASM WebGL2 via gpui-framework-host; iOS Simulator & Android gpui_android E2E added."
+      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, and Web Chrome WASM WebGL2 via cavetto-gpui-host-renderer; iOS Simulator & Android gpui_android E2E added."
     },
     {
       "id": "FTR-FRM-006",
@@ -1100,14 +1075,14 @@
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & DEMO_CONFORMANCE_OK:react)",
         "python3 tools/e2e/run-xvfb-e2e.py --framework react (XVFB_E2E_PASS)"
       ],
-      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, and Web Chrome WASM WebGL2 via gpui-framework-host; iOS Simulator & Android gpui_android E2E added."
+      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, and Web Chrome WASM WebGL2 via cavetto-gpui-host-renderer; iOS Simulator & Android gpui_android E2E added."
     },
     {
       "id": "FTR-FRM-007",
       "title": "JSI Mutation Sink Bridge",
       "domain": "DOM-FRM",
       "capability": "JS-to-Rust Bridge",
-      "summary": "Synchronous in-process JSI gpuiEmit host function (and WASM host polyfill) forwarding mutation batches from Hermes to Rust.",
+      "summary": "Synchronous in-process JSI cavettoEmit host function (and WASM host polyfill) forwarding mutation batches from Hermes to Rust.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -1142,9 +1117,7 @@
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "tools/tests/test_extract_gpui_replay.py",
-        "tools/tests/test_extract_gpui_web.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (live_jsi_to_gpui=true on 18/18 cells)"
@@ -1189,18 +1162,18 @@
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "crates/ui-mutation/src/lib.rs",
+        "crates/cavetto-scene-mutation/src/lib.rs",
         "tools/test-protocol.mjs"
       ],
       "evidence": [
-        "10 cargo tests in crates/ui-mutation",
+        "10 cargo tests in crates/cavetto-scene-mutation",
         "Run 46936065076"
       ],
       "platforms": "Platform-independent Rust crate and JS module shared across native, Web/WASM, iOS, and Android."
     },
     {
       "id": "FTR-SCN-002",
-      "title": "GPUI Framework Host Renderer",
+      "title": "Cavetto GPUI Host Renderer",
       "domain": "DOM-SCN",
       "capability": "GPUI Host Rendering",
       "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render complete interactive Solid (primary) and Svelte (second) UIs in GPUI with persistent NodeHostState.",
@@ -1210,7 +1183,7 @@
         "development": "implemented",
         "verification": "verified"
       },
-      "spec_path": "docs/product/features/FTR-SCN-002-gpui-framework-host-renderer.md",
+      "spec_path": "docs/product/features/FTR-SCN-002-cavetto-gpui-host-renderer.md",
       "phase_refs": [
         "P0",
         "P1",
@@ -1243,20 +1216,20 @@
         "CTR-UIK-PRIM-0.1"
       ],
       "verified_by": [
-        "crates/gpui-framework-host/src/host_state.rs",
-        "crates/gpui-framework-host/src/renderer.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-framework-host",
+        "cargo test -p cavetto-gpui-host-renderer",
         "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe GPUI E2E pass on solid & svelte)",
         "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (real Zed v1.30.2 gpui_web WASM + ANGLE SwiftShader WebGL2 + xdotool clicks across solid, svelte, vue, react & 66-component uikit-showcase)",
-        "cargo check -p gpui-framework-host across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc",
+        "cargo check -p cavetto-gpui-host-renderer across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc",
         "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass)",
         "GitHub Actions Run 47558965029 (4/4 jobs, 6/6 live platforms: XVFB_E2E_PASS, WEB_CHROME_E2E_PASS 6/6, XPLAT_E2E_PASS macOS & Windows 5/5 + 20x replay, IOS_E2E_PASS 5/5 1206x2622, ANDROID_E2E_PASS 5/5 1920x1200 + arm64-v8a NDK build)",
         "GitHub Actions Run 47639392930 (5/5 jobs pass, 43/43 standardized cells across Linux/Web/macOS/iOS/Windows/Android x Solid/Svelte/Vue/React + UIKit recorded in benchmarks/results/standard-baseline.json)",
@@ -1306,7 +1279,7 @@
         "CTR-GCP-0.1"
       ],
       "verified_by": [
-        "crates/gpui-framework-host/src/renderer.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
@@ -1355,12 +1328,12 @@
         "CTR-GCP-SNAPSHOT-0.1"
       ],
       "verified_by": [
-        "crates/ui-mutation/src/lib.rs",
-        "crates/gpui-agent-runtime/src/lib.rs",
+        "crates/cavetto-scene-mutation/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-ui-mutation (p0_contract_revision_diagnostics_event_v2_animation_and_gcp_projection)",
+        "cargo test -p cavetto-scene-mutation (p0_contract_revision_diagnostics_event_v2_animation_and_gcp_projection)",
         "python3 tools/e2e/run-xvfb-e2e.py (ui.observe & ui.query GCP 0.1)"
       ],
       "platforms": "Platform-neutral semantic model across all supported frameworks and GPUI targets."
@@ -1413,8 +1386,8 @@
         "CTR-GCP-EVENT-0.1"
       ],
       "verified_by": [
-        "crates/gpui-framework-host/src/host_state.rs",
-        "crates/hermes-gpui-spike/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-hermes-bridge/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
@@ -1422,8 +1395,8 @@
         "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-framework-host (target_and_bubble_dispatch_preserves_order_and_epoch)",
-        "cargo test -p gpui-hermes-live-spike (binary_jsi_and_bidirectional_event_dispatch_work)",
+        "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
+        "cargo test -p cavetto-hermes-bridge (binary_jsi_and_bidirectional_event_dispatch_work)",
         "GitHub Actions Run 47558965029 (XVFB_E2E_PASS, WEB_CHROME_E2E_PASS xdotool, XPLAT_E2E_PASS & XPLAT_REPLAY_20X_PASS macOS/Windows, IOS_E2E_PASS Simulator, ANDROID_E2E_PASS real_input_tap on KVM AVD)"
       ],
       "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, Web Chrome WASM WebGL2, iOS Simulator (gpui_ios), and Android (gpui_android)."
@@ -1463,8 +1436,8 @@
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "crates/gpui-dev-app/src/main.rs",
-        "crates/hermes-gpui-spike/src/lib.rs",
+        "crates/cavetto-dev-host/src/main.rs",
+        "crates/cavetto-hermes-bridge/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
@@ -1509,13 +1482,13 @@
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "crates/gpui-framework-host/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
         "shared/scene.js",
         "tools/test-protocol.mjs"
       ],
       "evidence": [
-        "cargo test -p gpui-framework-host (target_and_bubble_dispatch_preserves_order_and_epoch)",
-        "npm run test:protocol (GPUI_MUTATION_PROTOCOL_OK)"
+        "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
+        "npm run test:protocol (CAVETTO_MUTATION_PROTOCOL_OK)"
       ],
       "platforms": "Shared across all four framework adapters."
     },
@@ -1556,8 +1529,8 @@
         "CTR-AGENT-OP-0.2"
       ],
       "verified_by": [
-        "crates/gpui-dev-app/src/main.rs",
-        "crates/gpui-agent-runtime/src/operations.rs",
+        "crates/cavetto-dev-host/src/main.rs",
+        "crates/cavetto-dev-runtime/src/operations.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
@@ -1608,11 +1581,11 @@
         "CTR-EVIDENCE-STORE"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime",
+        "cargo test -p cavetto-dev-runtime",
         "python3 tools/e2e/run-xvfb-e2e.py (controller lease retained across hot_reload gen-1->gen-2)"
       ],
       "platforms": "Core Rust Agent Runtime service."
@@ -1652,11 +1625,11 @@
         "CTR-DEV-RUNTIME-DESIGN"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/inspector.rs",
+        "crates/cavetto-dev-runtime/src/inspector.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime",
+        "cargo test -p cavetto-dev-runtime",
         "python3 tools/e2e/run-xvfb-e2e.py (apiKey redacted to [REDACTED] & stale gen-1 handle rejected)"
       ],
       "platforms": "Platform-independent Rust Inspection service and JS registration boundary."
@@ -1699,11 +1672,11 @@
       "verified_by": [
         "apps/settings-solid/App.jsx",
         "apps/settings-svelte/App.svelte",
-        "crates/gpui-dev-app/src/main.rs",
+        "crates/cavetto-dev-host/src/main.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "python3 tools/e2e/run-xvfb-e2e.py (live __gpuiInspectorPublish read & expand)"
+        "python3 tools/e2e/run-xvfb-e2e.py (live __cavettoInspectorPublish read & expand)"
       ],
       "platforms": "Starts with Svelte and Solid; Vue and React follow P4."
     },
@@ -1739,11 +1712,11 @@
         "CTR-DEV-RUNTIME-DESIGN"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/inspector.rs",
-        "crates/gpui-agent-runtime/src/lib.rs"
+        "crates/cavetto-dev-runtime/src/inspector.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime (bounded watch/diff history across generations)"
+        "cargo test -p cavetto-dev-runtime (bounded watch/diff history across generations)"
       ],
       "platforms": "Shared JS/Rust registration surface."
     },
@@ -1789,12 +1762,12 @@
       ],
       "verified_by": [
         "tools/verify-hermes-scope-debugger.py",
-        "crates/hermes-gpui-spike/src/lib.rs",
+        "crates/cavetto-hermes-bridge/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
         "python3 tools/verify-hermes-scope-debugger.py",
-        "cargo test --features scope-debug -p gpui-hermes-live-spike",
+        "cargo test --features scope-debug -p cavetto-hermes-bridge",
         "python3 tools/e2e/run-xvfb-e2e.py --tls --expect-scope-debug"
       ],
       "platforms": "Opt-in scope-debug build profile; strictly gated by D0 Linux proof before D8/RD1."
@@ -1837,11 +1810,11 @@
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/test_control.rs",
-        "crates/gpui-agent-runtime/src/lib.rs"
+        "crates/cavetto-dev-runtime/src/test_control.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime"
+        "cargo test -p cavetto-dev-runtime"
       ],
       "platforms": "Shared Test Control subsystem."
     },
@@ -1884,12 +1857,12 @@
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/test_control.rs",
-        "crates/gpui-agent-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/test_control.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
         "tools/e2e/run-sdk-and-replay.mjs"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime",
+        "cargo test -p cavetto-dev-runtime",
         "node tools/e2e/run-sdk-and-replay.mjs"
       ],
       "platforms": "Opt-in development builds only; disabled in release binaries."
@@ -1930,11 +1903,11 @@
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/test_control.rs",
-        "crates/gpui-agent-runtime/src/lib.rs"
+        "crates/cavetto-dev-runtime/src/test_control.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime"
+        "cargo test -p cavetto-dev-runtime"
       ],
       "platforms": "Opt-in development builds only."
     },
@@ -1972,11 +1945,11 @@
         "CTR-DEV-RUNTIME-DESIGN"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/test_control.rs",
-        "crates/gpui-agent-runtime/src/lib.rs"
+        "crates/cavetto-dev-runtime/src/test_control.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime"
+        "cargo test -p cavetto-dev-runtime"
       ],
       "platforms": "Optional per application."
     },
@@ -2023,15 +1996,15 @@
         "CTR-DEV-EVIDENCE-0.1"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/scenario.rs",
-        "crates/gpui-agent-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/scenario.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
         "tools/e2e/run-sdk-and-replay.mjs",
-        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs"
+        "crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime (20x scenario replay)",
+        "cargo test -p cavetto-dev-runtime (20x scenario replay)",
         "node tools/e2e/run-sdk-and-replay.mjs (20x replay OK)",
-        "cargo test -p gpui-test-sdk"
+        "cargo test -p cavetto-test-sdk"
       ],
       "platforms": "Shared across CLI, MCP, and Test SDK."
     },
@@ -2074,12 +2047,12 @@
         "CTR-EVIDENCE-SPAN-0.1"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/lib.rs",
-        "crates/gpui-evidence-store/src/lib.rs"
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-evidence-store/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime",
-        "cargo test -p gpui-evidence-store"
+        "cargo test -p cavetto-dev-runtime",
+        "cargo test -p cavetto-evidence-store"
       ],
       "platforms": "All Development Runtime builds."
     },
@@ -2125,12 +2098,12 @@
         "CTR-EVIDENCE-LOG-0.1"
       ],
       "verified_by": [
-        "crates/gpui-evidence-store/src/envelope.rs",
-        "crates/gpui-evidence-store/src/lib.rs"
+        "crates/cavetto-evidence-store/src/envelope.rs",
+        "crates/cavetto-evidence-store/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p gpui-evidence-store",
-        "cargo test -p gpui-test-sdk"
+        "cargo test -p cavetto-evidence-store",
+        "cargo test -p cavetto-test-sdk"
       ],
       "platforms": "All Development Runtime builds."
     },
@@ -2177,13 +2150,13 @@
         "CTR-DEV-EVIDENCE-0.1"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/operations.rs",
-        "crates/gpui-agent-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/operations.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime",
-        "cargo test -p gpui-test-sdk (trace_query spans/events)"
+        "cargo test -p cavetto-dev-runtime",
+        "cargo test -p cavetto-test-sdk (trace_query spans/events)"
       ],
       "platforms": "Full UI E2E trace gated by P1/P2 Host Renderer & Event Bridge."
     },
@@ -2224,7 +2197,7 @@
         "CTR-GCP-SNAPSHOT-0.1"
       ],
       "verified_by": [
-        "crates/gpui-framework-host/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
@@ -2232,7 +2205,7 @@
         "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-framework-host (frame_capture_reports_unsupported_without_display)",
+        "cargo test -p cavetto-gpui-host-renderer (frame_capture_reports_unsupported_without_display)",
         "python3 tools/e2e/run-xvfb-e2e.py (Xvfb PNG capture & ui.capture_frame)",
         "python3 tools/e2e/run-web-chrome-e2e.py (4/4 Chrome Xvfb Canvas captures)",
         "GitHub Actions Run 47469291426 (XPLAT_E2E_PASS frame_capture_ok:true on darwin arm64 screencapture & windows AMD64 CopyFromScreen)",
@@ -2291,17 +2264,17 @@
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
       "verified_by": [
-        "crates/gpui-evidence-store/src/lib.rs",
-        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs",
+        "crates/cavetto-evidence-store/src/lib.rs",
+        "crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-evidence-store (artifacts_sha256_integrity_and_online_backup_bundle & span_terminal_uniqueness_idempotency_and_crash_recovery)",
-        "cargo test -p gpui-test-sdk (DB4b diagnostic bundle)",
-        "cargo test -p gpui-evidence-store (DB5 PersistenceCapabilityReport)",
+        "cargo test -p cavetto-evidence-store (artifacts_sha256_integrity_and_online_backup_bundle & span_terminal_uniqueness_idempotency_and_crash_recovery)",
+        "cargo test -p cavetto-test-sdk (DB4b diagnostic bundle)",
+        "cargo test -p cavetto-evidence-store (DB5 PersistenceCapabilityReport)",
         "GitHub Actions Run 47469291426 (DB5 native_sqlite_wal on Linux/macOS/Windows + web_volatile_memory on 4/4 Web Chrome E2E)",
         "GitHub Actions Run 47558965029 (DB5 verified live across all 6 platforms: native_sqlite_wal on Linux/macOS/Windows, web_opfs_worker + web_volatile_memory reload persistence on Chrome Web, mobile_sandbox_sqlite on iOS Simulator & Android KVM AVD)"
       ],
@@ -2344,24 +2317,23 @@
       ],
       "contracts": [
         "CTR-DEV-RUNTIME-DESIGN",
-        "CTR-AGENT-OP-0.1",
         "CTR-AGENT-OP-0.2",
         "CTR-REMOTE-DEBUG"
       ],
       "verified_by": [
-        "crates/gpui-agent-runtime/src/protocol.rs",
-        "crates/gpui-agent-runtime/src/lib.rs",
-        "crates/gpui-mcp-server/src/lib.rs"
+        "crates/cavetto-dev-runtime/src/protocol.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p gpui-agent-runtime",
-        "cargo test -p gpui-mcp-server"
+        "cargo test -p cavetto-dev-runtime",
+        "cargo test -p cavetto-dev-mcp"
       ],
       "platforms": "Native loopback first; transport glue adapted for Web/mobile in P9."
     },
     {
       "id": "FTR-IFC-002",
-      "title": "gpui-lab CLI",
+      "title": "cavetto-dev CLI",
       "domain": "DOM-IFC",
       "capability": "Agent & Developer Entrypoints",
       "summary": "External CLI client for session attach, launch/rebuild orchestration, observation, interaction, trace queries, and Test Control.",
@@ -2396,13 +2368,13 @@
         "CTR-AGENT-OP-0.2"
       ],
       "verified_by": [
-        "crates/gpui-dev-cli/src/main.rs",
+        "crates/cavetto-dev-cli/src/main.rs",
         "tools/e2e/run-xvfb-e2e.py",
-        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs"
+        "crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs"
       ],
       "evidence": [
-        "python3 tools/e2e/run-xvfb-e2e.py (gpui-dev CLI drives full Xvfb E2E)",
-        "cargo test -p gpui-test-sdk (gpui-dev mcp-stdio subprocess)"
+        "python3 tools/e2e/run-xvfb-e2e.py (cavetto-dev CLI drives full Xvfb E2E)",
+        "cargo test -p cavetto-test-sdk (cavetto-dev mcp-stdio subprocess)"
       ],
       "platforms": "Desktop development hosts."
     },
@@ -2445,13 +2417,13 @@
         "CTR-AGENT-OP-0.2"
       ],
       "verified_by": [
-        "crates/gpui-mcp-server/src/lib.rs",
-        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-mcp-server (stdio + RD3 HTTPS auth/origin/observer enforcement)",
-        "cargo test -p gpui-test-sdk",
+        "cargo test -p cavetto-dev-mcp (stdio + RD3 HTTPS auth/origin/observer enforcement)",
+        "cargo test -p cavetto-test-sdk",
         "python3 tools/e2e/run-xvfb-e2e.py (--tls /mcp check)"
       ],
       "platforms": "Local stdio/HTTP MCP and remote HTTPS Streamable HTTP (SSH explicitly excluded for remote debugging protocol)."
@@ -2493,11 +2465,11 @@
         "CTR-AGENT-OP-0.2"
       ],
       "verified_by": [
-        "crates/gpui-test-sdk/tests/sdk_and_mcp_e2e.rs",
+        "crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs",
         "tools/e2e/run-sdk-and-replay.mjs"
       ],
       "evidence": [
-        "cargo test -p gpui-test-sdk",
+        "cargo test -p cavetto-test-sdk",
         "node tools/e2e/run-sdk-and-replay.mjs"
       ],
       "platforms": "Cross-entrypoint conformance verified in D7."
@@ -2629,7 +2601,7 @@
       "verified_by": [
         "tools/verify_package.py",
         "tools/tests/test_verify_and_collect_matrix.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (19/19 Release packages verified)"
@@ -2641,7 +2613,7 @@
       "title": "Official Zed GPUI v1.30.2 Target Alignment",
       "domain": "DOM-PLT",
       "capability": "Cross-Platform Packaging & Backends",
-      "summary": "Align Linux, Windows, macOS (with opt-in CVDisplayLink fallback for headless VMs), Web, iOS, and Android (crates/gpui_android) onto upstream Zed v1.30.2.",
+      "summary": "Align Linux, Windows, macOS (with opt-in CVDisplayLink fallback for headless VMs), Web, iOS, and Android (crates/cavetto-gpui-android-backend) onto upstream Zed v1.30.2.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -2681,14 +2653,14 @@
         "tools/tests/test_patch_zed_android.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (G5 pass; 0/120 >50ms outliers on macOS)",
         "docs/R07_MACOS_LATENCY_ROOT_CAUSE.md",
         "GitHub Actions Run 47558965029 (official Zed v1.30.2 runtime E2E passing on all 6 targets including gpui_ios Simulator & gpui_android KVM AVD + arm64-v8a NDK)"
       ],
-      "platforms": "Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), Web (wasm32), iOS (arm64-sim, x86_64-sim, arm64-device), and Android (arm64-v8a, x86_64 via crates/gpui_android)."
+      "platforms": "Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), Web (wasm32), iOS (arm64-sim, x86_64-sim, arm64-device), and Android (arm64-v8a, x86_64 via crates/cavetto-gpui-android-backend)."
     },
     {
       "id": "FTR-PLT-003",
@@ -2730,12 +2702,12 @@
         "tools/verify-mobile-live-image.py",
         "tools/patch_zed_android.py",
         "tools/e2e/run-android-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (arm64-v8a & x86_64 AVD live cells)",
         "docs/ANDROID_GPUI_PORTING.md",
-        "GitHub Actions Run 47558965029 (P9 Runtime: official Zed v1.30.2 crates/gpui_android ANDROID_E2E_PASS 5/5 on KVM Android 35 AVD + arm64-v8a NDK APK; kept distinct from G5 R03 benchmark Run 46936065076)"
+        "GitHub Actions Run 47558965029 (P9 Runtime: official Zed v1.30.2 crates/cavetto-gpui-android-backend ANDROID_E2E_PASS 5/5 on KVM Android 35 AVD + arm64-v8a NDK APK; kept distinct from G5 R03 benchmark Run 46936065076)"
       ],
       "platforms": "Android arm64-v8a (libndk_translation) and x86_64 on KVM Android 35 AVD; armeabi-v7a unsupported; physical devices excluded."
     },
@@ -2792,20 +2764,14 @@
       ],
       "verified_by": [
         "tools/collect_matrix.py",
-        "tools/collect-six-platform.py",
-        "tools/extract-gpui-replay.py",
-        "tools/extract-gpui-web.py",
         "platforms/native/verify-image.py",
         "platforms/native/verify-macos-image.py",
         "platforms/web/verify-browser.py",
-        "platforms/web/verify-gpui-canvas.py",
-        "platforms/web/verify-gpui-live.py",
-        "tools/tests/test_collect_six_platform.py",
-        "tools/tests/test_extract_gpui_replay.py",
-        "tools/tests/test_extract_gpui_web.py",
+        "platforms/web/verify-cavetto-canvas.py",
+        "platforms/web/verify-cavetto-live.py",
         "tools/tests/test_verify_and_collect_matrix.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml",
-        ".github/workflows/gpui-performance-suite.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-performance-suite.yml",
         "tools/collect_standard_baseline.py",
         "tools/tests/test_collect_standard_baseline.py",
         "tools/collect_perf_baseline.py",
@@ -2828,7 +2794,7 @@
         "benchmarks/results/perf-baseline.json",
         "benchmarks/results/PERFORMANCE_REPORT.md"
       ],
-      "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real gpui-framework-host; historical 18-cell BenchView baseline retained for reference."
+      "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference."
     },
     {
       "id": "FTR-PLT-005",
@@ -2921,7 +2887,7 @@
     },
     {
       "id": "FTR-UIK-002",
-      "title": "GPUI UI Kit Design System",
+      "title": "Cavetto UI Kit Design System",
       "domain": "DOM-UIK",
       "capability": "Design System & Component Contracts",
       "summary": "Provide typed semantic tokens, themes, typography, style recipes, component slots and variants without a general CSS/Tailwind runtime.",
@@ -3001,13 +2967,13 @@
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
-        "crates/ui-mutation/src/contract.rs",
-        "crates/gpui-framework-host/src/renderer.rs",
+        "crates/cavetto-scene-mutation/src/contract.rs",
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs",
         "tools/tests/test_uikit_parity.mjs"
       ],
       "evidence": [
-        "cargo test -p gpui-ui-mutation",
-        "cargo test -p gpui-framework-host"
+        "cargo test -p cavetto-scene-mutation",
+        "cargo test -p cavetto-gpui-host-renderer"
       ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
@@ -3101,7 +3067,7 @@
       ],
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
-        "crates/gpui-framework-host/src/renderer.rs"
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK)",
@@ -3150,7 +3116,7 @@
       ],
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
-        "crates/gpui-framework-host/src/renderer.rs"
+        "crates/cavetto-gpui-host-renderer/src/renderer.rs"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & Demo Table/Chart/MessageScroller)"
@@ -3159,7 +3125,7 @@
     },
     {
       "id": "FTR-UIK-007",
-      "title": "GPUI UI Kit Component Registry",
+      "title": "Cavetto UI Kit Component Registry",
       "domain": "DOM-UIK",
       "capability": "Registry & Framework Conformance",
       "summary": "Describe component source, framework variants, primitive dependencies, theme requirements and install/copy metadata.",
@@ -3241,7 +3207,7 @@
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tests/ts/run-contract-and-parity.ts",
         "tests/ts/run-runtime-suite.ts"
       ],
@@ -3295,18 +3261,18 @@
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
       "verified_by": [
-        "crates/gpui-capability-gateway/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/lib.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-capability-gateway (default_deny_prompt_persistence_revoke_and_lifecycle_cleanup)",
+        "cargo test -p cavetto-capability-gateway (default_deny_prompt_persistence_revoke_and_lifecycle_cleanup)",
         "python3 tools/e2e/run-xvfb-e2e.py"
       ],
       "platforms": "Core Rust security kernel implemented first on Linux, then shared across P9 targets."
     },
     {
       "id": "FTR-CAP-002",
-      "title": "GPUI Network Gateway & Scope Enforcement",
+      "title": "Cavetto Network Gateway & Scope Enforcement",
       "domain": "DOM-CAP",
       "capability": "Network Gateway & URL Scope Enforcement",
       "summary": "Controlled HTTP/HTTPS application egress (reqwest native / Fetch Web) enforcing default-deny host-locked URL scopes, per-redirect re-authorization, loopback/private-network SSRF isolation, bounded response streams, and network.gateway.request audit evidence.",
@@ -3339,12 +3305,12 @@
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
       "verified_by": [
-        "crates/gpui-capability-gateway/src/lib.rs",
-        "crates/gpui-mcp-server/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
         "tools/e2e/run-web-chrome-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-capability-gateway (network_gateway_enforces_ssrf_and_host_locked_scopes)",
+        "cargo test -p cavetto-capability-gateway (network_gateway_enforces_ssrf_and_host_locked_scopes)",
         "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome Fetch Gateway default-deny, SSRF metadata/private IP block, host-locked allow, and 302 redirect-to-private block)"
       ],
       "platforms": "Linux reqwest gateway and Chrome Fetch adapter verified live; mobile transports use host-locked clients."
@@ -3385,20 +3351,20 @@
         "CTR-PLATFORM-NATIVE-API"
       ],
       "verified_by": [
-        "crates/gpui-capability-gateway/src/lib.rs",
-        "crates/gpui-capability-gateway/src/native_hosts.rs",
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/native_hosts.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml",
+        ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
-        "cargo test -p gpui-capability-gateway",
+        "cargo test -p cavetto-capability-gateway",
         "python3 tools/e2e/run-xvfb-e2e.py (media.camera honest deny/unsupported on Linux)",
         "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome OPFS+IndexedDB DB5 reload persistence, --no-coop-coep web_volatile_memory fallback, storage.app, clipboard & honest unsupported camera/nfc)",
-        "cargo test -p gpui-capability-gateway (macOS/Windows/iOS/Android/Web host backends & honest unsupported)",
+        "cargo test -p cavetto-capability-gateway (macOS/Windows/iOS/Android/Web host backends & honest unsupported)",
         "GitHub Actions Run 47469291426 (MacosHostBackend, WindowsHostBackend, LinuxHostBackend capability checks on live darwin/windows/linux targets)",
         "GitHub Actions Run 47558965029 (all 6 platforms verified live: Linux/macOS/Windows host backends, Chrome web_opfs_worker + web_volatile_memory + fetch gateway, iOS Simulator & Android KVM AVD mobile_sandbox_sqlite)"
       ],

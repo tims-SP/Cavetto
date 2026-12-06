@@ -2,5 +2,5 @@
 // batches that a live JSI bridge would receive. No simulated DOM.
 const framework = process.argv[2];
 if (!["svelte", "solid"].includes(framework)) throw Error("unknown framework");
-globalThis.gpuiEmit = (json) => console.log("UI_MUTATION_BATCH:" + json);
+globalThis.cavettoEmit = (json) => console.log("UI_MUTATION_BATCH:" + json);
 await import("../dist/" + framework + ".js");

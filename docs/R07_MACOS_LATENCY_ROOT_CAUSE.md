@@ -23,7 +23,7 @@ In Zed `v1.30.2` (`.zed-source/crates/gpui_macos/src/window.rs`), `MacWindow::op
 
 ## 4. Minimal Fix
 1. [`tools/patch_zed_macos.py`](../tools/patch_zed_macos.py): Add an opt-in `GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK` env guard to `crates/gpui_macos/src/window.rs` so Zed falls back to its built-in `FrameSource::DisplayLink` (`CVDisplayLink` + `DispatchSource`, `DisplayLinkMode::Detached`) when `GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK=1` is set on virtualized macOS CI displays, leaving default physical-Mac behavior unchanged.
-2. [`platforms/native/bench_view.rs`](../platforms/native/bench_view.rs): Remove the redundant `#[cfg(target_os = "macos")] _window.request_animation_frame();` idle frame spin.
+2. `platforms/native/bench_view.rs` (retired in clean-break rebrand): Remove the redundant `#[cfg(target_os = "macos")] _window.request_animation_frame();` idle frame spin.
 
 ## 5. Before vs After Verification (`Run 46897915416` / `46930957959` vs `Run 46934672089`)
 

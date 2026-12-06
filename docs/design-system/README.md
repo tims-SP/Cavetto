@@ -3,7 +3,7 @@
 - **Status:** P0 baseline established; downstream specifications pending
 - **Scope:** The visual, interaction, motion, and component design language for Cavetto-owned product experiences.
 - **Design authority:** [Design Philosophy](PHILOSOPHY.md)
-- **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the GPUI UI Kit.
+- **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto UI Kit.
 
 ## 1. Purpose
 
@@ -74,9 +74,9 @@ The Design System may define additional interface-semantic colors and accessible
 
 See [Brand Color System](../brand/color-system.md), [Logo Standards](../brand/logo.md), and [Brand Usage](../brand/brand-usage.md).
 
-## 6. Relationship to the GPUI UI Kit
+## 6. Relationship to the Cavetto UI Kit
 
-The current GPUI UI Kit is the implementation layer for Cavetto-owned components.
+The current Cavetto UI Kit is the implementation layer for Cavetto-owned components.
 
 The intended dependency is:
 

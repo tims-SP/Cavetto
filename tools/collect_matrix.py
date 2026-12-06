@@ -234,7 +234,7 @@ def build_report(
         })
 
     return {
-        "schema": "gpui-g1-g5-acceptance/v1",
+        "schema": "cavetto-g1-g5-acceptance/v1",
         "commit_sha": expected_sha,
         "ci_run_id": run_id,
         "gates": {
@@ -254,7 +254,7 @@ def build_report(
 
 def render_markdown(report: dict) -> str:
     lines = [
-        "# GPUI Runtime Lab — Unified Same-SHA Acceptance Report (G1–G5)",
+        "# Cavetto — Unified Same-SHA Acceptance Report (G1–G5)",
         "",
         f"- **Commit SHA**: `{report['commit_sha']}`",
         f"- **CI Run ID**: `{report['ci_run_id']}`",
@@ -311,7 +311,7 @@ def main():
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     args.out_md.write_text(render_markdown(report), encoding="utf-8")
-    print(f"GPUI_MATRIX_COLLECTED:cells={len(report['cells'])}:packages={len(report['packages'])}:sha={args.expected_sha}")
+    print(f"CAVETTO_MATRIX_COLLECTED:cells={len(report['cells'])}:packages={len(report['packages'])}:sha={args.expected_sha}")
     if args.require_complete:
         failures = []
         for row in report["target_matrix"]:

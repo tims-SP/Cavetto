@@ -14,7 +14,7 @@ Owns the single versioned Cavetto Dev Runtime control protocol and all external 
 ## 3. Capabilities
 
 ### Shared Control Protocol
-- `FTR-IFC-001`: Authenticated loopback and versioned typed request/receipt protocol (`schemas/agent/0.2/operation-result.schema.json`).
+- `FTR-IFC-001`: Authenticated loopback and versioned typed request/receipt protocol (`schemas/dev-runtime/0.2/operation-result.schema.json`).
 
 ### Agent & Developer Entrypoints
 - `FTR-IFC-002`: `cavetto-dev` CLI for session discovery, attach, observe, inspect, act, wait, trace, test control, and the planned `cavetto-dev motion` command group (`P6`).
@@ -34,9 +34,9 @@ Owns the single versioned Cavetto Dev Runtime control protocol and all external 
 
 ## 4. Authoritative Contracts & References
 
-- [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](../../AGENT_GUI_RUNTIME_ARCHITECTURE.md)
+- [`DEVTOOLS_ARCHITECTURE.md`](../../DEVTOOLS_ARCHITECTURE.md)
 - [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
 - [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)
-- [`schemas/agent/0.2/operation-result.schema.json`](../../../schemas/agent/0.2/operation-result.schema.json)
-- [`AGENT_GUI_RUNTIME_PLAN.md`](../../AGENT_GUI_RUNTIME_PLAN.md) (`P6`, `P7`, `D7`, `RD2–RD3`)
+- [`schemas/dev-runtime/0.2/operation-result.schema.json`](../../../schemas/dev-runtime/0.2/operation-result.schema.json)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P6`, `P7`, `D7`, `RD2–RD3`)

@@ -14,10 +14,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  GpuiTestSdkClient,
+  CavettoTestSdkClient,
   computeLatencyStats,
   type ScenarioSpec,
-} from "../../packages/gpui-test-sdk/src/index.ts";
+} from "../../packages/cavetto-test-sdk/src/index.ts";
 
 function getArg(argv: string[], flag: string, fallback: string | null = null): string | null {
   const idx = argv.indexOf(flag);
@@ -40,7 +40,7 @@ async function main() {
   const mode = getArg(argv, "--mode", "full")!;
   const platformName = getArg(argv, "--platform", process.platform)!;
   const archName = getArg(argv, "--arch", process.arch)!;
-  const backendName = getArg(argv, "--backend", "gpui-framework-host")!;
+  const backendName = getArg(argv, "--backend", "cavetto-gpui-host-renderer")!;
   const benchSteps = Number(getArg(argv, "--steps", "20"));
   const replayCount = Number(getArg(argv, "--replays", "20"));
   const outPath = getArg(argv, "--out");
@@ -49,7 +49,7 @@ async function main() {
   const requireCapture = hasFlag(argv, "--require-capture");
   const expectScopeDebug = hasFlag(argv, "--expect-scope-debug");
 
-  const sdk = new GpuiTestSdkClient({
+  const sdk = new CavettoTestSdkClient({
     endpoint,
     token,
     principalId: `ts-suite-${platformName}-${framework}`,
@@ -187,7 +187,7 @@ async function main() {
     assert.equal(rel.data?.new_generation, expectedNextGen, `expected ${expectedNextGen}, got ${rel.data?.new_generation}`);
     postReloadGeneration = rel.data.new_generation;
 
-    // 6. Matched host benchmark (live Hermes + gpui-framework-host OR SDK timed ui.act fallback on Web)
+    // 6. Matched host benchmark (live Hermes + cavetto-gpui-host-renderer OR SDK timed ui.act fallback on Web)
     const matchedRes = await sdk.runMatchedBenchmark(benchSteps);
     if (matchedRes.ok && matchedRes.data) {
       assert.equal(matchedRes.data.t4_gpu_present_latency_ms, null, "T4 must remain null");
@@ -269,7 +269,7 @@ async function main() {
   }
 
   const summary = {
-    schema: "gpui-standard-suite/v1",
+    schema: "cavetto-standard-suite/v1",
     mode,
     platform: platformName,
     arch: archName,

@@ -1,8 +1,8 @@
-# GPUI Framework Host Contract
+# Cavetto GPUI Host Contract
 
 - **Status:** Proposed v0.1 contract for implementation planning
-- **Authority:** Subordinate to AGENT_GUI_RUNTIME_ARCHITECTURE.md
-- **Consumers:** Svelte, Vue, React, Solid adapters; Rust GPUI Framework Host Renderer; Agent semantic projection
+- **Authority:** Subordinate to DEVTOOLS_ARCHITECTURE.md
+- **Consumers:** Svelte, Vue, React, Solid adapters; Rust Cavetto GPUI Host Renderer; Agent semantic projection
 - **Purpose:** Define the common retained UI model that all four frameworks can render through one GPUI host
 
 ## 1. Contract principles
@@ -286,7 +286,7 @@ P0 locks the following directional resolutions (leaving exact internal Rust stru
 
 - **Rust `NodeHostState` persistence & GPUI Element composition:** Render recursively from the committed `Scene` revision inside a unified root Cargo workspace pinned to Zed `v1.30.2`, **while persisting transient host machinery (`FocusHandle`, `ScrollHandle`, text cursor/selection + input revision, active `AnimationTrack`s, closing overlay exit snapshots, and native `Surface` bindings) in a Rust-side `NodeHostState` table keyed by `Scene NodeId`**—never discard focus or scroll offsets on GPUI element tree rebuilds.
 - **Controlled `Input` revision coordination:** Maintain an input-epoch/revision guard in `NodeHostState` so asynchronous Hermes reactive commits do not clobber newer local keystrokes or jump the cursor.
-- **Extended Intermediate Node & Mutation primitives (for 4 frameworks + GPUI UI Kit):** Extend `Scene` / `Mutation` cleanly from the start to support:
+- **Extended Intermediate Node & Mutation primitives (for 4 frameworks + Cavetto UI Kit):** Extend `Scene` / `Mutation` cleanly from the start to support:
   1. **Semantic Overlay / Portal & Exit Retention:** `overlay_scope` / `anchor_ref` presentation intent (escaping parent `clip` without exposing raw browser `z-index`), plus visual exit retention so logically removed nodes can complete exit animations as render-only snapshots without firing stale framework callbacks;
   2. **Typed `StyleRecipe` / `ThemeTokens` & Host Interaction States:** support state-specific recipe maps (`normal` / `hover` / `pressed` / `focused` / `disabled`) resolved inside GPUI without per-hover JSI round trips or a browser CSS/Tailwind runtime;
   3. **Independent Animation Track commands:** drive GPUI animations via typed track commands without emitting per-frame `Scene` mutations;

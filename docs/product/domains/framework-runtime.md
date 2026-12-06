@@ -10,7 +10,7 @@ Owns JavaScript VM lifecycle, bytecode compilation (`HBC v99`), framework-specif
 
 - Does **not** interpret GPUI layout/paint primitives or render UI elements (`DOM-SCN`).
 - Does **not** own GPUI host input hit-testing or reverse host-to-Hermes event routing (`DOM-INP`).
-- Does **not** normalize framework reactive internals into one synthetic state engine; frameworks keep their native reactivity (`AGENT_GUI_RUNTIME_ARCHITECTURE.md`).
+- Does **not** normalize framework reactive internals into one synthetic state engine; frameworks keep their native reactivity (`DEVTOOLS_ARCHITECTURE.md`).
 
 ## 3. Capabilities
 
@@ -25,11 +25,11 @@ Owns JavaScript VM lifecycle, bytecode compilation (`HBC v99`), framework-specif
 - `FTR-FRM-006`: Planned React reconciler host-config adapter with pinned, isolated reconciler API version.
 
 ### JS-to-Rust Bridge
-- `FTR-FRM-007`: In-process JSI `gpuiEmit` host function and Web WASM bridge delivering serialized mutation batches to Rust.
+- `FTR-FRM-007`: In-process JSI `cavettoEmit` host function and Web WASM bridge delivering serialized mutation batches to Rust.
 
 ## 4. Authoritative Contracts & References
 
 - [`ARCHITECTURE_DECISION.md`](../../ARCHITECTURE_DECISION.md)
 - [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md)
-- [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](../../AGENT_GUI_RUNTIME_ARCHITECTURE.md)
-- [`AGENT_GUI_RUNTIME_PLAN.md`](../../AGENT_GUI_RUNTIME_PLAN.md) (`P0`, `P4`)
+- [`DEVTOOLS_ARCHITECTURE.md`](../../DEVTOOLS_ARCHITECTURE.md)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P0`, `P4`)

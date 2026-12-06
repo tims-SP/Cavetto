@@ -36,7 +36,7 @@
         const rc=vm.ccall("hermes_run_hbc_file","number",["string"],["/app.hbc"]);
         if(rc===-6)throw Error("Hermes HBC: "+errs.join("\n"));
         const lines=out.filter(x=>x.startsWith("BENCH_RESULT:"));
-        if(lines.length!==1||!out.includes("GPUI_SCENE_OK:"+f))
+        if(lines.length!==1||!out.includes("CAVETTO_SCENE_OK:"+f))
           throw Error("Bytecode output missing, rc="+rc+" stderr="+errs.join("\n"));
         const payload=JSON.parse(lines[0].slice("BENCH_RESULT:".length));
         if(payload.framework!==f||JSON.stringify(payload.final)!==JSON.stringify(expected))

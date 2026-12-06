@@ -1,7 +1,7 @@
 # FTR-UIK-008 — Cross-Framework UI Kit Conformance
 
 - **Catalog Record (SSOT):** [`catalog.json`](../catalog.json) (`FTR-UIK-008`)
-- **Domain:** [`GPUI UI Kit & Components`](../domains/ui-kit.md)
+- **Domain:** [`Cavetto UI Kit & Components`](../domains/ui-kit.md)
 
 > Status, dependencies, component paths, and verification evidence are maintained only in catalog.json.
 

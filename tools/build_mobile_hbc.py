@@ -8,11 +8,11 @@ import sys
 from pathlib import Path
 
 BUNDLES = [
-    ("solid", "dist/settings-solid.debug.js", "GPUI_DEV_SOLID_HBC"),
-    ("svelte", "dist/settings-svelte.debug.js", "GPUI_DEV_SVELTE_HBC"),
-    ("vue", "dist/settings-vue.debug.js", "GPUI_DEV_VUE_HBC"),
-    ("react", "dist/settings-react.debug.js", "GPUI_DEV_REACT_HBC"),
-    ("uikit", "dist/uikit-showcase.debug.js", "GPUI_DEV_UIKIT_HBC"),
+    ("solid", "dist/settings-solid.debug.js", "CAVETTO_DEV_SOLID_HBC"),
+    ("svelte", "dist/settings-svelte.debug.js", "CAVETTO_DEV_SVELTE_HBC"),
+    ("vue", "dist/settings-vue.debug.js", "CAVETTO_DEV_VUE_HBC"),
+    ("react", "dist/settings-react.debug.js", "CAVETTO_DEV_REACT_HBC"),
+    ("uikit", "dist/uikit-showcase.debug.js", "CAVETTO_DEV_UIKIT_HBC"),
 ]
 
 
@@ -29,7 +29,7 @@ def build_all(out_dir: Path, release: bool = False) -> dict[str, str]:
             "run",
             "--locked",
             "-p",
-            "gpui-hermes-live-spike",
+            "cavetto-hermes-bridge",
             "--bin",
             "compile-hbc",
             "--",

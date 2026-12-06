@@ -13,14 +13,14 @@ export default function App() {
 
   const onEventClick = useCallback(() => {
     const inc = () => setClicks((v) => v + 1);
-    if (typeof globalThis.__gpuiReactFlushSync === "function") {
-      globalThis.__gpuiReactFlushSync(inc);
+    if (typeof globalThis.__cavettoReactFlushSync === "function") {
+      globalThis.__cavettoReactFlushSync(inc);
     } else {
       inc();
     }
   }, []);
 
-  globalThis.__gpuiDrive = (op, value) => {
+  globalThis.__cavettoDrive = (op, value) => {
     const run = () => {
       if (op === "counter") setCount(value);
       else if (op === "window") setStart(value);
@@ -31,8 +31,8 @@ export default function App() {
       } else if (op === "collapse") setExpanded(false);
       else throw Error("Unknown operation " + op);
     };
-    if (typeof globalThis.__gpuiReactFlushSync === "function") {
-      globalThis.__gpuiReactFlushSync(run);
+    if (typeof globalThis.__cavettoReactFlushSync === "function") {
+      globalThis.__cavettoReactFlushSync(run);
     } else {
       run();
     }

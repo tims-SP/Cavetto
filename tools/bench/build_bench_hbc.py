@@ -21,7 +21,7 @@ def compile_all(out_dir: Path, compiler_bin: str | None = None) -> dict[str, Pat
         debug_bin = Path(f"target/debug/compile-hbc{exe_suffix}")
         if not release_bin.is_file() and not debug_bin.is_file():
             subprocess.check_call(
-                ["cargo", "build", "-p", "gpui-hermes-live-spike", "--bin", "compile-hbc", "--release"]
+                ["cargo", "build", "-p", "cavetto-hermes-bridge", "--bin", "compile-hbc", "--release"]
             )
         compiler_bin = str(release_bin if release_bin.is_file() else debug_bin)
 

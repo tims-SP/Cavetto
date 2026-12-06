@@ -4,10 +4,10 @@
 - **Version:** 0.3
 - **Branch baseline:** `design/agent-gui-development-v0.1`
 - **Authority:** Explains how to apply the accepted architecture; it does not replace the runtime or protocol specifications.
-- **Architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
-- **Runtime design:** [Development Runtime Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
+- **Runtime design:** [Development Runtime Design](./DEV_RUNTIME_DESIGN.md)
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
-- **Implementation sequence:** [Agent GUI Runtime Plan](./AGENT_GUI_RUNTIME_PLAN.md)
+- **Implementation sequence:** [Agent GUI Runtime Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Accepted execution and acceptance plan:** [GUI Testing / Debugging Iteration Plan](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - **D0 scope-debugger experiment:** [Feasibility](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) · [Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 
@@ -33,12 +33,12 @@ Use the cheapest category that can prove the claim. A higher-level test does not
 | Category | What it proves | Current repository evidence | Target use |
 |---|---|---|---|
 | Build and static checks | Source and artifacts are buildable for a declared configuration | JS bundle build, Rust compilation, HBC/package checks | Fast local feedback |
-| Unit and protocol tests | Mutation, Scene, parsers, adapters and data contracts behave correctly | Rust `ui-mutation` tests, JS protocol tests, Python collector/verifier tests | Run for every relevant code change |
-| Framework/host conformance | A framework adapter emits the shared contract correctly | Svelte and Solid benchmark/protocol coverage; full Host conformance remains pending | Shared cases for each framework adapter |
-| Live runtime integration | Real Hermes executes HBC and its mutations reach the Rust Scene/GPUI render path | Existing six-platform benchmark/acceptance workflows | Verify the VM/bridge/renderer integration |
-| Interactive GPUI E2E | A real GPUI host input reaches the rendered target, invokes the framework callback, commits state and produces the expected frame | Not yet implemented as a complete path | Primary end-to-end behavior test |
-| Scenario regression | A declared behavior can be reset, replayed and independently asserted repeatedly | Trace/Scenario engine not implemented | Preserve discovered regressions |
-| Platform/performance acceptance | A pinned Release build/package runs and meets declared target-specific evidence gates | Existing G1–G5 matrix and platform workflows | Expensive release/platform gate |
+| Unit and protocol tests | Mutation, Scene, parsers, adapters and data contracts behave correctly | Rust `cavetto-scene-mutation` tests, JS protocol tests, Python collector/verifier tests | Run for every relevant code change |
+| Framework/host conformance | A framework adapter emits the shared contract correctly | Svelte, Solid, Vue, React protocol and UIKit conformance coverage | Shared cases for each framework adapter |
+| Live runtime integration | Real Hermes executes HBC and its mutations reach the Rust Scene/GPUI render path | Six-platform × four-framework standard runtime and baseline workflows | Verify the VM/bridge/renderer integration |
+| Interactive GPUI E2E | A real GPUI host input reaches the rendered target, invokes the framework callback, commits state and produces the expected frame | `cavetto-gpui-host-renderer` + real host input path | Primary end-to-end behavior test |
+| Scenario regression | A declared behavior can be reset, replayed and independently asserted repeatedly | Trace/Scenario engine | Preserve discovered regressions |
+| Platform/performance acceptance | A pinned Release build/package runs and meets declared target-specific evidence gates | Release package acceptance & performance baseline workflows | Expensive release/platform gate |
 
 Do not add a separate project-owned component/widget test layer between framework tests and the live GPUI runtime. Use the frameworks' own component tests for framework-local behavior; use the shared GPUI runtime for integration behavior that depends on the actual host, Hermes bridge, Scene or platform rendering.
 
@@ -64,7 +64,7 @@ A full interactive UI E2E claim requires the actual application path:
 
 ```text
 External client action
-  -> Agent Runtime resolves current semantic target / geometry
+  -> Dev Runtime resolves current semantic target / geometry
   -> GPUI host receives input
   -> GPUI hit testing, focus and event routing
   -> Host Renderer maps the host element to a Scene node
@@ -81,12 +81,12 @@ A test may assert only the stages that are supported and measured. An unsupporte
 The following are useful tests, but are **not** full interactive GPUI E2E:
 
 - Calling a JS listener or framework callback directly.
-- Calling a helper such as `__gpuiInteractiveClick` from HBC without producing a GPUI host input event.
+- Calling a helper such as `__cavettoInteractiveClick` from HBC without producing a GPUI host input event.
 - Calling a test-only state setter or mutating Scene data to manufacture the expected result.
 - Entering a route through a Test Entry provider when the assertion claims that the user navigated there.
 - Capturing a screenshot of a summary/benchmark view and treating it as proof that the full framework Scene is rendered.
 
-Current repository distinction: `click.js` invokes the framework-registered `globalThis.__gpuiInteractiveClick` in Hermes. It proves a framework callback-to-mutation/Scene path, but bypasses GPUI hit testing and the real host input route. The current native benchmark view also renders a summary rather than the complete framework Scene. The architecture correctly leaves the full Host Renderer and reverse GPUI-to-Hermes event bridge as pending work.
+Historical R01–R11 distinction (retired harness): `click.js` invoked the framework-registered `globalThis.__gpuiInteractiveClick` (renamed `__cavettoInteractiveClick` in `shared/workload.js`) in Hermes without exercising GPUI hit testing, and `platforms/native/bench_view.rs` rendered only a benchmark summary view before `cavetto-gpui-host-renderer` superseded it.
 
 ### 4.1 Route-entry semantics
 
@@ -250,7 +250,7 @@ All entry points are clients of one versioned Rust Development Runtime protocol.
 
 Equivalent logical requests must share validation, permission decisions, session lease behavior, operation semantics, provenance, receipts and evidence. Interface-specific ergonomics may differ.
 
-The planned `gpui-lab` CLI and shared protocol are not implemented at this branch baseline. Do not document proposed command names as executable commands until the CLI contract and implementation exist.
+The planned `cavetto-dev` CLI and shared protocol are not implemented at this branch baseline. Do not document proposed command names as executable commands until the CLI contract and implementation exist.
 
 ### 9.1 Remote debugging from an Agent
 
@@ -270,30 +270,20 @@ The initial remote scope excludes arbitrary expression evaluation, local-variabl
 |---|---|---|
 | JS build/smoke | `npm run build`, `tools/verify-node.mjs` | Bundles build and framework workload runs under Node; not Hermes/GPUI E2E |
 | JS protocol | `tools/test-protocol.mjs` | Shared Scene protocol behavior and framework scene parity in the Node VM harness |
-| Rust mutation | `cargo test --manifest-path crates/ui-mutation/Cargo.toml` | Mutation validation, scene behavior and transactional rollback |
+| Rust mutation | `cargo test --manifest-path crates/cavetto-scene-mutation/Cargo.toml` | Mutation validation, scene behavior and transactional rollback |
 | Python tooling | `python3 -m unittest discover -s tools/tests -p 'test_*.py' -v` | Artifact parsing, collection and package-verification logic |
-| Native/Web/mobile matrix | `.github/workflows/six-platform-matrix.yml` and focused platform workflows | Real Hermes execution and platform-specific GPUI benchmark/render evidence within the defined harness |
+| Native/Web/mobile matrix | `.github/workflows/cavetto-cross-platform-runtime.yml` & `cavetto-performance-suite.yml` | Six-platform × four-framework standard runtime E2E and Release performance baseline |
 | Screenshot checks | Platform image verifiers | Nonblank/expected-content checks, not full visual-regression diffs |
 
-The current `npm run ci` script runs build, protocol and Node smoke checks only. It does **not** invoke the Python test suite or the Rust `ui-mutation` tests; the GitHub Actions build job invokes those separately. Do not treat `npm run ci` as the complete repository test suite.
+The current `npm run ci` script runs build, protocol and Node smoke checks only. It does **not** invoke the Python test suite or the Rust `cavetto-scene-mutation` tests; the GitHub Actions build job invokes those separately. Do not treat `npm run ci` as the complete repository test suite.
 
-The existing Web workflow uses Playwright as a CI browser harness to load the Web/WASM page, wait for its result marker and collect DOM, logs and screenshots. This is a current test implementation detail, not a product runtime dependency or the selected cross-platform Agent interaction architecture. Do not expand it into a parallel GUI Driver system.
+The existing Web workflow uses Playwright as a CI browser harness to load the Web/WASM page, wait for its result marker and collect DOM, logs and screenshots. This is a current test implementation detail, not a product runtime dependency or the selected cross-platform DevTools interaction architecture. Do not expand it into a parallel GUI Driver system.
 
 ### Not yet implemented
 
-- Complete GPUI Framework Host Renderer for the shared Scene.
-- Real reverse GPUI-input-to-Hermes event bridge and framework flush boundary.
-- Revision-consistent semantic observation and actual node-to-layout mapping.
-- Agent Runtime session/control endpoint and shared protocol.
-- CLI, MCP and Test SDK clients.
-- Development Inspection core and framework/application providers.
-- Typed Fixture, Mock/Fake/Spy/Fault Injection, Hook and Route Test Control.
-- Stage-aware operation receipts and correlated append-oriented Trace; retained history is immutable and retention is authorized/audited.
-- Scenario IR, independent replay and regression promotion.
-- Executable D0 Hermes scope-debugger proof; D0 runtime code is unchanged.
-- Full interactive GPUI E2E through real host input.
+- Pending architectural items are tracked dynamically in [`docs/product/catalog.json`](product/catalog.json) and [`docs/EXECUTION_STATUS.md`](EXECUTION_STATUS.md).
 
-The historical G1–G5 benchmark/acceptance status is not evidence that these Development Runtime capabilities have passed. See [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md) for their gate status.
+The historical R01–R11 benchmark status is not evidence that later DevTools capabilities have passed. See [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) for gate status.
 
 ### Existing workflows for heavier checks
 
@@ -301,12 +291,10 @@ Use the narrowest workflow that covers the changed boundary:
 
 | Workflow | Trigger / selection | Appropriate use | Important limit |
 |---|---|---|---|
-| `.github/workflows/six-platform-matrix.yml` | Push to `main` or manual dispatch | Full same-SHA G1–G5 Release build, package, live runtime/benchmark and collection gate | Expensive; not full interactive user E2E |
-| `.github/workflows/gpui-native-linux.yml` | Manual dispatch; set `live_hermes=true` for the in-process Hermes path | Focused Linux real-window/benchmark diagnosis; optional Debug package | BenchView remains a benchmark view |
-| `.github/workflows/gpui-macos-real.yml` | Manual dispatch; optional Debug package | Focused macOS real-window and runtime diagnosis | Does not prove complete Scene Host Renderer or GPUI user-input round trip |
-| `.github/workflows/gpui-windows-real.yml` | Manual dispatch; set `live_hermes=true` for the in-process Hermes path | Focused Windows real-window/benchmark diagnosis; optional Debug package | Same event/renderer boundary as above |
-| `.github/workflows/gpui-web-canvas.yml` | Manual dispatch | Web/WASM GPUI Canvas plus Chromium execution and evidence collection | Playwright is a CI harness here, not the selected product interaction runtime |
-| `.github/workflows/gpui-platform-probes.yml` | Manual dispatch; choose `live_mobile_hermes` and `live_mobile_target` for mobile execution | Focused iOS Simulator / Android emulator build and runtime probes | Emulator evidence is not physical-device acceptance |
+| `.github/workflows/cavetto-cross-platform-runtime.yml` | Push / PR / manual dispatch | Unified 6-platform × 4-framework standard runtime E2E & SDK replay verification | Virtualized CI runners; `T4` stays `null` |
+| `.github/workflows/cavetto-performance-suite.yml` | Push to `main` / manual dispatch | 24 standalone Release package build, runtime & performance baseline gate | Virtualized CI runners; `T4` stays `null` |
+| `.github/workflows/hermes-rust-apply.yml` | Manual dispatch | Standalone Hermes-exported mutation batch apply benchmark | Excludes GPU rendering & presentation |
+| Historical R01–R11 workflows (retired) | `six-platform-matrix.yml`, `gpui-native-linux.yml`, `gpui-macos-real.yml`, `gpui-windows-real.yml`, `gpui-web-canvas.yml`, `gpui-platform-probes.yml` | Replaced by `cavetto-cross-platform-runtime.yml` & `cavetto-performance-suite.yml` | Retired in clean-break Cavetto migration |
 
 The D0 workflow `.github/workflows/hermes-scope-debugger.yml` is specified in the D0 execution plan but **does not exist yet** on this branch. Do not select a similarly named legacy Hermes workflow as a substitute for the planned receipt-verified debugger-enabled lean-VM test.
 
@@ -322,7 +310,7 @@ npm run test:node
 
 python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
 
-cargo test --manifest-path crates/ui-mutation/Cargo.toml
+cargo test --manifest-path crates/cavetto-scene-mutation/Cargo.toml
 ```
 
 The existing full Hermes/GPUI platform matrix is a separate, more expensive acceptance workflow. Use the targeted platform workflows when investigating a platform-specific issue; use the complete matrix when the change affects shared runtime, packaging or cross-platform acceptance.
@@ -331,7 +319,7 @@ The D0 command below is **planned, not currently runnable**. It becomes valid on
 
 ```bash
 cargo test --locked \
-  --manifest-path crates/hermes-gpui-spike/Cargo.toml \
+  --manifest-path crates/cavetto-hermes-bridge/Cargo.toml \
   --features scope-debug \
   --test scope_debugger -- --nocapture
 ```

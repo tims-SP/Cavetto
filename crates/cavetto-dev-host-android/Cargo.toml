@@ -1,0 +1,21 @@
+[package]
+name = "cavetto-dev-host-android"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "cavetto_dev_host_android"
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
+serde_json = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+cavetto-dev-host = { path = "../cavetto-dev-host" }
+cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
+log = "0.4"

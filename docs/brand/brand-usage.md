@@ -17,9 +17,9 @@ Use the supplied artwork and follow the [Logo Standards](logo.md).
 
 ## 2. Platform products
 
-The platform client and developer-facing products belong to the same Cavetto identity. Their final product names and sub-brand architecture have not been established here.
+The platform client and developer-facing products belong to the Cavetto identity as defined in [Cavetto Project Naming and Clean-Break Rename Plan](../PROJECT_NAMING_AND_REBRANDING_PLAN.md): **Cavetto** (user-facing application), **Cavetto Runtime**, **Cavetto DevTools**, **Cavetto Dev Runtime**, **Cavetto Dev Host**, **Cavetto UI Kit**, **Cavetto Design System**, **Cavetto Test SDK**, and **Cavetto Bench**.
 
-Use the Cavetto master identity for official project websites and materials. Do not invent additional product sub-brands or official product names based only on functional descriptions.
+Use the Cavetto master identity for official project websites and materials. Do not invent overlapping product sub-brands or synonyms for these established subsystems.
 
 ## 3. Independent applications
 

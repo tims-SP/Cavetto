@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding/rollback, GPUI Framework Host Renderer mapping `Scene` revisions to real GPUI elements, layout geometry bounds capture, and semantic UI projection (`GCP 0.1`).
+Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding/rollback, Cavetto GPUI Host Renderer mapping `Scene` revisions to real GPUI elements, layout geometry bounds capture, and semantic UI projection (`GCP 0.1`).
 
 ## 2. Explicit Non-Goals
 
@@ -15,10 +15,10 @@ Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding
 ## 3. Capabilities
 
 ### Retained Scene & Mutations
-- `FTR-SCN-001`: Strongly-typed `Mutation` enum (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`) and atomic transactional `Scene` commit/rollback (`crates/ui-mutation`).
+- `FTR-SCN-001`: Strongly-typed `Mutation` enum (`Create`, `Insert`, `Remove`, `Text`, `Attribute`, `Event`) and atomic transactional `Scene` commit/rollback (`crates/cavetto-scene-mutation`).
 
 ### GPUI Host Rendering
-- `FTR-SCN-002`: Planned `GPUI Framework Host Renderer` (`P1`) consuming committed `Scene` revisions to render complete interactive framework UIs.
+- `FTR-SCN-002`: Planned `Cavetto GPUI Host Renderer` (`P1`) consuming committed `Scene` revisions to render complete interactive framework UIs.
 
 ### Geometry & Semantics
 - `FTR-SCN-003`: Revision-pinned GPUI prepaint/layout bounds index in window-logical coordinates.
@@ -40,4 +40,4 @@ Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding
 - [`GUI_CONTRACT_SPEC.md`](../../GUI_CONTRACT_SPEC.md)
 - [`schemas/gcp/0.1/element.schema.json`](../../../schemas/gcp/0.1/element.schema.json)
 - [`schemas/gcp/0.1/snapshot.schema.json`](../../../schemas/gcp/0.1/snapshot.schema.json)
-- [`AGENT_GUI_RUNTIME_PLAN.md`](../../AGENT_GUI_RUNTIME_PLAN.md) (`P0`, `P1`)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P0`, `P1`)

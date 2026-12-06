@@ -3,7 +3,7 @@
 - **Status:** Accepted design direction; P0 baseline v0.1
 - **Scope:** Cavetto platform product interfaces, including the Cavetto application and first-party built-in applications
 - **Authority:** Product design principles and scope. Concrete visual values, interaction contracts, motion parameters, and component specifications are defined in the downstream Design System documents.
-- **Related references:** [Cavetto Brand](../brand/README.md), [GPUI UI Kit](../ui-kit/README.md), [Built-in Foundation Applications](../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md), [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
+- **Related references:** [Cavetto Brand](../brand/README.md), [Cavetto UI Kit](../ui-kit/README.md), [Built-in Foundation Applications](../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md), [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 
 ## 1. Purpose
 
@@ -306,6 +306,6 @@ This document establishes P0 principles and boundaries. It does not complete the
 | P3 | Motion system | Direction established; detailed specification not started |
 | P4 | Component guidelines and adaptive presentation | Not started |
 | P5 | Cross-platform reference samples and validation | Not started |
-| P6 | Integration with the existing GPUI UI Kit and Cavetto application | Not started |
+| P6 | Integration with the existing Cavetto UI Kit and Cavetto application | Not started |
 
 Detailed specifications should reference this document rather than redefine its principles. If a downstream specification reveals a genuine conflict, record the conflict and revise the higher-level decision deliberately.

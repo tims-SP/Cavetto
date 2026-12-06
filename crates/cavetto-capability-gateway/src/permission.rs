@@ -1,0 +1,599 @@
+//! CAP0: Capability Registry, Default-Deny Dynamic Permission Engine,
+//! Persistent Grant Store, Async Prompt Queue, OS Revocation Sync, and AppLifecyclePhase Bus.
+
+use chrono::Utc;
+use cavetto_evidence_store::{
+    make_event, EvidenceStoreBackend, ExecutionContext, OriginActor, OriginChannel,
+    PersistenceClass, ProducerKind,
+};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::{BTreeMap, VecDeque};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionState {
+    NotRequested,
+    PromptRequired,
+    Granted,
+    Denied,
+    Revoked,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GrantScope {
+    AllowOnce,
+    Session,
+    Persistent,
+    HostLocked { hosts: Vec<String> },
+    UserPickedPath { paths: Vec<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppLifecyclePhase {
+    Active,
+    Inactive,
+    Background,
+    Suspended,
+    Terminating,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityDescriptor {
+    pub id: String,
+    pub category: String,
+    pub requires_permission: bool,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum CapabilitySupport {
+    Supported { backend: String },
+    Unsupported { reason: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredGrant {
+    pub capability_id: String,
+    pub state: PermissionState,
+    pub scope: GrantScope,
+    pub updated_utc: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPrompt {
+    pub prompt_id: String,
+    pub capability_id: String,
+    pub scope_summary: String,
+    pub generation_id: String,
+    pub requested_utc: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourceHandleEntry {
+    pub handle_id: String,
+    pub capability_id: String,
+    pub generation_id: String,
+    pub kind: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionDecision {
+    pub capability_id: String,
+    pub allowed: bool,
+    pub state: PermissionState,
+    pub prompt_id: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct PersistedGrantsFile {
+    grants: BTreeMap<String, StoredGrant>,
+}
+
+struct EngineInner {
+    registry: BTreeMap<String, CapabilityDescriptor>,
+    support: BTreeMap<String, CapabilitySupport>,
+    grants: BTreeMap<String, StoredGrant>,
+    session_grants: BTreeMap<String, StoredGrant>,
+    pending_prompts: VecDeque<PendingPrompt>,
+    active_handles: BTreeMap<String, ResourceHandleEntry>,
+    lifecycle_phase: AppLifecyclePhase,
+    grant_store_path: Option<PathBuf>,
+    audit_seq: u64,
+}
+
+pub struct DynamicPermissionEngine {
+    inner: Mutex<EngineInner>,
+    evidence: Option<Arc<dyn EvidenceStoreBackend>>,
+}
+
+impl DynamicPermissionEngine {
+    pub fn new(
+        grant_store_path: Option<PathBuf>,
+        evidence: Option<Arc<dyn EvidenceStoreBackend>>,
+    ) -> Result<Self, String> {
+        let mut grants = BTreeMap::new();
+        if let Some(ref p) = grant_store_path {
+            if p.exists() {
+                let raw = fs::read_to_string(p).map_err(|e| format!("read grant store: {e}"))?;
+                let parsed: PersistedGrantsFile =
+                    serde_json::from_str(&raw).map_err(|e| format!("parse grant store: {e}"))?;
+                grants = parsed.grants;
+            }
+        }
+        Ok(Self {
+            inner: Mutex::new(EngineInner {
+                registry: BTreeMap::new(),
+                support: BTreeMap::new(),
+                grants,
+                session_grants: BTreeMap::new(),
+                pending_prompts: VecDeque::new(),
+                active_handles: BTreeMap::new(),
+                lifecycle_phase: AppLifecyclePhase::Active,
+                grant_store_path,
+                audit_seq: 0,
+            }),
+            evidence,
+        })
+    }
+
+    pub fn register_capability(
+        &self,
+        desc: CapabilityDescriptor,
+        support: CapabilitySupport,
+    ) {
+        let mut g = self.inner.lock();
+        g.support.insert(desc.id.clone(), support);
+        g.registry.insert(desc.id.clone(), desc);
+    }
+
+    pub fn list_capabilities(&self) -> Vec<(CapabilityDescriptor, CapabilitySupport, PermissionState)> {
+        let g = self.inner.lock();
+        g.registry
+            .values()
+            .map(|d| {
+                let sup = g
+                    .support
+                    .get(&d.id)
+                    .cloned()
+                    .unwrap_or(CapabilitySupport::Unsupported {
+                        reason: "not probed".into(),
+                    });
+                let state = match sup {
+                    CapabilitySupport::Unsupported { .. } => PermissionState::Unsupported,
+                    CapabilitySupport::Supported { .. } => g
+                        .session_grants
+                        .get(&d.id)
+                        .or_else(|| g.grants.get(&d.id))
+                        .map(|s| s.state)
+                        .unwrap_or(if d.requires_permission {
+                            PermissionState::NotRequested
+                        } else {
+                            PermissionState::Granted
+                        }),
+                };
+                (d.clone(), sup, state)
+            })
+            .collect()
+    }
+
+    fn persist_grants(inner: &EngineInner) -> Result<(), String> {
+        if let Some(ref p) = inner.grant_store_path {
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let file = PersistedGrantsFile {
+                grants: inner.grants.clone(),
+            };
+            fs::write(p, serde_json::to_string_pretty(&file).unwrap())
+                .map_err(|e| format!("write grant store: {e}"))?;
+        }
+        Ok(())
+    }
+
+    fn emit_audit(
+        &self,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        decision: &str,
+        state: PermissionState,
+        scope_summary: Option<&str>,
+        reason: &str,
+        seq: u64,
+    ) {
+        if let Some(ref ev) = self.evidence {
+            let state_str = serde_json::to_value(state)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string();
+            let rec = make_event(
+                "capability.permission.evaluated",
+                json!({
+                    "capability_id": capability_id,
+                    "decision": decision,
+                    "permission_state": state_str,
+                    "scope_summary": scope_summary,
+                    "reason": reason
+                }),
+                "runtime.capability_gateway",
+                ProducerKind::Runtime,
+                OriginActor::Application,
+                OriginChannel::RuntimeInternal,
+                ctx,
+                PersistenceClass::Critical,
+                seq,
+            );
+            let _ = ev.submit(rec);
+        }
+    }
+
+    /// Evaluates authorization (default-deny). Enqueues an async prompt when `PromptRequired`.
+    pub fn evaluate(
+        &self,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        requested_host: Option<&str>,
+        user_picked_path: Option<&str>,
+        enqueue_prompt: bool,
+    ) -> PermissionDecision {
+        let (decision, seq) = {
+            let mut g = self.inner.lock();
+            g.audit_seq += 1;
+            let seq = g.audit_seq;
+            let Some(desc) = g.registry.get(capability_id).cloned() else {
+                return PermissionDecision {
+                    capability_id: capability_id.to_string(),
+                    allowed: false,
+                    state: PermissionState::Denied,
+                    prompt_id: None,
+                    reason: format!("unregistered capability '{capability_id}' (default-deny)"),
+                };
+            };
+            if let Some(CapabilitySupport::Unsupported { reason }) = g.support.get(capability_id) {
+                return PermissionDecision {
+                    capability_id: capability_id.to_string(),
+                    allowed: false,
+                    state: PermissionState::Unsupported,
+                    prompt_id: None,
+                    reason: reason.clone(),
+                };
+            }
+            if !desc.requires_permission {
+                return PermissionDecision {
+                    capability_id: capability_id.to_string(),
+                    allowed: true,
+                    state: PermissionState::Granted,
+                    prompt_id: None,
+                    reason: "capability does not require dynamic prompt".into(),
+                };
+            }
+
+            // OS user-mediated file picker selection satisfies single-selection consent without double-prompting.
+            if capability_id == "file.picker" && user_picked_path.is_some() {
+                return PermissionDecision {
+                    capability_id: capability_id.to_string(),
+                    allowed: true,
+                    state: PermissionState::Granted,
+                    prompt_id: None,
+                    reason: "OS user-mediated picker selection".into(),
+                };
+            }
+
+            let existing = g
+                .session_grants
+                .get(capability_id)
+                .or_else(|| g.grants.get(capability_id))
+                .cloned();
+
+            match existing {
+                Some(grant) if grant.state == PermissionState::Granted => {
+                    match &grant.scope {
+                        GrantScope::HostLocked { hosts } => {
+                            if let Some(host) = requested_host {
+                                if hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+                                    (
+                                        PermissionDecision {
+                                            capability_id: capability_id.to_string(),
+                                            allowed: true,
+                                            state: PermissionState::Granted,
+                                            prompt_id: None,
+                                            reason: format!("host '{host}' permitted by host-locked grant"),
+                                        },
+                                        seq,
+                                    )
+                                } else {
+                                    (
+                                        PermissionDecision {
+                                            capability_id: capability_id.to_string(),
+                                            allowed: false,
+                                            state: PermissionState::Denied,
+                                            prompt_id: None,
+                                            reason: format!("host '{host}' outside granted scope {:?}", hosts),
+                                        },
+                                        seq,
+                                    )
+                                }
+                            } else {
+                                (
+                                    PermissionDecision {
+                                        capability_id: capability_id.to_string(),
+                                        allowed: false,
+                                        state: PermissionState::Denied,
+                                        prompt_id: None,
+                                        reason: "missing target host for host-locked capability".into(),
+                                    },
+                                    seq,
+                                )
+                            }
+                        }
+                        GrantScope::AllowOnce => {
+                            // Consume AllowOnce immediately
+                            g.session_grants.remove(capability_id);
+                            (
+                                PermissionDecision {
+                                    capability_id: capability_id.to_string(),
+                                    allowed: true,
+                                    state: PermissionState::Granted,
+                                    prompt_id: None,
+                                    reason: "one-time grant consumed".into(),
+                                },
+                                seq,
+                            )
+                        }
+                        _ => (
+                            PermissionDecision {
+                                capability_id: capability_id.to_string(),
+                                allowed: true,
+                                state: PermissionState::Granted,
+                                prompt_id: None,
+                                reason: "granted".into(),
+                            },
+                            seq,
+                        ),
+                    }
+                }
+                Some(grant) if matches!(grant.state, PermissionState::Denied | PermissionState::Revoked) => {
+                    (
+                        PermissionDecision {
+                            capability_id: capability_id.to_string(),
+                            allowed: false,
+                            state: grant.state,
+                            prompt_id: None,
+                            reason: format!("capability previously {:?}", grant.state),
+                        },
+                        seq,
+                    )
+                }
+                _ => {
+                    let prompt_id = if enqueue_prompt {
+                        let pid = format!("prompt-{}", Uuid::new_v4());
+                        g.pending_prompts.push_back(PendingPrompt {
+                            prompt_id: pid.clone(),
+                            capability_id: capability_id.to_string(),
+                            scope_summary: requested_host
+                                .map(|h| format!("host:{h}"))
+                                .unwrap_or_else(|| "capability".into()),
+                            generation_id: ctx.generation_id.clone(),
+                            requested_utc: Utc::now().to_rfc3339(),
+                        });
+                        Some(pid)
+                    } else {
+                        None
+                    };
+                    (
+                        PermissionDecision {
+                            capability_id: capability_id.to_string(),
+                            allowed: false,
+                            state: PermissionState::PromptRequired,
+                            prompt_id,
+                            reason: "default-deny: dynamic user/policy authorization required".into(),
+                        },
+                        seq,
+                    )
+                }
+            }
+        };
+
+        self.emit_audit(
+            ctx,
+            capability_id,
+            if decision.allowed { "allow" } else { "deny" },
+            decision.state,
+            requested_host,
+            &decision.reason,
+            seq,
+        );
+        decision
+    }
+
+    pub fn pending_prompts(&self) -> Vec<PendingPrompt> {
+        self.inner.lock().pending_prompts.iter().cloned().collect()
+    }
+
+    pub fn grant(
+        &self,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        scope: GrantScope,
+    ) -> Result<(), String> {
+        let seq = {
+            let mut g = self.inner.lock();
+            if !g.registry.contains_key(capability_id) {
+                return Err(format!("unknown capability '{capability_id}'"));
+            }
+            g.pending_prompts.retain(|p| p.capability_id != capability_id);
+            let stored = StoredGrant {
+                capability_id: capability_id.to_string(),
+                state: PermissionState::Granted,
+                scope: scope.clone(),
+                updated_utc: Utc::now().to_rfc3339(),
+            };
+            match scope {
+                GrantScope::AllowOnce | GrantScope::Session => {
+                    g.session_grants.insert(capability_id.to_string(), stored);
+                }
+                GrantScope::Persistent | GrantScope::HostLocked { .. } | GrantScope::UserPickedPath { .. } => {
+                    g.grants.insert(capability_id.to_string(), stored);
+                    Self::persist_grants(&g)?;
+                }
+            }
+            g.audit_seq += 1;
+            g.audit_seq
+        };
+        self.emit_audit(
+            ctx,
+            capability_id,
+            "allow",
+            PermissionState::Granted,
+            Some("granted"),
+            "explicit grant recorded",
+            seq,
+        );
+        Ok(())
+    }
+
+    pub fn resolve_prompt(
+        &self,
+        ctx: &ExecutionContext,
+        prompt_id: &str,
+        approve: bool,
+        scope: GrantScope,
+    ) -> Result<(), String> {
+        let cap_id = {
+            let mut g = self.inner.lock();
+            let pos = g
+                .pending_prompts
+                .iter()
+                .position(|p| p.prompt_id == prompt_id)
+                .ok_or_else(|| format!("pending prompt '{prompt_id}' not found"))?;
+            let p = g.pending_prompts.remove(pos).unwrap();
+            p.capability_id
+        };
+        if approve {
+            self.grant(ctx, &cap_id, scope)
+        } else {
+            self.deny_or_revoke(ctx, &cap_id, false, "user denied async authorization prompt")
+        }
+    }
+
+    /// Revokes (or OS-sync revokes) a capability and terminates all bound active handles immediately.
+    pub fn deny_or_revoke(
+        &self,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        os_revoke: bool,
+        reason: &str,
+    ) -> Result<(), String> {
+        let next_state = if os_revoke {
+            PermissionState::Revoked
+        } else {
+            PermissionState::Denied
+        };
+        let (terminated_handles, seq) = {
+            let mut g = self.inner.lock();
+            g.session_grants.remove(capability_id);
+            let stored = StoredGrant {
+                capability_id: capability_id.to_string(),
+                state: next_state,
+                scope: GrantScope::Session,
+                updated_utc: Utc::now().to_rfc3339(),
+            };
+            g.grants.insert(capability_id.to_string(), stored);
+            Self::persist_grants(&g)?;
+
+            let mut dropped = Vec::new();
+            for handle in g.active_handles.values_mut() {
+                if handle.capability_id == capability_id && handle.active {
+                    handle.active = false;
+                    dropped.push(handle.handle_id.clone());
+                }
+            }
+            g.audit_seq += 1;
+            (dropped, g.audit_seq)
+        };
+        self.emit_audit(
+            ctx,
+            capability_id,
+            "revoke",
+            next_state,
+            Some(&format!("terminated_handles={}", terminated_handles.len())),
+            reason,
+            seq,
+        );
+        Ok(())
+    }
+
+    pub fn register_handle(
+        &self,
+        capability_id: &str,
+        generation_id: &str,
+        kind: &str,
+    ) -> Result<String, String> {
+        let mut g = self.inner.lock();
+        if g.lifecycle_phase != AppLifecyclePhase::Active {
+            return Err(format!(
+                "cannot open capability handle '{capability_id}' while lifecycle phase is {:?}",
+                g.lifecycle_phase
+            ));
+        }
+        let id = format!("cap-h-{}", Uuid::new_v4());
+        g.active_handles.insert(
+            id.clone(),
+            ResourceHandleEntry {
+                handle_id: id.clone(),
+                capability_id: capability_id.to_string(),
+                generation_id: generation_id.to_string(),
+                kind: kind.to_string(),
+                active: true,
+            },
+        );
+        Ok(id)
+    }
+
+    pub fn is_handle_active(&self, handle_id: &str) -> bool {
+        self.inner
+            .lock()
+            .active_handles
+            .get(handle_id)
+            .is_some_and(|h| h.active)
+    }
+
+    /// Unified `AppLifecyclePhase` transition: leaving `Active` pauses/terminates active
+    /// media, audio, BT, location, and sensor handles so OS sessions never leak.
+    pub fn set_lifecycle_phase(&self, phase: AppLifecyclePhase) -> usize {
+        let mut g = self.inner.lock();
+        g.lifecycle_phase = phase;
+        if phase != AppLifecyclePhase::Active {
+            let mut deactivated = 0;
+            for h in g.active_handles.values_mut() {
+                if h.active {
+                    h.active = false;
+                    deactivated += 1;
+                }
+            }
+            return deactivated;
+        }
+        0
+    }
+
+    /// Drops all resource handles bound to an ended `App Generation` (on hot reload/restart).
+    pub fn teardown_generation(&self, generation_id: &str) -> usize {
+        let mut g = self.inner.lock();
+        let before = g.active_handles.len();
+        g.active_handles.retain(|_, h| h.generation_id != generation_id);
+        g.pending_prompts.retain(|p| p.generation_id != generation_id);
+        before - g.active_handles.len()
+    }
+}

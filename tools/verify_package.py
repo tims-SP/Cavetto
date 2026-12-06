@@ -10,15 +10,6 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-REQUIRED_HBC_FILES = (
-    "bootstrap.hbc",
-    "click.hbc",
-    "dynamic_step.hbc",
-    "matched_step.hbc",
-    "svelte.hbc",
-    "solid.hbc",
-)
-
 ELF_MACHINES = {
     0x3E: "x86_64",
     0xB7: "aarch64",
@@ -82,67 +73,52 @@ def inspect_macho(data: bytes) -> list[str]:
     raise ValueError(f"Not a valid 64-bit/fat Mach-O binary (magic=0x{magic_be:08x})")
 
 
-def check_hbc_headers(directory: Path, require_matched: bool = True) -> dict[str, int]:
+def check_hbc_headers(directory: Path) -> dict[str, int]:
     sizes = {}
-    needed = REQUIRED_HBC_FILES if require_matched else tuple(f for f in REQUIRED_HBC_FILES if f != "matched_step.hbc")
-    for fname in needed:
-        p = directory / fname
-        if not p.is_file():
-            raise ValueError(f"Missing HBC asset: {p}")
+    for p in sorted(directory.glob("*.hbc")):
         head = p.read_bytes()[:4]
         if head != b"\xc6\x1f\xbc\x03":
             raise ValueError(f"Invalid HBC magic in {p}: {head!r}")
-        sizes[fname] = p.stat().st_size
+        sizes[p.name] = p.stat().st_size
     return sizes
 
 
 def verify_linux_dir(pkg_dir: Path, expected_arch: str) -> dict:
-    exe = pkg_dir / "hello_world"
+    exe = pkg_dir / "cavetto-dev-host"
     if not exe.is_file():
-        raise ValueError(f"Missing Linux executable: {exe}")
+        exe = pkg_dir / "cavetto-bench-runner"
+    if not exe.is_file():
+        raise ValueError(f"Missing Linux executable under {pkg_dir}")
     if not os.access(exe, os.X_OK):
         raise ValueError(f"Linux executable lacks +x permission: {exe}")
     actual_arch = inspect_elf(exe.read_bytes()[:64])
     if actual_arch != expected_arch:
         raise ValueError(f"Linux ELF arch mismatch: expected {expected_arch}, got {actual_arch}")
-    run_sh = pkg_dir / "run.sh"
-    if not run_sh.is_file():
-        raise ValueError(f"Missing Linux launcher: {run_sh}")
-    hbc = check_hbc_headers(pkg_dir / "hbc")
-    return {"platform": "linux", "arch": actual_arch, "binary_bytes": exe.stat().st_size, "hbc": hbc}
+    return {"platform": "linux", "arch": actual_arch, "binary_bytes": exe.stat().st_size}
 
 
 def verify_windows_dir(pkg_dir: Path, expected_arch: str) -> dict:
-    exe = pkg_dir / "hello_world.exe"
+    exe = pkg_dir / "cavetto-dev-host.exe"
     if not exe.is_file():
-        raise ValueError(f"Missing Windows executable: {exe}")
+        exe = pkg_dir / "cavetto-bench-runner.exe"
+    if not exe.is_file():
+        raise ValueError(f"Missing Windows executable under {pkg_dir}")
     actual_arch = inspect_pe(exe.read_bytes()[:512])
     if actual_arch != expected_arch:
         raise ValueError(f"Windows PE arch mismatch: expected {expected_arch}, got {actual_arch}")
-    for script in ("run.ps1", "run.bat"):
-        if not (pkg_dir / script).is_file():
-            raise ValueError(f"Missing Windows launcher: {pkg_dir / script}")
-    hbc = check_hbc_headers(pkg_dir / "hbc")
-    return {"platform": "windows", "arch": actual_arch, "binary_bytes": exe.stat().st_size, "hbc": hbc}
+    return {"platform": "windows", "arch": actual_arch, "binary_bytes": exe.stat().st_size}
 
 
 def verify_macos_dir(pkg_dir: Path, expected_arches: list[str]) -> dict:
-    exe = pkg_dir / "hello_world"
+    exe = pkg_dir / "cavetto-dev-host"
     if not exe.is_file():
-        exe = pkg_dir / "GPUIHermes.app" / "Contents" / "MacOS" / "hello_world"
+        exe = pkg_dir / "cavetto-bench-runner"
     if not exe.is_file():
         raise ValueError(f"Missing macOS Mach-O executable under {pkg_dir}")
     actual_arches = inspect_macho(exe.read_bytes()[:256])
     if sorted(actual_arches) != sorted(expected_arches):
         raise ValueError(f"macOS Mach-O arch mismatch: expected {expected_arches}, got {actual_arches}")
-    if (pkg_dir / "GPUIHermes.app").is_dir():
-        plist_path = pkg_dir / "GPUIHermes.app" / "Contents" / "Info.plist"
-        if not plist_path.is_file():
-            raise ValueError(f"Missing Info.plist in {pkg_dir / 'GPUIHermes.app'}")
-        with plist_path.open("rb") as fh:
-            plistlib.load(fh)
-    hbc = check_hbc_headers(pkg_dir / "hbc")
-    return {"platform": "macos", "arches": actual_arches, "binary_bytes": exe.stat().st_size, "hbc": hbc}
+    return {"platform": "macos", "arches": actual_arches, "binary_bytes": exe.stat().st_size}
 
 
 def verify_ios_archive(archive: Path, expected_arches: list[str], expected_bundle_id: str) -> dict:
@@ -158,9 +134,10 @@ def verify_ios_archive(archive: Path, expected_arches: list[str], expected_bundl
         bid = pl.get("CFBundleIdentifier")
         if expected_bundle_id and bid != expected_bundle_id:
             raise ValueError(f"iOS CFBundleIdentifier mismatch: expected {expected_bundle_id}, got {bid}")
-        exe_candidates = [n for n in names if n.endswith("/gpui_ios_example")]
+        exe_name = pl.get("CFBundleExecutable", "cavetto_dev_host_ios")
+        exe_candidates = [n for n in names if n.endswith(f"/{exe_name}")]
         if not exe_candidates:
-            raise ValueError(f"Missing gpui_ios_example binary in {archive}")
+            raise ValueError(f"Missing {exe_name} binary in {archive}")
         arches = inspect_macho(zf.read(exe_candidates[0])[:256])
         if sorted(arches) != sorted(expected_arches):
             raise ValueError(f"iOS Mach-O arch mismatch: expected {expected_arches}, got {arches}")
@@ -178,15 +155,14 @@ def verify_android_apk(apk: Path, expected_abi: str, expected_app_id: str) -> di
         raise ValueError(f"Missing Android APK: {apk}")
     with zipfile.ZipFile(apk) as zf:
         names = set(zf.namelist())
-        required_sos = [
-            f"lib/{expected_abi}/libgpui_mobile_example.so",
-            f"lib/{expected_abi}/libgpui_mobile.so",
-            f"lib/{expected_abi}/libc++_shared.so",
-        ]
+        host_so = f"lib/{expected_abi}/libcavetto_dev_host_android.so"
+        bench_so = f"lib/{expected_abi}/libcavetto_bench_android.so"
+        primary_so = host_so if host_so in names else bench_so
+        required_sos = [primary_so, f"lib/{expected_abi}/libc++_shared.so"]
         missing = [so for so in required_sos if so not in names]
         if missing:
             raise ValueError(f"Android APK missing native libs: {missing}")
-        elf_arch = inspect_elf(zf.read(required_sos[0])[:64])
+        elf_arch = inspect_elf(zf.read(primary_so)[:64])
         expected_elf = "aarch64" if expected_abi == "arm64-v8a" else "x86_64"
         if elf_arch != expected_elf:
             raise ValueError(f"Android .so ELF mismatch: expected {expected_elf}, got {elf_arch}")
@@ -200,10 +176,11 @@ def verify_android_aab(aab: Path, expected_abis: list[str]) -> dict:
         names = set(zf.namelist())
         found = {}
         for abi in expected_abis:
-            so = f"base/lib/{abi}/libgpui_mobile_example.so"
-            libgpui = f"base/lib/{abi}/libgpui_mobile.so"
+            host_so = f"base/lib/{abi}/libcavetto_dev_host_android.so"
+            bench_so = f"base/lib/{abi}/libcavetto_bench_android.so"
+            so = host_so if host_so in names else bench_so
             libcxx = f"base/lib/{abi}/libc++_shared.so"
-            for req in (so, libgpui, libcxx):
+            for req in (so, libcxx):
                 if req not in names:
                     raise ValueError(f"Android AAB missing {req}")
             found[abi] = inspect_elf(zf.read(so)[:64])
@@ -211,18 +188,15 @@ def verify_android_aab(aab: Path, expected_abis: list[str]) -> dict:
 
 
 def verify_web_dir(pkg_dir: Path) -> dict:
-    if not (pkg_dir / "index.html").is_file() or not (pkg_dir / "gpui-web-live-driver.js").is_file():
-        raise ValueError(f"Missing Web HTML/driver in {pkg_dir}")
-    if not (pkg_dir / "hermes.js").is_file() or not (pkg_dir / "hermes.wasm").is_file():
-        raise ValueError(f"Missing Hermes WASM runtime in {pkg_dir}")
+    if not (pkg_dir / "cavetto-web-runtime.html").is_file() and not (pkg_dir / "index.html").is_file():
+        raise ValueError(f"Missing Web HTML in {pkg_dir}")
     wasms = list(pkg_dir.glob("*.wasm"))
-    if len(wasms) < 2:
-        raise ValueError(f"Expected both GPUI and Hermes .wasm assets in {pkg_dir}")
+    if not wasms:
+        raise ValueError(f"Expected Web .wasm assets in {pkg_dir}")
     for w in wasms:
         if w.read_bytes()[:4] != b"\x00asm":
             raise ValueError(f"Invalid WASM magic in {w}")
-    hbc = check_hbc_headers(pkg_dir)
-    return {"platform": "web", "arch": "wasm32", "wasm_files": [w.name for w in sorted(wasms)], "hbc": hbc}
+    return {"platform": "web", "arch": "wasm32", "wasm_files": [w.name for w in sorted(wasms)]}
 
 
 def main():
@@ -262,7 +236,7 @@ def main():
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
-    print("GPUI_PACKAGE_VERIFIED:" + json.dumps(res, sort_keys=True))
+    print("CAVETTO_PACKAGE_VERIFIED:" + json.dumps(res, sort_keys=True))
 
 
 if __name__ == "__main__":

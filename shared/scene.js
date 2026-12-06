@@ -61,10 +61,10 @@ function encodeUtf8Bytes(str){
 }
 export function flush(){
   const batch=ops;ops=[];
-  if(batch.length && globalThis.__GPUI_USE_BINARY__ && typeof globalThis.gpuiEmitBinary==="function"){
-    globalThis.gpuiEmitBinary(encodeUtf8Bytes(JSON.stringify(batch)));
-  }else if(typeof globalThis.gpuiEmit==="function"){
-    globalThis.gpuiEmit(JSON.stringify(batch));
+  if(batch.length && globalThis.__CAVETTO_USE_BINARY__ && typeof globalThis.cavettoEmitBinary==="function"){
+    globalThis.cavettoEmitBinary(encodeUtf8Bytes(JSON.stringify(batch)));
+  }else if(typeof globalThis.cavettoEmit==="function"){
+    globalThis.cavettoEmit(JSON.stringify(batch));
   }
   return batch;
 }
@@ -121,7 +121,7 @@ export function setListener(node,type,handler,enabled=true){
   if(!node.listeners[type])node.listeners[type]=new Set();
   const wasEnabled=node.listeners[type].size>0;
   if(enabled){
-    handler.__gpuiMeta={listenerId:listenerSeq++,generation};
+    handler.__cavettoMeta={listenerId:listenerSeq++,generation};
     node.listeners[type].add(handler);
   }else{
     node.listeners[type].delete(handler);
@@ -134,7 +134,7 @@ export function swapListener(node,type,prevHandler,nextHandler){
     const set=node.listeners[type];
     if(set&&set.has(prevHandler)){
       set.delete(prevHandler);
-      nextHandler.__gpuiMeta={listenerId:listenerSeq++,generation};
+      nextHandler.__cavettoMeta={listenerId:listenerSeq++,generation};
       set.add(nextHandler);
       return;
     }
@@ -153,16 +153,16 @@ export function dispatchHostEvent(payload){
   for(const ev of list){
     if(stopped||!ev)break;
     const evType=ev.eventType??ev.event_type??ev.type??"click";
-    if(evType==="__gpui_matched_init"&&typeof globalThis.__gpuiMatchedInit==="function"){
-      globalThis.__gpuiMatchedInit();
+    if(evType==="__cavetto_matched_init"&&typeof globalThis.__cavettoMatchedInit==="function"){
+      globalThis.__cavettoMatchedInit();
       continue;
     }
-    if(evType==="__gpui_matched_step"&&typeof globalThis.__gpuiMatchedStep==="function"){
-      globalThis.__gpuiMatchedStep(ev.sequence??ev.value??1);
+    if(evType==="__cavetto_matched_step"&&typeof globalThis.__cavettoMatchedStep==="function"){
+      globalThis.__cavettoMatchedStep(ev.sequence??ev.value??1);
       continue;
     }
-    if(evType==="__gpui_bench_step"&&typeof globalThis.__gpuiBenchStep==="function"){
-      globalThis.__gpuiBenchStep(ev.text??"",ev.sequence??0);
+    if(evType==="__cavetto_bench_step"&&typeof globalThis.__cavettoBenchStep==="function"){
+      globalThis.__cavettoBenchStep(ev.text??"",ev.sequence??0);
       continue;
     }
     const node=findByNumericId(ev.targetNodeId??ev.target_node_id)??(ev.publicId?findById(root,ev.publicId):null);
@@ -180,7 +180,7 @@ export function dispatchHostEvent(payload){
   }
   return true;
 }
-globalThis.__gpuiDispatchEvent=dispatchHostEvent;
+globalThis.__cavettoDispatchEvent=dispatchHostEvent;
 export function dispatchEvent(id,type="click"){
   const node=findById(root,id);
   if(!node)throw Error("Event target not found: "+id);

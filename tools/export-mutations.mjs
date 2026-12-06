@@ -11,7 +11,7 @@ for(const f of ["svelte","solid"]){
     .map(x=>JSON.parse(x.slice("UI_MUTATION_BATCH:".length)));
   const results=lines.filter(x=>x.startsWith("BENCH_RESULT:"))
     .map(x=>JSON.parse(x.slice("BENCH_RESULT:".length)));
-  if(results.length!==1 || batches.length<5 || !lines.includes("GPUI_SCENE_OK:"+f))
+  if(results.length!==1 || batches.length<5 || !lines.includes("CAVETTO_SCENE_OK:"+f))
     throw Error("missing genuine framework traces "+f);
   const r=results[0];
   const operations=batches.reduce((n,x)=>n+x.length,0);

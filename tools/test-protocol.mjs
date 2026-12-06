@@ -41,7 +41,7 @@ if(fs.existsSync("dist/svelte.js")&&fs.existsSync("dist/solid.js")){
       queueMicrotask:(cb)=>Promise.resolve().then(cb),
       setTimeout:(cb)=>{cb();return 0;}, clearTimeout:()=>{},
       requestAnimationFrame:(cb)=>{cb(Date.now());return 0;}, cancelAnimationFrame:()=>{},
-      gpuiEmit:(raw)=>batches.push(JSON.parse(raw)),
+      cavettoEmit:(raw)=>batches.push(JSON.parse(raw)),
     });
     ctx.globalThis=ctx;
     vm.runInContext(fs.readFileSync(file,"utf8"),ctx);
@@ -50,7 +50,7 @@ if(fs.existsSync("dist/svelte.js")&&fs.existsSync("dist/solid.js")){
     if(!benchLine)throw Error(file+" missing BENCH_RESULT");
     const bench=JSON.parse(benchLine.slice("BENCH_RESULT:".length));
     const beforeMatched=batches.length;
-    for(let s=1;s<=4;s++)await ctx.__gpuiMatchedStep(s);
+    for(let s=1;s<=4;s++)await ctx.__cavettoMatchedStep(s);
     const matchedBatches=batches.slice(beforeMatched);
     return {scene:bench.scene,matchedBatches};
   };
@@ -101,4 +101,4 @@ if(fs.existsSync("dist/svelte.js")&&fs.existsSync("dist/solid.js")){
     }
   }
 }
-console.log("GPUI_MUTATION_PROTOCOL_OK");
+console.log("CAVETTO_MUTATION_PROTOCOL_OK");

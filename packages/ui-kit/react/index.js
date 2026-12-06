@@ -1,5 +1,5 @@
 /**
- * GPUI UI Kit — React 19 adapter (`U8`) exporting all 66 cataloged components
+ * Cavetto UI Kit — React 19 adapter (`U8`) exporting all 66 cataloged components
  * sharing `packages/ui-kit/tokens.js` and Host Contract primitives (`react-reconciler`).
  */
 import React, { useState } from "react";

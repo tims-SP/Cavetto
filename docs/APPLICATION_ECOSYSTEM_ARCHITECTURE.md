@@ -3,7 +3,7 @@
 - **Status:** Proposed architecture; documentation only; implementation is not implied
 - **Scope:** Application identity, feature contracts, provider-owned operations and surfaces, application data models, in-runtime data exchange, and composition inside one GPUI Runtime Program
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](./BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
-- **Related runtime boundaries:** [Agent-Native GPUI Framework Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md), [Host-first Platform API](./PLATFORM_NATIVE_API_DESIGN.md), [Network Gateway](./NETWORK_GATEWAY_DESIGN.md), [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md), [GPUI UI Kit](./ui-kit/README.md)
+- **Related runtime boundaries:** [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Host-first Platform API](./PLATFORM_NATIVE_API_DESIGN.md), [Network Gateway](./NETWORK_GATEWAY_DESIGN.md), [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md), [Cavetto UI Kit](./ui-kit/README.md)
 - **Task/Event contract:** [Application Task & Event Delivery Design](./APPLICATION_TASK_EVENT_DESIGN.md)
 
 ## 1. Purpose
@@ -794,7 +794,7 @@ This design adds application-level contracts; it does not replace existing Runti
 |---|---|
 | Rust + GPUI + Hermes | Remains the host execution foundation |
 | Framework adapters and Shared Scene | Providers retain framework state; separate roots are composed by the Host |
-| GPUI Framework Host Renderer | Owns actual layout, input, focus, and rendering of composed UI roots |
+| Cavetto GPUI Host Renderer | Owns actual layout, input, focus, and rendering of composed UI roots |
 | UI Kit | Supplies host-owned primitives and design-system components; it is not the provider business UI |
 | Host Capability Registry | Owns OS/device/browser-host/network capability admission |
 | Dynamic Permission Engine | May provide reusable low-level policy machinery; application Feature authorization remains a distinct domain |
@@ -989,8 +989,8 @@ Do not resolve these by adding a generic platform abstraction before a concrete 
 - [Built-in Foundation Applications & Open Application Ecosystem Plan](./BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - [Host-first Platform API & Capability Authorization](./PLATFORM_NATIVE_API_DESIGN.md)
 - [Network Gateway](./NETWORK_GATEWAY_DESIGN.md)
-- [Agent-Native GPUI Framework Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
+- [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md)
 - [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md)
-- [Development Runtime](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- [Development Runtime](./DEV_RUNTIME_DESIGN.md)
 - [Persistent Evidence Store](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
-- [GPUI UI Kit](./ui-kit/README.md)
+- [Cavetto UI Kit](./ui-kit/README.md)

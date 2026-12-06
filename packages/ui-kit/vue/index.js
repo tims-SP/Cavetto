@@ -1,5 +1,5 @@
 /**
- * GPUI UI Kit — Vue 3 adapter (`U7`) exporting all 66 cataloged components
+ * Cavetto UI Kit — Vue 3 adapter (`U7`) exporting all 66 cataloged components
  * sharing `packages/ui-kit/tokens.js` and Host Contract primitives (`@vue/runtime-core`).
  */
 import { defineComponent, h, ref, computed } from "vue";

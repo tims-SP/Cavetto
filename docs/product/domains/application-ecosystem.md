@@ -75,9 +75,9 @@ Feature IDs will be assigned only after each behavior has an independent scope a
 - [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 - [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
 - [Host-first Platform API & Capability Authorization](../../PLATFORM_NATIVE_API_DESIGN.md)
-- [GPUI Framework Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
-- [GPUI UI Kit Architecture](../../ui-kit/README.md)
-- [Development Runtime Design](../../DEVELOPMENT_RUNTIME_DESIGN.md)
+- [Cavetto GPUI Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
+- [Cavetto UI Kit Architecture](../../ui-kit/README.md)
+- [Development Runtime Design](../../DEV_RUNTIME_DESIGN.md)
 
 ## 5. Promotion Rule
 

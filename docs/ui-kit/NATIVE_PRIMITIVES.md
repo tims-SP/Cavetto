@@ -1,4 +1,4 @@
-# GPUI UI Kit — Native Primitive Requirements
+# Cavetto UI Kit — Native Primitive Requirements
 
 - **Status:** Draft requirements; implementation remains owned by the relevant Host/Scene/Input features.
 - **Owner:** `DOM-UIK`

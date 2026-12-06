@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify an actual macOS screenshot contains the rendered GPUI framework scene.
+"""Verify an actual macOS screenshot contains the rendered Cavetto scene.
 
 This is a pixel and real-window acceptance gate; timing is validated separately.
 """
@@ -15,7 +15,7 @@ if w<800 or h<600:
 std=ImageStat.Stat(im).stddev
 if max(std)<8:
     raise SystemExit(f"Mac desktop appears blank: {std}")
-# Sample the imported GPUI scene's known light-blue background, which should
+# Sample the Cavetto scene's known light-blue background, which should
 # occupy a substantial fraction of the app window (not simply a mac wallpaper).
 target=(241,245,251)
 hits=0
@@ -25,5 +25,5 @@ for y in range(25,h-25,8):
         if max(abs(a-b) for a,b in zip(color,target)) <= 4:
             hits+=1
 if hits<800:
-    raise SystemExit(f"No large GPUI-colored content area: matching grid cells={hits}")
-print(f"GPUI_MACOS_REAL_WINDOW_PIXELS_PASS:{p.name}:{w}x{h}:background_hits={hits}")
+    raise SystemExit(f"No large Cavetto-colored content area: matching grid cells={hits}")
+print(f"CAVETTO_MACOS_REAL_WINDOW_PIXELS_PASS:{p.name}:{w}x{h}:background_hits={hits}")

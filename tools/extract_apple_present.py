@@ -10,13 +10,19 @@ import importlib.util
 _PREFIX = "GPUI_APPLE_PRESENT_PROBE:"
 
 
-def _load_replay_extractor():
-    path = Path(__file__).resolve().with_name("extract-gpui-replay.py")
-    spec = importlib.util.spec_from_file_location("extract_gpui_replay", path)
-    mod = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(mod)
-    return mod
+def _extract_replay_record(raw_log: str, framework: str) -> dict:
+    prefix = "CAVETTO_REPLAY_BENCH_RESULT:"
+    records: list[dict] = []
+    for line in raw_log.splitlines():
+        if prefix not in line:
+            continue
+        payload = line[line.index(prefix) + len(prefix):].strip()
+        rec = json.loads(payload)
+        if rec.get("framework") == framework:
+            records.append(rec)
+    if not records:
+        raise ValueError(f"no {prefix} entry found for framework={framework}")
+    return records[-1]
 
 
 def extract_present_probe(raw_log: str) -> dict:
@@ -59,7 +65,7 @@ def build_present_probe_report(
     target_triple: str,
     commit_sha: str,
 ) -> dict:
-    replay = _load_replay_extractor().extract(raw_log, framework)
+    replay = _extract_replay_record(raw_log, framework)
     present = extract_present_probe(raw_log)
     t2_t3 = replay["latency_layers"]["t2_to_t3_render_body_us"]
     t0_t3 = replay["latency_layers"]["t0_to_t3_jsi_to_render_complete_us"]
@@ -124,7 +130,7 @@ def main() -> None:
     args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     p = report["metal_present_probe"]
     print(
-        f"GPUI_T4_PROBE_VERIFIED:{args.platform}:{args.framework} "
+        f"CAVETTO_T4_PROBE_VERIFIED:{args.platform}:{args.framework} "
         f"gpu_cb={p['gpu_completed_callbacks']} "
         f"present_cb={p['presented_callbacks']} "
         f"draw_to_gpu_p50={p['draw_to_gpu_complete_us']['p50_us']}us "

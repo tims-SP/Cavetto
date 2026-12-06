@@ -27,4 +27,4 @@ Owns real GPUI host input normalization (pointer, keyboard, text/IME, focus, scr
 - [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md) (Sections 5–6)
 - [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](../../GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - [`schemas/gcp/0.1/event.schema.json`](../../../schemas/gcp/0.1/event.schema.json)
-- [`AGENT_GUI_RUNTIME_PLAN.md`](../../AGENT_GUI_RUNTIME_PLAN.md) (`P2`, `P3`)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P2`, `P3`)

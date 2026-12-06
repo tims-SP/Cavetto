@@ -66,7 +66,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         {"schema", "version", "domains", "components", "contracts", "features"},
         "catalog",
     )
-    if catalog["schema"] != "gpui-docs-catalog/0.1":
+    if catalog["schema"] != "cavetto-docs-catalog/0.1":
         raise ValueError(f"unsupported catalog schema: {catalog['schema']!r}")
     if not isinstance(catalog["version"], str) or not VERSION_RE.match(catalog["version"]):
         raise ValueError(f"invalid catalog version: {catalog['version']!r}")
@@ -391,9 +391,9 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
     lines: list[str] = [
         "<!-- GENERATED FROM docs/product/catalog.json BY tools/docs_catalog.py — DO NOT EDIT -->",
         "",
-        "# GPUI Runtime Lab — Feature Catalog",
+        "# Cavetto — Feature Catalog",
         "",
-        "This file is a read-only human summary generated from [`docs/product/catalog.json`](./catalog.json) (`gpui-docs-catalog/0.1`).",
+        "This file is a read-only human summary generated from [`docs/product/catalog.json`](./catalog.json) (`cavetto-docs-catalog/0.1`).",
         "To add or update features, edit [`catalog.json`](./catalog.json) and run `python3 tools/docs_catalog.py --generate`.",
         "",
         "## Summary",
