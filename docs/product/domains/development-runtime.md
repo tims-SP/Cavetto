@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns live development session lifecycle, App Generation and Observer/Controller/Owner lease governance, bounded read-only Object Inspection, framework-specific inspection adapters, registered Application Debug Providers with watch/diff, and Hermes active-scope debugging (strictly gated by `D0` feasibility proof).
+Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session lifecycle, App Generation and Observer/Controller/Owner lease governance, bounded Object Inspection, framework inspection adapters, Application Debug Providers with watch/diff, Hermes scope debugging where feasible, and planned Motion Graph/snapshot inspection and control. The Motion Engine itself belongs to Cavetto Runtime, not Dev Runtime.
 
 ## 2. Explicit Non-Goals
 
@@ -22,12 +22,18 @@ Owns live development session lifecycle, App Generation and Observer/Controller/
 - `FTR-DEV-003`: Svelte, Solid, and future Vue/React Inspection Adapters normalizing component/reactive state (`D2`).
 - `FTR-DEV-004`: Registered JS/Rust Application Debug Providers with snapshots, watch, diff, and bounded history (`D3`).
 
+### Motion Inspection & Evaluation (candidate capability)
+- Motion Inspector exposes the Runtime Motion Graph, per-track snapshots, source mappings, lifecycle events, and Presentation Snapshot references.
+- Motion Evaluator compares explicit MotionSpec constraints with independent engine and Host presentation evidence.
+- These are DevTools capabilities over the same Runtime engine, not a second motion state store or execution algorithm. See [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md).
+
 ### Execution Scope Debugging
 - `FTR-DEV-005`: Pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` scope inspection, pause/step control, and source mapping (`D0`, `D8`, `RD0–RD5`).
 
 ## 4. Authoritative Contracts & References
 
 - [`DEVELOPMENT_RUNTIME_DESIGN.md`](../../DEVELOPMENT_RUNTIME_DESIGN.md)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
 - [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](../../D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](../../D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
