@@ -48,13 +48,13 @@ The accepted P0 direction is recorded in [Design Philosophy](PHILOSOPHY.md).
 | Phase | Document | Responsibility | Status |
 |---|---|---|---|
 | P0 | [PHILOSOPHY.md](PHILOSOPHY.md) | Design philosophy, precedence, product scope, platform boundaries | Accepted direction; recorded |
-| P1 | [VISUAL_LANGUAGE.md](VISUAL_LANGUAGE.md) | Geometry, color semantics, typography, icons, spacing, surfaces | Planned |
-| P1 | [TOKENS.md](TOKENS.md) | Semantic token taxonomy, themes, scales, and implementation mapping | Planned |
-| P2 | [INTERACTION_MODEL.md](INTERACTION_MODEL.md) | Input capabilities, semantic actions, interaction states, gesture conflicts | Planned |
-| P2 | [PLATFORM_ADAPTATION.md](PLATFORM_ADAPTATION.md) | Desktop, tablet, mobile, TV, and system behavior adaptations | Planned |
-| P3 | [MOTION.md](MOTION.md) | Motion principles, duration/easing/spring tokens, transitions, gesture motion | Planned |
-| P4 | [COMPONENT_GUIDELINES.md](COMPONENT_GUIDELINES.md) | Component anatomy, variants, states, accessibility, adaptive presentation | Planned |
-| P5 | [VALIDATION_PLAN.md](VALIDATION_PLAN.md) | Reference samples, device matrix, visual and interaction acceptance | Planned |
+| P1 | `VISUAL_LANGUAGE.md` | Geometry, color semantics, typography, icons, spacing, surfaces | Planned |
+| P1 | `TOKENS.md` | Semantic token taxonomy, themes, scales, and implementation mapping | Planned |
+| P2 | `INTERACTION_MODEL.md` | Input capabilities, semantic actions, interaction states, gesture conflicts | Planned |
+| P2 | `PLATFORM_ADAPTATION.md` | Desktop, tablet, mobile, TV, and system behavior adaptations | Planned |
+| P3 | `MOTION.md` | Motion principles, duration/easing/spring tokens, transitions, gesture motion | Planned |
+| P4 | `COMPONENT_GUIDELINES.md` | Component anatomy, variants, states, accessibility, adaptive presentation | Planned |
+| P5 | `VALIDATION_PLAN.md` | Reference samples, device matrix, visual and interaction acceptance | Planned |
 
 A listed planned document is a roadmap entry, not a claim that the file or specification already exists.
 
