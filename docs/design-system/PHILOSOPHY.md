@@ -239,7 +239,7 @@ The motion system must be:
 - **Interruptible:** non-essential motion does not block the next action.
 - **Accessible:** reduced-motion preferences are respected, and meaning is not conveyed by motion alone.
 
-Motion durations, easing curves, springs, gesture thresholds, and per-component recipes are not defined here. They belong to the dedicated Motion specification and must be validated with real components and devices.
+Motion durations, easing curves, springs, gesture thresholds, and per-component recipes are not defined here. They belong to the dedicated [P3 Motion specification](README.md#4-specification-map) and must be validated with real components and devices. The separate [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) document defines execution, inspection, testing, and diagnostics; it does not define visual token values.
 
 ## 10. Product and Application Scope
 
