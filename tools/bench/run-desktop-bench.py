@@ -108,8 +108,12 @@ def run_linux_xvfb(bin_path: Path, fw: str, out_json: Path, screenshot_dir: Path
 
 
 def run_native_desktop(bin_path: Path, fw: str, out_json: Path) -> dict:
+    env = os.environ.copy()
+    if platform.system() == "Darwin":
+        env.setdefault("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", "1")
     out = subprocess.check_output(
         [str(bin_path), "--out", str(out_json), "--hold-ms", "0"],
+        env=env,
         text=True,
         timeout=120,
     )

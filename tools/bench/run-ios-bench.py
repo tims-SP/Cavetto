@@ -44,6 +44,7 @@ def find_booted_or_available_iphone() -> str:
 def build_ios_app(fw: str, pkg_root: Path, profile: str) -> tuple[Path, str]:
     target = "aarch64-apple-ios-sim"
     env = os.environ.copy()
+    env.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "16.0")
     hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
     assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
     env["GPUI_BENCH_HBC"] = str(hbc_abs)
