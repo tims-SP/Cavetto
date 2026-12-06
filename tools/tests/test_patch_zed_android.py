@@ -39,7 +39,7 @@ class TestPatchZedAndroid(unittest.TestCase):
             self.assertIn("pub fn new_with_backends<", ren_src)
 
             plat_toml = (root / "crates/gpui_platform/Cargo.toml").read_text(encoding="utf-8")
-            self.assertIn("cavetto_gpui_android_backend", plat_toml)
+            self.assertIn("cavetto-gpui-android-backend", plat_toml)
 
             plat_rs = (root / "crates/gpui_platform/src/gpui_platform.rs").read_text(encoding="utf-8")
             self.assertIn('target_os = "android" => cavetto_gpui_android_backend::current_platform(headless)', plat_rs)
