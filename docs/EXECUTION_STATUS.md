@@ -56,3 +56,18 @@ Full two-tier `.github/workflows/gpui-cross-platform-runtime.yml` acceptance on 
 | `gate2-windows-latest-win32-dx11` | Windows Win32/DX11 (`amd64`) | Windows 9 cells (`4-fw` full/bench + `uikit` + 20× replay) | PASS (`4m12s`) |
 | `gate2-android-kvm-avd-gpui-android` | Android KVM AVD `x86_64` + `arm64-v8a` NDK (`gpui_android`) | Android 5 cells (`4-fw` + `uikit` + real `adb input tap` smoke + `mobile_sandbox_sqlite`) | PASS (`6m53s`) |
 | `gate2-collect-standard-baseline-and-gate` | All 6 Platforms aggregated (`43` cells) | [`tools/collect_standard_baseline.py`](../tools/collect_standard_baseline.py) schema, 6-platform coverage, `T4 = null`, and tiered regression gate | PASS (`10s`) |
+
+- Note: Following the 4-framework UIKit & renderer alignment (`360/360/360/360` settings theme toggle op parity across `solid`, `svelte`, `vue`, and `react`), all 43 standardized functional cells were updated in [`benchmarks/results/standard-baseline.json`](../benchmarks/results/standard-baseline.json) and [`benchmarks/results/README.md`](../benchmarks/results/README.md) from CI Run [`47661156251`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/47661156251) (with all 4 live platform jobs passing again in Run [`47664606664`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/47664606664)).
+
+## P11 Dedicated 24-Package Standalone Release Performance Suite (CI Run `47664606635`)
+
+Full `.github/workflows/gpui-performance-suite.yml` acceptance on CI Run [`47664606635`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/47664606635) (`main` commit `0d9415251b36f32e76f6593e45e344d35a515277`) passed `5/5` jobs (`0` hard violations, `0` soft warnings across `24/24` completely independent Release packages — stripped of dev RPC/Inspector/debugger and bundling 1 production-minified framework HBC/WASM per artifact — recorded in [`benchmarks/results/perf-baseline.json`](../benchmarks/results/perf-baseline.json) and [`benchmarks/results/PERFORMANCE_REPORT.md`](../benchmarks/results/PERFORMANCE_REPORT.md), with `t4_gpu_present_latency_ms = null`):
+
+| Job | Standalone Packages (`4` fw/platform) | Benchmark Scope | Result |
+|---|---|---|---|
+| `perf-linux-xvfb-and-web-chrome` | `gpui-bench-{solid,svelte,vue,react}` (`x86_64`, `bench-release`) + 4 `gpui_web` WASM/JS bundles (`wasm32`) | Package/HBC sizes, cold start, native/WASM RSS, 2-round warmup, 7 list ops + `uikit_theme_toggle` + `immediate_burst_120`, separated `T0→T1`/`T1→T2`/`T2→T3`/`T0→T3`, non-blank screenshots | PASS (`6m33s`) |
+| `perf-macos-15-and-ios-sim` | 4 `macos/aarch64` binaries (`bench-release`) + 4 iOS Simulator `.app` bundles (`gpui_ios` `aarch64-apple-ios-sim`) | All 8 Apple Release packages measured with `CVDisplayLink` / Metal simulator render loop & Mach `task_info` RSS | PASS (`26m13s`) |
+| `perf-windows-dx11` | 4 `windows/x86_64` DX11 `.exe` binaries (`bench-release`) | Package/HBC sizes, cold start, `K32GetProcessMemoryInfo` RSS, 7 list ops + UIKit + burst | PASS (`5m10s`) |
+| `perf-android-kvm-avd-apks` | 4 flavor Release APKs (`solidRelease`, `svelteRelease`, `vueRelease`, `reactRelease` on `gpui_android` `x86_64` KVM AVD) | APK sizes, cold start, `/proc/self/statm` RSS, logcat chunked JSON extraction & screenshot check | PASS (`9m44s`) |
+| `collect-24pkg-perf-baseline-and-gate` | All 6 Platforms × 4 Frameworks (`24` cells) | [`tools/collect_perf_baseline.py`](../tools/collect_perf_baseline.py) silent-drop guard (`update_10th == 100`, `uikit >= 9`), `dropped_or_overwritten == 0`, strict `T4 = null`, and gate verification | PASS (`11s`) |
+
