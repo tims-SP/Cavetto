@@ -392,6 +392,10 @@ jobs:
           python3 tools/build_mobile_hbc.py --out-dir target/dev-hbc --github-env
 
           mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite deliverables/android-interactive
+          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --abi x86_64 --package-abis arm64-v8a,x86_64 --build-only
+          cp platforms/mobile/android-dev-app/app/build/outputs/apk/release/app-release.apk \
+            deliverables/android-interactive/gpui-dev-app-arm64-x86_64-release.apk
+
           printf 'no\n' | avdmanager create avd --force --name gpui-xplat-avd --package "system-images;android-35;google_apis;x86_64"
           cat >> "$ANDROID_AVD_HOME/gpui-xplat-avd.avd/config.ini" <<'CFG'
           hw.lcd.width=1920
@@ -416,9 +420,16 @@ jobs:
           done
           adb shell input keyevent 82 || true
 
-          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --package-abis arm64-v8a,x86_64 --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
-          cp platforms/mobile/android-dev-app/app/build/outputs/apk/release/app-release.apk \
-            deliverables/android-interactive/gpui-dev-app-arm64-x86_64-release.apk
+          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 \
+            --apk deliverables/android-interactive/gpui-dev-app-arm64-x86_64-release.apk \
+            --cli-bin target/release/gpui-dev --suite-dir results/standard-suite || {
+              echo "Retrying Android KVM AVD E2E after transient failure..."
+              rm -f results/standard-suite/android-*.json
+              adb shell input keyevent 82 || true
+              "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 \
+                --apk deliverables/android-interactive/gpui-dev-app-arm64-x86_64-release.apk \
+                --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
+            }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

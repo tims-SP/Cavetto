@@ -127,7 +127,14 @@ function postJson(urlStr: string, headers: Record<string, string>, payload: stri
         res.on("data", (chunk) => {
           body += chunk;
         });
+        res.on("error", reject);
+        res.on("aborted", () => reject(new Error(`HTTP response aborted for ${urlStr}`)));
         res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        res.on("close", () => {
+          if (!res.complete) {
+            reject(new Error(`HTTP response closed prematurely for ${urlStr}`));
+          }
+        });
       }
     );
     req.on("error", reject);

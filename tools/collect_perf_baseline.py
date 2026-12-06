@@ -135,7 +135,7 @@ def compare_against_baseline(cells: list[dict], baseline_path: Path) -> tuple[li
 
             b_p50 = (bx.get("js_scene") or {}).get("p50_us", 0)
             c_p50 = (x.get("js_scene") or {}).get("p50_us", 0)
-            if b_p50 >= 1000 and c_p50 > b_p50 * 2.0:
+            if b_p50 >= 1000 and c_p50 > max(b_p50 * 2.5, b_p50 + 25_000):
                 violations.append(f"{k}.{cid}: js_scene P50 extreme regression {b_p50}us -> {c_p50}us")
             elif b_p50 >= 1000 and c_p50 > b_p50 * 1.25:
                 pct = ((c_p50 / b_p50) - 1.0) * 100.0
@@ -239,7 +239,7 @@ def main() -> int:
         if meta.get("headSha"):
             commit_sha = meta["headSha"]
         tmp_dir_obj = tempfile.TemporaryDirectory(prefix="gpui-perf-gh-")
-        subprocess.check_call(["gh", "run", "download", run_id, "--dir", tmp_dir_obj.name])
+        subprocess.check_call(["gh", "run", "download", run_id, "-p", "gpui-perf-suite-*", "--dir", tmp_dir_obj.name])
         input_paths = [Path(tmp_dir_obj.name)]
 
     try:

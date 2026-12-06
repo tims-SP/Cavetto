@@ -222,6 +222,7 @@ def main() -> int:
     ap.add_argument("--steps", type=int, default=15)
     ap.add_argument("--replays", type=int, default=20)
     ap.add_argument("--apk", default=None, help="Prebuilt APK path (skips cargo-ndk/gradle build if supplied)")
+    ap.add_argument("--build-only", action="store_true", help="Only build APK and exit before adb install/E2E")
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--out-dir", default="results/android-e2e")
     ap.add_argument("--suite-dir", default="results/standard-suite")
@@ -273,6 +274,9 @@ def main() -> int:
         apk_path = android_proj / "app/build/outputs/apk/release/app-release.apk"
 
     assert apk_path.is_file(), f"Missing APK at {apk_path}"
+    if args.build_only:
+        print(f"ANDROID_INTERACTIVE_APK_BUILT:{apk_path}:bytes={apk_path.stat().st_size}")
+        return 0
     pkg_id = "dev.gpui.devapp"
     activity = ".GpuiDevActivity"
     subprocess.run(["adb", "uninstall", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
