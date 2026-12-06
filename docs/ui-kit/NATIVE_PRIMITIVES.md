@@ -115,6 +115,8 @@ Reuse GPUI native drawing/resource support for:
 
 Do not build a general CSS effects engine as a prerequisite for the component kit.
 
+Advanced compositor, GPU effect, subtree-transform and mask requirements are tracked by the [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md). Those rendering primitives are owned by `DOM-SCN`; the UI Kit consumes them through the Host Contract and must not implement a parallel rendering pipeline.
+
 ## 4. Cross-Cutting Invariants
 
 1. Shared Scene remains the only retained logical node tree.
