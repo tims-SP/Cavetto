@@ -24,6 +24,9 @@ Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding
 - `FTR-SCN-003`: Revision-pinned GPUI prepaint/layout bounds index in window-logical coordinates.
 - `FTR-SCN-004`: Framework-neutral semantic projection (`GCP 0.1`) supporting role, name, label, testId, and control states.
 
+### Rendering Capabilities & Visual Effects (candidate backlog)
+- [Cavetto Rendering Capability & Visual Effects Roadmap](../../RENDERING_CAPABILITY_ROADMAP.md): P0 pinned-GPUI audit and Host mappings; P1 compositor/effect/geometry foundations; P2 common effects; P3 advanced refinements. This work is owned by `DOM-SCN`; `DOM-UIK` consumes the capabilities. Permanent `FTR-*` entries are created only after independent acceptance criteria and dependencies are established.
+
 ## 4. Authoritative Contracts & References
 
 - [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md)
