@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Official Zed v1.30.2 `gpui_android` KVM Android 35 Emulator Agent GUI Runtime E2E Runner.
+"""Official Zed v1.30.2 `gpui_android` KVM Android 35 Thin Launcher -> Unified TS Suite.
 
-Verifies on Android 35 AVD (`x86_64` + optional `arm64-v8a` build check):
-- `gpui-android-dev-app` (`crates/gpui_android` + `gpui_wgpu` + `gpui-framework-host` + `AgentRuntimeCore` + `SqliteEvidenceStore` + `Hermes`)
-- All 4 frameworks (`solid`, `svelte`, `vue`, `react`) + 66-component `uikit-showcase`
-- `adb forward` + `gpui-dev` CLI (`status` DB5 `mobile_sandbox_sqlite`, `acquire`, `observe`, `query`, `act`, `cap list`, `reload`, `scenario`)
-- Real Android OS touch tap (`adb shell input tap`) computed from GPUI prepaint `BoundsRect`
-- Real Android framebuffer PNG verification via `adb exec-out screencap -p` + Pillow
+Verifies on Android 35 AVD (`x86_64` + optional `arm64-v8a` NDK build):
+1. Builds `gpui-android-dev-app` + APK and installs onto Android AVD via `adb`
+2. Waits for `gpui_android: draw ok=true` + window focus
+3. Captures `adb exec-out screencap -p` (`max_stddev > 1.0`)
+4. Executes real OS touch (`adb shell input tap`) Smoke test verifying `sceneRevision` advances
+5. Delegates L4/L5/L6 verification + 20x replay + latency/bench collection to
+   `tests/ts/run-runtime-suite.ts` (`results/standard-suite/android-<abi>-<fw>-full.json`)
 """
 
 import argparse
@@ -16,7 +17,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from PIL import Image, ImageStat
@@ -51,8 +51,12 @@ def run_framework(
     pkg_id: str,
     activity: str,
     framework: str,
+    abi: str,
     tls: bool,
+    replays: int,
+    steps: int,
     out_dir: Path,
+    suite_dir: Path,
 ) -> dict:
     host_port = free_port()
     token = "local-dev-token"
@@ -113,7 +117,6 @@ def run_framework(
         acq = run_cli(cli_bin, endpoint, token, None, "acquire", "--role", "controller")
         epoch = acq["data"]["lease_epoch"]
 
-        # Wait for GPUI WgpuRenderer prepaint bounds
         tap_target = "tab-overlays-btn" if framework == "uikit" else "theme-toggle-btn"
         bounds = None
         for _ in range(80):
@@ -125,7 +128,6 @@ def run_framework(
             time.sleep(0.15)
         assert bounds is not None, f"Timed out waiting for GPUI Android prepaint bounds on '{tap_target}'"
 
-        # Wait until GLES/Vulkan first frame has finished presenting and GpuiDevActivity holds focus
         for _ in range(120):
             log_fh.flush()
             log_txt = log_path.read_text(encoding="utf-8", errors="ignore")
@@ -139,7 +141,6 @@ def run_framework(
                     break
             time.sleep(0.25)
 
-        # Capture screenshot dimensions to map logical bounds -> physical device pixels for `adb shell input tap`
         png_path = out_dir / f"android-{framework}.png"
         with open(png_path, "wb") as pf:
             subprocess.check_call(["adb", "exec-out", "screencap", "-p"], stdout=pf)
@@ -148,7 +149,6 @@ def run_framework(
         obs_before = run_cli(cli_bin, endpoint, token, epoch, "observe")
         rev_before = obs_before["data"]["sceneRevision"]
 
-        # Scale logical DP bounds -> device px using GCP root bounds or `adb shell wm density`
         root_b = (obs_before["data"].get("gcp", {}).get("root") or {}).get("bounds") or {}
         if root_b.get("width", 0) > 0:
             scale_x = float(png_stats["width"]) / float(root_b["width"])
@@ -162,8 +162,7 @@ def run_framework(
         tap_x = int(round((bounds["x"] + bounds["width"] / 2.0) * scale_x))
         tap_y = int(round((bounds["y"] + bounds["height"] / 2.0) * scale_x))
         assert 0 <= tap_x < png_stats["width"] and 0 <= tap_y < png_stats["height"], (
-            f"Computed tap ({tap_x},{tap_y}) is outside Android framebuffer {png_stats['width']}x{png_stats['height']} "
-            f"(bounds={bounds}, scale={scale_x})"
+            f"Computed tap ({tap_x},{tap_y}) is outside Android framebuffer {png_stats['width']}x{png_stats['height']}"
         )
 
         tapped_ok = False
@@ -179,53 +178,29 @@ def run_framework(
                 break
         assert tapped_ok, f"Real Android `input tap` at ({tap_x},{tap_y}) did not trigger Scene revision change!"
 
+        # Reload cleanly so TS suite verifies full UIKit/Settings flow from pristine state
         if framework == "uikit":
-            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "showcase-overlays-panel")["ok"]
-            assert run_cli(cli_bin, endpoint, token, epoch, "act", "showcase-open-dialog-btn", "--action", "click")["ok"]
-            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "showcase-dialog")["ok"]
-            assert run_cli(cli_bin, endpoint, token, epoch, "act", "showcase-close-dialog-btn", "--action", "click")["ok"]
-        else:
-            caps = run_cli(cli_bin, endpoint, token, epoch, "cap", "list")
-            cap_ids = {c["descriptor"]["id"]: c["support"] for c in caps["data"]["capabilities"]}
-            assert "os.health" in cap_ids, f"missing os.health in Android caps: {cap_ids}"
-            assert cap_ids.get("media.camera", {}).get("status") == "unsupported", f"expected honest unsupported camera: {cap_ids}"
+            run_cli(cli_bin, endpoint, token, epoch, "reload")
 
-            rel = run_cli(cli_bin, endpoint, token, epoch, "reload")
-            assert rel["ok"] and rel["data"]["new_generation"] == "gen-2", f"Android hot reload failed: {rel}"
-
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
-                json.dump({
-                    "scenario": {
-                        "scenario_id": f"android-avd-settings-{framework}",
-                        "scenario_version": "0.1.0",
-                        "description": "Android KVM AVD Settings save retry verification",
-                        "lifecycle_policy": "reset_fixture",
-                        "steps": [
-                            {"action": "click", "target_id": "save-settings-btn"},
-                            {"action": "click", "target_id": "retry-save-btn"},
-                        ],
-                        "assertions": [
-                            {"assertion_id": "toast-ok", "target_id": "saved-toast", "kind": "element_exists", "expected": True}
-                        ],
-                    }
-                }, tf)
-                sc_path = tf.name
-            try:
-                sc_res = run_cli(cli_bin, endpoint, token, epoch, "scenario", sc_path)
-                assert sc_res["ok"] and sc_res["data"]["outcome"] == "passed", f"Android scenario failed: {sc_res}"
-            finally:
-                os.unlink(sc_path)
-
-        return {
-            "ok": True,
-            "os": "android",
-            "gpui_backend": "official-zed-v1.30.2-gpui_android",
-            "framework": framework,
-            "tls": tls,
-            "db5_backend": db5["backend"],
-            "real_input_tap": [tap_x, tap_y],
-            "screenshot": png_stats,
-        }
+        smoke_info = {"real_input_tap": [tap_x, tap_y], "screenshot": png_stats}
+        out_json = suite_dir / f"android-{abi}-{framework}-full.json"
+        subprocess.check_call([
+            "node",
+            "tools/run-ts.mjs",
+            "tests/ts/run-runtime-suite.ts",
+            "--endpoint", endpoint,
+            "--token", token,
+            "--framework", framework,
+            "--mode", "full",
+            "--platform", "android",
+            "--arch", abi,
+            "--backend", "official-zed-v1.30.2-gpui_android",
+            "--steps", str(steps),
+            "--replays", str(replays if framework != "uikit" else 0),
+            "--smoke-json", json.dumps(smoke_info),
+            "--out", str(out_json),
+        ])
+        return json.loads(out_json.read_text(encoding="utf-8"))
     finally:
         subprocess.run(["adb", "shell", "am", "force-stop", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["adb", "forward", "--remove", f"tcp:{host_port}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -243,13 +218,18 @@ def main() -> int:
     ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
+    ap.add_argument("--steps", type=int, default=15)
+    ap.add_argument("--replays", type=int, default=20)
     ap.add_argument("--apk", default=None, help="Prebuilt APK path (skips cargo-ndk/gradle build if supplied)")
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--out-dir", default="results/android-e2e")
+    ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    suite_dir = Path(args.suite_dir)
+    suite_dir.mkdir(parents=True, exist_ok=True)
     cli_bin = args.cli_bin or ("target/release/gpui-dev" if Path("target/release/gpui-dev").exists() else "target/debug/gpui-dev")
 
     apk_path = Path(args.apk) if args.apk else None
@@ -306,7 +286,8 @@ def main() -> int:
 
     frameworks = ("solid", "svelte", "vue", "react", "uikit") if args.all else (args.framework,)
     for fw in frameworks:
-        res = run_framework(cli_bin, pkg_id, activity, fw, args.tls, out_dir)
+        rep = args.replays if fw == "solid" else 3
+        res = run_framework(cli_bin, pkg_id, activity, fw, args.abi, args.tls, rep, args.steps, out_dir, suite_dir)
         print("ANDROID_E2E_PASS:" + json.dumps(res))
     return 0
 

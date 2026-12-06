@@ -5,7 +5,7 @@ use std::{fs, path::{Path, PathBuf}, process::Command};
 fn compile_hbc(source: &Path, output: &Path) -> Vec<u8> {
     fs::create_dir_all(output.parent().expect("HBC output parent")).expect("create HBC output directory");
     let compiler = Command::new(env!("HERMESC_PATH"))
-        .args(["-O", "-emit-binary", "-out"])
+        .args(["-Xes6-block-scoping", "-O", "-emit-binary", "-out"])
         .arg(output)
         .arg(source)
         .output()
@@ -105,6 +105,8 @@ fn main() {
     let matched_hbc = compile_hbc(&manifest.join("matched_step.js"), &target.join("matched_step.hbc"));
     run_framework(root, "svelte", &bootstrap_hbc, &click_hbc, &dynamic_hbc, &matched_hbc);
     run_framework(root, "solid", &bootstrap_hbc, &click_hbc, &dynamic_hbc, &matched_hbc);
+    run_framework(root, "vue", &bootstrap_hbc, &click_hbc, &dynamic_hbc, &matched_hbc);
+    run_framework(root, "react", &bootstrap_hbc, &click_hbc, &dynamic_hbc, &matched_hbc);
     println!("HERMES_ENGINE_DIGEST:{}", env!("HERMES_ENGINE_DIGEST"));
     println!("HERMES_BYTECODE_VERSION:{}", env!("HERMES_BYTECODE_VERSION"));
 }

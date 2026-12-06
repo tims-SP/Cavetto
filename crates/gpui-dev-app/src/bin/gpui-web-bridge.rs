@@ -276,6 +276,15 @@ impl HostDriver for WebProxyHostDriver {
         }
     }
 
+    fn host_telemetry(&self) -> Value {
+        let g = self.shared.0.lock();
+        json!({
+            "frame_seq": g.frame_seq,
+            "generation": g.generation,
+            "t4_gpu_present_latency_ms": Value::Null
+        })
+    }
+
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
         Err("UNSUPPORTED_CAPABILITY: Hermes scope debugger is unavailable inside browser JS engine".into())
     }

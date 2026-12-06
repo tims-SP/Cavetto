@@ -1,7 +1,7 @@
 from pathlib import Path
 import json
 base=Path("results/hermes")
-for framework in ("svelte","solid"):
+for framework in ("svelte","solid","vue","react"):
     logs=(base/f"{framework}-run.log").read_text()
     lines=[x[len("BENCH_RESULT:"):] for x in logs.splitlines() if x.startswith("BENCH_RESULT:")]
     if len(lines)!=1 or "GPUI_SCENE_OK:"+framework not in logs:

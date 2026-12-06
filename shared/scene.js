@@ -81,9 +81,17 @@ export function dispatchHostEvent(payload){
   let stopped=false;
   for(const ev of list){
     if(stopped||!ev)break;
+    const evType=ev.eventType??ev.event_type??ev.type??"click";
+    if(evType==="__gpui_matched_init"&&typeof globalThis.__gpuiMatchedInit==="function"){
+      globalThis.__gpuiMatchedInit();
+      continue;
+    }
+    if(evType==="__gpui_matched_step"&&typeof globalThis.__gpuiMatchedStep==="function"){
+      globalThis.__gpuiMatchedStep(ev.sequence??ev.value??1);
+      continue;
+    }
     const node=findByNumericId(ev.targetNodeId??ev.target_node_id)??(ev.publicId?findById(root,ev.publicId):null);
     if(!node)continue;
-    const evType=ev.eventType??ev.type??"click";
     const handlers=node.listeners[evType];
     if(!handlers||handlers.size===0)continue;
     const eventObj={

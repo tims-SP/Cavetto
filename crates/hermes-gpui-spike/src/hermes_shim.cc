@@ -390,6 +390,38 @@ int gpui_hermes_install_mutation_sink(void *raw, MutationCallback callback,
           });
       runtime.global().setProperty(runtime, ct_name, std::move(ct_fn));
     }
+    if (runtime.global().getProperty(runtime, "queueMicrotask").isUndefined()) {
+      auto qm_name = jsi::PropNameID::forUtf8(runtime, std::string("queueMicrotask"));
+      auto qm_fn = jsi::Function::createFromHostFunction(
+          runtime, qm_name, 1,
+          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+            if (count >= 1 && args[0].isObject() && args[0].asObject(rt).isFunction(rt)) {
+              auto promise_ctor = rt.global().getPropertyAsObject(rt, "Promise");
+              auto resolve = promise_ctor.getPropertyAsFunction(rt, "resolve");
+              auto p = resolve.callWithThis(rt, promise_ctor).asObject(rt);
+              auto then_fn = p.getPropertyAsFunction(rt, "then");
+              then_fn.callWithThis(rt, p, args[0]);
+            }
+            return jsi::Value::undefined();
+          });
+      runtime.global().setProperty(runtime, qm_name, std::move(qm_fn));
+    }
+    if (runtime.global().getProperty(runtime, "requestAnimationFrame").isUndefined()) {
+      auto raf_name = jsi::PropNameID::forUtf8(runtime, std::string("requestAnimationFrame"));
+      auto raf_fn = jsi::Function::createFromHostFunction(
+          runtime, raf_name, 1,
+          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+            if (count >= 1 && args[0].isObject() && args[0].asObject(rt).isFunction(rt)) {
+              auto promise_ctor = rt.global().getPropertyAsObject(rt, "Promise");
+              auto resolve = promise_ctor.getPropertyAsFunction(rt, "resolve");
+              auto p = resolve.callWithThis(rt, promise_ctor).asObject(rt);
+              auto then_fn = p.getPropertyAsFunction(rt, "then");
+              then_fn.callWithThis(rt, p, args[0]);
+            }
+            return jsi::Value(1);
+          });
+      runtime.global().setProperty(runtime, raf_name, std::move(raf_fn));
+    }
     if (runtime.global().getProperty(runtime, "performance").isUndefined()) {
       auto perf = jsi::Object(runtime);
       auto now_name = jsi::PropNameID::forUtf8(runtime, std::string("now"));

@@ -4,7 +4,7 @@ Verified CI Runs:
 - Desktop (`macos-arm64`): Run [`46964392186`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46964392186) (`55ebc5d`), Run [`46970934870`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46970934870) (`e025d90`), & Run [`46992482234`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46992482234) (`bdd7826`)
 - Mobile (`ios-arm64-sim`): Run [`46970934870`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46970934870) (`e025d90`) & Run [`46992482234`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46992482234) (`bdd7826`)
 - Live SSH Session (`iPhone 16 Pro` / iOS 18.5 Simulator): Run [`46987028728`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46987028728)
-- Instrumentation & Extractor: [`tools/patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py), [`tools/extract_apple_present.py`](../tools/extract_apple_present.py), [`.github/workflows/t4-gpu-present-probe.yml`](../.github/workflows/t4-gpu-present-probe.yml)
+- Instrumentation & Extractor: [`tools/patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py), [`tools/extract_apple_present.py`](../tools/extract_apple_present.py), retired `.github/workflows/t4-gpu-present-probe.yml`
 
 ---
 

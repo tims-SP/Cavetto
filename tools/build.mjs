@@ -47,6 +47,8 @@ const solidPlugin={
 const baselineTargets = [
   ["svelte", "apps/svelte/main.js", [sveltePlugin]],
   ["solid", "apps/solid/main.jsx", [solidPlugin]],
+  ["vue", "apps/vue/main.js", []],
+  ["react", "apps/react/main.jsx", []],
 ];
 const demoTargets = [
   ["settings-solid", "apps/settings-solid/main.jsx", [solidPlugin]],
@@ -79,3 +81,13 @@ for(const [name,entry,plugins] of selected){
    conditions:["svelte-custom-renderer","browser","module"],
    plugins,logLevel:"info"});
 }
+
+await build({
+  entryPoints: ["packages/gpui-test-sdk/src/index.ts"],
+  outfile: "packages/gpui-test-sdk/index.mjs",
+  bundle: false,
+  format: "esm",
+  platform: "node",
+  target: "node22",
+  logLevel: "silent",
+});

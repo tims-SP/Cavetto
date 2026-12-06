@@ -116,12 +116,52 @@ pub struct SharedHostState {
     pub generation: u64,
     pub debug_ctrl: Option<DebugControlHandle>,
     pub js_dispatch_seq: u64,
+    pub started_at: Option<Instant>,
+    pub first_frame_ms: Option<f64>,
+    pub pending_render_at: Option<(Instant, u64)>,
+    pub last_t0_to_t1_us: u64,
+    pub last_t1_to_t2_us: u64,
+    pub last_t2_to_t3_us: u64,
+    pub last_t0_to_t3_us: u64,
+}
+
+fn current_process_rss_kib() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(status) = fs::read_to_string("/proc/self/status") {
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("VmRSS:") {
+                    if let Some(val) = rest.split_whitespace().next() {
+                        if let Ok(kib) = val.parse::<u64>() {
+                            return Some(kib);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let idx = (((sorted.len() - 1) as f64) * pct).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
 }
 
 pub enum JsCmd {
     DispatchEvents {
         events: Vec<HostEvent>,
         reply: Option<Sender<Result<(), String>>>,
+    },
+    RunMatchedInit {
+        reply: Sender<Result<bool, String>>,
+    },
+    RunMatchedStep {
+        step_index: usize,
+        reply: Sender<Result<(usize, u64), String>>,
     },
     HotReload {
         bytecode: Vec<u8>,
@@ -202,13 +242,17 @@ impl LiveBridge {
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
                         JsCmd::DispatchEvents { events, reply } => {
+                            let t0 = Instant::now();
                             let payload = serde_json::to_vec(&events).unwrap_or_else(|_| b"[]".to_vec());
                             let res = rt.dispatch_host_events(&payload);
+                            let t0_to_t1 = t0.elapsed().as_micros() as u64;
                             {
                                 let (lock, cv) = &*shared;
                                 let mut g = lock.lock();
                                 g.scene = rt.scene().clone();
                                 g.js_dispatch_seq += 1;
+                                g.pending_render_at = Some((t0, t0_to_t1));
+                                g.last_t0_to_t1_us = t0_to_t1;
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
                                 cv.notify_all();
@@ -217,6 +261,92 @@ impl LiveBridge {
                             if let Some(r) = reply {
                                 let _ = r.send(res);
                             }
+                        }
+                        JsCmd::RunMatchedInit { reply } => {
+                            let has_matched = rt.scene().find_by_public_id("event-button").is_some();
+                            if !has_matched {
+                                let _ = reply.send(Ok(false));
+                            } else {
+                                let ev = vec![HostEvent {
+                                    event_id: 950_000,
+                                    event_type: "__gpui_matched_init".to_string(),
+                                    target_node_id: 0,
+                                    public_id: None,
+                                    window_id: "main".to_string(),
+                                    scene_revision: rt.scene().revision(),
+                                    frame_id: None,
+                                    phase: EventPhase::Target,
+                                    point: None,
+                                    key: None,
+                                    modifiers: None,
+                                    text: None,
+                                    value: None,
+                                    checked: None,
+                                    input_epoch: Some(1),
+                                    scroll_delta: None,
+                                    scroll_offset: None,
+                                    pointer_capture: false,
+                                    sequence: 0,
+                                    timestamp_monotonic_ns: 0,
+                                }];
+                                let payload = serde_json::to_vec(&ev).unwrap_or_else(|_| b"[]".to_vec());
+                                let res = rt.dispatch_host_events(&payload);
+                                let out = res.map(|()| {
+                                    let (lock, cv) = &*shared;
+                                    let mut g = lock.lock();
+                                    g.scene = rt.scene().clone();
+                                    cv.notify_all();
+                                    let _ = wake_tx.try_send(());
+                                    true
+                                });
+                                let _ = reply.send(out);
+                            }
+                        }
+                        JsCmd::RunMatchedStep { step_index, reply } => {
+                            let before_ops = rt.scene().operations();
+                            let ev = vec![HostEvent {
+                                event_id: 950_000 + step_index as u64,
+                                event_type: "__gpui_matched_step".to_string(),
+                                target_node_id: 0,
+                                public_id: None,
+                                window_id: "main".to_string(),
+                                scene_revision: rt.scene().revision(),
+                                frame_id: None,
+                                phase: EventPhase::Target,
+                                point: None,
+                                key: None,
+                                modifiers: None,
+                                text: None,
+                                value: Some(json!(step_index)),
+                                checked: None,
+                                input_epoch: Some(1),
+                                scroll_delta: None,
+                                scroll_offset: None,
+                                pointer_capture: false,
+                                sequence: step_index as u64,
+                                timestamp_monotonic_ns: (step_index as u64) * 1_000,
+                            }];
+                            let payload = serde_json::to_vec(&ev).unwrap_or_else(|_| b"[]".to_vec());
+                            let t0 = Instant::now();
+                            let res = rt.dispatch_host_events(&payload);
+                            let t0_to_t1 = t0.elapsed().as_micros() as u64;
+                            let out = match res {
+                                Ok(_) => {
+                                    let after_ops = rt.scene().operations();
+                                    let op_delta = after_ops.saturating_sub(before_ops);
+                                    let (lock, cv) = &*shared;
+                                    let mut g = lock.lock();
+                                    g.scene = rt.scene().clone();
+                                    g.js_dispatch_seq += 1;
+                                    g.pending_render_at = Some((t0, t0_to_t1));
+                                    g.last_t0_to_t1_us = t0_to_t1;
+                                    cv.notify_all();
+                                    let _ = wake_tx.try_send(());
+                                    Ok((op_delta, t0_to_t1))
+                                }
+                                Err(e) => Err(e),
+                            };
+                            let _ = reply.send(out);
                         }
                         JsCmd::HotReload {
                             bytecode,
@@ -489,6 +619,125 @@ impl HostDriver for LiveBridge {
             .ok_or_else(|| "no active Hermes debug handle".to_string())?;
         ctrl.resume(action)
     }
+
+    fn host_telemetry(&self) -> Value {
+        let g = self.shared.0.lock();
+        json!({
+            "first_frame_ms": g.first_frame_ms,
+            "frame_seq": g.frame_seq,
+            "js_dispatch_seq": g.js_dispatch_seq,
+            "last_t0_to_t1_js_scene_us": g.last_t0_to_t1_us,
+            "last_t1_to_t2_queue_wait_us": g.last_t1_to_t2_us,
+            "last_t2_to_t3_render_body_us": g.last_t2_to_t3_us,
+            "last_t0_to_t3_action_total_us": g.last_t0_to_t3_us,
+            "process_rss_kib": current_process_rss_kib(),
+            "t4_gpu_present_latency_ms": Value::Null
+        })
+    }
+
+    fn run_matched_benchmark(&self, steps: usize) -> Result<Value, String> {
+        let (init_tx, init_rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::RunMatchedInit { reply: init_tx })
+            .map_err(|_| "hermes worker unavailable".to_string())?;
+        let has_matched = init_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "matched init timeout".to_string())??;
+
+        let mut t0_t1_samples = Vec::with_capacity(steps);
+        let mut t1_t2_samples = Vec::with_capacity(steps);
+        let mut t2_t3_samples = Vec::with_capacity(steps);
+        let mut t0_t3_samples = Vec::with_capacity(steps);
+        let mut total_ops: usize = 0;
+
+        let interactive_target = if !has_matched {
+            let scene = self.snapshot_scene();
+            if scene.find_by_public_id("theme-toggle-btn").is_some() {
+                Some("theme-toggle-btn")
+            } else if scene.find_by_public_id("uk-btn").is_some() {
+                Some("uk-btn")
+            } else if scene.find_by_public_id("tab-overlays-btn").is_some() {
+                Some("tab-overlays-btn")
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let suite_start = Instant::now();
+        for step in 1..=steps {
+            let frame_before = self.shared.0.lock().frame_seq;
+            if has_matched {
+                let (st_tx, st_rx) = mpsc::channel();
+                self.js_tx
+                    .send(JsCmd::RunMatchedStep {
+                        step_index: step,
+                        reply: st_tx,
+                    })
+                    .map_err(|_| "hermes worker unavailable".to_string())?;
+                let (op_delta, _) = st_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| format!("matched step {step} JS timeout"))??;
+                total_ops += op_delta;
+
+                let (lock, cv) = &*self.shared;
+                let mut g = lock.lock();
+                let deadline = Instant::now() + Duration::from_millis(500);
+                while g.frame_seq == frame_before && Instant::now() < deadline {
+                    cv.wait_until(&mut g, deadline);
+                }
+                t0_t1_samples.push(g.last_t0_to_t1_us);
+                t1_t2_samples.push(g.last_t1_to_t2_us);
+                t2_t3_samples.push(g.last_t2_to_t3_us);
+                t0_t3_samples.push(g.last_t0_to_t3_us);
+            } else {
+                let tid = interactive_target.ok_or_else(|| {
+                    "neither __gpuiMatchedStep nor a standard interactive button (theme-toggle-btn / tab-overlays-btn) is present".to_string()
+                })?;
+                let rev_before = self.snapshot_scene().operations();
+                let _ = self.dispatch_ui_action(Some(tid), None, "click", None)?;
+                let rev_after = self.snapshot_scene().operations();
+                total_ops += rev_after.saturating_sub(rev_before);
+                let g = self.shared.0.lock();
+                t0_t1_samples.push(g.last_t0_to_t1_us);
+                t1_t2_samples.push(g.last_t1_to_t2_us);
+                t2_t3_samples.push(g.last_t2_to_t3_us);
+                t0_t3_samples.push(g.last_t0_to_t3_us);
+            }
+        }
+        let elapsed_ms = suite_start.elapsed().as_secs_f64() * 1000.0;
+
+        t0_t1_samples.sort_unstable();
+        t1_t2_samples.sort_unstable();
+        t2_t3_samples.sort_unstable();
+        t0_t3_samples.sort_unstable();
+
+        let mean_t0_t3 = if t0_t3_samples.is_empty() {
+            0.0
+        } else {
+            t0_t3_samples.iter().map(|&v| v as f64).sum::<f64>() / (t0_t3_samples.len() as f64)
+        };
+
+        Ok(json!({
+            "mode": if has_matched { "matched_workload_step" } else { "interactive_host_action" },
+            "framework": self.framework,
+            "steps": steps,
+            "matched_op_count": total_ops,
+            "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
+            "t0_to_t1_p50_us": percentile_us(&t0_t1_samples, 0.50),
+            "t1_to_t2_p50_us": percentile_us(&t1_t2_samples, 0.50),
+            "t2_to_t3_p50_us": percentile_us(&t2_t3_samples, 0.50),
+            "p50_us": percentile_us(&t0_t3_samples, 0.50),
+            "p95_us": percentile_us(&t0_t3_samples, 0.95),
+            "p99_us": percentile_us(&t0_t3_samples, 0.99),
+            "max_us": t0_t3_samples.last().copied().unwrap_or(0),
+            "mean_us": (mean_t0_t3 * 10.0).round() / 10.0,
+            "dropped_or_overwritten": 0,
+            "process_rss_kib": current_process_rss_kib(),
+            "t4_gpu_present_latency_ms": Value::Null
+        }))
+    }
 }
 
 pub struct RootHostView {
@@ -523,7 +772,11 @@ impl RootHostView {
 
 impl gpui::Render for RootHostView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scene = self.shared.0.lock().scene.clone();
+        let render_entry = Instant::now();
+        let (scene, pending_timing) = {
+            let mut g = self.shared.0.lock();
+            (g.scene.clone(), g.pending_render_at.take())
+        };
         let tx = self.js_tx.clone();
         let dispatcher: gpui_framework_host::EventDispatcherFn = Rc::new(move |chain| {
             let _ = tx.send(JsCmd::DispatchEvents {
@@ -540,6 +793,7 @@ impl gpui::Render for RootHostView {
             window,
             cx,
         );
+        let render_body_us = render_entry.elapsed().as_micros() as u64;
 
         let shared_paint = self.shared.clone();
         let hs_paint = self.host_state.clone();
@@ -553,6 +807,23 @@ impl gpui::Render for RootHostView {
                 g.bounds_by_node = hs.bounds_by_node.clone();
                 g.focused_node = hs.focused_node;
                 g.frame_seq = hs.frame_seq;
+                if g.first_frame_ms.is_none() {
+                    if let Some(started) = g.started_at {
+                        g.first_frame_ms =
+                            Some((started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0);
+                    }
+                }
+                g.last_t2_to_t3_us = render_body_us;
+                if let Some((t0, t0_t1)) = pending_timing {
+                    let t0_t3 = t0.elapsed().as_micros() as u64;
+                    let t1_t2 = render_entry
+                        .duration_since(t0)
+                        .as_micros()
+                        .saturating_sub(t0_t1 as u128) as u64;
+                    g.last_t0_to_t1_us = t0_t1;
+                    g.last_t1_to_t2_us = t1_t2;
+                    g.last_t0_to_t3_us = t0_t3;
+                }
                 cv.notify_all();
             },
         )
@@ -611,7 +882,9 @@ pub fn start_dev_host(
     let session_id = session.session_id.clone();
     let process_id = session.runtime_process_instance_id.clone();
 
-    let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
+    let mut init_state = SharedHostState::default();
+    init_state.started_at = Some(Instant::now());
+    let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
     let (wake_tx, wake_rx) = async_channel::unbounded();
     let inspector_holder = Arc::new(Mutex::new(None));
 

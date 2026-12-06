@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+/**
+ * L3 Unified TypeScript Suite:
+ * 1. Verifies 66-component UI Kit export parity across Solid, Svelte, Vue, React.
+ * 2. Verifies Settings Demo semantic & interactive flow equivalence across all 4 frameworks.
+ * 3. Verifies reactive benchmark workload (`dist/{solid,svelte,vue,react}.js`) semantic tree
+ *    equivalence, matched-step 3-op parity, and high-res JS evaluation timings.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { computeLatencyStats } from "../../packages/gpui-test-sdk/src/index.ts";
+
+function parseArgs(argv: string[]) {
+  const outIdx = argv.indexOf("--out");
+  return {
+    outPath: outIdx >= 0 ? argv[outIdx + 1] : null,
+  };
+}
+
+interface SceneNode {
+  type: string;
+  name?: string;
+  attrs?: Record<string, unknown>;
+  text?: string;
+  children?: SceneNode[];
+}
+
+function normalizeScene(node: SceneNode | null | undefined): SceneNode | null {
+  if (!node) return null;
+  if (node.type === "comment") return null;
+  if (node.type === "text") return { type: "text", text: String(node.text ?? "") };
+  const outChildren: SceneNode[] = [];
+  for (const child of node.children || []) {
+    const norm = normalizeScene(child);
+    if (!norm) continue;
+    if (norm.type === "text") {
+      const prev = outChildren[outChildren.length - 1];
+      if (prev && prev.type === "text") {
+        prev.text = `${prev.text ?? ""}${norm.text ?? ""}`;
+      } else if ((norm.text ?? "").trim().length > 0) {
+        outChildren.push({ type: "text", text: norm.text });
+      }
+    } else {
+      outChildren.push(norm);
+    }
+  }
+  return {
+    type: node.type,
+    name: node.name,
+    attrs: node.attrs,
+    children: outChildren,
+  };
+}
+
+async function runDemoConformance(bundlePath: string, label: string) {
+  const code = fs.readFileSync(bundlePath, "utf8");
+  let opsLog: any[] = [];
+  let inspectorSnapshot: any = null;
+  const ctx: Record<string, any> = {
+    console,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    Promise,
+    performance,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+    process: { env: { NODE_ENV: "development" } },
+    gpuiEmit: (jsonStr: string) => {
+      opsLog.push(...JSON.parse(jsonStr));
+    },
+    __gpuiInspectorPublish: (_mod: string, val: unknown) => {
+      inspectorSnapshot = val;
+    },
+    __gpuiCapabilityCall: (capId: string) => ({
+      status: capId === "hardware.camera" ? "unsupported" : "invoked",
+    }),
+  };
+  ctx.globalThis = ctx;
+  ctx.self = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx, { filename: bundlePath });
+
+  const settle = async () => {
+    await new Promise((r) => setTimeout(r, 10));
+    await ctx.__gpuiTick?.();
+  };
+  await settle();
+
+  assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "settings-app"), `${label}: settings-app mounted`);
+  assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "save-settings-btn"), `${label}: save button mounted`);
+
+  const t0 = process.hrtime.bigint();
+  opsLog = [];
+  ctx.__gpuiDispatchEvent({ publicId: "save-settings-btn", eventType: "click" });
+  await settle();
+  assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "retry-save-btn"), `${label}: retry button mounted`);
+
+  opsLog = [];
+  ctx.__gpuiDispatchEvent({ publicId: "retry-save-btn", eventType: "click" });
+  await settle();
+  assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "saved-toast"), `${label}: toast mounted`);
+
+  opsLog = [];
+  ctx.__gpuiDispatchEvent({ publicId: "theme-toggle-btn", eventType: "click" });
+  await settle();
+  assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "theme" && op[3] === "light"), `${label}: light theme applied`);
+
+  opsLog = [];
+  ctx.__gpuiDispatchEvent({ publicId: "open-dialog-btn", eventType: "click" });
+  await settle();
+  assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "confirm-dialog"), `${label}: dialog mounted`);
+  const flowMs = Number((process.hrtime.bigint() - t0) / 1000n) / 1000;
+
+  if (label === "solid") {
+    assert.ok(inspectorSnapshot && inspectorSnapshot.apiKey, "inspector state snapshot populated");
+  }
+  return { framework: label, flow_ms: Math.round(flowMs * 100) / 100 };
+}
+
+async function runReactiveBundle(bundlePath: string, fw: string) {
+  const code = fs.readFileSync(bundlePath, "utf8");
+  const batches: any[][] = [];
+  const logs: string[] = [];
+  const ctx: Record<string, any> = {
+    console: { log: (m: unknown) => logs.push(String(m)), warn: () => {}, error: () => {} },
+    queueMicrotask: (cb: () => void) => Promise.resolve().then(cb),
+    setTimeout: (cb: () => void) => {
+      cb();
+      return 0;
+    },
+    clearTimeout: () => {},
+    requestAnimationFrame: (cb: (ts: number) => void) => {
+      cb(Date.now());
+      return 0;
+    },
+    cancelAnimationFrame: () => {},
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+    gpuiEmit: (raw: string) => batches.push(JSON.parse(raw)),
+  };
+  ctx.globalThis = ctx;
+  ctx.self = ctx;
+  vm.createContext(ctx);
+
+  const evalStart = process.hrtime.bigint();
+  vm.runInContext(code, ctx, { filename: bundlePath });
+  await new Promise((r) => setImmediate(r));
+  const evalTotalMs = Number((process.hrtime.bigint() - evalStart) / 1000n) / 1000;
+
+  const benchLine = logs.find((l) => l.startsWith("BENCH_RESULT:"));
+  assert.ok(benchLine, `${bundlePath} missing BENCH_RESULT`);
+  const bench = JSON.parse(benchLine.slice("BENCH_RESULT:".length));
+  assert.deepEqual(bench.final, { count: 256, start: 40, theme: "light", renderedRows: 48 }, `${fw} wrong final state`);
+
+  const matchedUs: number[] = [];
+  await ctx.__gpuiMatchedInit();
+  for (let s = 1; s <= 12; s++) {
+    const beforeLen = batches.length;
+    const t0 = process.hrtime.bigint();
+    await ctx.__gpuiMatchedStep(s);
+    const stepUs = Number((process.hrtime.bigint() - t0) / 1000n);
+    matchedUs.push(stepUs);
+    const emitted = batches.slice(beforeLen);
+    assert.equal(emitted.length, 1, `${fw} step ${s} expected 1 batch`);
+    assert.equal(emitted[0].length, 3, `${fw} step ${s} expected 3 ops`);
+    const types = emitted[0].map((op) => op[0]).sort().join(",");
+    assert.equal(types, "attr,text,text", `${fw} step ${s} op types mismatch: ${types}`);
+  }
+
+  return {
+    framework: fw,
+    mutations: bench.mutations,
+    initMutations: bench.initMutations,
+    measurements: bench.measurements,
+    node_workload_ms: Math.round(evalTotalMs * 100) / 100,
+    matched_step_latency: computeLatencyStats(matchedUs),
+    normalizedScene: normalizeScene(bench.scene),
+  };
+}
+
+async function main() {
+  const { outPath } = parseArgs(process.argv.slice(2));
+  const registry = JSON.parse(fs.readFileSync("packages/ui-kit/registry.json", "utf8"));
+  assert.equal(registry.components.length, 66, "registry must track all 66 components");
+
+  const exportChecks: Array<[string, ...string[]]> = [
+    ["solid", "packages/ui-kit/solid/base.jsx", "packages/ui-kit/solid/inputs.jsx", "packages/ui-kit/solid/overlays.jsx", "packages/ui-kit/solid/collections.jsx", "packages/ui-kit/solid/data_content.jsx"],
+    ["svelte", "packages/ui-kit/svelte/index.js"],
+    ["vue", "packages/ui-kit/vue/index.js"],
+    ["react", "packages/ui-kit/react/index.js"],
+  ];
+
+  for (const [fw, ...files] of exportChecks) {
+    const combined = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+    for (const comp of registry.components) {
+      const re = new RegExp(`export\\s+(?:function|const|\\{[^}]*default\\s+as\\s+${comp.name}\\b)`);
+      const namedRe = new RegExp(`export\\s+(?:function|const)\\s+${comp.name}\\b|as\\s+${comp.name}\\s*\\}`);
+      assert.ok(re.test(combined) || namedRe.test(combined), `${fw} UI Kit missing export '${comp.name}'`);
+    }
+  }
+
+  const demoResults: Record<string, any> = {};
+  for (const fw of ["solid", "svelte", "vue", "react"]) {
+    const debugBundle = path.join("dist", `settings-${fw}.debug.js`);
+    assert.ok(fs.existsSync(debugBundle), `Missing bundle ${debugBundle} (run node tools/build.mjs --all --profile=debug)`);
+    demoResults[fw] = await runDemoConformance(debugBundle, fw);
+  }
+
+  const reactiveResults: Record<string, any> = {};
+  let canonicalScene: string | null = null;
+  for (const fw of ["solid", "svelte", "vue", "react"]) {
+    const benchBundle = path.join("dist", `${fw}.js`);
+    assert.ok(fs.existsSync(benchBundle), `Missing bundle ${benchBundle} (run node tools/build.mjs)`);
+    const res = await runReactiveBundle(benchBundle, fw);
+    const sceneJson = JSON.stringify(res.normalizedScene);
+    if (canonicalScene === null) {
+      canonicalScene = sceneJson;
+    } else {
+      assert.equal(sceneJson, canonicalScene, `Reactive scene parity mismatch for ${fw}`);
+    }
+    const { normalizedScene: _omitted, ...publicRes } = res;
+    reactiveResults[fw] = publicRes;
+  }
+
+  const summary = {
+    schema: "gpui-ts-contract-parity/v1",
+    uikit_components: 66,
+    frameworks: ["solid", "svelte", "vue", "react"],
+    demo_conformance: demoResults,
+    reactive_workload: reactiveResults,
+    t4_gpu_present_latency_ms: null,
+  };
+
+  if (outPath) {
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, JSON.stringify(summary, null, 2) + "\n");
+  }
+  console.log("TS_CONTRACT_AND_PARITY_PASS:" + JSON.stringify(summary));
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

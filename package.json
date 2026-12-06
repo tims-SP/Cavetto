@@ -7,7 +7,8 @@
     "build": "node tools/build.mjs",
     "test:node": "node tools/verify-node.mjs",
     "test:protocol": "node tools/test-protocol.mjs",
-    "ci": "npm run build && npm run test:protocol && npm run test:node"
+    "test:ts": "node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts",
+    "ci": "npm run build && node tools/build.mjs --all --profile=debug && npm run test:protocol && npm run test:node && npm run test:ts"
   },
   "dependencies": {
     "@vue/runtime-core": "^3.5.47",

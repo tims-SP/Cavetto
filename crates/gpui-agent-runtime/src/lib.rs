@@ -134,6 +134,7 @@ impl AgentRuntimeCore {
             "session.status" | "debug.status" => {
                 let s = self.session.lock().clone();
                 let desc = self.host.target_descriptor();
+                let telemetry = self.host.host_telemetry();
                 Ok((
                     format!("session {} gen {}", s.session_id, s.generation_id),
                     json!({
@@ -141,7 +142,8 @@ impl AgentRuntimeCore {
                         "target": desc,
                         "storeHealth": self.evidence.health(),
                         "route": self.test_control.route(),
-                        "pendingPrompts": self.permissions.pending_prompts()
+                        "pendingPrompts": self.permissions.pending_prompts(),
+                        "telemetry": telemetry
                     }),
                     vec![],
                 ))
@@ -581,6 +583,23 @@ impl AgentRuntimeCore {
                     .map_err(|e| ("INVALID_ARGUMENT", e.to_string(), false))?;
                 let dropped = self.permissions.set_lifecycle_phase(phase);
                 Ok((format!("lifecycle={phase:?}, deactivated={dropped}"), json!({ "deactivated": dropped }), vec![]))
+            }
+            "bench.run_matched" => {
+                {
+                    let s = self.session.lock();
+                    s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let steps = p
+                    .get("steps")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(30)
+                    .clamp(1, 240) as usize;
+                let report = self
+                    .host
+                    .run_matched_benchmark(steps)
+                    .map_err(|e| ("BENCHMARK_ERROR", e, false))?;
+                Ok((format!("completed {steps} matched benchmark steps"), report, vec![]))
             }
 
             other => Err(("METHOD_NOT_FOUND", format!("unknown runtime method '{other}'"), false)),

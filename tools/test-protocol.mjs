@@ -79,15 +79,26 @@ if(fs.existsSync("dist/svelte.js")&&fs.existsSync("dist/solid.js")){
       children:outChildren,
     };
   };
-  const sv=await runBundle("dist/svelte.js");
-  const so=await runBundle("dist/solid.js");
-  if(JSON.stringify(normalizeScene(sv.scene))!==JSON.stringify(normalizeScene(so.scene)))throw Error("Svelte and Solid final scenes diverged");
-  if(sv.matchedBatches.length!==4||so.matchedBatches.length!==4)throw Error("Expected 4 matched batches each");
-  for(let i=0;i<4;i++){
-    if(sv.matchedBatches[i].length!==3||so.matchedBatches[i].length!==3)throw Error("Matched batch op count mismatch");
-    const typesSv=sv.matchedBatches[i].map((op)=>op[0]).sort().join(",");
-    const typesSo=so.matchedBatches[i].map((op)=>op[0]).sort().join(",");
-    if(typesSv!==typesSo||typesSv!=="attr,text,text")throw Error("Matched op types mismatch: "+typesSv+" vs "+typesSo);
+  const fws = ["svelte", "solid", "vue", "react"].filter((f) => fs.existsSync(`dist/${f}.js`));
+  const baseline = await runBundle(`dist/${fws[0]}.js`);
+  const baseSceneJson = JSON.stringify(normalizeScene(baseline.scene));
+  for (const fw of fws) {
+    const res = fw === fws[0] ? baseline : await runBundle(`dist/${fw}.js`);
+    if (JSON.stringify(normalizeScene(res.scene)) !== baseSceneJson) {
+      throw Error(`${fws[0]} and ${fw} final scenes diverged`);
+    }
+    if (res.matchedBatches.length !== 4) {
+      throw Error(`${fw}: expected 4 matched batches, got ${res.matchedBatches.length}`);
+    }
+    for (let i = 0; i < 4; i++) {
+      if (res.matchedBatches[i].length !== 3) {
+        throw Error(`${fw} matched batch ${i} op count mismatch: ${res.matchedBatches[i].length}`);
+      }
+      const types = res.matchedBatches[i].map((op) => op[0]).sort().join(",");
+      if (types !== "attr,text,text") {
+        throw Error(`${fw} matched op types mismatch: ${types}`);
+      }
+    }
   }
 }
 console.log("GPUI_MUTATION_PROTOCOL_OK");

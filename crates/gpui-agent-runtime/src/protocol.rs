@@ -42,4 +42,10 @@ pub trait HostDriver: Send + Sync {
     fn target_descriptor(&self) -> crate::debugger::DebugTargetDescriptor;
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String>;
     fn step_or_continue_debugger(&self, action: &str) -> Result<(), String>;
+    fn host_telemetry(&self) -> Value {
+        Value::Null
+    }
+    fn run_matched_benchmark(&self, _steps: usize) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: bench.run_matched is not implemented by this host".into())
+    }
 }

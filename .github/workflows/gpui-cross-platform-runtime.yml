@@ -1,13 +1,40 @@
-name: Cross-Platform Agent GUI Runtime Verification
+name: Cross-Platform Standard Runtime & Baseline Gate
 
 on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'packages/**'
+      - 'platforms/**'
+      - 'renderers/**'
+      - 'shared/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'Cargo.*'
+      - 'package*.json'
+      - '.github/workflows/gpui-cross-platform-runtime.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'packages/**'
+      - 'platforms/**'
+      - 'renderers/**'
+      - 'shared/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'Cargo.*'
+      - 'package*.json'
+      - '.github/workflows/gpui-cross-platform-runtime.yml'
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Optional git ref note"
-        type: string
+      full_matrix:
+        description: "Run full 6-platform acceptance & baseline collection (false = Gate 1 Linux/Web only)"
+        type: boolean
         required: false
-        default: ""
+        default: true
 
 permissions:
   contents: read
@@ -15,7 +42,7 @@ permissions:
 
 jobs:
   linux-xvfb-and-web-chrome:
-    name: linux-xvfb-and-web-chrome
+    name: gate1-linux-xvfb-and-web-chrome
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -38,7 +65,7 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: gpui-xplat-linux-v1
+          prefix-key: gpui-xplat-linux-v2
           cache-on-failure: false
       - uses: taiki-e/install-action@v2
         with:
@@ -52,38 +79,50 @@ jobs:
             libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool \
             imagemagick python3-pil curl
-      - name: Build bundles, test UI Kit & run workspace tests
+      - name: L1-L3 Build 4 frameworks, run TS/Rust/Python contracts & 4-fw Hermes spike
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          node tools/build.mjs
+          npm run build
           node tools/build.mjs --all --profile=debug
-          node tools/tests/test_uikit_parity.mjs
           npm run test:protocol
+          npm run test:node
+          node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts --out results/standard-suite/ts-parity.json
           python3 tools/docs_catalog.py --check
           python3 tools/patch_zed_android.py
           python3 -m unittest discover -s tools/tests -v
-          cargo build -p gpui-dev-cli -p gpui-dev-app
           cargo test --workspace
+          cargo run --manifest-path crates/hermes-gpui-spike/Cargo.toml
           cargo check -p gpui-ui-mutation --target wasm32-unknown-unknown
           cargo check -p gpui-framework-host --target wasm32-unknown-unknown
+          cargo build -p gpui-dev-cli -p gpui-dev-app
           cargo build -p gpui-web-host --target wasm32-unknown-unknown --release
           wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/gpui_web_host.wasm
-      - name: Verify live Xvfb GPUI + 20x replay + Chrome Web WASM E2E
+      - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
         run: |
           set -euo pipefail
-          for fw in solid svelte vue react; do
-            python3 tools/e2e/run-xvfb-e2e.py --framework "$fw" --bundle "dist/settings-$fw.debug.js" --tls
-          done
-          VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json LIBGL_ALWAYS_SOFTWARE=1 \
-            xvfb-run -a -s "-screen 0 1280x800x24 -ac +extension GLX +render" \
-            node tools/e2e/run-sdk-and-replay.mjs
+          python3 tools/e2e/run-xvfb-e2e.py --all --tls --out-dir results/standard-suite
           if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
-            python3 tools/e2e/run-web-chrome-e2e.py --all --tls
+            python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
           fi
+          python3 tools/collect_standard_baseline.py \
+            --suite-dir results/standard-suite \
+            --expected-platforms linux,web \
+            --commit-sha "$GITHUB_SHA" \
+            --ci-run-id "$GITHUB_RUN_ID" \
+            --out-json results/standard-linux-web-report.json \
+            --out-md results/standard-linux-web-report.md
+          cat results/standard-linux-web-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-standard-suite-linux-web
+          path: results/standard-suite/
+          retention-days: 30
 
   macos-real-runtime:
-    name: macos-15-cocoa-metal-and-ios-sim
+    name: gate2-macos-15-cocoa-metal-and-ios-sim
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
     runs-on: macos-15
     timeout-minutes: 75
     steps:
@@ -106,27 +145,34 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: gpui-xplat-macos-v2
+          prefix-key: gpui-xplat-macos-v3
           cache-on-failure: false
-      - name: Build bundles & verify macOS 4-framework/UIKit/20x + live iOS Simulator E2E
+      - name: Run macOS 4-fw/UIKit/bench + live iOS Simulator Standard TS Suite
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          node tools/build.mjs
+          npm run build
           node tools/build.mjs --all --profile=debug
           python3 tools/patch_zed_macos.py
           cargo build -p gpui-dev-cli -p gpui-dev-app --release
           cargo test --workspace
           cargo check -p gpui-ui-mutation --target aarch64-apple-ios-sim
           cargo check -p gpui-framework-host --target aarch64-apple-ios-sim
-          python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture
+          python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
           ios_venv="$RUNNER_TEMP/gpui-ios-venv"
           python3 -m venv "$ios_venv"
           "$ios_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
-          "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --cli-bin target/release/gpui-dev
+          "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-standard-suite-macos-ios
+          path: results/standard-suite/
+          retention-days: 30
 
   windows-real-runtime:
-    name: windows-latest-win32-dx11
+    name: gate2-windows-latest-win32-dx11
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -148,21 +194,28 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: gpui-xplat-windows-v2
+          prefix-key: gpui-xplat-windows-v3
           cache-on-failure: false
-      - name: Build bundles & verify Windows 4-framework, UIKit & 20x replay E2E
+      - name: Run Windows 4-fw/UIKit/bench Standard TS Suite
         shell: bash
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          node tools/build.mjs
+          npm run build
           node tools/build.mjs --all --profile=debug
           cargo build -p gpui-dev-cli -p gpui-dev-app --release
           cargo test --workspace
-          python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture
+          python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-standard-suite-windows
+          path: results/standard-suite/
+          retention-days: 30
 
   android-zed-v1-30-2-runtime:
-    name: android-kvm-avd-gpui-android
+    name: gate2-android-kvm-avd-gpui-android
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -191,7 +244,7 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: gpui-xplat-android-v1
+          prefix-key: gpui-xplat-android-v2
           cache-on-failure: false
       - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD & Hermes v7 bundle
         run: |
@@ -239,7 +292,7 @@ jobs:
           python3 -m venv "$android_venv"
           "$android_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           echo "GPUI_ANDROID_PYTHON=$android_venv/bin/python" >> "$GITHUB_ENV"
-      - name: Patch Zed v1.30.2 gpui_android, build arm64/x86_64 & run KVM AVD E2E
+      - name: Patch Zed v1.30.2 gpui_android, build arm64/x86_64 & run KVM AVD Standard TS Suite
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -247,10 +300,9 @@ jobs:
           python3 tools/patch_zed_android.py
           cargo build -p gpui-dev-cli --release
           python3 tools/build_mobile_hbc.py --out-dir target/dev-hbc --github-env
-          # Verify arm64-v8a official gpui_android compilation as well
           cargo ndk -t arm64-v8a -P 31 -o /tmp/gpui-arm64-jnilibs build -p gpui-android-dev-app --lib
 
-          mkdir -p "$ANDROID_AVD_HOME" results/android-e2e
+          mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite
           printf 'no\n' | avdmanager create avd --force --name gpui-xplat-avd --package "system-images;android-35;google_apis;x86_64"
           cat >> "$ANDROID_AVD_HOME/gpui-xplat-avd.avd/config.ini" <<'CFG'
           hw.lcd.width=1920
@@ -275,4 +327,51 @@ jobs:
           done
           adb shell input keyevent 82 || true
 
-          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --cli-bin target/release/gpui-dev
+          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-standard-suite-android
+          path: results/standard-suite/
+          retention-days: 30
+
+  collect-standard-six-platform-baseline:
+    name: gate2-collect-standard-baseline-and-gate
+    needs:
+      - linux-xvfb-and-web-chrome
+      - macos-real-runtime
+      - windows-real-runtime
+      - android-zed-v1-30-2-runtime
+    if: >-
+      needs.linux-xvfb-and-web-chrome.result == 'success' &&
+      needs.macos-real-runtime.result == 'success' &&
+      needs.windows-real-runtime.result == 'success' &&
+      needs.android-zed-v1-30-2-runtime.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gpui-standard-suite-*
+          path: downloaded-suite
+          merge-multiple: true
+      - name: Collect 6-platform x 4-framework report & enforce regression gate
+        run: |
+          set -euo pipefail
+          python3 tools/collect_standard_baseline.py \
+            --suite-dir downloaded-suite \
+            --expected-platforms linux,web,macos,ios,windows,android \
+            --commit-sha "$GITHUB_SHA" \
+            --ci-run-id "$GITHUB_RUN_ID" \
+            --out-json results/standard-acceptance-report.json \
+            --out-md results/standard-acceptance-report.md
+          cat results/standard-acceptance-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-standard-acceptance-report
+          path: |
+            results/standard-acceptance-report.json
+            results/standard-acceptance-report.md
+          retention-days: 90

@@ -1,7 +1,7 @@
 import {spawnSync} from "node:child_process";
 import {mkdirSync,writeFileSync} from "node:fs";
 mkdirSync("results",{recursive:true});
-for(const f of ["svelte","solid"]){
+for(const f of ["svelte","solid","vue","react"]){
  const r=spawnSync(process.execPath,["dist/"+f+".js"],{encoding:"utf8",timeout:120000});
  if(r.status!==0)throw Error(f+" execution failed\n"+r.stderr+"\n"+r.stdout);
  const lines=r.stdout.split("\n").filter(x=>x.startsWith("BENCH_RESULT:"));

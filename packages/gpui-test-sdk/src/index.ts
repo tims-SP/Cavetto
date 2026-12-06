@@ -1,0 +1,235 @@
+/**
+ * Unified TypeScript Test SDK client over the single Rust Development Runtime RPC protocol.
+ * Supports both loopback HTTP and self-signed loopback HTTPS (`--tls`), layered latency
+ * statistics (`p50/p95/p99/max/mean/stddev`), 20x Scenario replay, and `bench.run_matched`.
+ */
+import crypto from "node:crypto";
+import http from "node:http";
+import https from "node:https";
+
+export type LeaseRole = "observer" | "controller" | "owner";
+
+export interface RuntimeResponse<T = any> {
+  ok: boolean;
+  summary?: string;
+  data?: T;
+  diagnostics?: any[];
+  error?: { code?: string; message?: string; retryable?: boolean };
+}
+
+export interface ScenarioStep {
+  action: "click" | "input" | "type" | "toggle" | "change" | "dismiss";
+  target_id?: string;
+  point?: [number, number];
+  value?: unknown;
+}
+
+export interface ScenarioAssertion {
+  assertion_id: string;
+  target_id: string;
+  kind: "element_exists" | "text_equals" | "dependency_calls_at_least";
+  expected: unknown;
+}
+
+export interface ScenarioSpec {
+  scenario_id: string;
+  scenario_version: string;
+  description: string;
+  lifecycle_policy: "reset_fixture" | "preserve";
+  steps: ScenarioStep[];
+  assertions: ScenarioAssertion[];
+  required_for_pass?: boolean;
+}
+
+export interface LatencyStats {
+  samples: number;
+  min_us: number;
+  p50_us: number;
+  p90_us: number;
+  p95_us: number;
+  p99_us: number;
+  max_us: number;
+  mean_us: number;
+  stddev_us: number;
+}
+
+export interface MatchedBenchResult {
+  mode: string;
+  framework: string;
+  steps: number;
+  matched_op_count: number;
+  elapsed_ms: number;
+  t0_to_t1_p50_us: number;
+  t1_to_t2_p50_us: number;
+  t2_to_t3_p50_us: number;
+  p50_us: number;
+  p95_us: number;
+  p99_us: number;
+  max_us: number;
+  mean_us: number;
+  dropped_or_overwritten: number;
+  process_rss_kib: number | null;
+  t4_gpu_present_latency_ms: null;
+}
+
+export function computeLatencyStats(samplesUs: number[]): LatencyStats {
+  if (!samplesUs.length) {
+    return {
+      samples: 0,
+      min_us: 0,
+      p50_us: 0,
+      p90_us: 0,
+      p95_us: 0,
+      p99_us: 0,
+      max_us: 0,
+      mean_us: 0,
+      stddev_us: 0,
+    };
+  }
+  const sorted = [...samplesUs].sort((a, b) => a - b);
+  const pick = (p: number) => sorted[Math.min(sorted.length - 1, Math.round((sorted.length - 1) * p))];
+  const mean = sorted.reduce((acc, v) => acc + v, 0) / sorted.length;
+  const variance = sorted.reduce((acc, v) => acc + (v - mean) ** 2, 0) / sorted.length;
+  return {
+    samples: sorted.length,
+    min_us: Math.round(sorted[0]),
+    p50_us: Math.round(pick(0.5)),
+    p90_us: Math.round(pick(0.9)),
+    p95_us: Math.round(pick(0.95)),
+    p99_us: Math.round(pick(0.99)),
+    max_us: Math.round(sorted[sorted.length - 1]),
+    mean_us: Math.round(mean * 10) / 10,
+    stddev_us: Math.round(Math.sqrt(variance) * 10) / 10,
+  };
+}
+
+function postJson(urlStr: string, headers: Record<string, string>, payload: string, allowSelfSignedLoopback: boolean): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const isHttps = u.protocol === "https:";
+    const mod = isHttps ? https : http;
+    const isLoopback = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1";
+    const req = mod.request(
+      {
+        hostname: u.hostname,
+        port: u.port || (isHttps ? 443 : 80),
+        path: u.pathname + u.search,
+        method: "POST",
+        headers: {
+          ...headers,
+          "Content-Length": Buffer.byteLength(payload, "utf8"),
+        },
+        ...(isHttps && allowSelfSignedLoopback && isLoopback ? { rejectUnauthorized: false } : {}),
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          body += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      }
+    );
+    req.on("error", reject);
+    req.write(payload);
+    req.end();
+  });
+}
+
+export class GpuiTestSdkClient {
+  endpoint: string;
+  token: string;
+  principalId: string;
+  leaseEpoch: number | null;
+  allowSelfSignedLoopback: boolean;
+
+  constructor({
+    endpoint = "http://127.0.0.1:8787",
+    token = "local-dev-token",
+    principalId = "ts-sdk",
+    allowSelfSignedLoopback = true,
+  }: {
+    endpoint?: string;
+    token?: string;
+    principalId?: string;
+    allowSelfSignedLoopback?: boolean;
+  } = {}) {
+    this.endpoint = endpoint.replace(/\/+$/, "");
+    this.token = token;
+    this.principalId = principalId;
+    this.leaseEpoch = null;
+    this.allowSelfSignedLoopback = allowSelfSignedLoopback;
+  }
+
+  async call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<RuntimeResponse<T>> {
+    const payload = JSON.stringify({
+      request_id: `ts-${crypto.randomUUID()}`,
+      principal_id: this.principalId,
+      lease_epoch: this.leaseEpoch,
+      method,
+      params,
+    });
+    const res = await postJson(
+      `${this.endpoint}/runtime/v1/rpc`,
+      {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.token}`,
+      },
+      payload,
+      this.allowSelfSignedLoopback
+    );
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`HTTP ${res.status} calling ${method}: ${res.body}`);
+    }
+    return JSON.parse(res.body) as RuntimeResponse<T>;
+  }
+
+  async callTimed<T = any>(method: string, params: Record<string, unknown> = {}): Promise<{ response: RuntimeResponse<T>; rttUs: number }> {
+    const t0 = process.hrtime.bigint();
+    const response = await this.call<T>(method, params);
+    const rttUs = Number((process.hrtime.bigint() - t0) / 1000n);
+    return { response, rttUs };
+  }
+
+  async acquireController(ttlSecs = 600, role: LeaseRole = "controller"): Promise<number> {
+    const res = await this.call<{ lease_epoch: number }>("session.lease.acquire", { role, ttlSecs });
+    if (!res.ok || !res.data) throw new Error(`acquireController failed: ${JSON.stringify(res)}`);
+    this.leaseEpoch = res.data.lease_epoch;
+    return this.leaseEpoch;
+  }
+
+  status() { return this.call("session.status", {}); }
+  observe() { return this.call("ui.observe", {}); }
+  query(criteria: Record<string, unknown>) { return this.call("ui.query", criteria); }
+  act(targetId: string, action = "click", value: unknown = undefined) {
+    return this.call("ui.act", { targetId, action, value });
+  }
+  actTimed(targetId: string, action = "click", value: unknown = undefined) {
+    return this.callTimed("ui.act", { targetId, action, value });
+  }
+  async waitForId(targetId: string, timeoutMs = 8000, pollMs = 50): Promise<RuntimeResponse> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const q = await this.query({ id: targetId });
+      if (q.ok && q.data?.matches?.length) return q;
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+    throw new Error(`Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
+  }
+  hotReload() { return this.call("session.hot_reload", {}); }
+  trace(filter: Record<string, unknown> = {}) { return this.call("trace.query", filter); }
+  runScenario(scenario: ScenarioSpec) { return this.call("scenario.run", { scenario }); }
+  capture() { return this.call("ui.capture_frame", {}); }
+  capList() { return this.call("capability.list", {}); }
+  capInvoke(capabilityId: string, action = "probe", args: Record<string, unknown> = {}) {
+    return this.call("capability.invoke", { capabilityId, action, args });
+  }
+  inspectCatalog() { return this.call("inspect.catalog", {}); }
+  inspectExpand(handleId: string) { return this.call("inspect.expand", { handleId }); }
+  grantCapability(capabilityId: string, scope: Record<string, unknown> = { kind: "persistent" }) {
+    return this.call("capability.grant", { capabilityId, scope });
+  }
+  runMatchedBenchmark(steps = 30) {
+    return this.call<MatchedBenchResult>("bench.run_matched", { steps });
+  }
+}

@@ -317,7 +317,12 @@
         "tools/build_mobile_hbc.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "tools/tests/test_patch_zed_android.py"
+        "tools/tests/test_patch_zed_android.py",
+        "tools/run-ts.mjs",
+        "tools/collect_standard_baseline.py",
+        "tools/tests/test_collect_standard_baseline.py",
+        "tests/ts/run-contract-and-parity.ts",
+        "tests/ts/run-runtime-suite.ts"
       ],
       "summary": "Bundle builder, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
     },
@@ -329,7 +334,9 @@
       "owner_domain": "DOM-FRM",
       "source_paths": [
         "renderers/vue.js",
-        "apps/settings-vue/main.js"
+        "apps/settings-vue/main.js",
+        "apps/vue/App.js",
+        "apps/vue/main.js"
       ],
       "summary": "Vue 3 custom renderer targeting the shared Host Contract (P4)."
     },
@@ -341,7 +348,9 @@
       "owner_domain": "DOM-FRM",
       "source_paths": [
         "renderers/react.js",
-        "apps/settings-react/main.jsx"
+        "apps/settings-react/main.jsx",
+        "apps/react/App.jsx",
+        "apps/react/main.jsx"
       ],
       "summary": "Pinned react-reconciler host-config adapter targeting the shared Host Contract (P4)."
     },
@@ -426,7 +435,9 @@
         "crates/gpui-mcp-server/src/lib.rs",
         "crates/gpui-test-sdk/Cargo.toml",
         "crates/gpui-test-sdk/src/lib.rs",
-        "packages/gpui-test-sdk/index.mjs"
+        "packages/gpui-test-sdk/index.mjs",
+        "packages/gpui-test-sdk/src/index.ts",
+        "packages/gpui-test-sdk/index.d.ts"
       ],
       "summary": "Unified external control clients: gpui-dev CLI, stdio & RD3 loopback HTTPS MCP server, and Rust/Node Test SDKs sharing Agent 0.2 RPC (P6, P7, RD3, D7)."
     },
@@ -817,10 +828,8 @@
         "CTR-MATRIX-SPEC-V1"
       ],
       "verified_by": [
-        ".github/workflows/six-platform-matrix.yml",
-        ".github/workflows/hermes-gpui-live-spike.yml",
-        ".github/workflows/hermes-web-frameworks.yml",
-        "tools/verify-hermes.py"
+        "tools/verify-hermes.py",
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (18/18 live cells)",
@@ -918,8 +927,7 @@
       "verified_by": [
         "tools/test-protocol.mjs",
         "tools/verify-node.mjs",
-        ".github/workflows/framework-hermes.yml",
-        ".github/workflows/six-platform-matrix.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (9/9 Svelte live targets)",
@@ -971,8 +979,7 @@
       "verified_by": [
         "tools/test-protocol.mjs",
         "tools/verify-node.mjs",
-        ".github/workflows/framework-hermes.yml",
-        ".github/workflows/six-platform-matrix.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (9/9 Solid live targets)",
@@ -1116,7 +1123,7 @@
       "verified_by": [
         "tools/tests/test_extract_gpui_replay.py",
         "tools/tests/test_extract_gpui_web.py",
-        ".github/workflows/six-platform-matrix.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (live_jsi_to_gpui=true on 18/18 cells)"
@@ -2599,8 +2606,7 @@
       "verified_by": [
         "tools/verify_package.py",
         "tools/tests/test_verify_and_collect_matrix.py",
-        ".github/workflows/six-platform-matrix.yml",
-        ".github/workflows/gpui-platform-probes.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml"
       ],
       "evidence": [
         "Run 46936065076 (19/19 Release packages verified)"
@@ -2648,11 +2654,6 @@
       "verified_by": [
         "tools/patch_zed_macos.py",
         "tools/tests/test_verify_and_collect_matrix.py",
-        ".github/workflows/six-platform-matrix.yml",
-        ".github/workflows/gpui-native-linux.yml",
-        ".github/workflows/gpui-macos-real.yml",
-        ".github/workflows/gpui-windows-real.yml",
-        ".github/workflows/gpui-web-canvas.yml",
         "tools/patch_zed_android.py",
         "tools/tests/test_patch_zed_android.py",
         "tools/e2e/run-ios-e2e.py",
@@ -2704,7 +2705,6 @@
       "verified_by": [
         "tools/verify_package.py",
         "tools/verify-mobile-live-image.py",
-        ".github/workflows/six-platform-matrix.yml",
         "tools/patch_zed_android.py",
         "tools/e2e/run-android-e2e.py",
         ".github/workflows/gpui-cross-platform-runtime.yml"
@@ -2781,13 +2781,16 @@
         "tools/tests/test_extract_gpui_replay.py",
         "tools/tests/test_extract_gpui_web.py",
         "tools/tests/test_verify_and_collect_matrix.py",
-        ".github/workflows/six-platform-matrix.yml",
-        ".github/workflows/six-platform-evidence.yml",
-        ".github/workflows/hermes-seven-trials.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml",
+        "tools/collect_standard_baseline.py",
+        "tools/tests/test_collect_standard_baseline.py",
+        "tests/ts/run-contract-and-parity.ts",
+        "tests/ts/run-runtime-suite.ts"
       ],
       "evidence": [
         "Run 46936065076 (10/10 jobs, 18/18 cells)",
-        "benchmarks/results/live-hermes.json"
+        "benchmarks/results/live-hermes.json",
+        "Unified 6-platform x 4-framework (Solid/Svelte/Vue/React + 66-component UIKit) TypeScript standard test & baseline suite (gpui-cross-platform-runtime.yml + tools/collect_standard_baseline.py)"
       ],
       "platforms": "9 runnable targets x 2 frameworks (Svelte 5 & SolidJS); BenchView only, not Host Renderer."
     },
@@ -2829,8 +2832,7 @@
       "verified_by": [
         "tools/patch_zed_apple_present.py",
         "tools/extract_apple_present.py",
-        "tools/tests/test_verify_and_collect_matrix.py",
-        ".github/workflows/t4-gpu-present-probe.yml"
+        "tools/tests/test_verify_and_collect_matrix.py"
       ],
       "evidence": [
         "Run 46970934870",
@@ -3203,7 +3205,9 @@
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        ".github/workflows/gpui-cross-platform-runtime.yml"
+        ".github/workflows/gpui-cross-platform-runtime.yml",
+        "tests/ts/run-contract-and-parity.ts",
+        "tests/ts/run-runtime-suite.ts"
       ],
       "evidence": [
         "node tools/tests/test_uikit_parity.mjs (DEMO_CONFORMANCE_OK solid/svelte/vue/react)",

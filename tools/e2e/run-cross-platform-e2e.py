@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Cross-platform E2E runner for macOS, Windows, and Linux gpui-dev-app + gpui-dev CLI."""
+"""Thin desktop launcher (macOS Cocoa/Metal, Windows Win32/DX11, Linux) delegating test & bench to TS suite."""
 
 import argparse
 import json
 import os
 import platform
-import shutil
 import socket
-import ssl
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 
@@ -31,166 +28,128 @@ def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *a
     return json.loads(out)
 
 
+def default_backend(sys_name: str) -> str:
+    if sys_name == "Darwin":
+        return "zed-v1.30.2-gpui_macos"
+    if sys_name == "Windows":
+        return "zed-v1.30.2-gpui_windows"
+    return "zed-v1.30.2-gpui_linux"
+
+
 def run_single(
     app_bin: str,
     cli_bin: str,
     framework: str,
     bundle: str,
+    mode: str,
     profile: str,
     tls: bool,
     require_frame_capture: bool,
+    replays: int,
+    steps: int,
+    out_dir: Path,
     env: dict,
 ) -> dict:
     port = free_port()
     token = "local-dev-token"
     scheme = "https" if tls else "http"
     endpoint = f"{scheme}://127.0.0.1:{port}"
-    ready_target = "tab-overlays-btn" if framework == "uikit" else "save-settings-btn"
+    ready_target = (
+        "app"
+        if mode == "bench"
+        else ("tab-overlays-btn" if framework == "uikit" else "save-settings-btn")
+    )
     app_fw = "solid" if framework == "uikit" else framework
+    sys_name = platform.system()
+    plat_id = "macos" if sys_name == "Darwin" else sys_name.lower()
+    arch_id = platform.machine().lower()
 
-    with tempfile.TemporaryDirectory(prefix="gpui-xplat-e2e-") as td:
-        data_dir = Path(td) / "runtime-data"
-        cmd = [
-            app_bin,
-            "--bundle", bundle,
-            "--framework", app_fw,
-            "--profile", profile,
-            "--listen", f"127.0.0.1:{port}",
-            "--data-dir", str(data_dir),
+    import shutil
+    td_path = Path(tempfile.mkdtemp(prefix="gpui-xplat-e2e-"))
+    data_dir = td_path / "runtime-data"
+    cmd = [
+        app_bin,
+        "--bundle", bundle,
+        "--framework", app_fw,
+        "--profile", profile,
+        "--listen", f"127.0.0.1:{port}",
+        "--data-dir", str(data_dir),
+        "--token", token,
+    ]
+    if tls:
+        cmd.append("--tls")
+
+    app_proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        ready = False
+        for _ in range(120):
+            try:
+                st = run_cli(cli_bin, endpoint, token, None, "status")
+                if st.get("ok"):
+                    obs = run_cli(cli_bin, endpoint, token, None, "observe")
+                    if obs.get("ok") and ready_target in json.dumps(obs):
+                        ready = True
+                        break
+            except Exception:
+                pass
+            time.sleep(0.25)
+        if not ready:
+            logs = app_proc.stdout.read(2000) if app_proc.stdout else ""
+            raise RuntimeError(f"gpui-dev-app ({framework}/{mode}) failed readiness on {sys_name}: {logs}")
+
+        st = run_cli(cli_bin, endpoint, token, None, "status")
+        db5 = st["data"]["storeHealth"]["db5_capability"]
+        assert db5["durable_wal"] is True, f"unexpected DB5 capability: {db5}"
+
+        out_json = out_dir / f"{plat_id}-{arch_id}-{framework}-{mode}.json"
+        ts_cmd = [
+            "node",
+            "tools/run-ts.mjs",
+            "tests/ts/run-runtime-suite.ts",
+            "--endpoint", endpoint,
             "--token", token,
+            "--framework", framework,
+            "--mode", mode,
+            "--platform", plat_id,
+            "--arch", arch_id,
+            "--backend", default_backend(sys_name),
+            "--steps", str(steps),
+            "--replays", str(replays if mode == "full" and framework != "uikit" else 0),
+            "--out", str(out_json),
         ]
-        if tls:
-            cmd.append("--tls")
+        if require_frame_capture and mode == "full":
+            ts_cmd.append("--require-capture")
 
-        app_proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        subprocess.check_call(ts_cmd, env=env)
+        return json.loads(out_json.read_text(encoding="utf-8"))
+    finally:
+        app_proc.terminate()
         try:
-            ready = False
-            for _ in range(120):
-                try:
-                    st = run_cli(cli_bin, endpoint, token, None, "status")
-                    if st.get("ok"):
-                        obs = run_cli(cli_bin, endpoint, token, None, "observe")
-                        if obs.get("ok") and ready_target in json.dumps(obs):
-                            ready = True
-                            break
-                except Exception:
-                    pass
-                time.sleep(0.25)
-            if not ready:
-                logs = app_proc.stdout.read(2000) if app_proc.stdout else ""
-                raise RuntimeError(f"gpui-dev-app ({framework}) failed readiness probe on {platform.system()}: {logs}")
-
-            st = run_cli(cli_bin, endpoint, token, None, "status")
-            db5 = st["data"]["storeHealth"]["db5_capability"]
-            assert db5["durable_wal"] is True, f"unexpected DB5 capability: {db5}"
-
-            acq = run_cli(cli_bin, endpoint, token, None, "acquire", "--role", "controller")
-            epoch = acq["data"]["lease_epoch"]
-
-            if framework == "uikit":
-                act_tab = run_cli(cli_bin, endpoint, token, epoch, "act", "tab-overlays-btn", "--action", "click")
-                assert act_tab["ok"], f"uikit tab switch failed: {act_tab}"
-                w_ov = run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "showcase-overlays-panel")
-                assert w_ov["ok"], f"uikit overlays panel wait failed: {w_ov}"
-                act_open = run_cli(cli_bin, endpoint, token, epoch, "act", "showcase-open-dialog-btn", "--action", "click")
-                assert act_open["ok"], f"uikit open dialog failed: {act_open}"
-                w_dlg = run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "showcase-dialog")
-                assert w_dlg["ok"], f"uikit dialog wait failed: {w_dlg}"
-                act_close = run_cli(cli_bin, endpoint, token, epoch, "act", "showcase-close-dialog-btn", "--action", "click")
-                assert act_close["ok"], f"uikit close dialog failed: {act_close}"
-
-                cap_supported = False
-                try:
-                    cap_res = run_cli(cli_bin, endpoint, token, epoch, "capture")
-                    cap_supported = bool(cap_res.get("ok"))
-                except subprocess.CalledProcessError as exc:
-                    if require_frame_capture:
-                        raise RuntimeError(f"Native frame capture required but failed: {exc}") from exc
-
-                return {
-                    "ok": True,
-                    "os": platform.system().lower(),
-                    "arch": platform.machine(),
-                    "framework": "uikit",
-                    "tls": tls,
-                    "lease_epoch": epoch,
-                    "db5_backend": db5["backend"],
-                    "frame_capture_ok": cap_supported,
-                    "uikit_66_verified": True,
-                }
-
-            # Real UI action via GPUI HostDriver + Hermes dispatch + FrameComplete barrier
-            act = run_cli(cli_bin, endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "click")
-            assert act["ok"], f"theme toggle failed: {act}"
-
-            # Frame capture check via OS NativeFrameCapture
-            cap_supported = False
-            try:
-                cap_res = run_cli(cli_bin, endpoint, token, epoch, "capture")
-                cap_supported = bool(cap_res.get("ok"))
-            except subprocess.CalledProcessError as exc:
-                if require_frame_capture:
-                    raise RuntimeError(f"Native frame capture required but failed: {exc}") from exc
-
-            # Hot reload gen-1 -> gen-2
-            rel = run_cli(cli_bin, endpoint, token, epoch, "reload")
-            assert rel["ok"] and rel["data"]["new_generation"] == "gen-2", f"reload failed: {rel}"
-
-            # Capability registry check
-            caps = run_cli(cli_bin, endpoint, token, epoch, "cap", "list")
-            assert any(c["descriptor"]["id"] == "os.health" for c in caps["data"]["capabilities"])
-
-            # Scenario IR replay
-            sc_path = Path(td) / "scenario.json"
-            sc_path.write_text(json.dumps({
-                "scenario": {
-                    "scenario_id": f"xplat-settings-retry-{framework}",
-                    "scenario_version": "0.1.0",
-                    "description": "Cross-platform Settings save retry verification",
-                    "lifecycle_policy": "reset_fixture",
-                    "steps": [
-                        {"action": "click", "target_id": "save-settings-btn"},
-                        {"action": "click", "target_id": "retry-save-btn"},
-                    ],
-                    "assertions": [
-                        {"assertion_id": "toast-ok", "target_id": "saved-toast", "kind": "element_exists", "expected": True}
-                    ],
-                }
-            }))
-            sc_res = run_cli(cli_bin, endpoint, token, epoch, "scenario", str(sc_path))
-            assert sc_res["ok"] and sc_res["data"]["outcome"] == "passed", f"scenario failed: {sc_res}"
-
-            return {
-                "ok": True,
-                "os": platform.system().lower(),
-                "arch": platform.machine(),
-                "framework": framework,
-                "tls": tls,
-                "lease_epoch": epoch,
-                "db5_backend": db5["backend"],
-                "frame_capture_ok": cap_supported,
-                "post_reload_generation": rel["data"]["new_generation"],
-            }
-        finally:
-            app_proc.terminate()
-            try:
-                app_proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                app_proc.kill()
+            app_proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            app_proc.kill()
+            app_proc.wait(timeout=3)
+        shutil.rmtree(td_path, ignore_errors=True)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
-    ap.add_argument("--all", action="store_true", help="Run all 4 frameworks + 66-component UIKit showcase + 20x Node SDK replay")
+    ap.add_argument("--all", action="store_true", help="Run all 4 frameworks + 66-component UIKit + 4-framework host bench")
+    ap.add_argument("--mode", default="full", choices=["full", "bench"])
     ap.add_argument("--bundle", default=None)
     ap.add_argument("--profile", default="release", choices=["debug", "release"])
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--require-frame-capture", action="store_true")
+    ap.add_argument("--steps", type=int, default=20)
+    ap.add_argument("--replays", type=int, default=20)
     ap.add_argument("--app-bin", default=None)
     ap.add_argument("--cli-bin", default=None)
+    ap.add_argument("--out-dir", default="results/standard-suite")
     args = ap.parse_args()
 
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     exe_suffix = ".exe" if os.name == "nt" else ""
     target_dir = Path("target") / ("release" if args.profile == "release" and Path(f"target/release/gpui-dev-app{exe_suffix}").exists() else "debug")
     app_bin = str(Path(args.app_bin or (target_dir / f"gpui-dev-app{exe_suffix}")))
@@ -220,40 +179,64 @@ def main() -> int:
                     cli_bin,
                     fw,
                     f"dist/settings-{fw}.debug.js",
+                    "full",
                     args.profile,
                     args.tls,
                     args.require_frame_capture,
+                    args.replays if fw == "solid" else 5,
+                    args.steps,
+                    out_dir,
                     env,
                 )
                 print("XPLAT_E2E_PASS:" + json.dumps(res))
+                bench_res = run_single(
+                    app_bin,
+                    cli_bin,
+                    fw,
+                    f"dist/{fw}.js",
+                    "bench",
+                    args.profile,
+                    args.tls,
+                    False,
+                    0,
+                    30,
+                    out_dir,
+                    env,
+                )
+                print("XPLAT_BENCH_PASS:" + json.dumps(bench_res))
             uikit_res = run_single(
                 app_bin,
                 cli_bin,
                 "uikit",
                 "dist/uikit-showcase.debug.js",
+                "full",
                 args.profile,
                 args.tls,
                 args.require_frame_capture,
+                0,
+                args.steps,
+                out_dir,
                 env,
             )
             print("XPLAT_E2E_PASS:" + json.dumps(uikit_res))
-            replay_out = subprocess.check_output(
-                ["node", "tools/e2e/run-sdk-and-replay.mjs", app_bin, "dist/settings-solid.debug.js"],
-                env=env,
-                text=True,
-                timeout=120,
-            )
-            print("XPLAT_REPLAY_20X_PASS:" + replay_out.strip().splitlines()[-1])
         else:
-            default_bundle = "dist/uikit-showcase.debug.js" if args.framework == "uikit" else f"dist/settings-{args.framework}.debug.js"
+            default_bundle = (
+                f"dist/{args.framework}.js"
+                if args.mode == "bench"
+                else ("dist/uikit-showcase.debug.js" if args.framework == "uikit" else f"dist/settings-{args.framework}.debug.js")
+            )
             res = run_single(
                 app_bin,
                 cli_bin,
                 args.framework,
                 args.bundle or default_bundle,
+                args.mode,
                 args.profile,
                 args.tls,
                 args.require_frame_capture,
+                args.replays,
+                args.steps,
+                out_dir,
                 env,
             )
             print("XPLAT_E2E_PASS:" + json.dumps(res))

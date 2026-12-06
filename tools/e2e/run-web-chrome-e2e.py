@@ -329,13 +329,10 @@ def verify_single_target(
                     time.sleep(0.15)
                 assert reload_persisted, "DB5 OPFS + IndexedDB marker did not survive Chrome page reload!"
 
-            return {
-                "ok": True,
-                "framework": framework,
-                "wasm_gpui_web": True,
-                "tls": tls,
+            out_tag = f"web-wasm32-{framework}-full.json" if coop_coep else f"web-wasm32-{framework}-volatile.json"
+            out_json = suite_dir / out_tag
+            smoke_payload = {
                 "coop_coep": coop_coep,
-                "db5_backend": db5_probe.get("db5Backend"),
                 "png_size": list(im.size),
                 "max_stddev": max_stddev,
                 "xdotool_clicks": len(clicks),
@@ -343,6 +340,29 @@ def verify_single_target(
                 "db5_reload_persisted": reload_persisted,
                 "webgl_renderer": (gateway_res or {}).get("capabilities", {}).get("webglRenderer"),
             }
+            ts_replays = 5 if (framework == "solid" and coop_coep) else 0
+            subprocess.check_call([
+                "node",
+                "tools/run-ts.mjs",
+                "tests/ts/run-runtime-suite.ts",
+                "--endpoint", rpc_endpoint,
+                "--token", token,
+                "--framework", framework,
+                "--mode", "full",
+                "--platform", "web",
+                "--arch", "wasm32",
+                "--backend", "zed-v1.30.2-gpui_web",
+                "--steps", "10",
+                "--replays", str(ts_replays),
+                "--smoke-json", json.dumps(smoke_payload),
+                "--out", str(out_json),
+            ])
+            summary = json.loads(out_json.read_text(encoding="utf-8"))
+            summary["wasm_gpui_web"] = True
+            summary["coop_coep"] = coop_coep
+            summary["fetch_gateway_verified"] = bool(gateway_res)
+            summary["db5_reload_persisted"] = reload_persisted
+            return summary
         finally:
             if chrome_proc:
                 chrome_proc.terminate()
@@ -369,23 +389,26 @@ def main() -> int:
     ap.add_argument("--full-suite", action="store_true")
     ap.add_argument("--bridge-bin", default=None)
     ap.add_argument("--cli-bin", default=None)
+    ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
 
     chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
     if not chrome_bin:
         raise SystemExit("google-chrome not installed locally")
 
+    suite_dir = Path(args.suite_dir)
+    suite_dir.mkdir(parents=True, exist_ok=True)
     bridge_bin = args.bridge_bin or ("target/release/gpui-web-bridge" if Path("target/release/gpui-web-bridge").exists() else "target/debug/gpui-web-bridge")
     cli_bin = args.cli_bin or ("target/release/gpui-dev" if Path("target/release/gpui-dev").exists() else "target/debug/gpui-dev")
 
     if args.all:
         results = []
-        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, True))
+        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, True, suite_dir))
         for fw in ("svelte", "vue", "react"):
-            results.append(verify_single_target(fw, Path(f"dist/settings-{fw}.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, False))
-        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, False))
+            results.append(verify_single_target(fw, Path(f"dist/settings-{fw}.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, False, suite_dir))
+        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, False, suite_dir))
         # Also verify un-isolated --no-coop-coep honest volatile fallback
-        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, False))
+        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, False, suite_dir))
         for r in results:
             print("WEB_CHROME_E2E_PASS:" + json.dumps(r))
         return 0
@@ -400,6 +423,7 @@ def main() -> int:
         args.tls,
         not args.no_coop_coep,
         args.full_suite or args.framework == "solid",
+        suite_dir,
     )
     print("WEB_CHROME_E2E_PASS:" + json.dumps(res))
     return 0

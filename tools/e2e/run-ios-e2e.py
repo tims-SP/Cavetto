@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Official Zed gpui_ios (v1.30.2) iOS Simulator Agent GUI Runtime E2E Runner.
-
-Verifies on macOS + booted iPhone Simulator (`aarch64-apple-ios-sim`):
-- `gpui-ios-dev-app` (`gpui_ios` Metal + `gpui-framework-host` + `AgentRuntimeCore` + `SqliteEvidenceStore` + `Hermes`)
-- All 4 frameworks (`solid`, `svelte`, `vue`, `react`) + 66-component `uikit-showcase`
-- `gpui-dev` CLI over Simulator loopback (`status` DB5 `mobile_sandbox_sqlite`, `acquire`, `observe`, `query`, `act`, `cap list`, `reload`, `scenario`)
-- Real iOS Simulator screenshot verification via `xcrun simctl io screenshot` + Pillow
-"""
+"""Official Zed gpui_ios (v1.30.2) iOS Simulator Thin Launcher -> Unified TS Runtime & Benchmark Suite."""
 
 import argparse
 import json
@@ -16,7 +9,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from PIL import Image, ImageStat
@@ -93,7 +85,10 @@ def run_framework(
     cli_bin: str,
     framework: str,
     tls: bool,
+    replays: int,
+    steps: int,
     out_dir: Path,
+    suite_dir: Path,
 ) -> dict:
     port = free_port()
     token = "local-dev-token"
@@ -139,62 +134,30 @@ def run_framework(
         db5 = st["data"]["storeHealth"]["db5_capability"]
         assert db5["backend"] == "mobile_sandbox_sqlite", f"Expected mobile_sandbox_sqlite DB5 on iOS, got {db5}"
 
-        acq = run_cli(cli_bin, endpoint, token, None, "acquire", "--role", "controller")
-        epoch = acq["data"]["lease_epoch"]
-
-        if framework == "uikit":
-            assert run_cli(cli_bin, endpoint, token, epoch, "act", "tab-overlays-btn", "--action", "click")["ok"]
-            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "showcase-overlays-panel")["ok"]
-            assert run_cli(cli_bin, endpoint, token, epoch, "act", "showcase-open-dialog-btn", "--action", "click")["ok"]
-            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "showcase-dialog")["ok"]
-            assert run_cli(cli_bin, endpoint, token, epoch, "act", "showcase-close-dialog-btn", "--action", "click")["ok"]
-        else:
-            assert run_cli(cli_bin, endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "click")["ok"]
-            caps = run_cli(cli_bin, endpoint, token, epoch, "cap", "list")
-            cap_ids = {c["descriptor"]["id"]: c["support"] for c in caps["data"]["capabilities"]}
-            assert "os.health" in cap_ids, f"missing os.health in iOS caps: {cap_ids}"
-            assert cap_ids.get("media.camera", {}).get("status") == "unsupported", f"expected honest unsupported camera: {cap_ids}"
-
-            rel = run_cli(cli_bin, endpoint, token, epoch, "reload")
-            assert rel["ok"] and rel["data"]["new_generation"] == "gen-2", f"iOS hot reload failed: {rel}"
-
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
-                json.dump({
-                    "scenario": {
-                        "scenario_id": f"ios-sim-settings-{framework}",
-                        "scenario_version": "0.1.0",
-                        "description": "iOS Simulator Settings save retry verification",
-                        "lifecycle_policy": "reset_fixture",
-                        "steps": [
-                            {"action": "click", "target_id": "save-settings-btn"},
-                            {"action": "click", "target_id": "retry-save-btn"},
-                        ],
-                        "assertions": [
-                            {"assertion_id": "toast-ok", "target_id": "saved-toast", "kind": "element_exists", "expected": True}
-                        ],
-                    }
-                }, tf)
-                sc_path = tf.name
-            try:
-                sc_res = run_cli(cli_bin, endpoint, token, epoch, "scenario", sc_path)
-                assert sc_res["ok"] and sc_res["data"]["outcome"] == "passed", f"iOS scenario failed: {sc_res}"
-            finally:
-                os.unlink(sc_path)
-
+        # Real iOS Simulator Metal screenshot Smoke before TS suite
         png_path = out_dir / f"ios-{framework}.png"
         subprocess.check_call(["xcrun", "simctl", "io", udid, "screenshot", str(png_path)])
         png_stats = check_png_non_blank(png_path)
+        smoke_info = {"screenshot": png_stats}
 
-        return {
-            "ok": True,
-            "os": "ios",
-            "target": "aarch64-apple-ios-sim",
-            "gpui_backend": "official-zed-gpui_ios-v1.30.2",
-            "framework": framework,
-            "tls": tls,
-            "db5_backend": db5["backend"],
-            "screenshot": png_stats,
-        }
+        out_json = suite_dir / f"ios-arm64-sim-{framework}-full.json"
+        subprocess.check_call([
+            "node",
+            "tools/run-ts.mjs",
+            "tests/ts/run-runtime-suite.ts",
+            "--endpoint", endpoint,
+            "--token", token,
+            "--framework", framework,
+            "--mode", "full",
+            "--platform", "ios",
+            "--arch", "arm64-sim",
+            "--backend", "official-zed-gpui_ios-v1.30.2",
+            "--steps", str(steps),
+            "--replays", str(replays if framework != "uikit" else 0),
+            "--smoke-json", json.dumps(smoke_info),
+            "--out", str(out_json),
+        ])
+        return json.loads(out_json.read_text(encoding="utf-8"))
     finally:
         subprocess.run(["xcrun", "simctl", "terminate", udid, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         proc.terminate()
@@ -210,15 +173,19 @@ def main() -> int:
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
     ap.add_argument("--tls", action="store_true")
+    ap.add_argument("--steps", type=int, default=15)
+    ap.add_argument("--replays", type=int, default=20)
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--out-dir", default="results/ios-e2e")
+    ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    suite_dir = Path(args.suite_dir)
+    suite_dir.mkdir(parents=True, exist_ok=True)
     cli_bin = args.cli_bin or ("target/release/gpui-dev" if Path("target/release/gpui-dev").exists() else "target/debug/gpui-dev")
 
-    # 1. Compile mobile HBC bundles using paired hermesc
     hbc_out = subprocess.check_output(
         ["python3", "tools/build_mobile_hbc.py", "--out-dir", "target/dev-hbc"],
         text=True,
@@ -230,7 +197,6 @@ def main() -> int:
             k, v = line.split("=", 1)
             build_env[k.strip()] = v.strip()
 
-    # 2. Build gpui-ios-dev-app for aarch64-apple-ios-sim
     msg_out = subprocess.check_output(
         [
             "cargo",
@@ -268,7 +234,8 @@ def main() -> int:
 
     frameworks = ("solid", "svelte", "vue", "react", "uikit") if args.all else (args.framework,)
     for fw in frameworks:
-        res = run_framework(udid, bundle_id, cli_bin, fw, args.tls, out_dir)
+        rep = args.replays if fw == "solid" else 3
+        res = run_framework(udid, bundle_id, cli_bin, fw, args.tls, rep, args.steps, out_dir, suite_dir)
         print("IOS_E2E_PASS:" + json.dumps(res))
     return 0
 

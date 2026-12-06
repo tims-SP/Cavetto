@@ -171,3 +171,12 @@ export function mountReact(element, container) {
     },
   };
 }
+
+export function flushSyncReact(fn) {
+  if (typeof reconciler.flushSyncFromReconciler === "function") {
+    return reconciler.flushSyncFromReconciler(fn);
+  }
+  const out = fn();
+  reconciler.flushSyncWork();
+  return out;
+}
