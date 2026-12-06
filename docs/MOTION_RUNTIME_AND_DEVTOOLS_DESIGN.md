@@ -3,7 +3,7 @@
 - **Status:** Proposed architecture; implementation not started
 - **Scope:** Motion execution in Cavetto Runtime; inspection, testing, diagnostics, and Agent iteration in Cavetto DevTools
 - **Design authority:** [Cavetto Design System](design-system/README.md) and [Design Philosophy](design-system/PHILOSOPHY.md)
-- **Product backlog:** [Motion Engine & DevTools Motion](product/feature-inbox.md#motion-engine--devtools-motion)
+- **Product backlog:** [Motion Engine & DevTools Motion](product/feature-inbox.md)
 - **Naming authority:** [Cavetto Project Naming and Clean-Break Rename Plan](PROJECT_NAMING_AND_REBRANDING_PLAN.md)
 
 ## 1. Purpose and product boundary
