@@ -13,11 +13,13 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 
 ## GPUI Rendering & Visual Effects (DOM-SCN)
 
-See [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md). This is a candidate task group owned by `DOM-SCN`; `DOM-UIK` consumes the resulting Host capabilities. These are not yet permanent `FTR-*` entries, and the priority order does not imply that every effect must be implemented.
+See [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md).
+
+Implementation references are consolidated in the roadmap: [GPUI-CE](https://github.com/gpui-ce/gpui-ce) for Scene filter boundaries, offscreen subtree isolation and backdrop filtering; [Sonora GPUI](https://github.com/sonorahq/gpui) for blur strategies, neighboring-layer merging, paint-only transforms and offscreen resource reuse; and the pinned [Zed GPUI v1.30.2](https://github.com/zed-industries/zed/tree/v1.30.2/crates/gpui) as the compatibility baseline. The roadmap records source-level findings, per-task difficulty, feasibility, limitations and acceptance evidence. These are reference implementations, not dependencies approved for wholesale replacement. This is a candidate task group owned by `DOM-SCN`; `DOM-UIK` consumes the resulting Host capabilities. These are not yet permanent `FTR-*` entries, and the priority order does not imply that every effect must be implemented.
 
 Priority order:
 
-1. **P0 — Audit and expose existing GPUI capabilities:** verify the pinned GPUI `v1.30.2` APIs and backend support; connect linear/radial gradient fills, box shadows, and complete the bounded CustomPaint/Path command mapping in the Host where the pinned implementation already supports them.
+1. **P0 — Audit and expose existing GPUI capabilities:** verify the pinned GPUI `v1.30.2` APIs and backend support; connect linear gradients, box shadows, and complete the bounded CustomPaint/Path command mapping where the pinned implementation supports them; expose existing text-rendering controls and audit the existing transform/animation execution path.
 2. **P1 — Rendering foundations:** offscreen render targets; layer isolation and group compositing; multi-pass effect graph; texture/backdrop sampling; shader/material execution; blend modes; GPU resource lifecycle/cache; subtree transforms with transform-aware hit testing; path clipping and alpha masks.
 3. **P2 — Common advanced effects:** Blur/Backdrop Blur; Saturation and Color Matrix; Gradient Mask; Bloom/true Glow; Dynamic Highlight; Displacement/Refraction.
 4. **P3 — Refinement effects:** 3D Transform/Perspective; Continuous Corners/Squircle; Reflection; Noise/Grain; advanced shadow refinements; glyph effects; subpixel rendering controls.
