@@ -1,8 +1,12 @@
 //! `gpui-bench-app`: Pure standalone Release benchmark executable (1 framework per binary).
 
 use clap::Parser;
-use gpui::{prelude::*, px, size, App, WindowBounds, WindowOptions};
-use gpui_bench_core::{start_bench_session, BenchHostView, BENCH_FRAMEWORK};
+use gpui::{prelude::*, App, WindowOptions};
+#[cfg(not(target_os = "ios"))]
+use gpui::{px, size, WindowBounds};
+use gpui_bench_core::{start_bench_session, BenchHostView};
+#[cfg(not(target_os = "ios"))]
+use gpui_bench_core::BENCH_FRAMEWORK;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
