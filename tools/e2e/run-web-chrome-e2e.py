@@ -111,7 +111,7 @@ def verify_single_target(
     assert Path("pkg/gpui_web_host_bg.wasm").exists(), "Missing pkg/gpui_web_host_bg.wasm (run wasm-bindgen)"
 
     display = find_free_display()
-    with tempfile.TemporaryDirectory(prefix=f"gpui-web-wasm-{framework}-") as td:
+    with tempfile.TemporaryDirectory(prefix=f"gpui-web-wasm-{framework}-", ignore_cleanup_errors=True) as td:
         td_path = Path(td)
         user_data = td_path / "chrome-profile"
         data_dir = td_path / "bridge-data"
