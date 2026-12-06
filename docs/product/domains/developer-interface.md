@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the single versioned Development Runtime control protocol and all external entrypoints (`gpui-lab` CLI, MCP local & Streamable HTTP remote transport, and Test SDK client), plus existing cloud CI interactive runner SSH diagnostic tooling.
+Owns the single versioned Cavetto Dev Runtime control protocol and all external entrypoints (`cavetto-dev` CLI, MCP local & Streamable HTTP remote transport, and Cavetto Test SDK client), plus existing cloud CI interactive runner SSH diagnostic tooling.
 
 ## 2. Explicit Non-Goals
 
@@ -17,7 +17,7 @@ Owns the single versioned Development Runtime control protocol and all external 
 - `FTR-IFC-001`: Authenticated loopback and versioned typed request/receipt protocol (`schemas/agent/0.2/operation-result.schema.json`).
 
 ### Agent & Developer Entrypoints
-- `FTR-IFC-002`: `gpui-lab` CLI for session discovery, attach, observe, inspect, act, wait, trace, and test control (`P6`).
+- `FTR-IFC-002`: `cavetto-dev` CLI for session discovery, attach, observe, inspect, act, wait, trace, test control, and the planned `cavetto-dev motion` command group (`P6`).
 - `FTR-IFC-003`: MCP adapter and authenticated Streamable HTTP remote endpoint (`P7`, `RD3`).
 - `FTR-IFC-004`: Test SDK client sharing identical validation, leases, and receipts (`P6`, `D7`).
 
@@ -27,9 +27,15 @@ Owns the single versioned Development Runtime control protocol and all external 
 ### Catalog & Traceability Tooling
 - `FTR-IFC-006`: Single-source-of-truth feature catalog validation (`schemas/docs/0.1/catalog.schema.json`, DAG/symmetry/path/link checks), read-only Markdown index generation, and CI drift gate (`tools/docs_catalog.py`).
 
+### Motion Developer Interface (candidate capability)
+- Add `cavetto-dev motion` as a command group over the existing Cavetto Dev Runtime protocol.
+- MCP and Cavetto Test SDK expose the same typed operations and receipts; they must not implement separate motion control or evaluation logic.
+- The command surface is planned in [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md).
+
 ## 4. Authoritative Contracts & References
 
 - [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](../../AGENT_GUI_RUNTIME_ARCHITECTURE.md)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
 - [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)
 - [`schemas/agent/0.2/operation-result.schema.json`](../../../schemas/agent/0.2/operation-result.schema.json)
