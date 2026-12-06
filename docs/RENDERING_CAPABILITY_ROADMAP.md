@@ -318,11 +318,12 @@ Do not use export parity, JS-only rendering tests or screenshots from a separate
 ## 7. Sequencing and exit criteria
 
 Recommended execution:
-1. Complete P0.1 capability audit.
-2. Deliver P0.2–P0.4 Host mappings in parallel where the audit confirms support.
-3. Design and prototype P1.1–P1.7 as one coherent compositor/effect foundation.
-4. Deliver P1.8–P1.9 geometry/mask foundations.
-5. Implement P2 effects in dependency order.
-6. Implement P3 refinements only when a concrete Cavetto surface or component requires them.
+1. Complete P0.1 capability audit against the pinned source and supported backend matrix.
+2. Deliver P0.2–P0.5 Host/application mappings in parallel where the audit confirms support.
+3. Complete P0.6 transform/animation tracing and connect only the basic behavior backed by the pinned API.
+4. Design P1.1–P1.7 as one coherent compositor/effect foundation. Resource pooling, memory budgeting, resize invalidation and disposal must be part of the first offscreen prototype, not deferred cleanup.
+5. Prototype P1.1–P1.4 in dependency order, then integrate P1.5–P1.7. Start P1.8–P1.9 geometry/mask work in parallel once coordinate, transform and clipping semantics are agreed.
+6. Implement P2 effects in dependency order.
+7. Implement P3 refinements only when a concrete Cavetto surface or component requires them.
 
 The roadmap is ready to promote into permanent `FTR-*` entries only when each candidate has a clear owner, behavioral boundary, dependencies, and independent acceptance criteria. Do not create a permanent feature ID for every filter or helper.
