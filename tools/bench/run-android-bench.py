@@ -25,7 +25,7 @@ def gradle_cmd(android_proj: Path) -> str:
     return str(gw)
 
 
-def build_flavor_apk(fw: str, abi: str, android_proj: Path) -> Path:
+def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path:
     env = os.environ.copy()
     hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
     assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
@@ -36,31 +36,29 @@ def build_flavor_apk(fw: str, abi: str, android_proj: Path) -> Path:
         shutil.rmtree(flavor_jni)
     flavor_jni.mkdir(parents=True, exist_ok=True)
 
-    subprocess.check_call(
-        [
-            "cargo",
-            "ndk",
-            "-t",
-            abi,
-            "-P",
-            "31",
-            "-o",
-            str(flavor_jni),
-            "build",
-            "-p",
-            "gpui-android-bench-app",
-            "--lib",
-            "--release",
-            "--no-default-features",
-            "--features",
-            f"fw-{fw}",
-        ],
-        env=env,
-    )
+    ndk_cmd = ["cargo", "ndk"]
+    for a in build_abis:
+        ndk_cmd.extend(["-t", a])
+    ndk_cmd.extend([
+        "-P",
+        "31",
+        "-o",
+        str(flavor_jni),
+        "build",
+        "-p",
+        "gpui-android-bench-app",
+        "--lib",
+        "--release",
+        "--no-default-features",
+        "--features",
+        f"fw-{fw}",
+    ])
+    subprocess.check_call(ndk_cmd, env=env)
     ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
-    triple = "x86_64-linux-android" if abi == "x86_64" else "aarch64-linux-android"
-    cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
-    shutil.copy2(cpp_shared, flavor_jni / abi / "libc++_shared.so")
+    for a in build_abis:
+        triple = "x86_64-linux-android" if a == "x86_64" else "aarch64-linux-android"
+        cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
+        shutil.copy2(cpp_shared, flavor_jni / a / "libc++_shared.so")
 
     task = f":app:assemble{fw.capitalize()}Release"
     subprocess.check_call([gradle_cmd(android_proj), task, "--no-daemon"], cwd=android_proj, env=env)
@@ -141,6 +139,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--frameworks", default="solid,svelte,vue,react")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
+    ap.add_argument("--package-abis", default="arm64-v8a,x86_64", help="Comma-separated ABIs packaged into each flavor APK")
     ap.add_argument("--out-dir", default="results/perf-suite")
     ap.add_argument("--skip-hbc", action="store_true")
     ap.add_argument("--build-only", action="store_true")
@@ -151,17 +150,21 @@ def main() -> int:
     shot_dir = Path("results/perf-screenshots")
     shot_dir.mkdir(parents=True, exist_ok=True)
     android_proj = Path("platforms/mobile/android-bench-app")
+    build_abis = [x.strip() for x in args.package_abis.split(",") if x.strip()]
+    if args.abi not in build_abis:
+        build_abis.append(args.abi)
 
     if not args.skip_hbc:
         subprocess.check_call(["python3", "tools/bench/build_bench_hbc.py", "--out-dir", "target/bench-hbc"])
 
     fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]
     for fw in fws:
-        apk_path = build_flavor_apk(fw, args.abi, android_proj)
-        print(f"ANDROID_APK_BUILT:{fw}:abi={args.abi}:bytes={apk_path.stat().st_size}:path={apk_path}")
+        apk_path = build_flavor_apk(fw, build_abis, android_proj)
+        print(f"ANDROID_APK_BUILT:{fw}:abi={args.abi}:package_abis={','.join(build_abis)}:bytes={apk_path.stat().st_size}:path={apk_path}")
         if args.build_only:
             continue
         payload = run_android_apk(apk_path, fw, args.abi, out_dir, shot_dir)
+        payload["package_abis"] = build_abis
         out_json = out_dir / f"android-{args.abi}-{fw}.json"
         out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"ANDROID_PERF_PASS:android:{args.abi}:{fw}:bytes={payload['artifact_bytes']}:cold_ms={payload['cold_start_ms']}:rss_kib={payload['peak_rss_kib']}")

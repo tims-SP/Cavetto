@@ -139,10 +139,14 @@ for (let w = 0; w < 2; w++) {
 sampleMem();
 
 async function measureCase(caseId, warmupRuns, iterations, setupFn) {
+  for (let w = 0; w < warmupRuns; w++) {
+    if (setupFn) await setupFn(w);
+    await runStepAndWaitFrame(caseId, 10000 + w);
+  }
   const jsS = [], qS = [], pS = [], totS = [];
   let totalOps = 0;
   for (let i = 0; i < iterations; i++) {
-    if (setupFn) await setupFn(i);
+    if (setupFn) await setupFn(warmupRuns + i);
     const res = await runStepAndWaitFrame(caseId, i + 1);
     totalOps += res.ops;
     jsS.push(res.t01);
@@ -165,16 +169,16 @@ async function measureCase(caseId, warmupRuns, iterations, setupFn) {
 }
 
 const cases = [];
-cases.push(await measureCase("create_1k", 2, 8, (i) => runStepAndWaitFrame("clear_rows", i)));
-cases.push(await measureCase("replace_1k", 2, 8, null));
+cases.push(await measureCase("create_1k", 2, 12, (i) => runStepAndWaitFrame("clear_rows", i)));
+cases.push(await measureCase("replace_1k", 2, 12, null));
 cases.push(await measureCase("partial_update_10th", 2, 12, null));
 cases.push(await measureCase("select_row", 2, 15, null));
 cases.push(await measureCase("swap_rows", 2, 15, null));
-cases.push(await measureCase("append_1k", 2, 6, async (i) => {
+cases.push(await measureCase("append_1k", 2, 12, async (i) => {
   await runStepAndWaitFrame("clear_rows", 100 + i);
   await runStepAndWaitFrame("create_1k", 100 + i);
 }));
-cases.push(await measureCase("clear_rows", 2, 8, (i) => runStepAndWaitFrame("create_1k", 200 + i)));
+cases.push(await measureCase("clear_rows", 2, 12, (i) => runStepAndWaitFrame("create_1k", 200 + i)));
 await runStepAndWaitFrame("clear_rows", 300);
 cases.push(await measureCase("uikit_theme_toggle", 2, 20, null));
 

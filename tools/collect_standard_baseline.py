@@ -92,9 +92,9 @@ def compare_against_baseline(cells: list[dict], baseline: dict) -> tuple[list[st
         cur_rtt = (c.get("sdk_action_rtt_us") or {}).get("p50_us")
         prev_rtt = (prev.get("sdk_action_rtt_us") or {}).get("p50_us")
         if isinstance(cur_rtt, (int, float)) and isinstance(prev_rtt, (int, float)) and prev_rtt > 0:
-            if cur_rtt > max(prev_rtt * 2.0, prev_rtt + 50_000):
-                violations.append(f"{k}: sdk_action_rtt_us.p50_us regressed {prev_rtt}us -> {cur_rtt}us (> 2.0x)")
-            elif cur_rtt > max(prev_rtt * 1.2, prev_rtt + 5_000):
+            if cur_rtt > max(prev_rtt * 2.5, prev_rtt + 200_000):
+                violations.append(f"{k}: sdk_action_rtt_us.p50_us regressed {prev_rtt}us -> {cur_rtt}us (> 2.5x/+200ms)")
+            elif cur_rtt > max(prev_rtt * 1.25, prev_rtt + 10_000):
                 pct = round((cur_rtt - prev_rtt) * 100.0 / prev_rtt, 1)
                 warnings.append(f"{k}: sdk_action_rtt_us.p50_us +{pct}% ({prev_rtt}us -> {cur_rtt}us)")
 

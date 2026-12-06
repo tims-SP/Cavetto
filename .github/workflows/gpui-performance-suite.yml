@@ -105,6 +105,9 @@ jobs:
           python3 tools/bench/build_bench_hbc.py --out-dir target/bench-hbc
           python3 tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc
           python3 tools/bench/run-web-bench.py --out-dir results/perf-suite
+          mkdir -p deliverables
+          tar -czf deliverables/perf-linux-x86_64.tar.gz -C target/bench-packages linux-x86_64
+          tar -czf deliverables/perf-web-wasm32.tar.gz -C dist bench-web-solid bench-web-svelte bench-web-vue bench-web-react
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -112,6 +115,12 @@ jobs:
           path: |
             results/perf-suite/
             results/perf-screenshots/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-perf-packages-linux-web
+          path: deliverables/
           retention-days: 30
 
   macos-and-ios-perf:
@@ -153,6 +162,9 @@ jobs:
           "$bench_venv/bin/python" tools/bench/build_bench_hbc.py --out-dir target/bench-hbc
           "$bench_venv/bin/python" tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc
           "$bench_venv/bin/python" tools/bench/run-ios-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc
+          mkdir -p deliverables
+          tar -czf deliverables/perf-macos-arm64.tar.gz -C target/bench-packages macos-arm64
+          tar -czf deliverables/perf-ios-arm64-sim.tar.gz -C target/bench-packages ios-arm64-sim
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -160,6 +172,12 @@ jobs:
           path: |
             results/perf-suite/
             results/perf-screenshots/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-perf-packages-macos-ios
+          path: deliverables/
           retention-days: 30
 
   windows-perf:
@@ -206,6 +224,12 @@ jobs:
           path: |
             results/perf-suite/
           retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-perf-packages-windows
+          path: target/bench-packages/windows-amd64/
+          retention-days: 30
 
   android-perf:
     name: perf-android-kvm-avd-apks (4 pkgs)
@@ -240,10 +264,10 @@ jobs:
         with:
           prefix-key: gpui-perf-android-v1
           cache-on-failure: false
-      - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD & Hermes v7 bundle
+      - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD & Dual-ABI Hermes v7 bundles
         run: |
           set -euo pipefail
-          rustup target add x86_64-linux-android
+          rustup target add x86_64-linux-android aarch64-linux-android
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
@@ -274,7 +298,18 @@ jobs:
           tar -xzf "$hermes_x64_tgz" -C "$hermes_x64_dir"
           test -s "$hermes_x64_dir/lib/libhermesvmlean_a.a"
 
+          hermes_arm64_tgz="$RUNNER_TEMP/hermes-vanilla-aarch64-linux-android.tar.gz"
+          hermes_arm64_url="https://github.com/expo/ibex/releases/download/hermes-vanilla-d412d3bd8512-v7/hermes-vanilla-aarch64-linux-android.tar.gz"
+          hermes_arm64_sha="7caacc204f4561d36e574e20b97edd6a1c15e0a3444179ce215983972485473c"
+          curl --fail --location --retry 3 "$hermes_arm64_url" --output "$hermes_arm64_tgz"
+          echo "$hermes_arm64_sha  $hermes_arm64_tgz" | sha256sum --check
+          hermes_arm64_dir="$RUNNER_TEMP/hermes-aarch64-linux-android"
+          mkdir -p "$hermes_arm64_dir"
+          tar -xzf "$hermes_arm64_tgz" -C "$hermes_arm64_dir"
+          test -s "$hermes_arm64_dir/lib/libhermesvmlean_a.a"
+
           echo "HERMES_LEAN_SYS_DIR_x86_64_linux_android=$hermes_x64_dir" >> "$GITHUB_ENV"
+          echo "HERMES_LEAN_SYS_DIR_aarch64_linux_android=$hermes_arm64_dir" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
@@ -286,7 +321,7 @@ jobs:
           python3 -m venv "$android_venv"
           "$android_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           echo "GPUI_ANDROID_PYTHON=$android_venv/bin/python" >> "$GITHUB_ENV"
-      - name: Build & run 4 Release Android flavor APKs on KVM AVD
+      - name: Build & run 4 Dual-ABI Release Android flavor APKs on KVM AVD
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -294,7 +329,7 @@ jobs:
           cargo build -p gpui-hermes-live-spike --bin compile-hbc --release
           python3 tools/bench/build_bench_hbc.py --out-dir target/bench-hbc
 
-          mkdir -p "$ANDROID_AVD_HOME" results/android-bench results/perf-suite
+          mkdir -p "$ANDROID_AVD_HOME" results/android-bench results/perf-suite deliverables/android-perf-apks
           printf 'no\n' | avdmanager create avd --force --name gpui-perf-avd --package "system-images;android-35;google_apis;x86_64"
           cat >> "$ANDROID_AVD_HOME/gpui-perf-avd.avd/config.ini" <<'CFG'
           hw.lcd.width=1920
@@ -319,7 +354,11 @@ jobs:
           done
           adb shell input keyevent 82 || true
 
-          "$GPUI_ANDROID_PYTHON" tools/bench/run-android-bench.py --abi x86_64 --out-dir results/perf-suite --skip-hbc
+          "$GPUI_ANDROID_PYTHON" tools/bench/run-android-bench.py --abi x86_64 --package-abis arm64-v8a,x86_64 --out-dir results/perf-suite --skip-hbc
+          for fw in solid svelte vue react; do
+            cp "platforms/mobile/android-bench-app/app/build/outputs/apk/$fw/release/app-$fw-release.apk" \
+              "deliverables/android-perf-apks/gpui-bench-$fw-arm64-x86_64-release.apk"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -327,6 +366,12 @@ jobs:
           path: |
             results/perf-suite/
             results/perf-screenshots/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-perf-packages-android
+          path: deliverables/android-perf-apks/
           retention-days: 30
 
   collect-24pkg-perf-baseline:

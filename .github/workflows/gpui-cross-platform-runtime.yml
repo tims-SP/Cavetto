@@ -113,11 +113,48 @@ jobs:
             --out-json results/standard-linux-web-report.json \
             --out-md results/standard-linux-web-report.md
           cat results/standard-linux-web-report.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p deliverables/linux-stage/dist deliverables/web-stage
+          cp target/debug/gpui-dev-app target/debug/gpui-dev deliverables/linux-stage/
+          strip deliverables/linux-stage/gpui-dev-app deliverables/linux-stage/gpui-dev || true
+          cp dist/*.js deliverables/linux-stage/dist/
+          cat > deliverables/linux-stage/run-interactive.sh <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          fw="${1:-solid}"
+          bundle="dist/settings-${fw}.debug.js"
+          if [[ "$fw" == "uikit" ]]; then bundle="dist/uikit-showcase.debug.js"; fw="solid"; fi
+          exec ./gpui-dev-app --bundle "$bundle" --framework "$fw" --profile debug
+          SH
+          chmod +x deliverables/linux-stage/run-interactive.sh
+          tar -czf deliverables/interactive-linux-x86_64.tar.gz -C deliverables/linux-stage .
+          cp -r pkg platforms dist deliverables/web-stage/
+          cat > deliverables/web-stage/serve-web.py <<'PY'
+          #!/usr/bin/env python3
+          import http.server, socketserver, sys
+          port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+          class H(http.server.SimpleHTTPRequestHandler):
+              def end_headers(self):
+                  self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+                  self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+                  super().end_headers()
+          print(f"Open http://127.0.0.1:{port}/platforms/web/gpui-web-runtime.html?fw=solid&mode=full&bundle=../../dist/settings-solid.debug.js")
+          socketserver.TCPServer(("127.0.0.1", port), H).serve_forever()
+          PY
+          chmod +x deliverables/web-stage/serve-web.py
+          tar -czf deliverables/interactive-web-wasm32.tar.gz -C deliverables/web-stage .
+          rm -rf deliverables/linux-stage deliverables/web-stage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gpui-standard-suite-linux-web
           path: results/standard-suite/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-interactive-packages-linux-web
+          path: deliverables/
           retention-days: 30
 
   macos-real-runtime:
@@ -163,11 +200,33 @@ jobs:
           python3 -m venv "$ios_venv"
           "$ios_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
+          mkdir -p deliverables/macos-stage/dist
+          cp target/release/gpui-dev-app target/release/gpui-dev deliverables/macos-stage/
+          cp dist/*.js deliverables/macos-stage/dist/
+          cat > deliverables/macos-stage/run-interactive.command <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          fw="${1:-solid}"
+          bundle="dist/settings-${fw}.debug.js"
+          if [[ "$fw" == "uikit" ]]; then bundle="dist/uikit-showcase.debug.js"; fw="solid"; fi
+          exec ./gpui-dev-app --bundle "$bundle" --framework "$fw" --profile release
+          SH
+          chmod +x deliverables/macos-stage/run-interactive.command
+          tar -czf deliverables/interactive-macos-arm64.tar.gz -C deliverables/macos-stage .
+          tar -czf deliverables/interactive-ios-arm64-sim.tar.gz -C target/ios-dev-app GpuiIosDevApp.app
+          rm -rf deliverables/macos-stage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gpui-standard-suite-macos-ios
           path: results/standard-suite/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-interactive-packages-macos-ios
+          path: deliverables/
           retention-days: 30
 
   windows-real-runtime:
@@ -206,11 +265,31 @@ jobs:
           cargo build -p gpui-dev-cli -p gpui-dev-app --release
           cargo test --workspace
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
+          mkdir -p deliverables/interactive-windows-amd64/dist
+          cp target/release/gpui-dev-app.exe target/release/gpui-dev.exe deliverables/interactive-windows-amd64/
+          cp dist/*.js deliverables/interactive-windows-amd64/dist/
+          cat > deliverables/interactive-windows-amd64/run-interactive.bat <<'BAT'
+          @echo off
+          set FW=%1
+          if "%FW%"=="" set FW=solid
+          set BUNDLE=dist\settings-%FW%.debug.js
+          if "%FW%"=="uikit" (
+            set BUNDLE=dist\uikit-showcase.debug.js
+            set FW=solid
+          )
+          "%~dp0gpui-dev-app.exe" --bundle "%~dp0%BUNDLE%" --framework %FW% --profile release
+          BAT
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gpui-standard-suite-windows
           path: results/standard-suite/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-interactive-packages-windows
+          path: deliverables/interactive-windows-amd64/
           retention-days: 30
 
   android-zed-v1-30-2-runtime:
@@ -280,7 +359,18 @@ jobs:
           tar -xzf "$hermes_x64_tgz" -C "$hermes_x64_dir"
           test -s "$hermes_x64_dir/lib/libhermesvmlean_a.a"
 
+          hermes_arm64_tgz="$RUNNER_TEMP/hermes-vanilla-aarch64-linux-android.tar.gz"
+          hermes_arm64_url="https://github.com/expo/ibex/releases/download/hermes-vanilla-d412d3bd8512-v7/hermes-vanilla-aarch64-linux-android.tar.gz"
+          hermes_arm64_sha="7caacc204f4561d36e574e20b97edd6a1c15e0a3444179ce215983972485473c"
+          curl --fail --location --retry 3 "$hermes_arm64_url" --output "$hermes_arm64_tgz"
+          echo "$hermes_arm64_sha  $hermes_arm64_tgz" | sha256sum --check
+          hermes_arm64_dir="$RUNNER_TEMP/hermes-aarch64-linux-android"
+          mkdir -p "$hermes_arm64_dir"
+          tar -xzf "$hermes_arm64_tgz" -C "$hermes_arm64_dir"
+          test -s "$hermes_arm64_dir/lib/libhermesvmlean_a.a"
+
           echo "HERMES_LEAN_SYS_DIR_x86_64_linux_android=$hermes_x64_dir" >> "$GITHUB_ENV"
+          echo "HERMES_LEAN_SYS_DIR_aarch64_linux_android=$hermes_arm64_dir" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
@@ -292,7 +382,7 @@ jobs:
           python3 -m venv "$android_venv"
           "$android_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           echo "GPUI_ANDROID_PYTHON=$android_venv/bin/python" >> "$GITHUB_ENV"
-      - name: Patch Zed v1.30.2 gpui_android, build arm64/x86_64 & run KVM AVD Standard TS Suite
+      - name: Patch Zed v1.30.2 gpui_android, build arm64/x86_64 APK & run KVM AVD Standard TS Suite
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -300,9 +390,8 @@ jobs:
           python3 tools/patch_zed_android.py
           cargo build -p gpui-dev-cli --release
           python3 tools/build_mobile_hbc.py --out-dir target/dev-hbc --github-env
-          cargo ndk -t arm64-v8a -P 31 -o /tmp/gpui-arm64-jnilibs build -p gpui-android-dev-app --lib
 
-          mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite
+          mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite deliverables/android-interactive
           printf 'no\n' | avdmanager create avd --force --name gpui-xplat-avd --package "system-images;android-35;google_apis;x86_64"
           cat >> "$ANDROID_AVD_HOME/gpui-xplat-avd.avd/config.ini" <<'CFG'
           hw.lcd.width=1920
@@ -327,12 +416,20 @@ jobs:
           done
           adb shell input keyevent 82 || true
 
-          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
+          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --package-abis arm64-v8a,x86_64 --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
+          cp platforms/mobile/android-dev-app/app/build/outputs/apk/release/app-release.apk \
+            deliverables/android-interactive/gpui-dev-app-arm64-x86_64-release.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gpui-standard-suite-android
           path: results/standard-suite/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-interactive-packages-android
+          path: deliverables/android-interactive/
           retention-days: 30
 
   collect-standard-six-platform-baseline:

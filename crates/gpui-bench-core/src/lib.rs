@@ -549,13 +549,17 @@ pub fn start_bench_session(
                                 mut setup_fn: Box<dyn FnMut(usize)>,
                                 peak: &mut u64|
              -> Result<CaseMetrics, String> {
+                for w in 0..warmup_runs {
+                    setup_fn(w);
+                    let _ = run_step_and_wait_frame(case_id, 10_000 + (w as u64))?;
+                }
                 let mut js_s = Vec::with_capacity(iterations);
                 let mut q_s = Vec::with_capacity(iterations);
                 let mut p_s = Vec::with_capacity(iterations);
                 let mut tot_s = Vec::with_capacity(iterations);
                 let mut total_ops = 0usize;
                 for i in 0..iterations {
-                    setup_fn(i);
+                    setup_fn(warmup_runs + i);
                     let (ops, t01, t12, t23, t03) = run_step_and_wait_frame(case_id, (i + 1) as u64)?;
                     total_ops += ops;
                     js_s.push(t01);
@@ -582,7 +586,7 @@ pub fn start_bench_session(
                 cases.push(measure_case(
                     "create_1k",
                     2,
-                    8,
+                    12,
                     Box::new(|i| {
                         let _ = run_step_and_wait_frame("clear_rows", i as u64);
                     }),
@@ -593,7 +597,7 @@ pub fn start_bench_session(
                 cases.push(measure_case(
                     "replace_1k",
                     2,
-                    8,
+                    12,
                     Box::new(|_| {}),
                     &mut peak_rss,
                 )?);
@@ -629,7 +633,7 @@ pub fn start_bench_session(
                 cases.push(measure_case(
                     "append_1k",
                     2,
-                    6,
+                    12,
                     Box::new(|i| {
                         let _ = run_step_and_wait_frame("clear_rows", 100 + i as u64);
                         let _ = run_step_and_wait_frame("create_1k", 100 + i as u64);
@@ -641,7 +645,7 @@ pub fn start_bench_session(
                 cases.push(measure_case(
                     "clear_rows",
                     2,
-                    8,
+                    12,
                     Box::new(|i| {
                         let _ = run_step_and_wait_frame("create_1k", 200 + i as u64);
                     }),

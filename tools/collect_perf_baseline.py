@@ -114,10 +114,10 @@ def compare_against_baseline(cells: list[dict], baseline_path: Path) -> tuple[li
         if not b:
             continue
 
-        # 1. Hard-fail on package size bloat > +5%
+        # 1. Hard-fail on package size bloat > +5% (when packaging ABI set matches)
         b_bytes = b.get("artifact_bytes") or 0
         c_bytes = c.get("artifact_bytes") or 0
-        if b_bytes > 0 and c_bytes > b_bytes * 1.05:
+        if b_bytes > 0 and c_bytes > b_bytes * 1.05 and b.get("package_abis") == c.get("package_abis"):
             pct = ((c_bytes / b_bytes) - 1.0) * 100.0
             violations.append(f"{k}: artifact_bytes bloated +{pct:.1f}% ({b_bytes} -> {c_bytes})")
 

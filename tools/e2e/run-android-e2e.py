@@ -218,6 +218,7 @@ def main() -> int:
     ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
+    ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs packaged into app-release.apk")
     ap.add_argument("--steps", type=int, default=15)
     ap.add_argument("--replays", type=int, default=20)
     ap.add_argument("--apk", default=None, help="Prebuilt APK path (skips cargo-ndk/gradle build if supplied)")
@@ -244,31 +245,24 @@ def main() -> int:
                 k, v = line.split("=", 1)
                 build_env[k.strip()] = v.strip()
 
+        pkg_abis = [x.strip() for x in (args.package_abis or args.abi).split(",") if x.strip()]
+        if args.abi not in pkg_abis:
+            pkg_abis.append(args.abi)
         android_proj = Path("platforms/mobile/android-dev-app")
         jni_libs = android_proj / "app/src/main/jniLibs"
         if jni_libs.exists():
             shutil.rmtree(jni_libs)
-        subprocess.check_call(
-            [
-                "cargo",
-                "ndk",
-                "-t",
-                args.abi,
-                "-P",
-                "31",
-                "-o",
-                str(jni_libs),
-                "build",
-                "-p",
-                "gpui-android-dev-app",
-                "--lib",
-            ],
-            env=build_env,
-        )
+        jni_libs.mkdir(parents=True, exist_ok=True)
+        ndk_cmd = ["cargo", "ndk"]
+        for a in pkg_abis:
+            ndk_cmd.extend(["-t", a])
+        ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "build", "-p", "gpui-android-dev-app", "--lib"])
+        subprocess.check_call(ndk_cmd, env=build_env)
         ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
-        triple = "x86_64-linux-android" if args.abi == "x86_64" else "aarch64-linux-android"
-        cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
-        shutil.copy2(cpp_shared, jni_libs / args.abi / "libc++_shared.so")
+        for a in pkg_abis:
+            triple = "x86_64-linux-android" if a == "x86_64" else "aarch64-linux-android"
+            cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
+            shutil.copy2(cpp_shared, jni_libs / a / "libc++_shared.so")
 
         gradle_bin = shutil.which("gradle")
         if gradle_bin:
