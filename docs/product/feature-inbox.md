@@ -10,6 +10,21 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 3. Its dependencies and governing contracts are identified.
 
 ## Open Candidates
+
+## GPUI Rendering & Visual Effects (DOM-SCN)
+
+See [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md). This is a candidate task group owned by `DOM-SCN`; `DOM-UIK` consumes the resulting Host capabilities. These are not yet permanent `FTR-*` entries, and the priority order does not imply that every effect must be implemented.
+
+Priority order:
+
+1. **P0 — Audit and expose existing GPUI capabilities:** verify the pinned GPUI `v1.30.2` APIs and backend support; connect linear/radial gradient fills, box shadows, and complete the bounded CustomPaint/Path command mapping in the Host where the pinned implementation already supports them.
+2. **P1 — Rendering foundations:** offscreen render targets; layer isolation and group compositing; multi-pass effect graph; texture/backdrop sampling; shader/material execution; blend modes; GPU resource lifecycle/cache; subtree transforms with transform-aware hit testing; path clipping and alpha masks.
+3. **P2 — Common advanced effects:** Blur/Backdrop Blur; Saturation and Color Matrix; Gradient Mask; Bloom/true Glow; Dynamic Highlight; Displacement/Refraction.
+4. **P3 — Refinement effects:** 3D Transform/Perspective; Continuous Corners/Squircle; Reflection; Noise/Grain; advanced shadow refinements; glyph effects; subpixel rendering controls.
+
+Upper-layer work that should not block the Host roadmap: static noise overlays, static image reflection, gradient highlights, simple glow approximations, basic tint/opacity composition and animation of already-supported properties.
+
+The first task is the evidence-based pinned-GPUI capability audit. For every item, distinguish GPUI-native support, Host mapping gaps, and genuine backend/core gaps before implementation. See the roadmap for task-level scope, dependencies, acceptance criteria and verification strategy. Promote only independently testable capabilities into permanent catalog Features; do not create one Feature per filter or helper.
 ## Application Ecosystem (DOM-ECO)
 
 See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md). These are candidate behaviors, not approved implementation tasks or permanent Feature IDs:
