@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the single Runtime Evidence Collector boundary, closed typed event/span/log/observation catalog, function invocation & dependency call tracing, causal operation receipts, actual frame/screenshot observation capture, and the local SQLite Persistent Evidence Store (`DB0–DB5`).
+Owns the single Runtime Evidence Collector boundary, closed typed event/span/log/observation catalog, function invocation & dependency call tracing, causal operation receipts, actual frame/screenshot observation capture, and the local SQLite Persistent Evidence Store (`DB0–DB5`). The planned Motion evidence family adds correlated lifecycle events, bounded track samples, Host Presentation Snapshots, frame references, and Motion Evaluation results to this same collector and store.
 
 ## 2. Explicit Non-Goals
 
@@ -22,12 +22,18 @@ Owns the single Runtime Evidence Collector boundary, closed typed event/span/log
 - `FTR-OBS-003`: Cross-stage causal trace linking GPUI input, Hermes flush, Scene revision, and stage-aware Operation Receipts.
 - `FTR-OBS-004`: Point-in-time semantic observation and real frame/screenshot capture with explicit capability reporting.
 
+### Motion Trace & Presentation Evidence (candidate capability)
+- Record lifecycle and retarget/interruption events with causal links to input, Scene revision, App Generation, and renderer frame.
+- Persist selected Motion Snapshots and Presentation Snapshots with sampling/overflow metadata; do not persist every frame by default.
+- Keep renderer stages distinct from actual GPU/display presentation latency. See [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md).
+
 ### Persistent Evidence Storage
 - `FTR-OBS-005`: Runtime-owned SQLite Persistent Evidence Store (`DB0–DB5`) and content-addressed diagnostic artifact bundles.
 
 ## 4. Authoritative Contracts & References
 
 - [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](../../RUNTIME_EVIDENCE_EVENT_CATALOG.md)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`PERSISTENT_EVIDENCE_STORE_DESIGN.md`](../../PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - [`schemas/evidence/0.1/record.schema.json`](../../../schemas/evidence/0.1/record.schema.json)
 - [`schemas/evidence/0.1/span.schema.json`](../../../schemas/evidence/0.1/span.schema.json)
