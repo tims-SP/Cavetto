@@ -61,3 +61,15 @@ Do not promote every term into an independent Feature. Promote only behavior wit
 - *Directional Focus Navigation & Remote Input*: Candidate Host-level behavior required by TV and useful for other non-pointer environments. Define focusability, scopes, directional traversal, activation, back/cancel, focused presentation, restoration across Scene updates/virtualized lists, and the boundary with native accessibility focus. See [TV Platform Support Plan](../TV_PLATFORM_SUPPORT_PLAN.md). Owning domain: DOM-INP; depends on the Host Renderer and real GPUI input path.
 
 *(Promoted: `Virtual Scrolling / List Windowing` has been promoted into the extended Host Contract [`FRAMEWORK_HOST_CONTRACT.md`](../FRAMEWORK_HOST_CONTRACT.md#L291) and [`FTR-UIK-003`](features/FTR-UIK-003-native-primitives.md) / [`FTR-UIK-006`](features/FTR-UIK-006-data-content-components.md).)*
+
+## Browser Engine Differential & Extreme Stress Benchmark (DOM-PLT)
+
+See [Browser Engine Differential & Extreme Stress Benchmark Plan](../BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md). This extends the existing FTR-PLT-004 benchmark system; it does not create a second benchmark project.
+
+The task compares Chrome/V8, Firefox/SpiderMonkey, and real Safari/JavaScriptCore in two modes per browser: browser-native JavaScript and Hermes WASM + HBC v99. Native Hermes + HBC is an additional reference. It reuses the existing four-framework workloads, GPUI Web Host, benchmark runners, result collection, and CI infrastructure.
+
+The first gate is execution-path evidence, not a performance chart: reconcile the repository's browser-Hermes-WASM documentation with the actual checked-in browser runner and prove that HBC executes inside Hermes WASM in each browser. A Node Hermes WASM smoke test or the GPUI Web Host WASM does not satisfy this gate.
+
+The work adds B1 engine microbenchmarks, B2 framework workloads, B3 Host/Mutation/Scene/Render attribution, B4 animation/interaction tests, and T5 extreme stress tests. T5 covers VM execution, memory/GC, HBC/module limits, Host/JSI/Mutation throughput, Scene/renderer pressure, animation concurrency, scheduler/event-loop saturation, and soak/failure/recovery. Its Ramp, Burst, Soak, Adversarial, and Recovery profiles must produce stable-load and failure-boundary evidence under bounded resource limits.
+
+Keep the current six-platform benchmark and T0–T3 latency definitions. Existing T4 physical GPU-present fields remain null unless actually measured. T5 is a separate stress suite, not a new latency stage. Promote this candidate to a permanent catalog Feature only when the execution contract, owner, and acceptance boundary are implemented and independently verifiable.
