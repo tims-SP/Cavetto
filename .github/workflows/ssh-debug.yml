@@ -75,7 +75,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: ${{ inputs.prep_mode != 'none' }}
         with:
-          workspaces: crates/hermes-gpui-spike
+          workspaces: crates/cavetto-hermes-bridge
           prefix-key: hermes-hbc-spike
           cache-on-failure: false
 
@@ -114,9 +114,9 @@ jobs:
             npm ci && npm run build
             if [[ "${{ inputs.prep_mode }}" == "target_ready" ]]; then
               node tools/build.mjs --all --profile=debug
-              cargo build -p gpui-dev-cli -p gpui-dev-app
+              cargo build -p cavetto-dev-cli -p cavetto-dev-host
             else
-              cargo run --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --release
+              cargo build --locked --manifest-path crates/cavetto-hermes-bridge/Cargo.toml --bin compile-hbc --release
             fi
           fi
 

@@ -18,7 +18,7 @@ SPEC.loader.exec_module(MOD)
 
 def make_cell(platform="linux", arch="x86_64", framework="solid", mode="full", p50=2500, ops=120, t4=None):
     return {
-        "schema": "gpui-standard-suite/v1",
+        "schema": "cavetto-standard-suite/v1",
         "mode": mode,
         "platform": platform,
         "arch": arch,
@@ -61,7 +61,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
             base_dir = td_path / "base"
             base_dir.mkdir()
             base_doc = {
-                "schema": "gpui-standard-baseline/v1",
+                "schema": "cavetto-standard-baseline/v1",
                 "cells": [
                     make_cell(framework="solid", p50=25_000, ops=100),
                     make_cell(framework="svelte", p50=25_000, ops=100),

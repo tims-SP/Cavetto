@@ -1,6 +1,6 @@
 import {assertScene,assertEventClicks,assertReorder,dispatchEvent,flush,snapshot} from "./scene.js";
 export async function runBenchmark(framework,settle){
-  if(typeof globalThis.__gpuiDrive!=="function")throw Error("Component not mounted");
+  if(typeof globalThis.__cavettoDrive!=="function")throw Error("Component not mounted");
   await settle();
   assertScene(0,0,"light");
   assertEventClicks(0);
@@ -15,24 +15,24 @@ export async function runBenchmark(framework,settle){
     measurements[name]={iterations:rounds,ms,mutations:batch.length};
     mutations+=batch.length;
   }
-  await measure("counter",256,i=>globalThis.__gpuiDrive("counter",i));
-  await measure("window",40,i=>globalThis.__gpuiDrive("window",i));
-  await measure("theme",50,i=>globalThis.__gpuiDrive("theme",i%2?"dark":"light"));
+  await measure("counter",256,i=>globalThis.__cavettoDrive("counter",i));
+  await measure("window",40,i=>globalThis.__cavettoDrive("window",i));
+  await measure("theme",50,i=>globalThis.__cavettoDrive("theme",i%2?"dark":"light"));
   await measure("event_roundtrip",1000,()=>dispatchEvent("event-button"));
   assertEventClicks(1000);
-  await measure("keyed_reorder",20,()=>globalThis.__gpuiDrive("reorder"));
+  await measure("keyed_reorder",20,()=>globalThis.__cavettoDrive("reorder"));
   assertReorder();
-  globalThis.__gpuiDrive("collapse");
+  globalThis.__cavettoDrive("collapse");
   await settle();
   mutations+=flush().length;
   const final=assertScene(256,40,"light");
   assertEventClicks(1000);
   const result={framework,initMutations,mutations,measurements,final,scene:snapshot()};
   console.log("BENCH_RESULT:"+JSON.stringify(result));
-  console.log("GPUI_SCENE_OK:"+framework);
+  console.log("CAVETTO_SCENE_OK:"+framework);
   // A second HBC invocation in the SAME persistent Hermes runtime performs
   // a real registered framework event and emits actual update mutations.
-  globalThis.__gpuiInteractiveClick=async function(expectedCount=1001){
+  globalThis.__cavettoInteractiveClick=async function(expectedCount=1001){
     dispatchEvent("event-button");
     await settle();
     assertEventClicks(expectedCount);
@@ -40,23 +40,23 @@ export async function runBenchmark(framework,settle){
     if(!batch.some(op=>op[0]==="text")) throw Error("click produced no text mutation");
     console.log("HERMES_INTERACTIVE_RESULT:"+framework+":"+expectedCount+":"+batch.length);
   };
-  globalThis.__gpuiInteractiveDynamic=async function(op,value){
-    globalThis.__gpuiDrive(op,value);
+  globalThis.__cavettoInteractiveDynamic=async function(op,value){
+    globalThis.__cavettoDrive(op,value);
     await settle();
     const batch=flush();
     console.log("HERMES_DYNAMIC_RESULT:"+framework+":"+op+":"+batch.length);
   };
-  globalThis.__gpuiMatchedInit=async function(){
-    globalThis.__gpuiDrive("theme","light");
-    globalThis.__gpuiDrive("counter",256);
+  globalThis.__cavettoMatchedInit=async function(){
+    globalThis.__cavettoDrive("theme","light");
+    globalThis.__cavettoDrive("counter",256);
     await settle();
     flush();
   };
-  globalThis.__gpuiMatchedStep=async function(stepIndex){
+  globalThis.__cavettoMatchedStep=async function(stepIndex){
     const idx=Number(stepIndex)||1;
-    globalThis.__gpuiDrive("theme",idx%2===1?"dark":"light");
-    globalThis.__gpuiDrive("counter",256+(idx%2));
-    globalThis.__gpuiExpectedClicks=(globalThis.__gpuiExpectedClicks||1000)+1;
+    globalThis.__cavettoDrive("theme",idx%2===1?"dark":"light");
+    globalThis.__cavettoDrive("counter",256+(idx%2));
+    globalThis.__cavettoExpectedClicks=(globalThis.__cavettoExpectedClicks||1000)+1;
     dispatchEvent("event-button");
     await settle();
     const batch=flush();

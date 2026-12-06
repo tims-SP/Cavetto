@@ -7,7 +7,7 @@
   let expanded=$state(false);
   let order=$state(Array.from({length:1000},(_,i)=>i));
   let rows=$derived(Array.from({length:48},(_,i)=>({id:start+i,title:"Track "+(start+i)})));
-  globalThis.__gpuiDrive=(op,value)=>{
+  globalThis.__cavettoDrive=(op,value)=>{
     if(op==="counter")count=value;
     else if(op==="window")start=value;
     else if(op==="theme")theme=value;

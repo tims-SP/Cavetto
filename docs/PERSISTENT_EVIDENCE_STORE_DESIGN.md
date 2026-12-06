@@ -1,11 +1,11 @@
-# GPUI Development Runtime — Persistent Evidence Store Design
+# Cavetto Dev Runtime — Persistent Evidence Store Design
 
 - **Status:** Accepted design direction; implementation not started
 - **Version:** 0.2
-- **Parent architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
-- **Runtime design:** [Development Runtime Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
+- **Runtime design:** [Development Runtime Design](./DEV_RUNTIME_DESIGN.md)
 - **Testing model:** [GUI Testing / Debugging Iteration Plan](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
-- **Implementation plan:** [Agent GUI Runtime Plan](./AGENT_GUI_RUNTIME_PLAN.md)
+- **Implementation plan:** [Agent GUI Runtime Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Authority:** Defines local persistence, evidence lifecycle and query boundaries for the Development Runtime. It does not replace the GCP UI contract, Agent operation-result envelope or Development Runtime wire schemas.
 
 ## 1. Goal
@@ -22,7 +22,7 @@ The store must make it possible to answer questions such as:
 - Why did a Scenario fail, and can its exact evidence be retrieved after restart?
 - What changed between two app generations?
 
-**Decision:** SQLite is the single local structured persistence store for the GPUI Development Runtime. It is not merely a log sink. It is the durable evidence source for development history, execution inspection, test results and diagnostics.
+**Decision:** SQLite is the single local structured persistence store for the Cavetto Dev Runtime. It is not merely a log sink. It is the durable evidence source for development history, execution inspection, test results and diagnostics.
 
 This document defines a target design. It does not claim that SQLite storage, the Runtime, CLI, MCP, Test Control, Trace or Scenario capabilities are already implemented.
 
@@ -421,22 +421,22 @@ Initial query capabilities:
 
 ~~~bash
 # Development session history
-gpui-lab history sessions
+cavetto-dev history sessions
 
 # One operation, including receipt, calls, trace and evidence references
-gpui-lab execution show op-123
+cavetto-dev execution show op-123
 
 # Function or dependency invocation history
-gpui-lab execution calls --function settings.save
+cavetto-dev execution calls --function settings.save
 
 # Operation-correlated logs and diagnostics
-gpui-lab logs query --operation op-123
+cavetto-dev logs query --operation op-123
 
 # Scenario and assertion report
-gpui-lab test report --run run-123
+cavetto-dev test report --run run-123
 
 # Compare evidence across app generations
-gpui-lab history compare --generation gen-12 --against gen-11
+cavetto-dev history compare --generation gen-12 --against gen-11
 ~~~
 
 These are target command examples, not implemented CLI commands.

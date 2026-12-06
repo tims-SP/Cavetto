@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Live Integration Test for:
- * - Node/TS Test SDK (`packages/gpui-test-sdk/index.mjs`) over /runtime/v1/rpc
+ * - Node/TS Test SDK (`packages/cavetto-test-sdk/index.mjs`) over /runtime/v1/rpc
  * - 20x Scenario IR determinism replay (`D6`)
  * - Diagnostic bundle & trace catalog verification
  */
@@ -10,11 +10,11 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
-import { GpuiTestSdkClient } from "../../packages/gpui-test-sdk/index.mjs";
+import { CavettoTestSdkClient } from "../../packages/cavetto-test-sdk/index.mjs";
 
-const appBin = process.argv[2] || "target/debug/gpui-dev-app";
+const appBin = process.argv[2] || "target/debug/cavetto-dev-host";
 const bundle = process.argv[3] || "dist/settings-solid.debug.js";
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-sdk-e2e-"));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cavetto-sdk-e2e-"));
 
 const appProc = spawn(
   appBin,
@@ -28,26 +28,26 @@ const appProc = spawn(
 let ready = null;
 const readyPromise = new Promise((resolve, reject) => {
   let buf = "";
-  const timer = setTimeout(() => reject(new Error("Timed out waiting for gpui-dev-app ready")), 25000);
+  const timer = setTimeout(() => reject(new Error("Timed out waiting for cavetto-dev-host ready")), 25000);
   appProc.stdout.on("data", (chunk) => {
     buf += chunk.toString();
     for (const line of buf.split("\n")) {
-      if (line.startsWith("GPUI_DEV_APP_READY:")) {
+      if (line.startsWith("CAVETTO_DEV_HOST_READY:")) {
         clearTimeout(timer);
-        resolve(JSON.parse(line.slice("GPUI_DEV_APP_READY:".length)));
+        resolve(JSON.parse(line.slice("CAVETTO_DEV_HOST_READY:".length)));
         return;
       }
     }
   });
   appProc.on("exit", (code) => {
     clearTimeout(timer);
-    reject(new Error(`gpui-dev-app exited early (${code})`));
+    reject(new Error(`cavetto-dev-host exited early (${code})`));
   });
 });
 
 try {
   ready = await readyPromise;
-  const sdk = new GpuiTestSdkClient({ endpoint: ready.endpoint, token: "local-dev-token", principalId: "node-sdk-runner" });
+  const sdk = new CavettoTestSdkClient({ endpoint: ready.endpoint, token: "local-dev-token", principalId: "node-sdk-runner" });
   const epoch = await sdk.acquireController();
   assert.ok(epoch >= 1);
 

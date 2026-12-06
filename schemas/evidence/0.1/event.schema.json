@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gpui-runtime-lab.invalid/schemas/evidence/0.1/event.schema.json",
-  "title": "GPUI Runtime Evidence Event Payloads 0.1",
+  "$id": "https://tims-sp.github.io/Cavetto/schemas/evidence/0.1/event.schema.json",
+  "title": "Cavetto Runtime Evidence Event Payloads 0.1",
   "oneOf": [
     {
       "$ref": "#/$defs/runtimeStarted"

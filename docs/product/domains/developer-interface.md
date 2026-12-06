@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the single versioned Development Runtime control protocol and all external entrypoints (`gpui-lab` CLI, MCP local & Streamable HTTP remote transport, and Test SDK client), plus existing cloud CI interactive runner SSH diagnostic tooling.
+Owns the single versioned Development Runtime control protocol and all external entrypoints (`cavetto-dev` CLI, MCP local & Streamable HTTP remote transport, and Test SDK client), plus existing cloud CI interactive runner SSH diagnostic tooling.
 
 ## 2. Explicit Non-Goals
 
@@ -14,10 +14,10 @@ Owns the single versioned Development Runtime control protocol and all external 
 ## 3. Capabilities
 
 ### Shared Control Protocol
-- `FTR-IFC-001`: Authenticated loopback and versioned typed request/receipt protocol (`schemas/agent/0.2/operation-result.schema.json`).
+- `FTR-IFC-001`: Authenticated loopback and versioned typed request/receipt protocol (`schemas/dev-runtime/0.2/operation-result.schema.json`).
 
 ### Agent & Developer Entrypoints
-- `FTR-IFC-002`: `gpui-lab` CLI for session discovery, attach, observe, inspect, act, wait, trace, and test control (`P6`).
+- `FTR-IFC-002`: `cavetto-dev` CLI for session discovery, attach, observe, inspect, act, wait, trace, and test control (`P6`).
 - `FTR-IFC-003`: MCP adapter and authenticated Streamable HTTP remote endpoint (`P7`, `RD3`).
 - `FTR-IFC-004`: Test SDK client sharing identical validation, leases, and receipts (`P6`, `D7`).
 
@@ -29,8 +29,8 @@ Owns the single versioned Development Runtime control protocol and all external 
 
 ## 4. Authoritative Contracts & References
 
-- [`AGENT_GUI_RUNTIME_ARCHITECTURE.md`](../../AGENT_GUI_RUNTIME_ARCHITECTURE.md)
+- [`DEVTOOLS_ARCHITECTURE.md`](../../DEVTOOLS_ARCHITECTURE.md)
 - [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
 - [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)
-- [`schemas/agent/0.2/operation-result.schema.json`](../../../schemas/agent/0.2/operation-result.schema.json)
-- [`AGENT_GUI_RUNTIME_PLAN.md`](../../AGENT_GUI_RUNTIME_PLAN.md) (`P6`, `P7`, `D7`, `RD2–RD3`)
+- [`schemas/dev-runtime/0.2/operation-result.schema.json`](../../../schemas/dev-runtime/0.2/operation-result.schema.json)
+- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P6`, `P7`, `D7`, `RD2–RD3`)

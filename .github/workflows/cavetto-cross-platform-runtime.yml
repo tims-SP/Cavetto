@@ -1,0 +1,487 @@
+name: Cross-Platform Standard Runtime & Baseline Gate
+
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'packages/**'
+      - 'platforms/**'
+      - 'renderers/**'
+      - 'shared/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'Cargo.*'
+      - 'package*.json'
+      - '.github/workflows/cavetto-cross-platform-runtime.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'packages/**'
+      - 'platforms/**'
+      - 'renderers/**'
+      - 'shared/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'Cargo.*'
+      - 'package*.json'
+      - '.github/workflows/cavetto-cross-platform-runtime.yml'
+  workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: "Run full 6-platform acceptance & baseline collection (false = Gate 1 Linux/Web only)"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  linux-xvfb-and-web-chrome:
+    name: gate1-linux-xvfb-and-web-chrome
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          target: wasm32-unknown-unknown
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: cavetto-xplat-linux-v2
+          cache-on-failure: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: Install Linux Xvfb, Mesa Vulkan Lavapipe & Chrome deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake ninja-build \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool \
+            imagemagick python3-pil curl
+      - name: L1-L3 Build 4 frameworks, run TS/Rust/Python contracts & 4-fw Hermes spike
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run build
+          node tools/build.mjs --all --profile=debug
+          npm run test:protocol
+          npm run test:node
+          node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts --out results/standard-suite/ts-parity.json
+          python3 tools/docs_catalog.py --check
+          python3 tools/patch_zed_android.py
+          python3 -m unittest discover -s tools/tests -v
+          cargo test --workspace
+          cargo build --manifest-path crates/cavetto-hermes-bridge/Cargo.toml --bin compile-hbc
+          cargo check -p cavetto-scene-mutation --target wasm32-unknown-unknown
+          cargo check -p cavetto-gpui-host-renderer --target wasm32-unknown-unknown
+          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
+          cargo build -p cavetto-gpui-web-host --target wasm32-unknown-unknown --release
+          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
+      - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
+        run: |
+          set -euo pipefail
+          python3 tools/e2e/run-xvfb-e2e.py --all --tls --profile release --app-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev --out-dir results/standard-suite
+          if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
+            python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
+          fi
+          python3 tools/collect_standard_baseline.py \
+            --suite-dir results/standard-suite \
+            --expected-platforms linux,web \
+            --warn-only-latency \
+            --commit-sha "$GITHUB_SHA" \
+            --ci-run-id "$GITHUB_RUN_ID" \
+            --out-json results/standard-linux-web-report.json \
+            --out-md results/standard-linux-web-report.md
+          cat results/standard-linux-web-report.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p deliverables/linux-stage/dist deliverables/web-stage
+          cp target/release/cavetto-dev-host target/release/cavetto-dev deliverables/linux-stage/
+          strip deliverables/linux-stage/cavetto-dev-host deliverables/linux-stage/cavetto-dev || true
+          cp dist/*.js deliverables/linux-stage/dist/
+          cat > deliverables/linux-stage/run-interactive.sh <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          fw="${1:-solid}"
+          bundle="dist/settings-${fw}.debug.js"
+          if [[ "$fw" == "uikit" ]]; then bundle="dist/uikit-showcase.debug.js"; fw="solid"; fi
+          exec ./cavetto-dev-host --bundle "$bundle" --framework "$fw" --profile release
+          SH
+          chmod +x deliverables/linux-stage/run-interactive.sh
+          tar -czf deliverables/interactive-linux-x86_64.tar.gz -C deliverables/linux-stage .
+          cp -r pkg platforms dist deliverables/web-stage/
+          cat > deliverables/web-stage/serve-web.py <<'PY'
+          #!/usr/bin/env python3
+          import http.server, socketserver, sys
+          port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+          class H(http.server.SimpleHTTPRequestHandler):
+              def end_headers(self):
+                  self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+                  self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+                  super().end_headers()
+          print(f"Open http://127.0.0.1:{port}/platforms/web/cavetto-web-runtime.html?fw=solid&mode=full&bundle=../../dist/settings-solid.debug.js")
+          socketserver.TCPServer(("127.0.0.1", port), H).serve_forever()
+          PY
+          chmod +x deliverables/web-stage/serve-web.py
+          tar -czf deliverables/interactive-web-wasm32.tar.gz -C deliverables/web-stage .
+          rm -rf deliverables/linux-stage deliverables/web-stage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-standard-suite-linux-web
+          path: results/standard-suite/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-interactive-packages-linux-web
+          path: deliverables/
+          retention-days: 30
+
+  macos-real-runtime:
+    name: gate2-macos-15-cocoa-metal-and-ios-sim
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          target: aarch64-apple-ios-sim,aarch64-apple-ios
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: cavetto-xplat-macos-v3
+          cache-on-failure: false
+      - name: Run macOS 4-fw/UIKit/bench + live iOS Simulator Standard TS Suite + iOS Device IPA
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run build
+          node tools/build.mjs --all --profile=debug
+          python3 tools/patch_zed_macos.py
+          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
+          cargo test --workspace
+          cargo check -p cavetto-scene-mutation --target aarch64-apple-ios-sim
+          cargo check -p cavetto-gpui-host-renderer --target aarch64-apple-ios-sim
+          python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
+          ios_venv="$RUNNER_TEMP/cavetto-ios-venv"
+          python3 -m venv "$ios_venv"
+          "$ios_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
+          mkdir -p deliverables/macos-stage/dist
+          "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --profile release --build-device-ipa deliverables/CavettoDevHostIos-arm64-release.ipa --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
+          cp target/release/cavetto-dev-host target/release/cavetto-dev deliverables/macos-stage/
+          cp dist/*.js deliverables/macos-stage/dist/
+          cat > deliverables/macos-stage/run-interactive.command <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          fw="${1:-solid}"
+          bundle="dist/settings-${fw}.debug.js"
+          if [[ "$fw" == "uikit" ]]; then bundle="dist/uikit-showcase.debug.js"; fw="solid"; fi
+          exec ./cavetto-dev-host --bundle "$bundle" --framework "$fw" --profile release
+          SH
+          chmod +x deliverables/macos-stage/run-interactive.command
+          tar -czf deliverables/interactive-macos-arm64.tar.gz -C deliverables/macos-stage .
+          tar -czf deliverables/interactive-ios-arm64-sim.tar.gz -C target/ios-dev-app CavettoDevHost.app
+          rm -rf deliverables/macos-stage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-standard-suite-macos-ios
+          path: results/standard-suite/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-interactive-packages-macos-ios
+          path: deliverables/
+          retention-days: 30
+
+  windows-real-runtime:
+    name: gate2-windows-latest-win32-dx11
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: cavetto-xplat-windows-v3
+          cache-on-failure: false
+      - name: Run Windows 4-fw/UIKit/bench Standard TS Suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run build
+          node tools/build.mjs --all --profile=debug
+          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
+          cargo test --workspace
+          python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
+          mkdir -p deliverables/interactive-windows-amd64/dist
+          cp target/release/cavetto-dev-host.exe target/release/cavetto-dev.exe deliverables/interactive-windows-amd64/
+          cp dist/*.js deliverables/interactive-windows-amd64/dist/
+          cat > deliverables/interactive-windows-amd64/run-interactive.bat <<'BAT'
+          @echo off
+          set FW=%1
+          if "%FW%"=="" set FW=solid
+          set BUNDLE=dist\settings-%FW%.debug.js
+          if "%FW%"=="uikit" (
+            set BUNDLE=dist\uikit-showcase.debug.js
+            set FW=solid
+          )
+          "%~dp0cavetto-dev-host.exe" --bundle "%~dp0%BUNDLE%" --framework %FW% --profile release
+          BAT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-standard-suite-windows
+          path: results/standard-suite/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-interactive-packages-windows
+          path: deliverables/interactive-windows-amd64/
+          retention-days: 30
+
+  android-zed-v1-30-2-runtime:
+    name: gate2-android-kvm-avd-cavetto-gpui-android
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          target: x86_64-linux-android
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: cavetto-xplat-android-v2
+          cache-on-failure: false
+      - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD & Hermes v7 bundle
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android x86_64-linux-android
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake ninja-build \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libpulse0 libpcre2-16-0 curl unzip
+          set +o pipefail; yes | sdkmanager --licenses; set -o pipefail
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "emulator" "system-images;android-35;google_apis;x86_64"
+          if ! command -v cargo-ndk >/dev/null 2>&1; then cargo install cargo-ndk --locked; fi
+
+          emulator_zip="$RUNNER_TEMP/emulator-linux_x64-16740729.zip"
+          curl --fail --location --retry 3 "https://dl.google.com/android/repository/emulator-linux_x64-16740729.zip" --output "$emulator_zip"
+          echo "cbc7c3cfb83220b8a0f9c513fdab557712e74d339ec19ddffa43f23350ae9bdd  $emulator_zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/pinned-emulator"
+          unzip -q "$emulator_zip" -d "$RUNNER_TEMP/pinned-emulator"
+          cp "$ANDROID_HOME/emulator/package.xml" "$RUNNER_TEMP/emulator-package.xml"
+          rm -rf "$ANDROID_HOME/emulator"
+          mv "$RUNNER_TEMP/pinned-emulator/emulator" "$ANDROID_HOME/emulator"
+          cp "$RUNNER_TEMP/emulator-package.xml" "$ANDROID_HOME/emulator/package.xml"
+
+          hermes_x64_tgz="$RUNNER_TEMP/hermes-vanilla-x86_64-linux-android.tar.gz"
+          hermes_x64_url="https://github.com/expo/ibex/releases/download/hermes-vanilla-d412d3bd8512-v7/hermes-vanilla-x86_64-linux-android.tar.gz"
+          hermes_x64_sha="acb4986fa61307d108dcd229591aa4ef23fd6f936041a8b4abb752c86f5f09f6"
+          curl --fail --location --retry 3 "$hermes_x64_url" --output "$hermes_x64_tgz"
+          echo "$hermes_x64_sha  $hermes_x64_tgz" | sha256sum --check
+          hermes_x64_dir="$RUNNER_TEMP/hermes-x86_64-linux-android"
+          mkdir -p "$hermes_x64_dir"
+          tar -xzf "$hermes_x64_tgz" -C "$hermes_x64_dir"
+          test -s "$hermes_x64_dir/lib/libhermesvmlean_a.a"
+
+          hermes_arm64_tgz="$RUNNER_TEMP/hermes-vanilla-aarch64-linux-android.tar.gz"
+          hermes_arm64_url="https://github.com/expo/ibex/releases/download/hermes-vanilla-d412d3bd8512-v7/hermes-vanilla-aarch64-linux-android.tar.gz"
+          hermes_arm64_sha="7caacc204f4561d36e574e20b97edd6a1c15e0a3444179ce215983972485473c"
+          curl --fail --location --retry 3 "$hermes_arm64_url" --output "$hermes_arm64_tgz"
+          echo "$hermes_arm64_sha  $hermes_arm64_tgz" | sha256sum --check
+          hermes_arm64_dir="$RUNNER_TEMP/hermes-aarch64-linux-android"
+          mkdir -p "$hermes_arm64_dir"
+          tar -xzf "$hermes_arm64_tgz" -C "$hermes_arm64_dir"
+          test -s "$hermes_arm64_dir/lib/libhermesvmlean_a.a"
+
+          echo "HERMES_LEAN_SYS_DIR_x86_64_linux_android=$hermes_x64_dir" >> "$GITHUB_ENV"
+          echo "HERMES_LEAN_SYS_DIR_aarch64_linux_android=$hermes_arm64_dir" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/cavetto-android-user" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$RUNNER_TEMP/cavetto-android-user/avd" >> "$GITHUB_ENV"
+          echo "PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH" >> "$GITHUB_ENV"
+
+          android_venv="$RUNNER_TEMP/cavetto-android-venv"
+          python3 -m venv "$android_venv"
+          "$android_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
+          echo "CAVETTO_ANDROID_PYTHON=$android_venv/bin/python" >> "$GITHUB_ENV"
+      - name: Patch Zed v1.30.2 gpui_android, build arm64/x86_64 APK & run KVM AVD Standard TS Suite
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          node tools/build.mjs --all --profile=debug
+          python3 tools/patch_zed_android.py
+          cargo build -p cavetto-dev-cli --release
+          python3 tools/build_mobile_hbc.py --out-dir target/dev-hbc --github-env
+
+          mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite deliverables/android-interactive
+          "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --abi x86_64 --package-abis arm64-v8a,x86_64 --profile release --build-only
+          cp platforms/mobile/cavetto-dev-host/app/build/outputs/apk/release/app-release.apk \
+            deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk
+
+          printf 'no\n' | avdmanager create avd --force --name cavetto-xplat-avd --package "system-images;android-35;google_apis;x86_64"
+          cat >> "$ANDROID_AVD_HOME/cavetto-xplat-avd.avd/config.ini" <<'CFG'
+          hw.lcd.width=1920
+          hw.lcd.height=1200
+          hw.lcd.density=240
+          skin.name=1920x1200
+          CFG
+          sudo chmod 666 /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd cavetto-xplat-avd -no-window -no-audio -no-boot-anim \
+            -accel on -gpu swiftshader_indirect -cores 2 -no-snapshot -no-snapshot-load -no-snapshot-save -no-metrics \
+            > results/android-e2e/emulator.log 2>&1 &
+          emu_pid=$!
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+
+          for tick in $(seq 1 450); do
+            if timeout 5s adb get-state 2>/dev/null | grep -qx device; then break; fi
+            sleep 2
+          done
+          for tick in $(seq 1 450); do
+            if [[ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then break; fi
+            sleep 2
+          done
+          adb shell input keyevent 82 || true
+
+          "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
+            --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
+            --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite || {
+              echo "Retrying Android KVM AVD E2E after transient failure..."
+              rm -f results/standard-suite/android-*.json
+              adb shell input keyevent 82 || true
+              "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
+                --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
+                --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
+            }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-standard-suite-android
+          path: results/standard-suite/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-interactive-packages-android
+          path: deliverables/android-interactive/
+          retention-days: 30
+
+  collect-standard-six-platform-baseline:
+    name: gate2-collect-standard-baseline-and-gate
+    needs:
+      - linux-xvfb-and-web-chrome
+      - macos-real-runtime
+      - windows-real-runtime
+      - android-zed-v1-30-2-runtime
+    if: >-
+      needs.linux-xvfb-and-web-chrome.result == 'success' &&
+      needs.macos-real-runtime.result == 'success' &&
+      needs.windows-real-runtime.result == 'success' &&
+      needs.android-zed-v1-30-2-runtime.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cavetto-standard-suite-*
+          path: downloaded-suite
+          merge-multiple: true
+      - name: Collect 6-platform x 4-framework report & enforce regression gate
+        run: |
+          set -euo pipefail
+          python3 tools/collect_standard_baseline.py \
+            --suite-dir downloaded-suite \
+            --expected-platforms linux,web,macos,ios,windows,android \
+            --warn-only-latency \
+            --commit-sha "$GITHUB_SHA" \
+            --ci-run-id "$GITHUB_RUN_ID" \
+            --out-json results/standard-acceptance-report.json \
+            --out-md results/standard-acceptance-report.md
+          cat results/standard-acceptance-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-standard-acceptance-report
+          path: |
+            results/standard-acceptance-report.json
+            results/standard-acceptance-report.md
+          retention-days: 90

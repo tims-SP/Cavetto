@@ -12,7 +12,7 @@ mount(App, { target: root, renderer });
 flushSync();
 flush();
 
-globalThis.__gpuiTick = () => {
+globalThis.__cavettoTick = () => {
   flushSync();
   return flush();
 };

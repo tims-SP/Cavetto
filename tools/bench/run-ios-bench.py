@@ -46,14 +46,14 @@ def build_ios_app(fw: str, pkg_root: Path, profile: str, target: str = "aarch64-
     env.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "16.0")
     hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
     assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
-    env["GPUI_BENCH_HBC"] = str(hbc_abs)
+    env["CAVETTO_BENCH_HBC"] = str(hbc_abs)
 
     subprocess.check_call(
         [
             "cargo",
             "build",
             "-p",
-            "gpui-bench-app",
+            "cavetto-bench-runner",
             "--target",
             target,
             "--profile",
@@ -64,25 +64,25 @@ def build_ios_app(fw: str, pkg_root: Path, profile: str, target: str = "aarch64-
         ],
         env=env,
     )
-    exe = Path("target") / target / profile / "gpui-bench-app"
+    exe = Path("target") / target / profile / "cavetto-bench-runner"
     assert exe.is_file(), f"Missing iOS binary: {exe}"
 
     cap = fw.capitalize()
-    app_dir = pkg_root / f"GpuiBench{cap}.app"
+    app_dir = pkg_root / f"CavettoBench{cap}.app"
     if app_dir.exists():
         shutil.rmtree(app_dir)
     app_dir.mkdir(parents=True, exist_ok=True)
-    exe_name = f"gpui_bench_{fw}"
+    exe_name = f"cavetto_bench_{fw}"
     shutil.copy2(exe, app_dir / exe_name)
 
-    bundle_id = f"dev.gpui.bench.{fw}"
+    bundle_id = f"app.cavetto.bench.{fw}"
     plist_src = Path(".zed-source/crates/gpui_ios/examples/ios/app/Info.plist")
     with open(plist_src, "rb") as fh:
         plist_data = plistlib.load(fh)
     plist_data["CFBundleExecutable"] = exe_name
     plist_data["CFBundleIdentifier"] = bundle_id
-    plist_data["CFBundleName"] = f"GpuiBench{cap}"
-    plist_data["CFBundleDisplayName"] = f"GPUI Bench {cap}"
+    plist_data["CFBundleName"] = f"CavettoBench{cap}"
+    plist_data["CFBundleDisplayName"] = f"Cavetto Bench {cap}"
     plist_data["MinimumOSVersion"] = "16.0"
     plist_data["UIDeviceFamily"] = [1, 2]
     if target == "aarch64-apple-ios":
@@ -101,7 +101,7 @@ def package_device_ipa(app_dir: Path, ipa_path: Path) -> Path:
     ipa_path.parent.mkdir(parents=True, exist_ok=True)
     if ipa_path.exists():
         ipa_path.unlink()
-    with tempfile.TemporaryDirectory(prefix="gpui-ipa-") as td:
+    with tempfile.TemporaryDirectory(prefix="cavetto-ipa-") as td:
         payload_dir = Path(td) / "Payload"
         payload_dir.mkdir(parents=True, exist_ok=True)
         shutil.copytree(app_dir, payload_dir / app_dir.name, symlinks=True)
@@ -116,7 +116,7 @@ def run_ios_package(udid: str, app_dir: Path, bundle_id: str, fw: str, out_dir: 
     subprocess.check_call(["xcrun", "simctl", "install", udid, str(app_dir)])
 
     child_env = os.environ.copy()
-    child_env["SIMCTL_CHILD_GPUI_BENCH_HOLD_MS"] = "2500"
+    child_env["SIMCTL_CHILD_CAVETTO_BENCH_HOLD_MS"] = "2500"
     log_path = out_dir / f"ios-{fw}.log"
     png_path = shot_dir / f"ios-{fw}.png"
     log_fh = open(log_path, "w", encoding="utf-8")
@@ -134,16 +134,16 @@ def run_ios_package(udid: str, app_dir: Path, bundle_id: str, fw: str, out_dir: 
             log_fh.flush()
             text = log_path.read_text(encoding="utf-8", errors="ignore")
             for line in text.splitlines():
-                idx = line.find("GPUI_PERF_RESULT:")
+                idx = line.find("CAVETTO_PERF_RESULT:")
                 if idx >= 0:
-                    payload = json.loads(line[idx + len("GPUI_PERF_RESULT:"):].strip())
+                    payload = json.loads(line[idx + len("CAVETTO_PERF_RESULT:"):].strip())
                     break
             if payload is not None:
                 break
             if proc.poll() is not None:
                 break
             time.sleep(0.25)
-        assert payload is not None, f"Missing GPUI_PERF_RESULT from iOS {fw}:\n{log_path.read_text(errors='ignore')[-2000:]}"
+        assert payload is not None, f"Missing CAVETTO_PERF_RESULT from iOS {fw}:\n{log_path.read_text(errors='ignore')[-2000:]}"
 
         time.sleep(0.4)
         subprocess.check_call(["xcrun", "simctl", "io", udid, "screenshot", str(png_path)])
@@ -204,7 +204,7 @@ def main() -> int:
         for fw in fws:
             cap = fw.capitalize()
             dev_app_dir, _ = build_ios_app(fw, dev_stage, args.profile, target="aarch64-apple-ios")
-            ipa_path = package_device_ipa(dev_app_dir, ipa_dir / f"GpuiBench{cap}.ipa")
+            ipa_path = package_device_ipa(dev_app_dir, ipa_dir / f"CavettoBench{cap}.ipa")
             print(f"IOS_DEVICE_IPA_BUILT:{ipa_path}:bytes={ipa_path.stat().st_size}")
     return 0
 

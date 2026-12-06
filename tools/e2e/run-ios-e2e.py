@@ -64,15 +64,15 @@ def package_ios_app(exe_path: Path, app_dir: Path, bundle_id: str, device: bool 
     if app_dir.exists():
         shutil.rmtree(app_dir)
     app_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(exe_path, app_dir / "gpui_ios_dev_app")
+    shutil.copy2(exe_path, app_dir / "cavetto_dev_host_ios")
 
     plist_src = Path(".zed-source/crates/gpui_ios/examples/ios/app/Info.plist")
     with open(plist_src, "rb") as fh:
         plist_data = plistlib.load(fh)
-    plist_data["CFBundleExecutable"] = "gpui_ios_dev_app"
+    plist_data["CFBundleExecutable"] = "cavetto_dev_host_ios"
     plist_data["CFBundleIdentifier"] = bundle_id
-    plist_data["CFBundleName"] = "GpuiIosDevApp"
-    plist_data["CFBundleDisplayName"] = "GPUI Dev"
+    plist_data["CFBundleName"] = "CavettoDevHost"
+    plist_data["CFBundleDisplayName"] = "Cavetto Dev Host"
     plist_data["MinimumOSVersion"] = "16.0"
     plist_data["UIDeviceFamily"] = [1, 2]
     if device:
@@ -90,7 +90,7 @@ def package_device_ipa(app_dir: Path, ipa_path: Path) -> Path:
     ipa_path.parent.mkdir(parents=True, exist_ok=True)
     if ipa_path.exists():
         ipa_path.unlink()
-    with tempfile.TemporaryDirectory(prefix="gpui-ios-dev-ipa-") as td:
+    with tempfile.TemporaryDirectory(prefix="cavetto-ios-dev-ipa-") as td:
         payload_dir = Path(td) / "Payload"
         payload_dir.mkdir(parents=True, exist_ok=True)
         shutil.copytree(app_dir, payload_dir / app_dir.name, symlinks=True)
@@ -119,10 +119,10 @@ def run_framework(
     subprocess.run(["xcrun", "simctl", "terminate", udid, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     child_env = os.environ.copy()
-    child_env["SIMCTL_CHILD_GPUI_FRAMEWORK"] = framework
-    child_env["SIMCTL_CHILD_GPUI_LISTEN"] = f"127.0.0.1:{port}"
-    child_env["SIMCTL_CHILD_GPUI_RUNTIME_TOKEN"] = token
-    child_env["SIMCTL_CHILD_GPUI_TLS"] = "1" if tls else "0"
+    child_env["SIMCTL_CHILD_CAVETTO_FRAMEWORK"] = framework
+    child_env["SIMCTL_CHILD_CAVETTO_LISTEN"] = f"127.0.0.1:{port}"
+    child_env["SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN"] = token
+    child_env["SIMCTL_CHILD_CAVETTO_TLS"] = "1" if tls else "0"
 
     log_path = out_dir / f"ios-{framework}.log"
     log_fh = open(log_path, "w", encoding="utf-8")
@@ -148,7 +148,7 @@ def run_framework(
         if not ready:
             log_fh.flush()
             tail = log_path.read_text(encoding="utf-8", errors="ignore")[-2000:]
-            raise RuntimeError(f"gpui-ios-dev-app ({framework}) failed readiness on iOS Simulator:\n{tail}")
+            raise RuntimeError(f"cavetto-dev-host-ios ({framework}) failed readiness on iOS Simulator:\n{tail}")
 
         st = run_cli(cli_bin, endpoint, token, None, "status")
         db5 = st["data"]["storeHealth"]["db5_capability"]
@@ -206,7 +206,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     suite_dir = Path(args.suite_dir)
     suite_dir.mkdir(parents=True, exist_ok=True)
-    cli_bin = args.cli_bin or ("target/release/gpui-dev" if Path("target/release/gpui-dev").exists() else "target/debug/gpui-dev")
+    cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
 
     hbc_out = subprocess.check_output(
         ["python3", "tools/build_mobile_hbc.py", "--out-dir", "target/dev-hbc"],
@@ -224,9 +224,9 @@ def main() -> int:
             "cargo",
             "build",
             "-p",
-            "gpui-dev-app",
+            "cavetto-dev-host",
             "--bin",
-            "gpui-ios-dev-app",
+            "cavetto-dev-host-ios",
             "--target",
             target_triple,
         ]
@@ -241,23 +241,23 @@ def main() -> int:
             ev = json.loads(line)
             if (
                 ev.get("reason") == "compiler-artifact"
-                and ev.get("target", {}).get("name") == "gpui-ios-dev-app"
+                and ev.get("target", {}).get("name") == "cavetto-dev-host-ios"
                 and ev.get("executable")
             ):
                 found = Path(ev["executable"])
-        assert found and found.is_file(), f"Failed locating compiled gpui-ios-dev-app binary for {target_triple}"
+        assert found and found.is_file(), f"Failed locating compiled cavetto-dev-host-ios binary for {target_triple}"
         return found
 
-    bundle_id = "dev.gpui.ios-dev-app"
+    bundle_id = "app.cavetto.devhost"
     if args.build_device_ipa:
         dev_exe = build_target_exe("aarch64-apple-ios")
-        dev_app_dir = Path("target/ios-dev-app-device/GpuiIosDevApp.app")
+        dev_app_dir = Path("target/ios-dev-app-device/CavettoDevHost.app")
         package_ios_app(dev_exe, dev_app_dir, bundle_id, device=True)
         ipa_path = package_device_ipa(dev_app_dir, Path(args.build_device_ipa))
         print(f"IOS_DEV_IPA_BUILT:{ipa_path}:bytes={ipa_path.stat().st_size}")
 
     exe_path = build_target_exe("aarch64-apple-ios-sim")
-    app_dir = Path("target/ios-dev-app/GpuiIosDevApp.app")
+    app_dir = Path("target/ios-dev-app/CavettoDevHost.app")
     package_ios_app(exe_path, app_dir, bundle_id, device=False)
 
     udid = find_booted_or_available_iphone()

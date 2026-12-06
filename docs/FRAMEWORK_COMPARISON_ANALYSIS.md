@@ -1,6 +1,6 @@
 # Cross-Framework & Layered Pipeline Performance Analysis (Svelte vs Solid on Hermes + GPUI)
 
-Source dataset: Same-SHA 18-cell verification matrix ([`benchmarks/results/live-hermes.json`](../benchmarks/results/live-hermes.json), CI Run [`46936065076`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/46936065076), commit `1b13e98988cbc82d3a6d31fa3131758e2b5a9b09`, `9` runnable targets × `2` frameworks).
+Source dataset: Same-SHA 18-cell verification matrix ([`benchmarks/results/live-hermes.json`](../benchmarks/results/live-hermes.json), CI Run [`46936065076`](https://github.com/tims-SP/Cavetto/actions/runs/46936065076), commit `1b13e98988cbc82d3a6d31fa3131758e2b5a9b09`, `9` runnable targets × `2` frameworks).
 
 > **Methodology Guardrail**: Because the `9` runnable targets execute on heterogeneous CI hosts/emulators (Linux Xvfb+SwiftShader, Windows DirectX11, macOS arm64 & Rosetta 2 x86_64, iOS Simulator, KVM Android 35 x86_64 & `libndk_translation` arm64, headless Chromium WASM), this report **never ranks platforms against each other by raw wall-clock latency**. Every comparison isolates **same-target Svelte vs Solid deltas** and **within-target layer attribution (`T0→T1`, `T1→T2`, `T2→T3`, `framework_eval_us`, and burst coalescing)**. All metrics end at `T3` (GPUI `Render` complete); `T4` (GPU Present) is evaluated separately.
 

@@ -7,7 +7,7 @@ export default function App(){
  const [expanded,setExpanded]=createSignal(false);
  const [order,setOrder]=createSignal(Array.from({length:1000},(_,i)=>i));
  const rows=createMemo(()=>Array.from({length:48},(_,i)=>start()+i));
- globalThis.__gpuiDrive=(op,value)=>{
+ globalThis.__cavettoDrive=(op,value)=>{
    if(op==="counter")setCount(value);
    else if(op==="window")setStart(value);
    else if(op==="theme")setTheme(value);

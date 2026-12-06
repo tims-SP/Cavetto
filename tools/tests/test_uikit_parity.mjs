@@ -41,14 +41,14 @@ async function runDemoConformance(bundlePath, label) {
     Uint8Array,
     ArrayBuffer,
     process: { env: { NODE_ENV: "development" } },
-    gpuiEmit: (jsonStr) => {
+    cavettoEmit: (jsonStr) => {
       const parsed = JSON.parse(jsonStr);
       opsLog.push(...parsed);
     },
-    __gpuiInspectorPublish: (_mod, val) => {
+    __cavettoInspectorPublish: (_mod, val) => {
       inspectorSnapshot = val;
     },
-    __gpuiCapabilityCall: (capId) => ({
+    __cavettoCapabilityCall: (capId) => ({
       status: capId === "hardware.camera" ? "unsupported" : "invoked",
     }),
   };
@@ -59,7 +59,7 @@ async function runDemoConformance(bundlePath, label) {
 
   const settle = async () => {
     await new Promise((r) => setTimeout(r, 10));
-    await ctx.__gpuiTick?.();
+    await ctx.__cavettoTick?.();
   };
   await settle();
 
@@ -69,25 +69,25 @@ async function runDemoConformance(bundlePath, label) {
 
   // Click Save -> first fault
   opsLog = [];
-  ctx.__gpuiDispatchEvent({ publicId: "save-settings-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent({ publicId: "save-settings-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "retry-save-btn"), `${label}: fault triggered retry button`);
 
   // Click Retry Save -> saved
   opsLog = [];
-  ctx.__gpuiDispatchEvent({ publicId: "retry-save-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent({ publicId: "retry-save-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "saved-toast"), `${label}: retry succeeded and toast mounted`);
 
   // Click Theme Toggle -> light theme
   opsLog = [];
-  ctx.__gpuiDispatchEvent({ publicId: "theme-toggle-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent({ publicId: "theme-toggle-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "theme" && op[3] === "light"), `${label}: toggled theme to light`);
 
   // Open Dialog overlay
   opsLog = [];
-  ctx.__gpuiDispatchEvent({ publicId: "open-dialog-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent({ publicId: "open-dialog-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "confirm-dialog"), `${label}: modal dialog mounted`);
 

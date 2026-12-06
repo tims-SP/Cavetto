@@ -38,12 +38,12 @@ def build_standalone_binary(fw: str, pkg_dir: Path, profile: str) -> Path:
     env = os.environ.copy()
     hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
     assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
-    env["GPUI_BENCH_HBC"] = str(hbc_abs)
+    env["CAVETTO_BENCH_HBC"] = str(hbc_abs)
     cmd = [
         "cargo",
         "build",
         "-p",
-        "gpui-bench-app",
+        "cavetto-bench-runner",
         "--profile",
         profile,
         "--no-default-features",
@@ -51,10 +51,10 @@ def build_standalone_binary(fw: str, pkg_dir: Path, profile: str) -> Path:
         f"fw-{fw}",
     ]
     subprocess.check_call(cmd, env=env)
-    built = Path("target") / profile / f"gpui-bench-app{exe_suffix}"
+    built = Path("target") / profile / f"cavetto-bench-runner{exe_suffix}"
     assert built.is_file(), f"Missing built binary: {built}"
     pkg_dir.mkdir(parents=True, exist_ok=True)
-    out_bin = pkg_dir / f"gpui-bench-{fw}{exe_suffix}"
+    out_bin = pkg_dir / f"cavetto-bench-{fw}{exe_suffix}"
     shutil.copy2(built, out_bin)
     return out_bin
 
@@ -149,7 +149,7 @@ def main() -> int:
             payload = run_linux_xvfb(bin_path, fw, out_json, screenshot_dir)
         else:
             payload = run_native_desktop(bin_path, fw, out_json)
-        assert payload.get("schema") == "gpui-perf-package/v1", f"Bad payload for {fw}: {payload}"
+        assert payload.get("schema") == "cavetto-perf-package/v1", f"Bad payload for {fw}: {payload}"
         assert payload.get("t4_gpu_present_latency_ms") is None
         print(f"DESKTOP_PERF_PASS:{plat}:{arch}:{fw}:bytes={payload.get('artifact_bytes')}:cold_ms={payload.get('cold_start_ms')}:rss_kib={payload.get('peak_rss_kib')}")
     return 0

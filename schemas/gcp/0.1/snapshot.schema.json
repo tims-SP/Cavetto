@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gpui-runtime-lab.invalid/schemas/gcp/0.1/snapshot.schema.json",
+  "$id": "https://tims-sp.github.io/Cavetto/schemas/gcp/0.1/snapshot.schema.json",
   "title": "GCP 0.1 Semantic Snapshot",
   "type": "object",
   "required": [

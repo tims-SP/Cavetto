@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Full Local Web + Real Google Chrome WASM (`gpui_web` + `gpui-framework-host`) E2E Verifier.
+"""Full Local Web + Real Google Chrome WASM (`gpui_web` + `cavetto-gpui-host-renderer`) E2E Verifier.
 
 Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
-1. Serves real Zed v1.30.2 single-threaded `gpui_web` + `gpui-framework-host` WASM (`pkg/gpui_web_host*`)
-   via `gpui-web-bridge` (exposing real `AgentRuntimeCore`, `SqliteEvidenceStore`, `DynamicPermissionEngine`,
+1. Serves real Zed v1.30.2 single-threaded `gpui_web` + `cavetto-gpui-host-renderer` WASM (`pkg/cavetto_gpui_web_host*`)
+   via `cavetto-web-bridge` (exposing real `DevRuntimeCore`, `SqliteEvidenceStore`, `DynamicPermissionEngine`,
    `NetworkGateway`, `/runtime/v1/rpc`, `/mcp`, and Echo origins).
 2. Launches real `/usr/bin/google-chrome` in Xvfb with ANGLE/SwiftShader WebGL2 enabled.
 3. Drives real OS mouse clicks via `xdotool` computed directly from `gpui_web` prepaint `BoundsRect`
-   queried through real `gpui-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`).
+   queried through real `cavetto-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`).
 4. Verifies:
    - All 4 frameworks (`solid`, `svelte`, `vue`, `react`) Settings/Fault/Retry + Theme Toggle + Dialog
    - Full 66-Component UI Kit Showcase (`uikit-showcase`) in Chrome WebGL2
@@ -108,10 +108,10 @@ def verify_single_target(
     suite_dir: Path,
 ) -> dict:
     assert bundle_path.exists(), f"Missing bundle: {bundle_path}"
-    assert Path("pkg/gpui_web_host_bg.wasm").exists(), "Missing pkg/gpui_web_host_bg.wasm (run wasm-bindgen)"
+    assert Path("pkg/cavetto_gpui_web_host_bg.wasm").exists(), "Missing pkg/cavetto_gpui_web_host_bg.wasm (run wasm-bindgen)"
 
     display = find_free_display()
-    with tempfile.TemporaryDirectory(prefix=f"gpui-web-wasm-{framework}-", ignore_cleanup_errors=True) as td:
+    with tempfile.TemporaryDirectory(prefix=f"cavetto-web-wasm-{framework}-", ignore_cleanup_errors=True) as td:
         td_path = Path(td)
         user_data = td_path / "chrome-profile"
         data_dir = td_path / "bridge-data"
@@ -154,12 +154,12 @@ def verify_single_target(
                 line = bridge_proc.stdout.readline()
                 if not line:
                     if bridge_proc.poll() is not None:
-                        raise RuntimeError(f"gpui-web-bridge exited early: rc={bridge_proc.returncode}")
+                        raise RuntimeError(f"cavetto-web-bridge exited early: rc={bridge_proc.returncode}")
                     continue
-                if line.startswith("GPUI_WEB_BRIDGE_READY:"):
-                    ready = json.loads(line[len("GPUI_WEB_BRIDGE_READY:"):])
+                if line.startswith("CAVETTO_WEB_BRIDGE_READY:"):
+                    ready = json.loads(line[len("CAVETTO_WEB_BRIDGE_READY:"):])
                     break
-            assert ready, "Timed out waiting for GPUI_WEB_BRIDGE_READY"
+            assert ready, "Timed out waiting for CAVETTO_WEB_BRIDGE_READY"
 
             rpc_endpoint = ready["rpc_endpoint"]
             web_url = ready["web_url"]
@@ -187,7 +187,7 @@ def verify_single_target(
                 stderr=subprocess.STDOUT,
             )
 
-            # Wait for real gpui_web WASM paint & bounds telemetry via gpui-dev CLI
+            # Wait for real gpui_web WASM paint & bounds telemetry via cavetto-dev CLI
             target_probe_id = "uikit-showcase-root" if framework == "uikit" else "save-settings-btn"
             ready_frame = False
             for _ in range(160):
@@ -250,9 +250,9 @@ def verify_single_target(
                     time.sleep(0.1)
                 assert rev_after > rev_before, f"{framework}: xdotool click on theme-toggle-btn did not commit new revision"
 
-                # 4. Also verify gpui-dev CLI act RPC works cleanly over bridge
+                # 4. Also verify cavetto-dev CLI act RPC works cleanly over bridge
                 act_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "click")
-                assert act_res["ok"], f"{framework}: gpui-dev act failed: {act_res}"
+                assert act_res["ok"], f"{framework}: cavetto-dev act failed: {act_res}"
 
                 # 5. Hot reload gen-1 -> gen-2 over live Chrome WASM bridge
                 rel = run_cli(cli_bin, rpc_endpoint, token, epoch, "reload")
@@ -400,8 +400,8 @@ def main() -> int:
 
     suite_dir = Path(args.suite_dir)
     suite_dir.mkdir(parents=True, exist_ok=True)
-    bridge_bin = args.bridge_bin or ("target/release/gpui-web-bridge" if Path("target/release/gpui-web-bridge").exists() else "target/debug/gpui-web-bridge")
-    cli_bin = args.cli_bin or ("target/release/gpui-dev" if Path("target/release/gpui-dev").exists() else "target/debug/gpui-dev")
+    bridge_bin = args.bridge_bin or ("target/release/cavetto-web-bridge" if Path("target/release/cavetto-web-bridge").exists() else "target/debug/cavetto-web-bridge")
+    cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
 
     if args.all:
         results = []

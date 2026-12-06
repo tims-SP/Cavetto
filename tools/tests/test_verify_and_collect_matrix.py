@@ -44,17 +44,15 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             elf_x64 = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 0x3E) + b"\x00" * 44
             apk = t / "svelte.apk"
             with zipfile.ZipFile(apk, "w") as zf:
-                zf.writestr("lib/x86_64/libgpui_mobile_example.so", elf_x64)
-                zf.writestr("lib/x86_64/libgpui_mobile.so", elf_x64)
+                zf.writestr("lib/x86_64/libcavetto_bench_android.so", elf_x64)
                 zf.writestr("lib/x86_64/libc++_shared.so", elf_x64)
-            res = vp.verify_android_apk(apk, "x86_64", "dev.gpui.mobile.example.svelte")
+            res = vp.verify_android_apk(apk, "x86_64", "app.cavetto.bench.svelte")
             self.assertEqual(res["elf_arch"], "x86_64")
 
             aab = t / "svelte.aab"
             with zipfile.ZipFile(aab, "w") as zf:
                 for abi, elf in (("arm64-v8a", elf_arm), ("x86_64", elf_x64)):
-                    zf.writestr(f"base/lib/{abi}/libgpui_mobile_example.so", elf)
-                    zf.writestr(f"base/lib/{abi}/libgpui_mobile.so", elf)
+                    zf.writestr(f"base/lib/{abi}/libcavetto_bench_android.so", elf)
                     zf.writestr(f"base/lib/{abi}/libc++_shared.so", elf)
             res_aab = vp.verify_android_aab(aab, ["arm64-v8a", "x86_64"])
             self.assertEqual(res_aab["abis"], {"arm64-v8a": "aarch64", "x86_64": "x86_64"})
@@ -192,51 +190,6 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             self.assertFalse(mod.patch_gpui_macos_window(win_rs))
             self.assertIn("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", win_rs.read_text())
 
-    def test_extract_gpui_replay_logcat_wrapped_json(self) -> None:
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "extract_gpui_replay",
-            Path(__file__).resolve().parents[1] / "extract-gpui-replay.py",
-        )
-        mod = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(mod)
-
-        payload = json.dumps({
-            "schema": "gpui-render-replay/v1",
-            "platform": "android",
-            "framework": "svelte",
-            "live_hermes_vm": True,
-            "live_jsi_to_gpui": True,
-            "source": "live-Hermes-HBC-in-process",
-            "driver": "gpui-mobile-timer-repeated-framework-click-hbc",
-            "metric": "jsi_mutation_to_render_callback_us_NOT_GPU_present",
-            "initial_hermes_mutation_batches": 7,
-            "interactive_hermes_mutation_batches": 120,
-            "hermes_mutation_batches": 127,
-            "scheduled_updates": 120,
-            "applied_updates": 120,
-            "render_callbacks_with_pending_update": 120,
-            "render_callback_count": 240,
-            "p50_us": 13690,
-            "p95_us": 28815,
-            "p99_us": 30497,
-            "gpu_present_latency_ms": None,
-            "end_to_end_latency_ms": None,
-        })
-        p1, p2, p3 = payload[:80], payload[80:160], payload[160:]
-        raw = "\n".join([
-            f"12-02 13:31:56.034  2095  2125 I gpui-mobile-example: gpui_mobile_example::live_hermes: GPUI_REPLAY_BENCH_RESULT:{p1}",
-            "12-02 13:31:56.034   554   605 D OomAdjuster: Interleaved noise line",
-            f"12-02 13:31:56.035  2095  2125 I gpui-mobile-example: {p2}",
-            f"12-02 13:31:56.036  2095  2125 I gpui-mobile-example: {p3}",
-            "12-02 13:31:56.037  2095  2125 I gpui-mobile-example: gpui_mobile_example::live_hermes: GPUI_REPLAY_BENCH_PASS:svelte",
-        ])
-        parsed = mod.extract(raw, "svelte")
-        self.assertEqual(parsed["p50_us"], 13690)
-        self.assertIsNone(parsed["gpu_present_latency_ms"])
-
     def test_patch_zed_apple_present_idempotent(self) -> None:
         import importlib.util
 
@@ -305,8 +258,8 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             "inter_present_interval_us": {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None},
         }
         log = "\n".join([
-            "GPUI_REPLAY_BENCH_RESULT:" + json.dumps(replay),
-            "GPUI_REPLAY_BENCH_PASS:solid",
+            "CAVETTO_REPLAY_BENCH_RESULT:" + json.dumps(replay),
+            "CAVETTO_REPLAY_BENCH_PASS:solid",
             "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe),
         ])
         out = mod.build_present_probe_report(
@@ -328,8 +281,8 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
         probe_no_ph["draw_to_present_handler_us"] = {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None}
         probe_no_ph["gpu_complete_to_present_handler_us"] = {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None}
         log_no_ph = "\n".join([
-            "GPUI_REPLAY_BENCH_RESULT:" + json.dumps(replay),
-            "GPUI_REPLAY_BENCH_PASS:solid",
+            "CAVETTO_REPLAY_BENCH_RESULT:" + json.dumps(replay),
+            "CAVETTO_REPLAY_BENCH_PASS:solid",
             "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe_no_ph),
         ])
         out_no_ph = mod.build_present_probe_report(
@@ -351,8 +304,8 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
         probe_sim_sched = dict(probe_no_ph)
         probe_sim_sched["target_presentation_nonzero_count"] = 449
         log_sim_sched = "\n".join([
-            "GPUI_REPLAY_BENCH_RESULT:" + json.dumps(replay),
-            "GPUI_REPLAY_BENCH_PASS:solid",
+            "CAVETTO_REPLAY_BENCH_RESULT:" + json.dumps(replay),
+            "CAVETTO_REPLAY_BENCH_PASS:solid",
             "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe_sim_sched),
         ])
         out_sim_sched = mod.build_present_probe_report(

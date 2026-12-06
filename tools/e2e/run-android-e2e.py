@@ -2,8 +2,8 @@
 """Official Zed v1.30.2 `gpui_android` KVM Android 35 Thin Launcher -> Unified TS Suite.
 
 Verifies on Android 35 AVD (`x86_64` + optional `arm64-v8a` NDK build):
-1. Builds `gpui-android-dev-app` + APK and installs onto Android AVD via `adb`
-2. Waits for `gpui_android: draw ok=true` + window focus
+1. Builds `cavetto-dev-host-android` + APK and installs onto Android AVD via `adb`
+2. Waits for `cavetto_gpui_android: draw ok=true` + window focus
 3. Captures `adb exec-out screencap -p` (`max_stddev > 1.0`)
 4. Executes real OS touch (`adb shell input tap`) Smoke test verifying `sceneRevision` advances
 5. Delegates L4/L5/L6 verification + 20x replay + latency/bench collection to
@@ -108,7 +108,7 @@ def run_framework(
         if not ready:
             log_fh.flush()
             tail = log_path.read_text(encoding="utf-8", errors="ignore")[-3000:]
-            raise RuntimeError(f"gpui-android-dev-app ({framework}) failed readiness:\n{tail}")
+            raise RuntimeError(f"cavetto-dev-host-android ({framework}) failed readiness:\n{tail}")
 
         st = run_cli(cli_bin, endpoint, token, None, "status")
         db5 = st["data"]["storeHealth"]["db5_capability"]
@@ -131,7 +131,7 @@ def run_framework(
         for _ in range(120):
             log_fh.flush()
             log_txt = log_path.read_text(encoding="utf-8", errors="ignore")
-            if "gpui_android: draw ok=true" in log_txt:
+            if "cavetto_gpui_android: draw ok=true" in log_txt:
                 focus_out = subprocess.check_output(
                     ["adb", "shell", "dumpsys", "window", "displays"],
                     text=True,
@@ -233,7 +233,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     suite_dir = Path(args.suite_dir)
     suite_dir.mkdir(parents=True, exist_ok=True)
-    cli_bin = args.cli_bin or ("target/release/gpui-dev" if Path("target/release/gpui-dev").exists() else "target/debug/gpui-dev")
+    cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
 
     apk_path = Path(args.apk) if args.apk else None
     if apk_path is None:
@@ -250,7 +250,7 @@ def main() -> int:
         pkg_abis = [x.strip() for x in (args.package_abis or args.abi).split(",") if x.strip()]
         if args.abi not in pkg_abis:
             pkg_abis.append(args.abi)
-        android_proj = Path("platforms/mobile/android-dev-app")
+        android_proj = Path("platforms/mobile/cavetto-dev-host")
         jni_libs = android_proj / "app/src/main/jniLibs"
         if jni_libs.exists():
             shutil.rmtree(jni_libs)
@@ -258,7 +258,7 @@ def main() -> int:
         ndk_cmd = ["cargo", "ndk"]
         for a in pkg_abis:
             ndk_cmd.extend(["-t", a])
-        ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "build", "-p", "gpui-android-dev-app", "--lib"])
+        ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "build", "-p", "cavetto-dev-host-android", "--lib"])
         if args.profile == "release":
             ndk_cmd.append("--release")
         subprocess.check_call(ndk_cmd, env=build_env)
@@ -280,8 +280,8 @@ def main() -> int:
     if args.build_only:
         print(f"ANDROID_INTERACTIVE_APK_BUILT:{apk_path}:bytes={apk_path.stat().st_size}")
         return 0
-    pkg_id = "dev.gpui.devapp"
-    activity = ".GpuiDevActivity"
+    pkg_id = "app.cavetto.devhost"
+    activity = ".CavettoDevActivity"
     subprocess.run(["adb", "uninstall", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.check_call(["adb", "install", "--abi", args.abi, str(apk_path)])
 

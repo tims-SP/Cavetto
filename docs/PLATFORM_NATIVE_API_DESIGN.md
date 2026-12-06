@@ -3,7 +3,7 @@
 - **Status:** Accepted architectural design (amended for unified Capability Registry & Dynamic Permission Framework)
 - **Authority:** Normative constraint for application-facing platform, host, and network capability access
 - **Scope:** TS/JS access to operating-system, device, browser-host, and network capabilities
-- **Related architecture:** [Agent-Native GPUI Framework Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
+- **Related architecture:** [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md)
 
 ## 1. Decision
 
@@ -11,7 +11,7 @@ All application-facing native capabilities and HTTP/HTTPS egress register in one
 
 **Principle: Unified Capability Admission + Host-First Native Semantics.**
 
-- Register every application-facing host capability (starting with the GPUI Network Gateway and host-supported system/storage/integration APIs) in the Rust `Capability Registry` with explicit target availability (`supported` / `unsupported`), parameter/scope schema, and audit metadata.
+- Register every application-facing host capability (starting with the Cavetto Network Gateway and host-supported system/storage/integration APIs) in the Rust `Capability Registry` with explicit target availability (`supported` / `unsupported`), parameter/scope schema, and audit metadata.
 - Govern admission through one Rust **Dynamic Permission Engine**: default-deny until granted by policy or dynamic user prompt, backed by a permission state machine (`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`) and persistent grant store.
 - Preserve platform-specific API semantics, parameters, return values, errors, OS permissions, lifecycle, threading, and behavioral constraints; do **not** flatten distinct hardware/OS features into lowest-common-denominator business abstractions.
 - An application-level Capability grant never replaces OS or browser authorization (for example, macOS TCC, Android runtime permissions, iOS entitlements, or Web Permissions/CORS).
@@ -23,7 +23,7 @@ This principle governs application-facing APIs for operating-system, hardware, b
 It works alongside—without replacing—the runtime's other bounded shared contracts:
 
 - The framework-neutral Scene and typed Mutation protocol used to connect Svelte, Solid, Vue, and React renderers to the GPUI host.
-- The GPUI Framework Host Renderer and the UI-level abstractions GPUI needs for windows, layout, focus, input, and rendering.
+- The Cavetto GPUI Host Renderer and the UI-level abstractions GPUI needs for windows, layout, focus, input, and rendering.
 - The minimum Rust/JS bridge transport, typed message envelopes, thread-affinity rules, handle ownership, cancellation, and resource-release mechanics.
 - Internal Agent Runtime, Test Control, inspection, trace, and evidence protocols that serve their own bounded responsibilities.
 

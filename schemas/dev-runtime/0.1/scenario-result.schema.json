@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gpui-runtime-lab.invalid/schemas/dev-runtime/0.1/scenario-result.schema.json",
-  "title": "GPUI Development Runtime Scenario Result",
+  "$id": "https://tims-sp.github.io/Cavetto/schemas/dev-runtime/0.1/scenario-result.schema.json",
+  "title": "Cavetto Dev Runtime Scenario Result",
   "type": "object",
   "required": [
     "scenarioId",

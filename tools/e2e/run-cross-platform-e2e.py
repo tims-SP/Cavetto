@@ -65,7 +65,7 @@ def run_single(
     arch_id = platform.machine().lower()
 
     import shutil
-    td_path = Path(tempfile.mkdtemp(prefix="gpui-xplat-e2e-"))
+    td_path = Path(tempfile.mkdtemp(prefix="cavetto-xplat-e2e-"))
     data_dir = td_path / "runtime-data"
     cmd = [
         app_bin,
@@ -95,7 +95,7 @@ def run_single(
             time.sleep(0.25)
         if not ready:
             logs = app_proc.stdout.read(2000) if app_proc.stdout else ""
-            raise RuntimeError(f"gpui-dev-app ({framework}/{mode}) failed readiness on {sys_name}: {logs}")
+            raise RuntimeError(f"cavetto-dev-host ({framework}/{mode}) failed readiness on {sys_name}: {logs}")
 
         st = run_cli(cli_bin, endpoint, token, None, "status")
         db5 = st["data"]["storeHealth"]["db5_capability"]
@@ -151,9 +151,9 @@ def main() -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     exe_suffix = ".exe" if os.name == "nt" else ""
-    target_dir = Path("target") / ("release" if args.profile == "release" and Path(f"target/release/gpui-dev-app{exe_suffix}").exists() else "debug")
-    app_bin = str(Path(args.app_bin or (target_dir / f"gpui-dev-app{exe_suffix}")))
-    cli_bin = str(Path(args.cli_bin or (target_dir / f"gpui-dev{exe_suffix}")))
+    target_dir = Path("target") / ("release" if args.profile == "release" and Path(f"target/release/cavetto-dev-host{exe_suffix}").exists() else "debug")
+    app_bin = str(Path(args.app_bin or (target_dir / f"cavetto-dev-host{exe_suffix}")))
+    cli_bin = str(Path(args.cli_bin or (target_dir / f"cavetto-dev{exe_suffix}")))
 
     env = dict(os.environ)
     xvfb = None

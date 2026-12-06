@@ -1,4 +1,4 @@
-# GPUI Runtime Lab — Dedicated 24-Package 6-Platform × 4-Framework Performance Report
+# Cavetto — Dedicated 24-Package 6-Platform × 4-Framework Performance Report
 
 - **Schema**: `gpui-perf-baseline/v1`
 - **Commit SHA**: `4e412976d21626bc7feb7cb31228566f2877fe73`

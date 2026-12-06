@@ -29,7 +29,7 @@ def cell_key(cell: dict) -> str:
 
 
 def validate_cell(cell: dict, path: Path) -> None:
-    if cell.get("schema") != "gpui-perf-package/v1":
+    if cell.get("schema") != "cavetto-perf-package/v1":
         raise ValueError(f"{path}: unexpected schema {cell.get('schema')!r}")
     if cell.get("build_profile") != "release":
         raise ValueError(f"{path}: non-release build_profile {cell.get('build_profile')!r}")
@@ -83,7 +83,7 @@ def load_cells(inputs: list[Path], expected_platforms: tuple[str, ...]) -> list[
             doc = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if not isinstance(doc, dict) or doc.get("schema") != "gpui-perf-package/v1":
+        if not isinstance(doc, dict) or doc.get("schema") != "cavetto-perf-package/v1":
             continue
         validate_cell(doc, p)
         k = cell_key(doc)
@@ -152,7 +152,7 @@ def compare_against_baseline(cells: list[dict], baseline_path: Path) -> tuple[li
 
 def render_markdown(doc: dict) -> str:
     lines = [
-        "# GPUI Runtime Lab — Dedicated 24-Package 6-Platform × 4-Framework Performance Report",
+        "# Cavetto — Dedicated 24-Package 6-Platform × 4-Framework Performance Report",
         "",
         f"- **Schema**: `{doc['schema']}`",
         f"- **Commit SHA**: `{doc['commit_sha']}`",
@@ -244,8 +244,8 @@ def main() -> int:
         meta = json.loads(subprocess.check_output(["gh", "run", "view", run_id, "--json", "headSha"], text=True))
         if meta.get("headSha"):
             commit_sha = meta["headSha"]
-        tmp_dir_obj = tempfile.TemporaryDirectory(prefix="gpui-perf-gh-")
-        subprocess.check_call(["gh", "run", "download", run_id, "-p", "gpui-perf-suite-*", "--dir", tmp_dir_obj.name])
+        tmp_dir_obj = tempfile.TemporaryDirectory(prefix="cavetto-perf-gh-")
+        subprocess.check_call(["gh", "run", "download", run_id, "-p", "cavetto-perf-suite-*", "--dir", tmp_dir_obj.name])
         input_paths = [Path(tmp_dir_obj.name)]
 
     try:
@@ -254,7 +254,7 @@ def main() -> int:
         warnings, violations = ([], []) if args.write_baseline else compare_against_baseline(cells, baseline_path)
 
         doc = {
-            "schema": "gpui-perf-baseline/v1",
+            "schema": "cavetto-perf-baseline/v1",
             "commit_sha": commit_sha,
             "ci_run_id": run_id,
             "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),

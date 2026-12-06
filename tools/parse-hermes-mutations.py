@@ -20,7 +20,7 @@ def main():
     batches = records("HERMES_MUTATION_BATCH:")
     if len(results) != 1 or len(batches) != 7:
         raise SystemExit(f"Hermes missing result or batches: {framework}, results={len(results)}, batches={len(batches)}")
-    if "GPUI_SCENE_OK:" + framework not in lines:
+    if "CAVETTO_SCENE_OK:" + framework not in lines:
         raise SystemExit("Missing executed Hermes parity marker")
     result = results[0]
     assert result["framework"] == framework

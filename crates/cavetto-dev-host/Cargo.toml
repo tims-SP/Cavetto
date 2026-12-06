@@ -1,0 +1,44 @@
+[package]
+name = "cavetto-dev-host"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+scope-debug = ["cavetto-hermes-bridge/scope-debug"]
+
+[dependencies]
+async-channel = "2"
+clap = { version = "4.4", features = ["derive", "env"] }
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
+cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }
+cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
+cavetto-evidence-store = { path = "../cavetto-evidence-store" }
+cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }
+cavetto-hermes-bridge = { path = "../cavetto-hermes-bridge" }
+cavetto-dev-mcp = { path = "../cavetto-dev-mcp" }
+cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
+parking_lot = { version = "0.12" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["font-kit"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["x11", "wayland"] }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["font-kit"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["windows-manifest"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_ios = { path = "../../.zed-source/crates/gpui_ios" }
+

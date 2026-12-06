@@ -2,7 +2,7 @@
 
 - **Status:** Candidate task plan; not an implementation commitment
 - **Owning domain:** `DOM-SCN` — Scene & Rendering
-- **Consumer domain:** `DOM-UIK` — GPUI UI Kit & Components
+- **Consumer domain:** `DOM-UIK` — Cavetto UI Kit & Components
 - **Runtime baseline:** Project-pinned Zed GPUI `v1.30.2`
 - **Task intake:** [Feature Inbox](product/feature-inbox.md#gpui-rendering--visual-effects-dom-scn)
 

@@ -1,5 +1,5 @@
 {
-  "name": "hermes-gpui-six-platform",
+  "name": "cavetto-workspace",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -23,5 +23,8 @@
     "@babel/core": "7.28.5",
     "babel-preset-solid": "1.9.10",
     "esbuild": "0.25.12"
-  }
+  },
+  "workspaces": [
+    "packages/*"
+  ]
 }

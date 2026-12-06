@@ -1,4 +1,4 @@
-# DOM-UIK — GPUI UI Kit & Components
+# DOM-UIK — Cavetto UI Kit & Components
 
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-UIK`)
 

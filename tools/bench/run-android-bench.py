@@ -13,7 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageStat
 
 FRAMEWORKS = ("solid", "svelte", "vue", "react")
-CHUNK_RE = re.compile(r"GPUI_PERF_CHUNK:([a-z]+):(\d+):(\d+):(.*)$")
+CHUNK_RE = re.compile(r"CAVETTO_PERF_CHUNK:([a-z]+):(\d+):(\d+):(.*)$")
 
 
 def gradle_cmd(android_proj: Path) -> str:
@@ -29,7 +29,7 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
     env = os.environ.copy()
     hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
     assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
-    env["GPUI_BENCH_HBC"] = str(hbc_abs)
+    env["CAVETTO_BENCH_HBC"] = str(hbc_abs)
 
     flavor_jni = android_proj / "app" / "src" / fw / "jniLibs"
     if flavor_jni.exists():
@@ -46,7 +46,7 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
         str(flavor_jni),
         "build",
         "-p",
-        "gpui-android-bench-app",
+        "cavetto-bench-android",
         "--lib",
         "--release",
         "--no-default-features",
@@ -68,8 +68,8 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
 
 
 def run_android_apk(apk_path: Path, fw: str, abi: str, out_dir: Path, shot_dir: Path) -> dict:
-    pkg_id = f"dev.gpui.bench.{fw}"
-    activity = "dev.gpui.bench.GpuiBenchActivity"
+    pkg_id = f"app.cavetto.bench.{fw}"
+    activity = "app.cavetto.bench.CavettoBenchActivity"
     subprocess.run(["adb", "uninstall", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.check_call(["adb", "install", "--abi", abi, str(apk_path)])
     subprocess.check_call(["adb", "logcat", "-c"])
@@ -78,7 +78,7 @@ def run_android_apk(apk_path: Path, fw: str, abi: str, out_dir: Path, shot_dir: 
     png_path = shot_dir / f"android-{fw}.png"
     log_fh = open(log_path, "w", encoding="utf-8")
     log_proc = subprocess.Popen(
-        ["adb", "logcat", "-v", "raw", "gpui-bench-android:I", "*:S"],
+        ["adb", "logcat", "-v", "raw", "cavetto-bench-android:I", "*:S"],
         stdout=log_fh,
         stderr=subprocess.STDOUT,
     )
@@ -98,14 +98,14 @@ def run_android_apk(apk_path: Path, fw: str, abi: str, out_dir: Path, shot_dir: 
                     idx = int(m.group(2))
                     expected_total = int(m.group(3))
                     chunks[idx] = m.group(4)
-                if f"GPUI_PERF_DONE:{fw}" in line:
+                if f"CAVETTO_PERF_DONE:{fw}" in line:
                     done = True
             if done and expected_total is not None and len(chunks) == expected_total:
                 break
             time.sleep(0.3)
 
         assert done and expected_total is not None and len(chunks) == expected_total, (
-            f"Incomplete GPUI_PERF_CHUNK for Android {fw} ({len(chunks)}/{expected_total}):\n"
+            f"Incomplete CAVETTO_PERF_CHUNK for Android {fw} ({len(chunks)}/{expected_total}):\n"
             + log_path.read_text(errors="ignore")[-2000:]
         )
         raw_json = "".join(chunks[i] for i in range(expected_total))
@@ -149,7 +149,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     shot_dir = Path("results/perf-screenshots")
     shot_dir.mkdir(parents=True, exist_ok=True)
-    android_proj = Path("platforms/mobile/android-bench-app")
+    android_proj = Path("platforms/mobile/cavetto-bench")
     build_abis = [x.strip() for x in args.package_abis.split(",") if x.strip()]
     if args.abi not in build_abis:
         build_abis.append(args.abi)

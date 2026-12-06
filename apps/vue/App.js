@@ -15,7 +15,7 @@ export default {
       }))
     );
 
-    globalThis.__gpuiDrive = (op, value) => {
+    globalThis.__cavettoDrive = (op, value) => {
       if (op === "counter") count.value = value;
       else if (op === "window") start.value = value;
       else if (op === "theme") theme.value = value;

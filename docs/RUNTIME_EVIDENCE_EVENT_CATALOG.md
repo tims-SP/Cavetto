@@ -2,7 +2,7 @@
 
 - **Status:** Design contract v0.1 (schema draft; implementation pending)
 - **Scope:** Runtime evidence records, event semantics, trace context, capture/persistence and conformance.
-- **Related:** [Persistent Evidence Store](./PERSISTENT_EVIDENCE_STORE_DESIGN.md), [Development Runtime](./DEVELOPMENT_RUNTIME_DESIGN.md), [Agent Runtime Plan](./AGENT_GUI_RUNTIME_PLAN.md)
+- **Related:** [Persistent Evidence Store](./PERSISTENT_EVIDENCE_STORE_DESIGN.md), [Development Runtime](./DEV_RUNTIME_DESIGN.md), [Agent Runtime Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Normative language:** MUST, MUST NOT, SHOULD and MAY describe contract requirements.
 
 This document defines the shared typed evidence contract used by the Rust Runtime, GPUI, Hermes, framework adapters, application providers and Test Control. It does not introduce a separate event bus, tracing engine, logging service or mocking engine.

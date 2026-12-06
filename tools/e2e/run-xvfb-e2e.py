@@ -3,7 +3,7 @@
 Real Xvfb + Mesa LIBGL_ALWAYS_SOFTWARE=1 Standard Test & Benchmark Launcher.
 
 Thin platform launcher responsible for:
-1. Booting headless Xvfb + Lavapipe Vulkan/OpenGL and `gpui-dev-app`
+1. Booting headless Xvfb + Lavapipe Vulkan/OpenGL and `cavetto-dev-host`
 2. Running real X11 `xdotool` OS mouse input Smoke + root PNG screenshot check (`stddev > 1.0`)
 3. Optionally verifying interactive Hermes scope-debugger pause/stack/step/continue
 4. Delegating L4/L5/L6 verification + 20x replay + latency baseline capture to
@@ -55,7 +55,7 @@ def run_single(
     steps: int,
     out_dir: Path,
 ) -> dict:
-    work_dir = Path(tempfile.mkdtemp(prefix=f"gpui-xvfb-{framework}-{mode}-"))
+    work_dir = Path(tempfile.mkdtemp(prefix=f"cavetto-xvfb-{framework}-{mode}-"))
     display_num = next(n for n in range(98, 125) if not Path(f"/tmp/.X{n}-lock").exists())
     display = f":{display_num}"
     env = os.environ.copy()
@@ -103,13 +103,13 @@ def run_single(
             line = app_proc.stdout.readline()
             if not line:
                 if app_proc.poll() is not None:
-                    raise RuntimeError(f"gpui-dev-app exited early with rc={app_proc.returncode}")
+                    raise RuntimeError(f"cavetto-dev-host exited early with rc={app_proc.returncode}")
                 continue
-            if line.startswith("GPUI_DEV_APP_READY:"):
-                ready_info = json.loads(line[len("GPUI_DEV_APP_READY:"):])
+            if line.startswith("CAVETTO_DEV_HOST_READY:"):
+                ready_info = json.loads(line[len("CAVETTO_DEV_HOST_READY:"):])
                 break
         if not ready_info:
-            raise TimeoutError("Timed out waiting for GPUI_DEV_APP_READY")
+            raise TimeoutError("Timed out waiting for CAVETTO_DEV_HOST_READY")
 
         endpoint = ready_info["endpoint"]
         token = "local-dev-token"
@@ -245,8 +245,8 @@ def run_single(
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--app-bin", default="target/debug/gpui-dev-app")
-    parser.add_argument("--cli-bin", default="target/debug/gpui-dev")
+    parser.add_argument("--app-bin", default="target/debug/cavetto-dev-host")
+    parser.add_argument("--cli-bin", default="target/debug/cavetto-dev")
     parser.add_argument("--bundle", default="dist/settings-solid.debug.js")
     parser.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
     parser.add_argument("--all", action="store_true", help="Run full 4-framework + UIKit + 4-framework reactive host bench")

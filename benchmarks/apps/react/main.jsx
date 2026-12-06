@@ -147,9 +147,9 @@ function BenchApp() {
 const root = resetScene();
 let mounted = null;
 mounted = mountReact(el(BenchApp), root);
-globalThis.__gpuiReactFlushSync = flushSyncReact;
+globalThis.__cavettoReactFlushSync = flushSyncReact;
 flush();
-globalThis.__gpuiTick = () => {
+globalThis.__cavettoTick = () => {
   mounted.flush();
   return flush();
 };

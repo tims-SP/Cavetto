@@ -3,10 +3,10 @@
 - **Status:** Accepted plan; implementation not started by this document
 - **Version:** 0.3
 - **Scope:** Agent-controlled testing, inspection, debugging and iterative development of GPUI-hosted framework applications
-- **Parent architecture:** [Agent-Native GPUI Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md)
-- **Runtime design:** [Development Runtime Design](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
+- **Runtime design:** [Development Runtime Design](./DEV_RUNTIME_DESIGN.md)
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
-- **Implementation plan:** [Agent GUI Runtime Plan](./AGENT_GUI_RUNTIME_PLAN.md)
+- **Implementation plan:** [Agent GUI Runtime Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Operating guide:** [Iterative Testing and Debugging](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Remote transport:** [Remote Debugging Design](./REMOTE_DEBUGGING_DESIGN.md)
 
@@ -265,21 +265,21 @@ Exploration success does not automatically create a regression test. A candidate
 
 ## 9. Implementation order and mapping to P0-P9
 
-This section is the accepted execution-order amendment to the existing [P0-P9 plan](./AGENT_GUI_RUNTIME_PLAN.md). It changes sequencing, not the meaning of existing P-phase IDs.
+This section is the accepted execution-order amendment to the existing [P0-P9 plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md). It changes sequencing, not the meaning of existing P-phase IDs.
 
 | Order | Existing phase | Focus | Exit evidence |
 |---|---|---|---|
 | A | `Workspace + P0 + D0` | Freeze Host Contract & prove Hermes `DebuggerAPI` synchronous scope capture | node/property/event contracts frozen; `D0` executable proof passes |
 | B | `P1` | Minimal Real GPUI Host Renderer (`Solid`) | live Solid Scene rendered (`NodeHostState`, bounds, frame evidence) |
 | C | `P2` | Bidirectional Hermes event bridge (`Solid`) | real host click invokes original Solid callback -> new Scene rev -> frame |
-| D | `P5 + P6 (CLI + DB0/DB1/DB4a)` | Rust Agent Runtime + **`gpui-dev` CLI** + Session/Lease + SQLite store | live `gpui-dev` CLI observes, clicks, types, waits, and records durable evidence |
-| E | `D1–D5 + D8 (RD0–RD1) + P7` | **Inspection, Test Control (`D4`), Trace (`D5`), Scope Debugger (`D8`), stdio MCP** | agent/dev uses `gpui-dev` CLI + Scope Debugger + Trace for self-hosted iteration |
+| D | `P5 + P6 (CLI + DB0/DB1/DB4a)` | Rust Agent Runtime + **`cavetto-dev` CLI** + Session/Lease + SQLite store | live `cavetto-dev` CLI observes, clicks, types, waits, and records durable evidence |
+| E | `D1–D5 + D8 (RD0–RD1) + P7` | **Inspection, Test Control (`D4`), Trace (`D5`), Scope Debugger (`D8`), stdio MCP** | agent/dev uses `cavetto-dev` CLI + Scope Debugger + Trace for self-hosted iteration |
 | F | `P3` | Solid then Svelte conformance + `D2` Svelte Adapter | same host, CLI, debugger, and semantic actions work identically in Solid & Svelte |
 | G | `P8 (D6–D7, DB2–DB4b, RD2–RD5)` | Scenario IR, Test SDK, diagnostic bundle, Streamable HTTP remote endpoint | causal trace & 20x independent scenario replay; loopback HTTPS MCP |
-| H | `UIK U0–U6 + CAP0–CAP2` | Full 50+ UI Kit + Capability Registry, Dynamic Permissions, Network Gateway, Linux Host APIs | built & verified interactively via `gpui-dev` CLI/Debugger on unified Settings Demo |
+| H | `UIK U0–U6 + CAP0–CAP2` | Full 50+ UI Kit + Capability Registry, Dynamic Permissions, Network Gateway, Linux Host APIs | built & verified interactively via `cavetto-dev` CLI/Debugger on unified Settings Demo |
 | I | `P4 + UIK U7–U8 + P9` | Vue/React parity, UI Kit registry, cross-platform (`v1.30.2` backends) | framework/platform conformance and explicit capability matrix |
 
-**Sequencing decision (Debug & CLI Self-Hosting First):** build and verify the `gpui-dev` CLI, Runtime observation/action, Inspection (`D1/D2`), Test Control (`D4`), Trace (`D5`), and Hermes Scope Debugger (`D0/D8/RD0-RD1`) **immediately after the minimal Solid `P1 + P2` round trip**, before expanding to `P3` Svelte conformance, the full 50+ UI Kit (`UIK U0–U6`), `CAP0–CAP2`, or `P4` (Vue/React). From Stage `E` onward, all UI components, capabilities, and frameworks are developed and verified **using the working CLI and Debugger** for rapid iteration.
+**Sequencing decision (Debug & CLI Self-Hosting First):** build and verify the `cavetto-dev` CLI, Runtime observation/action, Inspection (`D1/D2`), Test Control (`D4`), Trace (`D5`), and Hermes Scope Debugger (`D0/D8/RD0-RD1`) **immediately after the minimal Solid `P1 + P2` round trip**, before expanding to `P3` Svelte conformance, the full 50+ UI Kit (`UIK U0–U6`), `CAP0–CAP2`, or `P4` (Vue/React). From Stage `E` onward, all UI components, capabilities, and frameworks are developed and verified **using the working CLI and Debugger** for rapid iteration.
 
 MCP (`P7` local `stdio`, then `RD3` remote `Streamable HTTP over HTTPS`) reuses the exact same Runtime protocol and leases. SSH is excluded.
 

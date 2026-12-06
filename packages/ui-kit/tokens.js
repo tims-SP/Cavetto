@@ -1,6 +1,6 @@
 /**
  * U1 Design System: Typed base-nova semantic tokens, scales, and StyleRecipe resolver.
- * Zero browser CSS/Tailwind runtime; resolves directly to GPUI Host Contract props.
+ * Zero browser CSS/Tailwind runtime; resolves directly to Cavetto Host Contract props.
  */
 export const themes = {
   dark: {

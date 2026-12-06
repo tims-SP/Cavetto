@@ -51,7 +51,7 @@
   let sortedRows = $derived(sortAsc ? AUDIT_ROWS : [...AUDIT_ROWS].reverse());
 
   function syncInspector(extra = {}) {
-    globalThis.__gpuiInspectorPublish?.("settings", {
+    globalThis.__cavettoInspectorPublish?.("settings", {
       theme, activeTab, endpoint, telemetry, autoRetry, saveState,
       retryCount, selectedEnv, selectedDay, capStatus,
       apiKey: "demo-secret-key-do-not-leak",
@@ -60,7 +60,7 @@
   }
 
   function handleSave(isRetry = false) {
-    const injectFirstFault = globalThis.__gpuiFaultMode !== "disabled" && retryCount === 0 && !isRetry;
+    const injectFirstFault = globalThis.__cavettoFaultMode !== "disabled" && retryCount === 0 && !isRetry;
     if (injectFirstFault) {
       saveState = "fault";
       retryCount += 1;
@@ -73,8 +73,8 @@
   }
 
   function handlePickAttachment() {
-    if (typeof globalThis.__gpuiCapabilityCall === "function") {
-      const res = globalThis.__gpuiCapabilityCall("file.picker", "pick", {});
+    if (typeof globalThis.__cavettoCapabilityCall === "function") {
+      const res = globalThis.__cavettoCapabilityCall("file.picker", "pick", {});
       capStatus = res?.status || "invoked";
     }
     attachmentName = "config-backup.json";
@@ -82,8 +82,8 @@
   }
 
   function handleProbeCamera() {
-    if (typeof globalThis.__gpuiCapabilityCall === "function") {
-      const res = globalThis.__gpuiCapabilityCall("media.camera", "probe", {});
+    if (typeof globalThis.__cavettoCapabilityCall === "function") {
+      const res = globalThis.__cavettoCapabilityCall("media.camera", "probe", {});
       capStatus = res?.status || "unsupported";
     } else {
       capStatus = "unsupported";
@@ -91,7 +91,7 @@
     syncInspector();
   }
 
-  globalThis.__gpuiAppDrive = (cmd, arg) => {
+  globalThis.__cavettoAppDrive = (cmd, arg) => {
     if (cmd === "tab") activeTab = arg;
     else if (cmd === "theme") theme = arg;
     else if (cmd === "endpoint") endpoint = String(arg);
@@ -105,7 +105,7 @@
 <column id="settings-app" {theme} background={t.background} color={t.foreground} width="full" height="full" padding={16} gap={12}>
   <row id="header-bar" justify="between" align="center" gap={8}>
     <column gap={2}>
-      <Typography id="app-title" variant="h2" text="GPUI Settings & Capability Console (Svelte)" />
+      <Typography id="app-title" variant="h2" text="Cavetto Settings & Capability Console (Svelte)" />
       <Badge id="status-badge" {theme} variant={saveState === "fault" ? "destructive" : "default"} label={`status:${saveState} retries:${retryCount}`} />
     </column>
     <ButtonGroup id="header-actions">

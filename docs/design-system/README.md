@@ -3,7 +3,7 @@
 - **Status:** P0 baseline established; downstream specifications pending
 - **Scope:** The visual, interaction, motion, and component design language for Cavetto-owned product experiences.
 - **Design authority:** [Design Philosophy](PHILOSOPHY.md)
-- **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the GPUI UI Kit.
+- **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto UI Kit.
 
 ## 1. Purpose
 
@@ -26,7 +26,7 @@ It separates product design decisions from their platform-specific implementatio
 | Brand mark, wordmark, brand assets, retained brand palette | [Brand documentation](../brand/README.md) | Protect the Cavetto identity assets |
 | Product design philosophy and cross-platform principles | [PHILOSOPHY.md](PHILOSOPHY.md) | Define design decisions and product scope |
 | Detailed visual, interaction, motion, and component rules | Documents in this directory | Specify the design system |
-| Component implementation, registry, framework adapters, and Host integration | [GPUI UI Kit](../ui-kit/README.md) | Implement the approved design specifications |
+| Component implementation, registry, framework adapters, and Host integration | [Cavetto UI Kit](../ui-kit/README.md) | Implement the approved design specifications |
 | Operating-system services and system-owned behavior | Platform capability and host specifications | Preserve native OS behavior and capability boundaries |
 | Feature status and dependency metadata | [Product catalog](../product/catalog.json) | Single source of truth for tracked feature status |
 
@@ -70,9 +70,9 @@ The Design System may define additional interface-semantic colors and accessible
 
 See [Brand Color System](../brand/color-system.md), [Logo Standards](../brand/logo.md), and [Brand Usage](../brand/brand-usage.md).
 
-## 6. Relationship to the GPUI UI Kit
+## 6. Relationship to the Cavetto UI Kit
 
-The current GPUI UI Kit is the implementation layer for Cavetto-owned components.
+The current Cavetto UI Kit is the implementation layer for Cavetto-owned components.
 
 The intended dependency is:
 
@@ -86,7 +86,7 @@ Visual / Interaction / Motion Specifications
 Component Guidelines and Contracts
           |
           v
-Existing GPUI UI Kit
+Existing Cavetto UI Kit
           |
           v
 Cavetto Desktop / Mobile / Tablet Experiences

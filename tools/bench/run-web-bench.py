@@ -29,9 +29,9 @@ def find_free_display() -> str:
 def build_web_packages(pkg_root: Path) -> dict[str, Path]:
     subprocess.check_call(["node", "tools/build_bench.mjs"])
     subprocess.check_call(
-        ["cargo", "build", "-p", "gpui-web-bench", "--target", "wasm32-unknown-unknown", "--release"]
+        ["cargo", "build", "-p", "cavetto-bench-web", "--target", "wasm32-unknown-unknown", "--release"]
     )
-    wasm_in = Path("target/wasm32-unknown-unknown/release/gpui_web_bench.wasm")
+    wasm_in = Path("target/wasm32-unknown-unknown/release/cavetto_bench_web.wasm")
     assert wasm_in.is_file(), f"Missing compiled {wasm_in}"
 
     shared_pkg = Path("target/bench-web-wasm")
@@ -43,7 +43,7 @@ def build_web_packages(pkg_root: Path) -> dict[str, Path]:
     )
     wasm_opt = shutil.which("wasm-opt")
     if wasm_opt:
-        wasm_bg = shared_pkg / "gpui_web_bench_bg.wasm"
+        wasm_bg = shared_pkg / "cavetto_bench_web_bg.wasm"
         subprocess.check_call([wasm_opt, "-Oz", str(wasm_bg), "-o", str(wasm_bg)])
 
     packages: dict[str, Path] = {}
@@ -52,8 +52,8 @@ def build_web_packages(pkg_root: Path) -> dict[str, Path]:
         if d.exists():
             shutil.rmtree(d)
         d.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(shared_pkg / "gpui_web_bench.js", d / "gpui_web_bench.js")
-        shutil.copy2(shared_pkg / "gpui_web_bench_bg.wasm", d / "gpui_web_bench_bg.wasm")
+        shutil.copy2(shared_pkg / "cavetto_bench_web.js", d / "cavetto_bench_web.js")
+        shutil.copy2(shared_pkg / "cavetto_bench_web_bg.wasm", d / "cavetto_bench_web_bg.wasm")
         shutil.copy2(Path("dist") / f"bench-{fw}.prod.js", d / f"bench-{fw}.prod.js")
         shutil.copy2(Path("platforms/web/bench-index.html"), d / "index.html")
         packages[fw] = d
@@ -104,7 +104,7 @@ def run_single_web(fw: str, pkg_dir: Path, chrome_bin: str, out_dir: Path, shot_
         stderr=subprocess.DEVNULL,
     )
     env = dict(os.environ, DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1")
-    with tempfile.TemporaryDirectory(prefix=f"gpui-web-bench-{fw}-", ignore_cleanup_errors=True) as td:
+    with tempfile.TemporaryDirectory(prefix=f"cavetto-bench-web-{fw}-", ignore_cleanup_errors=True) as td:
         user_data = Path(td) / "profile"
         chrome = subprocess.Popen(
             [

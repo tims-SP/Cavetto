@@ -22,10 +22,10 @@ Provide a deterministic, thread-affine, in-process Hermes JavaScript VM lifecycl
 ## 4. Behavior & Lifecycle
 
 1. **Runtime Creation (`gpui_hermes_create`)**: Configures `RuntimeConfig` with `withEnableEval(false)`, `withMicrotaskQueue(true)`, `withAsyncBreakCheckInEval(true)`, and `withES6BlockScoping(true)` via `makeHermesRuntimeNoThrow`.
-2. **Thread Affinity**: [`HermesBridge`](../../../crates/hermes-gpui-spike/src/lib.rs#L32-L35) holds `PhantomData<Rc<()>>` (`!Send`, `!Sync`), confining all VM calls to the foreground owner thread.
-3. **Mutation Sink Installation**: `SceneRuntime::new` boxes `MutationState` and installs JSI `gpuiEmit` (`apply_mutation_batch`) before evaluating any bytecode.
-4. **Synchronous Evaluation & Timing**: `eval_hbc` / `eval_hbc_timed` executes HBC synchronously; `gpuiEmit` callbacks record `T0` (`t0_jsi_entry`), decode and apply batches to `Scene`, and record `T1` (`t1_scene_commit`).
-5. **Drop Order Safety**: [`SceneRuntime`](../../../crates/hermes-gpui-spike/src/lib.rs#L148-L201) explicitly drops `HermesBridge` before `Box<MutationState>` so the JSI closure is destroyed prior to freeing `user_data`.
+2. **Thread Affinity**: [`HermesBridge`](../../../crates/cavetto-hermes-bridge/src/lib.rs#L32-L35) holds `PhantomData<Rc<()>>` (`!Send`, `!Sync`), confining all VM calls to the foreground owner thread.
+3. **Mutation Sink Installation**: `SceneRuntime::new` boxes `MutationState` and installs JSI `cavettoEmit` (`apply_mutation_batch`) before evaluating any bytecode.
+4. **Synchronous Evaluation & Timing**: `eval_hbc` / `eval_hbc_timed` executes HBC synchronously; `cavettoEmit` callbacks record `T0` (`t0_jsi_entry`), decode and apply batches to `Scene`, and record `T1` (`t1_scene_commit`).
+5. **Drop Order Safety**: [`SceneRuntime`](../../../crates/cavetto-hermes-bridge/src/lib.rs#L148-L201) explicitly drops `HermesBridge` before `Box<MutationState>` so the JSI closure is destroyed prior to freeing `user_data`.
 
 ## 5. Inputs / Outputs
 

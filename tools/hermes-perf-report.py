@@ -12,7 +12,7 @@ for framework in ("svelte","solid"):
     for i in range(1,8):
         lines=(base/f"{i}-{framework}.log").read_text().splitlines()
         candidates=[l.removeprefix("BENCH_RESULT:") for l in lines if l.startswith("BENCH_RESULT:")]
-        if len(candidates)!=1 or f"GPUI_SCENE_OK:{framework}" not in lines:
+        if len(candidates)!=1 or f"CAVETTO_SCENE_OK:{framework}" not in lines:
             raise SystemExit(f"Missing valid real Hermes sample {i}-{framework}")
         data=json.loads(candidates[0])
         if data["framework"]!=framework or data["final"]!={"count":256,"start":40,"theme":"light","renderedRows":48}:

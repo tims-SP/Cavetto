@@ -33,7 +33,7 @@ def make_cell(os_name: str, fw: str, uikit_ops: int = 9, update_ops: int = 100, 
             "frame_total": dict(dist),
         })
     return {
-        "schema": "gpui-perf-package/v1",
+        "schema": "cavetto-perf-package/v1",
         "framework": fw,
         "os": os_name,
         "arch": "x86_64",
@@ -66,7 +66,7 @@ class TestCollectPerfBaseline(unittest.TestCase):
             cells = cpb.load_cells([d], cpb.EXPECTED_PLATFORMS)
             self.assertEqual(len(cells), 24)
             md = cpb.render_markdown({
-                "schema": "gpui-perf-baseline/v1",
+                "schema": "cavetto-perf-baseline/v1",
                 "commit_sha": "abc",
                 "ci_run_id": "1",
                 "generated_at_utc": "2026-12-06T00:00:00Z",

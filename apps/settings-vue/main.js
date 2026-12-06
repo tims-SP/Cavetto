@@ -36,7 +36,7 @@ const App = {
     const sortAsc = ref(true);
 
     const syncInspector = (extra = {}) => {
-      globalThis.__gpuiInspectorPublish?.("settings", {
+      globalThis.__cavettoInspectorPublish?.("settings", {
         theme: theme.value,
         activeTab: activeTab.value,
         endpoint: endpoint.value,
@@ -53,7 +53,7 @@ const App = {
     };
 
     const handleSave = (isRetry = false) => {
-      if (globalThis.__gpuiFaultMode !== "disabled" && retryCount.value === 0 && !isRetry) {
+      if (globalThis.__cavettoFaultMode !== "disabled" && retryCount.value === 0 && !isRetry) {
         saveState.value = "fault";
         retryCount.value += 1;
         syncInspector();
@@ -65,8 +65,8 @@ const App = {
     };
 
     const handlePickAttachment = () => {
-      if (typeof globalThis.__gpuiCapabilityCall === "function") {
-        const res = globalThis.__gpuiCapabilityCall("file.picker", "pick", {});
+      if (typeof globalThis.__cavettoCapabilityCall === "function") {
+        const res = globalThis.__cavettoCapabilityCall("file.picker", "pick", {});
         capStatus.value = res?.status || "invoked";
       }
       attachmentName.value = "config-backup.json";
@@ -74,8 +74,8 @@ const App = {
     };
 
     const handleProbeCamera = () => {
-      if (typeof globalThis.__gpuiCapabilityCall === "function") {
-        const res = globalThis.__gpuiCapabilityCall("media.camera", "probe", {});
+      if (typeof globalThis.__cavettoCapabilityCall === "function") {
+        const res = globalThis.__cavettoCapabilityCall("media.camera", "probe", {});
         capStatus.value = res?.status || "unsupported";
       } else {
         capStatus.value = "unsupported";
@@ -83,7 +83,7 @@ const App = {
       syncInspector();
     };
 
-    globalThis.__gpuiAppDrive = (cmd, arg) => {
+    globalThis.__cavettoAppDrive = (cmd, arg) => {
       if (cmd === "tab") activeTab.value = arg;
       else if (cmd === "theme") theme.value = arg;
       else if (cmd === "endpoint") endpoint.value = String(arg);
@@ -99,7 +99,7 @@ const App = {
       return h("column", { id: "settings-app", theme: theme.value, background: t.background, color: t.foreground, width: "full", height: "full", padding: 16, gap: 12 }, [
         h("row", { id: "header-bar", justify: "between", align: "center", gap: 8 }, [
           h("column", { gap: 2 }, [
-            h(Typography, { id: "app-title", variant: "h2" }, () => "GPUI Settings & Capability Console (Vue)"),
+            h(Typography, { id: "app-title", variant: "h2" }, () => "Cavetto Settings & Capability Console (Vue)"),
             h(Badge, { id: "status-badge", theme: theme.value, variant: saveState.value === "fault" ? "destructive" : "default" }, () => `status:${saveState.value} retries:${retryCount.value}`),
           ]),
           h(ButtonGroup, { id: "header-actions" }, () => [
@@ -162,7 +162,7 @@ const App = {
 const root = resetScene();
 createApp(App).mount(root);
 flush();
-globalThis.__gpuiTick = async () => {
+globalThis.__cavettoTick = async () => {
   await Promise.resolve();
   await Promise.resolve();
   return flush();

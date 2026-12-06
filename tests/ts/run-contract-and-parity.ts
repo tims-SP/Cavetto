@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { computeLatencyStats } from "../../packages/gpui-test-sdk/src/index.ts";
+import { computeLatencyStats } from "../../packages/cavetto-test-sdk/src/index.ts";
 
 function parseArgs(argv: string[]) {
   const outIdx = argv.indexOf("--out");
@@ -69,13 +69,13 @@ async function runDemoConformance(bundlePath: string, label: string) {
     Uint8Array,
     ArrayBuffer,
     process: { env: { NODE_ENV: "development" } },
-    gpuiEmit: (jsonStr: string) => {
+    cavettoEmit: (jsonStr: string) => {
       opsLog.push(...JSON.parse(jsonStr));
     },
-    __gpuiInspectorPublish: (_mod: string, val: unknown) => {
+    __cavettoInspectorPublish: (_mod: string, val: unknown) => {
       inspectorSnapshot = val;
     },
-    __gpuiCapabilityCall: (capId: string) => ({
+    __cavettoCapabilityCall: (capId: string) => ({
       status: capId === "hardware.camera" ? "unsupported" : "invoked",
     }),
   };
@@ -86,7 +86,7 @@ async function runDemoConformance(bundlePath: string, label: string) {
 
   const settle = async () => {
     await new Promise((r) => setTimeout(r, 10));
-    await ctx.__gpuiTick?.();
+    await ctx.__cavettoTick?.();
   };
   await settle();
 
@@ -95,22 +95,22 @@ async function runDemoConformance(bundlePath: string, label: string) {
 
   const t0 = process.hrtime.bigint();
   opsLog = [];
-  ctx.__gpuiDispatchEvent({ publicId: "save-settings-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent({ publicId: "save-settings-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "retry-save-btn"), `${label}: retry button mounted`);
 
   opsLog = [];
-  ctx.__gpuiDispatchEvent({ publicId: "retry-save-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent({ publicId: "retry-save-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "saved-toast"), `${label}: toast mounted`);
 
   opsLog = [];
-  ctx.__gpuiDispatchEvent({ publicId: "theme-toggle-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent({ publicId: "theme-toggle-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "theme" && op[3] === "light"), `${label}: light theme applied`);
 
   opsLog = [];
-  ctx.__gpuiDispatchEvent({ publicId: "open-dialog-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent({ publicId: "open-dialog-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "confirm-dialog"), `${label}: dialog mounted`);
   const flowMs = Number((process.hrtime.bigint() - t0) / 1000n) / 1000;
@@ -141,7 +141,7 @@ async function runReactiveBundle(bundlePath: string, fw: string) {
     TextEncoder,
     Uint8Array,
     ArrayBuffer,
-    gpuiEmit: (raw: string) => batches.push(JSON.parse(raw)),
+    cavettoEmit: (raw: string) => batches.push(JSON.parse(raw)),
   };
   ctx.globalThis = ctx;
   ctx.self = ctx;
@@ -158,11 +158,11 @@ async function runReactiveBundle(bundlePath: string, fw: string) {
   assert.deepEqual(bench.final, { count: 256, start: 40, theme: "light", renderedRows: 48 }, `${fw} wrong final state`);
 
   const matchedUs: number[] = [];
-  await ctx.__gpuiMatchedInit();
+  await ctx.__cavettoMatchedInit();
   for (let s = 1; s <= 12; s++) {
     const beforeLen = batches.length;
     const t0 = process.hrtime.bigint();
-    await ctx.__gpuiMatchedStep(s);
+    await ctx.__cavettoMatchedStep(s);
     const stepUs = Number((process.hrtime.bigint() - t0) / 1000n);
     matchedUs.push(stepUs);
     const emitted = batches.slice(beforeLen);
@@ -228,7 +228,7 @@ async function main() {
   }
 
   const summary = {
-    schema: "gpui-ts-contract-parity/v1",
+    schema: "cavetto-ts-contract-parity/v1",
     uikit_components: 66,
     frameworks: ["solid", "svelte", "vue", "react"],
     demo_conformance: demoResults,

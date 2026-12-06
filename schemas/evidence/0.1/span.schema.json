@@ -1,44 +1,117 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gpui-runtime-lab.invalid/schemas/evidence/0.1/span.schema.json",
-  "title": "GPUI Runtime Evidence Span Payloads 0.1",
+  "$id": "https://tims-sp.github.io/Cavetto/schemas/evidence/0.1/span.schema.json",
+  "title": "Cavetto Runtime Evidence Span Payloads 0.1",
   "oneOf": [
-    { "$ref": "#/$defs/started" },
-    { "$ref": "#/$defs/ended" },
-    { "$ref": "#/$defs/interrupted" }
+    {
+      "$ref": "#/$defs/started"
+    },
+    {
+      "$ref": "#/$defs/ended"
+    },
+    {
+      "$ref": "#/$defs/interrupted"
+    }
   ],
   "$defs": {
     "started": {
       "type": "object",
-      "required": ["span_kind", "name", "attributes", "links"],
+      "required": [
+        "span_kind",
+        "name",
+        "attributes",
+        "links"
+      ],
       "properties": {
-        "span_kind": { "enum": ["operation", "function", "async_task", "dependency_call", "framework_callback", "fixture_setup", "fixture_cleanup", "hook_invocation", "route_transition", "debugger_operation"] },
-        "name": { "type": "string", "minLength": 1 },
-        "parent_span_id": { "type": "string", "minLength": 1 },
-        "attributes": { "type": "object" },
-        "links": { "type": "array", "items": { "type": "object" } }
+        "span_kind": {
+          "enum": [
+            "operation",
+            "function",
+            "async_task",
+            "dependency_call",
+            "framework_callback",
+            "fixture_setup",
+            "fixture_cleanup",
+            "hook_invocation",
+            "route_transition",
+            "debugger_operation"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_span_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes": {
+          "type": "object"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
       },
       "additionalProperties": false
     },
     "ended": {
       "type": "object",
-      "required": ["status"],
+      "required": [
+        "status"
+      ],
       "properties": {
-        "status": { "enum": ["ok", "error", "cancelled", "timed_out"] },
-        "result_summary": { "type": "object" },
-        "error_code": { "type": "string" }
+        "status": {
+          "enum": [
+            "ok",
+            "error",
+            "cancelled",
+            "timed_out"
+          ]
+        },
+        "result_summary": {
+          "type": "object"
+        },
+        "error_code": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     },
     "interrupted": {
       "type": "object",
-      "required": ["status", "original_runtime_process_instance_id", "recovery_runtime_process_instance_id", "start_record_id", "recovery_reason"],
+      "required": [
+        "status",
+        "original_runtime_process_instance_id",
+        "recovery_runtime_process_instance_id",
+        "start_record_id",
+        "recovery_reason"
+      ],
       "properties": {
-        "status": { "const": "interrupted" },
-        "original_runtime_process_instance_id": { "type": "string", "minLength": 1 },
-        "recovery_runtime_process_instance_id": { "type": "string", "minLength": 1 },
-        "start_record_id": { "type": "string", "minLength": 1 },
-        "recovery_reason": { "enum": ["previous_process_terminated", "runtime_recovery", "unknown_interruption"] }
+        "status": {
+          "const": "interrupted"
+        },
+        "original_runtime_process_instance_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recovery_runtime_process_instance_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_record_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recovery_reason": {
+          "enum": [
+            "previous_process_terminated",
+            "runtime_recovery",
+            "unknown_interruption"
+          ]
+        }
       },
       "additionalProperties": false
     }

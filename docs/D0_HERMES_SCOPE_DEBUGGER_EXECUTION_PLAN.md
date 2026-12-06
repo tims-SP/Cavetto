@@ -5,12 +5,12 @@
 - **Date:** 2026-12-03
 - **Branch:** `design/agent-gui-development-v0.1`
 - **Feasibility evidence:** [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
-- **Parent plan:** [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md)
-- **Runtime design:** [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Parent plan:** [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
+- **Runtime design:** [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md)
 
 ## 1. Objective and completion criteria
 
-Prove that the exact Hermes VM already linked by `gpui-hermes-live-spike` can report actual local and captured closure variables at a real execution pause, without changing application behavior or re-entering Rust while `SceneRuntime::eval_hbc(&mut self)` is active.
+Prove that the exact Hermes VM already linked by `cavetto-hermes-bridge` can report actual local and captured closure variables at a real execution pause, without changing application behavior or re-entering Rust while `SceneRuntime::eval_hbc(&mut self)` is active.
 
 D0 is an engine-feasibility and integration-boundary experiment. It is not a general debugger implementation.
 
@@ -30,11 +30,11 @@ Source/API inspection alone does not pass this gate.
 
 | Existing file | Current responsibility | Planned D0 change |
 |---|---|---|
-| `crates/hermes-gpui-spike/Cargo.toml` | Pins expo/ibex `24cd0ae8...`; selects `hermes-lean-sys` with `link-lean` | Add opt-in Cargo feature `scope-debug` and a feature-gated test target |
-| `crates/hermes-gpui-spike/build.rs` | Reads selected include dir, paired compiler, linked engine digest and bytecode version; compiles `hermes_shim.cc` | Define debugger header macros only when `scope-debug` is enabled |
-| `crates/hermes-gpui-spike/src/hermes_shim.cc` | Owns RuntimeHandle, JSI Host Function, runtime creation, HBC evaluation and C ABI | Add feature-gated synchronous DebuggerAPI observer and snapshot retrieval |
-| `crates/hermes-gpui-spike/src/lib.rs` | Owns thread-affine HermesBridge / SceneRuntime and Rust scene callback state | Add narrow attach / take-snapshot methods |
-| `crates/hermes-gpui-spike/src/main.rs` | Compiles benchmark bundles using `-O` and runs Svelte/Solid workloads | Leave normal benchmark compile flags and execution unchanged |
+| `crates/cavetto-hermes-bridge/Cargo.toml` | Pins expo/ibex `24cd0ae8...`; selects `hermes-lean-sys` with `link-lean` | Add opt-in Cargo feature `scope-debug` and a feature-gated test target |
+| `crates/cavetto-hermes-bridge/build.rs` | Reads selected include dir, paired compiler, linked engine digest and bytecode version; compiles `hermes_shim.cc` | Define debugger header macros only when `scope-debug` is enabled |
+| `crates/cavetto-hermes-bridge/src/hermes_shim.cc` | Owns RuntimeHandle, JSI Host Function, runtime creation, HBC evaluation and C ABI | Add feature-gated synchronous DebuggerAPI observer and snapshot retrieval |
+| `crates/cavetto-hermes-bridge/src/lib.rs` | Owns thread-affine HermesBridge / SceneRuntime and Rust scene callback state | Add narrow attach / take-snapshot methods |
+| `crates/cavetto-hermes-bridge/src/main.rs` | Compiles benchmark bundles using `-O` and runs Svelte/Solid workloads | Leave normal benchmark compile flags and execution unchanged |
 | `.github/workflows/hermes-gpui-live-spike.yml` | Runs normal Svelte/Solid HBC-to-JSI-to-Rust integration | Keep unchanged; add a separate D0 workflow |
 | `.gitignore` | Ignores `target/` and `.ibex-source/` | Ignore staged local Hermes engine/compiler outputs |
 
@@ -112,7 +112,7 @@ Make this a reusable local/CI preflight, not an undocumented manual check.
 
 Do not change `main.rs::compile_hbc`. It intentionally compiles the existing framework benchmark with `-O`.
 
-Add an isolated D0 fixture and compile helper using the `HERMESC_PATH` already exported by `crates/hermes-gpui-spike/build.rs`:
+Add an isolated D0 fixture and compile helper using the `HERMESC_PATH` already exported by `crates/cavetto-hermes-bridge/build.rs`:
 
 ~~~bash
 "$HERMESC_PATH" -Og -Xg3 -emit-binary -out target/scope-debug/scope-probe.hbc tests/fixtures/scope-probe.js
@@ -257,7 +257,7 @@ Initial scope is Linux x86_64 only:
 - run the dedicated scope-debug test with `--features scope-debug`:
 
 ~~~bash
-cargo test --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --features scope-debug --test scope_debugger -- --nocapture
+cargo test --locked --manifest-path crates/cavetto-hermes-bridge/Cargo.toml --features scope-debug --test scope_debugger -- --nocapture
 ~~~
 
 - upload receipt, archive/compiler identities, HBC fixture, snapshot JSON, logs and measurements.
@@ -292,17 +292,17 @@ These are downstream of a passing D0 proof or independent work; they are not pre
 
 | Path | Planned change |
 |---|---|
-| `crates/hermes-gpui-spike/Cargo.toml` | Add opt-in `scope-debug` feature and feature-gated integration test |
-| `crates/hermes-gpui-spike/build.rs` | Define native debugger macro only for the opt-in feature |
-| `crates/hermes-gpui-spike/src/hermes_shim.cc` | Add synchronous observer, bounded C++ snapshot and C ABI accessors |
-| `crates/hermes-gpui-spike/src/lib.rs` | Add safe Rust attach/read methods; never re-enter from pause callback |
-| `crates/hermes-gpui-spike/tests/fixtures/scope-probe.js` | Keep local, block, shadowed, closure and object values live across the pause |
-| `crates/hermes-gpui-spike/tests/scope_debugger.rs` | Compile with paired hermesc and assert values plus resume behavior |
+| `crates/cavetto-hermes-bridge/Cargo.toml` | Add opt-in `scope-debug` feature and feature-gated integration test |
+| `crates/cavetto-hermes-bridge/build.rs` | Define native debugger macro only for the opt-in feature |
+| `crates/cavetto-hermes-bridge/src/hermes_shim.cc` | Add synchronous observer, bounded C++ snapshot and C ABI accessors |
+| `crates/cavetto-hermes-bridge/src/lib.rs` | Add safe Rust attach/read methods; never re-enter from pause callback |
+| `crates/cavetto-hermes-bridge/tests/fixtures/scope-probe.js` | Keep local, block, shadowed, closure and object values live across the pause |
+| `crates/cavetto-hermes-bridge/tests/scope_debugger.rs` | Compile with paired hermesc and assert values plus resume behavior |
 | `tools/verify-hermes-scope-debugger.py` | Verify receipt, source/build flags, compiler and selected lean archive |
 | `.github/workflows/hermes-scope-debugger.yml` | Separate manual Linux x86_64 build and test workflow |
 | `.gitignore` | Ignore staged local Hermes bundle and compiler |
 
-`crates/hermes-gpui-spike/src/main.rs` and `hermes-gpui-live-spike.yml` remain unchanged.
+`crates/cavetto-hermes-bridge/src/main.rs` and `hermes-gpui-live-spike.yml` remain unchanged.
 
 ## 10. Current state
 

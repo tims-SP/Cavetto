@@ -11,9 +11,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-SUITE_SCHEMA = "gpui-standard-suite/v1"
-PARITY_SCHEMA = "gpui-ts-contract-parity/v1"
-BASELINE_SCHEMA = "gpui-standard-baseline/v1"
+SUITE_SCHEMA = "cavetto-standard-suite/v1"
+PARITY_SCHEMA = "cavetto-ts-contract-parity/v1"
+BASELINE_SCHEMA = "cavetto-standard-baseline/v1"
 VALID_DB5 = {
     "native_sqlite_wal",
     "web_opfs_worker",
@@ -115,7 +115,7 @@ def compare_against_baseline(
 
 def render_markdown(report: dict) -> str:
     lines = [
-        "# GPUI Runtime Lab — Unified 6-Platform x 4-Framework Standard Baseline",
+        "# Cavetto — Unified 6-Platform x 4-Framework Standard Baseline",
         "",
         f"- **Schema**: `{report['schema']}`",
         f"- **Commit SHA**: `{report['commit_sha']}`",
@@ -123,7 +123,7 @@ def render_markdown(report: dict) -> str:
         f"- **Generated (UTC)**: `{report['generated_at_utc']}`",
         f"- **T4 Hardware Present Metric**: `null` (honest boundary; never fabricated)",
         "",
-        "> Replaces the retired legacy `BenchView` + `click.js` + `gpui-pre 0.3.6` dual-framework benchmark matrix (`Run 46936065076`). All rows below execute on real `gpui-framework-host` (`Zed v1.30.2`, including `crates/gpui_android`) driven by `tests/ts/run-runtime-suite.ts` + thin OS input Smoke launchers.",
+        "> Replaces the retired legacy `BenchView` + `click.js` + `gpui-pre 0.3.6` dual-framework benchmark matrix (`Run 46936065076`). All rows below execute on real `cavetto-gpui-host-renderer` (`Zed v1.30.2`, including `crates/cavetto-gpui-android-backend`) driven by `tests/ts/run-runtime-suite.ts` + thin OS input Smoke launchers.",
         "",
     ]
 
@@ -268,7 +268,7 @@ def main() -> int:
 
     try:
         if args.from_gh_run:
-            tmp_dir = Path(tempfile.mkdtemp(prefix="gpui-gh-baseline-"))
+            tmp_dir = Path(tempfile.mkdtemp(prefix="cavetto-gh-baseline-"))
             tmp_cleanup = tmp_dir
             subprocess.check_call(
                 ["gh", "run", "download", args.from_gh_run, "-D", str(tmp_dir)]

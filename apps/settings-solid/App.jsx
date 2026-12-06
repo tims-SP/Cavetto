@@ -48,7 +48,7 @@ export default function App() {
   const [sortAsc, setSortAsc] = createSignal(true);
 
   function syncInspector(nextState = {}) {
-    globalThis.__gpuiInspectorPublish?.("settings", {
+    globalThis.__cavettoInspectorPublish?.("settings", {
       theme: theme(),
       activeTab: activeTab(),
       endpoint: endpoint(),
@@ -66,7 +66,7 @@ export default function App() {
 
   function handleSave(isRetry = false) {
     // Fault-injection & retry demo: first save hits simulated transient fault unless override/retry clears it.
-    const injectFirstFault = globalThis.__gpuiFaultMode !== "disabled" && retryCount() === 0 && !isRetry;
+    const injectFirstFault = globalThis.__cavettoFaultMode !== "disabled" && retryCount() === 0 && !isRetry;
     if (injectFirstFault) {
       setSaveState("fault");
       setRetryCount((c) => c + 1);
@@ -79,8 +79,8 @@ export default function App() {
   }
 
   function handlePickAttachment() {
-    if (typeof globalThis.__gpuiCapabilityCall === "function") {
-      const res = globalThis.__gpuiCapabilityCall("file.picker", "pick", {});
+    if (typeof globalThis.__cavettoCapabilityCall === "function") {
+      const res = globalThis.__cavettoCapabilityCall("file.picker", "pick", {});
       setCapStatus(res?.status || "invoked");
     }
     setAttachmentName("config-backup.json");
@@ -88,8 +88,8 @@ export default function App() {
   }
 
   function handleProbeCamera() {
-    if (typeof globalThis.__gpuiCapabilityCall === "function") {
-      const res = globalThis.__gpuiCapabilityCall("media.camera", "probe", {});
+    if (typeof globalThis.__cavettoCapabilityCall === "function") {
+      const res = globalThis.__cavettoCapabilityCall("media.camera", "probe", {});
       setCapStatus(res?.status || "unsupported");
     } else {
       setCapStatus("unsupported");
@@ -97,7 +97,7 @@ export default function App() {
     syncInspector();
   }
 
-  globalThis.__gpuiAppDrive = (cmd, arg) => {
+  globalThis.__cavettoAppDrive = (cmd, arg) => {
     if (cmd === "tab") setActiveTab(arg);
     else if (cmd === "theme") setTheme(arg);
     else if (cmd === "endpoint") setEndpoint(String(arg));
@@ -122,7 +122,7 @@ export default function App() {
     >
       <row id="header-bar" justify="between" align="center" gap={8}>
         <column gap={2}>
-          <Typography id="app-title" variant="h2">GPUI Settings & Capability Console</Typography>
+          <Typography id="app-title" variant="h2">Cavetto Settings & Capability Console</Typography>
           <Badge id="status-badge" theme={theme()} variant={saveState() === "fault" ? "destructive" : "default"}>
             {`status:${saveState()} retries:${retryCount()}`}
           </Badge>

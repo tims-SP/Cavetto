@@ -11,4 +11,4 @@ if (typeof globalThis.queueMicrotask !== "function") {
   mount(App,{target:root,renderer});
   await tick();
   await runBenchmark("svelte",()=>tick());
-})().catch(e=>{console.error("GPUI_FATAL:"+e.stack);throw e;});
+})().catch(e=>{console.error("CAVETTO_FATAL:"+e.stack);throw e;});

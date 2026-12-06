@@ -83,8 +83,8 @@ for(const [name,entry,plugins] of selected){
 }
 
 await build({
-  entryPoints: ["packages/gpui-test-sdk/src/index.ts"],
-  outfile: "packages/gpui-test-sdk/index.mjs",
+  entryPoints: ["packages/cavetto-test-sdk/src/index.ts"],
+  outfile: "packages/cavetto-test-sdk/index.mjs",
   bundle: false,
   format: "esm",
   platform: "node",

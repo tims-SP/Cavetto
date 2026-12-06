@@ -6,4 +6,4 @@ const root = resetScene();
 render(App, root);
 flush();
 
-globalThis.__gpuiTick = () => flush();
+globalThis.__cavettoTick = () => flush();

@@ -2,7 +2,7 @@
  * Shared Pure-JSI Benchmark Driver for the 4 Standalone Release Benchmark Apps.
  *
  * Expects each framework entry (`benchmarks/apps/{solid,svelte,vue,react}`) to
- * register `globalThis.__gpuiBenchImpl` with:
+ * register `globalThis.__cavettoBenchImpl` with:
  *   - create1k(startId)
  *   - replace1k(startId)
  *   - update10th(stepTag)
@@ -51,7 +51,7 @@ export function resetRowIdCounter() {
 }
 
 export function installBenchDriver(impl) {
-  globalThis.__gpuiBenchStep = function (caseName, seq = 0) {
+  globalThis.__cavettoBenchStep = function (caseName, seq = 0) {
     switch (caseName) {
       case "create_1k":
         impl.create1k(buildRows(1000));

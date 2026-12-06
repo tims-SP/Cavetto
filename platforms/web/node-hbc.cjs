@@ -21,7 +21,7 @@ const expected={count:256,start:40,theme:"light",renderedRows:48};
    const code=vm.ccall("hermes_run_hbc_file","number",["string"],["/demo.hbc"]);
    if(code===-6)throw Error("Hermes "+f+" bytecode eval failed: "+JSON.stringify(errors));
    const records=output.filter(x=>x.startsWith("BENCH_RESULT:"));
-   if(records.length!==1||!output.includes("GPUI_SCENE_OK:"+f))
+   if(records.length!==1||!output.includes("CAVETTO_SCENE_OK:"+f))
      throw Error("Missing actual Hermes "+f+" output; got "+JSON.stringify(output.slice(-4)));
    const result=JSON.parse(records[0].slice("BENCH_RESULT:".length));
    if(result.framework!==f||JSON.stringify(result.final)!==JSON.stringify(expected))

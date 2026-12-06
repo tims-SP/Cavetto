@@ -15,7 +15,7 @@ if (!entry) {
 }
 
 const absEntry = path.resolve(entry);
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-ts-run-"));
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cavetto-ts-run-"));
 const outFile = path.join(tmpDir, "bundle.mjs");
 
 try {

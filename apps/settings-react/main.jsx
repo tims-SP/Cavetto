@@ -36,7 +36,7 @@ function App() {
   const [sortAsc, setSortAsc] = useState(true);
 
   const syncInspector = (extra = {}) => {
-    globalThis.__gpuiInspectorPublish?.("settings", {
+    globalThis.__cavettoInspectorPublish?.("settings", {
       theme, activeTab, endpoint, telemetry, autoRetry, saveState,
       retryCount, selectedEnv, selectedDay, capStatus,
       apiKey: "demo-secret-key-do-not-leak",
@@ -45,7 +45,7 @@ function App() {
   };
 
   const handleSave = (isRetry = false) => {
-    if (globalThis.__gpuiFaultMode !== "disabled" && retryCount === 0 && !isRetry) {
+    if (globalThis.__cavettoFaultMode !== "disabled" && retryCount === 0 && !isRetry) {
       setSaveState("fault");
       setRetryCount((c) => c + 1);
       syncInspector({ saveState: "fault", retryCount: retryCount + 1 });
@@ -57,8 +57,8 @@ function App() {
   };
 
   const handlePickAttachment = () => {
-    if (typeof globalThis.__gpuiCapabilityCall === "function") {
-      const res = globalThis.__gpuiCapabilityCall("file.picker", "pick", {});
+    if (typeof globalThis.__cavettoCapabilityCall === "function") {
+      const res = globalThis.__cavettoCapabilityCall("file.picker", "pick", {});
       setCapStatus(res?.status || "invoked");
     }
     setAttachmentName("config-backup.json");
@@ -66,8 +66,8 @@ function App() {
   };
 
   const handleProbeCamera = () => {
-    if (typeof globalThis.__gpuiCapabilityCall === "function") {
-      const res = globalThis.__gpuiCapabilityCall("media.camera", "probe", {});
+    if (typeof globalThis.__cavettoCapabilityCall === "function") {
+      const res = globalThis.__cavettoCapabilityCall("media.camera", "probe", {});
       setCapStatus(res?.status || "unsupported");
     } else {
       setCapStatus("unsupported");
@@ -75,7 +75,7 @@ function App() {
     syncInspector();
   };
 
-  globalThis.__gpuiAppDrive = (cmd, arg) => {
+  globalThis.__cavettoAppDrive = (cmd, arg) => {
     if (cmd === "tab") setActiveTab(arg);
     else if (cmd === "theme") setTheme(arg);
     else if (cmd === "endpoint") setEndpoint(String(arg));
@@ -92,7 +92,7 @@ function App() {
   return el("column", { id: "settings-app", theme, background: t.background, color: t.foreground, width: "full", height: "full", padding: 16, gap: 12 },
     el("row", { id: "header-bar", justify: "between", align: "center", gap: 8 },
       el("column", { gap: 2 },
-        el(Typography, { id: "app-title", variant: "h2" }, "GPUI Settings & Capability Console (React)"),
+        el(Typography, { id: "app-title", variant: "h2" }, "Cavetto Settings & Capability Console (React)"),
         el(Badge, { id: "status-badge", theme, variant: saveState === "fault" ? "destructive" : "default" }, `status:${saveState} retries:${retryCount}`)
       ),
       el(ButtonGroup, { id: "header-actions" },
@@ -149,7 +149,7 @@ function App() {
 const root = resetScene();
 const mounted = mountReact(el(App), root);
 flush();
-globalThis.__gpuiTick = () => {
+globalThis.__cavettoTick = () => {
   mounted.flush();
   return flush();
 };

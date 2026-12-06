@@ -11,7 +11,7 @@ Provide reproducible, same-SHA cross-platform performance measurement and strict
 
 ## 2. Actors & Scenarios
 
-- **Six-Platform CI Matrix (`.github/workflows/six-platform-matrix.yml`)**: Builds Release packages from `HEAD` (`G1`), verifies binary/archive integrity (`G2`), runs live Svelte vs Solid Hermes benchmarks (`G3–G5`), and aggregates results via [`tools/collect_matrix.py`](../../../tools/collect_matrix.py).
+- **Six-Platform CI Matrix (historical R01–R11 `.github/workflows/six-platform-matrix.yml`, superseded by `.github/workflows/cavetto-cross-platform-runtime.yml`)**: Builds Release packages from `HEAD` (`G1`), verifies binary/archive integrity (`G2`), runs live Svelte vs Solid Hermes benchmarks (`G3–G5`), and aggregates results via [`tools/collect_matrix.py`](../../../tools/collect_matrix.py).
 - **Performance & Architecture Reviewers**: Compare Svelte 5 (`53,215` natural ops) vs Solid (`47,137` natural ops) alongside equal-volume matched controls (`180` framework ops, `240` Rust-only ops) and burst saturation behavior.
 
 ## 3. Preconditions
@@ -26,7 +26,7 @@ Every live benchmark runner executes five explicitly separated measurement phase
 2. **Dynamic GPUI Window Workload (`8` steps)**: Counter, theme toggle, slide window, 1000-row keyed reorder, and collapse/expand via `dynamic_step.hbc`.
 3. **Matched Equal-Volume Controls**:
    - `matched_framework_control`: `60 × 3 = 180` identical ops through Svelte/Solid custom renderers (`matched_step.hbc`).
-   - `matched_mutation_control`: `60 × 4 = 240` direct Rust `ui-mutation` ops.
+   - `matched_mutation_control`: `60 × 4 = 240` direct Rust `cavetto-scene-mutation` ops.
 4. **Split Stress Benchmarks**: `timed_burst` (`60` timer-driven 2 ms batches) vs `immediate_burst` (`120` zero-delay synchronous batches tracking `max_queue_depth`, `coalescing_rate`, and `dropped_or_overwritten == 0`).
 5. **Layered Latency Recording**: Records `T0→T1` (`t0_to_t1_scene_apply_us`), `T1→T2` (`t1_to_t2_queue_to_render_entry_us`), `T0→T2` (`t0_to_t2_jsi_to_render_entry_us`), `T2→T3` (`t2_to_t3_render_body_us`), and `T0→T3` (`t0_to_t3_jsi_to_render_complete_us`).
 
@@ -37,11 +37,11 @@ Every live benchmark runner executes five explicitly separated measurement phase
 
 ## 6. Failure Semantics & Constraints
 
-- **Strict `T4=null` Enforcement**: `collect_matrix.py`, `extract-gpui-replay.py`, and `extract-gpui-web.py` reject any cell reporting non-`null` `gpu_present_latency_ms`, `end_to_end_latency_ms`, or `t4_gpu_present_latency_ms`.
+- **Strict `T4=null` Enforcement**: [`tools/collect_matrix.py`](../../../tools/collect_matrix.py), [`tools/collect_standard_baseline.py`](../../../tools/collect_standard_baseline.py), and [`tools/collect_perf_baseline.py`](../../../tools/collect_perf_baseline.py) reject any cell reporting non-`null` `gpu_present_latency_ms`, `end_to_end_latency_ms`, or `t4_gpu_present_latency_ms`.
 - **Same-SHA & Anti-Falsification**: Rejects mismatched `GITHUB_SHA`, missing Svelte/Solid pairing, `live_hermes_vm != true`, `live_jsi_to_gpui != true`, fewer than `120` mutations/renders, non-Release builds, or malformed JSON.
-- **Explicit Boundary**: `BenchView` (`platforms/native/bench_view.rs`) and `click.hbc` measure benchmark rendering and JS callback dispatch; they do **not** claim P1 Host Renderer (`FTR-SCN-002`) or P2 real GPUI input (`FTR-INP-001`).
+- **Explicit Boundary**: The retired R01–R11 `BenchView` and `click.hbc` measured benchmark rendering and JS callback dispatch without claiming P1 Host Renderer (`FTR-SCN-002`) or P2 real GPUI input (`FTR-INP-001`).
 
 ## 7. Acceptance Criteria
 
 - `tools/collect_matrix.py` passes all `G1–G5` checks across `18/18` live cells and `19/19` Release packages for a single `HEAD` SHA.
-- All adversarial rejection unit tests in `tools/tests/` (`test_collect_six_platform.py`, `test_extract_gpui_replay.py`, `test_extract_gpui_web.py`, `test_verify_and_collect_matrix.py`) pass.
+- All active Python unit tests in `tools/tests/` (`test_verify_and_collect_matrix.py`, `test_collect_standard_baseline.py`, `test_collect_perf_baseline.py`) pass.

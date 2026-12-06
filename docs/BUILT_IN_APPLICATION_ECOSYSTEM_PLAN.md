@@ -2,7 +2,7 @@
 
 - **Status:** Product and runtime architecture plan; implementation is not implied
 - **Scope:** First-party built-in applications, reusable application implementations, and application-to-application composition inside the GPUI Runtime
-- **Related architecture:** [Host-first Platform API & Capability Authorization](./PLATFORM_NATIVE_API_DESIGN.md), [Agent-Native GPUI Framework Runtime](./AGENT_GUI_RUNTIME_ARCHITECTURE.md), [GPUI UI Kit](./ui-kit/README.md)
+- **Related architecture:** [Host-first Platform API & Capability Authorization](./PLATFORM_NATIVE_API_DESIGN.md), [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Cavetto UI Kit](./ui-kit/README.md)
 
 ## 1. Goal
 

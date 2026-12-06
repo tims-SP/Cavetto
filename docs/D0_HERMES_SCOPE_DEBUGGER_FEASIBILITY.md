@@ -4,8 +4,8 @@
 - **Version:** 0.1
 - **Date:** 2026-12-03
 - **Scope:** The exact Hermes source and build path pinned by this repository
-- **Authority:** Evidence report for D0 in [AGENT_GUI_RUNTIME_PLAN.md](./AGENT_GUI_RUNTIME_PLAN.md)
-- **Design:** [DEVELOPMENT_RUNTIME_DESIGN.md](./DEVELOPMENT_RUNTIME_DESIGN.md)
+- **Authority:** Evidence report for D0 in [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
+- **Design:** [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md)
 
 ## 1. Executive result
 
@@ -163,9 +163,9 @@ References:
 - [hermesc debug-info options and validation](https://github.com/meta/hermes/blob/d412d3bd851278712c20cca25d094e32641a0465/lib/CompilerDriver/CompilerDriver.cpp)
 - [HBC DebugInfo storage](https://github.com/meta/hermes/blob/d412d3bd851278712c20cca25d094e32641a0465/include/hermes/BCGen/HBC/Bytecode.h)
 
-### 4.3 Current GPUI Lab build does not request full scope info
+### 4.3 Current Cavetto build does not request full scope info
 
-The current `crates/hermes-gpui-spike/src/main.rs::compile_hbc` invokes the matched `hermesc` with `-O -emit-binary -out`. It does not pass `-Xg3`, and its full optimization setting is incompatible with `-Xg3`.
+The current `crates/cavetto-hermes-bridge/src/main.rs::compile_hbc` invokes the matched `hermesc` with `-O -emit-binary -out`. It does not pass `-Xg3`, and its full optimization setting is incompatible with `-Xg3`.
 
 This is correct for the existing benchmark/release-oriented workload, but it cannot serve as the scope-debugger test artifact. Add a separate D0/Debug compile profile. Do not change the existing benchmark bytecode flags just to make the debugger experiment pass.
 
@@ -251,7 +251,7 @@ rm -rf linux/Frameworks-vanilla
 mkdir -p linux tools/hermes-vanilla
 cp -a .ibex-source/linux/Frameworks-vanilla linux/
 cp .ibex-source/tools/hermes-vanilla/hermesc-linux-x64 tools/hermes-vanilla/hermesc-linux-x64
-cargo test --locked --manifest-path crates/hermes-gpui-spike/Cargo.toml --features scope-debug --test scope_debugger -- --nocapture
+cargo test --locked --manifest-path crates/cavetto-hermes-bridge/Cargo.toml --features scope-debug --test scope_debugger -- --nocapture
 ~~~
 
 Leave `HERMES_LEAN_SYS_DIR` unset for this repository-local layout. Verify that the resulting `HERMES_ENGINE_DIGEST` matches the receipted lean archive selected by `link-lean`, not the full archive digest.

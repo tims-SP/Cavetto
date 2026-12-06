@@ -1,7 +1,7 @@
 # FTR-UIK-003 — GPUI Native UI Primitive Contract
 
 - **Catalog Record (SSOT):** [`catalog.json`](../catalog.json) (`FTR-UIK-003`)
-- **Domain:** [`GPUI UI Kit & Components`](../domains/ui-kit.md)
+- **Domain:** [`Cavetto UI Kit & Components`](../domains/ui-kit.md)
 
 > Status, dependency lists, component paths, and verification evidence are maintained only in catalog.json.
 

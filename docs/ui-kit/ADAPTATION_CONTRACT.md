@@ -1,4 +1,4 @@
-# GPUI UI Kit Component Adaptation Contract
+# Cavetto UI Kit Component Adaptation Contract
 
 - **Status:** Draft contract for implementation planning
 - **Owner:** `DOM-UIK`
@@ -79,7 +79,7 @@ Do not force all frameworks into a synthetic component API or shared JS state en
 
 ## 6. Styling Contract
 
-The GPUI UI Kit does not require general CSS or Tailwind runtime support.
+The Cavetto UI Kit does not require general CSS or Tailwind runtime support.
 
 Style is expressed by:
 

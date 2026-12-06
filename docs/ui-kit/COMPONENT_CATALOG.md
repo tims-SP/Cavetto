@@ -1,4 +1,4 @@
-# GPUI UI Kit — Component Catalog and Adaptation Queue
+# Cavetto UI Kit — Component Catalog and Adaptation Queue
 
 - **Status:** Initial planning inventory
 - **Upstream:** shadcn/ui v4 reference set; exact commit pin is a U0 gate.

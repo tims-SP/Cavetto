@@ -3,7 +3,7 @@
 - **Status:** Candidate plan; pre-implementation
 - **Date:** 2026-12-05
 - **Scope:** Android TV / Google TV and Apple TV (tvOS)
-- **Parent roadmap:** [Agent-Native GPUI Framework Runtime Implementation Plan](./AGENT_GUI_RUNTIME_PLAN.md)
+- **Parent roadmap:** [Agent-Native GPUI Framework Runtime Implementation Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Related platform baseline:** [Android GPUI Porting](./ANDROID_GPUI_PORTING.md), [Architecture Decision](./ARCHITECTURE_DECISION.md)
 - **Product intake:** [Feature Inbox](./product/feature-inbox.md)
 
@@ -18,7 +18,7 @@ The intended targets are:
 
 The shared application path remains:
 
-**SolidJS → Hermes → typed Mutation → Scene → GPUI Framework Host Renderer → platform backend.**
+**SolidJS → Hermes → typed Mutation → Scene → Cavetto GPUI Host Renderer → platform backend.**
 
 The TV work is primarily an input, focus, application-shell, layout-profile and packaging extension. It is not a request to scale the phone UI to a larger resolution.
 
@@ -35,7 +35,7 @@ The TV work is primarily an input, focus, application-shell, layout-profile and 
 
 ### 2.1 Shared runtime and Host
 
-The architecture already intends to keep the framework runtime, Mutation/Scene model and GPUI Framework Host Renderer shared across targets. The P1 Host plan includes persistent NodeHostState and GPUI FocusHandle state, which provide a likely starting point for focus retention and restoration.
+The architecture already intends to keep the framework runtime, Mutation/Scene model and Cavetto GPUI Host Renderer shared across targets. The P1 Host plan includes persistent NodeHostState and GPUI FocusHandle state, which provide a likely starting point for focus retention and restoration.
 
 However, the current plan does not yet define a complete remote-first focus contract, directional navigation rules, TV interaction states or TV-specific acceptance evidence. Those are prerequisites, not assumed existing capabilities.
 
@@ -43,7 +43,7 @@ Relevant project references:
 
 - [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md)
 - [GUI Testing and Debugging Iteration Plan](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
-- [Master P0–P9 Plan](./AGENT_GUI_RUNTIME_PLAN.md)
+- [Master P0–P9 Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 
 ### 2.2 Android
 
@@ -272,7 +272,7 @@ Android TV should be the first production target because the inspected Android b
 | Item | Decision |
 |---|---|
 | Shared Solid/Hermes/Mutation/Scene runtime | Reuse |
-| Shared GPUI Framework Host Renderer | Reuse |
+| Shared Cavetto GPUI Host Renderer | Reuse |
 | Focus state and directional navigation | Host-level shared behavior; contract still to be designed |
 | Android TV native input | Android-specific adapter; preserve D-pad and KeyEvent details |
 | Android TV production backend | Wait for official-shaped gpui_android on Zed v1.30.2 |

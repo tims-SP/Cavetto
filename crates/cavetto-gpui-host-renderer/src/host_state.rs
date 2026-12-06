@@ -1,0 +1,414 @@
+//! Persistent Rust-side `NodeHostState` keyed by `Scene NodeId`, plus FrameCapture trait.
+
+use gpui::{Bounds, FocusHandle, Pixels, ScrollHandle};
+use cavetto_scene_mutation::contract::{AnimationCommand, BoundsRect, EventPhase, HostEvent};
+use cavetto_scene_mutation::Scene;
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::Command;
+use std::time::Duration;
+use web_time::Instant;
+
+#[derive(Debug, Clone)]
+pub struct InputHostState {
+    pub cursor: usize,
+    pub local_epoch: u64,
+    pub last_local_edit_at: Option<Instant>,
+    pub value: String,
+}
+
+impl Default for InputHostState {
+    fn default() -> Self {
+        Self {
+            cursor: 0,
+            local_epoch: 0,
+            last_local_edit_at: None,
+            value: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AnimationTrackRuntime {
+    pub command: AnimationCommand,
+    pub started_at: Instant,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClosingOverlaySnapshot {
+    pub node_id: u64,
+    pub title: String,
+    pub expires_at: Instant,
+}
+
+pub struct NodeHostEntry {
+    pub focus_handle: FocusHandle,
+    pub scroll_handle: ScrollHandle,
+    pub input: InputHostState,
+    pub animations: BTreeMap<String, AnimationTrackRuntime>,
+    pub overlay_title: Option<String>,
+}
+
+pub struct HostStateTable {
+    pub entries: BTreeMap<u64, NodeHostEntry>,
+    pub closing_overlays: Vec<ClosingOverlaySnapshot>,
+    pub pointer_capture_node: Option<u64>,
+    pub bounds_by_node: BTreeMap<u64, BoundsRect>,
+    pub focused_node: Option<u64>,
+    pub frame_seq: u64,
+    pub event_seq: u64,
+    pub last_scene_revision: u64,
+}
+
+impl HostStateTable {
+    pub fn new() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            closing_overlays: Vec::new(),
+            pointer_capture_node: None,
+            bounds_by_node: BTreeMap::new(),
+            focused_node: None,
+            frame_seq: 0,
+            event_seq: 0,
+            last_scene_revision: 0,
+        }
+    }
+
+    pub fn ensure_entry(&mut self, node_id: u64, cx: &mut gpui::App) -> &mut NodeHostEntry {
+        self.entries.entry(node_id).or_insert_with(|| NodeHostEntry {
+            focus_handle: cx.focus_handle(),
+            scroll_handle: ScrollHandle::new(),
+            input: InputHostState::default(),
+            animations: BTreeMap::new(),
+            overlay_title: None,
+        })
+    }
+
+    /// Reconciles `NodeHostState` against committed `Scene` revision without discarding
+    /// active FocusHandle / ScrollHandle / input cursor for surviving nodes.
+    pub fn sync_with_scene(&mut self, scene: &Scene, cx: &mut gpui::App) {
+        let now = Instant::now();
+        self.closing_overlays.retain(|o| o.expires_at > now);
+
+        let live_ids: BTreeSet<u64> = scene.nodes().keys().copied().collect();
+        let removed_ids: Vec<u64> = self
+            .entries
+            .keys()
+            .filter(|id| !live_ids.contains(id))
+            .copied()
+            .collect();
+
+        for rid in removed_ids {
+            if let Some(old_entry) = self.entries.remove(&rid) {
+                if let Some(title) = old_entry.overlay_title {
+                    self.closing_overlays.push(ClosingOverlaySnapshot {
+                        node_id: rid,
+                        title,
+                        expires_at: now + Duration::from_millis(160),
+                    });
+                }
+            }
+            self.bounds_by_node.remove(&rid);
+            if self.pointer_capture_node == Some(rid) {
+                self.pointer_capture_node = None;
+            }
+            if self.focused_node == Some(rid) {
+                self.focused_node = None;
+            }
+        }
+
+        for (&nid, node) in scene.nodes() {
+            let entry = self.entries.entry(nid).or_insert_with(|| NodeHostEntry {
+                focus_handle: cx.focus_handle(),
+                scroll_handle: ScrollHandle::new(),
+                input: InputHostState::default(),
+                animations: BTreeMap::new(),
+                overlay_title: None,
+            });
+            if node.name.contains("overlay") || node.attrs.contains_key("overlayScope") {
+                entry.overlay_title = Some(scene.text_content(nid));
+            } else {
+                entry.overlay_title = None;
+            }
+            // Input anti-bounce revision guard: only adopt Scene `value` when not immediately conflicting
+            // with an in-flight local keystroke burst within 50ms, or if Scene matches/commits newer value.
+            if let Some(scene_val) = node.attrs.get("value").and_then(|v| v.as_str()) {
+                let recent_local = entry
+                    .input
+                    .last_local_edit_at
+                    .is_some_and(|t| now.duration_since(t) < Duration::from_millis(50));
+                if !recent_local && entry.input.value != scene_val {
+                    entry.input.value = scene_val.to_string();
+                    entry.input.cursor = entry.input.value.len();
+                }
+            }
+        }
+
+        for ((nid, tid), cmd) in scene.animations() {
+            if let Some(entry) = self.entries.get_mut(nid) {
+                entry.animations.insert(
+                    tid.clone(),
+                    AnimationTrackRuntime {
+                        command: cmd.clone(),
+                        started_at: now,
+                        paused: false,
+                    },
+                );
+            }
+        }
+        self.last_scene_revision = scene.revision();
+    }
+
+    pub fn record_bounds(&mut self, node_id: u64, bounds: Bounds<Pixels>, scale_factor: f32) {
+        let r = BoundsRect {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width).max(0.0),
+            height: f32::from(bounds.size.height).max(0.0),
+            coordinate_space: "window-logical".to_string(),
+            scale_factor: Some(scale_factor),
+        };
+        self.bounds_by_node.insert(node_id, r);
+    }
+
+    /// Computes Target + Bubble propagation chain (`HostEvent` list ready for Hermes queue).
+    pub fn build_dispatch_chain(
+        &mut self,
+        scene: &Scene,
+        target_node_id: u64,
+        event_type: &str,
+        window_id: &str,
+        point: Option<[f32; 2]>,
+        key: Option<String>,
+        text: Option<String>,
+        value: Option<serde_json::Value>,
+        checked: Option<bool>,
+    ) -> Vec<HostEvent> {
+        let frame_id = format!("frame-{}", self.frame_seq);
+        let mut chain = Vec::new();
+        let mut cursor = Some(target_node_id);
+        let mut is_target = true;
+
+        while let Some(nid) = cursor {
+            if let Some(node) = scene.node(nid) {
+                if node.listeners.get(event_type).is_some_and(|r| r.enabled) {
+                    self.event_seq += 1;
+                    let pub_id = cavetto_scene_mutation::contract::extract_public_id(&node.attrs);
+                    let input_epoch = self.entries.get(&nid).map(|e| e.input.local_epoch);
+                    chain.push(HostEvent {
+                        event_id: self.event_seq,
+                        event_type: event_type.to_string(),
+                        target_node_id: nid,
+                        public_id: pub_id,
+                        window_id: window_id.to_string(),
+                        scene_revision: scene.revision(),
+                        frame_id: Some(frame_id.clone()),
+                        phase: if is_target {
+                            EventPhase::Target
+                        } else {
+                            EventPhase::Bubble
+                        },
+                        point,
+                        key: key.clone(),
+                        modifiers: None,
+                        text: text.clone(),
+                        value: value.clone(),
+                        checked,
+                        input_epoch,
+                        scroll_delta: None,
+                        scroll_offset: None,
+                        pointer_capture: self.pointer_capture_node == Some(target_node_id),
+                        sequence: self.event_seq,
+                        timestamp_monotonic_ns: self.event_seq * 1_000,
+                    });
+                }
+                cursor = node.parent;
+            } else {
+                cursor = None;
+            }
+            is_target = false;
+        }
+        chain
+    }
+}
+
+/// Platform-independent FrameCapture trait (`P9` kernel boundary).
+pub trait FrameCaptureBackend: Send + Sync {
+    fn capture_png(&self) -> Result<Vec<u8>, String>;
+}
+
+/// Linux X11/Xvfb real window framebuffer capture via `import -window root png:-`.
+/// Returns an honest `unsupported` error if `DISPLAY` is absent or capture tool fails.
+pub struct LinuxXvfbCapture;
+
+impl FrameCaptureBackend for LinuxXvfbCapture {
+    fn capture_png(&self) -> Result<Vec<u8>, String> {
+        if std::env::var_os("DISPLAY").is_none() {
+            return Err("FrameCaptureUnsupported: DISPLAY not set on headless process".into());
+        }
+        let output = Command::new("import")
+            .args(["-window", "root", "png:-"])
+            .output()
+            .map_err(|e| format!("FrameCaptureUnsupported: failed spawning ImageMagick import: {e}"))?;
+        if !output.status.success() || output.stdout.len() < 8 {
+            return Err(format!(
+                "FrameCaptureUnsupported: X11 capture failed ({})",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Ok(output.stdout)
+    }
+}
+
+/// Cross-platform OS-native FrameCaptureBackend (`P9` kernel boundary).
+/// Captures real framebuffer pixels on Linux (X11/Xvfb `import`), macOS (`screencapture`),
+/// or Windows (`.NET Screen.CopyFromScreen`), and reports honest `FrameCaptureUnsupported`
+/// when headless or when running on sandboxed mobile/Web targets.
+pub struct NativeFrameCapture;
+
+impl FrameCaptureBackend for NativeFrameCapture {
+    fn capture_png(&self) -> Result<Vec<u8>, String> {
+        #[cfg(target_os = "linux")]
+        {
+            LinuxXvfbCapture.capture_png()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let tmp = std::env::temp_dir().join(format!(
+                "cavetto-macos-capture-{}-{}.png",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let out = Command::new("screencapture")
+                .args(["-x", "-t", "png"])
+                .arg(&tmp)
+                .output()
+                .map_err(|e| format!("FrameCaptureUnsupported: failed spawning screencapture: {e}"))?;
+            let bytes = std::fs::read(&tmp);
+            let _ = std::fs::remove_file(&tmp);
+            if !out.status.success() {
+                return Err(format!(
+                    "FrameCaptureUnsupported: macOS screencapture exited {:?} ({})",
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            let png = bytes.map_err(|e| format!("FrameCaptureUnsupported: read macOS capture PNG: {e}"))?;
+            if png.len() < 8 || &png[..8] != b"\x89PNG\r\n\x1a\n" {
+                return Err("FrameCaptureUnsupported: macOS capture did not produce valid PNG".into());
+            }
+            Ok(png)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let tmp = std::env::temp_dir().join(format!(
+                "cavetto-win-capture-{}-{}.png",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let script = format!(
+                "$ErrorActionPreference='Stop';\
+                 Add-Type -AssemblyName System.Windows.Forms;\
+                 Add-Type -AssemblyName System.Drawing;\
+                 $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;\
+                 $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;\
+                 $g=[System.Drawing.Graphics]::FromImage($bmp);\
+                 $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);\
+                 $bmp.Save('{}',[System.Drawing.Imaging.ImageFormat]::Png);\
+                 $g.Dispose();$bmp.Dispose()",
+                tmp.display().to_string().replace('\'', "''")
+            );
+            let out = Command::new("powershell.exe")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+                .output()
+                .map_err(|e| format!("FrameCaptureUnsupported: failed launching powershell capture: {e}"))?;
+            let bytes = std::fs::read(&tmp);
+            let _ = std::fs::remove_file(&tmp);
+            if !out.status.success() {
+                return Err(format!(
+                    "FrameCaptureUnsupported: Windows desktop capture failed ({})",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            let png = bytes.map_err(|e| format!("FrameCaptureUnsupported: read Windows capture PNG: {e}"))?;
+            if png.len() < 8 || &png[..8] != b"\x89PNG\r\n\x1a\n" {
+                return Err("FrameCaptureUnsupported: Windows capture did not produce valid PNG".into());
+            }
+            Ok(png)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            Err(format!(
+                "FrameCaptureUnsupported: direct OS desktop capture not available on target '{}'",
+                std::env::consts::OS
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{px, size, Bounds, Point};
+    use serde_json::json;
+
+    #[test]
+    fn target_and_bubble_dispatch_preserves_order_and_epoch() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(
+                json!([
+                    ["create", 1, "fragment", "", ""],
+                    ["create", 2, "element", "column", ""],
+                    ["attr", 2, "id", "panel-parent"],
+                    ["event", 2, "click", true],
+                    ["create", 3, "element", "button", ""],
+                    ["attr", 3, "id", "btn-child"],
+                    ["event", 3, "click", true],
+                    ["insert", 2, 3, null],
+                    ["insert", 1, 2, null]
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+
+        let mut table = HostStateTable::new();
+        table.record_bounds(
+            3,
+            Bounds::new(Point::new(px(12.0), px(24.0)), size(px(100.0), px(36.0))),
+            2.0,
+        );
+        let b = table.bounds_by_node.get(&3).unwrap();
+        assert_eq!(b.coordinate_space, "window-logical");
+        assert_eq!(b.scale_factor, Some(2.0));
+        assert_eq!(b.width, 100.0);
+
+        let chain = table.build_dispatch_chain(
+            &scene,
+            3,
+            "click",
+            "win-1",
+            Some([20.0, 30.0]),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[0].target_node_id, 3);
+        assert_eq!(chain[0].phase, EventPhase::Target);
+        assert_eq!(chain[0].public_id.as_deref(), Some("btn-child"));
+        assert_eq!(chain[1].target_node_id, 2);
+        assert_eq!(chain[1].phase, EventPhase::Bubble);
+        assert_eq!(chain[1].public_id.as_deref(), Some("panel-parent"));
+    }
+
+    #[test]
+    fn frame_capture_reports_unsupported_without_display() {
+        if std::env::var_os("DISPLAY").is_none() {
+            let err = LinuxXvfbCapture.capture_png().unwrap_err();
+            assert!(err.contains("FrameCaptureUnsupported"));
+        }
+    }
+}

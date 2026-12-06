@@ -1,27 +1,28 @@
 # Six-platform benchmark evidence
 
-Generate a strict 12-cell evidence matrix from real GitHub Actions artifacts:
+Generate the unified 24-cell performance baseline or 30-cell standard runtime report from GitHub Actions artifacts:
 
 ```bash
-python3 tools/collect-six-platform.py --out results/six-platform
+python3 tools/collect_perf_baseline.py --inputs artifacts/ --out-json benchmarks/results/perf-baseline.json --out-md benchmarks/results/PERFORMANCE_REPORT.md
 ```
 
 Each platform/framework row records source CI run, render proof and any measured
 GPUI timer-driven update->Render callback latency. Missing values stay null.
-The current checked-in snapshot is in `benchmarks/results/latest.json` and
-`benchmarks/results/README.md`. Refresh from new CI artifacts after successful
-runs; do not confuse these callback timings with GPU presentation or full
-Hermes/JSI end-to-end latency. Mobile G1 is screenshot readiness, not FPS.
+The historical R01–R11 snapshot is preserved in `benchmarks/results/latest.json`
+and `benchmarks/results/live-hermes.json`; active baseline outputs live in
+`benchmarks/results/standard-baseline.json` and `benchmarks/results/perf-baseline.json`.
+Do not confuse these callback timings with GPU presentation (`T4`, strictly `null`) or full
+Hermes/JSI end-to-end latency.
 
 Tests: `python3 -m unittest discover -s tools/tests -p 'test_*.py'`.
 
 ## Evidence boundary
 
-The current `click.hbc` workload invokes the framework-registered callback inside Hermes. It verifies framework callback → JSI → Rust Scene updates and the paired GPUI benchmark `Render` callback; it does not generate a real GPUI host input event or exercise hit testing. The native BenchView is a benchmark/summary view, not the complete framework Scene Host Renderer. Treat this as live runtime/benchmark integration evidence, not full interactive GPUI E2E. The complete Host Renderer and reverse GPUI-input-to-Hermes path are still pending; see [the iterative testing and debugging guide](../docs/ITERATIVE_TESTING_AND_DEBUGGING.md).
+The retired `click.hbc` + native `BenchView` R01–R11 harness verified framework callback → JSI → Rust Scene updates without real GPUI hit testing; active Cavetto runtime & benchmark targets run on `cavetto-gpui-host-renderer` with real host input and `tests/ts/run-runtime-suite.ts`. See [the iterative testing and debugging guide](../docs/ITERATIVE_TESTING_AND_DEBUGGING.md).
 
 ## Real Hermes Mutation → Rust apply stage
 
-[CI run 45247776226](https://github.com/tims-SP/rust-gpui-demo/actions/runs/45247776226)
+[CI run 45247776226](https://github.com/tims-SP/Cavetto/actions/runs/45247776226)
 passed seven independent Rust applications of actual Hermes-exported batches.
 The verified source data is `benchmarks/results/hermes-rust-apply.json`.
 This includes transactional cloning of the entire scene for each batch. It

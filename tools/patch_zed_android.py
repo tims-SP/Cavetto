@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal Zed v1.30.2 patch wiring official-style crates/gpui_android and Android gpui_wgpu support."""
+"""Minimal Zed v1.30.2 patch wiring official-style crates/cavetto-gpui-android-backend and Android gpui_wgpu support."""
 from pathlib import Path
 import sys
 
@@ -210,9 +210,9 @@ def patch_wgpu_renderer(path: Path) -> bool:
 
 def patch_gpui_platform_cargo(path: Path) -> bool:
     src = path.read_text(encoding="utf-8")
-    if "gpui_android" in src:
+    if "cavetto-gpui-android-backend" in src:
         return False
-    dep = "\n[target.'cfg(target_os = \"android\")'.dependencies]\ngpui_android = { path = \"../../../crates/gpui_android\" }\n"
+    dep = "\n[target.'cfg(target_os = \"android\")'.dependencies]\ncavetto-gpui-android-backend = { path = \"../../../crates/cavetto-gpui-android-backend\" }\n"
     path.write_text(src + dep, encoding="utf-8")
     return True
 
@@ -224,7 +224,7 @@ def patch_gpui_platform_rs(path: Path) -> bool:
     old = '        target_os = "ios" => gpui_ios::current_platform(headless),'
     new = (
         '        target_os = "ios" => gpui_ios::current_platform(headless),\n'
-        '        target_os = "android" => gpui_android::current_platform(headless),'
+        '        target_os = "android" => cavetto_gpui_android_backend::current_platform(headless),'
     )
     assert old in src, f"ios current_platform arm not found in {path}"
     path.write_text(src.replace(old, new, 1), encoding="utf-8")

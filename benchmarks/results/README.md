@@ -1,4 +1,4 @@
-# GPUI Runtime Lab — Unified 6-Platform x 4-Framework Standard Baseline
+# Cavetto — Unified 6-Platform x 4-Framework Standard Baseline
 
 - **Schema**: `gpui-standard-baseline/v1`
 - **Commit SHA**: `faf645f5ffae1868306442d5e3bac13251e01f9e`
@@ -6,7 +6,7 @@
 - **Generated (UTC)**: `2026-12-06T14:45:18.181305+00:00`
 - **T4 Hardware Present Metric**: `null` (honest boundary; never fabricated)
 
-> Replaces the retired legacy `BenchView` + `click.js` + `gpui-pre 0.3.6` dual-framework benchmark matrix (`Run 46936065076`). All rows below execute on real `gpui-framework-host` (`Zed v1.30.2`, including `crates/gpui_android`) driven by `tests/ts/run-runtime-suite.ts` + thin OS input Smoke launchers.
+> Replaces the retired legacy `BenchView` + `click.js` + `gpui-pre 0.3.6` dual-framework benchmark matrix (`Run 46936065076`). All rows below execute on real `cavetto-gpui-host-renderer` (`Zed v1.30.2`, including `crates/cavetto-gpui-android-backend`) driven by `tests/ts/run-runtime-suite.ts` + thin OS input Smoke launchers.
 
 ## L3 TypeScript Contract & 4-Framework Reactive Microbench (Node VM)
 

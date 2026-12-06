@@ -1,0 +1,27 @@
+[package]
+name = "cavetto-bench-android"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "cavetto_bench_android"
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[features]
+default = []
+fw-solid = ["cavetto-bench-core/fw-solid"]
+fw-svelte = ["cavetto-bench-core/fw-svelte"]
+fw-vue = ["cavetto-bench-core/fw-vue"]
+fw-react = ["cavetto-bench-core/fw-react"]
+
+[dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
+cavetto-bench-core = { path = "../cavetto-bench-core" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
+log = "0.4"

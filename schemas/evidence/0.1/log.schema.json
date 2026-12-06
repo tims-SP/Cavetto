@@ -1,24 +1,59 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gpui-runtime-lab.invalid/schemas/evidence/0.1/log.schema.json",
-  "title": "GPUI Runtime Evidence Log Payload 0.1",
+  "$id": "https://tims-sp.github.io/Cavetto/schemas/evidence/0.1/log.schema.json",
+  "title": "Cavetto Runtime Evidence Log Payload 0.1",
   "type": "object",
-  "required": ["severity", "body", "attributes"],
+  "required": [
+    "severity",
+    "body",
+    "attributes"
+  ],
   "properties": {
-    "severity": { "enum": ["trace", "debug", "info", "warn", "error", "fatal"] },
-    "body": { "type": "string", "maxLength": 8192 },
+    "severity": {
+      "enum": [
+        "trace",
+        "debug",
+        "info",
+        "warn",
+        "error",
+        "fatal"
+      ]
+    },
+    "body": {
+      "type": "string",
+      "maxLength": 8192
+    },
     "attributes": {
       "type": "object",
       "maxProperties": 64,
-      "additionalProperties": { "type": ["string", "number", "integer", "boolean", "null"] }
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "integer",
+          "boolean",
+          "null"
+        ]
+      }
     },
     "exception": {
       "type": "object",
-      "required": ["type", "message"],
+      "required": [
+        "type",
+        "message"
+      ],
       "properties": {
-        "type": { "type": "string", "maxLength": 512 },
-        "message": { "type": "string", "maxLength": 4096 },
-        "stack_artifact_id": { "type": "string" }
+        "type": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "stack_artifact_id": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     }
