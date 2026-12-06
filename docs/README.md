@@ -1,6 +1,10 @@
-# GPUI Runtime Lab — Documentation Map
+# Cavetto — Documentation Map
 
 Documentation in this repository is split into a **Product Feature Layer** (`docs/product/`) that links capabilities, status, contracts, code, and verification, above the **Technical Specification, Architecture, and Evidence Layer** (`docs/*.md`).
+
+## Project Identity & Naming (Normative)
+
+- [Cavetto Project Naming and Clean-Break Rename Plan](PROJECT_NAMING_AND_REBRANDING_PLAN.md) — canonical product vocabulary, Cavetto-owned identifier rules, crate/package/platform/CI/documentation rename map, upstream GPUI allowlist, and rename acceptance criteria. Read this before adding or renaming project-owned identifiers.
 
 ## 1. Product Feature Specification System
 
@@ -78,16 +82,16 @@ Retained in [`archive/`](archive) for historical context only; do not implement 
 - [Design System overview](design-system/README.md)
 - [Design Philosophy and Product Scope (P0)](design-system/PHILOSOPHY.md)
 
-The Design System defines Cavetto's product design philosophy and, in subsequent phases, its own visual language, platform interaction adaptation, motion rules, component guidelines, and cross-platform validation. It consumes the existing brand assets and governs the design direction implemented by the GPUI UI Kit; it does not create a second UI runtime.
+The Design System defines Cavetto's product design philosophy and, in subsequent phases, its own visual language, platform interaction adaptation, motion rules, component guidelines, and cross-platform validation. It consumes the existing brand assets and governs the design direction implemented by the Cavetto UI Kit; it does not create a second UI runtime.
 
-## 8. GPUI UI Kit & shadcn Adaptation
+## 8. Cavetto UI Kit & shadcn Adaptation
 
-- [GPUI UI Kit architecture](ui-kit/README.md)
+- [Cavetto UI Kit architecture](ui-kit/README.md)
 - [shadcn/ui upstream baseline and provenance](ui-kit/UPSTREAM_BASELINE.md)
-- [Original-to-GPUI component adaptation contract](ui-kit/ADAPTATION_CONTRACT.md)
-- [GPUI Native UI Primitive requirements](ui-kit/NATIVE_PRIMITIVES.md)
+- [Original-to-Cavetto component adaptation contract](ui-kit/ADAPTATION_CONTRACT.md)
+- [Cavetto Native UI Primitive requirements](ui-kit/NATIVE_PRIMITIVES.md)
 - [Component catalog and adaptation queue](ui-kit/COMPONENT_CATALOG.md)
 - [Implementation plan and acceptance gates](ui-kit/IMPLEMENTATION_PLAN.md)
-- Product domain: [GPUI UI Kit & Components](product/domains/ui-kit.md)
+- Product domain: [Cavetto UI Kit & Components](product/domains/ui-kit.md)
 
-The GPUI UI Kit is a project-owned component system. It uses shadcn/ui as a pinned design/API/behavior reference, not as a browser runtime dependency. Its implementation and verification status are tracked in `product/catalog.json`.
+The Cavetto UI Kit is a project-owned component system implemented against the GPUI backend. It uses shadcn/ui as a pinned design/API/behavior reference, not as a browser runtime dependency. Its implementation and verification status are tracked in `product/catalog.json`.

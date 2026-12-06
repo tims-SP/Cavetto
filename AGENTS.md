@@ -1,6 +1,8 @@
-# Coding Agent Guide — GPUI Runtime Lab
+# Cavetto — Coding Agent Guide
 
-This repository pairs a verified six-platform Hermes + GPUI benchmark baseline with a planned Agent-Native GUI & Development Runtime. Follow this guide to retrieve context on demand and avoid conflating benchmark artifacts with unimplemented runtime features.
+Cavetto combines a six-platform Hermes + GPUI backend baseline with the Cavetto Runtime and Cavetto DevTools architecture. Follow this guide to retrieve context on demand and avoid conflating benchmark artifacts with unimplemented runtime features.
+
+**Naming authority:** Follow [docs/PROJECT_NAMING_AND_REBRANDING_PLAN.md](docs/PROJECT_NAMING_AND_REBRANDING_PLAN.md) for all Cavetto-owned names. GPUI remains in identifiers only when it truthfully identifies an upstream crate, API, backend, or measurement; do not introduce new project-owned gpui-* names.
 
 ## 1. On-demand context retrieval order
 
@@ -13,14 +15,14 @@ Do **not** read every markdown file in `docs/` up front. Follow this trace chain
 
 ## 2. Non-negotiable architectural invariants
 
-- **Never confuse `BenchView` with the P1 Host Renderer**: [`platforms/native/bench_view.rs`](platforms/native/bench_view.rs) is a benchmark/summary view, not the general [`GPUI Framework Host Renderer`](docs/product/features/FTR-SCN-002-gpui-framework-host-renderer.md).
+- **Never confuse `BenchView` with the P1 Host Renderer**: [`platforms/native/bench_view.rs`](platforms/native/bench_view.rs) is a benchmark/summary view, not the general [`Cavetto GPUI Host Renderer`](docs/product/features/FTR-SCN-002-gpui-framework-host-renderer.md).
 - **Never treat JS `dispatchEvent` as GPUI E2E**: [`shared/scene.js`](shared/scene.js) `dispatchEvent` and `click.js` invoke JS callbacks directly; they do not prove GPUI host input or hit testing.
 - **Never fabricate `T4` display metrics**: `gpu_present_latency_ms`, `end_to_end_latency_ms`, and `t4_gpu_present_latency_ms` must remain strictly `null` in [`tools/collect_matrix.py`](tools/collect_matrix.py) acceptance outputs ([`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md)).
 - **No third-party DevTools or browser automation**: Do not add Playwright, CDP, WebDriver, Selenium, Appium, or framework DevTools bridges ([`docs/AGENT_GUI_RUNTIME_ARCHITECTURE.md`](docs/AGENT_GUI_RUNTIME_ARCHITECTURE.md)).
 - **Single source of truth for feature metadata**: Never edit [`docs/product/feature-catalog.md`](docs/product/feature-catalog.md) by hand, and never duplicate status/dependency/code-path tables inside `docs/product/features/FTR-*.md`.
 
 - **Capability Registry & Dynamic Permission Center with Host-first semantics**: all application-facing JS/TS native capability calls and HTTP/HTTPS egress ([`docs/NETWORK_GATEWAY_DESIGN.md`](docs/NETWORK_GATEWAY_DESIGN.md)) must register in the Rust `Capability Registry` and pass through the `Dynamic Permission Engine` (default-deny scopes, permission state machine, persistent grant store, dynamic authorization prompt/policy, and audit logging). Preserve native platform API semantics, OS authorization flows, and honest `unsupported` capability reporting ([`docs/PLATFORM_NATIVE_API_DESIGN.md`](docs/PLATFORM_NATIVE_API_DESIGN.md)) instead of flattening heterogeneous OS services into lowest-common-denominator wrappers.
-- **Internal Application Ecosystem boundary**: Applications A and B are logical applications inside one GPUI Runtime Program. Application-to-application invocation uses Runtime-managed in-process contracts, not OS IPC (XPC, Binder/Intents, D-Bus, App Services, MessagePort, etc.). Keep Application Feature Registry/Broker separate from the Host Capability Registry. Read [`docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md`](docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md) and [`docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md`](docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) before changing provider, Surface, Model, Resource, or composition boundaries.
+- **Internal Application Ecosystem boundary**: Applications A and B are logical applications inside one Cavetto Runtime Program. Application-to-application invocation uses Runtime-managed in-process contracts, not OS IPC (XPC, Binder/Intents, D-Bus, App Services, MessagePort, etc.). Keep Application Feature Registry/Broker separate from the Host Capability Registry. Read [`docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md`](docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md) and [`docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md`](docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) before changing provider, Surface, Model, Resource, or composition boundaries.
 - **Unified Runtime control lease & DB fencing separation**: Development Runtime external control uses one hierarchical lease (`Observer < Controller < Owner`, where `Controller` governs UI actions, Test Control, and Hermes Debug control without a competing `Debug Controller` lock), kept strictly separate from SQLite multi-process `fencing_token` serialization.
 - **Preserve bounded subsystem boundaries**: Debug Providers, Framework Inspection Adapters, and Test Control providers remain distinct inspection/testing extension points; do not merge them with OS hardware capability providers.
 - **Workspace & cross-platform baseline**: Keep `gpui-framework-host`, `gpui-agent-runtime`, and `Capability/Gateway` cores platform-independent on a unified Zed `v1.30.2` Cargo workspace; do not add compatibility shims for legacy Android `gpui-pre 0.3.6` (cross-platform Android support targets `crates/gpui_android` on `v1.30.2`).
