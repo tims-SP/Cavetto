@@ -43,4 +43,16 @@ Full six-platform Agent GUI Runtime E2E acceptance on `.github/workflows/gpui-cr
 | `windows-latest-win32-dx11` | Windows Win32/DX11 (`windows/AMD64`) | `solid`, `svelte`, `vue`, `react`, `uikit` (66 components) | `XPLAT_E2E_PASS` (`uikit_66_verified: true`, `frame_capture_ok: true`) + `XPLAT_REPLAY_20X_PASS` (`replays: 20, eventsRecorded: 41`) |
 | `android-kvm-avd-gpui-android` | Android KVM AVD `x86_64` + `arm64-v8a` NDK (`official-zed-v1.30.2-gpui_android`) | `solid`, `svelte`, `vue`, `react`, `uikit` | `ANDROID_E2E_PASS` (`5/5`, `mobile_sandbox_sqlite`, `real_input_tap`, `1920x1200`, `max_stddev` `34.83..48.61`) |
 
-- **Benchmark & Exclusion Boundaries**: The six-platform Hermes benchmark matrix (`six-platform-matrix.yml`, `Run 46936065076`, G1–G5 / R01–R11, strict `T4 = null` in `collect_matrix.py`) remains separate from the Agent GUI Runtime (`gpui-cross-platform-runtime.yml`). `windows-arm64`, `android-armeabi-v7a`, physical mobile devices, and post-P9 TV (`Android TV`/`tvOS`) remain unsupported/out of CI scope.
+- **Benchmark & Exclusion Boundaries**: The historical six-platform Hermes benchmark matrix (retired `six-platform-matrix.yml`, `Run 46936065076`, G1–G5 / R01–R11, strict `T4 = null` in `collect_matrix.py`) was superseded by the unified 6-platform × 4-framework + UIKit standard runtime & baseline suite on real `gpui-framework-host`. `windows-arm64`, `android-armeabi-v7a`, physical mobile devices, and post-P9 TV (`Android TV`/`tvOS`) remain unsupported/out of CI scope.
+
+## P10 Unified 6-Platform × 4-Framework + UIKit Standard Baseline (CI Run `47639392930`)
+
+Full two-tier `.github/workflows/gpui-cross-platform-runtime.yml` acceptance on CI Run [`47639392930`](https://github.com/tims-SP/gpui-runtime-lab/actions/runs/47639392930) (`main` commit `aff8dcbbbc4df4537ce43e6797a5e14376af5962`) passed `5/5` jobs (`0` warnings, `0` violations across `43` standard cells collected into [`benchmarks/results/standard-baseline.json`](../benchmarks/results/standard-baseline.json) and [`benchmarks/results/README.md`](../benchmarks/results/README.md), with `t4_gpu_present_latency_ms = null`):
+
+| Job | Platform Targets | Suite & Baseline Scope | Result |
+|---|---|---|---|
+| `gate1-linux-xvfb-and-web-chrome` | Linux Xvfb/Lavapipe (`x86_64`) & Chrome WebGL2 (`wasm32`) | L1–L3 contracts (`npm run test:ts`, `cargo test --workspace`, `verify-hermes.py`, `hermes-gpui-spike` 4-fw) + L4–L6 Linux 9 cells + Chrome 6 cells | PASS (`10m56s`) |
+| `gate2-macos-15-cocoa-metal-and-ios-sim` | macOS Cocoa/Metal (`arm64`) & iOS Simulator (`arm64-sim`) | macOS 9 cells (`4-fw` full/bench + `uikit` + 20× replay) + live iOS Simulator 5 cells (`4-fw` + `uikit` + `mobile_sandbox_sqlite`) | PASS (`9m22s`) |
+| `gate2-windows-latest-win32-dx11` | Windows Win32/DX11 (`amd64`) | Windows 9 cells (`4-fw` full/bench + `uikit` + 20× replay) | PASS (`4m12s`) |
+| `gate2-android-kvm-avd-gpui-android` | Android KVM AVD `x86_64` + `arm64-v8a` NDK (`gpui_android`) | Android 5 cells (`4-fw` + `uikit` + real `adb input tap` smoke + `mobile_sandbox_sqlite`) | PASS (`6m53s`) |
+| `gate2-collect-standard-baseline-and-gate` | All 6 Platforms aggregated (`43` cells) | [`tools/collect_standard_baseline.py`](../tools/collect_standard_baseline.py) schema, 6-platform coverage, `T4 = null`, and tiered regression gate | PASS (`10s`) |
