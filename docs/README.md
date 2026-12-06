@@ -23,6 +23,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`NETWORK_GATEWAY_DESIGN.md`](NETWORK_GATEWAY_DESIGN.md) | Application HTTP/HTTPS egress boundary, URL scope, redirects, streaming, and cancellation | Accepted architecture; implementation tracked separately |
 | [`PLATFORM_CAPABILITY_INVENTORY.md`](PLATFORM_CAPABILITY_INVENTORY.md) | Platform capability target matrix registered under the Capability Registry | Accepted matrix; implementation tracked separately |
 | [`FRAMEWORK_HOST_CONTRACT.md`](FRAMEWORK_HOST_CONTRACT.md) | Retained Scene element, property, layout, geometry, and event contract | Versioned contract |
+| [`RENDERING_CAPABILITY_ROADMAP.md`](RENDERING_CAPABILITY_ROADMAP.md) | Candidate task roadmap for GPUI Host rendering primitives, compositor foundations, and visual effects | Candidate backlog; pinned-API audit required before implementation |
 | [`GUI_CONTRACT_SPEC.md`](GUI_CONTRACT_SPEC.md) | Semantic UI projection and boundary with Development Runtime | Proposed contract |
 | [`DEVELOPMENT_RUNTIME_DESIGN.md`](DEVELOPMENT_RUNTIME_DESIGN.md) | Inspection, Debug Providers, Test Control, Trace, Scenario IR, and protocol | Accepted design direction |
 | [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](RUNTIME_EVIDENCE_EVENT_CATALOG.md) | Typed Span/Event/Log/Observation catalog | Design contract |
