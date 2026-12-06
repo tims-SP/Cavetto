@@ -48,6 +48,8 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) | Source/API feasibility report for Hermes scope debugging |
 | [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for Hermes scope-capture proof |
 
+| [BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md](BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md) | Browser-native JS vs Hermes WASM differential tests and T5 extreme/limit testing, extending FTR-PLT-004 |
+
 ## 4. Platform Decisions, Runbooks & Benchmark Evidence Reports
 
 | Document | Role |
