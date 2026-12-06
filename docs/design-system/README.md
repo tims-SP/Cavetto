@@ -26,7 +26,7 @@ It separates product design decisions from their platform-specific implementatio
 | Brand mark, wordmark, brand assets, retained brand palette | [Brand documentation](../brand/README.md) | Protect the Cavetto identity assets |
 | Product design philosophy and cross-platform principles | [PHILOSOPHY.md](PHILOSOPHY.md) | Define design decisions and product scope |
 | Detailed visual, interaction, motion, and component rules | Documents in this directory | Specify the design system |
-| Component implementation, registry, framework adapters, and Host integration | [Cavetto UI Kit](../ui-kit/README.md) | Implement the approved design specifications |
+| Component implementation, registry, framework adapters, and Host integration | [Cavetto UI Kit](../ui-kit/README.md) | Implement the approved design specifications on the GPUI backend |
 | Operating-system services and system-owned behavior | Platform capability and host specifications | Preserve native OS behavior and capability boundaries |
 | Feature status and dependency metadata | [Product catalog](../product/catalog.json) | Single source of truth for tracked feature status |
 
@@ -58,6 +58,10 @@ The accepted P0 direction is recorded in [Design Philosophy](PHILOSOPHY.md).
 
 A listed planned document is a roadmap entry, not a claim that the file or specification already exists.
 
+### P3 technical architecture reference
+
+The Runtime and developer-tooling architecture is specified separately in [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). That document defines execution, observation, deterministic testing, and evidence contracts; it does not replace the P3 design specification or define product motion token values.
+
 ## 5. Relationship to Cavetto Brand
 
 The Design System consumes the existing brand identity:
@@ -86,7 +90,7 @@ Visual / Interaction / Motion Specifications
 Component Guidelines and Contracts
           |
           v
-Existing Cavetto UI Kit
+Cavetto UI Kit
           |
           v
 Cavetto Desktop / Mobile / Tablet Experiences

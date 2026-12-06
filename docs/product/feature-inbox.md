@@ -27,7 +27,23 @@ Priority order:
 Upper-layer work that should not block the Host roadmap: static noise overlays, static image reflection, gradient highlights, simple glow approximations, basic tint/opacity composition and animation of already-supported properties.
 
 The first task is the evidence-based pinned-GPUI capability audit. For every item, distinguish GPUI-native support, Host mapping gaps, and genuine backend/core gaps before implementation. See the roadmap for task-level scope, dependencies, acceptance criteria and verification strategy. Promote only independently testable capabilities into permanent catalog Features; do not create one Feature per filter or helper.
-## Application Ecosystem (DOM-ECO)
+## Motion Engine & DevTools Motion
+
+See [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). This is a cross-domain candidate group, not a separate product or test runtime.
+
+Ownership boundaries:
+
+- **DOM-SCN — Scene & Rendering:** platform-independent Motion Engine and effective presentation integration in the Cavetto GPUI Host Renderer.
+- **DOM-INP — Input & Event:** normalized pointer/touch/scroll input and gesture ownership boundaries.
+- **DOM-DEV — Development Runtime:** Motion Graph inspection, snapshots, Runtime control, and Motion Evaluator access through Cavetto Dev Runtime.
+- **DOM-TST — Test Control & Scenario:** deterministic clock control, timestamped Host input replay, motion assertions, and independent replay.
+- **DOM-OBS — Observability & Evidence:** lifecycle events, bounded samples, Presentation Snapshots, frame references, evaluations, and artifacts through the existing Evidence Collector.
+- **DOM-IFC — Developer Interface:** the `cavetto-dev motion` command group and matching MCP/Test SDK protocol operations.
+- **Cavetto Design System:** visual motion principles, reduced-motion behavior, semantic tokens, and component recipes remain in the separate P3 design specification.
+
+Architecture stress tests must include Shared-element/Hero transitions, interactive edge-back gestures, and Spring interruption/retargeting before the core model is frozen. Also validate FLIP/layout transitions, scroll-linked motion, multi-track timelines, and advanced transform/clip channels. Do not implement only a simple tween and retrofit the architecture later.
+
+The first work is M0: audit the declaration-to-frame path, resolve the repeated-render track-reset risk, inspect pinned GPUI scheduling/presentation capabilities, and prove the hard-case model. Keep this in the Feature Inbox until M0 contracts and independently testable feature boundaries are accepted; do not assign permanent FTR IDs merely to every model, CLI command, or helper.
 
 See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md). These are candidate behaviors, not approved implementation tasks or permanent Feature IDs:
 

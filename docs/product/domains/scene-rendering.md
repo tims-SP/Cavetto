@@ -24,12 +24,19 @@ Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding
 - `FTR-SCN-003`: Revision-pinned GPUI prepaint/layout bounds index in window-logical coordinates.
 - `FTR-SCN-004`: Framework-neutral semantic projection (`GCP 0.1`) supporting role, name, label, testId, and control states.
 
+### Motion Engine & Effective Presentation (candidate backlog)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md): proposed platform-independent `cavetto-motion` engine, typed values/tracks, property mixing, and effective presentation state.
+- The Cavetto GPUI Host Renderer owns GPUI-specific application of effective motion values, including layout invalidation where required and frame-correlated Presentation Snapshots.
+- Motion must not write a new Scene mutation for every sample. Base Scene values and effective animated presentation values remain separate.
+- This is a candidate workstream, not an implemented capability or permanent `FTR-*` entry. The Feature Inbox records its ownership and M0 feasibility gate.
+
 ### Rendering Capabilities & Visual Effects (candidate backlog)
 - [Cavetto Rendering Capability & Visual Effects Roadmap](../../RENDERING_CAPABILITY_ROADMAP.md): P0 pinned-GPUI audit and Host mappings; P1 compositor/effect/geometry foundations; P2 common effects; P3 advanced refinements. This work is owned by `DOM-SCN`; `DOM-UIK` consumes the capabilities. Permanent `FTR-*` entries are created only after independent acceptance criteria and dependencies are established.
 
 ## 4. Authoritative Contracts & References
 
 - [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md)
+- [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`GUI_CONTRACT_SPEC.md`](../../GUI_CONTRACT_SPEC.md)
 - [`schemas/gcp/0.1/element.schema.json`](../../../schemas/gcp/0.1/element.schema.json)
 - [`schemas/gcp/0.1/snapshot.schema.json`](../../../schemas/gcp/0.1/snapshot.schema.json)
