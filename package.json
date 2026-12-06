@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node tools/build.mjs",
+    "build:bench": "node tools/build_bench.mjs",
     "test:node": "node tools/verify-node.mjs",
     "test:protocol": "node tools/test-protocol.mjs",
     "test:ts": "node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts",

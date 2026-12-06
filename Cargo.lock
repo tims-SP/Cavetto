@@ -1987,6 +1987,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-android-bench-app"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "gpui",
+ "gpui-bench-core",
+ "gpui_android",
+ "gpui_platform",
+ "log",
+]
+
+[[package]]
 name = "gpui-android-dev-app"
 version = "0.1.0"
 dependencies = [
@@ -1996,6 +2008,31 @@ dependencies = [
  "gpui_android",
  "gpui_platform",
  "log",
+ "serde_json",
+]
+
+[[package]]
+name = "gpui-bench-app"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "gpui",
+ "gpui-bench-core",
+ "gpui_ios",
+ "gpui_platform",
+]
+
+[[package]]
+name = "gpui-bench-core"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "gpui-framework-host",
+ "gpui-hermes-live-spike",
+ "gpui-ui-mutation",
+ "parking_lot",
+ "serde",
  "serde_json",
 ]
 
@@ -2128,6 +2165,21 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gpui-web-bench"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "gpui-framework-host",
+ "gpui-ui-mutation",
+ "gpui_platform",
+ "gpui_web",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

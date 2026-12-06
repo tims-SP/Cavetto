@@ -4,7 +4,7 @@
 import React from "react";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, DefaultEventPriority } from "react-reconciler/constants";
-import { makeNode, attach, detach, changeText, setAttr, removeAttr, setListener } from "../shared/scene.js";
+import { makeNode, attach, detach, changeText, setAttr, removeAttr, setListener, swapListener } from "../shared/scene.js";
 
 let currentUpdatePriority = DefaultEventPriority;
 
@@ -25,8 +25,7 @@ function syncProps(node, oldProps, newProps) {
     if (prev === v) continue;
     if (/^on[A-Z]/.test(k)) {
       const ev = k.slice(2).toLowerCase();
-      if (typeof prev === "function") setListener(node, ev, prev, false);
-      if (typeof v === "function") setListener(node, ev, v, true);
+      swapListener(node, ev, prev, v);
     } else if (v === undefined || v === null) {
       removeAttr(node, k);
     } else {

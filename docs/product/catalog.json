@@ -222,9 +222,14 @@
       "source_paths": [
         "platforms/native/bench_view.rs",
         "platforms/native/verify-image.py",
-        "platforms/native/verify-macos-image.py"
+        "platforms/native/verify-macos-image.py",
+        "crates/gpui-bench-core/Cargo.toml",
+        "crates/gpui-bench-core/build.rs",
+        "crates/gpui-bench-core/src/lib.rs",
+        "crates/gpui-bench-app/Cargo.toml",
+        "crates/gpui-bench-app/src/main.rs"
       ],
-      "summary": "Desktop GPUI BenchView runner and screenshot verification scripts."
+      "summary": "Desktop/iOS standalone Release GPUI benchmark binaries, BenchView runner, and screenshot verification scripts."
     },
     {
       "id": "CMP-PLATFORM-WEB",
@@ -235,7 +240,10 @@
       "source_paths": [
         "crates/gpui-web-host/Cargo.toml",
         "crates/gpui-web-host/src/lib.rs",
+        "crates/gpui-web-bench/Cargo.toml",
+        "crates/gpui-web-bench/src/lib.rs",
         "crates/gpui-dev-app/src/bin/gpui-web-bridge.rs",
+        "platforms/web/bench-index.html",
         "platforms/web/bootstrap-web.js",
         "platforms/web/gpui-web-live-driver.js",
         "platforms/web/gpui-web-runtime.html",
@@ -249,7 +257,7 @@
         "platforms/web/verify-gpui-canvas.py",
         "platforms/web/verify-gpui-live.py"
       ],
-      "summary": "WASM Hermes + single-threaded Zed v1.30.2 gpui_web WASM host, loopback bridge, and real Chrome WebGL2/xdotool verification."
+      "summary": "WASM Hermes + single-threaded Zed v1.30.2 gpui_web WASM host, standalone Release WebGL2 perf runner, loopback bridge, and Chrome verification."
     },
     {
       "id": "CMP-PLATFORM-MOBILE",
@@ -272,11 +280,15 @@
         "crates/gpui_android/src/android/window.rs",
         "crates/gpui-android-dev-app/Cargo.toml",
         "crates/gpui-android-dev-app/src/lib.rs",
+        "crates/gpui-android-bench-app/Cargo.toml",
+        "crates/gpui-android-bench-app/src/lib.rs",
         "platforms/mobile/android-dev-app/app/build.gradle.kts",
         "platforms/mobile/android-dev-app/app/src/main/AndroidManifest.xml",
+        "platforms/mobile/android-bench-app/app/build.gradle.kts",
+        "platforms/mobile/android-bench-app/app/src/main/AndroidManifest.xml",
         "crates/gpui-dev-app/src/bin/gpui-ios-dev-app.rs"
       ],
-      "summary": "Zed v1.30.2 gpui_ios Simulator/device & gpui_android KVM AVD/arm64-v8a Dev App runners, plus bounded benchmark gpui-mobile runners."
+      "summary": "Zed v1.30.2 gpui_ios Simulator/device & gpui_android KVM AVD/arm64-v8a Dev & standalone flavor APK perf runners."
     },
     {
       "id": "CMP-CI-TOOLS",
@@ -286,6 +298,7 @@
       "owner_domain": "DOM-PLT",
       "source_paths": [
         "tools/build.mjs",
+        "tools/build_bench.mjs",
         "tools/matrix_spec.json",
         "tools/verify_package.py",
         "tools/collect_matrix.py",
@@ -306,6 +319,11 @@
         "tools/verify-hermes.py",
         "tools/verify-mobile-live-image.py",
         "tools/verify-node.mjs",
+        "tools/bench/build_bench_hbc.py",
+        "tools/bench/run-desktop-bench.py",
+        "tools/bench/run-web-bench.py",
+        "tools/bench/run-ios-bench.py",
+        "tools/bench/run-android-bench.py",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-sdk-and-replay.mjs",
         "tools/verify-hermes-scope-debugger.py",
@@ -313,6 +331,7 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         ".github/workflows/gpui-cross-platform-runtime.yml",
+        ".github/workflows/gpui-performance-suite.yml",
         "tools/patch_zed_android.py",
         "tools/build_mobile_hbc.py",
         "tools/e2e/run-ios-e2e.py",
@@ -321,10 +340,12 @@
         "tools/run-ts.mjs",
         "tools/collect_standard_baseline.py",
         "tools/tests/test_collect_standard_baseline.py",
+        "tools/collect_perf_baseline.py",
+        "tools/tests/test_collect_perf_baseline.py",
         "tests/ts/run-contract-and-parity.ts",
         "tests/ts/run-runtime-suite.ts"
       ],
-      "summary": "Bundle builder, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
+      "summary": "Bundle builder, 24-package Release bench pipeline, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
     },
     {
       "id": "CMP-VUE-ADAPTER",
@@ -2783,8 +2804,16 @@
         "tools/tests/test_extract_gpui_web.py",
         "tools/tests/test_verify_and_collect_matrix.py",
         ".github/workflows/gpui-cross-platform-runtime.yml",
+        ".github/workflows/gpui-performance-suite.yml",
         "tools/collect_standard_baseline.py",
         "tools/tests/test_collect_standard_baseline.py",
+        "tools/collect_perf_baseline.py",
+        "tools/tests/test_collect_perf_baseline.py",
+        "tools/bench/build_bench_hbc.py",
+        "tools/bench/run-desktop-bench.py",
+        "tools/bench/run-web-bench.py",
+        "tools/bench/run-ios-bench.py",
+        "tools/bench/run-android-bench.py",
         "tests/ts/run-contract-and-parity.ts",
         "tests/ts/run-runtime-suite.ts"
       ],

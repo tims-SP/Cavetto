@@ -1,7 +1,7 @@
 import { resolveButtonRecipe, resolveCardRecipe, themes, scales } from "../tokens.js";
 
 export function Button(props) {
-  const recipe = resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme });
+  const recipe = () => resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme });
   return (
     <button
       id={props.id}
@@ -9,14 +9,14 @@ export function Button(props) {
       role="button"
       label={props.label}
       disabled={!!props.disabled}
-      background={recipe.background}
-      color={recipe.color}
-      borderColor={recipe.borderColor}
-      borderWidth={recipe.borderWidth}
-      padding={recipe.padding}
-      fontSize={recipe.fontSize}
-      radius={recipe.radius}
-      stateRecipes={recipe.stateRecipes}
+      background={recipe().background}
+      color={recipe().color}
+      borderColor={recipe().borderColor}
+      borderWidth={recipe().borderWidth}
+      padding={recipe().padding}
+      fontSize={recipe().fontSize}
+      radius={recipe().radius}
+      stateRecipes={recipe().stateRecipes}
       onClick={(ev) => !props.disabled && props.onClick?.(ev)}
     >
       {props.children ?? props.label ?? "Button"}
@@ -33,31 +33,32 @@ export function ButtonGroup(props) {
 }
 
 export function Badge(props) {
-  const t = themes[props.theme || "dark"];
-  const bg = props.variant === "destructive" ? t.destructive : props.variant === "secondary" ? t.secondary : t.primary;
+  const t = () => themes[props.theme || "dark"] || themes.dark;
+  const bg = () => (props.variant === "destructive" ? t().destructive : props.variant === "secondary" ? t().secondary : t().primary);
   return (
-    <panel id={props.id} role="status" background={bg} color={t.primaryForeground} radius={scales.radius.full} padding={4} fontSize={scales.fontSize.xs}>
+    <panel id={props.id} role="status" background={bg()} color={t().primaryForeground} radius={scales.radius.full} padding={4} fontSize={scales.fontSize.xs}>
       <label>{props.children ?? props.label}</label>
     </panel>
   );
 }
 
 export function Card(props) {
-  const r = resolveCardRecipe(props.theme);
+  const r = () => resolveCardRecipe(props.theme);
+  const t = () => themes[props.theme || "dark"] || themes.dark;
   return (
-    <column id={props.id} role="region" background={r.background} color={r.color} borderColor={r.borderColor} borderWidth={r.borderWidth} radius={r.radius} padding={r.padding} gap={r.gap}>
+    <column id={props.id} role="region" background={r().background} color={r().color} borderColor={r().borderColor} borderWidth={r().borderWidth} radius={r().radius} padding={r().padding} gap={r().gap}>
       {props.title && <label fontSize={scales.fontSize.lg} fontWeight="semibold">{props.title}</label>}
-      {props.description && <label fontSize={scales.fontSize.xs} color={themes[props.theme || "dark"].mutedForeground}>{props.description}</label>}
+      {props.description && <label fontSize={scales.fontSize.xs} color={t().mutedForeground}>{props.description}</label>}
       {props.children}
     </column>
   );
 }
 
 export function Alert(props) {
-  const t = themes[props.theme || "dark"];
-  const border = props.variant === "destructive" ? t.destructive : t.border;
+  const t = () => themes[props.theme || "dark"] || themes.dark;
+  const border = () => (props.variant === "destructive" ? t().destructive : t().border);
   return (
-    <column id={props.id} role="alert" borderColor={border} borderWidth={1} radius={scales.radius.md} padding={scales.spacing[3]} background={t.card}>
+    <column id={props.id} role="alert" borderColor={border()} borderWidth={1} radius={scales.radius.md} padding={scales.spacing[3]} background={t().card}>
       {props.title && <label fontWeight="semibold">{props.title}</label>}
       {props.children}
     </column>
@@ -65,15 +66,15 @@ export function Alert(props) {
 }
 
 export function AspectRatio(props) {
-  const w = props.width || 240;
-  const h = Math.round(w / (props.ratio || 16 / 9));
-  return <panel id={props.id} width={w} height={h} clip={true}>{props.children}</panel>;
+  const w = () => props.width || 240;
+  const h = () => Math.round(w() / (props.ratio || 16 / 9));
+  return <panel id={props.id} width={w()} height={h()} clip={true}>{props.children}</panel>;
 }
 
 export function Avatar(props) {
-  const t = themes[props.theme || "dark"];
+  const t = () => themes[props.theme || "dark"] || themes.dark;
   return (
-    <panel id={props.id} width={props.size || 36} height={props.size || 36} radius={9999} background={t.secondary} align="center" justify="center">
+    <panel id={props.id} width={props.size || 36} height={props.size || 36} radius={9999} background={t().secondary} align="center" justify="center">
       {props.src ? <image src={props.src} alt={props.alt || "avatar"} fit="cover" /> : <label>{props.fallback || "?"}</label>}
     </panel>
   );

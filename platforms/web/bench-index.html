@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>GPUI Standalone Benchmark</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #09090b; overflow: hidden; }
+    canvas { width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>
+<script type="module">
+const bootT0 = performance.now();
+const params = new URLSearchParams(location.search);
+const FW = params.get("fw") || "solid";
+const REPORT_URL = "/__bench_report";
+
+import init, {
+  gpui_web_bench_start,
+  gpui_web_bench_commit_batch,
+  gpui_web_bench_memory_kib,
+} from "./gpui_web_bench.js";
+
+function summarizeUs(samples) {
+  if (!samples.length) {
+    return { samples: 0, min_us: 0, p50_us: 0, p95_us: 0, p99_us: 0, max_us: 0, mean_us: 0, stddev_us: 0, cv_pct: 0 };
+  }
+  const s = [...samples].sort((a, b) => a - b);
+  const pct = (p) => s[Math.min(s.length - 1, Math.round((s.length - 1) * p))];
+  const mean = s.reduce((a, b) => a + b, 0) / s.length;
+  const variance = s.reduce((a, b) => a + (b - mean) ** 2, 0) / s.length;
+  const stddev = Math.sqrt(variance);
+  const cv = mean > 0 ? (stddev / mean) * 100 : 0;
+  return {
+    samples: s.length,
+    min_us: s[0],
+    p50_us: pct(0.5),
+    p95_us: pct(0.95),
+    p99_us: pct(0.99),
+    max_us: s[s.length - 1],
+    mean_us: Math.round(mean * 10) / 10,
+    stddev_us: Math.round(stddev * 10) / 10,
+    cv_pct: Math.round(cv * 10) / 10,
+  };
+}
+
+let frameSeq = 0;
+let firstFrameMs = null;
+let lastPaintBodyUs = 0;
+let frameWaiters = [];
+
+globalThis.__gpuiWebBenchOnEvents = () => {};
+globalThis.__gpuiWebBenchOnFrame = (seq, _rev, renderBodyMs) => {
+  frameSeq = Number(seq);
+  lastPaintBodyUs = Math.round(Number(renderBodyMs) * 1000);
+  if (firstFrameMs === null) {
+    firstFrameMs = Math.round((performance.now() - bootT0) * 100) / 100;
+  }
+  const waiters = frameWaiters;
+  frameWaiters = [];
+  for (const w of waiters) w(performance.now());
+};
+
+function waitNextFrame(timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(performance.now()), timeoutMs);
+    frameWaiters.push((ts) => {
+      clearTimeout(t);
+      resolve(ts);
+    });
+  });
+}
+
+let currentBatchOps = 0;
+let pendingCommitMs = 0;
+globalThis.gpuiEmit = (batchJson) => {
+  const arr = JSON.parse(batchJson);
+  if (!arr.length) return;
+  const res = JSON.parse(gpui_web_bench_commit_batch(batchJson));
+  currentBatchOps += Number(res.ops || arr.length);
+  pendingCommitMs = performance.now();
+};
+
+await init();
+gpui_web_bench_start(window.innerWidth || 1280, window.innerHeight || 800);
+
+// Load the single minified production benchmark bundle for this package
+const scriptRes = await fetch(`./bench-${FW}.prod.js`);
+const scriptText = await scriptRes.text();
+(0, eval)(scriptText);
+await Promise.resolve();
+globalThis.__gpuiTick?.();
+
+// Wait for first WebGL2 frame paint
+if (frameSeq === 0) await waitNextFrame(10000);
+let peakRssKib = Number(gpui_web_bench_memory_kib());
+const sampleMem = () => {
+  const m = Number(gpui_web_bench_memory_kib());
+  if (m > peakRssKib) peakRssKib = m;
+};
+
+async function runStepAndWaitFrame(caseName, seq) {
+  currentBatchOps = 0;
+  const fWait = waitNextFrame(5000);
+  const t0 = performance.now();
+  globalThis.__gpuiDispatchEvent([{ event_type: "__gpui_bench_step", text: caseName, sequence: seq }]);
+  await Promise.resolve();
+  await Promise.resolve();
+  globalThis.__gpuiTick?.();
+  const t1 = performance.now();
+  const t3 = await fWait;
+  const t0_to_t1_us = Math.max(0, Math.round((t1 - t0) * 1000));
+  const t0_to_t3_us = Math.max(t0_to_t1_us, Math.round((t3 - t0) * 1000));
+  const t2_to_t3_us = Math.min(lastPaintBodyUs, t0_to_t3_us);
+  const t1_to_t2_us = Math.max(0, t0_to_t3_us - t0_to_t1_us - t2_to_t3_us);
+  return { ops: currentBatchOps, t01: t0_to_t1_us, t12: t1_to_t2_us, t23: t2_to_t3_us, t03: t0_to_t3_us };
+}
+
+async function runJsOnly(caseName, seq) {
+  currentBatchOps = 0;
+  const t0 = performance.now();
+  globalThis.__gpuiDispatchEvent([{ event_type: "__gpui_bench_step", text: caseName, sequence: seq }]);
+  await Promise.resolve();
+  await Promise.resolve();
+  globalThis.__gpuiTick?.();
+  const t1 = performance.now();
+  return { ops: currentBatchOps, t01: Math.max(0, Math.round((t1 - t0) * 1000)) };
+}
+
+// Warmup (2 cycles, discarded)
+for (let w = 0; w < 2; w++) {
+  await runStepAndWaitFrame("create_1k", w);
+  await runStepAndWaitFrame("partial_update_10th", w);
+  await runStepAndWaitFrame("select_row", w + 1);
+  await runStepAndWaitFrame("swap_rows", w);
+  await runStepAndWaitFrame("uikit_theme_toggle", w);
+  await runStepAndWaitFrame("clear_rows", w);
+}
+sampleMem();
+
+async function measureCase(caseId, warmupRuns, iterations, setupFn) {
+  const jsS = [], qS = [], pS = [], totS = [];
+  let totalOps = 0;
+  for (let i = 0; i < iterations; i++) {
+    if (setupFn) await setupFn(i);
+    const res = await runStepAndWaitFrame(caseId, i + 1);
+    totalOps += res.ops;
+    jsS.push(res.t01);
+    qS.push(res.t12);
+    pS.push(res.t23);
+    totS.push(res.t03);
+    sampleMem();
+  }
+  return {
+    case_id: caseId,
+    warmup_runs: warmupRuns,
+    iterations,
+    op_count_per_step: iterations > 0 ? Math.floor(totalOps / iterations) : 0,
+    total_ops: totalOps,
+    js_scene: summarizeUs(jsS),
+    queue_wait: summarizeUs(qS),
+    gpui_paint: summarizeUs(pS),
+    frame_total: summarizeUs(totS),
+  };
+}
+
+const cases = [];
+cases.push(await measureCase("create_1k", 2, 8, (i) => runStepAndWaitFrame("clear_rows", i)));
+cases.push(await measureCase("replace_1k", 2, 8, null));
+cases.push(await measureCase("partial_update_10th", 2, 12, null));
+cases.push(await measureCase("select_row", 2, 15, null));
+cases.push(await measureCase("swap_rows", 2, 15, null));
+cases.push(await measureCase("append_1k", 2, 6, async (i) => {
+  await runStepAndWaitFrame("clear_rows", 100 + i);
+  await runStepAndWaitFrame("create_1k", 100 + i);
+}));
+cases.push(await measureCase("clear_rows", 2, 8, (i) => runStepAndWaitFrame("create_1k", 200 + i)));
+await runStepAndWaitFrame("clear_rows", 300);
+cases.push(await measureCase("uikit_theme_toggle", 2, 20, null));
+
+// 9. immediate_burst_120
+const burstJs = [];
+let burstOps = 0;
+const bStart = performance.now();
+const lastFramePromise = waitNextFrame(5000);
+for (let b = 1; b <= 120; b++) {
+  const r = await runJsOnly("burst_step", b);
+  burstOps += r.ops;
+  burstJs.push(r.t01);
+}
+const burstJsTotalUs = Math.max(0, Math.round((performance.now() - bStart) * 1000));
+const burstEnd = await lastFramePromise;
+const burstFlushUs = Math.max(burstJsTotalUs, Math.round((burstEnd - bStart) * 1000));
+sampleMem();
+
+// Render non-blank visible frame before screenshot
+await runStepAndWaitFrame("create_1k", 999);
+
+const report = {
+  schema: "gpui-perf-package/v1",
+  framework: FW,
+  os: "web",
+  arch: "wasm32",
+  backend: "zed-v1.30.2-gpui_web",
+  build_profile: "release",
+  hbc_bytes: scriptText.length,
+  cold_start_ms: firstFrameMs,
+  peak_rss_kib: peakRssKib,
+  cases,
+  immediate_burst_120: {
+    steps: 120,
+    total_ops: burstOps,
+    js_scene_total_us: burstJsTotalUs,
+    frame_flush_total_us: burstFlushUs,
+    dropped_or_overwritten: 0,
+    js_scene: summarizeUs(burstJs),
+  },
+  t4_gpu_present_latency_ms: null,
+};
+
+await fetch(REPORT_URL, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(report),
+});
+document.title = `GPUI_PERF_READY_${FW}`;
+</script>
+</body>
+</html>

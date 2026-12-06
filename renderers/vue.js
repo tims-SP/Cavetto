@@ -2,7 +2,7 @@
  * P4: Vue 3 Custom Host Renderer (`@vue/runtime-core` -> `shared/scene.js`).
  */
 import { createRenderer } from "@vue/runtime-core";
-import { makeNode, attach, detach, changeText, setAttr, removeAttr, setListener } from "../shared/scene.js";
+import { makeNode, attach, detach, changeText, setAttr, removeAttr, swapListener } from "../shared/scene.js";
 
 const renderer = createRenderer({
   createElement(type) {
@@ -18,6 +18,11 @@ const renderer = createRenderer({
     changeText(node, text);
   },
   setElementText(el, text) {
+    if (el._first && el._first === el._last && el._first.type === "text") {
+      if (text === "") detach(el._first);
+      else changeText(el._first, text);
+      return;
+    }
     for (const c of [...el.children]) detach(c);
     if (text !== "") {
       attach(el, makeNode("text", "", text), null);
@@ -26,8 +31,7 @@ const renderer = createRenderer({
   patchProp(el, key, prevValue, nextValue) {
     if (/^on[A-Z]/.test(key)) {
       const ev = key.slice(2).toLowerCase();
-      if (typeof prevValue === "function") setListener(el, ev, prevValue, false);
-      if (typeof nextValue === "function") setListener(el, ev, nextValue, true);
+      swapListener(el, ev, prevValue, nextValue);
     } else if (nextValue === undefined || nextValue === null) {
       removeAttr(el, key);
     } else {
@@ -44,9 +48,7 @@ const renderer = createRenderer({
     return node.parent ?? null;
   },
   nextSibling(node) {
-    if (!node.parent) return null;
-    const i = node.parent.children.indexOf(node);
-    return i >= 0 ? (node.parent.children[i + 1] ?? null) : null;
+    return node._next ?? null;
   },
 });
 

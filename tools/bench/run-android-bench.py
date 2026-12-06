@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Build and run 4 independent Release Android APKs (solid/svelte/vue/react flavors) on KVM AVD."""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from PIL import Image, ImageStat
+
+FRAMEWORKS = ("solid", "svelte", "vue", "react")
+CHUNK_RE = re.compile(r"GPUI_PERF_CHUNK:([a-z]+):(\d+):(\d+):(.*)$")
+
+
+def gradle_cmd(android_proj: Path) -> str:
+    g = shutil.which("gradle")
+    if g:
+        return g
+    gw = android_proj / "gradlew"
+    assert gw.is_file(), "Neither gradle nor gradlew found"
+    return str(gw)
+
+
+def build_flavor_apk(fw: str, abi: str, android_proj: Path) -> Path:
+    env = os.environ.copy()
+    hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
+    assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
+    env["GPUI_BENCH_HBC"] = str(hbc_abs)
+
+    flavor_jni = android_proj / "app" / "src" / fw / "jniLibs"
+    if flavor_jni.exists():
+        shutil.rmtree(flavor_jni)
+    flavor_jni.mkdir(parents=True, exist_ok=True)
+
+    subprocess.check_call(
+        [
+            "cargo",
+            "ndk",
+            "-t",
+            abi,
+            "-P",
+            "31",
+            "-o",
+            str(flavor_jni),
+            "build",
+            "-p",
+            "gpui-android-bench-app",
+            "--lib",
+            "--release",
+            "--no-default-features",
+            "--features",
+            f"fw-{fw}",
+        ],
+        env=env,
+    )
+    ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
+    triple = "x86_64-linux-android" if abi == "x86_64" else "aarch64-linux-android"
+    cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
+    shutil.copy2(cpp_shared, flavor_jni / abi / "libc++_shared.so")
+
+    task = f":app:assemble{fw.capitalize()}Release"
+    subprocess.check_call([gradle_cmd(android_proj), task, "--no-daemon"], cwd=android_proj, env=env)
+    apk_path = android_proj / f"app/build/outputs/apk/{fw}/release/app-{fw}-release.apk"
+    assert apk_path.is_file(), f"Missing flavor APK: {apk_path}"
+    return apk_path
+
+
+def run_android_apk(apk_path: Path, fw: str, abi: str, out_dir: Path, shot_dir: Path) -> dict:
+    pkg_id = f"dev.gpui.bench.{fw}"
+    activity = "dev.gpui.bench.GpuiBenchActivity"
+    subprocess.run(["adb", "uninstall", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.check_call(["adb", "install", "--abi", abi, str(apk_path)])
+    subprocess.check_call(["adb", "logcat", "-c"])
+
+    log_path = out_dir / f"android-{fw}.log"
+    png_path = shot_dir / f"android-{fw}.png"
+    log_fh = open(log_path, "w", encoding="utf-8")
+    log_proc = subprocess.Popen(
+        ["adb", "logcat", "-v", "raw", "gpui-bench-android:I", "*:S"],
+        stdout=log_fh,
+        stderr=subprocess.STDOUT,
+    )
+
+    chunks: dict[int, str] = {}
+    expected_total: int | None = None
+    done = False
+    try:
+        subprocess.check_call(["adb", "shell", "am", "start", "-n", f"{pkg_id}/{activity}"])
+        deadline = time.time() + 150.0
+        while time.time() < deadline:
+            log_fh.flush()
+            text = log_path.read_text(encoding="utf-8", errors="ignore")
+            for line in text.splitlines():
+                m = CHUNK_RE.search(line)
+                if m and m.group(1) == fw:
+                    idx = int(m.group(2))
+                    expected_total = int(m.group(3))
+                    chunks[idx] = m.group(4)
+                if f"GPUI_PERF_DONE:{fw}" in line:
+                    done = True
+            if done and expected_total is not None and len(chunks) == expected_total:
+                break
+            time.sleep(0.3)
+
+        assert done and expected_total is not None and len(chunks) == expected_total, (
+            f"Incomplete GPUI_PERF_CHUNK for Android {fw} ({len(chunks)}/{expected_total}):\n"
+            + log_path.read_text(errors="ignore")[-2000:]
+        )
+        raw_json = "".join(chunks[i] for i in range(expected_total))
+        payload = json.loads(raw_json)
+
+        raw_png = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=20)
+        png_path.write_bytes(raw_png)
+        im = Image.open(png_path).convert("RGB")
+        max_stddev = round(max(ImageStat.Stat(im).stddev), 2)
+        assert max_stddev > 1.0, f"Android bench screenshot blank for {fw}: stddev={max_stddev}"
+        png_stats = {"width": im.size[0], "height": im.size[1], "max_stddev": max_stddev}
+    finally:
+        subprocess.run(["adb", "shell", "am", "force-stop", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log_proc.terminate()
+        try:
+            log_proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            log_proc.kill()
+        log_fh.close()
+
+    payload["os"] = "android"
+    payload["arch"] = abi
+    payload["backend"] = "official-zed-v1.30.2-gpui_android"
+    payload["artifact_bytes"] = apk_path.stat().st_size
+    payload["os_smoke"] = {"screenshot": png_stats}
+    assert payload.get("t4_gpu_present_latency_ms") is None
+    return payload
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--frameworks", default="solid,svelte,vue,react")
+    ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
+    ap.add_argument("--out-dir", default="results/perf-suite")
+    ap.add_argument("--skip-hbc", action="store_true")
+    ap.add_argument("--build-only", action="store_true")
+    args = ap.parse_args()
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shot_dir = Path("results/perf-screenshots")
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    android_proj = Path("platforms/mobile/android-bench-app")
+
+    if not args.skip_hbc:
+        subprocess.check_call(["python3", "tools/bench/build_bench_hbc.py", "--out-dir", "target/bench-hbc"])
+
+    fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]
+    for fw in fws:
+        apk_path = build_flavor_apk(fw, args.abi, android_proj)
+        print(f"ANDROID_APK_BUILT:{fw}:abi={args.abi}:bytes={apk_path.stat().st_size}:path={apk_path}")
+        if args.build_only:
+            continue
+        payload = run_android_apk(apk_path, fw, args.abi, out_dir, shot_dir)
+        out_json = out_dir / f"android-{args.abi}-{fw}.json"
+        out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(f"ANDROID_PERF_PASS:android:{args.abi}:{fw}:bytes={payload['artifact_bytes']}:cold_ms={payload['cold_start_ms']}:rss_kib={payload['peak_rss_kib']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

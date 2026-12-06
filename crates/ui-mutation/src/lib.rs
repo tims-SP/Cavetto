@@ -11,6 +11,7 @@ use contract::{
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mutation {
@@ -278,7 +279,7 @@ pub struct SceneNode {
 
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
-    nodes: BTreeMap<u64, SceneNode>,
+    nodes: BTreeMap<u64, Arc<SceneNode>>,
     root: Option<u64>,
     operations: usize,
     revision: u64,
@@ -301,13 +302,69 @@ impl Scene {
         }
         // No half-applied visible batch on malformed bridge input.
         let mut candidate = self.clone();
+        let mut removed_candidates: Vec<u64> = Vec::new();
+        let mut needs_diag_recompute = false;
         for mutation in batch {
+            match mutation {
+                Mutation::Create { .. } | Mutation::Remove { .. } => {
+                    needs_diag_recompute = true;
+                }
+                Mutation::Attribute { key, .. }
+                    if matches!(
+                        key.as_str(),
+                        "id" | "testId" | "test_id" | "publicId" | "color" | "background" | "borderColor"
+                    ) =>
+                {
+                    needs_diag_recompute = true;
+                }
+                _ => {}
+            }
+            if let Mutation::Remove { id, .. } = mutation {
+                removed_candidates.push(*id);
+            }
             candidate.apply(mutation)?;
         }
+        for id in removed_candidates {
+            if candidate
+                .nodes
+                .get(&id)
+                .is_some_and(|n| n.parent.is_none() && Some(n.id) != candidate.root)
+            {
+                candidate.prune_detached_subtree(id);
+            }
+        }
         candidate.revision += 1;
-        candidate.recompute_diagnostics();
+        if needs_diag_recompute {
+            candidate.recompute_diagnostics();
+        }
         *self = candidate;
         Ok(())
+    }
+
+    fn prune_detached_subtree(&mut self, root_id: u64) {
+        let mut stack = vec![root_id];
+        while let Some(id) = stack.pop() {
+            if let Some(node) = self.nodes.remove(&id) {
+                for &child in &node.children {
+                    if self.nodes.get(&child).is_some_and(|c| c.parent == Some(id)) {
+                        stack.push(child);
+                    }
+                }
+                let anim_keys: Vec<(u64, String)> = self
+                    .animations
+                    .keys()
+                    .filter(|(nid, _)| *nid == id)
+                    .cloned()
+                    .collect();
+                for k in anim_keys {
+                    self.animations.remove(&k);
+                }
+            }
+        }
+    }
+
+    fn node_mut(&mut self, id: u64) -> Option<&mut SceneNode> {
+        self.nodes.get_mut(&id).map(Arc::make_mut)
     }
 
     fn apply(&mut self, mutation: &Mutation) -> Result<(), String> {
@@ -329,7 +386,7 @@ impl Scene {
                 }
                 self.nodes.insert(
                     *id,
-                    SceneNode {
+                    Arc::new(SceneNode {
                         id: *id,
                         kind: kind.clone(),
                         name: name.clone(),
@@ -338,7 +395,7 @@ impl Scene {
                         parent: None,
                         children: vec![],
                         listeners: BTreeMap::new(),
-                    },
+                    }),
                 );
             }
             Mutation::Insert { parent, id, before } => {
@@ -368,13 +425,12 @@ impl Scene {
                     ancestor = self.nodes.get(&value).and_then(|n| n.parent);
                 }
                 if let Some(old_parent) = self.nodes[&child].parent {
-                    self.nodes
-                        .get_mut(&old_parent)
+                    self.node_mut(old_parent)
                         .unwrap()
                         .children
                         .retain(|v| *v != child);
                 }
-                let siblings = &mut self.nodes.get_mut(&parent).unwrap().children;
+                let siblings = &mut self.node_mut(parent).unwrap().children;
                 let position = match before {
                     None => siblings.len(),
                     Some(anchor) => siblings
@@ -383,7 +439,7 @@ impl Scene {
                         .ok_or_else(|| format!("anchor vanished {anchor}"))?,
                 };
                 siblings.insert(position, child);
-                self.nodes.get_mut(&child).unwrap().parent = Some(parent);
+                self.node_mut(child).unwrap().parent = Some(parent);
             }
             Mutation::Remove { parent, id } => {
                 let child = *id;
@@ -398,19 +454,14 @@ impl Scene {
                     (None, actual) => actual,
                 };
                 if let Some(p) = expected_parent {
-                    self.nodes
-                        .get_mut(&p)
-                        .unwrap()
-                        .children
-                        .retain(|v| *v != child);
-                    self.nodes.get_mut(&child).unwrap().parent = None;
+                    self.node_mut(p).unwrap().children.retain(|v| *v != child);
+                    self.node_mut(child).unwrap().parent = None;
                 }
             }
             Mutation::Text { id, value } => {
                 let target = *id;
                 let node = self
-                    .nodes
-                    .get_mut(&target)
+                    .node_mut(target)
                     .ok_or_else(|| format!("text missing node {target}"))?;
                 if node.kind != "text" && node.kind != "comment" {
                     return Err(format!("text target type invalid {target}"));
@@ -420,8 +471,7 @@ impl Scene {
             Mutation::Attribute { id, key, value } => {
                 let target = *id;
                 let attrs = &mut self
-                    .nodes
-                    .get_mut(&target)
+                    .node_mut(target)
                     .ok_or_else(|| format!("attribute missing node {target}"))?
                     .attrs;
                 match value {
@@ -435,8 +485,7 @@ impl Scene {
             }
             Mutation::Event { id, event, enabled } => {
                 let node = self
-                    .nodes
-                    .get_mut(id)
+                    .node_mut(*id)
                     .ok_or_else(|| format!("event target missing {id}"))?;
                 if *enabled {
                     node.listeners.insert(
@@ -462,8 +511,7 @@ impl Scene {
                 phase,
             } => {
                 let node = self
-                    .nodes
-                    .get_mut(id)
+                    .node_mut(*id)
                     .ok_or_else(|| format!("event target missing {id}"))?;
                 if *enabled {
                     node.listeners.insert(
@@ -562,10 +610,10 @@ impl Scene {
     }
 
     pub fn node(&self, id: u64) -> Option<&SceneNode> {
-        self.nodes.get(&id)
+        self.nodes.get(&id).map(Arc::as_ref)
     }
 
-    pub fn nodes(&self) -> &BTreeMap<u64, SceneNode> {
+    pub fn nodes(&self) -> &BTreeMap<u64, Arc<SceneNode>> {
         &self.nodes
     }
 

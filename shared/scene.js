@@ -6,12 +6,46 @@ const scalar=v=>typeof v==="function"?"[function]":v===undefined?null:v;
 function record(op){ops.push(op);}
 export function currentGeneration(){return generation;}
 export function nextGeneration(){generation+=1;return generation;}
-export function makeNode(type,name="",data=""){
-  const n={id:nextId++,type,name,data:String(data),attrs:{},children:[],parent:null,listeners:{}};
-  nodeMap.set(n.id,n);
-  record(["create",n.id,type,name,String(data)]);return n;
+function makeChildrenGetter(){
+  return function(){
+    if(!this._dirty&&this._children)return this._children;
+    const arr=[];
+    for(let c=this._first;c;c=c._next)arr.push(c);
+    this._children=arr;
+    this._dirty=false;
+    return arr;
+  };
 }
-export function resetScene(){nextId=1;ops=[];nodeMap.clear();root=makeNode("fragment");return root;}
+const getChildren=makeChildrenGetter();
+function deepEqual(a,b){
+  if(a===b)return true;
+  if(typeof a==="function"&&typeof b==="function")return true;
+  if(!a||!b||typeof a!=="object"||typeof b!=="object")return false;
+  if(Array.isArray(a)){
+    if(!Array.isArray(b)||a.length!==b.length)return false;
+    for(let i=0;i<a.length;i++)if(!deepEqual(a[i],b[i]))return false;
+    return true;
+  }
+  if(Array.isArray(b))return false;
+  const ka=Object.keys(a),kb=Object.keys(b);
+  if(ka.length!==kb.length)return false;
+  for(let i=0;i<ka.length;i++){
+    const k=ka[i];
+    if(!Object.prototype.hasOwnProperty.call(b,k)||!deepEqual(a[k],b[k]))return false;
+  }
+  return true;
+}
+export function makeNode(type,name="",data=""){
+  const isVirtual=type==="fragment"&&root!==null;
+  const n={id:isVirtual?0:nextId++,type,name,data:String(data),attrs:{},parent:null,listeners:{},_first:null,_last:null,_prev:null,_next:null,_children:[],_dirty:false,_virtual:isVirtual};
+  Object.defineProperty(n,"children",{get:getChildren,enumerable:true,configurable:true});
+  if(!isVirtual){
+    nodeMap.set(n.id,n);
+    record(["create",n.id,type,name,String(data)]);
+  }
+  return n;
+}
+export function resetScene(){nextId=1;ops=[];nodeMap.clear();root=null;root=makeNode("fragment");return root;}
 export function getRoot(){return root;}
 export function findByNumericId(id){return nodeMap.get(id)??null;}
 function encodeUtf8Bytes(str){
@@ -47,29 +81,66 @@ export function attach(parent,node,before=null){
   if(node===parent)throw Error("Self-parenting");
   for(let p=parent;p;p=p.parent)if(p===node)throw Error("Cycle");
   if(node.parent)detach(node);
-  const i=before?parent.children.indexOf(before):parent.children.length;
-  if(i<0)throw Error("Missing anchor");
-  parent.children.splice(i,0,node);node.parent=parent;
-  record(["insert",parent.id,node.id,before?.id??null]);
+  node.parent=parent;
+  if(before===null){
+    const last=parent._last;
+    node._prev=last;
+    node._next=null;
+    if(last)last._next=node;else parent._first=node;
+    parent._last=node;
+  }else{
+    const prev=before._prev;
+    node._prev=prev;
+    node._next=before;
+    if(prev)prev._next=node;else parent._first=node;
+    before._prev=node;
+  }
+  parent._dirty=true;
+  if(!parent._virtual)record(["insert",parent.id,node.id,before?.id??null]);
 }
 export function detach(node){
   if(!node.parent)return;
-  const p=node.parent,i=p.children.indexOf(node);
-  if(i<0)throw Error("Detached node missing");p.children.splice(i,1);node.parent=null;
-  record(["remove",p.id,node.id]);
+  const p=node.parent;
+  const prev=node._prev,next=node._next;
+  if(prev)prev._next=next;else p._first=next;
+  if(next)next._prev=prev;else p._last=prev;
+  node._prev=null;node._next=null;node.parent=null;
+  p._dirty=true;
+  if(!p._virtual)record(["remove",p.id,node.id]);
 }
 export function changeText(node,value){const text=String(value);if(text!==node.data){node.data=text;record(["text",node.id,text]);}}
-export function setAttr(node,key,value){node.attrs[key]=value;record(["attr",node.id,key,scalar(value)]);}
-export function removeAttr(node,key){delete node.attrs[key];record(["attr",node.id,key,null]);}
+export function setAttr(node,key,value){
+  if(Object.prototype.hasOwnProperty.call(node.attrs,key)&&deepEqual(node.attrs[key],value))return;
+  node.attrs[key]=value;record(["attr",node.id,key,scalar(value)]);
+}
+export function removeAttr(node,key){
+  if(!Object.prototype.hasOwnProperty.call(node.attrs,key))return;
+  delete node.attrs[key];record(["attr",node.id,key,null]);
+}
 export function setListener(node,type,handler,enabled=true){
   if(!node.listeners[type])node.listeners[type]=new Set();
+  const wasEnabled=node.listeners[type].size>0;
   if(enabled){
     handler.__gpuiMeta={listenerId:listenerSeq++,generation};
     node.listeners[type].add(handler);
   }else{
     node.listeners[type].delete(handler);
   }
-  record(["event",node.id,type,node.listeners[type].size>0]);
+  const nowEnabled=node.listeners[type].size>0;
+  if(nowEnabled!==wasEnabled)record(["event",node.id,type,nowEnabled]);
+}
+export function swapListener(node,type,prevHandler,nextHandler){
+  if(typeof prevHandler==="function"&&typeof nextHandler==="function"){
+    const set=node.listeners[type];
+    if(set&&set.has(prevHandler)){
+      set.delete(prevHandler);
+      nextHandler.__gpuiMeta={listenerId:listenerSeq++,generation};
+      set.add(nextHandler);
+      return;
+    }
+  }
+  if(typeof prevHandler==="function")setListener(node,type,prevHandler,false);
+  if(typeof nextHandler==="function")setListener(node,type,nextHandler,true);
 }
 export function findById(node,id){
   if(!node)return null;
@@ -88,6 +159,10 @@ export function dispatchHostEvent(payload){
     }
     if(evType==="__gpui_matched_step"&&typeof globalThis.__gpuiMatchedStep==="function"){
       globalThis.__gpuiMatchedStep(ev.sequence??ev.value??1);
+      continue;
+    }
+    if(evType==="__gpui_bench_step"&&typeof globalThis.__gpuiBenchStep==="function"){
+      globalThis.__gpuiBenchStep(ev.text??"",ev.sequence??0);
       continue;
     }
     const node=findByNumericId(ev.targetNodeId??ev.target_node_id)??(ev.publicId?findById(root,ev.publicId):null);
