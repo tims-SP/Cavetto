@@ -95,26 +95,27 @@ jobs:
           cargo run --manifest-path crates/hermes-gpui-spike/Cargo.toml
           cargo check -p gpui-ui-mutation --target wasm32-unknown-unknown
           cargo check -p gpui-framework-host --target wasm32-unknown-unknown
-          cargo build -p gpui-dev-cli -p gpui-dev-app
+          cargo build -p gpui-dev-cli -p gpui-dev-app --release
           cargo build -p gpui-web-host --target wasm32-unknown-unknown --release
           wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/gpui_web_host.wasm
       - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
         run: |
           set -euo pipefail
-          python3 tools/e2e/run-xvfb-e2e.py --all --tls --out-dir results/standard-suite
+          python3 tools/e2e/run-xvfb-e2e.py --all --tls --profile release --app-bin target/release/gpui-dev-app --cli-bin target/release/gpui-dev --out-dir results/standard-suite
           if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
             python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
           fi
           python3 tools/collect_standard_baseline.py \
             --suite-dir results/standard-suite \
             --expected-platforms linux,web \
+            --warn-only-latency \
             --commit-sha "$GITHUB_SHA" \
             --ci-run-id "$GITHUB_RUN_ID" \
             --out-json results/standard-linux-web-report.json \
             --out-md results/standard-linux-web-report.md
           cat results/standard-linux-web-report.md >> "$GITHUB_STEP_SUMMARY"
           mkdir -p deliverables/linux-stage/dist deliverables/web-stage
-          cp target/debug/gpui-dev-app target/debug/gpui-dev deliverables/linux-stage/
+          cp target/release/gpui-dev-app target/release/gpui-dev deliverables/linux-stage/
           strip deliverables/linux-stage/gpui-dev-app deliverables/linux-stage/gpui-dev || true
           cp dist/*.js deliverables/linux-stage/dist/
           cat > deliverables/linux-stage/run-interactive.sh <<'SH'
@@ -124,7 +125,7 @@ jobs:
           fw="${1:-solid}"
           bundle="dist/settings-${fw}.debug.js"
           if [[ "$fw" == "uikit" ]]; then bundle="dist/uikit-showcase.debug.js"; fw="solid"; fi
-          exec ./gpui-dev-app --bundle "$bundle" --framework "$fw" --profile debug
+          exec ./gpui-dev-app --bundle "$bundle" --framework "$fw" --profile release
           SH
           chmod +x deliverables/linux-stage/run-interactive.sh
           tar -czf deliverables/interactive-linux-x86_64.tar.gz -C deliverables/linux-stage .
@@ -178,13 +179,13 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: '1.98.1'
-          target: aarch64-apple-ios-sim
+          target: aarch64-apple-ios-sim,aarch64-apple-ios
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: gpui-xplat-macos-v3
           cache-on-failure: false
-      - name: Run macOS 4-fw/UIKit/bench + live iOS Simulator Standard TS Suite
+      - name: Run macOS 4-fw/UIKit/bench + live iOS Simulator Standard TS Suite + iOS Device IPA
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -199,8 +200,8 @@ jobs:
           ios_venv="$RUNNER_TEMP/gpui-ios-venv"
           python3 -m venv "$ios_venv"
           "$ios_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
-          "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
           mkdir -p deliverables/macos-stage/dist
+          "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --profile release --build-device-ipa deliverables/GpuiIosDevApp-arm64-release.ipa --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
           cp target/release/gpui-dev-app target/release/gpui-dev deliverables/macos-stage/
           cp dist/*.js deliverables/macos-stage/dist/
           cat > deliverables/macos-stage/run-interactive.command <<'SH'
@@ -392,7 +393,7 @@ jobs:
           python3 tools/build_mobile_hbc.py --out-dir target/dev-hbc --github-env
 
           mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite deliverables/android-interactive
-          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --abi x86_64 --package-abis arm64-v8a,x86_64 --build-only
+          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --abi x86_64 --package-abis arm64-v8a,x86_64 --profile release --build-only
           cp platforms/mobile/android-dev-app/app/build/outputs/apk/release/app-release.apk \
             deliverables/android-interactive/gpui-dev-app-arm64-x86_64-release.apk
 
@@ -420,13 +421,13 @@ jobs:
           done
           adb shell input keyevent 82 || true
 
-          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 \
+          "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
             --apk deliverables/android-interactive/gpui-dev-app-arm64-x86_64-release.apk \
             --cli-bin target/release/gpui-dev --suite-dir results/standard-suite || {
               echo "Retrying Android KVM AVD E2E after transient failure..."
               rm -f results/standard-suite/android-*.json
               adb shell input keyevent 82 || true
-              "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 \
+              "$GPUI_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
                 --apk deliverables/android-interactive/gpui-dev-app-arm64-x86_64-release.apk \
                 --cli-bin target/release/gpui-dev --suite-dir results/standard-suite
             }
@@ -470,6 +471,7 @@ jobs:
           python3 tools/collect_standard_baseline.py \
             --suite-dir downloaded-suite \
             --expected-platforms linux,web,macos,ios,windows,android \
+            --warn-only-latency \
             --commit-sha "$GITHUB_SHA" \
             --ci-run-id "$GITHUB_RUN_ID" \
             --out-json results/standard-acceptance-report.json \

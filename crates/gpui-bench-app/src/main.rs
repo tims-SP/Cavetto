@@ -47,11 +47,23 @@ fn main() {
     let process_start = Instant::now();
     let args = Args::parse();
 
+    #[cfg(target_os = "ios")]
+    let hold_ms = if args.hold_ms == 0
+        && args.out.is_none()
+        && std::env::var_os("GPUI_BENCH_HOLD_MS").is_none()
+    {
+        u64::MAX
+    } else {
+        args.hold_ms
+    };
+    #[cfg(not(target_os = "ios"))]
+    let hold_ms = args.hold_ms;
+
     let session = start_bench_session(
         process_start,
         args.hbc,
         args.out,
-        args.hold_ms,
+        hold_ms,
         backend_label(),
         Arc::new(|json_line| {
             println!("GPUI_PERF_RESULT:{json_line}");

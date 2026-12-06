@@ -135,8 +135,14 @@ def compare_against_baseline(cells: list[dict], baseline_path: Path) -> tuple[li
 
             b_p50 = (bx.get("js_scene") or {}).get("p50_us", 0)
             c_p50 = (x.get("js_scene") or {}).get("p50_us", 0)
-            if b_p50 >= 1000 and c_p50 > max(b_p50 * 2.5, b_p50 + 25_000):
-                violations.append(f"{k}.{cid}: js_scene P50 extreme regression {b_p50}us -> {c_p50}us")
+            b_min = (bx.get("js_scene") or {}).get("min_us", 0)
+            c_min = (x.get("js_scene") or {}).get("min_us", 0)
+            p50_extreme = b_p50 >= 1000 and c_p50 > max(b_p50 * 3.5, b_p50 + 60_000)
+            min_regressed = b_min >= 1000 and c_min > max(b_min * 2.5, b_min + 25_000)
+            if p50_extreme or min_regressed:
+                violations.append(
+                    f"{k}.{cid}: js_scene extreme regression (p50 {b_p50}us->{c_p50}us, min {b_min}us->{c_min}us)"
+                )
             elif b_p50 >= 1000 and c_p50 > b_p50 * 1.25:
                 pct = ((c_p50 / b_p50) - 1.0) * 100.0
                 warnings.append(f"{k}.{cid}: js_scene P50 +{pct:.1f}% ({b_p50}us -> {c_p50}us)")

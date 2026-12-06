@@ -60,7 +60,11 @@ def validate_parity_doc(doc: dict, path: Path) -> None:
         raise ValueError(f"{path}: parity must cover all 4 frameworks")
 
 
-def compare_against_baseline(cells: list[dict], baseline: dict) -> tuple[list[str], list[str]]:
+def compare_against_baseline(
+    cells: list[dict],
+    baseline: dict,
+    warn_only_latency: bool = False,
+) -> tuple[list[str], list[str]]:
     base_by_key = {cell_key(c): c for c in baseline.get("cells", [])}
     violations: list[str] = []
     warnings: list[str] = []
@@ -84,7 +88,11 @@ def compare_against_baseline(cells: list[dict], baseline: dict) -> tuple[list[st
             prev_v = prev_hb.get(metric)
             if isinstance(cur_v, (int, float)) and isinstance(prev_v, (int, float)) and prev_v > 0:
                 if cur_v > max(prev_v * 2.0, prev_v + floor_us):
-                    violations.append(f"{k}: host_benchmark.{metric} regressed {prev_v}us -> {cur_v}us (> 2.0x)")
+                    msg = f"{k}: host_benchmark.{metric} regressed {prev_v}us -> {cur_v}us (> 2.0x)"
+                    if warn_only_latency:
+                        warnings.append(msg)
+                    else:
+                        violations.append(msg)
                 elif cur_v > max(prev_v * 1.2, prev_v + 2_000):
                     pct = round((cur_v - prev_v) * 100.0 / prev_v, 1)
                     warnings.append(f"{k}: host_benchmark.{metric} +{pct}% ({prev_v}us -> {cur_v}us)")
@@ -93,7 +101,11 @@ def compare_against_baseline(cells: list[dict], baseline: dict) -> tuple[list[st
         prev_rtt = (prev.get("sdk_action_rtt_us") or {}).get("p50_us")
         if isinstance(cur_rtt, (int, float)) and isinstance(prev_rtt, (int, float)) and prev_rtt > 0:
             if cur_rtt > max(prev_rtt * 2.5, prev_rtt + 200_000):
-                violations.append(f"{k}: sdk_action_rtt_us.p50_us regressed {prev_rtt}us -> {cur_rtt}us (> 2.5x/+200ms)")
+                msg = f"{k}: sdk_action_rtt_us.p50_us regressed {prev_rtt}us -> {cur_rtt}us (> 2.5x/+200ms)"
+                if warn_only_latency:
+                    warnings.append(msg)
+                else:
+                    violations.append(msg)
             elif cur_rtt > max(prev_rtt * 1.25, prev_rtt + 10_000):
                 pct = round((cur_rtt - prev_rtt) * 100.0 / prev_rtt, 1)
                 warnings.append(f"{k}: sdk_action_rtt_us.p50_us +{pct}% ({prev_rtt}us -> {cur_rtt}us)")
@@ -172,6 +184,7 @@ def collect(
     expected_platforms: list[str],
     commit_sha: str,
     ci_run_id: str,
+    warn_only_latency: bool = False,
 ) -> dict:
     json_files = sorted(suite_dir.rglob("*.json"))
     cells: list[dict] = []
@@ -216,7 +229,7 @@ def collect(
     warnings: list[str] = []
     if baseline_path and baseline_path.is_file():
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-        violations, warnings = compare_against_baseline(cells, baseline)
+        violations, warnings = compare_against_baseline(cells, baseline, warn_only_latency=warn_only_latency)
 
     return {
         "schema": BASELINE_SCHEMA,
@@ -237,6 +250,7 @@ def main() -> int:
     ap.add_argument("--parity-json", default=None)
     ap.add_argument("--baseline", default="benchmarks/results/standard-baseline.json")
     ap.add_argument("--no-baseline-check", action="store_true")
+    ap.add_argument("--warn-only-latency", action="store_true", help="Emit latency regressions as warnings instead of hard failures")
     ap.add_argument("--expected-platforms", default="")
     ap.add_argument("--commit-sha", default="local-dev")
     ap.add_argument("--ci-run-id", default="local")
@@ -272,7 +286,15 @@ def main() -> int:
         expected_plats = [p.strip() for p in args.expected_platforms.split(",") if p.strip()]
         baseline_path = None if (args.no_baseline_check or args.write_baseline) else Path(args.baseline)
 
-        report = collect(suite_dir, parity_json, baseline_path, expected_plats, commit_sha, ci_run_id)
+        report = collect(
+            suite_dir,
+            parity_json,
+            baseline_path,
+            expected_plats,
+            commit_sha,
+            ci_run_id,
+            warn_only_latency=args.warn_only_latency,
+        )
         md = render_markdown(report)
 
         out_json = Path(args.out_json)

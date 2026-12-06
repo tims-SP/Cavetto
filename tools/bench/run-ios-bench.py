@@ -41,8 +41,7 @@ def find_booted_or_available_iphone() -> str:
     return udid
 
 
-def build_ios_app(fw: str, pkg_root: Path, profile: str) -> tuple[Path, str]:
-    target = "aarch64-apple-ios-sim"
+def build_ios_app(fw: str, pkg_root: Path, profile: str, target: str = "aarch64-apple-ios-sim") -> tuple[Path, str]:
     env = os.environ.copy()
     env.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "16.0")
     hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
@@ -84,11 +83,31 @@ def build_ios_app(fw: str, pkg_root: Path, profile: str) -> tuple[Path, str]:
     plist_data["CFBundleIdentifier"] = bundle_id
     plist_data["CFBundleName"] = f"GpuiBench{cap}"
     plist_data["CFBundleDisplayName"] = f"GPUI Bench {cap}"
+    plist_data["MinimumOSVersion"] = "16.0"
+    plist_data["UIDeviceFamily"] = [1, 2]
+    if target == "aarch64-apple-ios":
+        plist_data["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
     with open(app_dir / "Info.plist", "wb") as fh:
         plistlib.dump(plist_data, fh)
 
     subprocess.check_call(["codesign", "--force", "--sign", "-", str(app_dir)])
     return app_dir, bundle_id
+
+
+def package_device_ipa(app_dir: Path, ipa_path: Path) -> Path:
+    import tempfile
+
+    ipa_path = ipa_path.resolve()
+    ipa_path.parent.mkdir(parents=True, exist_ok=True)
+    if ipa_path.exists():
+        ipa_path.unlink()
+    with tempfile.TemporaryDirectory(prefix="gpui-ipa-") as td:
+        payload_dir = Path(td) / "Payload"
+        payload_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(app_dir, payload_dir / app_dir.name, symlinks=True)
+        subprocess.check_call(["zip", "-qry", str(ipa_path), "Payload"], cwd=td)
+    assert ipa_path.is_file() and ipa_path.stat().st_size > 0, f"Empty IPA: {ipa_path}"
+    return ipa_path
 
 
 def run_ios_package(udid: str, app_dir: Path, bundle_id: str, fw: str, out_dir: Path, shot_dir: Path) -> dict:
@@ -155,6 +174,7 @@ def main() -> int:
     ap.add_argument("--profile", default="bench-release")
     ap.add_argument("--out-dir", default="results/perf-suite")
     ap.add_argument("--skip-hbc", action="store_true")
+    ap.add_argument("--package-device-ipas", action="store_true", help="Also build aarch64-apple-ios TrollStore .ipa packages")
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -170,11 +190,22 @@ def main() -> int:
     udid = find_booted_or_available_iphone()
     fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]
     for fw in fws:
-        app_dir, bundle_id = build_ios_app(fw, pkg_root, args.profile)
+        app_dir, bundle_id = build_ios_app(fw, pkg_root, args.profile, target="aarch64-apple-ios-sim")
         payload = run_ios_package(udid, app_dir, bundle_id, fw, out_dir, shot_dir)
         out_json = out_dir / f"ios-arm64-sim-{fw}.json"
         out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"IOS_PERF_PASS:ios:arm64-sim:{fw}:bytes={payload['artifact_bytes']}:cold_ms={payload['cold_start_ms']}:rss_kib={payload['peak_rss_kib']}")
+
+    if args.package_device_ipas:
+        dev_stage = Path("target/bench-packages/ios-arm64-device-stage")
+        ipa_dir = Path("target/bench-packages/ios-arm64-device")
+        dev_stage.mkdir(parents=True, exist_ok=True)
+        ipa_dir.mkdir(parents=True, exist_ok=True)
+        for fw in fws:
+            cap = fw.capitalize()
+            dev_app_dir, _ = build_ios_app(fw, dev_stage, args.profile, target="aarch64-apple-ios")
+            ipa_path = package_device_ipa(dev_app_dir, ipa_dir / f"GpuiBench{cap}.ipa")
+            print(f"IOS_DEVICE_IPA_BUILT:{ipa_path}:bytes={ipa_path.stat().st_size}")
     return 0
 
 

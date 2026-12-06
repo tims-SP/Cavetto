@@ -144,13 +144,13 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: '1.98.1'
-          target: aarch64-apple-ios-sim
+          target: aarch64-apple-ios-sim,aarch64-apple-ios
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: gpui-perf-macos-v1
           cache-on-failure: false
-      - name: Build & run 4 macOS Release binaries + 4 iOS Simulator Release .app bundles
+      - name: Build & run 4 macOS Release binaries + 4 iOS Simulator .app + 4 iOS Device TrollStore .ipa packages
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -161,10 +161,11 @@ jobs:
           "$bench_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           "$bench_venv/bin/python" tools/bench/build_bench_hbc.py --out-dir target/bench-hbc
           "$bench_venv/bin/python" tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc
-          "$bench_venv/bin/python" tools/bench/run-ios-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc
-          mkdir -p deliverables
+          "$bench_venv/bin/python" tools/bench/run-ios-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc --package-device-ipas
+          mkdir -p deliverables/ios-trollstore-ipas
           tar -czf deliverables/perf-macos-arm64.tar.gz -C target/bench-packages macos-arm64
           tar -czf deliverables/perf-ios-arm64-sim.tar.gz -C target/bench-packages ios-arm64-sim
+          cp target/bench-packages/ios-arm64-device/*.ipa deliverables/ios-trollstore-ipas/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

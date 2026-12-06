@@ -86,6 +86,12 @@ class TestCollectStandardBaseline(unittest.TestCase):
             rep_bad = MOD.collect(bad_dir, None, base_file, [], "sha3", "run3")
             self.assertGreaterEqual(len(rep_bad["violations"]), 2)
 
+            # warn_only_latency keeps matched_op_count violation hard while moving latency to warnings
+            rep_warn_lat = MOD.collect(bad_dir, None, base_file, [], "sha4", "run4", warn_only_latency=True)
+            self.assertEqual(len(rep_warn_lat["violations"]), 1)
+            self.assertIn("matched_op_count", rep_warn_lat["violations"][0])
+            self.assertGreaterEqual(len(rep_warn_lat["warnings"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

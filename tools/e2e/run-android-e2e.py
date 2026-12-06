@@ -219,6 +219,7 @@ def main() -> int:
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
     ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs packaged into app-release.apk")
+    ap.add_argument("--profile", default="release", choices=["debug", "release"])
     ap.add_argument("--steps", type=int, default=15)
     ap.add_argument("--replays", type=int, default=20)
     ap.add_argument("--apk", default=None, help="Prebuilt APK path (skips cargo-ndk/gradle build if supplied)")
@@ -258,6 +259,8 @@ def main() -> int:
         for a in pkg_abis:
             ndk_cmd.extend(["-t", a])
         ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "build", "-p", "gpui-android-dev-app", "--lib"])
+        if args.profile == "release":
+            ndk_cmd.append("--release")
         subprocess.check_call(ndk_cmd, env=build_env)
         ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
         for a in pkg_abis:

@@ -60,7 +60,7 @@ def find_booted_or_available_iphone() -> str:
     return udid
 
 
-def package_ios_app(exe_path: Path, app_dir: Path, bundle_id: str) -> None:
+def package_ios_app(exe_path: Path, app_dir: Path, bundle_id: str, device: bool = False) -> None:
     if app_dir.exists():
         shutil.rmtree(app_dir)
     app_dir.mkdir(parents=True, exist_ok=True)
@@ -73,10 +73,30 @@ def package_ios_app(exe_path: Path, app_dir: Path, bundle_id: str) -> None:
     plist_data["CFBundleIdentifier"] = bundle_id
     plist_data["CFBundleName"] = "GpuiIosDevApp"
     plist_data["CFBundleDisplayName"] = "GPUI Dev"
+    plist_data["MinimumOSVersion"] = "16.0"
+    plist_data["UIDeviceFamily"] = [1, 2]
+    if device:
+        plist_data["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
     with open(app_dir / "Info.plist", "wb") as fh:
         plistlib.dump(plist_data, fh)
 
     subprocess.check_call(["codesign", "--force", "--sign", "-", str(app_dir)])
+
+
+def package_device_ipa(app_dir: Path, ipa_path: Path) -> Path:
+    import tempfile
+
+    ipa_path = ipa_path.resolve()
+    ipa_path.parent.mkdir(parents=True, exist_ok=True)
+    if ipa_path.exists():
+        ipa_path.unlink()
+    with tempfile.TemporaryDirectory(prefix="gpui-ios-dev-ipa-") as td:
+        payload_dir = Path(td) / "Payload"
+        payload_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(app_dir, payload_dir / app_dir.name, symlinks=True)
+        subprocess.check_call(["zip", "-qry", str(ipa_path), "Payload"], cwd=td)
+    assert ipa_path.is_file() and ipa_path.stat().st_size > 0, f"Empty IPA: {ipa_path}"
+    return ipa_path
 
 
 def run_framework(
@@ -173,6 +193,8 @@ def main() -> int:
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
     ap.add_argument("--tls", action="store_true")
+    ap.add_argument("--profile", default="release", choices=["debug", "release"])
+    ap.add_argument("--build-device-ipa", default=None, help="Also build aarch64-apple-ios TrollStore .ipa at this path")
     ap.add_argument("--steps", type=int, default=15)
     ap.add_argument("--replays", type=int, default=20)
     ap.add_argument("--cli-bin", default=None)
@@ -197,8 +219,8 @@ def main() -> int:
             k, v = line.split("=", 1)
             build_env[k.strip()] = v.strip()
 
-    msg_out = subprocess.check_output(
-        [
+    def build_target_exe(target_triple: str) -> Path:
+        cargo_cmd = [
             "cargo",
             "build",
             "-p",
@@ -206,28 +228,37 @@ def main() -> int:
             "--bin",
             "gpui-ios-dev-app",
             "--target",
-            "aarch64-apple-ios-sim",
-            "--message-format=json-render-diagnostics",
-        ],
-        env=build_env,
-        text=True,
-    )
-    exe_path = None
-    for line in msg_out.splitlines():
-        if not line.strip().startswith("{"):
-            continue
-        ev = json.loads(line)
-        if (
-            ev.get("reason") == "compiler-artifact"
-            and ev.get("target", {}).get("name") == "gpui-ios-dev-app"
-            and ev.get("executable")
-        ):
-            exe_path = Path(ev["executable"])
-    assert exe_path and exe_path.is_file(), "Failed locating compiled gpui-ios-dev-app binary"
+            target_triple,
+        ]
+        if args.profile == "release":
+            cargo_cmd.append("--release")
+        cargo_cmd.append("--message-format=json-render-diagnostics")
+        msg_out = subprocess.check_output(cargo_cmd, env=build_env, text=True)
+        found = None
+        for line in msg_out.splitlines():
+            if not line.strip().startswith("{"):
+                continue
+            ev = json.loads(line)
+            if (
+                ev.get("reason") == "compiler-artifact"
+                and ev.get("target", {}).get("name") == "gpui-ios-dev-app"
+                and ev.get("executable")
+            ):
+                found = Path(ev["executable"])
+        assert found and found.is_file(), f"Failed locating compiled gpui-ios-dev-app binary for {target_triple}"
+        return found
 
     bundle_id = "dev.gpui.ios-dev-app"
+    if args.build_device_ipa:
+        dev_exe = build_target_exe("aarch64-apple-ios")
+        dev_app_dir = Path("target/ios-dev-app-device/GpuiIosDevApp.app")
+        package_ios_app(dev_exe, dev_app_dir, bundle_id, device=True)
+        ipa_path = package_device_ipa(dev_app_dir, Path(args.build_device_ipa))
+        print(f"IOS_DEV_IPA_BUILT:{ipa_path}:bytes={ipa_path.stat().st_size}")
+
+    exe_path = build_target_exe("aarch64-apple-ios-sim")
     app_dir = Path("target/ios-dev-app/GpuiIosDevApp.app")
-    package_ios_app(exe_path, app_dir, bundle_id)
+    package_ios_app(exe_path, app_dir, bundle_id, device=False)
 
     udid = find_booted_or_available_iphone()
     subprocess.check_call(["xcrun", "simctl", "install", udid, str(app_dir)])

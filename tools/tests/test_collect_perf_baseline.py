@@ -105,6 +105,26 @@ class TestCollectPerfBaseline(unittest.TestCase):
             self.assertEqual(len(violations), 1)
             self.assertIn("artifact_bytes bloated", violations[0])
 
+            # GC P50 spike (63ms -> 178ms) with stable min_us -> warning only; true min_us regression -> hard fail
+            gc_base = d / "gc-base.json"
+            c_base = make_cell("macos", "solid")
+            c_base["cases"][1]["js_scene"]["min_us"] = 45_000
+            c_base["cases"][1]["js_scene"]["p50_us"] = 63_500
+            gc_base.write_text(json.dumps({"cells": [c_base]}), encoding="utf-8")
+
+            c_gc = make_cell("macos", "solid")
+            c_gc["cases"][1]["js_scene"]["min_us"] = 46_000
+            c_gc["cases"][1]["js_scene"]["p50_us"] = 178_000
+            w_gc, v_gc = cpb.compare_against_baseline([c_gc], gc_base)
+            self.assertEqual(len(v_gc), 0)
+            self.assertEqual(len(w_gc), 1)
+
+            c_real = make_cell("macos", "solid")
+            c_real["cases"][1]["js_scene"]["min_us"] = 120_000
+            c_real["cases"][1]["js_scene"]["p50_us"] = 140_000
+            _, v_real = cpb.compare_against_baseline([c_real], gc_base)
+            self.assertEqual(len(v_real), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
