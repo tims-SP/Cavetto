@@ -84,6 +84,28 @@ The priority labels express dependency and leverage, not a commitment to impleme
 - Geometry and clipping are covered by visual tests.
 - The contract does not claim arbitrary SVG/CSS compatibility.
 
+**P0.5 — Expose existing text-rendering controls**
+- Audit the pinned GPUI `TextRenderingMode` and application-level setter.
+- Decide whether the setting belongs to application/Host configuration rather than per-node `VisualProps`; do not promise per-node text rasterization controls unless GPUI supports them.
+- Document platform recommendations and limitations, especially where subpixel rendering conflicts with transparency, transforms or compositing.
+
+**Acceptance**
+- The selected Host/application configuration reaches the real GPUI text system.
+- Supported modes and platform behavior are documented and tested.
+- The contract does not claim glyph blur, stroke or arbitrary per-node rasterization controls.
+
+**P0.6 — Audit existing transform and animation execution paths**
+- Trace existing GPUI `TransformationMatrix` usage and Cavetto's Scene/Host animation path end-to-end.
+- Separate single primitive transforms from retained subtree transforms; the latter remain in P1.8.
+- Trace `AnimationCommand` from mutation/Scene storage through `NodeHostState`, scheduling, interpolation and actual visual property updates.
+- Connect only properties that can be executed faithfully by the pinned Host; do not count stored animation commands as implemented animation.
+
+**Acceptance**
+- A source-backed matrix records each transform/animation property as reusable, Host mapping, incomplete execution or core gap.
+- At least one supported single-element transform and one basic animation are demonstrated in a real GPUI Host window, or the exact blocker and required API extension are recorded.
+- Start, pause, resume, cancel and finish behavior has deterministic tests for every action claimed as supported.
+- Subtree transform and transformed hit testing remain governed by P1.8.
+
 ### P1 — Shared rendering foundations
 
 **P1.1 — Offscreen render targets**
