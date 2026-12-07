@@ -2,6 +2,7 @@ name: Browser Engine Differential & Extreme Stress Benchmark
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'benchmarks/**'
       - 'crates/cavetto-bench-web/**'
@@ -136,7 +137,7 @@ jobs:
           python3 tools/patch_zed_android.py
           python3 -m unittest discover -s tools/tests -v
 
-          selected_profile="${{ inputs.profile || (github.event_name == 'pull_request' && 'pr-smoke') || (github.event_name == 'schedule' && 'nightly-stress') || 'full-matrix' }}"
+          selected_profile="${{ inputs.profile || (contains(github.event.pull_request.labels.*.name, 'full-bench') && 'full-and-stress') || (github.event_name == 'pull_request' && 'pr-smoke') || (github.event_name == 'schedule' && 'nightly-stress') || 'full-matrix' }}"
           if [[ "$selected_profile" == "pr-smoke" ]]; then
             ladder="1,10"
             bench_profile="pr-smoke"
@@ -175,7 +176,7 @@ jobs:
   macos-three-browsers-and-safari:
     name: macos-15-chrome-firefox-real-safari-and-native-hermes
     needs: build-hermes-wasm
-    if: github.event_name != 'pull_request' || inputs.profile == 'full-and-stress' || inputs.profile == 'full-matrix'
+    if: github.event_name != 'pull_request' || inputs.profile == 'full-and-stress' || inputs.profile == 'full-matrix' || contains(github.event.pull_request.labels.*.name, 'full-bench')
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -217,7 +218,7 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           python3 tools/patch_zed_macos.py
-          selected_profile="${{ inputs.profile || (github.event_name == 'schedule' && 'nightly-stress') || 'full-matrix' }}"
+          selected_profile="${{ inputs.profile || (contains(github.event.pull_request.labels.*.name, 'full-bench') && 'full-and-stress') || (github.event_name == 'schedule' && 'nightly-stress') || 'full-matrix' }}"
           bench_profile="full-matrix"
           t5_args=""
           if [[ "$selected_profile" == "nightly-stress" || "$selected_profile" == "full-and-stress" ]]; then
