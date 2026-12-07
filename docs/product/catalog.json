@@ -2816,7 +2816,8 @@
         "benchmarks/results/README.md",
         "GitHub Actions Run 47664606635 (5/5 jobs, 24/24 standalone Release packages across Linux/Web/macOS/iOS/Windows/Android x Solid/Svelte/Vue/React; T4=null)",
         "benchmarks/results/perf-baseline.json",
-        "benchmarks/results/PERFORMANCE_REPORT.md"
+        "benchmarks/results/PERFORMANCE_REPORT.md",
+        "GitHub Actions Run 47732716122 (4/4 jobs, 84 records across Linux Chrome/Firefox/Native-Hermes and macOS-15 Chrome/Firefox/Safari/Native-Hermes x native-js/hermes-wasm-hbc x Solid/Svelte/Vue/React + T5 stress limits; T4=null)"
       ],
       "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference."
     },
