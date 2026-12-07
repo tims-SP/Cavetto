@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns deterministic test preparation and controlled interventions (Fixtures, typed Stub/Fake/Spy/Fault-Injection dependency ports, registered Lifecycle/Observability/Intervention Hooks, Route Provider) and declarative Scenario IR authoring, independent replay, and regression promotion. The planned Motion extension reuses this boundary for virtual-clock control, timestamped Host input replay, frame-step barriers, and motion assertions; it is not a separate runner.
+Owns deterministic test preparation and controlled interventions (Fixtures, typed Stub/Fake/Spy/Fault-Injection dependency ports, registered Lifecycle/Observability/Intervention Hooks, Route Provider) and declarative Scenario IR authoring, independent replay, and regression promotion. It also owns the test semantics consumed by the planned Coverage Ledger and generative-testing integration. The planned Motion extension reuses this boundary for virtual-clock control, timestamped Host input replay, frame-step barriers, and motion assertions; it is not a separate runner.
 
 ## 2. Explicit Non-Goals
 
@@ -29,10 +29,13 @@ Owns deterministic test preparation and controlled interventions (Fixtures, type
 
 ### Scenario Authoring & Replay
 - `FTR-TST-005`: Declarative Scenario IR, trace-to-scenario authoring, independent multi-outcome assertions, and regression promotion (`D6`, `P8`).
+- `FTR-TST-006`: Coverage Ledger projection and generative test integration (property/model testing, mutation testing, combinatorial profiles, differential scenarios and Agent-guided gap closure). This is a planned integration, not an embedded Test Runner.
 
 ## 4. Authoritative Contracts & References
 
 - [`DEV_RUNTIME_DESIGN.md`](../../DEV_RUNTIME_DESIGN.md)
+- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
+- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
 - [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](../../GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - [`ITERATIVE_TESTING_AND_DEBUGGING.md`](../../ITERATIVE_TESTING_AND_DEBUGGING.md)
