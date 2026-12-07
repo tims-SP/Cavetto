@@ -503,6 +503,31 @@ A target binding identifies a semantic target (node, transition group/surface, o
 
 Motion control, value evaluation, target binding, and composition are separate responsibilities in one Motion Graph. They are orthogonal roles, not mutually exclusive animation types. A single transition may combine a State Machine, a Timeline, one or more Signal Drivers, several Evaluators, multiple targets, and explicit mixing rules.
 
+The complete model has four orthogonal axes:
+
+| Axis | Question | Main constructs |
+|---|---|---|
+| **Control** | When does motion activate, and what drives its progress or state? | Timeline Controller, State Machine Controller, Signal Drivers |
+| **Evaluation** | How are values or geometry calculated? | Keyframes, Tween/Easing, Spring/Decay, procedural evaluators, layout/path/constraint solvers, asset adapters |
+| **Target binding** | Which object and typed output are affected? | Logical node, transition participant/group, renderer resource, typed property channel |
+| **Composition** | How are concurrent motions organized and resolved? | Sequence/Parallel/Stagger, nested graphs, Blend, Property Mixer, explicit ownership |
+
+These axes form one composable graph and one Runtime, not four engines. The three control mechanisms are broad control patterns, **not an exhaustive taxonomy of animation types**. A specialized phenomenon such as particles, fluid motion, skeletal animation, path morphing, or a material effect is represented by an appropriate evaluator/solver or asset/render adapter, then driven and composed through the same graph. Conversely, any evaluator can be time-driven, state-activated, or signal-driven where its contract permits.
+
+~~~text
+Clock / Events / External Signals
+              |
+       Controllers / Drivers
+              |
+       Evaluators / Solvers
+              |
+         Target Bindings
+              |
+    Composition / Property Mixer
+              |
+     Effective Presentation Values
+~~~
+
 #### 6.3.1 Control mechanisms
 
 The three primary control mechanisms are:
@@ -518,6 +543,10 @@ Interactive Drivers are Signal Drivers whose source is user or platform interact
 High-frequency signals must enter through the Host/Runtime-owned input path and be consumed by the Rust Motion Runtime. Discrete application changes may update typed bindings at commit boundaries. They must not be routed through per-frame Hermes or Dev Runtime RPC.
 
 A Timeline Controller is **not** itself a Signal Driver or an interpolation algorithm. It coordinates time and child activation. It may use the shared Runtime clock, or its progress may be explicitly driven/scrubbed by a Signal Driver. A State Machine Controller is also not an Evaluator: it chooses state and activation policy but does not calculate intermediate property values.
+
+A Motion State Machine owns only the motion/interaction states and transitions declared for its graph. It may consume application state changes and events, but it does not become the authority for application business state, navigation state, or component data. Those remain owned by the application; the adapter exposes typed state inputs and events to the Motion graph.
+
+Discrete event triggers (for example `pressed`, `dismiss-requested`, `load-completed`, or `navigation-committed`) enter as typed State Machine inputs or explicit graph events. They do not require a fourth top-level control engine. Continuous values (for example drag progress, scroll offset, audio envelope, or system back progress) enter through Signal Drivers.
 
 These mechanisms are composable rather than exclusive. For example, a gesture can drive timeline progress; a State Machine can choose between expanded and collapsed timelines; a timeline can sequence several evaluators; and a state change can retarget a Spring while preserving its current velocity.
 
@@ -575,7 +604,7 @@ The same graph can be reversed during a drag, cancelled on release, or retargete
 
 #### 6.3.5 Coverage boundary and extension rule
 
-These roles cover the control and execution patterns needed by the H01–H20 interactive UI transition matrix. They do not imply that one generic interpolator can represent every visual phenomenon. Particle systems, fluid simulations, custom materials, skeletal rigs, or complex animated assets may require a specialized evaluator, solver, renderer capability, or asset-runtime adapter.
+These roles cover the control and execution patterns needed by the H01–H20 interactive UI transition matrix, but they do **not** claim that Timeline, State Machine, and Signal Driver alone implement every animation phenomenon. Particle systems, fluid simulations, procedural noise, custom materials, skeletal rigs/IK, path morphing, text/glyph effects, and complex animated assets may require a specialized evaluator, solver, renderer capability, or asset-runtime adapter. Such mechanisms are evaluation/target capabilities, not new competing control engines by default.
 
 Add a specialized mechanism only when a concrete target behavior requires it. It must declare typed inputs/outputs, lifecycle and determinism rules, resource bounds, renderer capability requirements, and evidence behavior, and it must integrate with the same Motion Graph, Property Mixer, Host presentation path, and DevTools evidence model. Do not create a parallel scheduler, target tree, or test runtime. Unsupported behavior remains explicit rather than being approximated as a semantically different animation.
 
@@ -1071,7 +1100,7 @@ These references inform the architecture; they are not dependencies approved for
 5. Transition Session owns cross-node, cross-subtree, and page/surface transition lifetime.
 6. Presentation Scene is a derived render-oriented projection, not a second UI tree. It contains ordinary node references and temporary proxies.
 7. Shared Element, Shared Bounds, Container Transform, page transitions, and Layout/FLIP are different transition policies built on the same Domain, Session, layout snapshot, and Presentation infrastructure.
-8. Motion Graph separates Timeline/State Machine Controllers, continuous Signal Drivers, value Evaluators and geometry-aware Solvers, typed Target Bindings, temporal Composition, and the Property Mixer. Timeline is not a Driver; Keyframes are value-track data/evaluation, not a Timeline. These roles compose in one graph rather than becoming separate engines.
+8. Motion Graph uses four orthogonal axes: Control (Timeline Controller, State Machine Controller, Signal Drivers), Evaluation (typed value evaluators and specialized geometry/physics/procedural solvers), Target Binding (logical nodes, transition participants, resources, and typed property channels), and Composition (temporal graph composition plus Property Mixer). The three control mechanisms are not an exhaustive animation taxonomy. Timeline is not a Driver; Keyframes are value-track data/evaluation, not a Timeline; a Motion State Machine does not own application business state. These roles compose in one graph rather than becoming separate engines.
 9. Typed Property Channels provide deterministic ownership and composition. Retargeting and interruption preserve meaningful current value and velocity.
 10. Layout-affecting values, presentation transforms, paint/compositor effects, geometry/clip, and content-specific animation use distinct Host application stages.
 11. GPUI rendering and hit testing share effective presentation geometry. Renderer capabilities and platform limitations are explicit.
