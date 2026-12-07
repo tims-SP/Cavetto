@@ -240,12 +240,17 @@ def launch_and_wait_browser(
                 )
             elif browser == "safari":
                 # Clear Safari saved state to prevent modal crash-restore prompts on macOS
-                subprocess.run(["defaults", "write", "com.apple.Safari", "ApplePersistenceIgnoreState", "-bool", "YES"], capture_output=True, timeout=5)
+                try:
+                    subprocess.run(["defaults", "write", "com.apple.Safari", "ApplePersistenceIgnoreState", "-bool", "YES"], capture_output=True, timeout=5)
+                except Exception:
+                    pass
                 saved_state = Path.home() / "Library/Saved Application State/com.apple.Safari.savedState"
                 if saved_state.exists():
                     shutil.rmtree(saved_state, ignore_errors=True)
-                subprocess.run(["osascript", "-e", 'tell application "Safari" to quit'], capture_output=True, timeout=5)
-                subprocess.run(["pkill", "-x", "Safari"], capture_output=True, timeout=5)
+                try:
+                    subprocess.run(["pkill", "-x", "Safari"], capture_output=True, timeout=5)
+                except Exception:
+                    pass
                 time.sleep(0.5)
                 proc = subprocess.Popen(["open", "-a", "Safari", url], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -266,9 +271,13 @@ def launch_and_wait_browser(
             return payload
         finally:
             if browser == "safari":
-                r = subprocess.run(["osascript", "-e", 'tell application "Safari" to close every window'], capture_output=True, timeout=5)
-                if r.returncode != 0:
+                try:
                     subprocess.run(["pkill", "-x", "Safari"], capture_output=True, timeout=5)
+                except Exception:
+                    pass
+                saved_state = Path.home() / "Library/Saved Application State/com.apple.Safari.savedState"
+                if saved_state.exists():
+                    shutil.rmtree(saved_state, ignore_errors=True)
             elif proc is not None:
                 proc.terminate()
                 try:
