@@ -29,7 +29,7 @@ Upper-layer work that should not block the Host roadmap: static noise overlays, 
 The first task is the evidence-based pinned-GPUI capability audit. For every item, distinguish GPUI-native support, Host mapping gaps, and genuine backend/core gaps before implementation. See the roadmap for task-level scope, dependencies, acceptance criteria and verification strategy. Promote only independently testable capabilities into permanent catalog Features; do not create one Feature per filter or helper.
 ## Motion Engine & DevTools Motion
 
-See [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). This is a cross-domain candidate group, not a separate product or test runtime.
+See [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). This is a cross-domain candidate group, not a separate product or test runtime. Motion declarations live beside normal application source; the existing project Build Toolchain validates and compiles them into the same immutable Application Build Artifact as JS/HBC and resources. Runtime activation, App Generation, testing, Trace, Evidence, and source mapping all follow the existing application/DevTools lifecycle. There is no separate Motion workspace, compiler service, package activation lifecycle, or Motion-only test runner.
 
 Ownership boundaries:
 
