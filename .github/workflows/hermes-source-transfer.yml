@@ -1,0 +1,49 @@
+name: Temporary Hermes v100 source transfer
+
+on:
+  push:
+    branches:
+      - tmp/hermes-source-transfer-20261207
+    paths:
+      - .github/workflows/hermes-source-transfer.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned Hermes source
+        uses: actions/checkout@v4
+        with:
+          repository: meta/hermes
+          ref: d864d3f09d10e8aebe429715eeed5a4d7edf114d
+          path: hermes-source
+          persist-credentials: false
+
+      - name: Create source archive and integrity metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=d864d3f09d10e8aebe429715eeed5a4d7edf114d
+          actual="$(git -C hermes-source rev-parse HEAD)"
+          test "$actual" = "$expected"
+          git -C hermes-source archive --format=tar "$actual" | gzip -n -9 > hermes-v100-source.tar.gz
+          printf '%s\n' "$actual" > SOURCE_COMMIT.txt
+          sha256sum hermes-v100-source.tar.gz > SHA256SUMS
+          du -h hermes-v100-source.tar.gz
+          cat SOURCE_COMMIT.txt SHA256SUMS
+
+      - name: Upload source archive as a transferable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hermes-v100-source
+          path: |
+            hermes-v100-source.tar.gz
+            SOURCE_COMMIT.txt
+            SHA256SUMS
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
