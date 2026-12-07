@@ -162,9 +162,11 @@ mod wasm_bench {
             let rt = guard
                 .as_ref()
                 .ok_or_else(|| JsValue::from_str("cavetto_bench_web_start not called"))?;
+            let t_apply0 = now();
             let ops_before;
             let ops_after;
             let rev;
+            let nodes;
             {
                 let mut sc = rt.scene.borrow_mut();
                 ops_before = sc.operations();
@@ -172,13 +174,33 @@ mod wasm_bench {
                     .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch: {e}")))?;
                 ops_after = sc.operations();
                 rev = sc.revision();
+                nodes = sc.nodes().len();
             }
+            let scene_apply_us = ((now() - t_apply0).max(0.0) * 1000.0).round();
             let _ = rt.wake_tx.try_send(());
             Ok(json!({
                 "ops": ops_after.saturating_sub(ops_before),
                 "rev": rev,
+                "nodes": nodes,
+                "scene_apply_us": scene_apply_us,
             })
             .to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_bench_web_reset() -> Result<(), JsValue> {
+        WEB_BENCH.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_bench_web_start not called"))?;
+            {
+                let mut sc = rt.scene.borrow_mut();
+                *sc = Scene::default();
+            }
+            let _ = rt.wake_tx.try_send(());
+            Ok(())
         })
     }
 

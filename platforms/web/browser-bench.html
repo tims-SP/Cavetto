@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Cavetto Browser Differential & Extreme Stress Benchmark</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #09090b; color: #e4e4e7; font-family: monospace; overflow: hidden; }
+    canvas { width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>
+<script type="module">
+const bootT0 = performance.now();
+const params = new URLSearchParams(location.search);
+const SUITE = params.get("suite") || "b1";
+const MODE = params.get("mode") || "native-js";
+const FW = params.get("fw") || "none";
+const PROFILE = params.get("profile") || "normal";
+const BROWSER_NAME = params.get("browser") || "chrome";
+const BROWSER_OS = params.get("os") || "linux";
+const BROWSER_ARCH = params.get("arch") || "x86_64";
+const T5_CASE_RAW = params.get("t5_case") || "";
+
+const REPORT_URL = "/__bench_report";
+const PROGRESS_URL = "/__stress_progress";
+
+function detectHostEngine(name) {
+  if (name === "chrome") return "v8";
+  if (name === "firefox") return "spidermonkey";
+  if (name === "safari") return "jsc";
+  return "hermes";
+}
+
+function summarizeUs(samples) {
+  if (!samples.length) {
+    return { samples: 0, min_us: 0, p50_us: 0, p90_us: 0, p95_us: 0, p99_us: 0, max_us: 0, mean_us: 0, stddev_us: 0, cv_pct: 0 };
+  }
+  const s = [...samples].sort((a, b) => a - b);
+  const pct = (p) => s[Math.min(s.length - 1, Math.round((s.length - 1) * p))];
+  const mean = s.reduce((a, b) => a + b, 0) / s.length;
+  const variance = s.reduce((a, b) => a + (b - mean) ** 2, 0) / s.length;
+  const stddev = Math.sqrt(variance);
+  const cv = mean > 0 ? (stddev / mean) * 100 : 0;
+  return {
+    samples: s.length,
+    min_us: Math.round(s[0] * 10) / 10,
+    p50_us: Math.round(pct(0.5) * 10) / 10,
+    p90_us: Math.round(pct(0.9) * 10) / 10,
+    p95_us: Math.round(pct(0.95) * 10) / 10,
+    p99_us: Math.round(pct(0.99) * 10) / 10,
+    max_us: Math.round(s[s.length - 1] * 10) / 10,
+    mean_us: Math.round(mean * 10) / 10,
+    stddev_us: Math.round(stddev * 10) / 10,
+    cv_pct: Math.round(cv * 10) / 10,
+  };
+}
+
+let longTaskCount = 0;
+let longTaskSupported = false;
+try {
+  if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("longtask")) {
+    longTaskSupported = true;
+    const obs = new PerformanceObserver((list) => {
+      longTaskCount += list.getEntries().length;
+    });
+    obs.observe({ entryTypes: ["longtask"] });
+  }
+} catch (_e) {}
+
+function readBrowserMemoryBytes() {
+  if (typeof performance !== "undefined" && performance.memory && typeof performance.memory.usedJSHeapSize === "number") {
+    return { bytes: performance.memory.usedJSHeapSize, source: "performance.memory.usedJSHeapSize" };
+  }
+  return { bytes: null, source: "unsupported" };
+}
+
+async function postProgress(data) {
+  try {
+    await fetch(PROGRESS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+  } catch (_e) {}
+}
+
+const manifestResp = await fetch("./manifest.json");
+const MANIFEST = await manifestResp.json();
+
+// Shared GPUI Web Host state (lazily started when suite requires GPUI)
+let gpuiMod = null;
+let gpuiStarted = false;
+let frameSeq = 0;
+let firstFrameMs = null;
+let lastPaintBodyUs = 0;
+let frameWaiters = [];
+let currentBatchOps = 0;
+let currentSceneApplyUs = 0;
+let currentTransferUs = 0;
+let currentHostBoundaryCalls = 0;
+
+globalThis.__cavettoWebBenchOnEvents = () => {};
+globalThis.__cavettoWebBenchOnFrame = (seq, _rev, renderBodyMs) => {
+  frameSeq = Number(seq);
+  lastPaintBodyUs = Math.round(Number(renderBodyMs) * 1000);
+  if (firstFrameMs === null) {
+    firstFrameMs = Math.round((performance.now() - bootT0) * 100) / 100;
+  }
+  const waiters = frameWaiters;
+  frameWaiters = [];
+  for (const w of waiters) w(performance.now());
+};
+
+function waitNextFrame(timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(performance.now()), timeoutMs);
+    frameWaiters.push((ts) => {
+      clearTimeout(t);
+      resolve(ts);
+    });
+  });
+}
+
+async function ensureGpuiStarted() {
+  if (gpuiStarted) return;
+  gpuiMod = await import("./cavetto_bench_web.js");
+  await gpuiMod.default();
+  gpuiMod.cavetto_bench_web_start(window.innerWidth || 1280, window.innerHeight || 800);
+  gpuiStarted = true;
+}
+
+function commitBatchThroughGpui(batchJson) {
+  const tTransfer0 = performance.now();
+  const arr = JSON.parse(batchJson);
+  if (!arr.length) return 0;
+  const res = JSON.parse(gpuiMod.cavetto_bench_web_commit_batch(batchJson));
+  const totalCommitUs = Math.max(0, (performance.now() - tTransfer0) * 1000);
+  const applyUs = Number(res.scene_apply_us || 0);
+  currentBatchOps += Number(res.ops || arr.length);
+  currentSceneApplyUs += applyUs;
+  currentTransferUs += Math.max(0, totalCommitUs - applyUs);
+  currentHostBoundaryCalls += 1;
+  return 0;
+}
+
+// Hermes WASM Adapter (strictly isolated from Native JS)
+let hermesMod = null;
+let wasmCompileMs = null;
+let wasmInitMs = null;
+let peakHermesHeapBytes = 0;
+let peakWasmMemBytes = 0;
+let peakBrowserMemBytes = 0;
+let browserMemSource = "unsupported";
+const asyncWaiters = new Map();
+globalThis.__cavettoAsyncDone = (tag, payload) => {
+  const fn = asyncWaiters.get(tag);
+  if (fn) {
+    asyncWaiters.delete(tag);
+    fn(payload);
+  }
+};
+
+function sampleAllMemory(vmHandle = null) {
+  const bm = readBrowserMemoryBytes();
+  if (bm.bytes !== null) {
+    browserMemSource = bm.source;
+    if (bm.bytes > peakBrowserMemBytes) peakBrowserMemBytes = bm.bytes;
+  }
+  if (gpuiMod && typeof gpuiMod.cavetto_bench_web_memory_kib === "function") {
+    const kb = Number(gpuiMod.cavetto_bench_web_memory_kib()) * 1024;
+    if (kb > peakWasmMemBytes) peakWasmMemBytes = kb;
+  }
+  if (hermesMod && vmHandle !== null) {
+    const raw = hermesMod.ccall("cavetto_hermes_wasm_heap_stats", "string", ["number"], [vmHandle]);
+    try {
+      const st = JSON.parse(raw);
+      const h = Number(st.hermes_allocatedBytes || st.hermes_heapSize || 0);
+      const w = Number(st.wasm_linear_memory_bytes || 0);
+      if (h > peakHermesHeapBytes) peakHermesHeapBytes = h;
+      if (w > peakWasmMemBytes) peakWasmMemBytes = w;
+    } catch (_e) {}
+  }
+}
+
+async function ensureHermesWasmLoaded() {
+  if (hermesMod) return hermesMod;
+  const tCompile0 = performance.now();
+  const { default: CreateCavettoHermesWasm } = await import("./hermes.js");
+  wasmCompileMs = Math.round((performance.now() - tCompile0) * 100) / 100;
+  const tInit0 = performance.now();
+  const activeTimers = new Map();
+  globalThis.__cavettoHermesWasmOnEmit = (_h, jsonStr) => {
+    if (gpuiStarted) return commitBatchThroughGpui(jsonStr);
+    return 0;
+  };
+  globalThis.__cavettoHermesWasmOnEmitBinary = () => 0;
+  globalThis.__cavettoHermesWasmOnConsole = () => {};
+  globalThis.__cavettoHermesWasmScheduleTimer = (h, id, delayMs) => {
+    const tid = setTimeout(() => {
+      activeTimers.delete(id);
+      hermesMod.ccall("cavetto_hermes_wasm_fire_timer", "string", ["number", "number"], [h, id]);
+    }, delayMs);
+    activeTimers.set(id, tid);
+    return id;
+  };
+  globalThis.__cavettoHermesWasmClearTimer = (_h, id) => {
+    const tid = activeTimers.get(id);
+    if (tid !== undefined) {
+      clearTimeout(tid);
+      activeTimers.delete(id);
+    }
+  };
+  globalThis.__cavettoHermesWasmScheduleRaf = (h, id) => {
+    requestAnimationFrame((ts) => {
+      hermesMod.ccall("cavetto_hermes_wasm_fire_raf", "string", ["number", "number", "number"], [h, id, ts]);
+    });
+    return id;
+  };
+  globalThis.__cavettoHermesWasmOnAsyncDone = (_h, tag, payload) => {
+    const fn = asyncWaiters.get(tag);
+    if (fn) {
+      asyncWaiters.delete(tag);
+      fn(payload);
+    }
+  };
+  globalThis.__cavettoHermesWasmOnResetScene = () => {
+    if (gpuiStarted && gpuiMod) gpuiMod.cavetto_bench_web_reset();
+  };
+
+  hermesMod = await CreateCavettoHermesWasm({ locateFile: (n) => "./" + n });
+  wasmInitMs = Math.round((performance.now() - tInit0) * 100) / 100;
+  return hermesMod;
+}
+
+function waitAsyncTag(tag, timeoutMs = 60000) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      asyncWaiters.delete(tag);
+      reject(new Error(`Timeout waiting for async tag '${tag}'`));
+    }, timeoutMs);
+    asyncWaiters.set(tag, (payload) => {
+      clearTimeout(t);
+      resolve(payload);
+    });
+  });
+}
+
+async function fetchBytes(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status} fetching ${url}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+function evalHbcInVm(vmHandle, bytes) {
+  const ptr = hermesMod._malloc(bytes.length);
+  hermesMod.HEAPU8.set(bytes, ptr);
+  try {
+    const raw = hermesMod.ccall("cavetto_hermes_wasm_eval_hbc", "string", ["number", "number", "number"], [vmHandle, ptr, bytes.length]);
+    return JSON.parse(raw);
+  } finally {
+    hermesMod._free(ptr);
+  }
+}
+
+async function runNativeJsEval(jsUrl) {
+  const text = await (await fetch(jsUrl)).text();
+  (0, eval)(text);
+}
+
+// Execute B1 Microbenchmarks
+async function runB1Suite(isSmoke) {
+  const art = MANIFEST.artifacts["b1_micro"];
+  const cfg = isSmoke ? { warmup: 2, rounds: 3, samplesPerRound: 4, scale: 0.4 } : { warmup: 10, rounds: 7, samplesPerRound: 12, scale: 1.0 };
+
+  if (MODE === "native-js") {
+    const coldStarts = [];
+    for (let i = 0; i < (isSmoke ? 3 : 10); i++) {
+      const t0 = performance.now();
+      await runNativeJsEval("./" + art.js_file);
+      coldStarts.push(performance.now() - t0);
+    }
+    const syncRes = JSON.parse(globalThis.__cavettoB1RunSync(cfg));
+    const promRes = JSON.parse(await globalThis.__cavettoB1RunPromises({ rounds: cfg.rounds, scale: cfg.scale }));
+    syncRes.subcases.promise_microtasks = promRes;
+    sampleAllMemory(null);
+    return {
+      source_meta: { js_bundle_sha256: art.js_sha256, hbc_sha256: null, workload_sha256: art.js_sha256 },
+      proof: syncRes.proof,
+      vm_init_ms: 0,
+      hbc_load_ms: 0,
+      cold_start_ms: Math.round(coldStarts[0] * 100) / 100,
+      gc_pause_us: null,
+      gc_source: "unsupported",
+      subcases: syncRes.subcases,
+      checksum: syncRes.checksum,
+      total_ops: syncRes.total_ops + promRes.ops,
+    };
+  } else {
+    await ensureHermesWasmLoaded();
+    const hbcBytes = await fetchBytes("./" + art.hbc_file);
+    const vmInitSamples = [];
+    const hbcLoadSamples = [];
+    const coldCount = isSmoke ? 3 : 10;
+    for (let i = 0; i < coldCount; i++) {
+      const tVm0 = performance.now();
+      const h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+      vmInitSamples.push(performance.now() - tVm0);
+      const tLoad0 = performance.now();
+      const ev = evalHbcInVm(h, hbcBytes);
+      hbcLoadSamples.push(performance.now() - tLoad0);
+      if (!ev.ok) throw new Error("Hermes eval_hbc failed: " + ev.error);
+      hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [h]);
+    }
+    const h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+    const ev = evalHbcInVm(h, hbcBytes);
+    if (!ev.ok) throw new Error("Hermes eval_hbc failed: " + ev.error);
+    const syncRaw = hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoB1RunSync", JSON.stringify(cfg)]);
+    const syncWrap = JSON.parse(syncRaw);
+    if (!syncWrap.ok) throw new Error("Hermes B1 sync failed: " + syncWrap.error);
+    const syncRes = JSON.parse(syncWrap.result);
+
+    const pWait = waitAsyncTag("b1_promises", 60000);
+    const pCall = JSON.parse(hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoB1RunPromises", JSON.stringify({ rounds: cfg.rounds, scale: cfg.scale })]));
+    if (!pCall.ok) throw new Error("Hermes B1 promise failed: " + pCall.error);
+    const promRes = JSON.parse(await pWait);
+    syncRes.subcases.promise_microtasks = promRes;
+
+    const gcWrap = JSON.parse(hermesMod.ccall("cavetto_hermes_wasm_collect_garbage", "string", ["number"], [h]));
+    sampleAllMemory(h);
+    hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [h]);
+
+    return {
+      source_meta: { js_bundle_sha256: art.js_sha256, hbc_sha256: art.hbc_sha256, workload_sha256: art.hbc_sha256 },
+      proof: ev.proof,
+      vm_init_ms: Math.round(vmInitSamples[0] * 100) / 100,
+      hbc_load_ms: Math.round(hbcLoadSamples[0] * 100) / 100,
+      cold_start_ms: Math.round(((wasmCompileMs || 0) + (wasmInitMs || 0) + vmInitSamples[0] + hbcLoadSamples[0]) * 100) / 100,
+      gc_pause_us: gcWrap.ok ? Math.round(gcWrap.gc_pause_us * 10) / 10 : null,
+      gc_source: "hermes.instrumentation.collectGarbage",
+      subcases: syncRes.subcases,
+      checksum: syncRes.checksum,
+      total_ops: syncRes.total_ops + promRes.ops,
+    };
+  }
+}
+
+// Execute B2 + B3 (Framework + Matched Equal-Op + Reorder + GPUI Pipeline Attribution)
+async function runB2B3Suite(isSmoke) {
+  await ensureGpuiStarted();
+  const fwName = FW === "none" ? "solid" : FW;
+  const fwArt = MANIFEST.artifacts[`bench-${fwName}`];
+  const extArt = MANIFEST.artifacts["b2_matched_and_reorder"];
+
+  let h = null;
+  let vmInitMs = 0;
+  let hbcLoadMs = 0;
+  let proof = { engine: "native-js", bytecodeVersion: null, inHermesRuntime: false };
+
+  if (MODE === "native-js") {
+    globalThis.cavettoEmit = (batchJson) => commitBatchThroughGpui(batchJson);
+    const tLoad0 = performance.now();
+    await runNativeJsEval("./" + fwArt.js_file);
+    await Promise.resolve();
+    globalThis.__cavettoTick?.();
+    hbcLoadMs = Math.round((performance.now() - tLoad0) * 100) / 100;
+  } else {
+    await ensureHermesWasmLoaded();
+    const tVm0 = performance.now();
+    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+    vmInitMs = Math.round((performance.now() - tVm0) * 100) / 100;
+    const hbcBytes = await fetchBytes("./" + fwArt.hbc_file);
+    const tLoad0 = performance.now();
+    const ev = evalHbcInVm(h, hbcBytes);
+    hbcLoadMs = Math.round((performance.now() - tLoad0) * 100) / 100;
+    if (!ev.ok) throw new Error("Hermes FW HBC failed: " + ev.error);
+    proof = ev.proof;
+    hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoTick", ""]);
+  }
+
+  if (frameSeq === 0) await waitNextFrame(10000);
+  sampleAllMemory(h);
+
+  async function runStep(caseName, seq, waitFrame = true) {
+    currentBatchOps = 0;
+    currentSceneApplyUs = 0;
+    currentTransferUs = 0;
+    currentHostBoundaryCalls = 0;
+    const fWait = waitFrame ? waitNextFrame(5000) : null;
+    const t0 = performance.now();
+    let jsExecUs = 0;
+    if (MODE === "native-js") {
+      globalThis.__cavettoDispatchEvent([{ event_type: "__cavetto_bench_step", text: caseName, sequence: seq }]);
+      await Promise.resolve();
+      await Promise.resolve();
+      globalThis.__cavettoTick?.();
+      jsExecUs = Math.max(0, (performance.now() - t0) * 1000 - currentSceneApplyUs - currentTransferUs);
+    } else {
+      const r = JSON.parse(hermesMod.ccall("cavetto_hermes_wasm_call_step", "string", ["number", "string", "number"], [h, caseName, seq]));
+      if (!r.ok) throw new Error(`Hermes step ${caseName} failed: ${r.error}`);
+      jsExecUs = Math.max(0, (performance.now() - t0) * 1000 - currentSceneApplyUs - currentTransferUs);
+    }
+    const t1 = performance.now();
+    const t3 = waitFrame ? await fWait : t1;
+    const t01 = Math.max(0, Math.round((t1 - t0) * 1000));
+    const t03 = Math.max(t01, Math.round((t3 - t0) * 1000));
+    const t23 = Math.min(lastPaintBodyUs, t03);
+    const t12 = Math.max(0, t03 - t01 - t23);
+    return {
+      ops: currentBatchOps,
+      js_exec_us: Math.round(jsExecUs),
+      transfer_us: Math.round(currentTransferUs),
+      scene_apply_us: Math.round(currentSceneApplyUs),
+      host_calls: currentHostBoundaryCalls,
+      t01, t12, t23, t03,
+    };
+  }
+
+  async function measureCase(caseId, warmup, iters, setupFn) {
+    for (let w = 0; w < warmup; w++) {
+      if (setupFn) await setupFn(w);
+      await runStep(caseId, 10000 + w, true);
+    }
+    const jsS = [], xferS = [], applyS = [], qS = [], pS = [], totS = [];
+    let totalOps = 0;
+    for (let i = 0; i < iters; i++) {
+      if (setupFn) await setupFn(warmup + i);
+      const r = await runStep(caseId, i + 1, true);
+      totalOps += r.ops;
+      jsS.push(r.js_exec_us);
+      xferS.push(r.transfer_us);
+      applyS.push(r.scene_apply_us);
+      qS.push(r.t12);
+      pS.push(r.t23);
+      totS.push(r.t03);
+      sampleAllMemory(h);
+    }
+    return {
+      case_id: caseId,
+      op_count_per_step: iters > 0 ? Math.floor(totalOps / iters) : 0,
+      total_ops: totalOps,
+      js_exec_us: summarizeUs(jsS),
+      transfer_us: summarizeUs(xferS),
+      scene_apply_us: summarizeUs(applyS),
+      queue_wait_us: summarizeUs(qS),
+      gpui_render_us: summarizeUs(pS),
+      frame_total_us: summarizeUs(totS),
+    };
+  }
+
+  const it = isSmoke ? 3 : 7;
+  const cases = {};
+  cases.create_1k = await measureCase("create_1k", 2, it, (i) => runStep("clear_rows", i, true));
+  cases.replace_1k = await measureCase("replace_1k", 2, it, null);
+  cases.partial_update_10th = await measureCase("partial_update_10th", 2, it, null);
+  cases.select_row = await measureCase("select_row", 2, it, null);
+  cases.swap_rows = await measureCase("swap_rows", 2, it, null);
+  cases.append_1k = await measureCase("append_1k", 2, it, async (i) => {
+    await runStep("clear_rows", 100 + i, true);
+    await runStep("create_1k", 100 + i, true);
+  });
+  cases.clear_rows = await measureCase("clear_rows", 2, it, (i) => runStep("create_1k", 200 + i, true));
+  await runStep("clear_rows", 300, true);
+  cases.uikit_theme_toggle = await measureCase("uikit_theme_toggle", 2, it + 4, null);
+
+  // immediate_burst_120
+  const burstSteps = isSmoke ? 30 : 120;
+  let burstOps = 0;
+  const bT0 = performance.now();
+  const lastF = waitNextFrame(5000);
+  for (let b = 1; b <= burstSteps; b++) {
+    const r = await runStep("burst_step", b, false);
+    burstOps += r.ops;
+  }
+  const burstJsUs = Math.round((performance.now() - bT0) * 1000);
+  const burstEnd = await lastF;
+  const burstFlushUs = Math.max(burstJsUs, Math.round((burstEnd - bT0) * 1000));
+
+  // Also load B2/B3 Matched Equal-Operation Control & 1000-row Reorder in a fresh VM/scope
+  if (h !== null) {
+    hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [h]);
+    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+    const extHbc = await fetchBytes("./" + extArt.hbc_file);
+    const evExt = evalHbcInVm(h, extHbc);
+    if (!evExt.ok) throw new Error("Hermes ext HBC failed: " + evExt.error);
+  } else {
+    await runNativeJsEval("./" + extArt.js_file);
+  }
+  gpuiMod.cavetto_bench_web_reset();
+  if (MODE === "native-js") {
+    globalThis.__cavettoB2ExtInit();
+  } else {
+    hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoB2ExtInit", ""]);
+  }
+
+  async function measureExt(extMode, count) {
+    const totS = [], applyS = [], jsS = [];
+    let totalOps = 0;
+    for (let i = 0; i < count; i++) {
+      currentBatchOps = 0; currentSceneApplyUs = 0; currentTransferUs = 0;
+      const fWait = waitNextFrame(5000);
+      const t0 = performance.now();
+      if (MODE === "native-js") {
+        globalThis.__cavettoB2ExtStep({ mode: extMode, seq: i });
+      } else {
+        hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoB2ExtStep", JSON.stringify({ mode: extMode, seq: i })]);
+      }
+      const jsExec = Math.max(0, (performance.now() - t0) * 1000 - currentSceneApplyUs - currentTransferUs);
+      const t3 = await fWait;
+      totalOps += currentBatchOps;
+      jsS.push(jsExec);
+      applyS.push(currentSceneApplyUs);
+      totS.push(Math.max(0, (t3 - t0) * 1000));
+    }
+    return { op_count_per_step: Math.floor(totalOps / count), total_ops: totalOps, js_exec_us: summarizeUs(jsS), scene_apply_us: summarizeUs(applyS), frame_total_us: summarizeUs(totS) };
+  }
+
+  cases.dynamic_reorder_1k = await measureExt("dynamic_reorder_1k", isSmoke ? 3 : 7);
+  cases.matched_equal_180 = await measureExt("matched_equal_180", isSmoke ? 4 : 10);
+  cases.single_op_1 = await measureExt("single_op_1", isSmoke ? 10 : 30);
+
+  if (h !== null) {
+    sampleAllMemory(h);
+    hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [h]);
+  }
+
+  return {
+    source_meta: { js_bundle_sha256: fwArt.js_sha256, hbc_sha256: fwArt.hbc_sha256, workload_sha256: MODE === "native-js" ? fwArt.js_sha256 : fwArt.hbc_sha256 },
+    proof,
+    vm_init_ms: vmInitMs,
+    hbc_load_ms: hbcLoadMs,
+    first_render_ms: firstFrameMs,
+    cold_start_ms: firstFrameMs,
+    cases,
+    immediate_burst: { steps: burstSteps, total_ops: burstOps, js_scene_total_us: burstJsUs, frame_flush_total_us: burstFlushUs, dropped_or_overwritten: 0 },
+  };
+}
+
+// Execute B4 Animation & Interactive Workloads
+async function runB4Suite(isSmoke) {
+  await ensureGpuiStarted();
+  const art = MANIFEST.artifacts["b4_animation"];
+  const frames = isSmoke ? 30 : 90;
+  let b4Json = null;
+  let proof = { engine: "native-js", bytecodeVersion: null, inHermesRuntime: false };
+  let h = null;
+
+  // Inject periodic real DOM/Host pointer events during animation to measure input-under-load latency
+  const inputInterval = setInterval(() => {
+    const ev = [{ event_type: "click", publicId: "anim-node-0", sentAtMs: performance.now() }];
+    if (MODE === "native-js") {
+      globalThis.__cavettoDispatchEvent?.(ev);
+    } else if (hermesMod && h !== null) {
+      try {
+        hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoDispatchEvent", JSON.stringify(ev)]);
+      } catch (_e) {}
+    }
+  }, 40);
+
+  try {
+    if (MODE === "native-js") {
+      globalThis.cavettoEmit = (batchJson) => commitBatchThroughGpui(batchJson);
+      await runNativeJsEval("./" + art.js_file);
+      b4Json = JSON.parse(await globalThis.__cavettoB4Run({ frames, nodeCount: 64 }));
+      proof = b4Json.proof;
+    } else {
+      await ensureHermesWasmLoaded();
+      h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+      const hbcBytes = await fetchBytes("./" + art.hbc_file);
+      const ev = evalHbcInVm(h, hbcBytes);
+      if (!ev.ok) throw new Error("Hermes B4 HBC failed: " + ev.error);
+      proof = ev.proof;
+      const donePromise = waitAsyncTag("b4", 60000);
+      hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoB4Run", JSON.stringify({ frames, nodeCount: 64 })]);
+      b4Json = JSON.parse(await donePromise);
+      sampleAllMemory(h);
+      const hDestroy = h;
+      h = null;
+      hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [hDestroy]);
+    }
+  } finally {
+    clearInterval(inputInterval);
+  }
+  if (b4Json && b4Json.error) {
+    throw new Error(b4Json.error);
+  }
+  sampleAllMemory(null);
+
+  return {
+    source_meta: { js_bundle_sha256: art.js_sha256, hbc_sha256: art.hbc_sha256, workload_sha256: MODE === "native-js" ? art.js_sha256 : art.hbc_sha256 },
+    proof,
+    first_render_ms: firstFrameMs,
+    cold_start_ms: firstFrameMs,
+    b4: b4Json,
+    long_tasks: longTaskSupported ? longTaskCount : null,
+  };
+}
+
+// Execute T5 Extreme Stress & Limit Suite (isolated per browser session)
+async function runT5Suite() {
+  const cfg = T5_CASE_RAW ? JSON.parse(decodeURIComponent(T5_CASE_RAW)) : { family: "all_ramp", smoke: PROFILE === "pr-smoke" };
+  const art = MANIFEST.artifacts["t5_stress"];
+  const isSmoke = Boolean(cfg.smoke || PROFILE === "pr-smoke");
+  if (cfg.use_gpui !== false) {
+    await ensureGpuiStarted();
+  }
+
+  let h = null;
+  let proof = { engine: "native-js", bytecodeVersion: null, inHermesRuntime: false };
+  if (MODE === "native-js") {
+    globalThis.cavettoEmit = (batchJson) => (gpuiStarted ? commitBatchThroughGpui(batchJson) : JSON.parse(batchJson).length);
+    globalThis.cavettoResetHostScene = () => { if (gpuiStarted && gpuiMod) gpuiMod.cavetto_bench_web_reset(); };
+    await runNativeJsEval("./" + art.js_file);
+  } else {
+    await ensureHermesWasmLoaded();
+    const maxHeapMb = Number(cfg.max_hermes_heap_mb || 0);
+    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, maxHeapMb]);
+    const hbcBytes = await fetchBytes("./" + art.hbc_file);
+    const ev = evalHbcInVm(h, hbcBytes);
+    if (!ev.ok) throw new Error("Hermes T5 HBC failed: " + ev.error);
+    proof = ev.proof;
+  }
+
+  function execT5(cmdObj) {
+    const s = JSON.stringify(cmdObj);
+    if (MODE === "native-js") {
+      return JSON.parse(globalThis.__cavettoT5Exec(s));
+    } else {
+      const wrap = JSON.parse(hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoT5Exec", s]));
+      if (!wrap.ok) {
+        return { ok: false, failure_kind: wrap.failure_kind || "error", error: wrap.error };
+      }
+      return JSON.parse(wrap.result);
+    }
+  }
+
+  const findings = {};
+  let lastSuccessfulLoad = null;
+  let firstFailure = null;
+  let recoveryResult = null;
+
+  async function runRamp(name, steps, fn) {
+    const runs = [];
+    let maxStable = null;
+    let failedAt = null;
+    for (const lvl of steps) {
+      await postProgress({ family: name, level: lvl, mode: MODE, browser: BROWSER_NAME });
+      const res = await fn(lvl);
+      sampleAllMemory(h);
+      runs.push({ level: lvl, ...res });
+      if (!res.ok) {
+        failedAt = { level: lvl, failure_kind: res.failure_kind || "failed", error: res.error || null };
+        firstFailure = firstFailure || { family: name, ...failedAt };
+        break;
+      }
+      maxStable = lvl;
+      lastSuccessfulLoad = { family: name, level: lvl };
+      // Stop ramp cleanly if single step exceeded frame/wall budget (>2000ms)
+      if ((res.duration_ms || res.js_build_ms || 0) > 2000) {
+        failedAt = { level: lvl, failure_kind: "saturation_budget_exceeded", error: "step exceeded 2000ms budget" };
+        break;
+      }
+    }
+    return { max_stable_load: maxStable, first_failure_boundary: failedAt, steps: runs };
+  }
+
+  const runFam = cfg.family || "all_ramp";
+  if (runFam === "all_ramp" || runFam === "t5_1") {
+    const lvls = isSmoke ? [5000, 20000] : [5000, 25000, 100000, 250000];
+    findings.t5_1_vm_execution = await runRamp("t5_1_call_chain", lvls, (l) => execT5({ family: "t5_1", kind: "call_chain", level: l }));
+    findings.t5_1_object_shapes = await runRamp("t5_1_object_shapes", isSmoke ? [2000, 10000] : [2000, 10000, 40000], (l) => execT5({ family: "t5_1", kind: "object_shapes", level: l }));
+  }
+  if (runFam === "all_ramp" || runFam === "t5_2") {
+    const mbSteps = isSmoke ? [4, 16] : [8, 32, 64, 128, 256];
+    findings.t5_2_memory_retention = await runRamp("t5_2_memory", mbSteps, (mb) => execT5({ family: "t5_2", kind: "retain_typed_arrays", bytes: mb * 1024 * 1024 }));
+    execT5({ family: "t5_2", kind: "release_retained" });
+    if (h !== null) hermesMod.ccall("cavetto_hermes_wasm_collect_garbage", "string", ["number"], [h]);
+  }
+  if ((runFam === "all_ramp" || runFam === "t5_3") && MODE === "hermes-wasm-hbc") {
+    const ladderRuns = [];
+    for (const item of MANIFEST.t5_ladder || []) {
+      const th = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+      const bytes = await fetchBytes("./" + item.hbc_file);
+      const t0 = performance.now();
+      const ev = evalHbcInVm(th, bytes);
+      const ms = Math.round((performance.now() - t0) * 100) / 100;
+      sampleAllMemory(th);
+      hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [th]);
+      ladderRuns.push({ label: item.label, hbc_bytes: item.hbc_bytes, ok: ev.ok, load_ms: ms, failure_kind: ev.failure_kind || null });
+    }
+    findings.t5_3_hbc_ladder = ladderRuns;
+  }
+  if (runFam === "all_ramp" || runFam === "t5_4") {
+    const batches = isSmoke ? [1, 100] : [1, 10, 100, 1000, 5000];
+    findings.t5_4_host_batches = await runRamp("t5_4_host", batches, (bs) => execT5({ family: "t5_4", totalOps: isSmoke ? 500 : 5000, batchSize: bs, payloadBytes: 64 }));
+  }
+  if (runFam === "all_ramp" || runFam === "t5_5") {
+    const counts = isSmoke ? [1000, 5000] : [1000, 10000, 25000, 50000];
+    findings.t5_5_scene_nodes = await runRamp("t5_5_scene", counts, async (n) => {
+      const r = execT5({ family: "t5_5", nodeCount: n, depth: 8, mode: "wide" });
+      await waitNextFrame(5000);
+      return r;
+    });
+    gpuiMod.cavetto_bench_web_reset();
+  }
+  if (runFam === "all_ramp" || runFam === "t5_6") {
+    const trackCounts = isSmoke ? [100, 300] : [100, 500, 1000];
+    findings.t5_6_anim_concurrency = await runRamp("t5_6_anim", trackCounts, async (tr) => {
+      if (MODE === "native-js") {
+        const w = waitAsyncTag("t56", 30000);
+        execT5({ family: "t5_6", tracks: tr, frames: 20 });
+        return JSON.parse(await w);
+      } else {
+        const w = waitAsyncTag("t56", 30000);
+        execT5({ family: "t5_6", tracks: tr, frames: 20 });
+        return JSON.parse(await w);
+      }
+    });
+  }
+  if (runFam === "all_ramp" || runFam === "t5_7") {
+    const w = waitAsyncTag("t57", 30000);
+    execT5({ family: "t5_7", timers: isSmoke ? 40 : 200, microtasks: isSmoke ? 200 : 2000 });
+    findings.t5_7_scheduler = JSON.parse(await w);
+  }
+  if (runFam === "all_ramp" || runFam === "t5_8") {
+    // T5.8 Overload -> Drain -> GC -> Restore baseline without reload/restart
+    const tRec0 = performance.now();
+    const baseStep = execT5({ family: "t5_4", totalOps: 500, batchSize: 100 });
+    const overloadStep = execT5({ family: "t5_2", kind: "retain_typed_arrays", bytes: (isSmoke ? 16 : 64) * 1024 * 1024 });
+    execT5({ family: "t5_2", kind: "release_retained" });
+    execT5({ family: "clear" });
+    if (gpuiStarted) gpuiMod.cavetto_bench_web_reset();
+    if (h !== null) hermesMod.ccall("cavetto_hermes_wasm_collect_garbage", "string", ["number"], [h]);
+    const postStep = execT5({ family: "t5_4", totalOps: 500, batchSize: 100 });
+    const recMs = Math.round((performance.now() - tRec0) * 100) / 100;
+    recoveryResult = {
+      recovered_without_restart: Boolean(baseStep.ok && postStep.ok && postStep.silent_loss === 0),
+      baseline_ops_per_sec: baseStep.ops_per_sec,
+      post_overload_ops_per_sec: postStep.ops_per_sec,
+      overload_ok: overloadStep.ok,
+      recovery_time_ms: recMs,
+    };
+    findings.t5_8_recovery = recoveryResult;
+  }
+
+  if (h !== null) {
+    sampleAllMemory(h);
+    hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [h]);
+  }
+
+  return {
+    source_meta: { js_bundle_sha256: art.js_sha256, hbc_sha256: art.hbc_sha256, workload_sha256: MODE === "native-js" ? art.js_sha256 : art.hbc_sha256 },
+    proof,
+    t5: findings,
+    last_successful_load: lastSuccessfulLoad,
+    first_failure: firstFailure,
+    recovery_time_ms: recoveryResult ? recoveryResult.recovery_time_ms : null,
+  };
+}
+
+let finalPayload = null;
+try {
+  const isSmoke = PROFILE === "pr-smoke";
+  let suiteData = null;
+  let suiteEnum = "b1_micro";
+  if (SUITE === "b1") {
+    suiteEnum = "b1_micro";
+    suiteData = await runB1Suite(isSmoke);
+  } else if (SUITE === "b2" || SUITE === "b3") {
+    suiteEnum = SUITE === "b2" ? "b2_framework" : "b3_pipeline";
+    suiteData = await runB2B3Suite(isSmoke);
+  } else if (SUITE === "b4") {
+    suiteEnum = "b4_animation";
+    suiteData = await runB4Suite(isSmoke);
+  } else if (SUITE === "t5") {
+    suiteEnum = "t5_stress";
+    suiteData = await runT5Suite();
+  } else {
+    throw new Error("Unsupported suite: " + SUITE);
+  }
+
+  const hw = MANIFEST.hermes_wasm || {};
+  finalPayload = {
+    schema: "cavetto-browser-benchmark/v1",
+    suite: suiteEnum,
+    source: {
+      git_sha: MANIFEST.git_sha,
+      workload_sha256: suiteData.source_meta.workload_sha256,
+      js_bundle_sha256: suiteData.source_meta.js_bundle_sha256,
+      hbc_sha256: MODE === "hermes-wasm-hbc" ? suiteData.source_meta.hbc_sha256 : null,
+      hermes_wasm_sha256: MODE === "hermes-wasm-hbc" ? (hw.hermes_wasm_sha256 || null) : null,
+      hermes_js_sha256: MODE === "hermes-wasm-hbc" ? (hw.hermes_js_sha256 || null) : null,
+    },
+    browser: {
+      name: BROWSER_NAME,
+      version: navigator.userAgent,
+      os: BROWSER_OS,
+      architecture: BROWSER_ARCH,
+      host_engine: detectHostEngine(BROWSER_NAME),
+    },
+    runtime: {
+      mode: MODE,
+      hermes_source_commit: MODE === "hermes-wasm-hbc" ? (hw.hermes_source_commit || null) : null,
+      bytecode_version: MODE === "hermes-wasm-hbc" ? 99 : null,
+      vm_execution_proof: suiteData.proof,
+    },
+    framework: FW,
+    profile: PROFILE,
+    status: "passed",
+    unavailable_reason: null,
+    metrics: {
+      cold_start_ms: suiteData.cold_start_ms ?? null,
+      wasm_compile_ms: wasmCompileMs,
+      wasm_init_ms: wasmInitMs,
+      vm_init_ms: suiteData.vm_init_ms ?? null,
+      hbc_load_ms: suiteData.hbc_load_ms ?? null,
+      first_render_ms: suiteData.first_render_ms ?? null,
+      throughput_ops_per_sec: null,
+      latency_p50_us: null,
+      latency_p90_us: null,
+      latency_p95_us: null,
+      latency_p99_us: null,
+      latency_max_us: null,
+      peak_hermes_heap_bytes: peakHermesHeapBytes > 0 ? peakHermesHeapBytes : null,
+      peak_wasm_memory_bytes: peakWasmMemBytes > 0 ? peakWasmMemBytes : null,
+      peak_browser_memory_bytes: peakBrowserMemBytes > 0 ? peakBrowserMemBytes : null,
+      peak_native_rss_bytes: null,
+      gc_pause_us: suiteData.gc_pause_us ?? null,
+      gc_source: suiteData.gc_source ?? "unsupported",
+      memory_sources: {
+        browser: browserMemSource,
+        wasm: peakWasmMemBytes > 0 ? "wasm_linear_memory_bytes" : "unsupported",
+        hermes_heap: peakHermesHeapBytes > 0 ? "hermes.instrumentation.getHeapInfo" : "unsupported",
+      },
+      frame_time_p50_ms: suiteData.b4?.frame_delta_ms?.p50_ms ?? null,
+      frame_time_p95_ms: suiteData.b4?.frame_delta_ms?.p95_ms ?? null,
+      frame_time_p99_ms: suiteData.b4?.frame_delta_ms?.p99_ms ?? null,
+      missed_frame_count: suiteData.b4?.missed_60hz_frames ?? null,
+      dropped_or_overwritten: suiteData.immediate_burst?.dropped_or_overwritten ?? 0,
+      failure_kind: suiteData.first_failure?.failure_kind ?? null,
+      recovery_time_ms: suiteData.recovery_time_ms ?? null,
+      t4_gpu_present_latency_ms: null,
+    },
+    details: suiteData,
+  };
+} catch (err) {
+  finalPayload = {
+    schema: "cavetto-browser-benchmark/v1",
+    suite: SUITE === "t5" ? "t5_stress" : (SUITE === "b4" ? "b4_animation" : (SUITE === "b2" ? "b2_framework" : (SUITE === "b3" ? "b3_pipeline" : "b1_micro"))),
+    source: { git_sha: MANIFEST.git_sha, workload_sha256: "0".repeat(64) },
+    browser: { name: BROWSER_NAME, version: navigator.userAgent, os: BROWSER_OS, architecture: BROWSER_ARCH, host_engine: detectHostEngine(BROWSER_NAME) },
+    runtime: { mode: MODE, hermes_source_commit: null, bytecode_version: MODE === "hermes-wasm-hbc" ? 99 : null, vm_execution_proof: null },
+    framework: FW,
+    profile: PROFILE,
+    status: "failed",
+    unavailable_reason: null,
+    error: String(err?.stack || err),
+    metrics: { t4_gpu_present_latency_ms: null, failure_kind: "runtime_error" },
+  };
+}
+
+await fetch(REPORT_URL, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(finalPayload),
+});
+document.title = `CAVETTO_BROWSER_BENCH_DONE_${SUITE}_${MODE}`;
+</script>
+</body>
+</html>

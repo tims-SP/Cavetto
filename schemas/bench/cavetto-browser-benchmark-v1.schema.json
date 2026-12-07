@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cavetto Browser Differential & Extreme Benchmark Result (v1)",
+  "type": "object",
+  "required": [
+    "schema",
+    "suite",
+    "source",
+    "browser",
+    "runtime",
+    "framework",
+    "profile",
+    "status",
+    "metrics"
+  ],
+  "properties": {
+    "schema": { "const": "cavetto-browser-benchmark/v1" },
+    "suite": {
+      "type": "string",
+      "enum": ["b1_micro", "b2_framework", "b3_pipeline", "b4_animation", "t5_stress"]
+    },
+    "source": {
+      "type": "object",
+      "required": ["git_sha", "workload_sha256"],
+      "properties": {
+        "git_sha": { "type": "string", "minLength": 7 },
+        "workload_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "js_bundle_sha256": { "type": ["string", "null"] },
+        "hbc_sha256": { "type": ["string", "null"] },
+        "hermes_wasm_sha256": { "type": ["string", "null"] },
+        "hermes_js_sha256": { "type": ["string", "null"] }
+      }
+    },
+    "browser": {
+      "type": "object",
+      "required": ["name", "version", "os", "architecture", "host_engine"],
+      "properties": {
+        "name": { "type": "string", "enum": ["chrome", "firefox", "safari", "native-hermes"] },
+        "version": { "type": "string" },
+        "os": { "type": "string" },
+        "architecture": { "type": "string" },
+        "host_engine": { "type": "string", "enum": ["v8", "spidermonkey", "jsc", "hermes"] }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["mode", "hermes_source_commit", "bytecode_version", "vm_execution_proof"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["native-js", "hermes-wasm-hbc", "native-hermes-hbc"] },
+        "hermes_source_commit": { "type": ["string", "null"] },
+        "bytecode_version": { "type": ["integer", "null"] },
+        "vm_execution_proof": { "type": ["object", "string", "null"] }
+      }
+    },
+    "framework": {
+      "type": "string",
+      "enum": ["none", "solid", "svelte", "vue", "react"]
+    },
+    "profile": {
+      "type": "string",
+      "enum": ["normal", "pr-smoke", "full-matrix", "nightly-stress", "endurance"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["passed", "unavailable", "failed", "crashed", "timeout", "oom"]
+    },
+    "unavailable_reason": { "type": ["string", "null"] },
+    "metrics": {
+      "type": "object",
+      "required": ["t4_gpu_present_latency_ms"],
+      "properties": {
+        "cold_start_ms": { "type": ["number", "null"] },
+        "wasm_compile_ms": { "type": ["number", "null"] },
+        "wasm_init_ms": { "type": ["number", "null"] },
+        "vm_init_ms": { "type": ["number", "null"] },
+        "hbc_load_ms": { "type": ["number", "null"] },
+        "first_render_ms": { "type": ["number", "null"] },
+        "throughput_ops_per_sec": { "type": ["number", "null"] },
+        "latency_p50_us": { "type": ["number", "null"] },
+        "latency_p90_us": { "type": ["number", "null"] },
+        "latency_p95_us": { "type": ["number", "null"] },
+        "latency_p99_us": { "type": ["number", "null"] },
+        "latency_max_us": { "type": ["number", "null"] },
+        "peak_hermes_heap_bytes": { "type": ["integer", "null"] },
+        "peak_wasm_memory_bytes": { "type": ["integer", "null"] },
+        "peak_browser_memory_bytes": { "type": ["integer", "null"] },
+        "peak_native_rss_bytes": { "type": ["integer", "null"] },
+        "gc_pause_us": { "type": ["number", "null"] },
+        "frame_time_p50_ms": { "type": ["number", "null"] },
+        "frame_time_p95_ms": { "type": ["number", "null"] },
+        "frame_time_p99_ms": { "type": ["number", "null"] },
+        "missed_frame_count": { "type": ["integer", "null"] },
+        "dropped_or_overwritten": { "type": ["integer", "null"] },
+        "failure_kind": { "type": ["string", "null"] },
+        "recovery_time_ms": { "type": ["number", "null"] },
+        "t4_gpu_present_latency_ms": { "type": "null" }
+      }
+    }
+  }
+}
