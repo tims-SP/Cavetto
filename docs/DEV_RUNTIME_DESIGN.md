@@ -253,7 +253,7 @@ Two independent build conditions remain mandatory:
 1. The selected VM archive must be built with `HERMES_ENABLE_DEBUGGER=true`. The expo/ibex Linux builder has a debugger-enabled build path for the exact pinned source; vanilla release builds may disable it. Verify the actual selected archive and its receipt rather than inferring this from the source pin.
 2. HBC must contain full lexical-scope metadata. For the pinned compiler, use a dedicated `-Og -Xg3` debug HBC. The deprecated `-g3` behaves like `-g2`, and `-Xg3` is incompatible with full `-O` optimization. Keep the benchmark/release HBC build unchanged.
 
-D0 still requires a minimal executable experiment against the exact linked VM/compiler pair to prove:
+The original D0 plan defined a minimal executable experiment against the exact linked VM/compiler pair. Its verification requirements were:
 
 1. the receipt authenticates the debugger-enabled lean archive and matching compiler;
 2. the debug HBC contains the required lexical-scope information;
@@ -263,7 +263,7 @@ D0 still requires a minimal executable experiment against the exact linked VM/co
 6. resume continues normal execution, and async/optimized/missing-metadata cases have honest capability results;
 7. runtime and build-size overhead are measured.
 
-The source/API audit is recorded in [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md). It confirms source-level capability, not a passing runtime test. D0 remains open until the executable proof is complete. The repository-specific build staging, opt-in Cargo feature, C++ observer boundary, Rust snapshot retrieval, test fixture and CI sequence are specified in [D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md).
+The repository now includes the feature-gated native observer and Rust bridge, scope capture tests, and interactive debugger controls. The current implementation/verification status is authoritative in `FTR-DEV-005` in docs/product/catalog.json and its referenced source/tests. The dated D0 feasibility and execution-plan documents preserve the original pinned-source/build rationale; they are not current implementation status reports.
 
 ### 5.3 Instrumentation policy
 
@@ -279,7 +279,7 @@ The first remote topology uses a target-side MCP adapter exposed through MCP Str
 
 Pause, step, breakpoint and resume requests must be dispatched on the Hermes owner thread. Only explicitly thread-safe AsyncDebuggerAPI methods may be called from a foreign thread. A pause lease and target-owned watchdog prevent a lost network connection from leaving the VM paused indefinitely. Pause-scoped frame/scope selectors are opaque IDs and are invalidated on resume, detach, target exit or app-generation change. The Agent receives bounded copies of values, never `ProgramState`, frame pointers or JSI handles. Arbitrary evaluation, local-variable writes, shell/filesystem access and unrestricted heap serialization are excluded from the first remote debugger.
 
-The exact command model, MCP Streamable HTTP topology, authentication/role mapping, disconnect policy and RD0–RD5 acceptance gates are defined in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). This work starts only after D0's synchronous proof and is separated from the remote transport milestone: prove interactive local pause control first, then expose the same protocol through the remote MCP adapter.
+The exact command model, MCP Streamable HTTP topology, authentication/role mapping, disconnect policy and RD0–RD5 gates are defined in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). Current implementation/verification status is tracked in `FTR-IFC-003` and `FTR-DEV-005` in docs/product/catalog.json; the historical phase names in that design document are not independent status sources.
 
 ## 6. Change provenance and execution trace
 
