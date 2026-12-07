@@ -359,6 +359,8 @@ Agent-driven development is an application lifecycle, not a collection of indepe
 
 Cavetto Runtime loads the application and its Motion Program into one App Generation. Motion does not have a separate project, package activation lifecycle, preview Runtime, or build service. Cavetto Dev Runtime controls and observes the actual application Runtime through the existing Session/Control Lease, Scenario, Trace, and Evidence infrastructure; it does not edit source or become the project compiler.
 
+The application Motion model is expressed on four orthogonal axes: Control (Timeline Controller, Motion State Machine Controller, Signal Drivers), Evaluation (keyframe/tween/physics/procedural evaluators and geometry/constraint solvers), Target Binding (logical nodes, transition participants, resources, and typed properties), and Composition (temporal composition and property mixing). The three control mechanisms do not exhaust animation phenomena; specialized solvers and asset/render adapters use the same Motion Graph and Host path. See section 6.3 of the [Motion architecture](./MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md).
+
 See [Cavetto Motion Architecture — Runtime & DevTools](./MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) for Motion semantics and execution, and [DevTools Control Plane Architecture](./DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md) for artifact activation and the unified Agent workflow. Application artifact update operations are a target protocol contract, not a claim that `app.update` is already implemented.
 
 
