@@ -38,6 +38,7 @@ Cavetto DevTools extends Cavetto Runtime with self-owned inspection, debugging, 
 - [Accepted GUI testing, debugging and iteration plan](docs/GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - [Remote debugging design](docs/REMOTE_DEBUGGING_DESIGN.md)
 - [Cavetto DevTools architecture](docs/DEVTOOLS_ARCHITECTURE.md)
+- [Cavetto DevTools control plane architecture](docs/DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md) — unified Agent control across application lifecycle, UI, inspection, debugging, Motion, Test Control, Scenario, Trace, and Evidence
 - [Built-in foundation applications & open application ecosystem plan](docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) — planned product direction; capability protocols and implementation remain pending
 - [Application ecosystem architecture](docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md) — proposed in-runtime contracts for provider-owned operations, surfaces, data models, resources, and composition
 - [Host-first platform API design](docs/PLATFORM_NATIVE_API_DESIGN.md)
