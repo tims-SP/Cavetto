@@ -3453,7 +3453,7 @@
         "development": "not_started",
         "verification": "not_verified"
       },
-      "spec_path": "docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md",
+      "spec_path": null,
       "phase_refs": [
         "R0",
         "R1",
@@ -3505,7 +3505,7 @@
         "development": "not_started",
         "verification": "not_verified"
       },
-      "spec_path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
+      "spec_path": null,
       "phase_refs": [
         "Redux-A0",
         "Redux-A1"
@@ -3550,7 +3550,7 @@
         "development": "not_started",
         "verification": "not_verified"
       },
-      "spec_path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
+      "spec_path": null,
       "phase_refs": [
         "C0",
         "C1",
