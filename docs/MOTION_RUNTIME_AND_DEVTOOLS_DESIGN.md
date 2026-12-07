@@ -358,7 +358,7 @@ Required capabilities:
 - One shared progress input driving multiple tracks with different mappings.
 - Independent tracks that can continue or be interrupted without resetting unrelated tracks.
 
-A State Machine is a controller/composer, not a replacement for interpolation and physics solvers.
+A State Machine is a discrete controller: it selects states and activates or retargets motion graphs, but it is not a value evaluator or a replacement for interpolation, physics, or property-mixing rules.
 
 ### 5.9 Shape, path, mask, and reveal transitions
 
@@ -488,36 +488,96 @@ An Agent must be able to navigate from an observed track to its declaration and 
 
 Do not represent every animated property as scalar `f32` endpoints. Define a typed `MotionValue` with explicit units and coordinate spaces.
 
-Initial families:
+Initial channel families:
 
-- Scalar: opacity, scale, radius, angle, numeric offsets.
-- Point: position and translation.
-- Size and Rect: dimensions and geometry.
-- Transform: 2D/3D matrices or normalized transform components.
-- Color: color channels and alpha.
-- Clip/Shape: supported clipping and shape parameters.
+- Scalar and vector: opacity, scale, radius, angle, offsets, position, and translation.
+- Geometry: size, bounds, and Rect values with explicit coordinate spaces.
+- Transform: 2D/3D transform components, origin, perspective, and depth where supported.
+- Color and material: color/alpha, gradients, shadows, blur, and other renderer-declared effect parameters.
+- Shape and clipping: corner geometry, path, clip, mask, and reveal parameters.
+- Content-specific: text layout/glyph parameters, asset progress/inputs, and supported skeletal/joint values.
 
-Each track declares its channel type and interpolation/mixing rules. Unsupported types or interpolators fail explicitly rather than being silently coerced.
+A target binding identifies a semantic target (node, transition group/surface, or renderer resource), a typed property channel, units/coordinate space, and the evaluator output expected by that channel. Channel support is capability-gated: declaring a type does not imply every renderer can present it. Each track declares its channel type and interpolation/mixing rules. Unsupported types or interpolators fail explicitly rather than being silently coerced.
 
-### 6.3 Drivers, models, and composition
+### 6.3 Controllers, signal drivers, and evaluators
 
-Keep the driver separate from the mathematical model.
+Motion control, value evaluation, target binding, and composition are separate responsibilities in one Motion Graph. They are orthogonal roles, not mutually exclusive animation types. A single transition may combine a State Machine, a Timeline, one or more Signal Drivers, several Evaluators, multiple targets, and explicit mixing rules.
 
-| Driver | Input | Typical use |
+#### 6.3.1 Control mechanisms
+
+The three primary control mechanisms are:
+
+| Mechanism | Responsibility | Inputs and outputs | Typical use |
+|---|---|---|---|
+| **Timeline Controller** | Owns a temporal coordinate, schedules tracks/segments, and coordinates labels, offsets, dependencies, seeking, pause/resume, reverse, and completion. | Consumes the shared Runtime clock or an explicitly bound progress signal; emits normalized progress and activation windows for child nodes. | Timed transitions, multi-track choreography, sequence/parallel/stagger, delayed or synchronized tracks. |
+| **State Machine Controller** | Owns discrete states, typed inputs, guarded transitions, and state entry/exit behavior. It decides which motion graph, timeline, or target state should become active. | Consumes discrete events and typed state inputs; emits state changes and activation/retarget/cancel decisions. | Buttons, menus, component states, navigation phases, multi-state interactions, and layered state-driven UI. |
+| **Signal Driver** | Converts a continuously varying source into a typed, timestamped signal for one or more downstream evaluators/controllers. | Emits values with source identity, units, timestamp, and velocity/derivative when meaningful. | Gesture progress, drag position, scroll offset/velocity, system predictive-back progress, sensor/device motion, audio envelope, or explicitly exposed application/task progress. |
+
+Interactive Drivers are Signal Drivers whose source is user or platform interaction. They include pointer/touch gestures, drag, scroll, and system transition progress. The broader Signal Driver contract also allows other bounded, typed Runtime signals; this does not authorize arbitrary per-frame JavaScript callbacks or unbounded application-code execution.
+
+High-frequency signals must enter through the Host/Runtime-owned input path and be consumed by the Rust Motion Runtime. Discrete application changes may update typed bindings at commit boundaries. They must not be routed through per-frame Hermes or Dev Runtime RPC.
+
+A Timeline Controller is **not** itself a Signal Driver or an interpolation algorithm. It coordinates time and child activation. It may use the shared Runtime clock, or its progress may be explicitly driven/scrubbed by a Signal Driver. A State Machine Controller is also not an Evaluator: it chooses state and activation policy but does not calculate intermediate property values.
+
+These mechanisms are composable rather than exclusive. For example, a gesture can drive timeline progress; a State Machine can choose between expanded and collapsed timelines; a timeline can sequence several evaluators; and a state change can retarget a Spring while preserving its current velocity.
+
+#### 6.3.2 Keyframes, value evaluators, and specialized solvers
+
+A **keyframe track** describes how a typed property value changes at ordered keyframe positions. A **Timeline** describes when and how tracks or segments are scheduled and coordinated. They are related but not interchangeable:
+
+- Keyframes define sampled values and optional per-segment interpolation/curve behavior.
+- A Timeline defines temporal positions, labels, sequencing, parallel regions, delays, dependencies, and parent/child coordination.
+- A keyframe track may be placed on a Timeline, but it can also be driven by normalized gesture/scroll progress or another typed signal.
+- One Timeline can coordinate many keyframe tracks, Spring-driven tracks, asset adapters, and discrete state transitions.
+
+Value Evaluators map time/progress/input and model parameters to typed MotionValues:
+
+| Evaluator family | Responsibility | Typical parameters or constraints |
 |---|---|---|
-| Time | Runtime clock | Timed transitions and keyframes |
-| Gesture | Pointer/touch progress and velocity | Interactive navigation, drag, swipe |
-| Scroll | Scroll position/velocity | Scroll-linked effects |
-| Timeline | Parent timeline and dependency edges | Sequence, parallel, stagger, orchestration |
+| Keyframe evaluator | Interpolate between ordered typed values at keyframe positions. | Keyframe positions, typed values, per-segment interpolation and easing. |
+| Tween / easing | Map normalized progress between explicit start and end values. | Start/end values, duration or normalized progress, easing curve. |
+| Spring | Simulate convergence toward a target while preserving meaningful velocity. | Mass, stiffness, damping, initial velocity, rest thresholds. |
+| Decay / inertia / friction | Evolve a value from initial velocity under a decay or friction model. | Initial velocity, decay/friction parameters, boundaries and stopping rules. |
+| Procedural evaluator | Produce bounded, deterministic values from declared inputs and parameters. | A versioned built-in model and serializable parameters; not an arbitrary per-frame JS closure. |
+| Constraint solver / IK | Solve coupled values subject to declared geometric or kinematic constraints. | Constraint graph, anchors, limits, topology and convergence policy. |
 
-Initial models:
+Some transitions require geometry-aware solvers rather than a generic scalar/vector interpolator. The architecture must keep explicit contracts for:
 
-- Tween with explicit easing.
-- Spring with mass/stiffness/damping and initial velocity.
-- Keyframes with normalized or time-based segments.
-- Physics/inertial motion where required.
+- **Layout / FLIP / lookahead:** consume source and target layout snapshots and produce coordinate-aware presentation compensation or continuous layout values through the Layout Transition Engine.
+- **Path / shape morph:** validate topology and correspondence, then produce typed path/shape values; incompatible paths use an explicit cross-fade, replacement, or unsupported result.
+- **Constraint / inverse kinematics:** solve related degrees of freedom as one bounded system rather than pretending each property is an independent Tween.
+- **Asset animation:** delegate internal animation semantics to the asset runtime adapter described in section 7.9.
 
-Sequence, parallel, delay, stagger, and nesting are composition structures, not separate interpolation algorithms.
+Every evaluator or solver emits typed values/contributions. It does not write directly to GPUI nodes, bypass the Property Mixer, or own the final rendered result.
+
+#### 6.3.3 Temporal composition and property mixing
+
+Keep two different forms of composition explicit:
+
+1. **Temporal composition** arranges when graph nodes are active. Its structures include sequence, parallel groups, offsets/delays, stagger, dependencies, nesting, bounded loops, and synchronization. Timeline Controllers own the temporal coordinate and scheduling semantics for these structures.
+2. **Property mixing** resolves simultaneous contributions that affect the same target/property channel. The Property Mixer owns this responsibility and follows the ownership rules in section 6.4.
+
+Sequence, parallel, delay, and stagger are not interpolation models. A State Machine is not a substitute for temporal scheduling. The Property Mixer is not a Timeline. Keeping these concepts distinct prevents one layer from silently taking over another layer's responsibility.
+
+#### 6.3.4 Combined example: interactive Bottom Sheet
+
+A Bottom Sheet is not implemented by choosing one of the three control mechanisms. It combines them:
+
+| Concern | Motion role |
+|---|---|
+| Closed, Dragging, Settling, Expanded, Dismissing | State Machine Controller owns discrete interaction states and commit/cancel decisions. |
+| Finger position, drag progress, release velocity, nested-scroll remainder | Host-fed Signal Drivers provide continuous values and timestamps. |
+| Direct manipulation while dragging; Spring/Snap after release | Evaluators map the live signal to presentation values, then use a retargetable Spring or bounded snap model on release. |
+| Sheet bounds, translation, corner radius, clip, shadow, backdrop opacity | Typed target/property bindings define the visual outputs. |
+| Sheet and backdrop move together; child content enters with stagger | Temporal composition coordinates the tracks; Property Mixer resolves any shared channel ownership. |
+
+The same graph can be reversed during a drag, cancelled on release, or retargeted after layout changes without creating a second animation engine.
+
+#### 6.3.5 Coverage boundary and extension rule
+
+These roles cover the control and execution patterns needed by the H01–H20 interactive UI transition matrix. They do not imply that one generic interpolator can represent every visual phenomenon. Particle systems, fluid simulations, custom materials, skeletal rigs, or complex animated assets may require a specialized evaluator, solver, renderer capability, or asset-runtime adapter.
+
+Add a specialized mechanism only when a concrete target behavior requires it. It must declare typed inputs/outputs, lifecycle and determinism rules, resource bounds, renderer capability requirements, and evidence behavior, and it must integrate with the same Motion Graph, Property Mixer, Host presentation path, and DevTools evidence model. Do not create a parallel scheduler, target tree, or test runtime. Unsupported behavior remains explicit rather than being approximated as a semantically different animation.
 
 ### 6.4 Property ownership and interruption
 
@@ -913,15 +973,17 @@ These are dependency-ordered gates **after the complete architecture has been de
 
 ### M0 — Existing-path audit and hard-case feasibility
 
-Trace declaration, Scene storage, HostState reconciliation, scheduling, sampling, property application, frame identity, Trace, and evidence. Verify the repeated-render reset risk. Audit pinned GPUI APIs for frame scheduling, layout updates, transforms, clipping, and frame completion. Produce the hard-case feasibility matrix and freeze ownership, type, coordinate-space, interruption, mixer, clock, and evidence contracts.
+Trace declaration, Scene storage, HostState reconciliation, controller activation, signal ingestion, scheduling, sampling, property application, frame identity, Trace, and evidence. Verify the repeated-render reset risk. Audit pinned GPUI APIs for frame scheduling, layout updates, transforms, clipping, and frame completion. Produce the hard-case feasibility matrix and freeze the orthogonal Controller/Signal Driver/Evaluator/Target Binding/Temporal Composition/Property Mixer contracts, plus ownership, type, coordinate-space, interruption, clock, and evidence semantics.
 
 **Gate:** Every hard case has a valid model/path or a specific blocker and architectural resolution; the actual sample-to-frame path is identified; no unresolved property ownership, time, or lifecycle contradiction remains.
 
 ### M1 — Platform-independent Motion Engine
 
-Add proposed `cavetto-motion`. Implement typed values/channels, drivers, Tween, Spring, keyframes, composition, lifecycle, retargeting, cancellation, and property mixing. Test interpolation, spring behavior, state transitions, interruption, and conflicts.
+Add proposed `cavetto-motion`. Freeze and implement the serializable Motion Graph contracts for Timeline Controllers, State Machine Controllers, Signal Drivers, typed target bindings, evaluator/solver nodes, temporal composition, and property mixing. Implement the evaluator families required by the H01–H20 feasibility matrix, including keyframe/Tween interpolation, Spring and decay/inertia behavior, and the geometry-aware solver boundaries. Preserve lifecycle, retargeting, cancellation, and deterministic ownership semantics.
 
-**Gate:** Core runs without GPUI/Hermes dependencies; deterministic unit/state tests cover normal, boundary, and interruption cases; unsupported combinations fail explicitly.
+This gate establishes the complete extension contracts before implementation is narrowed to verified requirements; it does not require implementing every conceivable procedural, material, particle, or asset-specific solver in the first engine increment.
+
+**Gate:** Core runs without GPUI/Hermes dependencies; deterministic unit/state tests cover controller transitions, signal sampling, interpolation, physics, geometry/constraint boundaries, normal operation, retargeting, interruption, and property conflicts; unsupported combinations fail explicitly.
 
 ### M2 — Runtime and Host presentation integration
 
@@ -1009,7 +1071,7 @@ These references inform the architecture; they are not dependencies approved for
 5. Transition Session owns cross-node, cross-subtree, and page/surface transition lifetime.
 6. Presentation Scene is a derived render-oriented projection, not a second UI tree. It contains ordinary node references and temporary proxies.
 7. Shared Element, Shared Bounds, Container Transform, page transitions, and Layout/FLIP are different transition policies built on the same Domain, Session, layout snapshot, and Presentation infrastructure.
-8. Motion Graph separates Driver, Controller, Evaluator, Simulation, Composition, and Mixer.
+8. Motion Graph separates Timeline/State Machine Controllers, continuous Signal Drivers, value Evaluators and geometry-aware Solvers, typed Target Bindings, temporal Composition, and the Property Mixer. Timeline is not a Driver; Keyframes are value-track data/evaluation, not a Timeline. These roles compose in one graph rather than becoming separate engines.
 9. Typed Property Channels provide deterministic ownership and composition. Retargeting and interruption preserve meaningful current value and velocity.
 10. Layout-affecting values, presentation transforms, paint/compositor effects, geometry/clip, and content-specific animation use distinct Host application stages.
 11. GPUI rendering and hit testing share effective presentation geometry. Renderer capabilities and platform limitations are explicit.
