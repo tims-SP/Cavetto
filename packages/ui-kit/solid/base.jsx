@@ -1,5 +1,5 @@
 import { resolveButtonRecipe, resolveCardRecipe, themes, scales } from "../tokens.js";
-import { emitAnimation } from "../../../shared/scene.js";
+import { emitMotion } from "../../../shared/scene.js";
 
 export function Button(props) {
   const recipe = () => resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme });
@@ -152,7 +152,17 @@ export function Skeleton(props) {
       opacity={0.55}
       ref={(el) => {
         if (props.animated !== false) {
-          queueMicrotask(() => emitAnimation(el, `${props.id || "skeleton"}-shimmer`, "opacity", 0.35, 0.9, 650, "ease-in-out", "start"));
+          queueMicrotask(() => emitMotion(el, {
+            trackId: `${props.id || "skeleton"}-shimmer`,
+            elementId: props.id || "skeleton",
+            channel: "opacity",
+            from: 0.35,
+            to: 0.9,
+            durationMs: 650,
+            easing: "ease_in_out",
+            repeatCount: props.repeatCount ?? 3,
+            autoReverse: true,
+          }));
         }
       }}
     />
@@ -170,7 +180,17 @@ export function Spinner(props) {
         borderColor={t().primary}
         borderWidth={2}
         background={t().secondary}
-        ref={(el) => queueMicrotask(() => emitAnimation(el, `${props.id || "spinner"}-pulse`, "opacity", 0.35, 1.0, 420, "ease-in-out", "start"))}
+        ref={(el) => queueMicrotask(() => emitMotion(el, {
+          trackId: `${props.id || "spinner"}-pulse`,
+          elementId: props.id || "spinner",
+          channel: "opacity",
+          from: 0.35,
+          to: 1.0,
+          durationMs: 420,
+          easing: "ease_in_out",
+          repeatCount: props.repeatCount ?? 3,
+          autoReverse: true,
+        }))}
       />
       <label fontSize={12} color={t().mutedForeground}>{props.label || "Loading..."}</label>
     </row>

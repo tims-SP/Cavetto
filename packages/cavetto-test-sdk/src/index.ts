@@ -241,4 +241,34 @@ export class CavettoTestSdkClient {
   runMatchedBenchmark(steps = 30) {
     return this.call<MatchedBenchResult>("bench.run_matched", { steps });
   }
+  clockSetMode(mode = "deterministic_test") {
+    return this.call("test_control.clock.set_mode", { mode });
+  }
+  clockReset(startUs = 0, mode = "") {
+    return this.call("test_control.clock.reset", { startUs, mode });
+  }
+  clockAdvance(deltaMs = 16.667) {
+    return this.call("test_control.clock.advance", { deltaMs });
+  }
+  clockStepFrame(dtMs: number | null = null) {
+    return this.call("test_control.clock.step_frame", { dtMs });
+  }
+  motionSnapshot(filter: Record<string, unknown> = {}) {
+    return this.call("motion.snapshot", filter);
+  }
+  motionGraph() {
+    return this.call("motion.graph", {});
+  }
+  motionTrace(limit = 200) {
+    return this.call("motion.trace", { limit });
+  }
+  motionEvaluate(spec: Record<string, unknown>) {
+    return this.call("motion.evaluate", { spec });
+  }
+  motionReport(spec: Record<string, unknown>) {
+    return this.call("motion.report", { spec });
+  }
+  uiTrajectory(steps: unknown[]) {
+    return this.call("ui.trajectory", { steps });
+  }
 }

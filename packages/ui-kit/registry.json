@@ -8,7 +8,7 @@
     "vue": "packages/ui-kit/vue/index.js",
     "react": "packages/ui-kit/react/index.js"
   },
-  "componentCount": 79,
+  "componentCount": 81,
   "components": [
     { "name": "Accordion", "group": "collections", "primitives": ["column", "button", "label"] },
     { "name": "ActionSheet", "group": "mobile", "primitives": ["overlay_scope", "column", "button", "label"] },
@@ -55,6 +55,7 @@
     { "name": "Menubar", "group": "collections", "primitives": ["row", "button"] },
     { "name": "Message", "group": "data_content", "primitives": ["column", "label"] },
     { "name": "MessageScroller", "group": "data_content", "primitives": ["scroll"] },
+    { "name": "MotionGroup", "group": "motion", "primitives": ["panel"] },
     { "name": "NativeSelect", "group": "inputs", "primitives": ["row", "button"] },
     { "name": "NavigationMenu", "group": "collections", "primitives": ["row", "button"] },
     { "name": "Pagination", "group": "data_content", "primitives": ["row", "button", "label"] },
@@ -67,6 +68,7 @@
     { "name": "ScrollArea", "group": "data_content", "primitives": ["scroll"] },
     { "name": "Select", "group": "collections", "primitives": ["column", "button", "overlay_scope"] },
     { "name": "Separator", "group": "base", "primitives": ["divider"] },
+    { "name": "SharedElement", "group": "motion", "primitives": ["panel"] },
     { "name": "Sheet", "group": "overlays", "primitives": ["overlay_scope", "column"] },
     { "name": "Sidebar", "group": "data_content", "primitives": ["column"] },
     { "name": "Skeleton", "group": "base", "primitives": ["panel"] },

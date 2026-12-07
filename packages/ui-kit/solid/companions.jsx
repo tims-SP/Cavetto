@@ -341,8 +341,6 @@ export function ActionSheet(props) {
           open={true}
           dismissOnEscape={true}
           dismissOnOutside={true}
-          exitDurationMs={180}
-          exitOffsetY={18}
           onDismiss={() => props.onOpenChange?.(false)}
         >
           <column gap={8} padding={12} minWidth={280}>
@@ -394,8 +392,6 @@ export function BottomSheet(props) {
           open={true}
           dismissOnEscape={true}
           dismissOnOutside={true}
-          exitDurationMs={180}
-          exitOffsetY={24}
           onDismiss={() => props.onOpenChange?.(false)}
         >
           <column gap={8} padding={12} minWidth={320} minHeight={props.snapHeight || 200}>

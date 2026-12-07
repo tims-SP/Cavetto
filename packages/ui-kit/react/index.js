@@ -1,10 +1,12 @@
 /**
- * Cavetto UI Kit — React 19 adapter (`U8`) exporting all 79 cataloged components
+ * Cavetto UI Kit — React 19 adapter (`U8`) exporting all 81 cataloged components
  * sharing `packages/ui-kit/tokens.js` and Host Contract primitives (`react-reconciler`).
  */
-import React, { useState, useEffect, useRef } from "react";
-import { resolveButtonRecipe, resolveCardRecipe, themes, scales } from "../tokens.js";
-import { emitAnimation } from "../../../shared/scene.js";
+import React, { useState, useEffect, useRef, createContext, useContext } from "react";
+import { resolveButtonRecipe, resolveCardRecipe, themes, scales, motion } from "../tokens.js";
+import { emitMotion, evictMotionElement, registerMotionGroup, registerSharedElement } from "../../../shared/scene.js";
+
+const MotionGroupContext = createContext(null);
 
 const el = React.createElement;
 const themeOf = (p) => themes[p?.theme || "dark"] || themes.dark;
@@ -139,7 +141,17 @@ export function Skeleton(props) {
     ref: (node) => {
       if (node && props.animated !== false && !_mountedPulseNodes.has(node)) {
         _mountedPulseNodes.add(node);
-        queueMicrotask(() => emitAnimation(node, `${props.id || "skeleton"}-shimmer`, "opacity", 0.35, 0.9, 650, "ease-in-out", "start"));
+        queueMicrotask(() => emitMotion(node, {
+          trackId: `${props.id || "skeleton"}-shimmer`,
+          elementId: props.id || "skeleton",
+          channel: "opacity",
+          from: 0.35,
+          to: 0.9,
+          durationMs: 650,
+          easing: "ease_in_out",
+          repeatCount: props.repeatCount ?? 3,
+          autoReverse: true,
+        }));
       }
     },
   });
@@ -152,7 +164,17 @@ export function Spinner(props) {
       ref: (node) => {
         if (node && !_mountedPulseNodes.has(node)) {
           _mountedPulseNodes.add(node);
-          queueMicrotask(() => emitAnimation(node, `${props.id || "spinner"}-pulse`, "opacity", 0.35, 1.0, 420, "ease-in-out", "start"));
+          queueMicrotask(() => emitMotion(node, {
+            trackId: `${props.id || "spinner"}-pulse`,
+            elementId: props.id || "spinner",
+            channel: "opacity",
+            from: 0.35,
+            to: 1.0,
+            durationMs: 420,
+            easing: "ease_in_out",
+            repeatCount: props.repeatCount ?? 3,
+            autoReverse: true,
+          }));
         }
       },
     }),
@@ -547,7 +569,7 @@ export function BottomTabBar(props) {
 export function ActionSheet(props) {
   const t = themeOf(props);
   return el("column", { id: props.id ? `${props.id}-root` : undefined },
-    props.open ? el("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, exitDurationMs: 180, exitOffsetY: 18, onDismiss: () => props.onOpenChange?.(false) },
+    props.open ? el("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, onDismiss: () => props.onOpenChange?.(false) },
       el("column", { gap: 8, padding: 12, minWidth: 280 },
         props.title ? el("label", { fontSize: 15, fontWeight: "semibold" }, props.title) : null,
         props.description ? el("label", { fontSize: 12, color: t.mutedForeground }, props.description) : null,
@@ -563,7 +585,7 @@ export function ActionSheet(props) {
 export function BottomSheet(props) {
   const t = themeOf(props);
   return el("column", { id: props.id ? `${props.id}-root` : undefined },
-    props.open ? el("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, exitDurationMs: 180, exitOffsetY: 24, onDismiss: () => props.onOpenChange?.(false) },
+    props.open ? el("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, onDismiss: () => props.onOpenChange?.(false) },
       el("column", { gap: 8, padding: 12, minWidth: 320, minHeight: props.snapHeight || 200 },
         el("row", { justify: "center" }, el("panel", { width: 40, height: 4, radius: 9999, background: t.border })),
         el("row", { justify: "between", align: "center" },
@@ -577,39 +599,117 @@ export function BottomSheet(props) {
   );
 }
 
+export function MotionGroup(props) {
+  const groupId = props.groupId || props.id || "motion-group";
+  useEffect(() => {
+    registerMotionGroup({
+      groupId,
+      kind: props.mode === "sequence"
+        ? { kind: "sequence" }
+        : props.staggerMs
+          ? { kind: "stagger", delay_ms: Number(props.staggerMs) }
+          : { kind: "parallel" },
+      trackIds: props.trackIds || [],
+    });
+  }, [groupId]);
+  return el(MotionGroupContext.Provider, { value: groupId },
+    el("panel", {
+      id: props.id,
+      motionGroup: groupId,
+      width: props.width, height: props.height, padding: props.padding, gap: props.gap, direction: props.direction,
+    }, props.children)
+  );
+}
+
+export function SharedElement(props) {
+  const nodeRef = useRef(null);
+  const groupId = useContext(MotionGroupContext);
+  const elId = props.id || `shared-${props.sharedId || "item"}`;
+  useEffect(() => {
+    const node = nodeRef.current;
+    if (!node) return;
+    registerSharedElement(node, {
+      sharedId: props.sharedId,
+      elementId: elId,
+      proxyKind: props.proxyKind || "live_proxy",
+      spring: props.spring || motion.spring.smooth,
+    });
+    return () => evictMotionElement(node, elId, "SharedElement unmounted");
+  }, [props.sharedId, elId]);
+  return el("panel", {
+    id: elId, ref: nodeRef, sharedId: props.sharedId, motionGroup: groupId,
+    width: props.width, height: props.height, padding: props.padding, background: props.background,
+    gradient: props.gradient, boxShadow: props.boxShadow, borderColor: props.borderColor,
+    borderWidth: props.borderWidth, radius: props.radius, gap: props.gap,
+    position: props.position, top: props.top, left: props.left,
+  }, props.children);
+}
+
 export function Animated(props) {
   const nodeRef = useRef(null);
   const lastVal = useRef(props.from ?? 0);
-  const prop = props.prop || "opacity";
-  const target = Number(props.value ?? props.to ?? 1);
+  const groupId = useContext(MotionGroupContext);
+  const prop = props.channel || props.prop || "opacity";
+  const target = props.value ?? props.to ?? 1;
   useEffect(() => {
     if (!nodeRef.current) return;
-    emitAnimation(nodeRef.current, props.trackId || `${props.id || "animated"}-${prop}`, prop, Number(props.from ?? lastVal.current), target, Number(props.duration ?? 220), props.easing ?? "spring", props.action ?? "start", props.spring ?? null);
+    emitMotion(nodeRef.current, {
+      trackId: props.trackId || `${props.id || "animated"}-${prop}`,
+      elementId: props.id,
+      channel: prop,
+      from: props.from ?? lastVal.current,
+      to: target,
+      durationMs: props.duration ?? motion.duration.compact,
+      easing: props.easing,
+      spring: props.spring ?? (props.easing ? null : motion.spring.snappy),
+      keyframes: props.keyframes,
+      interruption: props.interruption ?? "retarget_preserve_velocity",
+      composition: props.composition ?? "replace",
+      priority: props.priority ?? 0,
+      delayMs: props.delayMs ?? 0,
+      repeatCount: props.repeatCount,
+      autoReverse: props.autoReverse,
+      declaredFallback: props.declaredFallback,
+      groupId: props.groupId ?? groupId,
+      actionOp: props.action,
+    });
     lastVal.current = target;
-  }, [prop, target, props.duration, props.easing, props.action]);
+  }, [prop, target, props.duration, props.easing, props.action, props.spring]);
   return el("panel", {
-    id: props.id, ref: nodeRef,
-    width: props.width, height: props.height, padding: props.padding, background: props.background, borderColor: props.borderColor, borderWidth: props.borderWidth, radius: props.radius, gap: props.gap, position: props.position, top: props.top, left: props.left,
+    id: props.id, ref: nodeRef, motionGroup: groupId,
+    width: props.width, height: props.height, padding: props.padding, background: props.background,
+    gradient: props.gradient, boxShadow: props.boxShadow, borderColor: props.borderColor,
+    borderWidth: props.borderWidth, radius: props.radius, gap: props.gap,
+    position: props.position, top: props.top, left: props.left,
   }, props.children);
 }
 
 export function Transition(props) {
   const nodeRef = useRef(null);
+  const groupId = useContext(MotionGroupContext);
   const show = props.show !== false;
   useEffect(() => {
     if (show && nodeRef.current) {
-      emitAnimation(nodeRef.current, `${props.id || "transition"}-enter-opacity`, "opacity", 0, 1, Number(props.enterDuration ?? 180), props.easing || "ease-out", "start");
+      emitMotion(nodeRef.current, {
+        trackId: `${props.id || "transition"}-enter-opacity`,
+        elementId: props.id,
+        channel: "opacity",
+        from: 0,
+        to: 1,
+        durationMs: props.enterDuration ?? motion.duration.compact,
+        easing: props.easing || "ease_out",
+        spring: props.spring,
+        groupId: props.groupId ?? groupId,
+      });
     }
   }, [show]);
   if (!show) return null;
   return el("panel", {
-    id: props.id, ref: nodeRef,
-    exitDurationMs: Number(props.exitDuration ?? props.exitDurationMs ?? 160),
-    exitOffsetY: Number(props.offsetY ?? 8),
+    id: props.id, ref: nodeRef, motionGroup: groupId,
     padding: props.padding, gap: props.gap,
   }, props.children);
 }
 
 export function AnimatedPresence(props) {
-  return el(Transition, { id: props.id, show: props.present !== false, enterDuration: props.enterDuration ?? 180, exitDuration: props.exitDuration ?? 180, offsetY: props.offsetY ?? 10, padding: props.padding, gap: props.gap }, props.children);
+  return el(Transition, { id: props.id, show: props.present !== false, enterDuration: props.enterDuration ?? motion.duration.compact, easing: props.easing, spring: props.spring ?? motion.spring.snappy, padding: props.padding, gap: props.gap }, props.children);
 }

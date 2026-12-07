@@ -123,6 +123,19 @@ pub struct SharedHostState {
     pub last_t1_to_t2_us: u64,
     pub last_t2_to_t3_us: u64,
     pub last_t0_to_t3_us: u64,
+    pub motion_rx: Option<async_channel::Receiver<MotionHostCmd>>,
+}
+
+pub enum MotionHostCmd {
+    Snapshot { reply: Sender<Result<Value, String>> },
+    Graph { reply: Sender<Result<Value, String>> },
+    Trace { limit: usize, reply: Sender<Result<Value, String>> },
+    SetMode { mode: String, reply: Sender<Result<Value, String>> },
+    ResetClock { start_us: u64, mode: String, reply: Sender<Result<Value, String>> },
+    Advance { delta_ms: f64, reply: Sender<Result<Value, String>> },
+    StepFrame { dt_ms: Option<f64>, reply: Sender<Result<Value, String>> },
+    Evaluate { spec: Value, reply: Sender<Result<Value, String>> },
+    ReplayTrajectory { steps: Value, reply: Sender<Result<Value, String>> },
 }
 
 fn current_process_rss_kib() -> Option<u64> {
@@ -173,6 +186,7 @@ pub enum JsCmd {
 pub struct LiveBridge {
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     pub js_tx: Sender<JsCmd>,
+    pub motion_tx: async_channel::Sender<MotionHostCmd>,
     pub bundle_source: BundleSource,
     pub profile: String,
     pub framework: String,
@@ -738,6 +752,103 @@ impl HostDriver for LiveBridge {
             "t4_gpu_present_latency_ms": Value::Null
         }))
     }
+
+    fn motion_snapshot(&self) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::Snapshot { reply: tx })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "motion.snapshot timed out".to_string())?
+    }
+
+    fn motion_graph(&self) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::Graph { reply: tx })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "motion.graph timed out".to_string())?
+    }
+
+    fn motion_trace(&self, limit: usize) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::Trace { limit, reply: tx })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "motion.trace timed out".to_string())?
+    }
+
+    fn motion_clock_set_mode(&self, mode: &str) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::SetMode {
+                mode: mode.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "clock.set_mode timed out".to_string())?
+    }
+
+    fn motion_clock_reset(&self, start_us: u64, mode: &str) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::ResetClock {
+                start_us,
+                mode: mode.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "clock.reset timed out".to_string())?
+    }
+
+    fn motion_clock_advance(&self, delta_ms: f64) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::Advance {
+                delta_ms,
+                reply: tx,
+            })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "clock.advance timed out".to_string())?
+    }
+
+    fn motion_clock_step_frame(&self, dt_ms: Option<f64>) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::StepFrame { dt_ms, reply: tx })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "clock.step_frame timed out".to_string())?
+    }
+
+    fn motion_evaluate(&self, spec: &Value) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::Evaluate {
+                spec: spec.clone(),
+                reply: tx,
+            })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "motion.evaluate timed out".to_string())?
+    }
+
+    fn motion_replay_trajectory(&self, steps: &Value) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::ReplayTrajectory {
+                steps: steps.clone(),
+                reply: tx,
+            })
+            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "ui.trajectory timed out".to_string())?
+    }
 }
 
 pub struct RootHostView {
@@ -753,6 +864,7 @@ impl RootHostView {
         wake_rx: async_channel::Receiver<()>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let motion_rx_opt = shared.0.lock().motion_rx.take();
         let view = Self {
             host_state: Rc::new(RefCell::new(HostStateTable::new())),
             shared,
@@ -766,6 +878,178 @@ impl RootHostView {
             }
         })
         .detach();
+        if let Some(motion_rx) = motion_rx_opt {
+            cx.spawn(async move |this, cx| {
+                while let Ok(cmd) = motion_rx.recv().await {
+                    let ok = this.update(cx, |view, cx| {
+                        let scene = view.shared.0.lock().scene.clone();
+                        let mut hs = view.host_state.borrow_mut();
+                        hs.sync_with_scene(&scene, cx);
+                        match cmd {
+                            MotionHostCmd::Snapshot { reply } => {
+                                let _ = reply.send(Ok(json!({
+                                    "snapshot": hs.motion_domain.snapshot(),
+                                    "presentation": hs.motion_domain.presentation_snapshot(),
+                                })));
+                            }
+                            MotionHostCmd::Graph { reply } => {
+                                let _ = reply.send(Ok(json!({ "graph": hs.motion_domain.graph_view() })));
+                            }
+                            MotionHostCmd::Trace { limit, reply } => {
+                                let lim = if limit == 0 { None } else { Some(limit) };
+                                let _ = reply.send(Ok(json!({
+                                    "events": hs.motion_domain.trace_events(lim),
+                                    "stats": hs.motion_domain.trace_stats(),
+                                })));
+                            }
+                            MotionHostCmd::SetMode { mode, reply } => {
+                                let parsed = match mode.trim().to_ascii_lowercase().as_str() {
+                                    "live" | "live_debug" => Ok(cavetto_motion::ClockMode::LiveDebug),
+                                    "deterministic" | "deterministic_test" | "virtual" => Ok(cavetto_motion::ClockMode::DeterministicTest),
+                                    "profile" | "performance_profiling" | "perf" => Ok(cavetto_motion::ClockMode::PerformanceProfiling),
+                                    _ => Err(format!("unknown clock mode '{mode}'")),
+                                };
+                                match parsed {
+                                    Ok(m) => {
+                                        hs.motion_domain.clock.set_mode(m);
+                                        cx.notify();
+                                        let _ = reply.send(Ok(json!({ "clock": hs.motion_domain.clock })));
+                                    }
+                                    Err(e) => {
+                                        let _ = reply.send(Err(e));
+                                    }
+                                }
+                            }
+                            MotionHostCmd::ResetClock { start_us, mode, reply } => {
+                                let parsed = if mode.trim().is_empty() {
+                                    None
+                                } else {
+                                    match mode.trim().to_ascii_lowercase().as_str() {
+                                        "live" | "live_debug" => Some(cavetto_motion::ClockMode::LiveDebug),
+                                        "deterministic" | "deterministic_test" | "virtual" => Some(cavetto_motion::ClockMode::DeterministicTest),
+                                        "profile" | "performance_profiling" | "perf" => Some(cavetto_motion::ClockMode::PerformanceProfiling),
+                                        _ => None,
+                                    }
+                                };
+                                hs.motion_domain.clock.reset(start_us, parsed);
+                                cx.notify();
+                                let _ = reply.send(Ok(json!({ "clock": hs.motion_domain.clock })));
+                            }
+                            MotionHostCmd::Advance { delta_ms, reply } => {
+                                if hs.motion_domain.clock.mode != cavetto_motion::ClockMode::DeterministicTest {
+                                    let _ = reply.send(Err("clock.advance requires DeterministicTest mode".into()));
+                                } else {
+                                    let pres = hs.motion_domain.advance_ms(delta_ms);
+                                    cx.notify();
+                                    let _ = reply.send(Ok(json!({
+                                        "clock": hs.motion_domain.clock,
+                                        "snapshot": hs.motion_domain.snapshot(),
+                                        "presentation": pres,
+                                    })));
+                                }
+                            }
+                            MotionHostCmd::StepFrame { dt_ms, reply } => {
+                                if hs.motion_domain.clock.mode != cavetto_motion::ClockMode::DeterministicTest {
+                                    let _ = reply.send(Err("clock.step_frame requires DeterministicTest mode".into()));
+                                } else {
+                                    let pres = hs.motion_domain.step_frame(dt_ms);
+                                    cx.notify();
+                                    let _ = reply.send(Ok(json!({
+                                        "clock": hs.motion_domain.clock,
+                                        "snapshot": hs.motion_domain.snapshot(),
+                                        "presentation": pres,
+                                    })));
+                                }
+                            }
+                            MotionHostCmd::Evaluate { spec, reply } => {
+                                match serde_json::from_value::<cavetto_motion::MotionSpec>(spec) {
+                                    Ok(parsed) => {
+                                        let report = cavetto_motion::MotionEvaluator::evaluate(
+                                            &parsed,
+                                            &hs.motion_domain.snapshot(),
+                                            &hs.motion_domain.presentation_snapshot(),
+                                            &hs.motion_domain.trace_events(None),
+                                        );
+                                        let _ = reply.send(Ok(json!({ "report": report })));
+                                    }
+                                    Err(e) => {
+                                        let _ = reply.send(Err(format!("invalid MotionSpec: {e}")));
+                                    }
+                                }
+                            }
+                            MotionHostCmd::ReplayTrajectory { steps, reply } => {
+                                if let Some(arr) = steps.as_array() {
+                                    for step in arr {
+                                        let kind = step.get("kind").and_then(Value::as_str).unwrap_or("");
+                                        match kind {
+                                            "scroll_register" => {
+                                                let id = step.get("scrollId").and_then(Value::as_str).unwrap_or("main-scroll");
+                                                let vw = step.get("viewportWidth").and_then(Value::as_f64).unwrap_or(400.0) as f32;
+                                                let vh = step.get("viewportHeight").and_then(Value::as_f64).unwrap_or(600.0) as f32;
+                                                let cw = step.get("contentWidth").and_then(Value::as_f64).unwrap_or(400.0) as f32;
+                                                let ch = step.get("contentHeight").and_then(Value::as_f64).unwrap_or(1200.0) as f32;
+                                                let mut st = cavetto_motion::ScrollState::new(
+                                                    id,
+                                                    cavetto_motion::ScrollAxis::Vertical,
+                                                    [vw, vh],
+                                                    [cw, ch],
+                                                );
+                                                if let Some(pid) = step.get("parentScrollId").and_then(Value::as_str) {
+                                                    st.parent_scroll_id = Some(pid.to_string());
+                                                }
+                                                hs.motion_domain.scroll_coordinator.register(st);
+                                            }
+                                            "pointer_down" => {
+                                                let owner = step.get("targetId").and_then(Value::as_str).unwrap_or("main-scroll");
+                                                let x = step.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                                let y = step.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                                let now_us = hs.motion_domain.clock.now_us;
+                                                hs.motion_domain.pointer_arbitrator.begin_drag(owner, "scroll_drag", [x, y], now_us);
+                                            }
+                                            "pointer_move" => {
+                                                let owner = step.get("targetId").and_then(Value::as_str).unwrap_or("main-scroll");
+                                                let x = step.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                                let y = step.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                                let dt_ms = step.get("dtMs").and_then(Value::as_f64).unwrap_or(16.667);
+                                                hs.motion_domain.advance_ms(dt_ms);
+                                                let now_us = hs.motion_domain.clock.now_us;
+                                                let delta = hs.motion_domain.pointer_arbitrator.move_drag([x, y], now_us);
+                                                let vel = hs.motion_domain.pointer_arbitrator.velocity;
+                                                hs.motion_domain.scroll_coordinator.apply_drag(owner, delta, vel);
+                                            }
+                                            "pointer_up" => {
+                                                let owner = step.get("targetId").and_then(Value::as_str).unwrap_or("main-scroll");
+                                                let dt_ms = step.get("dtMs").and_then(Value::as_f64).unwrap_or(16.667);
+                                                hs.motion_domain.advance_ms(dt_ms);
+                                                let now_us = hs.motion_domain.clock.now_us;
+                                                let vel = hs.motion_domain.pointer_arbitrator.end_drag(now_us);
+                                                hs.motion_domain.scroll_coordinator.release(owner, vel);
+                                            }
+                                            "step_ms" => {
+                                                let dt_ms = step.get("dtMs").and_then(Value::as_f64).unwrap_or(16.667);
+                                                hs.motion_domain.advance_ms(dt_ms);
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                    cx.notify();
+                                    let _ = reply.send(Ok(json!({
+                                        "snapshot": hs.motion_domain.snapshot(),
+                                        "presentation": hs.motion_domain.presentation_snapshot(),
+                                    })));
+                                } else {
+                                    let _ = reply.send(Err("trajectory requires array of steps".into()));
+                                }
+                            }
+                        }
+                    });
+                    if ok.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         view
     }
 }
@@ -885,6 +1169,8 @@ pub fn start_dev_host(
 
     let mut init_state = SharedHostState::default();
     init_state.started_at = Some(Instant::now());
+    let (motion_tx, motion_rx) = async_channel::unbounded();
+    init_state.motion_rx = Some(motion_rx);
     let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
     let (wake_tx, wake_rx) = async_channel::unbounded();
     let inspector_holder = Arc::new(Mutex::new(None));
@@ -901,6 +1187,7 @@ pub fn start_dev_host(
     let driver = Arc::new(LiveBridge {
         shared: shared.clone(),
         js_tx: js_tx.clone(),
+        motion_tx,
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
         framework: framework.clone(),

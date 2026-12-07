@@ -86,6 +86,20 @@ pub fn mcp_tools_manifest() -> Value {
         ("test_control.fixture.load", "Load scoped D4 Fixture with critical persistence provenance"),
         ("test_control.override.install", "Install D4 DependencyOverride / FaultProfile"),
         ("test_control.route.navigate", "Navigate route provider explicitly (user_navigation/deep_link/test_entry)"),
+        ("test_control.clock.set_mode", "Switch MotionClock mode (live_debug | deterministic_test | performance_profiling)"),
+        ("test_control.clock.reset", "Reset MotionClock epoch and frame counter"),
+        ("test_control.clock.advance", "Deterministically advance Virtual Clock by deltaMs"),
+        ("test_control.clock.step_frame", "Deterministically step Virtual Clock by 1 frame (default 16.667ms)"),
+        ("ui.trajectory", "Replay deterministic pointer/scroll drag-fling-regrab trajectory"),
+        ("motion.list", "List active and recent motion tracks"),
+        ("motion.inspect", "Inspect resolved motion track/channel/session state"),
+        ("motion.snapshot", "Capture MotionSnapshot and PresentationSnapshot"),
+        ("motion.graph", "Inspect declarative MotionGraph identities, groups, and state machines"),
+        ("motion.trace", "Read bounded MotionTraceEvent ring buffer"),
+        ("motion.evaluate", "Evaluate MotionSpec assertions (9 assertion families)"),
+        ("motion.report", "Evaluate MotionSpec and persist Evidence artifact"),
+        ("motion.compare", "Compare baseline vs current MotionSnapshot"),
+        ("motion.replay", "Replay deterministic motion/gesture trajectory"),
         ("scenario.run", "Execute declarative Scenario IR with multi-assertion outcomes and evidence verification"),
         ("capability.list", "List Capability Registry descriptors, support probes, and permission states"),
         ("capability.grant", "Grant capability authorization scope dynamically"),
@@ -141,6 +155,7 @@ pub fn handle_mcp_jsonrpc(
             let requires_controller = matches!(
                 tool_name,
                 "ui.act"
+                    | "ui.trajectory"
                     | "app.reload"
                     | "debug.pause"
                     | "debug.continue"
@@ -151,6 +166,13 @@ pub fn handle_mcp_jsonrpc(
                     | "test_control.fixture.load"
                     | "test_control.override.install"
                     | "test_control.route.navigate"
+                    | "test_control.clock.set_mode"
+                    | "test_control.clock.reset"
+                    | "test_control.clock.advance"
+                    | "test_control.clock.step_frame"
+                    | "motion.report"
+                    | "motion.compare"
+                    | "motion.replay"
                     | "scenario.run"
                     | "capability.grant"
                     | "capability.revoke"

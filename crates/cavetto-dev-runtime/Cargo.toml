@@ -9,6 +9,7 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }
+cavetto-motion = { path = "../cavetto-motion" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }

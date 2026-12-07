@@ -75,6 +75,8 @@ pub enum InterventionKind {
     Hook,
     RouteTestEntry,
     DebuggerEdit,
+    ClockControl,
+    TrajectoryReplay,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

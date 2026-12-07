@@ -19,6 +19,7 @@ cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }
 cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }
 cavetto-hermes-bridge = { path = "../cavetto-hermes-bridge" }
+cavetto-motion = { path = "../cavetto-motion" }
 cavetto-dev-mcp = { path = "../cavetto-dev-mcp" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 parking_lot = { version = "0.12" }

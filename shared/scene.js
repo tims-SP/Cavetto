@@ -45,7 +45,8 @@ export function makeNode(type,name="",data=""){
   }
   return n;
 }
-export function resetScene(){nextId=1;ops=[];nodeMap.clear();root=null;root=makeNode("fragment");return root;}
+const _sharedRegistry=new Map();
+export function resetScene(){nextId=1;ops=[];nodeMap.clear();_sharedRegistry.clear();root=null;root=makeNode("fragment");return root;}
 export function getRoot(){return root;}
 export function findByNumericId(id){return nodeMap.get(id)??null;}
 function encodeUtf8Bytes(str){
@@ -68,16 +69,174 @@ export function flush(){
   }
   return batch;
 }
-export function emitAnimation(node,trackId,prop,fromValue,toValue,durationMs=180,easing="ease-out",actionOp="start",springOpts=null){
-  const nid=typeof node==="number"?node:node?.id;
-  if(!nid)return;
-  const cmd={track_id:String(trackId),action:{op:actionOp},property:String(prop),from:Number(fromValue),to:Number(toValue),duration_ms:Math.max(0,Math.round(durationMs)),easing:easing??null};
-  if(springOpts&&typeof springOpts==="object"){
-    if(springOpts.stiffness!=null)cmd.stiffness=Number(springOpts.stiffness);
-    if(springOpts.damping!=null)cmd.damping=Number(springOpts.damping);
-    if(springOpts.mass!=null)cmd.mass=Number(springOpts.mass);
+function normalizeMotionChannel(prop){
+  const p=String(prop||"opacity");
+  switch(p){
+    case "x": case "left": return "left";
+    case "y": case "top": return "top";
+    case "w": case "width": return "width";
+    case "h": case "height": return "height";
+    case "rect": case "bounds": return "rect";
+    case "point": case "translate": return "point";
+    case "radius": case "borderRadius": case "corner_radius": return "corner_radius";
+    case "cornerRadii": case "corner_radii": return "corner_radii";
+    case "bg": case "background": return "background";
+    case "linearGradient": case "linear_gradient": return "linear_gradient";
+    case "borderColor": case "border_color": return "border_color";
+    case "borderWidth": case "border_width": return "border_width";
+    case "boxShadow": case "box_shadow": return "box_shadow";
+    case "fontSize": case "font_size": return "font_size";
+    case "numericValue": case "numeric_value": return "numeric_value";
+    case "pathProgress": case "path_progress": case "path": return "path_progress";
+    case "clipRect": case "clip_rect": return "clip_rect";
+    case "transform2d": case "transform_2d": return "transform_2d";
+    case "transform3d": case "transform_3d": return "transform_3d";
+    case "backdropBlur": case "backdrop_blur": return "backdrop_blur";
+    case "scrollOffset": case "scroll_offset": return "scroll_offset";
+    case "zIndex": case "z_index": return "z_index";
+    default: return p;
   }
-  record(["anim",nid,cmd]);
+}
+export function toMotionValue(v){
+  if(v&&typeof v==="object"&&typeof v.kind==="string")return v;
+  if(typeof v==="number")return {kind:"scalar",value:Number(v)};
+  if(v&&typeof v==="object"){
+    if("r"in v&&"g"in v&&"b"in v)return {kind:"color",r:Number(v.r),g:Number(v.g),b:Number(v.b),a:v.a==null?1:Number(v.a)};
+    if("width"in v&&"height"in v&&"x"in v&&"y"in v)return {kind:"rect",x:Number(v.x),y:Number(v.y),width:Number(v.width),height:Number(v.height)};
+    if("x"in v&&"y"in v)return {kind:"point",x:Number(v.x),y:Number(v.y)};
+    if("width"in v&&"height"in v)return {kind:"size",width:Number(v.width),height:Number(v.height)};
+    if(Array.isArray(v.segments))return {kind:"path_ops",segments:v.segments};
+  }
+  return {kind:"scalar",value:Number(v??0)};
+}
+function toSpringPreset(opts){
+  if(typeof opts==="string"){
+    const k=opts.toLowerCase();
+    if(["smooth","snappy","bouncy","interactive","default"].includes(k))return {preset:k};
+    return {preset:"default"};
+  }
+  if(opts&&typeof opts==="object"){
+    if(typeof opts.preset==="string")return opts;
+    if(opts.durationMs!=null||opts.duration_ms!=null||opts.bounce!=null){
+      return {preset:"custom",duration_ms:Number(opts.durationMs??opts.duration_ms??450),bounce:Number(opts.bounce??0.05),mass:Number(opts.mass??1.0)};
+    }
+    if(opts.stiffness!=null||opts.damping!=null){
+      return {preset:"raw",stiffness:Number(opts.stiffness??240),damping:Number(opts.damping??26),mass:Number(opts.mass??1.0)};
+    }
+  }
+  return {preset:"default"};
+}
+function toEasing(easing){
+  if(!easing)return "ease_out";
+  if(Array.isArray(easing)&&easing.length===4)return {cubic_bezier:easing.map(Number)};
+  const s=String(easing).toLowerCase().replace(/-/g,"_");
+  if(["linear","standard","ease_in","ease_out","ease_in_out"].includes(s))return s;
+  return "ease_out";
+}
+export function registerMotionIdentity(node,opts={}){
+  const nid=typeof node==="number"?node:node?.id??null;
+  const elementId=String(opts.elementId??node?.attrs?.id??(nid?`node-${nid}`:"root"));
+  record(["motion",nid,{
+    op:"register_identity",
+    identity:{scene_id:String(opts.sceneId??"main"),element_id:elementId,scope_id:opts.scopeId??null,shared_id:opts.sharedId??null},
+    source:opts.source??null,
+  }]);
+}
+export function emitMotion(node,opts={}){
+  const nid=typeof node==="number"?node:node?.id??null;
+  const trackId=String(opts.trackId??opts.track_id??`track-${nid??"global"}-${normalizeMotionChannel(opts.channel??opts.property)}`);
+  const actionOp=opts.actionOp??opts.action;
+  if(actionOp&&actionOp!=="start"){
+    const action=actionOp==="seek"?{seek:{progress:Math.round(Number(opts.progress??0)*1000)}}:String(actionOp);
+    record(["motion",nid,{op:"control_track",track_id:trackId,action}]);
+    return;
+  }
+  const channel=normalizeMotionChannel(opts.channel??opts.property??"opacity");
+  const elementId=String(opts.elementId??node?.attrs?.id??(nid?`node-${nid}`:"global"));
+  let driver;
+  if(opts.keyframes&&Array.isArray(opts.keyframes)){
+    driver={kind:"keyframes",duration_ms:Math.max(1,Math.round(Number(opts.durationMs??opts.duration??300))),stops:opts.keyframes.map((s)=>({offset:Number(s.offset),value:toMotionValue(s.value),easing:toEasing(s.easing)}))};
+  }else if(opts.spring||(typeof opts.easing==="string"&&opts.easing.toLowerCase()==="spring")||opts.preset){
+    driver={kind:"spring",preset:toSpringPreset(opts.spring??opts.preset??"default")};
+  }else if(opts.decay){
+    driver={kind:"decay",config:opts.decay,initial_velocity:(opts.initialVelocity??[0]).map(Number)};
+  }else{
+    driver={kind:"tween",duration_ms:Math.max(0,Math.round(Number(opts.durationMs??opts.duration??180))),easing:toEasing(opts.easing)};
+  }
+  record(["motion",nid,{
+    op:"submit_track",
+    track:{
+      track_id:trackId,
+      identity:{scene_id:String(opts.sceneId??"main"),element_id:elementId,scope_id:opts.scopeId??null,shared_id:opts.sharedId??null},
+      channel,
+      driver,
+      from:toMotionValue(opts.from??0),
+      to:toMotionValue(opts.to??1),
+      initial_velocity:Array.isArray(opts.initialVelocity)?opts.initialVelocity.map(Number):[],
+      interruption:opts.interruption??"retarget_preserve_velocity",
+      composition:opts.composition??"replace",
+      priority:Number(opts.priority??0),
+      delay_ms:Math.max(0,Math.round(Number(opts.delayMs??0))),
+      repeat_count:opts.repeatCount!=null?Number(opts.repeatCount):null,
+      auto_reverse:Boolean(opts.autoReverse??false),
+      declared_fallback:opts.declaredFallback??null,
+      group_id:opts.groupId??null,
+      source:opts.source??null,
+    }
+  }]);
+}
+export function registerMotionGroup(opts={}){
+  record(["motion",null,{
+    op:"register_group",
+    group:{
+      group_id:String(opts.groupId??"group"),
+      kind:opts.kind??{kind:"parallel"},
+      track_ids:Array.isArray(opts.trackIds)?opts.trackIds.map(String):[],
+      child_groups:Array.isArray(opts.childGroups)?opts.childGroups.map(String):[],
+      completed:false,
+    }
+  }]);
+}
+export function emitSharedTransition(opts={}){
+  const nid=opts.nodeId??null;
+  record(["motion",nid,{
+    op:"shared_transition",
+    session_id:String(opts.sessionId??`shared-${opts.sharedId}-${Date.now()}`),
+    shared_id:String(opts.sharedId),
+    source_element_id:String(opts.sourceElementId),
+    target_element_id:String(opts.targetElementId),
+    proxy_kind:opts.proxyKind??"live_proxy",
+    preset:toSpringPreset(opts.spring??opts.preset??"smooth"),
+  }]);
+}
+export function registerSharedElement(node,opts={}){
+  const nid=typeof node==="number"?node:node?.id??null;
+  const sharedId=opts.sharedId?String(opts.sharedId):null;
+  const elementId=String(opts.elementId??node?.attrs?.id??(nid?`node-${nid}`:"shared"));
+  registerMotionIdentity(node,{...opts,elementId,sharedId});
+  if(!sharedId)return;
+  const prev=_sharedRegistry.get(sharedId);
+  _sharedRegistry.set(sharedId,elementId);
+  if(prev&&prev!==elementId){
+    emitSharedTransition({
+      nodeId:nid,
+      sharedId,
+      sourceElementId:prev,
+      targetElementId:elementId,
+      proxyKind:opts.proxyKind??"live_proxy",
+      preset:opts.spring??opts.preset??"smooth",
+    });
+  }
+}
+export function evictMotionElement(node,elementId,reason="unmounted"){
+  const nid=typeof node==="number"?node:node?.id??null;
+  record(["motion",nid,{op:"evict_element",element_id:String(elementId),reason:String(reason)}]);
+}
+export function updateMotionEnvironment(opts={}){
+  record(["motion",null,{
+    op:"update_environment",
+    reduce_motion:opts.reduceMotion!=null?{enabled:Boolean(opts.reduceMotion),crossfade_max_ms:Number(opts.crossfadeMaxMs??140)}:null,
+  }]);
 }
 export function attach(parent,node,before=null){
   if(node.type==="fragment"){for(const child of [...node.children])attach(parent,child,before);return;}

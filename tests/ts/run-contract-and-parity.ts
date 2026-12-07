@@ -186,7 +186,7 @@ async function runReactiveBundle(bundlePath: string, fw: string) {
 async function main() {
   const { outPath } = parseArgs(process.argv.slice(2));
   const registry = JSON.parse(fs.readFileSync("packages/ui-kit/registry.json", "utf8"));
-  assert.equal(registry.components.length, 79, "registry must track all 79 components");
+  assert.equal(registry.components.length, 81, "registry must track all 81 components");
 
   const exportChecks: Array<[string, ...string[]]> = [
     ["solid", "packages/ui-kit/solid/base.jsx", "packages/ui-kit/solid/inputs.jsx", "packages/ui-kit/solid/overlays.jsx", "packages/ui-kit/solid/collections.jsx", "packages/ui-kit/solid/data_content.jsx", "packages/ui-kit/solid/companions.jsx", "packages/ui-kit/solid/motion.jsx"],
@@ -229,7 +229,7 @@ async function main() {
 
   const summary = {
     schema: "cavetto-ts-contract-parity/v1",
-    uikit_components: 79,
+    uikit_components: registry.components.length,
     frameworks: ["solid", "svelte", "vue", "react"],
     demo_conformance: demoResults,
     reactive_workload: reactiveResults,

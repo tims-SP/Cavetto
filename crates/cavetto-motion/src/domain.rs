@@ -1,0 +1,1574 @@
+//! MotionDomain: authoritative runtime engine unifying MotionClock, tracks, analytical solvers,
+//! interruption velocity conservation (H10), PropertyMixer (H11), PathOps validation (H12),
+//! Lookahead FLIP + SharedElement TransitionSessions (H04/H13/H17), ScrollCoordinator &
+//! PointerArbitrator (H09/H18), ReduceMotion, and PresentationScene emission.
+
+use crate::clock::MotionClock;
+use crate::graph::{
+    CompositionNode, DriverKind, InterruptionPolicy, MotionIdentity,
+    MotionTrackDescriptor, StateMachineSpec, TrackState,
+};
+use crate::inspector::{
+    make_diagnostic, BoundedTraceBuffer, MotionGraphView, MotionSnapshot, MotionTraceEvent,
+    PresentationProxyView, PresentationSnapshot, ResolvedChannelView, ScrollStateView,
+    SharedSessionView, TraceEventKind, TraceOverflowStats, TrackSnapshotView,
+};
+use crate::mixer::{ChannelSlotSubmission, DiagnosticSeverity, MotionDiagnostic, PropertyMixer};
+use crate::solver::{
+    rubber_band, sample_easing, sample_keyframes, step_inertial_decay, step_vector_spring,
+};
+use crate::tokens::{
+    DurationScale, EasingCurve, InertialDecayConfig, ReduceMotionPolicy, RubberBandConfig,
+    SpringPreset,
+};
+use crate::value::{
+    validate_path_topology, CapabilityStatus, MotionPropertyChannel, MotionValue, RectValue,
+    RendererCapabilities,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayoutSnapshot {
+    pub element_id: String,
+    pub rect: RectValue,
+    #[serde(default = "default_one")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub corner_radii: [f32; 4],
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default)]
+    pub z_index: i32,
+    #[serde(default)]
+    pub virtualized_index: Option<i64>,
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutTransitionMode {
+    Immediate,
+    BoundsFlip,
+    CrossFade,
+    LookaheadFlip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyKind {
+    LiveProxy,
+    ResourceProxy,
+    SnapshotProxy,
+}
+
+impl ProxyKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LiveProxy => "live_proxy",
+            Self::ResourceProxy => "resource_proxy",
+            Self::SnapshotProxy => "snapshot_proxy",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionOwnership {
+    SharedScene,
+    SourceExclusive,
+    TargetExclusive,
+    HandoffToGesture,
+}
+
+impl InteractionOwnership {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SharedScene => "shared_scene",
+            Self::SourceExclusive => "source_exclusive",
+            Self::TargetExclusive => "target_exclusive",
+            Self::HandoffToGesture => "handoff_to_gesture",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStatus {
+    PendingCapture,
+    Active,
+    Interrupting,
+    Settling,
+    Completed,
+    Cancelled,
+    Evicted,
+}
+
+impl SessionStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PendingCapture => "pending_capture",
+            Self::Active => "active",
+            Self::Interrupting => "interrupting",
+            Self::Settling => "settling",
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+            Self::Evicted => "evicted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresentationProxy {
+    pub proxy_id: String,
+    pub source_element_id: String,
+    pub kind: ProxyKind,
+    pub bounds: RectValue,
+    pub opacity: f32,
+    pub z_index: i32,
+    pub capability: CapabilityStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TransitionSession {
+    pub session_id: String,
+    pub shared_id: String,
+    pub source_element_id: String,
+    pub target_element_id: String,
+    pub source_snapshot: Option<LayoutSnapshot>,
+    pub target_snapshot: Option<LayoutSnapshot>,
+    pub proxy: Option<PresentationProxy>,
+    pub status: SessionStatus,
+    pub ownership: InteractionOwnership,
+    pub preset: SpringPreset,
+    pub velocity: [f32; 4],
+    pub progress: f32,
+    pub started_at_us: u64,
+    pub updated_at_us: u64,
+    pub eviction_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollAxis {
+    Vertical,
+    Horizontal,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollPhase {
+    Idle,
+    Dragging,
+    Decelerating,
+    RubberBanding,
+    Snapping,
+}
+
+impl ScrollPhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Dragging => "dragging",
+            Self::Decelerating => "decelerating",
+            Self::RubberBanding => "rubber_banding",
+            Self::Snapping => "snapping",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScrollState {
+    pub scroll_id: String,
+    pub axis: ScrollAxis,
+    pub offset: [f32; 2],
+    pub velocity: [f32; 2],
+    pub viewport_size: [f32; 2],
+    pub content_size: [f32; 2],
+    pub phase: ScrollPhase,
+    #[serde(default)]
+    pub parent_scroll_id: Option<String>,
+    #[serde(default)]
+    pub snap_points: Vec<f32>,
+    #[serde(default)]
+    pub decay: InertialDecayConfig,
+    #[serde(default)]
+    pub rubber_band: RubberBandConfig,
+    #[serde(default)]
+    pub deceleration_elapsed_ms: f32,
+    #[serde(default)]
+    pub deceleration_start_offset: [f32; 2],
+    #[serde(default)]
+    pub deceleration_start_vel: [f32; 2],
+    #[serde(default)]
+    pub snap_target: Option<f32>,
+}
+
+impl ScrollState {
+    pub fn new(
+        scroll_id: impl Into<String>,
+        axis: ScrollAxis,
+        viewport_size: [f32; 2],
+        content_size: [f32; 2],
+    ) -> Self {
+        Self {
+            scroll_id: scroll_id.into(),
+            axis,
+            offset: [0.0, 0.0],
+            velocity: [0.0, 0.0],
+            viewport_size,
+            content_size,
+            phase: ScrollPhase::Idle,
+            parent_scroll_id: None,
+            snap_points: Vec::new(),
+            decay: InertialDecayConfig::NORMAL,
+            rubber_band: RubberBandConfig::default(),
+            deceleration_elapsed_ms: 0.0,
+            deceleration_start_offset: [0.0, 0.0],
+            deceleration_start_vel: [0.0, 0.0],
+            snap_target: None,
+        }
+    }
+
+    pub fn max_offset(&self) -> [f32; 2] {
+        [
+            (self.content_size[0] - self.viewport_size[0]).max(0.0),
+            (self.content_size[1] - self.viewport_size[1]).max(0.0),
+        ]
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PointerArbitrator {
+    pub active_owner_id: Option<String>,
+    pub active_gesture_kind: Option<String>,
+    pub pointer_down: bool,
+    pub last_pos: [f32; 2],
+    pub velocity: [f32; 2],
+    pub last_event_us: u64,
+    pub captured_at_us: u64,
+}
+
+impl PointerArbitrator {
+    pub fn begin_drag(&mut self, owner_id: &str, kind: &str, pos: [f32; 2], now_us: u64) {
+        self.active_owner_id = Some(owner_id.to_string());
+        self.active_gesture_kind = Some(kind.to_string());
+        self.pointer_down = true;
+        self.last_pos = pos;
+        self.velocity = [0.0, 0.0];
+        self.last_event_us = now_us;
+        self.captured_at_us = now_us;
+    }
+
+    pub fn move_drag(&mut self, pos: [f32; 2], now_us: u64) -> [f32; 2] {
+        let dt_s = ((now_us.saturating_sub(self.last_event_us)) as f32 / 1_000_000.0).max(1e-4);
+        let delta = [pos[0] - self.last_pos[0], pos[1] - self.last_pos[1]];
+        self.velocity = [delta[0] / dt_s, delta[1] / dt_s];
+        self.last_pos = pos;
+        self.last_event_us = now_us;
+        delta
+    }
+
+    pub fn end_drag(&mut self, now_us: u64) -> [f32; 2] {
+        self.pointer_down = false;
+        self.last_event_us = now_us;
+        self.velocity
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct ScrollCoordinator {
+    pub scrolls: BTreeMap<String, ScrollState>,
+}
+
+impl ScrollCoordinator {
+    pub fn register(&mut self, state: ScrollState) {
+        self.scrolls.insert(state.scroll_id.clone(), state);
+    }
+
+    /// Applies pointer drag delta with nested scroll chaining and rubber-band overscroll.
+    pub fn apply_drag(&mut self, scroll_id: &str, delta: [f32; 2], vel: [f32; 2]) {
+        let mut remaining = delta;
+        let mut current = Some(scroll_id.to_string());
+        let mut guard = 0usize;
+
+        while let Some(id) = current {
+            guard += 1;
+            if guard > 8 {
+                break;
+            }
+            let Some(s) = self.scrolls.get_mut(&id) else {
+                break;
+            };
+            let max_off = s.max_offset();
+            let parent = s.parent_scroll_id.clone();
+
+            for axis_idx in 0..2 {
+                let allowed = match (s.axis, axis_idx) {
+                    (ScrollAxis::Vertical, 1)
+                    | (ScrollAxis::Horizontal, 0)
+                    | (ScrollAxis::Both, _) => true,
+                    _ => false,
+                };
+                if !allowed || remaining[axis_idx].abs() < 1e-5 {
+                    continue;
+                }
+                let prev = s.offset[axis_idx];
+                let proposed = prev - remaining[axis_idx];
+                if proposed < 0.0 || proposed > max_off[axis_idx] {
+                    if parent.is_some() {
+                        let clamped = proposed.clamp(0.0, max_off[axis_idx]);
+                        let consumed = prev - clamped;
+                        s.offset[axis_idx] = clamped;
+                        remaining[axis_idx] -= consumed;
+                    } else {
+                        // Top-level rubber band overscroll
+                        let over = if proposed < 0.0 {
+                            proposed
+                        } else {
+                            proposed - max_off[axis_idx]
+                        };
+                        let damped = rubber_band(over, s.viewport_size[axis_idx], s.rubber_band);
+                        s.offset[axis_idx] = if proposed < 0.0 {
+                            damped
+                        } else {
+                            max_off[axis_idx] + damped
+                        };
+                        remaining[axis_idx] = 0.0;
+                    }
+                } else {
+                    s.offset[axis_idx] = proposed;
+                    remaining[axis_idx] = 0.0;
+                }
+            }
+
+            s.velocity = vel;
+            s.phase = if s.offset[0] < 0.0
+                || s.offset[1] < 0.0
+                || s.offset[0] > max_off[0]
+                || s.offset[1] > max_off[1]
+            {
+                ScrollPhase::RubberBanding
+            } else {
+                ScrollPhase::Dragging
+            };
+
+            if remaining[0].abs() < 1e-4 && remaining[1].abs() < 1e-4 {
+                break;
+            }
+            current = parent;
+        }
+    }
+
+    pub fn release(&mut self, scroll_id: &str, release_velocity: [f32; 2]) {
+        let Some(s) = self.scrolls.get_mut(scroll_id) else {
+            return;
+        };
+        let max_off = s.max_offset();
+        s.velocity = [-release_velocity[0], -release_velocity[1]];
+        s.deceleration_elapsed_ms = 0.0;
+        s.deceleration_start_offset = s.offset;
+        s.deceleration_start_vel = s.velocity;
+
+        if s.offset[0] < 0.0
+            || s.offset[1] < 0.0
+            || s.offset[0] > max_off[0]
+            || s.offset[1] > max_off[1]
+        {
+            s.phase = ScrollPhase::RubberBanding;
+            return;
+        }
+
+        if !s.snap_points.is_empty() && matches!(s.axis, ScrollAxis::Vertical | ScrollAxis::Horizontal)
+        {
+            let axis_idx = if s.axis == ScrollAxis::Horizontal { 0 } else { 1 };
+            let projected = s.offset[axis_idx] + s.velocity[axis_idx] * 0.15;
+            if let Some(&nearest) = s.snap_points.iter().min_by(|a, b| {
+                (**a - projected)
+                    .abs()
+                    .partial_cmp(&(**b - projected).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }) {
+                s.snap_target = Some(nearest);
+                s.phase = ScrollPhase::Snapping;
+                return;
+            }
+        }
+
+        if s.velocity[0].hypot(s.velocity[1]) > s.decay.stop_velocity_threshold {
+            s.phase = ScrollPhase::Decelerating;
+        } else {
+            s.velocity = [0.0, 0.0];
+            s.phase = ScrollPhase::Idle;
+        }
+    }
+
+    pub fn step(&mut self, dt_ms: f32) {
+        let dt_s = (dt_ms / 1000.0).max(0.0);
+        for s in self.scrolls.values_mut() {
+            let max_off = s.max_offset();
+            match s.phase {
+                ScrollPhase::Idle | ScrollPhase::Dragging => {}
+                ScrollPhase::Decelerating => {
+                    s.deceleration_elapsed_ms += dt_ms;
+                    let mut all_settled = true;
+                    for i in 0..2 {
+                        let v0 = s.deceleration_start_vel[i];
+                        if v0.abs() > s.decay.stop_velocity_threshold {
+                            let (pos, vel, settled) = step_inertial_decay(
+                                s.decay,
+                                s.deceleration_start_offset[i],
+                                v0,
+                                s.deceleration_elapsed_ms,
+                            );
+                            if pos < 0.0 || pos > max_off[i] {
+                                let over = if pos < 0.0 {
+                                    pos
+                                } else {
+                                    pos - max_off[i]
+                                };
+                                s.offset[i] = if pos < 0.0 {
+                                    rubber_band(over, s.viewport_size[i], s.rubber_band)
+                                } else {
+                                    max_off[i] + rubber_band(over, s.viewport_size[i], s.rubber_band)
+                                };
+                                s.velocity[i] = vel * 0.35;
+                                s.phase = ScrollPhase::RubberBanding;
+                                all_settled = false;
+                            } else {
+                                s.offset[i] = pos;
+                                s.velocity[i] = vel;
+                                if !settled {
+                                    all_settled = false;
+                                }
+                            }
+                        } else {
+                            s.velocity[i] = 0.0;
+                        }
+                    }
+                    if all_settled && s.phase == ScrollPhase::Decelerating {
+                        s.phase = ScrollPhase::Idle;
+                    }
+                }
+                ScrollPhase::RubberBanding => {
+                    let spring = SpringPreset::Smooth.to_physical();
+                    let mut settled_all = true;
+                    for i in 0..2 {
+                        let target = s.offset[i].clamp(0.0, max_off[i]);
+                        let res = crate::solver::step_analytical_spring(
+                            spring,
+                            s.offset[i],
+                            s.velocity[i],
+                            target,
+                            dt_s,
+                            0.25,
+                        );
+                        s.offset[i] = res.position;
+                        s.velocity[i] = res.velocity;
+                        if !res.settled {
+                            settled_all = false;
+                        }
+                    }
+                    if settled_all {
+                        s.phase = ScrollPhase::Idle;
+                    }
+                }
+                ScrollPhase::Snapping => {
+                    if let Some(target) = s.snap_target {
+                        let axis_idx = if s.axis == ScrollAxis::Horizontal { 0 } else { 1 };
+                        let spring = SpringPreset::Snappy.to_physical();
+                        let res = crate::solver::step_analytical_spring(
+                            spring,
+                            s.offset[axis_idx],
+                            s.velocity[axis_idx],
+                            target,
+                            dt_s,
+                            0.25,
+                        );
+                        s.offset[axis_idx] = res.position;
+                        s.velocity[axis_idx] = res.velocity;
+                        if res.settled {
+                            s.phase = ScrollPhase::Idle;
+                            s.snap_target = None;
+                        }
+                    } else {
+                        s.phase = ScrollPhase::Idle;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackControlOp {
+    Pause,
+    Resume,
+    Cancel,
+    Finish,
+    Seek { progress: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuntimeTrack {
+    pub descriptor: MotionTrackDescriptor,
+    pub state: TrackState,
+    pub current_value: MotionValue,
+    pub current_velocity: Vec<f32>,
+    pub effective_from: MotionValue,
+    pub start_scalars: Vec<f32>,
+    pub target_scalars: Vec<f32>,
+    pub initial_velocity: Vec<f32>,
+    pub started_at_us: u64,
+    pub last_tick_us: u64,
+    pub elapsed_ms: f64,
+    pub cycle: u32,
+    pub reversing: bool,
+    pub interruption_count: u32,
+    pub submission_order: u64,
+    pub capability: CapabilityStatus,
+    pub downgraded_by_reduce_motion: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct MotionDomain {
+    pub capabilities: RendererCapabilities,
+    pub clock: MotionClock,
+    pub reduce_motion: ReduceMotionPolicy,
+    pub identities: BTreeMap<String, MotionIdentity>,
+    pub tracks: BTreeMap<String, RuntimeTrack>,
+    pub groups: BTreeMap<String, CompositionNode>,
+    pub state_machines: BTreeMap<String, StateMachineSpec>,
+    pub layout_snapshots: BTreeMap<String, LayoutSnapshot>,
+    pub sessions: BTreeMap<String, TransitionSession>,
+    pub scroll_coordinator: ScrollCoordinator,
+    pub pointer_arbitrator: PointerArbitrator,
+    pub resolved_channels: BTreeMap<(String, MotionPropertyChannel), ResolvedChannelView>,
+    pub capability_reports: BTreeMap<String, CapabilityStatus>,
+    pub diagnostics: Vec<MotionDiagnostic>,
+    trace: BoundedTraceBuffer,
+    next_order: u64,
+}
+
+impl Default for MotionDomain {
+    fn default() -> Self {
+        Self::new(RendererCapabilities::zed_v1_30_2())
+    }
+}
+
+impl MotionDomain {
+    pub fn new(capabilities: RendererCapabilities) -> Self {
+        Self {
+            capabilities,
+            clock: MotionClock::default(),
+            reduce_motion: ReduceMotionPolicy::default(),
+            identities: BTreeMap::new(),
+            tracks: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            state_machines: BTreeMap::new(),
+            layout_snapshots: BTreeMap::new(),
+            sessions: BTreeMap::new(),
+            scroll_coordinator: ScrollCoordinator::default(),
+            pointer_arbitrator: PointerArbitrator::default(),
+            resolved_channels: BTreeMap::new(),
+            capability_reports: BTreeMap::new(),
+            diagnostics: Vec::new(),
+            trace: BoundedTraceBuffer::new(4096),
+            next_order: 1,
+        }
+    }
+
+    pub fn set_reduce_motion(&mut self, policy: ReduceMotionPolicy) {
+        self.reduce_motion = policy;
+    }
+
+    pub fn register_identity(&mut self, identity: MotionIdentity) {
+        self.identities
+            .insert(identity.element_id.clone(), identity);
+    }
+
+    pub fn register_group(&mut self, group: CompositionNode) {
+        self.groups.insert(group.group_id.clone(), group);
+    }
+
+    pub fn register_state_machine(&mut self, sm: StateMachineSpec) {
+        self.state_machines.insert(sm.machine_id.clone(), sm);
+    }
+
+    pub fn update_layout_snapshot(&mut self, snap: LayoutSnapshot) {
+        let element_id = snap.element_id.clone();
+        self.layout_snapshots.insert(element_id.clone(), snap.clone());
+        // If this element is target of an active SharedElement session, update its target snapshot
+        for sess in self.sessions.values_mut() {
+            if sess.target_element_id == element_id && !matches!(sess.status, SessionStatus::Completed | SessionStatus::Evicted) {
+                sess.target_snapshot = Some(snap.clone());
+                sess.updated_at_us = self.clock.now_us;
+            }
+        }
+    }
+
+    /// H17: Virtualized list / recycle eviction safely cancels dependent tracks/sessions
+    pub fn evict_virtualized_element(&mut self, element_id: &str, reason: &str) {
+        let now_us = self.clock.now_us;
+        let is_virtualized_reason =
+            reason.contains("virtualized") || reason.contains("scrolled");
+        if is_virtualized_reason {
+            self.layout_snapshots.remove(element_id);
+        }
+
+        for track in self.tracks.values_mut() {
+            if track.descriptor.identity.element_id == element_id && track.state.is_active() {
+                track.state = TrackState::Cancelled;
+                self.trace.push(MotionTraceEvent {
+                    seq: 0,
+                    timestamp_us: now_us,
+                    frame_index: self.clock.frame_index,
+                    kind: TraceEventKind::TrackCancelled,
+                    track_id: Some(track.descriptor.track_id.clone()),
+                    element_id: Some(element_id.to_string()),
+                    channel: Some(track.descriptor.channel),
+                    state: Some(TrackState::Cancelled),
+                    value: Some(track.current_value.clone()),
+                    velocity: track.current_velocity.clone(),
+                    interruption_policy: None,
+                    capability: Some(track.capability.clone()),
+                    message: Some(format!("virtualized eviction: {reason}")),
+                });
+            }
+        }
+
+        for sess in self.sessions.values_mut() {
+            let matches_eviction = sess.target_element_id == element_id
+                || (is_virtualized_reason && sess.source_element_id == element_id);
+            if matches_eviction
+                && !matches!(sess.status, SessionStatus::Completed | SessionStatus::Cancelled | SessionStatus::Evicted)
+            {
+                sess.status = SessionStatus::Evicted;
+                sess.eviction_reason = Some(reason.to_string());
+                sess.updated_at_us = now_us;
+                self.trace.push(MotionTraceEvent {
+                    seq: 0,
+                    timestamp_us: now_us,
+                    frame_index: self.clock.frame_index,
+                    kind: TraceEventKind::SessionEvicted,
+                    track_id: None,
+                    element_id: Some(element_id.to_string()),
+                    channel: None,
+                    state: None,
+                    value: None,
+                    velocity: Vec::new(),
+                    interruption_policy: None,
+                    capability: None,
+                    message: Some(format!("session '{}' evicted: {reason}", sess.session_id)),
+                });
+            }
+        }
+
+        self.resolve_frame_channels();
+    }
+
+    pub fn submit_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), String> {
+        let now_us = self.clock.now_us;
+        self.identities
+            .entry(desc.identity.element_id.clone())
+            .or_insert_with(|| desc.identity.clone());
+
+        // Capability negotiation (H13/H14)
+        let capability = self
+            .capabilities
+            .check_channel(desc.channel, desc.declared_fallback.as_deref());
+        self.capability_reports.insert(
+            format!("{}.{:?}", desc.identity.element_id, desc.channel),
+            capability.clone(),
+        );
+        self.capability_reports
+            .insert(desc.track_id.clone(), capability.clone());
+
+        if let CapabilityStatus::Unsupported { ref reason } = capability {
+            let msg = reason.clone();
+            let diag = make_diagnostic(
+                "MOTION_UNSUPPORTED_CAPABILITY",
+                DiagnosticSeverity::Warning,
+                desc.identity.element_id.clone(),
+                Some(desc.channel),
+                vec![desc.track_id.clone()],
+                msg.clone(),
+                now_us,
+            );
+            self.diagnostics.push(diag);
+            self.trace.push(MotionTraceEvent {
+                seq: 0,
+                timestamp_us: now_us,
+                frame_index: self.clock.frame_index,
+                kind: TraceEventKind::TrackUnsupported,
+                track_id: Some(desc.track_id.clone()),
+                element_id: Some(desc.identity.element_id.clone()),
+                channel: Some(desc.channel),
+                state: Some(TrackState::Unsupported),
+                value: Some(desc.from.clone()),
+                velocity: Vec::new(),
+                interruption_policy: None,
+                capability: Some(capability.clone()),
+                message: Some(msg.clone()),
+            });
+            let order = self.next_order;
+            self.next_order += 1;
+            self.tracks.insert(
+                desc.track_id.clone(),
+                RuntimeTrack {
+                    descriptor: desc,
+                    state: TrackState::Unsupported,
+                    current_value: MotionValue::Scalar { value: 0.0 },
+                    current_velocity: Vec::new(),
+                    effective_from: MotionValue::Scalar { value: 0.0 },
+                    start_scalars: Vec::new(),
+                    target_scalars: Vec::new(),
+                    initial_velocity: Vec::new(),
+                    started_at_us: now_us,
+                    last_tick_us: now_us,
+                    elapsed_ms: 0.0,
+                    cycle: 0,
+                    reversing: false,
+                    interruption_count: 0,
+                    submission_order: order,
+                    capability,
+                    downgraded_by_reduce_motion: false,
+                },
+            );
+            return Err(msg);
+        }
+
+        // H12 PathOps topology validation
+        if let (
+            MotionValue::PathOps { segments: ref a },
+            MotionValue::PathOps { segments: ref b },
+        ) = (&desc.from, &desc.to)
+        {
+            if let Err(err) = validate_path_topology(a, b) {
+                let diag = make_diagnostic(
+                    "MOTION_PATH_TOPOLOGY_MISMATCH",
+                    DiagnosticSeverity::Error,
+                    desc.identity.element_id.clone(),
+                    Some(desc.channel),
+                    vec![desc.track_id.clone()],
+                    err.clone(),
+                    now_us,
+                );
+                self.diagnostics.push(diag);
+                return Err(err);
+            }
+        }
+
+        // Check existing active track on same (element_id, channel) for interruption/retargeting (H10)
+        // Note: only intercept if Replace track exists or same track_id is retargeted; if two DISTINCT
+        // track_ids with CompositionRule::Replace are meant to run together, wait:
+        // If same track_id -> retarget with InterruptionPolicy; if DIFFERENT track_id and
+        // interruption == RetargetPreserveVelocity on active track -> preserve C0+C1 velocity unless
+        // caller explicitly allows concurrent replace conflict? Let's check:
+        // H10 retargets either the same track_id OR a new Replace track on same element+channel with matching track_id or same track_id retarget.
+        // Wait: How does H11 conflict test create conflict vs H10 retarget?
+        // In PropertyMixer: if two *distinct* Replace track_ids are active simultaneously on same element+channel with same priority -> conflict!
+        // Whereas retargeting the *same* `track_id` (or calling retarget) interrupts the previous track seamlessly preserving position & velocity!
+        // What if two different track_ids with DIFFERENT `track_id` target the same channel with Replace? Let's handle:
+        // - If `tracks.contains_key(&desc.track_id)` -> Retarget / interrupt cleanly preserving C0 + C1!
+        // - If another active Replace track exists with different `track_id` and `desc.interruption == InterruptionPolicy::Cancel` -> cancel old track.
+        // - Otherwise, both remain active in `tracks` so `PropertyMixer` detects `MOTION_PROPERTY_CONFLICT` (`H11`) unless one has `CompositionRule::Additive` or higher priority!
+        let mut inherited_from: Option<MotionValue> = None;
+        let mut inherited_vel: Vec<f32> = desc.initial_velocity.clone();
+        let mut prev_interrupts = 0u32;
+
+        if let Some(prev) = self.tracks.get_mut(&desc.track_id) {
+            if prev.state.is_active() {
+                prev.state = TrackState::Interrupted;
+                prev.interruption_count += 1;
+                prev_interrupts = prev.interruption_count;
+
+                match desc.interruption {
+                    InterruptionPolicy::RetargetPreserveVelocity
+                    | InterruptionPolicy::BlendAdditive
+                    | InterruptionPolicy::CrossFade => {
+                        inherited_from = Some(prev.current_value.clone());
+                        inherited_vel = prev.current_velocity.clone();
+                    }
+                    InterruptionPolicy::Snap => {
+                        inherited_from = Some(desc.to.clone());
+                        inherited_vel = vec![0.0; prev.current_velocity.len()];
+                    }
+                    InterruptionPolicy::Cancel => {
+                        inherited_from = Some(prev.current_value.clone());
+                        inherited_vel = vec![0.0; prev.current_velocity.len()];
+                    }
+                }
+
+                self.trace.push(MotionTraceEvent {
+                    seq: 0,
+                    timestamp_us: now_us,
+                    frame_index: self.clock.frame_index,
+                    kind: TraceEventKind::TrackInterrupted,
+                    track_id: Some(desc.track_id.clone()),
+                    element_id: Some(desc.identity.element_id.clone()),
+                    channel: Some(desc.channel),
+                    state: Some(TrackState::Interrupted),
+                    value: Some(prev.current_value.clone()),
+                    velocity: prev.current_velocity.clone(),
+                    interruption_policy: Some(desc.interruption),
+                    capability: Some(capability.clone()),
+                    message: Some(format!(
+                        "retargeted '{}' preserving position & velocity",
+                        desc.track_id
+                    )),
+                });
+            }
+        } else if desc.interruption == InterruptionPolicy::Cancel {
+            for prev in self.tracks.values_mut() {
+                if prev.descriptor.identity.element_id == desc.identity.element_id
+                    && prev.descriptor.channel == desc.channel
+                    && prev.state.is_active()
+                {
+                    prev.state = TrackState::Cancelled;
+                    inherited_from = Some(prev.current_value.clone());
+                    inherited_vel = prev.current_velocity.clone();
+                }
+            }
+        }
+
+        // Reduce-motion policy (H16)
+        let mut downgraded_by_reduce_motion = false;
+        if self.reduce_motion.enabled && desc.channel.is_spatial() {
+            downgraded_by_reduce_motion = true;
+            let crossfade_ms = self
+                .reduce_motion
+                .crossfade_max_ms
+                .min(DurationScale::REDUCED_MOTION_CROSSFADE_MAX_MS);
+            desc.driver = DriverKind::Tween {
+                duration_ms: crossfade_ms,
+                easing: EasingCurve::EaseOut,
+            };
+        }
+
+        let effective_from = inherited_from.unwrap_or_else(|| desc.from.clone());
+        let start_scalars = effective_from.to_scalars().unwrap_or_default();
+        let target_scalars = desc.to.to_scalars().unwrap_or_default();
+        if inherited_vel.is_empty() && !start_scalars.is_empty() {
+            inherited_vel = vec![0.0; start_scalars.len()];
+        } else if inherited_vel.len() < start_scalars.len() {
+            inherited_vel.resize(start_scalars.len(), 0.0);
+        }
+
+        let order = self.next_order;
+        self.next_order += 1;
+
+        let initial_state = if desc.delay_ms > 0 {
+            TrackState::Pending
+        } else {
+            TrackState::Running
+        };
+
+        let track = RuntimeTrack {
+            descriptor: desc.clone(),
+            state: initial_state,
+            current_value: effective_from.clone(),
+            current_velocity: inherited_vel.clone(),
+            effective_from: effective_from.clone(),
+            start_scalars,
+            target_scalars,
+            initial_velocity: inherited_vel.clone(),
+            started_at_us: now_us,
+            last_tick_us: now_us,
+            elapsed_ms: 0.0,
+            cycle: 0,
+            reversing: false,
+            interruption_count: prev_interrupts,
+            submission_order: order,
+            capability: capability.clone(),
+            downgraded_by_reduce_motion,
+        };
+
+        self.tracks.insert(desc.track_id.clone(), track);
+        self.trace.push(MotionTraceEvent {
+            seq: 0,
+            timestamp_us: now_us,
+            frame_index: self.clock.frame_index,
+            kind: TraceEventKind::TrackStarted,
+            track_id: Some(desc.track_id.clone()),
+            element_id: Some(desc.identity.element_id.clone()),
+            channel: Some(desc.channel),
+            state: Some(initial_state),
+            value: Some(effective_from),
+            velocity: inherited_vel,
+            interruption_policy: Some(desc.interruption),
+            capability: Some(capability),
+            message: None,
+        });
+
+        self.resolve_frame_channels();
+        Ok(())
+    }
+
+    pub fn control_track(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), String> {
+        let now_us = self.clock.now_us;
+        let Some(track) = self.tracks.get_mut(track_id) else {
+            return Err(format!("unknown track_id '{track_id}'"));
+        };
+        match op {
+            TrackControlOp::Pause => {
+                if matches!(track.state, TrackState::Running | TrackState::Pending) {
+                    track.last_tick_us = now_us;
+                    track.state = TrackState::Paused;
+                }
+            }
+            TrackControlOp::Resume => {
+                if track.state == TrackState::Paused {
+                    let paused_us = now_us.saturating_sub(track.last_tick_us);
+                    track.started_at_us = track.started_at_us.saturating_add(paused_us);
+                    track.last_tick_us = now_us;
+                    track.state = TrackState::Running;
+                }
+            }
+            TrackControlOp::Cancel => {
+                track.state = TrackState::Cancelled;
+                self.trace.push(MotionTraceEvent {
+                    seq: 0,
+                    timestamp_us: now_us,
+                    frame_index: self.clock.frame_index,
+                    kind: TraceEventKind::TrackCancelled,
+                    track_id: Some(track.descriptor.track_id.clone()),
+                    element_id: Some(track.descriptor.identity.element_id.clone()),
+                    channel: Some(track.descriptor.channel),
+                    state: Some(TrackState::Cancelled),
+                    value: Some(track.current_value.clone()),
+                    velocity: track.current_velocity.clone(),
+                    interruption_policy: None,
+                    capability: Some(track.capability.clone()),
+                    message: Some("cancelled by control op".into()),
+                });
+            }
+            TrackControlOp::Finish => {
+                track.current_value = track.descriptor.to.clone();
+                track.current_velocity.fill(0.0);
+                track.state = TrackState::Completed;
+                self.trace.push(MotionTraceEvent {
+                    seq: 0,
+                    timestamp_us: now_us,
+                    frame_index: self.clock.frame_index,
+                    kind: TraceEventKind::TrackCompleted,
+                    track_id: Some(track.descriptor.track_id.clone()),
+                    element_id: Some(track.descriptor.identity.element_id.clone()),
+                    channel: Some(track.descriptor.channel),
+                    state: Some(TrackState::Completed),
+                    value: Some(track.current_value.clone()),
+                    velocity: track.current_velocity.clone(),
+                    interruption_policy: None,
+                    capability: Some(track.capability.clone()),
+                    message: None,
+                });
+            }
+            TrackControlOp::Seek { progress } => {
+                let p = (progress as f32 / 1000.0).clamp(0.0, 1.0);
+                if let Ok(val) = track.effective_from.interpolate(&track.descriptor.to, p) {
+                    track.current_value = val;
+                }
+            }
+        }
+        self.resolve_frame_channels();
+        Ok(())
+    }
+
+    /// Starts or updates a SharedElement / Lookahead transition session (`H04`, `H13`).
+    pub fn start_shared_transition(
+        &mut self,
+        session_id: impl Into<String>,
+        shared_id: impl Into<String>,
+        source_element_id: impl Into<String>,
+        target_element_id: impl Into<String>,
+        proxy_kind: ProxyKind,
+        preset: SpringPreset,
+    ) -> Result<SharedSessionView, String> {
+        let now_us = self.clock.now_us;
+        let session_id = session_id.into();
+        let shared_id = shared_id.into();
+        let source_element_id = source_element_id.into();
+        let target_element_id = target_element_id.into();
+
+        let cap = match proxy_kind {
+            ProxyKind::LiveProxy => {
+                if self.capabilities.supports_live_proxy {
+                    CapabilityStatus::Supported
+                } else {
+                    CapabilityStatus::Unsupported {
+                        reason: "renderer lacks live proxy".into(),
+                    }
+                }
+            }
+            ProxyKind::ResourceProxy => {
+                if self.capabilities.supports_resource_proxy {
+                    CapabilityStatus::Supported
+                } else {
+                    CapabilityStatus::Unsupported {
+                        reason: "renderer lacks resource proxy".into(),
+                    }
+                }
+            }
+            ProxyKind::SnapshotProxy => {
+                if self.capabilities.supports_snapshot_proxy {
+                    CapabilityStatus::Supported
+                } else {
+                    CapabilityStatus::Unsupported {
+                        reason: "Zed v1.30.2 cannot rasterize live Div subtree into offscreen SnapshotProxy; use LiveProxy or ResourceProxy".into(),
+                    }
+                }
+            }
+        };
+
+        self.capability_reports
+            .insert(shared_id.clone(), cap.clone());
+
+        let source_snapshot = self.layout_snapshots.get(&source_element_id).cloned();
+        let target_snapshot = self.layout_snapshots.get(&target_element_id).cloned();
+
+        let initial_bounds = source_snapshot
+            .as_ref()
+            .map(|s| s.rect)
+            .or_else(|| target_snapshot.as_ref().map(|t| t.rect))
+            .unwrap_or(RectValue {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            });
+
+        let is_unsupported = matches!(cap, CapabilityStatus::Unsupported { .. });
+        let proxy = PresentationProxy {
+            proxy_id: format!("proxy:{session_id}"),
+            source_element_id: source_element_id.clone(),
+            kind: proxy_kind,
+            bounds: initial_bounds,
+            opacity: 1.0,
+            z_index: 5000,
+            capability: cap.clone(),
+        };
+
+        if is_unsupported {
+            self.diagnostics.push(make_diagnostic(
+                "MOTION_PROXY_UNSUPPORTED",
+                DiagnosticSeverity::Warning,
+                source_element_id.clone(),
+                None,
+                Vec::new(),
+                format!("SharedElement '{shared_id}' requested unsupported {proxy_kind:?}"),
+                now_us,
+            ));
+        }
+
+        let session = TransitionSession {
+            session_id: session_id.clone(),
+            shared_id: shared_id.clone(),
+            source_element_id: source_element_id.clone(),
+            target_element_id: target_element_id.clone(),
+            source_snapshot,
+            target_snapshot,
+            proxy: Some(proxy),
+            status: if is_unsupported {
+                SessionStatus::Cancelled
+            } else {
+                SessionStatus::Active
+            },
+            ownership: InteractionOwnership::SharedScene,
+            preset,
+            velocity: [0.0; 4],
+            progress: 0.0,
+            started_at_us: now_us,
+            updated_at_us: now_us,
+            eviction_reason: None,
+        };
+
+        self.sessions.insert(session_id.clone(), session.clone());
+        self.trace.push(MotionTraceEvent {
+            seq: 0,
+            timestamp_us: now_us,
+            frame_index: self.clock.frame_index,
+            kind: TraceEventKind::SessionStarted,
+            track_id: None,
+            element_id: Some(source_element_id),
+            channel: None,
+            state: None,
+            value: None,
+            velocity: Vec::new(),
+            interruption_policy: None,
+            capability: Some(cap.clone()),
+            message: Some(format!("session '{session_id}' ({shared_id})")),
+        });
+
+        let view = session_to_view(&session);
+        if is_unsupported {
+            return Err("Zed v1.30.2 cannot rasterize SnapshotProxy".into());
+        }
+        Ok(view)
+    }
+
+    pub fn advance_ms(&mut self, delta_ms: f64) -> PresentationSnapshot {
+        let clamped_ms = delta_ms.max(0.0);
+        // Sub-step deterministic advance in 16.667ms steps if large delta so analytical springs,
+        // settle checks, scroll decay & trace samples remain rich and exact
+        let mut remaining = clamped_ms;
+        if remaining <= 0.001 {
+            return self.tick_to_us(self.clock.now_us);
+        }
+        while remaining > 0.001 {
+            let step = remaining.min(16.6667);
+            self.clock.step_frame(Some(step));
+            self.step_at_clock(step);
+            remaining -= step;
+        }
+        self.presentation_snapshot()
+    }
+
+    pub fn step_frame(&mut self, dt_ms: Option<f64>) -> PresentationSnapshot {
+        let step = dt_ms.unwrap_or(self.clock.default_step_us as f64 / 1000.0);
+        self.clock.step_frame(Some(step));
+        self.step_at_clock(step);
+        self.presentation_snapshot()
+    }
+
+    pub fn tick_to_us(&mut self, host_now_us: u64) -> PresentationSnapshot {
+        let prev = self.clock.now_us;
+        let next = if host_now_us > prev {
+            self.clock.sync_live_us(host_now_us)
+        } else {
+            self.clock.now_us
+        };
+        let dt_ms = (next.saturating_sub(prev) as f64 / 1000.0).min(100.0);
+        self.step_at_clock(dt_ms);
+        self.presentation_snapshot()
+    }
+
+    fn step_at_clock(&mut self, dt_ms: f64) {
+        let now_us = self.clock.now_us;
+        let frame_idx = self.clock.frame_index;
+        let reduce_motion = self.reduce_motion;
+
+        let track_ids: Vec<String> = self.tracks.keys().cloned().collect();
+        for tid in track_ids {
+            let Some(track) = self.tracks.get_mut(&tid) else {
+                continue;
+            };
+            if track.state == TrackState::Paused || !track.state.is_active() {
+                continue;
+            }
+
+            let delay_us = (track.descriptor.delay_ms as u64) * 1000;
+            if now_us < track.started_at_us.saturating_add(delay_us) {
+                continue;
+            }
+            if track.state == TrackState::Pending {
+                track.state = TrackState::Running;
+            }
+
+            let active_elapsed_ms =
+                ((now_us.saturating_sub(track.started_at_us.saturating_add(delay_us))) as f64)
+                    / 1000.0;
+            track.elapsed_ms = active_elapsed_ms;
+            track.last_tick_us = now_us;
+
+            let mut completed_pass = false;
+
+            match &track.descriptor.driver {
+                DriverKind::Spring { preset } => {
+                    let phys = preset.to_physical();
+                    let dt_s = (active_elapsed_ms / 1000.0) as f32;
+                    let start = if track.reversing {
+                        &track.target_scalars
+                    } else {
+                        &track.start_scalars
+                    };
+                    let target = if track.reversing {
+                        &track.start_scalars
+                    } else {
+                        &track.target_scalars
+                    };
+                    if !start.is_empty() && start.len() == target.len() {
+                        let (pos, vel, settled) = step_vector_spring(
+                            phys,
+                            start,
+                            &track.initial_velocity,
+                            target,
+                            dt_s,
+                            0.01,
+                        );
+                        if let Ok(val) = track.effective_from.from_scalars(&pos) {
+                            track.current_value = val;
+                        }
+                        track.current_velocity = vel;
+                        completed_pass = settled;
+                    } else {
+                        let progress = (dt_s / 0.35).clamp(0.0, 1.0);
+                        if let Ok(val) = track.effective_from.interpolate(&track.descriptor.to, progress) {
+                            track.current_value = val;
+                        }
+                        completed_pass = progress >= 1.0;
+                    }
+                }
+                DriverKind::Tween { duration_ms, easing } => {
+                    let dur = (*duration_ms).max(1) as f64;
+                    let raw = (active_elapsed_ms / dur).clamp(0.0, 1.0) as f32;
+                    let p = if track.reversing { 1.0 - raw } else { raw };
+                    let eased = if reduce_motion.enabled {
+                        p
+                    } else {
+                        sample_easing(*easing, p)
+                    };
+                    if let Ok(val) = track.effective_from.interpolate(&track.descriptor.to, eased) {
+                        track.current_value = val;
+                    }
+                    completed_pass = raw >= 1.0;
+                }
+                DriverKind::Keyframes { duration_ms, stops } => {
+                    let dur = (*duration_ms).max(1) as f64;
+                    let raw = (active_elapsed_ms / dur).clamp(0.0, 1.0) as f32;
+                    let p = if track.reversing { 1.0 - raw } else { raw };
+                    if let Ok(val) = sample_keyframes(stops, p) {
+                        track.current_value = val;
+                    }
+                    completed_pass = raw >= 1.0;
+                }
+                DriverKind::Decay {
+                    config,
+                    initial_velocity,
+                } => {
+                    let mut next_pos = Vec::with_capacity(track.start_scalars.len());
+                    let mut next_vel = Vec::with_capacity(track.start_scalars.len());
+                    let mut all_settled = true;
+                    for (idx, &p0) in track.start_scalars.iter().enumerate() {
+                        let v0 = initial_velocity.get(idx).copied().unwrap_or(0.0);
+                        let (pos, vel, settled) =
+                            step_inertial_decay(*config, p0, v0, active_elapsed_ms as f32);
+                        next_pos.push(pos);
+                        next_vel.push(vel);
+                        if !settled {
+                            all_settled = false;
+                        }
+                    }
+                    if let Ok(val) = track.effective_from.from_scalars(&next_pos) {
+                        track.current_value = val;
+                    }
+                    track.current_velocity = next_vel;
+                    completed_pass = all_settled;
+                }
+                DriverKind::GestureDriven { .. } | DriverKind::ExternalValue => {}
+            }
+
+            self.trace.push(MotionTraceEvent {
+                seq: 0,
+                timestamp_us: now_us,
+                frame_index: frame_idx,
+                kind: TraceEventKind::TrackSampled,
+                track_id: Some(track.descriptor.track_id.clone()),
+                element_id: Some(track.descriptor.identity.element_id.clone()),
+                channel: Some(track.descriptor.channel),
+                state: Some(track.state),
+                value: Some(track.current_value.clone()),
+                velocity: track.current_velocity.clone(),
+                interruption_policy: None,
+                capability: None,
+                message: None,
+            });
+
+            if completed_pass {
+                let target_repeats = track.descriptor.repeat_count.unwrap_or(1);
+                track.cycle += 1;
+                if track.cycle < target_repeats {
+                    if track.descriptor.auto_reverse {
+                        track.reversing = !track.reversing;
+                    }
+                    track.started_at_us = now_us;
+                } else {
+                    track.state = TrackState::Completed;
+                    track.current_velocity.fill(0.0);
+                    if !track.descriptor.auto_reverse && !matches!(track.descriptor.driver, DriverKind::Decay { .. }) {
+                        track.current_value = track.descriptor.to.clone();
+                    }
+                    self.trace.push(MotionTraceEvent {
+                        seq: 0,
+                        timestamp_us: now_us,
+                        frame_index: frame_idx,
+                        kind: TraceEventKind::TrackCompleted,
+                        track_id: Some(track.descriptor.track_id.clone()),
+                        element_id: Some(track.descriptor.identity.element_id.clone()),
+                        channel: Some(track.descriptor.channel),
+                        state: Some(TrackState::Completed),
+                        value: Some(track.current_value.clone()),
+                        velocity: track.current_velocity.clone(),
+                        interruption_policy: None,
+                        capability: Some(track.capability.clone()),
+                        message: None,
+                    });
+                }
+            }
+        }
+
+        // Step SharedElement Lookahead FLIP sessions
+        let sess_ids: Vec<String> = self.sessions.keys().cloned().collect();
+        for sid in sess_ids {
+            let Some(sess) = self.sessions.get_mut(&sid) else {
+                continue;
+            };
+            if !matches!(sess.status, SessionStatus::Active | SessionStatus::Interrupting | SessionStatus::Settling) {
+                continue;
+            }
+            let (Some(src), Some(dst)) = (&sess.source_snapshot, &sess.target_snapshot) else {
+                continue;
+            };
+            let phys = sess.preset.to_physical();
+            let dt_s = ((now_us.saturating_sub(sess.started_at_us)) as f32 / 1_000_000.0).max(0.0);
+            let s0 = [src.rect.x, src.rect.y, src.rect.width, src.rect.height];
+            let s1 = [dst.rect.x, dst.rect.y, dst.rect.width, dst.rect.height];
+            let (pos, vel, settled) = step_vector_spring(phys, &s0, &[0.0; 4], &s1, dt_s, 0.25);
+            let rect = RectValue {
+                x: pos[0],
+                y: pos[1],
+                width: pos[2].max(0.0),
+                height: pos[3].max(0.0),
+            };
+            sess.velocity = [vel[0], vel[1], vel[2], vel[3]];
+            let dist = ((s1[0] - s0[0]).abs() + (s1[1] - s0[1]).abs()).max(1.0);
+            let cur_dist = (pos[0] - s0[0]).abs() + (pos[1] - s0[1]).abs();
+            sess.progress = if settled {
+                1.0
+            } else {
+                (cur_dist / dist).clamp(0.0, 1.0)
+            };
+            if let Some(ref mut proxy) = sess.proxy {
+                proxy.bounds = rect;
+            }
+            sess.updated_at_us = now_us;
+            if settled {
+                sess.status = SessionStatus::Completed;
+                self.trace.push(MotionTraceEvent {
+                    seq: 0,
+                    timestamp_us: now_us,
+                    frame_index: frame_idx,
+                    kind: TraceEventKind::SessionCompleted,
+                    track_id: None,
+                    element_id: Some(sess.target_element_id.clone()),
+                    channel: Some(MotionPropertyChannel::Rect),
+                    state: None,
+                    value: Some(MotionValue::Rect(rect)),
+                    velocity: vel,
+                    interruption_policy: None,
+                    capability: sess.proxy.as_ref().map(|p| p.capability.clone()),
+                    message: Some(format!("shared session '{}' completed", sess.shared_id)),
+                });
+            }
+        }
+
+        // Step scroll physics
+        self.scroll_coordinator.step(dt_ms as f32);
+
+        self.resolve_frame_channels();
+    }
+
+    fn resolve_frame_channels(&mut self) {
+        let mut submissions = Vec::new();
+        for track in self.tracks.values() {
+            if matches!(
+                track.state,
+                TrackState::Running | TrackState::Paused | TrackState::Completed
+            ) {
+                submissions.push(ChannelSlotSubmission {
+                    track_id: track.descriptor.track_id.clone(),
+                    element_id: track.descriptor.identity.element_id.clone(),
+                    channel: track.descriptor.channel,
+                    priority: track.descriptor.priority,
+                    submission_order: track.submission_order,
+                    composition: track.descriptor.composition,
+                    value: track.current_value.clone(),
+                    velocity: track.current_velocity.clone(),
+                });
+            }
+        }
+
+        let (resolved, diags) = PropertyMixer::resolve(&submissions, self.clock.now_us);
+        for d in diags {
+            let duplicate = self.diagnostics.iter().any(|existing| {
+                existing.code == d.code
+                    && existing.element_id == d.element_id
+                    && existing.channel == d.channel
+                    && existing.track_ids == d.track_ids
+            });
+            if !duplicate {
+                self.trace.push(MotionTraceEvent {
+                    seq: 0,
+                    timestamp_us: self.clock.now_us,
+                    frame_index: self.clock.frame_index,
+                    kind: TraceEventKind::DiagnosticEmitted,
+                    track_id: d.track_ids.first().cloned(),
+                    element_id: Some(d.element_id.clone()),
+                    channel: d.channel,
+                    state: None,
+                    value: None,
+                    velocity: Vec::new(),
+                    interruption_policy: None,
+                    capability: None,
+                    message: Some(d.message.clone()),
+                });
+                self.diagnostics.push(d);
+            }
+        }
+
+        self.resolved_channels.clear();
+        for (k, out) in resolved {
+            self.resolved_channels.insert(
+                k,
+                ResolvedChannelView {
+                    element_id: out.element_id,
+                    channel: out.channel,
+                    value: out.value,
+                    velocity: out.velocity,
+                    winning_track_id: out.winning_track_id,
+                },
+            );
+        }
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.tracks
+            .values()
+            .filter(|t| t.state.is_active())
+            .count()
+            + self
+                .sessions
+                .values()
+                .filter(|s| matches!(s.status, SessionStatus::Active | SessionStatus::Interrupting | SessionStatus::Settling))
+                .count()
+    }
+
+    pub fn snapshot(&self) -> MotionSnapshot {
+        MotionSnapshot {
+            timestamp_us: self.clock.now_us,
+            frame_index: self.clock.frame_index,
+            clock_mode: self.clock.mode,
+            reduce_motion_enabled: self.reduce_motion.enabled,
+            active_track_count: self.active_count(),
+            tracks: self
+                .tracks
+                .values()
+                .map(|t| TrackSnapshotView {
+                    track_id: t.descriptor.track_id.clone(),
+                    element_id: t.descriptor.identity.element_id.clone(),
+                    shared_id: t.descriptor.identity.shared_id.clone(),
+                    channel: t.descriptor.channel,
+                    model: t.descriptor.model(),
+                    state: t.state,
+                    current_value: t.current_value.clone(),
+                    target_value: t.descriptor.to.clone(),
+                    velocity: t.current_velocity.clone(),
+                    elapsed_ms: t.elapsed_ms,
+                    interruption_count: t.interruption_count,
+                    capability: t.capability.clone(),
+                })
+                .collect(),
+            resolved_values: self.resolved_channels.values().cloned().collect(),
+            sessions: self.sessions.values().map(session_to_view).collect(),
+            scrolls: self
+                .scroll_coordinator
+                .scrolls
+                .values()
+                .map(|s| ScrollStateView {
+                    scroll_id: s.scroll_id.clone(),
+                    offset: s.offset,
+                    velocity: s.velocity,
+                    phase: s.phase.as_str().to_string(),
+                    parent_scroll_id: s.parent_scroll_id.clone(),
+                })
+                .collect(),
+            diagnostics: self.diagnostics.clone(),
+            trace_dropped_events: self.trace.stats().dropped_events,
+        }
+    }
+
+    pub fn graph_view(&self) -> MotionGraphView {
+        MotionGraphView {
+            timestamp_us: self.clock.now_us,
+            identities: self.identities.values().cloned().collect(),
+            tracks: self.tracks.values().map(|t| t.descriptor.clone()).collect(),
+            groups: self.groups.values().cloned().collect(),
+            state_machines: self.state_machines.values().cloned().collect(),
+            diagnostics_count: self.diagnostics.len(),
+        }
+    }
+
+    pub fn presentation_snapshot(&self) -> PresentationSnapshot {
+        let proxies = self
+            .sessions
+            .values()
+            .filter(|s| matches!(s.status, SessionStatus::Active | SessionStatus::Interrupting | SessionStatus::Settling))
+            .filter_map(|s| {
+                s.proxy.as_ref().map(|p| PresentationProxyView {
+                    proxy_id: p.proxy_id.clone(),
+                    source_element_id: p.source_element_id.clone(),
+                    kind: p.kind.as_str().to_string(),
+                    bounds: p.bounds,
+                    opacity: p.opacity,
+                    z_index: p.z_index,
+                    capability: p.capability.clone(),
+                })
+            })
+            .collect();
+
+        PresentationSnapshot {
+            timestamp_us: self.clock.now_us,
+            frame_index: self.clock.frame_index,
+            resolved_channels: self.resolved_channels.values().cloned().collect(),
+            proxies,
+            capability_reports: self.capability_reports.clone(),
+        }
+    }
+
+    pub fn trace_events(&self, limit: Option<usize>) -> Vec<MotionTraceEvent> {
+        self.trace.snapshot(limit)
+    }
+
+    pub fn trace_stats(&self) -> TraceOverflowStats {
+        self.trace.stats()
+    }
+
+    pub fn reset_all(&mut self) {
+        self.identities.clear();
+        self.tracks.clear();
+        self.groups.clear();
+        self.state_machines.clear();
+        self.layout_snapshots.clear();
+        self.sessions.clear();
+        self.scroll_coordinator.scrolls.clear();
+        self.pointer_arbitrator = PointerArbitrator::default();
+        self.resolved_channels.clear();
+        self.capability_reports.clear();
+        self.diagnostics.clear();
+        self.trace.clear();
+        self.clock.reset(0, None);
+    }
+}
+
+fn session_to_view(s: &TransitionSession) -> SharedSessionView {
+    SharedSessionView {
+        session_id: s.session_id.clone(),
+        shared_id: s.shared_id.clone(),
+        source_element_id: s.source_element_id.clone(),
+        target_element_id: s.target_element_id.clone(),
+        status: s.status.as_str().to_string(),
+        ownership: s.ownership.as_str().to_string(),
+        proxy_kind: s.proxy.as_ref().map(|p| p.kind.as_str().to_string()),
+        proxy_bounds: s.proxy.as_ref().map(|p| p.bounds),
+        capability: s.proxy.as_ref().map(|p| p.capability.clone()),
+        progress: s.progress,
+        eviction_reason: s.eviction_reason.clone(),
+    }
+}

@@ -54,4 +54,31 @@ pub trait HostDriver: Send + Sync {
     fn run_matched_benchmark(&self, _steps: usize) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: bench.run_matched is not implemented by this host".into())
     }
+    fn motion_snapshot(&self) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: motion.snapshot is not implemented by this host".into())
+    }
+    fn motion_graph(&self) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: motion.graph is not implemented by this host".into())
+    }
+    fn motion_trace(&self, _limit: usize) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: motion.trace is not implemented by this host".into())
+    }
+    fn motion_clock_set_mode(&self, _mode: &str) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: test_control.clock.set_mode is not implemented by this host".into())
+    }
+    fn motion_clock_reset(&self, _start_us: u64, _mode: &str) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: test_control.clock.reset is not implemented by this host".into())
+    }
+    fn motion_clock_advance(&self, _delta_ms: f64) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: test_control.clock.advance is not implemented by this host".into())
+    }
+    fn motion_clock_step_frame(&self, _dt_ms: Option<f64>) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: test_control.clock.step_frame is not implemented by this host".into())
+    }
+    fn motion_evaluate(&self, _spec: &Value) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: motion.evaluate is not implemented by this host".into())
+    }
+    fn motion_replay_trajectory(&self, _steps: &Value) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: ui.trajectory is not implemented by this host".into())
+    }
 }

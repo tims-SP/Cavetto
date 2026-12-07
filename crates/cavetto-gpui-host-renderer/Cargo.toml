@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
+cavetto-motion = { path = "../cavetto-motion" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }

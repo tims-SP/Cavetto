@@ -6,7 +6,7 @@
 </script>
 <column id={id ? `${id}-root` : undefined}>
   {#if open}
-    <overlay-scope {id} overlayScope="sheet" modal={true} open={true} dismissOnEscape={true} dismissOnOutside={true} exitDurationMs={180} exitOffsetY={18} ondismiss={() => onOpenChange?.(false)}>
+    <overlay-scope {id} overlayScope="sheet" modal={true} open={true} dismissOnEscape={true} dismissOnOutside={true} ondismiss={() => onOpenChange?.(false)}>
       <column gap={8} padding={12} minWidth={280}>
         {#if title}<label fontSize={15} fontWeight="semibold">{title}</label>{/if}
         {#if description}<label fontSize={12} color={t.mutedForeground}>{description}</label>{/if}

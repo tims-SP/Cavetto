@@ -138,3 +138,39 @@ export function resolveCardRecipe(theme = "dark") {
     gap: scales.spacing[3],
   };
 }
+
+export const motion = {
+  spring: {
+    smooth: { preset: "smooth", durationMs: 500, bounce: 0.0, mass: 1.0 },
+    snappy: { preset: "snappy", durationMs: 380, bounce: 0.15, mass: 1.0 },
+    bouncy: { preset: "bouncy", durationMs: 500, bounce: 0.30, mass: 1.0 },
+    interactive: { preset: "interactive", durationMs: 150, bounce: 0.14, mass: 1.0 },
+    default: { preset: "default", durationMs: 450, bounce: 0.05, mass: 1.0 },
+  },
+  decay: {
+    normal: { rate_per_ms: 0.998, stop_velocity_threshold: 1.0 },
+    fast: { rate_per_ms: 0.990, stop_velocity_threshold: 1.0 },
+  },
+  rubberBand: { coefficient: 0.55 },
+  duration: {
+    instant: 0,
+    micro: 90,
+    compact: 180,
+    standard: 280,
+    emphasized: 420,
+    reducedCrossfadeMax: 140,
+  },
+  easing: {
+    linear: [0.0, 0.0, 1.0, 1.0],
+    standard: [0.2, 0.0, 0.0, 1.0],
+    easeIn: [0.42, 0.0, 1.0, 1.0],
+    easeOut: [0.0, 0.0, 0.58, 1.0],
+    easeInOut: [0.42, 0.0, 0.58, 1.0],
+  },
+  reduceMotion: {
+    crossfadeMaxMs: 140,
+    allowOpacity: true,
+    allowColor: true,
+    suppressSpatialDisplacement: true,
+  },
+};

@@ -553,6 +553,26 @@
         "crates/cavetto-capability-gateway/src/native_hosts.rs"
       ],
       "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2)."
+    },
+    {
+      "id": "CMP-MOTION-ENGINE",
+      "name": "cavetto-motion Engine crate (M1)",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-SCN",
+      "source_paths": [
+        "crates/cavetto-motion/Cargo.toml",
+        "crates/cavetto-motion/src/lib.rs",
+        "crates/cavetto-motion/src/tokens.rs",
+        "crates/cavetto-motion/src/value.rs",
+        "crates/cavetto-motion/src/solver.rs",
+        "crates/cavetto-motion/src/graph.rs",
+        "crates/cavetto-motion/src/clock.rs",
+        "crates/cavetto-motion/src/mixer.rs",
+        "crates/cavetto-motion/src/domain.rs",
+        "crates/cavetto-motion/src/inspector.rs"
+      ],
+      "summary": "Platform-independent Rust Motion Engine crate (no GPUI/Hermes deps): typed MotionValue channels, Apple (duration, bounce) spring physics, inertial decay/rubber-band, drivers, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, and PresentationScene assembly."
     }
   ],
   "contracts": [
@@ -798,6 +818,24 @@
       "path": "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
       "version": "0.1",
       "summary": "Proposed in-program application identity and dependencies, Feature and Model contracts, provider-owned Operations and Surfaces, Resource exchange, and AI-assisted composition."
+    },
+    {
+      "id": "CTR-MOTION-ARCH",
+      "name": "Cavetto Motion Runtime & DevTools Architecture",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md",
+      "version": "0.2",
+      "summary": "Three-scene motion architecture, M0\u2013M7 gates, frozen H01\u2013H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts."
+    },
+    {
+      "id": "CTR-DS-MOTION-P3",
+      "name": "Cavetto Design System P3 Motion Specification",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/design-system/MOTION.md",
+      "version": "0.1",
+      "summary": "Apple-grounded fluid spring dynamics ((duration, bounce) analytic model), smooth/snappy/bouncy/interactive presets, inertial decay, interruption continuity, and reduced-motion rules."
     }
   ],
   "features": [
@@ -1220,7 +1258,8 @@
           "FTR-CAP-001",
           "FTR-UIK-004",
           "FTR-UIK-005",
-          "FTR-UIK-006"
+          "FTR-UIK-006",
+          "FTR-SCN-005"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1282,7 +1321,8 @@
           "FTR-INP-001",
           "FTR-OBS-004",
           "FTR-UIK-005",
-          "FTR-UIK-006"
+          "FTR-UIK-006",
+          "FTR-SCN-005"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1587,7 +1627,8 @@
           "FTR-TST-004",
           "FTR-IFC-001",
           "FTR-OBS-005",
-          "FTR-CAP-001"
+          "FTR-CAP-001",
+          "FTR-DEV-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2001,7 +2042,9 @@
           "FTR-OBS-003",
           "FTR-OBS-005"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-TST-006"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -2051,7 +2094,8 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-OBS-003"
+          "FTR-OBS-003",
+          "FTR-OBS-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2374,7 +2418,9 @@
         "depends_on": [
           "FTR-IFC-001"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-IFC-007"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -3407,6 +3453,264 @@
         "GitHub Actions Run 47558965029 (all 6 platforms verified live: Linux/macOS/Windows host backends, Chrome web_opfs_worker + web_volatile_memory + fetch gateway, iOS Simulator & Android KVM AVD mobile_sandbox_sqlite)"
       ],
       "platforms": "Host-first Linux/macOS/Windows/Chrome Web/iOS Simulator/Android KVM AVD backends verified live across all 6 target profiles."
+    },
+    {
+      "id": "FTR-SCN-005",
+      "title": "Platform-Independent Motion Engine & Presentation Scene (M1\u2013M2)",
+      "domain": "DOM-SCN",
+      "capability": "GPUI Host Rendering",
+      "summary": "Standalone crates/cavetto-motion engine (Apple (duration, bounce) spring physics, typed MotionValue channels, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer) integrated isomorphically into Native and Chrome WASM Cavetto GPUI Host Renderer.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "M0",
+        "M1",
+        "M2",
+        "P3"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-SCN-002",
+          "FTR-SCN-003"
+        ],
+        "enables": [
+          "FTR-OBS-006",
+          "FTR-DEV-006",
+          "FTR-TST-006"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-UIK-003"
+        ]
+      },
+      "implemented_by": [
+        "CMP-MOTION-ENGINE",
+        "CMP-HOST-RENDERER",
+        "CMP-UI-MUTATION",
+        "CMP-SHARED-SCENE"
+      ],
+      "contracts": [
+        "CTR-MOTION-ARCH",
+        "CTR-DS-MOTION-P3",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "verified_by": [
+        "crates/cavetto-motion/src/lib.rs",
+        "crates/cavetto-scene-mutation/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "tools/test-protocol.mjs",
+        "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-uikit-cli-suite.py",
+        "tools/e2e/run-web-chrome-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-motion -p cavetto-scene-mutation -p cavetto-gpui-host-renderer (21 tests passed)",
+        "CAVETTO_MUTATION_PROTOCOL_OK & UI_KIT_EXPORTS_81X4_OK & TS_CONTRACT_AND_PARITY_PASS",
+        "UIKIT_CLI_ACCEPTANCE_PASS (shared_element_flip: true, tween_lifecycle: paused/finished/cancelled)",
+        "WEB_CHROME_E2E_PASS (5/5 targets: solid, svelte, vue, react, uikit) & XVFB_E2E_PASS"
+      ],
+      "platforms": "Verified across Zed GPUI v1.30.2 Native and Chrome WebGL2 WASM (gpui_web) via isomorphic crates/cavetto-motion."
+    },
+    {
+      "id": "FTR-OBS-006",
+      "title": "Correlated MotionTrace & PresentationSnapshot Evidence (M3/M5)",
+      "domain": "DOM-OBS",
+      "capability": "Causal Correlation & Observations",
+      "summary": "Emit motion lifecycle events, bounded track samples with overflow telemetry, Host PresentationSnapshots, and MotionEvaluation results into the single Runtime Evidence Collector and SQLite store.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "M3",
+        "M5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-OBS-001",
+          "FTR-SCN-005"
+        ],
+        "enables": [
+          "FTR-DEV-006",
+          "FTR-TST-006"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-EVIDENCE-STORE",
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-MOTION-ARCH",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "verified_by": [
+        "crates/cavetto-motion/src/inspector.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "tools/e2e/run-uikit-cli-suite.py"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-dev-runtime (3 passed including motion_virtual_clock_profiling_ban_and_report_persistence)",
+        "UIKIT_CLI_ACCEPTANCE_PASS (motion.trace + motion.report persisted)"
+      ],
+      "platforms": "Shared Runtime Evidence Collector and SQLite Evidence Store."
+    },
+    {
+      "id": "FTR-DEV-006",
+      "title": "Motion Graph Inspection & MotionSpec Evaluator (M3/M5)",
+      "domain": "DOM-DEV",
+      "capability": "State & Object Inspection",
+      "summary": "Observer-accessible MotionGraph, track snapshots, source mapping, and MotionEvaluator checking continuity, velocity preservation, bounds match, and property ownership inside Cavetto Dev Runtime.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "M3",
+        "M5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-SCN-005",
+          "FTR-OBS-006"
+        ],
+        "enables": [
+          "FTR-IFC-007"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-MOTION-ENGINE"
+      ],
+      "contracts": [
+        "CTR-MOTION-ARCH",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "verified_by": [
+        "crates/cavetto-motion/src/inspector.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "platforms/web/cavetto-web-runtime.js",
+        "tools/e2e/run-uikit-cli-suite.py"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-motion -p cavetto-dev-runtime",
+        "UIKIT_CLI_ACCEPTANCE_PASS (motion.graph + motion.evaluate spec_id=uikit-motion-acceptance passed=true)"
+      ],
+      "platforms": "In-process Native Host & proxied Web Bridge read-only Motion Inspector."
+    },
+    {
+      "id": "FTR-TST-006",
+      "title": "Deterministic Motion Clock & Trajectory Input Replay (M4)",
+      "domain": "DOM-TST",
+      "capability": "Scenario Authoring & Replay",
+      "summary": "Controller-leased virtual clock (reset/advance/step_frame) and timestamped pointer/touch/scroll trajectory replay in Test Control & Scenario IR, strictly isolated from PerformanceProfiling metrics.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "M4"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-TST-005",
+          "FTR-SCN-005",
+          "FTR-OBS-006"
+        ],
+        "enables": [
+          "FTR-IFC-007"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-MOTION-ARCH",
+        "CTR-DEV-SCENARIO-0.1"
+      ],
+      "verified_by": [
+        "crates/cavetto-dev-runtime/src/test_control.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "tools/e2e/run-uikit-cli-suite.py"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-dev-runtime -p cavetto-gpui-host-renderer (VIRTUAL_CLOCK_PROFILING_FORBIDDEN verified)",
+        "UIKIT_CLI_ACCEPTANCE_PASS (virtual_clock_and_trajectory: true)"
+      ],
+      "platforms": "Native and Chrome WASM Test Control & Scenario runner."
+    },
+    {
+      "id": "FTR-IFC-007",
+      "title": "cavetto-dev motion CLI, MCP & Test SDK Surface (M6\u2013M7)",
+      "domain": "DOM-IFC",
+      "capability": "Agent & Developer Entrypoints",
+      "summary": "Expose motion list/inspect/graph/watch/trace/snapshot/replay/evaluate/compare/report and clock controls uniformly across cavetto-dev CLI, MCP server, and Rust/TS Test SDKs.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "M6",
+        "M7"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-IFC-002",
+          "FTR-DEV-006",
+          "FTR-TST-006"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-MOTION-ARCH",
+        "CTR-AGENT-OP-0.2"
+      ],
+      "verified_by": [
+        "crates/cavetto-dev-cli/src/main.rs",
+        "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-test-sdk/src/lib.rs",
+        "packages/cavetto-test-sdk/src/index.ts",
+        "tools/e2e/run-uikit-cli-suite.py"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-dev-mcp -p cavetto-test-sdk (3 passed including E2E)",
+        "UIKIT_CLI_ACCEPTANCE_PASS (cavetto-dev clock & motion CLI E2E)"
+      ],
+      "platforms": "Shared CLI, MCP, and Rust/TS Test SDK."
     }
   ]
 }

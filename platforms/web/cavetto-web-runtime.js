@@ -3,6 +3,15 @@ import initWasm, {
   cavetto_web_commit_batch,
   cavetto_web_reset_scene,
   cavetto_web_snapshot,
+  cavetto_web_motion_snapshot,
+  cavetto_web_motion_graph,
+  cavetto_web_motion_trace,
+  cavetto_web_clock_set_mode,
+  cavetto_web_clock_reset,
+  cavetto_web_clock_advance,
+  cavetto_web_clock_step_frame,
+  cavetto_web_motion_evaluate,
+  cavetto_web_motion_replay_trajectory,
 } from "/pkg/cavetto_gpui_web_host.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -343,6 +352,7 @@ async function doPushTelemetryOnce() {
       boundsByNode: snap.boundsByNode || {},
       focusedNode: snap.focusedNode ?? null,
       frameSeq: snap.frameSeq || latestFrameSeq,
+      motion: snap.motion || null,
       inspectorUpdates: insp,
       browserReports: latestBrowserReports,
     }),
@@ -608,6 +618,37 @@ function renderInspectorBody() {
     `Inspector Modules (${(data.inspectorModules || []).length}, redacted):\n` +
     JSON.stringify(data.inspectorModules || [], null, 2);
   body.appendChild(inspCard);
+
+  const motionCard = document.createElement("div");
+  motionCard.className = "cavetto-insp-card";
+  const mSnap = data.motion || {};
+  motionCard.textContent =
+    "Motion Domain (Read-Only · Control via `cavetto-dev motion` / `clock`):\n" +
+    JSON.stringify(
+      {
+        clockMode: mSnap.clock_mode || "live_debug",
+        reduceMotion: Boolean(mSnap.reduce_motion_enabled),
+        activeTrackCount: mSnap.active_track_count ?? 0,
+        tracks: (mSnap.tracks || []).map((t) => ({
+          id: t.track_id,
+          el: t.element_id,
+          ch: t.channel,
+          model: t.model,
+          state: t.state,
+          cap: t.capability?.status || t.capability,
+        })),
+        sessions: (mSnap.sessions || []).map((s) => ({
+          sharedId: s.shared_id,
+          status: s.status,
+          proxy: s.proxy_kind,
+          progress: s.progress,
+        })),
+        diagnosticsCount: (mSnap.diagnostics || []).length,
+      },
+      null,
+      2
+    );
+  body.appendChild(motionCard);
 
   const errCard = document.createElement("div");
   errCard.className = "cavetto-insp-card";
@@ -1182,6 +1223,34 @@ async function handleBridgeCommand(cmd) {
     } else if (cmd_type === "probe_db5") {
       data = await probeDb5Storage();
       latestBrowserReports.db5Probe = data;
+      await pushTelemetryNow();
+    } else if (cmd_type === "motion_snapshot") {
+      data = JSON.parse(cavetto_web_motion_snapshot());
+    } else if (cmd_type === "motion_graph") {
+      data = JSON.parse(cavetto_web_motion_graph());
+    } else if (cmd_type === "motion_trace") {
+      data = JSON.parse(cavetto_web_motion_trace(Number(payload?.limit || 200)));
+    } else if (cmd_type === "motion_clock_set_mode") {
+      data = JSON.parse(cavetto_web_clock_set_mode(String(payload?.mode || "deterministic_test")));
+      await pushTelemetryNow();
+    } else if (cmd_type === "motion_clock_reset") {
+      data = JSON.parse(
+        cavetto_web_clock_reset(BigInt(payload?.startUs || 0), String(payload?.mode || ""))
+      );
+      await pushTelemetryNow();
+    } else if (cmd_type === "motion_clock_advance") {
+      data = JSON.parse(cavetto_web_clock_advance(Number(payload?.deltaMs || 0)));
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await pushTelemetryNow();
+    } else if (cmd_type === "motion_clock_step_frame") {
+      data = JSON.parse(cavetto_web_clock_step_frame(Number(payload?.dtMs || 0)));
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await pushTelemetryNow();
+    } else if (cmd_type === "motion_evaluate") {
+      data = JSON.parse(cavetto_web_motion_evaluate(JSON.stringify(payload?.spec || {})));
+    } else if (cmd_type === "motion_replay_trajectory") {
+      data = JSON.parse(cavetto_web_motion_replay_trajectory(JSON.stringify(payload?.steps || [])));
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       await pushTelemetryNow();
     }
     await sendBridgeCmdResult(cmd_id, true, data);

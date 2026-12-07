@@ -233,12 +233,13 @@ def verify_single_target(
 
             # Verify dynamic /bridge/bundles & read-only /bridge/preview-inspector
             bundles_info = http_json(f"{web_url}bridge/bundles")
-            assert any(b.get("label") == "UIKit Showcase (79)" for b in bundles_info.get("bundles", [])), (
-                f"Expected UIKit Showcase (79) in /bridge/bundles: {bundles_info}"
+            assert any(b.get("label") == "UIKit Showcase (81)" for b in bundles_info.get("bundles", [])), (
+                f"Expected UIKit Showcase (81) in /bridge/bundles: {bundles_info}"
             )
             insp_info = http_json(f"{web_url}bridge/preview-inspector")
             assert insp_info.get("readOnly") is True and insp_info.get("engine") == "hermes-worker"
             assert insp_info.get("gcp", {}).get("root") is not None
+            assert insp_info.get("motion") is not None
             assert len(insp_info.get("boundsByNode", {})) > 0
 
             clicks = []
@@ -351,12 +352,14 @@ def verify_single_target(
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "tab-overlays-btn", env))
                 w_ov = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "showcase-overlays-panel")
                 assert w_ov["ok"], f"uikit: overlays panel wait failed: {w_ov}"
-                # Open 79-component showcase Dialog via real OS mouse click & dismiss
+                # Open 81-component showcase Dialog via real OS mouse click & dismiss
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "showcase-open-dialog-btn", env))
                 w_dlg = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "showcase-dialog")
                 assert w_dlg["ok"], f"uikit: showcase-dialog wait failed: {w_dlg}"
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "showcase-close-dialog-btn", env))
                 time.sleep(0.25)
+                mot_snap = run_cli(cli_bin, rpc_endpoint, token, epoch, "motion", "snapshot")
+                assert mot_snap["ok"] and mot_snap["data"]["snapshot"]["clock_mode"] == "live_debug"
 
             gateway_res = None
             reload_persisted = False
@@ -406,6 +409,8 @@ def verify_single_target(
                         st_after.get("telemetryCount", 0) > prev_tel
                         and prior_opfs.get("marker") == marker_val
                         and prior_idb.get("marker") == marker_val
+                        and st_after.get("nodeCount", 0) >= 5
+                        and st_after.get("sceneRevision", 0) >= 1
                     ):
                         reload_persisted = True
                         break

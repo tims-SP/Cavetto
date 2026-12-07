@@ -119,6 +119,17 @@ enum Cmd {
     Scenario {
         file: PathBuf,
     },
+    Clock {
+        sub: String, // mode | reset | advance | step
+        arg1: Option<String>,
+        arg2: Option<String>,
+    },
+    Motion {
+        sub: String, // snapshot | list | inspect | graph | trace | evaluate | report | trajectory | compare
+        target: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     McpStdio,
     Doctor,
 }
@@ -551,6 +562,63 @@ fn run(cli: &Cli) -> Result<Value, String> {
             let sc: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
             rpc(&cli, "scenario.run", sc)
         }
+        Cmd::Clock { sub, arg1, arg2 } => match sub.as_str() {
+            "mode" | "set-mode" => rpc(
+                &cli,
+                "test_control.clock.set_mode",
+                json!({ "mode": arg1.as_deref().unwrap_or("deterministic_test") }),
+            ),
+            "reset" => rpc(
+                &cli,
+                "test_control.clock.reset",
+                json!({
+                    "startUs": arg1.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "mode": arg2.as_deref().unwrap_or("")
+                }),
+            ),
+            "advance" => {
+                let delta_ms = arg1
+                    .as_deref()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .ok_or_else(|| "clock advance requires numeric <delta_ms>".to_string())?;
+                rpc(&cli, "test_control.clock.advance", json!({ "deltaMs": delta_ms }))
+            }
+            "step" | "step-frame" => {
+                let dt_ms = arg1.as_deref().and_then(|s| s.parse::<f64>().ok());
+                rpc(&cli, "test_control.clock.step_frame", json!({ "dtMs": dt_ms }))
+            }
+            other => Err(format!("unknown clock subcommand '{other}'")),
+        },
+        Cmd::Motion { sub, target, file } => match sub.as_str() {
+            "snapshot" | "list" => rpc(&cli, "motion.snapshot", json!({})),
+            "inspect" => rpc(&cli, "motion.inspect", json!({ "trackId": target })),
+            "graph" => rpc(&cli, "motion.graph", json!({})),
+            "trace" => rpc(
+                &cli,
+                "motion.trace",
+                json!({ "limit": target.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(200) }),
+            ),
+            "evaluate" | "report" => {
+                let path = file.as_ref().ok_or_else(|| format!("motion {sub} requires --file <spec.json>"))?;
+                let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+                let spec: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let method = if sub == "report" { "motion.report" } else { "motion.evaluate" };
+                rpc(&cli, method, json!({ "spec": spec }))
+            }
+            "trajectory" | "replay" => {
+                let path = file.as_ref().ok_or_else(|| "motion trajectory requires --file <steps.json>".to_string())?;
+                let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+                let steps: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                rpc(&cli, "ui.trajectory", json!({ "steps": steps }))
+            }
+            "compare" => {
+                let path = file.as_ref().ok_or_else(|| "motion compare requires --file <baseline.json>".to_string())?;
+                let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+                let baseline: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                rpc(&cli, "motion.compare", json!({ "baseline": baseline }))
+            }
+            other => Err(format!("unknown motion subcommand '{other}'")),
+        },
         Cmd::McpStdio => {
             let endpoint = resolve_endpoint(cli)?;
             let stdin = io::stdin();

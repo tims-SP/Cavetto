@@ -1,9 +1,9 @@
 # Cavetto Motion Architecture — Runtime & DevTools
 
-- **Status:** Proposed architecture; implementation not started; M0 unified with [Rendering P0.1/P0.6](./RENDERING_CAPABILITY_ROADMAP.md) into a single Host Capability & Presentation Audit gate (iterated via Web preview + `cavetto-dev` CLI, verified on Native Host)
+- **Status:** Architecture frozen for M0; [Design System P3 Motion](./design-system/MOTION.md) accepted; M0 interim scalar pipeline audited in [Host Capability & Presentation Audit](./HOST_CAPABILITY_AND_MOTION_AUDIT.md) (ready for Clean-Break `crates/cavetto-motion` M1–M7 execution across Native & isomorphic Web WASM)
 - **Scope:** Motion execution in Cavetto Runtime; inspection, testing, diagnostics, and Agent iteration in Cavetto DevTools
-- **Design authority:** [Cavetto Design System](design-system/README.md) and [Design Philosophy](design-system/PHILOSOPHY.md)
-- **Product backlog:** [Motion Engine & DevTools Motion](product/feature-inbox.md)
+- **Design authority:** [Cavetto Design System](design-system/README.md), [Design Philosophy](design-system/PHILOSOPHY.md), and [P3 Motion Specification](design-system/MOTION.md)
+- **Product backlog:** [Motion Engine & DevTools Motion](product/feature-inbox.md) and [Product Catalog](product/catalog.json)
 - **Naming authority:** [Cavetto Project Naming and Clean-Break Rename Plan](PROJECT_NAMING_AND_REBRANDING_PLAN.md)
 
 ## 1. Purpose and product boundary

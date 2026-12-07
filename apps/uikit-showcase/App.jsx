@@ -1,5 +1,5 @@
 import { createSignal, Show } from "solid-js";
-import { themes } from "../../packages/ui-kit/tokens.js";
+import { themes, motion } from "../../packages/ui-kit/tokens.js";
 import {
   Button,
   ButtonGroup,
@@ -80,8 +80,10 @@ import {
   Animated,
   Transition,
   AnimatedPresence,
+  SharedElement,
+  MotionGroup,
 } from "../../packages/ui-kit/solid/index.js";
-import { emitAnimation, findById, getRoot } from "../../shared/scene.js";
+import { emitMotion, findById, getRoot } from "../../shared/scene.js";
 
 const SAMPLE_AVATAR_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAwklEQVR4nGNU11T7zzCAgGkgLR91AAMDAwMLOZqiS5Kxii/tmUuyWYzEJkJcluICxDqGqCgg1XJS9BB0ADmWk6IXrwMosZxYM3A6gBqWE2MWVgdQ03JCZg69cqAoJBGvfN+a+SSZhxECtAh+fGYPeBSMOmDUARgOIKdKJRZgM5vkcoDUfE4IDL4oYGCgTTTgMhNnCFDTEfjMwhsF1HAEITMIpgFKHEGMXqISITmOIFYP0a1iZDAgzXJagcFZDowoBwAAiFo38KLC+2EAAAAASUVORK5CYII=";
@@ -95,7 +97,7 @@ export function UIKitShowcaseApp() {
   const [pressed, setPressed] = createSignal(true);
   const [toggleMode, setToggleMode] = createSignal("grid");
   const [nativeSel, setNativeSel] = createSignal("native");
-  const [inputTxt, setInputTxt] = createSignal("Cavetto 79");
+  const [inputTxt, setInputTxt] = createSignal("Cavetto 81");
   const [textareaTxt, setTextareaTxt] = createSignal("Cross-platform GPUI scene tree");
   const [otpVal, setOtpVal] = createSignal("842910");
   const [colTab, setColTab] = createSignal("a");
@@ -135,37 +137,37 @@ export function UIKitShowcaseApp() {
   const [animatedWide, setAnimatedWide] = createSignal(false);
   const [transitionShown, setTransitionShown] = createSignal(true);
   const [presenceShown, setPresenceShown] = createSignal(true);
+  const [sharedExpanded, setSharedExpanded] = createSignal(false);
   const [tweenState, setTweenState] = createSignal("idle");
 
   const runTweenAction = (op) => {
     const node = findById(getRoot(), "showcase-tween-box");
     if (!node) return;
     setTweenState(op);
-    if (op === "start") {
-      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "start");
-    } else if (op === "pause") {
-      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "pause");
-    } else if (op === "resume") {
-      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "resume");
-    } else if (op === "finish") {
-      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "finish");
-    } else if (op === "cancel") {
-      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "cancel");
-    }
+    emitMotion(node, {
+      trackId: "showcase-tween-width",
+      elementId: "showcase-tween-box",
+      channel: "width",
+      from: 110,
+      to: 260,
+      durationMs: 1200,
+      easing: "linear",
+      actionOp: op,
+    });
   };
 
   return (
     <column id="uikit-showcase-root" padding={14} gap={10} width="100%" height="100%">
       <TitleBar
         id="showcase-shell-titlebar"
-        title="Cavetto UI Kit Showcase (79 Components)"
-        subtitle="GPUI Host Renderer · Design System P1 · Motion M0"
+        title="Cavetto UI Kit Showcase (81 Components)"
+        subtitle="GPUI Host Renderer · Design System P3 · Motion M1–M7"
         showControls={true}
         onMinimize={() => setWindowAction("minimized")}
         onMaximize={() => setWindowAction("maximized")}
         onClose={() => setWindowAction("closed-ignored")}
       >
-        <Badge id="showcase-count-badge" variant="secondary">79/79</Badge>
+        <Badge id="showcase-count-badge" variant="secondary">81/81</Badge>
       </TitleBar>
 
       <row id="showcase-nav-row" gap={6} align="center">
@@ -173,7 +175,7 @@ export function UIKitShowcaseApp() {
         <Button id="tab-collections-btn" variant={section() === "collections" ? "default" : "outline"} size="sm" onClick={() => setSection("collections")}>Collections & Data</Button>
         <Button id="tab-overlays-btn" variant={section() === "overlays" ? "default" : "outline"} size="sm" onClick={() => setSection("overlays")}>Overlays (10)</Button>
         <Button id="tab-desktop-btn" variant={section() === "desktop" ? "default" : "outline"} size="sm" onClick={() => setSection("desktop")}>Desktop & Mobile (10)</Button>
-        <Button id="tab-motion-btn" variant={section() === "motion" ? "default" : "outline"} size="sm" onClick={() => setSection("motion")}>Motion Lab (3)</Button>
+        <Button id="tab-motion-btn" variant={section() === "motion" ? "default" : "outline"} size="sm" onClick={() => setSection("motion")}>Motion Lab (5)</Button>
       </row>
 
       <scroll id="showcase-scroll-body" flex={1} width="100%">
@@ -442,7 +444,7 @@ export function UIKitShowcaseApp() {
                 gap={8}
               >
                 <label fontSize={14} fontWeight="bold" textRenderingMode="subpixel">
-                  Rendering P0 & Motion M0 Lab
+                  Design System P3 & Motion Architecture (M1–M7)
                 </label>
 
                 <row gap={8} align="center">
@@ -457,7 +459,14 @@ export function UIKitShowcaseApp() {
                       setSpringWide(next);
                       const box = findById(getRoot(), "m0-spring-box");
                       if (box) {
-                        emitAnimation(box, "spring-width", "width", next ? 96 : 220, next ? 220 : 96, 0, "spring", "start", { stiffness: 220, damping: 18, mass: 1 });
+                        emitMotion(box, {
+                          trackId: "spring-width",
+                          elementId: "m0-spring-box",
+                          channel: "width",
+                          from: next ? 96 : 220,
+                          to: next ? 220 : 96,
+                          spring: motion.spring.bouncy,
+                        });
                       }
                     }}
                   >
@@ -469,16 +478,18 @@ export function UIKitShowcaseApp() {
                   <Button id="showcase-presence-toggle-btn" variant="outline" onClick={() => setPresenceShown((s) => !s)}>
                     Presence: {presenceShown() ? "In" : "Out"}
                   </Button>
+                  <Button id="showcase-shared-toggle-btn" variant="outline" onClick={() => setSharedExpanded((e) => !e)}>
+                    Shared Hero: {sharedExpanded() ? "Detail" : "Thumb"}
+                  </Button>
                 </row>
 
-                <row gap={10} align="center">
+                <MotionGroup id="showcase-motion-group" mode="parallel" direction="row" gap={10}>
                   <Animated
                     id="showcase-animated-box"
                     prop="width"
                     from={120}
                     value={animatedWide() ? 240 : 120}
-                    easing="spring"
-                    spring={{ stiffness: 210, damping: 20, mass: 1 }}
+                    spring={motion.spring.snappy}
                     height={28}
                     radius={6}
                     background="#829D89"
@@ -489,7 +500,19 @@ export function UIKitShowcaseApp() {
                   <panel id="m0-spring-box" width={96} height={28} radius={6} background="#D6A477" padding={4}>
                     <label color="#1B1C1A" fontWeight="semibold">Spring</label>
                   </panel>
-                </row>
+                  <Show
+                    when={sharedExpanded()}
+                    fallback={
+                      <SharedElement id="hero-thumb" sharedId="showcase-hero" width={110} height={32} radius={6} background={themes.dark.secondary} padding={6}>
+                        <label fontSize={11}>Hero Thumb</label>
+                      </SharedElement>
+                    }
+                  >
+                    <SharedElement id="hero-detail" sharedId="showcase-hero" width={220} height={48} radius={10} background={themes.dark.primary} padding={8}>
+                      <label color="#1B1C1A" fontSize={12} fontWeight="bold">Hero Detail (FLIP)</label>
+                    </SharedElement>
+                  </Show>
+                </MotionGroup>
 
                 <row gap={8} align="center">
                   <Button id="showcase-tween-start-btn" size="sm" onClick={() => runTweenAction("start")}>Start Tween</Button>
@@ -504,12 +527,12 @@ export function UIKitShowcaseApp() {
                 </panel>
 
                 <row gap={10}>
-                  <Transition id="showcase-transition-card" show={transitionShown()} enterDuration={200} exitDuration={220} offsetY={10} padding={8}>
+                  <Transition id="showcase-transition-card" show={transitionShown()} enterDuration={200} padding={8}>
                     <panel background={themes.dark.card} borderColor={themes.dark.primary} borderWidth={1} radius={6} padding={8}>
                       <label>Transition Target Card</label>
                     </panel>
                   </Transition>
-                  <AnimatedPresence id="showcase-presence-card" present={presenceShown()} enterDuration={200} exitDuration={220} offsetY={14} padding={8}>
+                  <AnimatedPresence id="showcase-presence-card" present={presenceShown()} enterDuration={200} padding={8}>
                     <panel background={themes.dark.card} borderColor={themes.dark.accent} borderWidth={1} radius={6} padding={8}>
                       <label>AnimatedPresence Target</label>
                     </panel>
@@ -536,7 +559,7 @@ export function UIKitShowcaseApp() {
       <StatusBar
         id="showcase-statusbar"
         leftText={`Section: ${section()} | Overlay: ${lastOverlayEvent()}`}
-        items={[{ label: "UIKit", value: "79" }, { label: "Slider", value: `${sliderVal()}%` }]}
+        items={[{ label: "UIKit", value: "81" }, { label: "Slider", value: `${sliderVal()}%` }]}
         rightText={`Tool: ${activeTool()}`}
       />
     </column>

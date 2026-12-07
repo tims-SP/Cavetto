@@ -127,4 +127,44 @@ impl CavettoTestClient {
     pub fn trace_query(&self, operation_id: Option<&str>) -> Result<Value, String> {
         self.call("trace.query", json!({ "operationId": operation_id }))
     }
+
+    pub fn clock_set_mode(&self, mode: &str) -> Result<Value, String> {
+        self.call("test_control.clock.set_mode", json!({ "mode": mode }))
+    }
+
+    pub fn clock_reset(&self, start_us: u64, mode: &str) -> Result<Value, String> {
+        self.call("test_control.clock.reset", json!({ "startUs": start_us, "mode": mode }))
+    }
+
+    pub fn clock_advance(&self, delta_ms: f64) -> Result<Value, String> {
+        self.call("test_control.clock.advance", json!({ "deltaMs": delta_ms }))
+    }
+
+    pub fn clock_step_frame(&self, dt_ms: Option<f64>) -> Result<Value, String> {
+        self.call("test_control.clock.step_frame", json!({ "dtMs": dt_ms }))
+    }
+
+    pub fn motion_snapshot(&self) -> Result<Value, String> {
+        self.call("motion.snapshot", json!({}))
+    }
+
+    pub fn motion_graph(&self) -> Result<Value, String> {
+        self.call("motion.graph", json!({}))
+    }
+
+    pub fn motion_trace(&self, limit: usize) -> Result<Value, String> {
+        self.call("motion.trace", json!({ "limit": limit }))
+    }
+
+    pub fn motion_evaluate(&self, spec: Value) -> Result<Value, String> {
+        self.call("motion.evaluate", json!({ "spec": spec }))
+    }
+
+    pub fn motion_report(&self, spec: Value) -> Result<Value, String> {
+        self.call("motion.report", json!({ "spec": spec }))
+    }
+
+    pub fn ui_trajectory(&self, steps: Value) -> Result<Value, String> {
+        self.call("ui.trajectory", json!({ "steps": steps }))
+    }
 }

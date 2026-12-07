@@ -106,6 +106,7 @@ struct TestControlInner {
     hooks: BTreeMap<String, HookEntry>,
     call_history: Vec<DependencyCallRecord>,
     route: RouteState,
+    virtual_clock_active: bool,
     seq: u64,
 }
 
@@ -128,6 +129,7 @@ impl TestControlEngine {
                     entry_mode: RouteEntryMode::UserNavigation,
                     history: vec!["/".to_string()],
                 },
+                virtual_clock_active: false,
                 seq: 0,
             }),
             evidence,
@@ -640,6 +642,71 @@ impl TestControlEngine {
 
     pub fn route(&self) -> RouteState {
         self.inner.lock().route.clone()
+    }
+
+    pub fn is_virtual_clock_active(&self) -> bool {
+        self.inner.lock().virtual_clock_active
+    }
+
+    pub fn record_clock_intervention(
+        &self,
+        ctx: &ExecutionContext,
+        op_name: &str,
+        mode: Option<&str>,
+        payload: &Value,
+    ) -> Result<(), String> {
+        let mut g = self.inner.lock();
+        if let Some(m) = mode {
+            let norm = m.trim().to_ascii_lowercase();
+            if matches!(norm.as_str(), "profile" | "performance_profiling" | "perf") && g.virtual_clock_active {
+                return Err(
+                    "VIRTUAL_CLOCK_PROFILING_FORBIDDEN: reset clock to live_debug before PerformanceProfiling"
+                        .into(),
+                );
+            }
+            if matches!(norm.as_str(), "deterministic" | "deterministic_test" | "virtual") {
+                g.virtual_clock_active = true;
+            } else if matches!(norm.as_str(), "live" | "live_debug") {
+                g.virtual_clock_active = false;
+            }
+        }
+        g.seq += 1;
+        let seq = g.seq;
+        drop(g);
+        self.emit_intervention_event(
+            ctx,
+            "test_control.intervention.activated",
+            InterventionKind::ClockControl,
+            op_name,
+            mode,
+            "clock",
+            payload,
+            "applied",
+            seq,
+        )
+    }
+
+    pub fn record_trajectory_intervention(
+        &self,
+        ctx: &ExecutionContext,
+        op_name: &str,
+        payload: &Value,
+    ) -> Result<(), String> {
+        let mut g = self.inner.lock();
+        g.seq += 1;
+        let seq = g.seq;
+        drop(g);
+        self.emit_intervention_event(
+            ctx,
+            "test_control.intervention.activated",
+            InterventionKind::TrajectoryReplay,
+            op_name,
+            None,
+            "trajectory",
+            payload,
+            "applied",
+            seq,
+        )
     }
 }
 

@@ -11,10 +11,11 @@ use gpui::{
     MouseButton, ObjectFit, PathBuilder, Pixels, Position, Rgba, SharedString, SharedUri,
     TextAlign, TextRenderingMode, TextRun, Window,
 };
+use cavetto_motion::{MotionPropertyChannel, MotionValue};
 use cavetto_scene_mutation::contract::{
     parse_focus_props, parse_layout_and_visual, AlignProp, BoxShadowSpec, DirectionProp,
-    HostEvent, JustifyProp, LengthValue, LinearGradientSpec, NodeCategory, OverflowProp,
-    OverlayIntent, OverlaySpec, PaintCommand, PathOp, PositionProp, RgbaColor,
+    HostEvent, JustifyProp, LengthValue, LinearGradientSpec, LinearGradientStopSpec, NodeCategory,
+    OverflowProp, OverlayIntent, OverlaySpec, PaintCommand, PathOp, PositionProp, RgbaColor,
     TextRenderingModeProp, VisualProps,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
@@ -359,7 +360,15 @@ pub fn render_scene_tree(
         }
     }
 
-    let closing_overlays = host_state.borrow().closing_overlays.clone();
+    let motion_active = host_state.borrow_mut().step_live_motion_frame();
+    if motion_active {
+        window.request_animation_frame();
+    }
+    let motion_proxies = host_state
+        .borrow()
+        .motion_domain
+        .presentation_snapshot()
+        .proxies;
     let scope_root_id = open_modals.last().copied().or_else(|| scene.root_id());
     let scope_focusables = if let Some(srid) = scope_root_id {
         let mut items = Vec::new();
@@ -414,62 +423,21 @@ pub fn render_scene_tree(
         })
         .child(root_el);
 
-    // Visual exit-retention overlays (render-only snapshots; dispatch zero events)
-    if !closing_overlays.is_empty() {
-        window.request_animation_frame();
-        let now = web_time::Instant::now();
-        for snap in closing_overlays {
-            let elapsed_ms = now.saturating_duration_since(snap.started_at).as_secs_f32() * 1000.0;
-            let dur_ms = (snap.duration_ms.max(1)) as f32;
-            let progress = (elapsed_ms / dur_ms).clamp(0.0, 1.0);
-            let eased = 1.0 - (1.0 - progress).powi(3);
-            let opacity = ((1.0 - eased) * 0.92).clamp(0.0, 1.0);
-            let dy = snap.offset_y * eased;
-            let card_title = if snap.title.trim().is_empty() {
-                "Closing".to_string()
-            } else {
-                snap.title
-            };
-            let exit_el = if let Some(b) = snap.bounds {
-                div()
-                    .id(ElementId::Name(SharedString::from(format!("exit-overlay-{}", snap.node_id))))
-                    .absolute()
-                    .left(px(b.x))
-                    .top(px(b.y + dy))
-                    .w(px(b.width.max(48.0)))
-                    .h(px(b.height.max(28.0)))
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(BORDER_DEFAULT_HEX, 0.85)))
-                    .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_POPOVER_HEX, 0.95)))
-                    .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_PRIMARY_HEX, 1.0)))
-                    .opacity(opacity)
-                    .overflow_hidden()
-                    .child(card_title)
-            } else {
-                div()
-                    .id(ElementId::Name(SharedString::from(format!("exit-overlay-{}", snap.node_id))))
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(opacity)
-                    .child(
-                        div()
-                            .mt(px(dy))
-                            .p_4()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(BORDER_DEFAULT_HEX, 0.85)))
-                            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_POPOVER_HEX, 0.95)))
-                            .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_PRIMARY_HEX, 1.0)))
-                            .child(card_title),
-                    )
-            };
-            wrapper = wrapper.child(deferred(exit_el).with_priority(900));
-        }
+    // Deferred SharedElement / Lookahead FLIP PresentationProxy layer
+    for proxy in motion_proxies {
+        let proxy_el = div()
+            .id(ElementId::Name(SharedString::from(proxy.proxy_id.clone())))
+            .absolute()
+            .left(px(proxy.bounds.x))
+            .top(px(proxy.bounds.y))
+            .w(px(proxy.bounds.width.max(4.0)))
+            .h(px(proxy.bounds.height.max(4.0)))
+            .rounded_md()
+            .border_1()
+            .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(RING_FOCUS_HEX, 0.85)))
+            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_POPOVER_HEX, 0.90)))
+            .opacity(proxy.opacity.clamp(0.0, 1.0));
+        wrapper = wrapper.child(deferred(proxy_el).with_priority(proxy.z_index.max(800) as usize));
     }
 
     wrapper.into_any_element()
@@ -571,25 +539,123 @@ fn render_node(
         );
     }
 
-    // Motion M0: sample active Tween/Spring tracks and schedule next frame while active
-    let (anim_overrides, anim_active) = host_state
-        .borrow_mut()
-        .sample_node_animations(node_id, web_time::Instant::now());
-    if anim_active {
-        window.request_animation_frame();
-    }
-    for (prop, val) in anim_overrides {
-        match prop.as_str() {
-            "opacity" => visual.opacity = Some(val.clamp(0.0, 1.0)),
-            "width" | "w" => layout.width = Some(LengthValue::Px(val.max(0.0))),
-            "height" | "h" => layout.height = Some(LengthValue::Px(val.max(0.0))),
-            "top" | "y" => layout.top = Some(LengthValue::Px(val)),
-            "left" | "x" => layout.left = Some(LengthValue::Px(val)),
-            "radius" | "borderRadius" => visual.radius = Some(val.max(0.0)),
-            "padding" => layout.padding = Some([val.max(0.0); 4]),
-            "borderWidth" => visual.border_width = Some(val.max(0.0)),
-            "fontSize" => visual.font_size = Some(val.max(6.0)),
-            "gap" => layout.gap = Some(val.max(0.0)),
+    // Motion M1–M2: apply resolved typed channels from authoritative MotionDomain
+    let (motion_overrides, _) = host_state.borrow().resolved_node_channels(node_id);
+    for (ch, mval) in motion_overrides {
+        match (ch, mval) {
+            (MotionPropertyChannel::Opacity, MotionValue::Scalar { value }) => {
+                visual.opacity = Some(value.clamp(0.0, 1.0));
+            }
+            (MotionPropertyChannel::Width, MotionValue::Scalar { value }) => {
+                layout.width = Some(LengthValue::Px(value.max(0.0)));
+            }
+            (MotionPropertyChannel::Height, MotionValue::Scalar { value }) => {
+                layout.height = Some(LengthValue::Px(value.max(0.0)));
+            }
+            (MotionPropertyChannel::Top, MotionValue::Scalar { value }) => {
+                layout.top = Some(LengthValue::Px(value));
+            }
+            (MotionPropertyChannel::Left, MotionValue::Scalar { value }) => {
+                layout.left = Some(LengthValue::Px(value));
+            }
+            (MotionPropertyChannel::Rect, MotionValue::Rect(r)) => {
+                layout.left = Some(LengthValue::Px(r.x));
+                layout.top = Some(LengthValue::Px(r.y));
+                layout.width = Some(LengthValue::Px(r.width.max(0.0)));
+                layout.height = Some(LengthValue::Px(r.height.max(0.0)));
+            }
+            (MotionPropertyChannel::Size, MotionValue::Size { width, height }) => {
+                layout.width = Some(LengthValue::Px(width.max(0.0)));
+                layout.height = Some(LengthValue::Px(height.max(0.0)));
+            }
+            (MotionPropertyChannel::Point, MotionValue::Point { x, y }) => {
+                layout.left = Some(LengthValue::Px(x));
+                layout.top = Some(LengthValue::Px(y));
+            }
+            (MotionPropertyChannel::CornerRadius, MotionValue::Scalar { value }) => {
+                visual.radius = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::CornerRadii, MotionValue::CornerRadii { radii }) => {
+                visual.radius = Some(radii[0].max(0.0));
+            }
+            (MotionPropertyChannel::Padding, MotionValue::Scalar { value }) => {
+                layout.padding = Some([value.max(0.0); 4]);
+            }
+            (MotionPropertyChannel::BorderWidth, MotionValue::Scalar { value }) => {
+                visual.border_width = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::FontSize, MotionValue::Scalar { value }) => {
+                visual.font_size = Some(value.max(6.0));
+            }
+            (MotionPropertyChannel::Gap, MotionValue::Scalar { value }) => {
+                layout.gap = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::Background, MotionValue::Color(c)) => {
+                visual.background = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::Color, MotionValue::Color(c)) => {
+                visual.color = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::BorderColor, MotionValue::Color(c)) => {
+                visual.border_color = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::BoxShadow, MotionValue::BoxShadow(s)) => {
+                visual.box_shadow = Some(vec![BoxShadowSpec {
+                    color: RgbaColor {
+                        r: s.color.r,
+                        g: s.color.g,
+                        b: s.color.b,
+                        a: s.color.a,
+                    },
+                    offset_x: s.offset_x,
+                    offset_y: s.offset_y,
+                    blur_radius: s.blur_radius,
+                    spread_radius: s.spread_radius,
+                    inset: s.inset,
+                }]);
+            }
+            (MotionPropertyChannel::LinearGradient, MotionValue::LinearGradient(g))
+                if g.stops.len() >= 2 =>
+            {
+                let a = g.stops[0];
+                let b = g.stops[g.stops.len() - 1];
+                visual.gradient = Some(LinearGradientSpec {
+                    angle: g.angle_deg,
+                    from: LinearGradientStopSpec {
+                        color: RgbaColor {
+                            r: a.color.r,
+                            g: a.color.g,
+                            b: a.color.b,
+                            a: a.color.a,
+                        },
+                        percentage: a.percentage,
+                    },
+                    to: LinearGradientStopSpec {
+                        color: RgbaColor {
+                            r: b.color.r,
+                            g: b.color.g,
+                            b: b.color.b,
+                            a: b.color.a,
+                        },
+                        percentage: b.percentage,
+                    },
+                });
+            }
             _ => {}
         }
     }

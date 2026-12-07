@@ -626,11 +626,188 @@ impl DevRuntimeCore {
                 let dropped = self.permissions.set_lifecycle_phase(phase);
                 Ok((format!("lifecycle={phase:?}, deactivated={dropped}"), json!({ "deactivated": dropped }), vec![]))
             }
+            // ── Motion Inspection, Virtual Clock, Trajectory & Evaluation (M3–M5) ──
+            "motion.list" | "motion.inspect" | "motion.snapshot" => {
+                let raw = self.host.motion_snapshot().map_err(|e| ("MOTION_ERROR", e, false))?;
+                let filter_tid = p.get("trackId").and_then(Value::as_str);
+                let filter_eid = p.get("elementId").and_then(Value::as_str);
+                if filter_tid.is_some() || filter_eid.is_some() {
+                    let tracks = raw["snapshot"]["tracks"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|t| {
+                            filter_tid.is_none_or(|id| t.get("track_id").and_then(Value::as_str) == Some(id))
+                                && filter_eid.is_none_or(|eid| t.get("element_id").and_then(Value::as_str) == Some(eid))
+                        })
+                        .collect::<Vec<_>>();
+                    Ok((format!("{} filtered motion tracks", tracks.len()), json!({ "tracks": tracks, "snapshot": raw["snapshot"], "presentation": raw["presentation"] }), vec![]))
+                } else {
+                    let count = raw["snapshot"]["tracks"].as_array().map(|a| a.len()).unwrap_or(0);
+                    Ok((format!("motion snapshot ({count} tracks)"), raw, vec![]))
+                }
+            }
+            "motion.graph" => {
+                let graph = self.host.motion_graph().map_err(|e| ("MOTION_ERROR", e, false))?;
+                Ok(("motion graph view".into(), graph, vec![]))
+            }
+            "motion.trace" => {
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
+                let trace = self.host.motion_trace(limit).map_err(|e| ("MOTION_ERROR", e, false))?;
+                Ok(("motion trace buffer".into(), trace, vec![]))
+            }
+            "motion.evaluate" => {
+                let spec_val = p.get("spec").cloned().unwrap_or_else(|| p.clone());
+                let res = self.host.motion_evaluate(&spec_val).map_err(|e| ("MOTION_EVALUATE_ERROR", e, false))?;
+                let passed = res["report"]["passed"].as_bool().unwrap_or(false);
+                Ok((format!("motion.evaluate passed={passed}"), res, vec![]))
+            }
+            "motion.report" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let spec_val = p.get("spec").cloned().unwrap_or_else(|| p.clone());
+                let res = self.host.motion_evaluate(&spec_val).map_err(|e| ("MOTION_EVALUATE_ERROR", e, false))?;
+                let snap = self.host.motion_snapshot().unwrap_or(Value::Null);
+                let report_json = json!({
+                    "virtualClockActive": self.test_control.is_virtual_clock_active(),
+                    "evaluation": res["report"],
+                    "snapshot": snap["snapshot"],
+                });
+                let bytes = serde_json::to_vec_pretty(&report_json).unwrap_or_default();
+                let art_desc = self
+                    .evidence
+                    .write_artifact(
+                        "motion_report",
+                        "application/json",
+                        &bytes,
+                        Some(&s.session_id),
+                        Some(&s.generation_id),
+                        Some(op_id),
+                    )
+                    .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
+                Ok(("motion evaluation report persisted".into(), json!({ "report": report_json, "artifact": art_desc }), vec![]))
+            }
+            "motion.compare" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let baseline = p.get("baseline").cloned().unwrap_or(Value::Null);
+                let current = p.get("current").cloned().unwrap_or_else(|| self.host.motion_snapshot().unwrap_or(Value::Null));
+                let base_tracks = baseline.get("snapshot").and_then(|s| s.get("tracks")).or_else(|| baseline.get("tracks")).and_then(Value::as_array).cloned().unwrap_or_default();
+                let curr_tracks = current.get("snapshot").and_then(|s| s.get("tracks")).or_else(|| current.get("tracks")).and_then(Value::as_array).cloned().unwrap_or_default();
+                let mut diffs = Vec::new();
+                for ct in &curr_tracks {
+                    let tid = ct.get("track_id").and_then(Value::as_str).unwrap_or("");
+                    if let Some(bt) = base_tracks.iter().find(|x| x.get("track_id").and_then(Value::as_str) == Some(tid)) {
+                        if bt.get("current_value") != ct.get("current_value") || bt.get("state") != ct.get("state") {
+                            diffs.push(json!({ "track_id": tid, "before": bt, "after": ct }));
+                        }
+                    } else {
+                        diffs.push(json!({ "track_id": tid, "added": ct }));
+                    }
+                }
+                let cmp = json!({ "diffCount": diffs.len(), "diffs": diffs });
+                let _ = self.test_control.record_trajectory_intervention(&ctx, "motion.compare", &cmp);
+                Ok((format!("motion.compare found {} diffs", diffs.len()), cmp, vec![]))
+            }
+            "test_control.clock.set_mode" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let mode = p.get("mode").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing mode".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.test_control
+                    .record_clock_intervention(&ctx, "test_control.clock.set_mode", Some(mode), &p)
+                    .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
+                let out = self.host.motion_clock_set_mode(mode).map_err(|e| ("CLOCK_ERROR", e, false))?;
+                Ok((format!("clock mode set to '{mode}'"), out, vec![]))
+            }
+            "test_control.clock.reset" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let start_us = p.get("startUs").or_else(|| p.get("start_us")).and_then(Value::as_u64).unwrap_or(0);
+                let mode = p.get("mode").and_then(Value::as_str).unwrap_or("");
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.test_control
+                    .record_clock_intervention(&ctx, "test_control.clock.reset", if mode.is_empty() { None } else { Some(mode) }, &p)
+                    .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
+                let out = self.host.motion_clock_reset(start_us, mode).map_err(|e| ("CLOCK_ERROR", e, false))?;
+                Ok((format!("clock reset to {start_us}us"), out, vec![]))
+            }
+            "test_control.clock.advance" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let delta_ms = p.get("deltaMs").or_else(|| p.get("delta_ms")).and_then(Value::as_f64).ok_or(("INVALID_ARGUMENT", "missing deltaMs".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.test_control
+                    .record_clock_intervention(&ctx, "test_control.clock.advance", None, &p)
+                    .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
+                let out = self.host.motion_clock_advance(delta_ms).map_err(|e| ("CLOCK_ERROR", e, false))?;
+                Ok((format!("clock advanced by {delta_ms}ms"), out, vec![]))
+            }
+            "test_control.clock.step_frame" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let dt_ms = p.get("dtMs").or_else(|| p.get("dt_ms")).and_then(Value::as_f64);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.test_control
+                    .record_clock_intervention(&ctx, "test_control.clock.step_frame", None, &p)
+                    .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
+                let out = self.host.motion_clock_step_frame(dt_ms).map_err(|e| ("CLOCK_ERROR", e, false))?;
+                Ok(("clock stepped 1 frame".into(), out, vec![]))
+            }
+            "ui.trajectory" | "motion.replay" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let steps = p.get("steps").or_else(|| p.get("events")).cloned().unwrap_or_else(|| p.clone());
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.test_control
+                    .record_trajectory_intervention(&ctx, &req.method, &steps)
+                    .map_err(|e| ("TRAJECTORY_ERROR", e, false))?;
+                let out = self.host.motion_replay_trajectory(&steps).map_err(|e| ("TRAJECTORY_ERROR", e, false))?;
+                Ok(("trajectory executed deterministically".into(), out, vec![]))
+            }
+
             "bench.run_matched" => {
                 {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                if self.test_control.is_virtual_clock_active() {
+                    return Err((
+                        "CLOCK_POLICY_ERROR",
+                        "bench.run_matched (PerformanceProfiling) is banned while Virtual Clock is active".into(),
+                        false,
+                    ));
                 }
                 let steps = p
                     .get("steps")
@@ -704,6 +881,28 @@ impl DevRuntimeCore {
                     self.test_control
                         .navigate(&ctx, route, json!({}), RouteEntryMode::TestEntry)?;
                 }
+                "clock_mode" => {
+                    let mode = step.value.as_ref().and_then(Value::as_str).unwrap_or("deterministic_test");
+                    self.test_control
+                        .record_clock_intervention(&ctx, "scenario.clock_mode", Some(mode), &json!({"mode": mode}))?;
+                    let _ = self.host.motion_clock_set_mode(mode)?;
+                }
+                "clock_advance" => {
+                    let ms = step.value.as_ref().and_then(Value::as_f64).unwrap_or(16.667);
+                    self.test_control
+                        .record_clock_intervention(&ctx, "scenario.clock_advance", None, &json!({"deltaMs": ms}))?;
+                    let _ = self.host.motion_clock_advance(ms)?;
+                }
+                "clock_step" => {
+                    let dt = step.value.as_ref().and_then(Value::as_f64);
+                    let _ = self.host.motion_clock_step_frame(dt)?;
+                }
+                "trajectory" => {
+                    let steps = step.value.clone().unwrap_or_else(|| json!([]));
+                    self.test_control
+                        .record_trajectory_intervention(&ctx, "scenario.trajectory", &steps)?;
+                    let _ = self.host.motion_replay_trajectory(&steps)?;
+                }
                 _ => {}
             }
         }
@@ -752,6 +951,32 @@ impl DevRuntimeCore {
                         evidence_refs: vec![format!("dep-port:{port}")],
                         message: format!("dependency port '{port}' calls >= {min_req}"),
                     });
+                }
+                "motion_spec" => {
+                    let eval_res = self.host.motion_evaluate(&a.expected);
+                    match eval_res {
+                        Ok(val) => {
+                            let passed = val["report"]["passed"].as_bool().unwrap_or(false);
+                            assertion_results.push(AssertionResult {
+                                assertion_id: a.assertion_id.clone(),
+                                status: if passed { "passed" } else { "failed" }.into(),
+                                expected: json!(true),
+                                actual: val["report"].clone(),
+                                evidence_refs: vec![format!("motion-spec:{}", a.assertion_id)],
+                                message: format!("motion_spec passed={passed}"),
+                            });
+                        }
+                        Err(err) => {
+                            assertion_results.push(AssertionResult {
+                                assertion_id: a.assertion_id.clone(),
+                                status: "failed".into(),
+                                expected: json!(true),
+                                actual: json!({ "error": err }),
+                                evidence_refs: vec![],
+                                message: format!("motion_spec failed: {err}"),
+                            });
+                        }
+                    }
                 }
                 other => assertion_results.push(AssertionResult {
                     assertion_id: a.assertion_id.clone(),
@@ -856,6 +1081,7 @@ mod tests {
 
     struct MockHost {
         scene: Mutex<Scene>,
+        motion: Mutex<cavetto_motion::MotionDomain>,
         clicks: Mutex<u64>,
         supports_debug: bool,
     }
@@ -884,6 +1110,7 @@ mod tests {
                 .unwrap();
             Self {
                 scene: Mutex::new(scene),
+                motion: Mutex::new(cavetto_motion::MotionDomain::default()),
                 clicks: Mutex::new(0),
                 supports_debug,
             }
@@ -947,6 +1174,50 @@ mod tests {
         }
         fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
             Ok(())
+        }
+        fn motion_snapshot(&self) -> Result<Value, String> {
+            let m = self.motion.lock();
+            Ok(json!({ "snapshot": m.snapshot(), "presentation": m.presentation_snapshot() }))
+        }
+        fn motion_graph(&self) -> Result<Value, String> {
+            let m = self.motion.lock();
+            Ok(json!({ "graph": m.graph_view() }))
+        }
+        fn motion_trace(&self, limit: usize) -> Result<Value, String> {
+            let m = self.motion.lock();
+            Ok(json!({ "events": m.trace_events(Some(limit)), "stats": m.trace_stats() }))
+        }
+        fn motion_clock_set_mode(&self, mode: &str) -> Result<Value, String> {
+            let mut m = self.motion.lock();
+            let parsed = match mode {
+                "live" | "live_debug" => cavetto_motion::ClockMode::LiveDebug,
+                "deterministic" | "deterministic_test" | "virtual" => cavetto_motion::ClockMode::DeterministicTest,
+                "profile" | "performance_profiling" => cavetto_motion::ClockMode::PerformanceProfiling,
+                _ => return Err(format!("invalid clock mode {mode}")),
+            };
+            m.clock.set_mode(parsed);
+            Ok(json!({ "clock": m.clock }))
+        }
+        fn motion_clock_reset(&self, start_us: u64, _mode: &str) -> Result<Value, String> {
+            let mut m = self.motion.lock();
+            m.clock.reset(start_us, None);
+            Ok(json!({ "clock": m.clock }))
+        }
+        fn motion_clock_advance(&self, delta_ms: f64) -> Result<Value, String> {
+            let mut m = self.motion.lock();
+            let pres = m.advance_ms(delta_ms);
+            Ok(json!({ "clock": m.clock, "snapshot": m.snapshot(), "presentation": pres }))
+        }
+        fn motion_clock_step_frame(&self, dt_ms: Option<f64>) -> Result<Value, String> {
+            let mut m = self.motion.lock();
+            let pres = m.step_frame(dt_ms);
+            Ok(json!({ "clock": m.clock, "snapshot": m.snapshot(), "presentation": pres }))
+        }
+        fn motion_evaluate(&self, spec_val: &Value) -> Result<Value, String> {
+            let spec: cavetto_motion::MotionSpec = serde_json::from_value(spec_val.clone()).map_err(|e| e.to_string())?;
+            let m = self.motion.lock();
+            let report = cavetto_motion::MotionEvaluator::evaluate(&spec, &m.snapshot(), &m.presentation_snapshot(), &m.trace_events(None));
+            Ok(json!({ "report": report }))
         }
     }
 
@@ -1137,6 +1408,84 @@ mod tests {
             assert_eq!(s_res["data"]["outcome"], "passed");
             assert_eq!(s_res["data"]["evidence"]["status"], "committed");
         }
+    }
+
+    #[test]
+    fn motion_virtual_clock_profiling_ban_and_report_persistence() {
+        let (_dir, rt) = make_runtime(true);
+        let acq = rt.handle_request(RuntimeRequest {
+            request_id: "m-acq".into(),
+            principal_id: "motion-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = acq["data"]["lease_epoch"].as_u64().unwrap();
+
+        // Observer cannot mutate clock mode
+        let obs_deny = rt.handle_request(RuntimeRequest {
+            request_id: "m-deny".into(),
+            principal_id: "observer-only".into(),
+            lease_epoch: None,
+            method: "test_control.clock.set_mode".into(),
+            params: json!({ "mode": "deterministic_test" }),
+        });
+        assert_eq!(obs_deny["ok"], false);
+
+        // Controller enters DeterministicTest Virtual Clock
+        let set_det = rt.handle_request(RuntimeRequest {
+            request_id: "m-det".into(),
+            principal_id: "motion-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test_control.clock.set_mode".into(),
+            params: json!({ "mode": "deterministic_test" }),
+        });
+        assert_eq!(set_det["ok"], true);
+
+        // PerformanceProfiling and bench.run_matched are banned while Virtual Clock is active
+        let ban_perf = rt.handle_request(RuntimeRequest {
+            request_id: "m-ban-1".into(),
+            principal_id: "motion-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test_control.clock.set_mode".into(),
+            params: json!({ "mode": "performance_profiling" }),
+        });
+        assert_eq!(ban_perf["ok"], false);
+        let ban_bench = rt.handle_request(RuntimeRequest {
+            request_id: "m-ban-2".into(),
+            principal_id: "motion-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "bench.run_matched".into(),
+            params: json!({ "steps": 5 }),
+        });
+        assert_eq!(ban_bench["ok"], false);
+
+        // Step clock and persist motion evaluation report to EvidenceStore
+        let adv = rt.handle_request(RuntimeRequest {
+            request_id: "m-adv".into(),
+            principal_id: "motion-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test_control.clock.advance".into(),
+            params: json!({ "deltaMs": 250.0 }),
+        });
+        assert_eq!(adv["ok"], true);
+        let rep = rt.handle_request(RuntimeRequest {
+            request_id: "m-rep".into(),
+            principal_id: "motion-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "motion.report".into(),
+            params: json!({
+                "spec": {
+                    "spec_id": "budget-check",
+                    "assertions": [
+                        { "family": "budget", "max_active_tracks": 10, "allow_trace_drops": false }
+                    ]
+                }
+            }),
+        });
+        assert_eq!(rep["ok"], true);
+        assert_eq!(rep["data"]["report"]["evaluation"]["passed"], true);
+        assert_eq!(rep["data"]["report"]["virtualClockActive"], true);
     }
 }
 

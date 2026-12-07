@@ -8,9 +8,9 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 ## Summary
 
 - **Domains:** 11
-- **Components:** 23 (23 existing, 0 planned)
-- **Contracts:** 27
-- **Features:** 52 total — Development: `52` implemented, `0` in_progress, `0` not_started, `0` blocked | Verification: `52` verified, `0` partial, `0` not_verified, `0` regressed
+- **Components:** 24 (24 existing, 0 planned)
+- **Contracts:** 29
+- **Features:** 57 total — Development: `57` implemented, `0` in_progress, `0` not_started, `0` blocked | Verification: `57` verified, `0` partial, `0` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -38,6 +38,7 @@ Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer,
 | `FTR-SCN-002` | Cavetto GPUI Host Renderer | GPUI Host Rendering | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-002-cavetto-gpui-host-renderer.md) | `FTR-SCN-001` | `CMP-HOST-RENDERER` |
 | `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 | `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
+| `FTR-SCN-005` | Platform-Independent Motion Engine & Presentation Scene (M1–M2) | GPUI Host Rendering | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003` | `CMP-MOTION-ENGINE`, `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
 
 ### DOM-INP — [Input & Event](domains/input-events.md)
 
@@ -61,6 +62,7 @@ Development sessions, generation leases, bounded object inspection, framework in
 | `FTR-DEV-003` | Framework Inspection Adapters | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002`, `FTR-FRM-003`, `FTR-FRM-004` | `CMP-AGENT-RUNTIME`, `CMP-SVELTE-ADAPTER`, `CMP-SOLID-ADAPTER` |
 | `FTR-DEV-004` | Application Debug Providers & Watch/Diff | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002` | `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-005` | Hermes Scope Debugger | Execution Scope Debugging | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-HERMES-SPIKE`, `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-006` | Motion Graph Inspection & MotionSpec Evaluator (M3/M5) | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME`, `CMP-MOTION-ENGINE` |
 
 ### DOM-TST — [Test Control & Scenario](domains/test-control.md)
 
@@ -73,6 +75,7 @@ Typed fixtures, dependency overrides (Stub/Fake/Spy/Fault Injection), registered
 | `FTR-TST-003` | Registered Typed Hooks | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-004` | Application Route Provider | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |
 
 ### DOM-OBS — [Observability & Evidence](domains/observability-evidence.md)
 
@@ -85,6 +88,7 @@ Single Evidence Collector, function/dependency invocation spans, structured logs
 | `FTR-OBS-003` | Causal Trace & Stage-Aware Operation Receipts | Causal Correlation & Observations | `accepted` | `implemented` | `verified` | — | `FTR-INP-004`, `FTR-OBS-001`, `FTR-OBS-002`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
 | `FTR-OBS-004` | Observation & Actual Frame Capture | Causal Correlation & Observations | `accepted` | `implemented` | `verified` | — | `FTR-SCN-003`, `FTR-SCN-004`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-HOST-RENDERER` |
 | `FTR-OBS-005` | Persistent SQLite Evidence Store | Persistent Evidence Storage | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-EVIDENCE-STORE` |
+| `FTR-OBS-006` | Correlated MotionTrace & PresentationSnapshot Evidence (M3/M5) | Causal Correlation & Observations | `accepted` | `implemented` | `verified` | — | `FTR-OBS-001`, `FTR-SCN-005` | `CMP-EVIDENCE-STORE`, `CMP-AGENT-RUNTIME` |
 
 ### DOM-IFC — [Developer Interface](domains/developer-interface.md)
 
@@ -98,6 +102,7 @@ Versioned Development Runtime protocol, cavetto-dev CLI, local/remote MCP adapte
 | `FTR-IFC-004` | Test SDK Client | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
 | `FTR-IFC-005` | Interactive CI Runner SSH Diagnostics | Cloud Diagnostics | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS` |
 | `FTR-IFC-006` | Feature Catalog & Traceability Validator | Catalog & Traceability Tooling | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS` |
+| `FTR-IFC-007` | cavetto-dev motion CLI, MCP & Test SDK Surface (M6–M7) | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-002`, `FTR-DEV-006`, `FTR-TST-006` | `CMP-CLI-MCP-SDK` |
 
 ### DOM-PLT — [Platform & Benchmark](domains/platform-benchmark.md)
 
@@ -170,6 +175,7 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CMP-UIK-REGISTRY` | Cavetto UI Kit Registry | `tooling` | `existing` | `DOM-UIK` | `packages/ui-kit/registry.json`, `docs/ui-kit/COMPONENT_CATALOG.md` |
 | `CMP-UIK-CONFORMANCE` | Cavetto UI Kit Conformance Suite | `tooling` | `existing` | `DOM-UIK` | `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs` |
 | `CMP-CAPABILITY-GATEWAY` | cavetto-capability-gateway crate | `crate` | `existing` | `DOM-CAP` | `crates/cavetto-capability-gateway/Cargo.toml`, `crates/cavetto-capability-gateway/src/lib.rs`, `crates/cavetto-capability-gateway/src/linux_host.rs`, `crates/cavetto-capability-gateway/src/network.rs`, `crates/cavetto-capability-gateway/src/permission.rs`, `crates/cavetto-capability-gateway/src/native_hosts.rs` |
+| `CMP-MOTION-ENGINE` | cavetto-motion Engine crate (M1) | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-motion/Cargo.toml`, `crates/cavetto-motion/src/lib.rs`, `crates/cavetto-motion/src/tokens.rs`, `crates/cavetto-motion/src/value.rs`, `crates/cavetto-motion/src/solver.rs`, `crates/cavetto-motion/src/graph.rs`, `crates/cavetto-motion/src/clock.rs`, `crates/cavetto-motion/src/mixer.rs`, `crates/cavetto-motion/src/domain.rs`, `crates/cavetto-motion/src/inspector.rs` |
 
 ## Contracts & Schemas
 
@@ -202,3 +208,5 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CTR-PLATFORM-NATIVE-API` | Platform Native API & Capability Permission Contract | `spec` | `accepted` | `0.1` | `docs/PLATFORM_NATIVE_API_DESIGN.md` |
 | `CTR-NETWORK-GATEWAY` | Cavetto Network Gateway Boundary | `spec` | `accepted` | `0.1` | `docs/NETWORK_GATEWAY_DESIGN.md` |
 | `CTR-APP-ECOSYSTEM-ARCH` | In-Program Application Ecosystem Architecture | `spec` | `draft` | `0.1` | `docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md` |
+| `CTR-MOTION-ARCH` | Cavetto Motion Runtime & DevTools Architecture | `spec` | `accepted` | `0.2` | `docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md` |
+| `CTR-DS-MOTION-P3` | Cavetto Design System P3 Motion Specification | `spec` | `accepted` | `0.1` | `docs/design-system/MOTION.md` |

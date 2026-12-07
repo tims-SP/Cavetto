@@ -1,9 +1,11 @@
 import vm from "node:vm";
 import fs from "node:fs";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
-  setListener,dispatchEvent,flush,findById} from "../shared/scene.js";
+  setListener,dispatchEvent,flush,findById,emitMotion,emitSharedTransition} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
 setAttr(n,"id","probe");attach(root,n);attach(n,text);changeText(text,"B");
+emitMotion(n,{trackId:"probe-fade",channel:"opacity",from:0,to:1,spring:"snappy"});
+emitSharedTransition({sharedId:"hero",sourceElementId:"probe",targetElementId:"probe-detail",preset:"smooth"});
 const a=makeNode("element","row"),b=makeNode("element","row");
 attach(root,a);attach(root,b);attach(root,b,b);  // must not detach its own anchor
 attach(root,b,a);
@@ -14,7 +16,7 @@ setListener(n,"click",onClick,true);
 dispatchEvent("probe");
 if(clicked!==1)throw Error("Event roundtrip malformed");
 const batch=flush();
-if(!batch.every(Array.isArray)||!batch.some(x=>x[0]==="event"))throw Error("Protocol malformed");
+if(!batch.every(Array.isArray)||!batch.some(x=>x[0]==="event")||!batch.some(x=>x[0]==="motion"&&x[2]?.op==="submit_track")||!batch.some(x=>x[0]==="motion"&&x[2]?.op==="shared_transition"))throw Error("Protocol malformed");
 if(findById(root,"probe")!==n)throw Error("Lookup malformed");
 let cycleFailed=false;
 try{attach(n,root);}catch(_){cycleFailed=true;}

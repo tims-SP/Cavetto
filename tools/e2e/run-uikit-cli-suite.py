@@ -310,11 +310,13 @@ def run_suite(args: argparse.Namespace) -> dict:
             run_cli(cli_bin, ready_file, token, "act", "showcase-bottomsheet-close", "--action", "click")
             wait_absent(cli_bin, ready_file, token, "showcase-bottomsheet")
 
-            # 6. Motion Lab (Animated Spring, m0-spring-box, Tween Start/Pause/Resume/Finish, Transition & AnimatedPresence)
+            # 6. Motion Lab (Animated Spring, m0-spring-box, Tween Start/Pause/Resume/Finish, Transition, SharedElement & Virtual Clock M1–M7)
             run_cli(cli_bin, ready_file, token, "act", "tab-motion-btn", "--action", "click")
             wait_bounds(cli_bin, ready_file, token, "showcase-motion-panel")
             wait_bounds(cli_bin, ready_file, token, "p0-surface-card")
             wait_bounds(cli_bin, ready_file, token, "p0-vector-canvas")
+            wait_bounds(cli_bin, ready_file, token, "showcase-motion-group")
+            wait_bounds(cli_bin, ready_file, token, "hero-thumb")
 
             anim_before = wait_bounds(cli_bin, ready_file, token, "showcase-animated-box")["bounds"]["width"]
             run_cli(cli_bin, ready_file, token, "act", "showcase-animated-toggle-btn", "--action", "click")
@@ -341,6 +343,10 @@ def run_suite(args: argparse.Namespace) -> dict:
                     break
                 time.sleep(0.08)
             assert spring_after - spring_before > 60.0, f"m0-spring-box retarget failed: {spring_before} -> {spring_samples}"
+
+            # SharedElement FLIP toggle (hero-thumb -> hero-detail)
+            run_cli(cli_bin, ready_file, token, "act", "showcase-shared-toggle-btn", "--action", "click")
+            wait_bounds(cli_bin, ready_file, token, "hero-detail")
 
             # Tween Start -> Pause (stays paused!) -> Resume -> Finish -> Cancel
             tween_w0 = wait_bounds(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
@@ -374,6 +380,48 @@ def run_suite(args: argparse.Namespace) -> dict:
                 time.sleep(0.08)
             assert abs(tween_w_cancel - tween_w0) < 4.0, f"Tween cancel failed to revert to w0={tween_w0}: {tween_w_cancel}"
 
+            # Virtual Clock + Trajectory Replay + MotionSpec Evaluation + Evidence Report (M3–M7)
+            clk_det = run_cli(cli_bin, ready_file, token, "clock", "mode", "deterministic_test")
+            assert clk_det["ok"], f"clock mode deterministic_test failed: {clk_det}"
+            adv1 = run_cli(cli_bin, ready_file, token, "clock", "advance", "120")
+            assert adv1["ok"], f"clock advance failed: {adv1}"
+            step1 = run_cli(cli_bin, ready_file, token, "clock", "step")
+            assert step1["ok"], f"clock step failed: {step1}"
+
+            traj_file = td_path / "trajectory.json"
+            traj_file.write_text(json.dumps([
+                {"kind": "scroll_register", "scrollId": "e2e-outer", "viewportWidth": 400, "viewportHeight": 500, "contentWidth": 400, "contentHeight": 1200},
+                {"kind": "scroll_register", "scrollId": "e2e-inner", "viewportWidth": 400, "viewportHeight": 200, "contentWidth": 400, "contentHeight": 400, "parentScrollId": "e2e-outer"},
+                {"kind": "pointer_down", "targetId": "e2e-inner", "x": 100, "y": 200},
+                {"kind": "pointer_move", "targetId": "e2e-inner", "x": 100, "y": 340, "dtMs": 16.667},
+                {"kind": "pointer_up", "targetId": "e2e-inner", "dtMs": 16.667},
+                {"kind": "step_ms", "dtMs": 450},
+            ]))
+            traj_res = run_cli(cli_bin, ready_file, token, "motion", "trajectory", "--file", str(traj_file))
+            assert traj_res["ok"], f"motion trajectory failed: {traj_res}"
+
+            spec_file = td_path / "motion_spec.json"
+            spec_file.write_text(json.dumps({
+                "spec_id": "uikit-motion-acceptance",
+                "assertions": [
+                    {"family": "conflict", "expect_conflict": False},
+                    {"family": "shared_transition", "shared_id": "showcase-hero", "expected_status": "completed", "expected_proxy_kind": "live_proxy"},
+                    {"family": "budget", "max_active_tracks": 16, "allow_trace_drops": False},
+                ],
+            }))
+            eval_res = run_cli(cli_bin, ready_file, token, "motion", "evaluate", "--file", str(spec_file))
+            assert eval_res["ok"] and eval_res["data"]["report"]["passed"] is True, f"motion evaluate failed: {eval_res}"
+            rep_res = run_cli(cli_bin, ready_file, token, "motion", "report", "--file", str(spec_file))
+            assert rep_res["ok"] and rep_res["data"]["report"]["evaluation"]["passed"] is True, f"motion report failed: {rep_res}"
+
+            graph_res = run_cli(cli_bin, ready_file, token, "motion", "graph")
+            assert graph_res["ok"] and len(graph_res["data"]["graph"]["groups"]) >= 1, f"expected MotionGroup in graph: {graph_res}"
+            trace_res = run_cli(cli_bin, ready_file, token, "motion", "trace", "100")
+            assert trace_res["ok"] and len(trace_res["data"]["events"]) >= 5, f"expected rich motion trace events: {trace_res}"
+
+            clk_live = run_cli(cli_bin, ready_file, token, "clock", "mode", "live_debug")
+            assert clk_live["ok"], f"clock mode live_debug failed: {clk_live}"
+
             # Transition & AnimatedPresence exit/enter
             run_cli(cli_bin, ready_file, token, "act", "showcase-transition-toggle-btn", "--action", "click")
             wait_absent(cli_bin, ready_file, token, "showcase-transition-card")
@@ -402,7 +450,7 @@ def run_suite(args: argparse.Namespace) -> dict:
 
             report = {
                 "schema": "cavetto-uikit-cli-acceptance/v1",
-                "uikit_components": 79,
+                "uikit_components": 81,
                 "overlays_verified": 10,
                 "companions_verified": 10,
                 "motion_verified": {
@@ -411,6 +459,9 @@ def run_suite(args: argparse.Namespace) -> dict:
                     "m0_spring_before": spring_before,
                     "m0_spring_samples": spring_samples,
                     "m0_spring_after": spring_after,
+                    "shared_element_flip": True,
+                    "virtual_clock_and_trajectory": True,
+                    "motion_spec_report": rep_res["data"]["report"]["evaluation"],
                     "tween_lifecycle": {"w0": tween_w0, "paused": [p1, p2], "finished": tween_w_end, "cancelled": tween_w_cancel},
                     "transition_and_presence_remount": True,
                 },

@@ -126,7 +126,6 @@ pub struct OverlaySpec {
     pub open: bool,
     pub dismiss_on_outside: bool,
     pub dismiss_on_escape: bool,
-    pub exit_duration_ms: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -367,8 +366,6 @@ pub struct LayoutProps {
     pub justify: Option<JustifyProp>,
     pub overflow: Option<OverflowProp>,
     pub clip: Option<bool>,
-    pub exit_duration_ms: Option<u32>,
-    pub exit_offset_y: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,35 +441,54 @@ pub struct StyleRecipe {
     pub state_styles: BTreeMap<String, VisualProps>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum AnimationAction {
-    Start,
-    Pause,
-    Resume,
-    Cancel,
-    Finish,
+fn default_proxy_live() -> cavetto_motion::ProxyKind {
+    cavetto_motion::ProxyKind::LiveProxy
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AnimationCommand {
-    pub track_id: String,
-    pub action: AnimationAction,
-    pub property: String,
-    #[serde(default)]
-    pub from: f32,
-    #[serde(default)]
-    pub to: f32,
-    #[serde(default)]
-    pub duration_ms: u32,
-    #[serde(default)]
-    pub easing: Option<String>,
-    #[serde(default)]
-    pub stiffness: Option<f32>,
-    #[serde(default)]
-    pub damping: Option<f32>,
-    #[serde(default)]
-    pub mass: Option<f32>,
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum MotionOp {
+    RegisterIdentity {
+        identity: cavetto_motion::MotionIdentity,
+        #[serde(default)]
+        source: Option<cavetto_motion::SourceLocation>,
+    },
+    SubmitTrack {
+        track: cavetto_motion::MotionTrackDescriptor,
+    },
+    ControlTrack {
+        track_id: String,
+        action: cavetto_motion::TrackControlOp,
+    },
+    RegisterGroup {
+        group: cavetto_motion::CompositionNode,
+    },
+    StateMachine {
+        #[serde(default)]
+        machine: Option<cavetto_motion::StateMachineSpec>,
+        #[serde(default)]
+        machine_id: Option<String>,
+        #[serde(default)]
+        event: Option<String>,
+    },
+    SharedTransition {
+        session_id: String,
+        shared_id: String,
+        source_element_id: String,
+        target_element_id: String,
+        #[serde(default = "default_proxy_live")]
+        proxy_kind: cavetto_motion::ProxyKind,
+        #[serde(default)]
+        preset: cavetto_motion::SpringPreset,
+    },
+    EvictElement {
+        element_id: String,
+        reason: String,
+    },
+    UpdateEnvironment {
+        #[serde(default)]
+        reduce_motion: Option<cavetto_motion::ReduceMotionPolicy>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -863,7 +879,10 @@ pub fn parse_layout_and_visual(
             | "fit" | "theme" | "surfaceId" | "paintCommands" | "itemCount" | "itemHeight"
             | "overscan" | "scrollToIndex" | "focusable" | "tabIndex" | "tab_index"
             | "focusScope" | "focus_scope" | "restoreFocus" | "restore_focus"
-            | "focusUp" | "focusDown" | "focusLeft" | "focusRight" => {}
+            | "focusUp" | "focusDown" | "focusLeft" | "focusRight"
+            | "dismissOnEscape" | "dismiss_on_escape" | "dismissOnOutside" | "dismiss_on_outside"
+            | "sharedId" | "shared_id" | "motionScope" | "motion_scope"
+            | "motionGroup" | "motion_group" | "motionId" | "motion_id" => {}
             "hidden" => {
                 if let Some(b) = v.as_bool() {
                     layout.hidden = b;
@@ -925,13 +944,6 @@ pub fn parse_layout_and_visual(
             "left" => {
                 if let Ok(l) = parse_length(v) { layout.left = Some(l); }
             }
-            "exitDurationMs" | "exit_duration_ms" => {
-                layout.exit_duration_ms = v.as_u64().map(|n| n as u32);
-            }
-            "exitOffsetY" | "exit_offset_y" => {
-                layout.exit_offset_y = v.as_f64().map(|n| n as f32);
-            }
-            "exitAnimation" => {}
             "minWidth" => {
                 if let Ok(l) = parse_length(v) { layout.min_width = Some(l); }
             }

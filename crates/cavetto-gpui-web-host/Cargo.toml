@@ -15,6 +15,7 @@ gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
 gpui_platform = { path = "../../.zed-source/crates/gpui_platform", default-features = false }
 gpui_web = { path = "../../.zed-source/crates/gpui_web", default-features = false }
 cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }
+cavetto-motion = { path = "../cavetto-motion" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

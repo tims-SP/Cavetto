@@ -81,6 +81,7 @@ struct SharedWebState {
     pending_cmds: VecDeque<BridgeCmd>,
     cmd_results: BTreeMap<String, BridgeCmdResult>,
     browser_reports: Value,
+    latest_motion_snapshot: Value,
     active_pause: Option<Value>,
     pending_pause_for_runtime: Option<(String, Vec<Value>)>,
     host_errors: VecDeque<Value>,
@@ -99,6 +100,7 @@ impl Default for SharedWebState {
             pending_cmds: VecDeque::new(),
             cmd_results: BTreeMap::new(),
             browser_reports: Value::Null,
+            latest_motion_snapshot: Value::Null,
             active_pause: None,
             pending_pause_for_runtime: None,
             host_errors: VecDeque::new(),
@@ -400,6 +402,42 @@ impl HostDriver for WebProxyHostDriver {
         cv.notify_all();
         Ok(())
     }
+
+    fn motion_snapshot(&self) -> Result<Value, String> {
+        self.queue_and_wait("motion_snapshot", json!({}), Duration::from_secs(6))
+    }
+
+    fn motion_graph(&self) -> Result<Value, String> {
+        self.queue_and_wait("motion_graph", json!({}), Duration::from_secs(6))
+    }
+
+    fn motion_trace(&self, limit: usize) -> Result<Value, String> {
+        self.queue_and_wait("motion_trace", json!({ "limit": limit }), Duration::from_secs(6))
+    }
+
+    fn motion_clock_set_mode(&self, mode: &str) -> Result<Value, String> {
+        self.queue_and_wait("motion_clock_set_mode", json!({ "mode": mode }), Duration::from_secs(6))
+    }
+
+    fn motion_clock_reset(&self, start_us: u64, mode: &str) -> Result<Value, String> {
+        self.queue_and_wait("motion_clock_reset", json!({ "startUs": start_us, "mode": mode }), Duration::from_secs(6))
+    }
+
+    fn motion_clock_advance(&self, delta_ms: f64) -> Result<Value, String> {
+        self.queue_and_wait("motion_clock_advance", json!({ "deltaMs": delta_ms }), Duration::from_secs(6))
+    }
+
+    fn motion_clock_step_frame(&self, dt_ms: Option<f64>) -> Result<Value, String> {
+        self.queue_and_wait("motion_clock_step_frame", json!({ "dtMs": dt_ms.unwrap_or(0.0) }), Duration::from_secs(6))
+    }
+
+    fn motion_evaluate(&self, spec: &Value) -> Result<Value, String> {
+        self.queue_and_wait("motion_evaluate", json!({ "spec": spec }), Duration::from_secs(6))
+    }
+
+    fn motion_replay_trajectory(&self, steps: &Value) -> Result<Value, String> {
+        self.queue_and_wait("motion_replay_trajectory", json!({ "steps": steps }), Duration::from_secs(6))
+    }
 }
 
 fn content_type_for(path: &Path) -> &'static str {
@@ -585,7 +623,7 @@ fn compile_bundle_to_hbc(
 
 fn bundle_label_for_name(name: &str) -> String {
     match name {
-        "uikit-showcase.debug.js" => "UIKit Showcase (79)".to_string(),
+        "uikit-showcase.debug.js" => "UIKit Showcase (81)".to_string(),
         "settings-solid.debug.js" => "Settings Solid".to_string(),
         "settings-svelte.debug.js" => "Settings Svelte".to_string(),
         "settings-vue.debug.js" => "Settings Vue".to_string(),
@@ -766,6 +804,11 @@ async fn handle_web_conn(
                     g.browser_reports = rep.clone();
                 }
             }
+            if let Some(mot) = parsed.get("motion") {
+                if !mot.is_null() {
+                    g.latest_motion_snapshot = mot.clone();
+                }
+            }
             if parsed.get("debuggerCleared").and_then(Value::as_bool).unwrap_or(false) {
                 g.active_pause = None;
             }
@@ -893,7 +936,7 @@ async fn handle_web_conn(
     if method == "GET" && path_only == "/bridge/preview-inspector" {
         rt_core.sync_host_debugger_pause();
         let s = rt_core.session_snapshot();
-        let (scene, bounds, focused, fseq, gen_num, active_pause, host_errors, telemetry_count) = {
+        let (scene, bounds, focused, fseq, gen_num, active_pause, host_errors, telemetry_count, motion_snap) = {
             let g = shared.0.lock();
             (
                 g.scene.clone(),
@@ -904,6 +947,7 @@ async fn handle_web_conn(
                 g.active_pause.clone(),
                 g.host_errors.iter().cloned().collect::<Vec<_>>(),
                 g.telemetry_count,
+                g.latest_motion_snapshot.clone(),
             )
         };
         let gen_str = format!("gen-{gen_num}");
@@ -957,6 +1001,7 @@ async fn handle_web_conn(
             "focusedNode": focused,
             "boundsByNode": bounds,
             "gcp": gcp_snap,
+            "motion": motion_snap,
             "diagnostics": diags,
             "traceEvents": trace_events,
             "inspectorModules": insp_modules,

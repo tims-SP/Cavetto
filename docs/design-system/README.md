@@ -1,6 +1,6 @@
 # Cavetto Design System
 
-- **Status:** P0, P1 (`VISUAL_LANGUAGE.md` / `TOKENS.md`), and minimal P2 (`INTERACTION_MODEL.md`) established; `PLATFORM_ADAPTATION.md` and P3–P6 specifications pending
+- **Status:** P0, P1 (`VISUAL_LANGUAGE.md` / `TOKENS.md`), minimal P2 (`INTERACTION_MODEL.md`), and P3 (`MOTION.md`) established; `PLATFORM_ADAPTATION.md` and P4–P5 specifications pending
 - **Scope:** The visual, interaction, motion, and component design language for Cavetto-owned product experiences.
 - **Design authority:** [Design Philosophy](PHILOSOPHY.md)
 - **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto UI Kit.
@@ -52,7 +52,7 @@ The accepted P0 direction is recorded in [Design Philosophy](PHILOSOPHY.md).
 | P1 | [TOKENS.md](TOKENS.md) | Semantic token taxonomy, themes, scales, and implementation mapping | Accepted baseline |
 | P2 | [INTERACTION_MODEL.md](INTERACTION_MODEL.md) | Input capabilities, minimal `FocusScope`/`Focusable`/`Tab`/`Esc`, reserved directional slots | Accepted minimal baseline |
 | P2 | `PLATFORM_ADAPTATION.md` | Desktop, tablet, mobile, TV, and system behavior adaptations | Planned |
-| P3 | `MOTION.md` | Motion principles, duration/easing/spring tokens, transitions, gesture motion | Planned |
+| P3 | [MOTION.md](MOTION.md) | Apple-grounded fluid spring dynamics, `(duration, bounce)` tokens, spatial continuity, reduced-motion contract | Accepted baseline |
 | P4 | `COMPONENT_GUIDELINES.md` | Component anatomy, variants, states, accessibility, adaptive presentation | Planned |
 | P5 | `VALIDATION_PLAN.md` | Reference samples, device matrix, visual and interaction acceptance | Planned |
 

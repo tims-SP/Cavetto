@@ -1,10 +1,12 @@
 /**
- * Cavetto UI Kit — Vue 3 adapter (`U7`) exporting all 79 cataloged components
+ * Cavetto UI Kit — Vue 3 adapter (`U7`) exporting all 81 cataloged components
  * sharing `packages/ui-kit/tokens.js` and Host Contract primitives (`@vue/runtime-core`).
  */
-import { defineComponent, h, ref, computed } from "vue";
-import { resolveButtonRecipe, resolveCardRecipe, themes, scales } from "../tokens.js";
-import { emitAnimation } from "../../../shared/scene.js";
+import { defineComponent, h, ref, computed, provide, inject } from "vue";
+import { resolveButtonRecipe, resolveCardRecipe, themes, scales, motion } from "../tokens.js";
+import { emitMotion, evictMotionElement, registerMotionGroup, registerSharedElement } from "../../../shared/scene.js";
+
+const MOTION_GROUP_KEY = Symbol("cavettoMotionGroup");
 
 const fc = (fn) =>
   defineComponent({
@@ -153,7 +155,17 @@ export const Skeleton = fc((props) =>
     ref: (el) => {
       if (el && props.animated !== false && !_mountedPulseNodes.has(el)) {
         _mountedPulseNodes.add(el);
-        queueMicrotask(() => emitAnimation(el, `${props.id || "skeleton"}-shimmer`, "opacity", 0.35, 0.9, 650, "ease-in-out", "start"));
+        queueMicrotask(() => emitMotion(el, {
+          trackId: `${props.id || "skeleton"}-shimmer`,
+          elementId: props.id || "skeleton",
+          channel: "opacity",
+          from: 0.35,
+          to: 0.9,
+          durationMs: 650,
+          easing: "ease_in_out",
+          repeatCount: props.repeatCount ?? 3,
+          autoReverse: true,
+        }));
       }
     },
   })
@@ -166,7 +178,17 @@ export const Spinner = fc((props) => {
       ref: (el) => {
         if (el && !_mountedPulseNodes.has(el)) {
           _mountedPulseNodes.add(el);
-          queueMicrotask(() => emitAnimation(el, `${props.id || "spinner"}-pulse`, "opacity", 0.35, 1.0, 420, "ease-in-out", "start"));
+          queueMicrotask(() => emitMotion(el, {
+            trackId: `${props.id || "spinner"}-pulse`,
+            elementId: props.id || "spinner",
+            channel: "opacity",
+            from: 0.35,
+            to: 1.0,
+            durationMs: 420,
+            easing: "ease_in_out",
+            repeatCount: props.repeatCount ?? 3,
+            autoReverse: true,
+          }));
         }
       },
     }),
@@ -569,7 +591,7 @@ export const BottomTabBar = fc((props) => {
 export const ActionSheet = fc((props) => {
   const t = themeOf(props);
   return h("column", { id: props.id ? `${props.id}-root` : undefined },
-    props.open ? h("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, exitDurationMs: 180, exitOffsetY: 18, onDismiss: () => props.onOpenChange?.(false) },
+    props.open ? h("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, onDismiss: () => props.onOpenChange?.(false) },
       h("column", { gap: 8, padding: 12, minWidth: 280 }, [
         props.title ? h("label", { fontSize: 15, fontWeight: "semibold" }, props.title) : null,
         props.description ? h("label", { fontSize: 12, color: t.mutedForeground }, props.description) : null,
@@ -585,7 +607,7 @@ export const ActionSheet = fc((props) => {
 export const BottomSheet = fc((props, { slots }) => {
   const t = themeOf(props);
   return h("column", { id: props.id ? `${props.id}-root` : undefined },
-    props.open ? h("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, exitDurationMs: 180, exitOffsetY: 24, onDismiss: () => props.onOpenChange?.(false) },
+    props.open ? h("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, onDismiss: () => props.onOpenChange?.(false) },
       h("column", { gap: 8, padding: 12, minWidth: 320, minHeight: props.snapHeight || 200 }, [
         h("row", { justify: "center" }, h("panel", { width: 40, height: 4, radius: 9999, background: t.border })),
         h("row", { justify: "between", align: "center" }, [
@@ -599,43 +621,123 @@ export const BottomSheet = fc((props, { slots }) => {
   );
 });
 
+export const MotionGroup = defineComponent({
+  inheritAttrs: false,
+  setup(_p, { attrs, slots }) {
+    const groupId = attrs.groupId || attrs.id || "motion-group";
+    provide(MOTION_GROUP_KEY, groupId);
+    queueMicrotask(() => {
+      registerMotionGroup({
+        groupId,
+        kind: attrs.mode === "sequence"
+          ? { kind: "sequence" }
+          : attrs.staggerMs
+            ? { kind: "stagger", delay_ms: Number(attrs.staggerMs) }
+            : { kind: "parallel" },
+        trackIds: attrs.trackIds || [],
+      });
+    });
+    return () => h("panel", {
+      id: attrs.id,
+      motionGroup: groupId,
+      width: attrs.width, height: attrs.height, padding: attrs.padding, gap: attrs.gap, direction: attrs.direction,
+    }, slots.default?.());
+  },
+});
+
+const _registeredSharedNodes = new WeakMap();
+export const SharedElement = fc((props, { slots }) => {
+  const groupId = inject(MOTION_GROUP_KEY, null);
+  const elId = props.id || `shared-${props.sharedId || "item"}`;
+  return h("panel", {
+    id: elId, sharedId: props.sharedId, motionGroup: groupId,
+    width: props.width, height: props.height, padding: props.padding, background: props.background,
+    gradient: props.gradient, boxShadow: props.boxShadow, borderColor: props.borderColor,
+    borderWidth: props.borderWidth, radius: props.radius, gap: props.gap,
+    position: props.position, top: props.top, left: props.left,
+    ref: (node) => {
+      if (node && !_registeredSharedNodes.has(node)) {
+        _registeredSharedNodes.set(node, elId);
+        queueMicrotask(() => registerSharedElement(node, {
+          sharedId: props.sharedId,
+          elementId: elId,
+          proxyKind: props.proxyKind || "live_proxy",
+          spring: props.spring || motion.spring.smooth,
+        }));
+      }
+    },
+  }, slots.default?.());
+});
+
 const _lastAnimTarget = new WeakMap();
 export const Animated = fc((props, { slots }) => {
-  const prop = props.prop || "opacity";
-  const target = Number(props.value ?? props.to ?? 1);
+  const groupId = inject(MOTION_GROUP_KEY, null);
+  const prop = props.channel || props.prop || "opacity";
+  const target = props.value ?? props.to ?? 1;
   return h("panel", {
-    id: props.id,
-    width: props.width, height: props.height, padding: props.padding, background: props.background, borderColor: props.borderColor, borderWidth: props.borderWidth, radius: props.radius, gap: props.gap, position: props.position, top: props.top, left: props.left,
+    id: props.id, motionGroup: groupId,
+    width: props.width, height: props.height, padding: props.padding, background: props.background,
+    gradient: props.gradient, boxShadow: props.boxShadow, borderColor: props.borderColor,
+    borderWidth: props.borderWidth, radius: props.radius, gap: props.gap,
+    position: props.position, top: props.top, left: props.left,
     ref: (node) => {
       if (!node) return;
       const prev = _lastAnimTarget.get(node);
       if (prev === target && !props.action) return;
-      const fromVal = prev ?? Number(props.from ?? 0);
+      const fromVal = prev ?? (props.from ?? 0);
       _lastAnimTarget.set(node, target);
-      queueMicrotask(() => emitAnimation(node, props.trackId || `${props.id || "animated"}-${prop}`, prop, fromVal, target, Number(props.duration ?? 220), props.easing ?? "spring", props.action ?? "start", props.spring ?? null));
+      queueMicrotask(() => emitMotion(node, {
+        trackId: props.trackId || `${props.id || "animated"}-${prop}`,
+        elementId: props.id,
+        channel: prop,
+        from: fromVal,
+        to: target,
+        durationMs: props.duration ?? motion.duration.compact,
+        easing: props.easing,
+        spring: props.spring ?? (props.easing ? null : motion.spring.snappy),
+        keyframes: props.keyframes,
+        interruption: props.interruption ?? "retarget_preserve_velocity",
+        composition: props.composition ?? "replace",
+        priority: props.priority ?? 0,
+        delayMs: props.delayMs ?? 0,
+        repeatCount: props.repeatCount,
+        autoReverse: props.autoReverse,
+        declaredFallback: props.declaredFallback,
+        groupId: props.groupId ?? groupId,
+        actionOp: props.action,
+      }));
     },
   }, slots.default?.());
 });
 
 export const Transition = fc((props, { slots }) => {
+  const groupId = inject(MOTION_GROUP_KEY, null);
   if (props.show === false) return null;
-  const enterMs = Number(props.enterDuration ?? 180);
-  const exitMs = Number(props.exitDuration ?? props.exitDurationMs ?? 160);
+  const enterMs = Number(props.enterDuration ?? motion.duration.compact);
   return h("panel", {
     id: props.id,
-    exitDurationMs: exitMs,
-    exitOffsetY: Number(props.offsetY ?? 8),
+    motionGroup: groupId,
     padding: props.padding,
     gap: props.gap,
     ref: (node) => {
       if (node && !_mountedPulseNodes.has(node)) {
         _mountedPulseNodes.add(node);
-        queueMicrotask(() => emitAnimation(node, `${props.id || "transition"}-enter-opacity`, "opacity", 0, 1, enterMs, props.easing || "ease-out", "start"));
+        queueMicrotask(() => emitMotion(node, {
+          trackId: `${props.id || "transition"}-enter-opacity`,
+          elementId: props.id,
+          channel: "opacity",
+          from: 0,
+          to: 1,
+          durationMs: enterMs,
+          easing: props.easing || "ease_out",
+          spring: props.spring,
+          groupId: props.groupId ?? groupId,
+        }));
       }
     },
   }, slots.default?.());
 });
 
 export const AnimatedPresence = fc((props, { slots }) =>
-  h(Transition, { id: props.id, show: props.present !== false, enterDuration: props.enterDuration ?? 180, exitDuration: props.exitDuration ?? 180, offsetY: props.offsetY ?? 10, padding: props.padding, gap: props.gap }, slots.default)
+  h(Transition, { id: props.id, show: props.present !== false, enterDuration: props.enterDuration ?? motion.duration.compact, easing: props.easing, spring: props.spring ?? motion.spring.snappy, padding: props.padding, gap: props.gap }, slots.default)
 );

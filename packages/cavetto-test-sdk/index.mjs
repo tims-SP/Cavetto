@@ -182,6 +182,36 @@ class CavettoTestSdkClient {
   runMatchedBenchmark(steps = 30) {
     return this.call("bench.run_matched", { steps });
   }
+  clockSetMode(mode = "deterministic_test") {
+    return this.call("test_control.clock.set_mode", { mode });
+  }
+  clockReset(startUs = 0, mode = "") {
+    return this.call("test_control.clock.reset", { startUs, mode });
+  }
+  clockAdvance(deltaMs = 16.667) {
+    return this.call("test_control.clock.advance", { deltaMs });
+  }
+  clockStepFrame(dtMs = null) {
+    return this.call("test_control.clock.step_frame", { dtMs });
+  }
+  motionSnapshot(filter = {}) {
+    return this.call("motion.snapshot", filter);
+  }
+  motionGraph() {
+    return this.call("motion.graph", {});
+  }
+  motionTrace(limit = 200) {
+    return this.call("motion.trace", { limit });
+  }
+  motionEvaluate(spec) {
+    return this.call("motion.evaluate", { spec });
+  }
+  motionReport(spec) {
+    return this.call("motion.report", { spec });
+  }
+  uiTrajectory(steps) {
+    return this.call("ui.trajectory", { steps });
+  }
 }
 export {
   CavettoTestSdkClient,

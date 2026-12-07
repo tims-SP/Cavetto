@@ -863,6 +863,7 @@ dependencies = [
  "cavetto-evidence-store",
  "cavetto-gpui-host-renderer",
  "cavetto-hermes-bridge",
+ "cavetto-motion",
  "cavetto-scene-mutation",
  "clap",
  "gpui",
@@ -916,6 +917,7 @@ dependencies = [
  "base64 0.22.1",
  "cavetto-capability-gateway",
  "cavetto-evidence-store",
+ "cavetto-motion",
  "cavetto-scene-mutation",
  "chrono",
  "parking_lot",
@@ -962,6 +964,7 @@ name = "cavetto-gpui-host-renderer"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cavetto-motion",
  "cavetto-scene-mutation",
  "gpui",
  "parking_lot",
@@ -977,6 +980,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "cavetto-gpui-host-renderer",
+ "cavetto-motion",
  "cavetto-scene-mutation",
  "gpui",
  "gpui_platform",
@@ -998,9 +1002,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cavetto-motion"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "cavetto-scene-mutation"
 version = "0.1.0"
 dependencies = [
+ "cavetto-motion",
  "serde",
  "serde_json",
 ]

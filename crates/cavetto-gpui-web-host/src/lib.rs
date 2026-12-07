@@ -187,6 +187,15 @@ mod wasm_host {
                 let mut sc = rt.scene.borrow_mut();
                 sc.apply_batch(&batch)
                     .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch error: {e}")))?;
+                let mut hs = rt.host_state.borrow_mut();
+                for (&nid, node) in sc.nodes() {
+                    let eid = cavetto_scene_mutation::contract::extract_public_id(&node.attrs)
+                        .unwrap_or_else(|| format!("node-{nid}"));
+                    hs.element_id_by_node.insert(nid, eid.clone());
+                    hs.node_id_by_element.insert(eid, nid);
+                }
+                hs.ingest_scene_motion_events(&sc);
+                hs.last_scene_revision = sc.revision();
             }
             let _ = rt.wake_tx.try_send(());
             let sc = rt.scene.borrow();
@@ -195,6 +204,7 @@ mod wasm_host {
                 "sceneRevision": sc.revision(),
                 "nodeCount": sc.node_count(),
                 "operations": sc.operations(),
+                "motionSeq": sc.motion_seq(),
             })
             .to_string())
         })
@@ -246,7 +256,247 @@ mod wasm_host {
                 "focusedNode": hs.focused_node,
                 "boundsByNode": hs.bounds_by_node,
                 "gcp": gcp,
+                "motion": hs.motion_domain.snapshot(),
                 "sceneSnapshot": sc.snapshot().unwrap_or(Value::Null),
+            })
+            .to_string())
+        })
+    }
+
+    fn parse_clock_mode(mode: &str) -> Result<cavetto_motion::ClockMode, JsValue> {
+        match mode.trim().to_ascii_lowercase().as_str() {
+            "live" | "live_debug" => Ok(cavetto_motion::ClockMode::LiveDebug),
+            "deterministic" | "deterministic_test" | "virtual" => {
+                Ok(cavetto_motion::ClockMode::DeterministicTest)
+            }
+            "profile" | "performance_profiling" | "perf" => {
+                Ok(cavetto_motion::ClockMode::PerformanceProfiling)
+            }
+            _ => Err(JsValue::from_str(&format!("unknown clock mode '{mode}'"))),
+        }
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_motion_snapshot() -> Result<String, JsValue> {
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let hs = rt.host_state.borrow();
+            Ok(json!({
+                "ok": true,
+                "snapshot": hs.motion_domain.snapshot(),
+                "presentation": hs.motion_domain.presentation_snapshot(),
+            })
+            .to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_motion_graph() -> Result<String, JsValue> {
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let hs = rt.host_state.borrow();
+            Ok(json!({
+                "ok": true,
+                "graph": hs.motion_domain.graph_view(),
+            })
+            .to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_motion_trace(limit: usize) -> Result<String, JsValue> {
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let hs = rt.host_state.borrow();
+            Ok(json!({
+                "ok": true,
+                "events": hs.motion_domain.trace_events(if limit == 0 { None } else { Some(limit) }),
+                "stats": hs.motion_domain.trace_stats(),
+            })
+            .to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_clock_set_mode(mode: &str) -> Result<String, JsValue> {
+        let parsed = parse_clock_mode(mode)?;
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let mut hs = rt.host_state.borrow_mut();
+            hs.motion_domain.clock.set_mode(parsed);
+            let _ = rt.wake_tx.try_send(());
+            Ok(json!({ "ok": true, "clock": hs.motion_domain.clock }).to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_clock_reset(start_us: u64, mode: &str) -> Result<String, JsValue> {
+        let parsed = if mode.trim().is_empty() {
+            None
+        } else {
+            Some(parse_clock_mode(mode)?)
+        };
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let mut hs = rt.host_state.borrow_mut();
+            hs.motion_domain.clock.reset(start_us, parsed);
+            let _ = rt.wake_tx.try_send(());
+            Ok(json!({ "ok": true, "clock": hs.motion_domain.clock }).to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_clock_advance(delta_ms: f64) -> Result<String, JsValue> {
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let mut hs = rt.host_state.borrow_mut();
+            if hs.motion_domain.clock.mode != cavetto_motion::ClockMode::DeterministicTest {
+                return Err(JsValue::from_str(
+                    "clock_advance requires DeterministicTest clock mode",
+                ));
+            }
+            let pres = hs.motion_domain.advance_ms(delta_ms);
+            let _ = rt.wake_tx.try_send(());
+            Ok(json!({
+                "ok": true,
+                "clock": hs.motion_domain.clock,
+                "snapshot": hs.motion_domain.snapshot(),
+                "presentation": pres,
+            })
+            .to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_clock_step_frame(dt_ms: f64) -> Result<String, JsValue> {
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let mut hs = rt.host_state.borrow_mut();
+            if hs.motion_domain.clock.mode != cavetto_motion::ClockMode::DeterministicTest {
+                return Err(JsValue::from_str(
+                    "clock_step_frame requires DeterministicTest clock mode",
+                ));
+            }
+            let dt = if dt_ms > 0.0 { Some(dt_ms) } else { None };
+            let pres = hs.motion_domain.step_frame(dt);
+            let _ = rt.wake_tx.try_send(());
+            Ok(json!({
+                "ok": true,
+                "clock": hs.motion_domain.clock,
+                "snapshot": hs.motion_domain.snapshot(),
+                "presentation": pres,
+            })
+            .to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_motion_evaluate(spec_json: &str) -> Result<String, JsValue> {
+        let spec: cavetto_motion::MotionSpec = serde_json::from_str(spec_json)
+            .map_err(|e| JsValue::from_str(&format!("invalid MotionSpec JSON: {e}")))?;
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let hs = rt.host_state.borrow();
+            let snap = hs.motion_domain.snapshot();
+            let pres = hs.motion_domain.presentation_snapshot();
+            let trace = hs.motion_domain.trace_events(None);
+            let report = cavetto_motion::MotionEvaluator::evaluate(&spec, &snap, &pres, &trace);
+            Ok(json!({ "ok": true, "report": report }).to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_motion_replay_trajectory(events_json: &str) -> Result<String, JsValue> {
+        let steps: Vec<Value> = serde_json::from_str(events_json)
+            .map_err(|e| JsValue::from_str(&format!("invalid trajectory JSON: {e}")))?;
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let mut hs = rt.host_state.borrow_mut();
+            for step in steps {
+                let kind = step.get("kind").and_then(Value::as_str).unwrap_or("");
+                match kind {
+                    "scroll_register" => {
+                        let id = step.get("scrollId").and_then(Value::as_str).unwrap_or("main-scroll");
+                        let vw = step.get("viewportWidth").and_then(Value::as_f64).unwrap_or(400.0) as f32;
+                        let vh = step.get("viewportHeight").and_then(Value::as_f64).unwrap_or(600.0) as f32;
+                        let cw = step.get("contentWidth").and_then(Value::as_f64).unwrap_or(400.0) as f32;
+                        let ch = step.get("contentHeight").and_then(Value::as_f64).unwrap_or(1200.0) as f32;
+                        let mut st = cavetto_motion::ScrollState::new(
+                            id,
+                            cavetto_motion::ScrollAxis::Vertical,
+                            [vw, vh],
+                            [cw, ch],
+                        );
+                        if let Some(pid) = step.get("parentScrollId").and_then(Value::as_str) {
+                            st.parent_scroll_id = Some(pid.to_string());
+                        }
+                        hs.motion_domain.scroll_coordinator.register(st);
+                    }
+                    "pointer_down" => {
+                        let owner = step.get("targetId").and_then(Value::as_str).unwrap_or("main-scroll");
+                        let x = step.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        let y = step.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        let now_us = hs.motion_domain.clock.now_us;
+                        hs.motion_domain.pointer_arbitrator.begin_drag(owner, "scroll_drag", [x, y], now_us);
+                    }
+                    "pointer_move" => {
+                        let owner = step.get("targetId").and_then(Value::as_str).unwrap_or("main-scroll");
+                        let x = step.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        let y = step.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        let dt_ms = step.get("dtMs").and_then(Value::as_f64).unwrap_or(16.667);
+                        hs.motion_domain.advance_ms(dt_ms);
+                        let now_us = hs.motion_domain.clock.now_us;
+                        let delta = hs.motion_domain.pointer_arbitrator.move_drag([x, y], now_us);
+                        let vel = hs.motion_domain.pointer_arbitrator.velocity;
+                        hs.motion_domain.scroll_coordinator.apply_drag(owner, delta, vel);
+                    }
+                    "pointer_up" => {
+                        let owner = step.get("targetId").and_then(Value::as_str).unwrap_or("main-scroll");
+                        let dt_ms = step.get("dtMs").and_then(Value::as_f64).unwrap_or(16.667);
+                        hs.motion_domain.advance_ms(dt_ms);
+                        let now_us = hs.motion_domain.clock.now_us;
+                        let vel = hs.motion_domain.pointer_arbitrator.end_drag(now_us);
+                        hs.motion_domain.scroll_coordinator.release(owner, vel);
+                    }
+                    "step_ms" => {
+                        let dt_ms = step.get("dtMs").and_then(Value::as_f64).unwrap_or(16.667);
+                        hs.motion_domain.advance_ms(dt_ms);
+                    }
+                    _ => {}
+                }
+            }
+            let _ = rt.wake_tx.try_send(());
+            Ok(json!({
+                "ok": true,
+                "snapshot": hs.motion_domain.snapshot(),
+                "presentation": hs.motion_domain.presentation_snapshot(),
             })
             .to_string())
         })

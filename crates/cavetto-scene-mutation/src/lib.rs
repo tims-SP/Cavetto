@@ -5,9 +5,9 @@
 pub mod contract;
 
 use contract::{
-    extract_public_id, parse_layout_and_visual, AnimationAction, AnimationCommand, BoundsRect,
-    DiagnosticCode, DiagnosticSeverity, EventPhase, GcpElement, GcpStates, HostDiagnostic,
-    ListenerRegistration, NodeCategory,
+    extract_public_id, parse_layout_and_visual, BoundsRect, DiagnosticCode, DiagnosticSeverity,
+    EventPhase, GcpElement, GcpStates, HostDiagnostic, ListenerRegistration, MotionOp,
+    NodeCategory,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -52,9 +52,9 @@ pub enum Mutation {
         generation: Option<u64>,
         phase: EventPhase,
     },
-    Animation {
-        id: u64,
-        command: AnimationCommand,
+    Motion {
+        id: Option<u64>,
+        command: MotionOp,
     },
 }
 
@@ -159,11 +159,15 @@ impl Mutation {
                         })
                     }
                 }
-                "anim" => {
-                    let cmd: AnimationCommand = serde_json::from_value(field(a, 2)?.clone())
-                        .map_err(|e| format!("invalid animation command: {e}"))?;
-                    Ok(Self::Animation {
-                        id: id(a, 1)?,
+                "motion" => {
+                    let target_id = match field(a, 1)? {
+                        Value::Null => None,
+                        v => Some(v.as_u64().ok_or_else(|| "field #1 must be node id or null".to_owned())?),
+                    };
+                    let cmd: MotionOp = serde_json::from_value(field(a, 2)?.clone())
+                        .map_err(|e| format!("invalid motion command: {e}"))?;
+                    Ok(Self::Motion {
+                        id: target_id,
                         command: cmd,
                     })
                 }
@@ -248,12 +252,16 @@ impl Mutation {
                         })
                     }
                 }
-                "anim" => {
+                "motion" => {
+                    let target_id = match obj.get("id") {
+                        None | Some(Value::Null) => None,
+                        Some(v) => Some(v.as_u64().ok_or_else(|| "invalid integer field 'id'".to_owned())?),
+                    };
                     let cmd_val = obj.get("command").ok_or_else(|| "missing 'command'".to_owned())?;
-                    let cmd: AnimationCommand = serde_json::from_value(cmd_val.clone())
-                        .map_err(|e| format!("invalid animation command: {e}"))?;
-                    Ok(Self::Animation {
-                        id: obj_u64(obj, "id")?,
+                    let cmd: MotionOp = serde_json::from_value(cmd_val.clone())
+                        .map_err(|e| format!("invalid motion command: {e}"))?;
+                    Ok(Self::Motion {
+                        id: target_id,
                         command: cmd,
                     })
                 }
@@ -283,7 +291,9 @@ pub struct Scene {
     root: Option<u64>,
     operations: usize,
     revision: u64,
-    animations: BTreeMap<(u64, String), AnimationCommand>,
+    next_motion_seq: u64,
+    motion_log: Vec<(u64, Option<u64>, MotionOp)>,
+    motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
     diagnostics: Vec<HostDiagnostic>,
 }
 
@@ -350,14 +360,26 @@ impl Scene {
                         stack.push(child);
                     }
                 }
-                let anim_keys: Vec<(u64, String)> = self
-                    .animations
-                    .keys()
-                    .filter(|(nid, _)| *nid == id)
-                    .cloned()
+                let track_keys: Vec<String> = self
+                    .motion_tracks
+                    .iter()
+                    .filter(|(_, (nid, _))| *nid == Some(id))
+                    .map(|(k, _)| k.clone())
                     .collect();
-                for k in anim_keys {
-                    self.animations.remove(&k);
+                for k in track_keys {
+                    self.motion_tracks.remove(&k);
+                }
+                if let Some(pid) = extract_public_id(&node.attrs) {
+                    self.next_motion_seq += 1;
+                    let seq = self.next_motion_seq;
+                    self.motion_log.push((
+                        seq,
+                        Some(id),
+                        MotionOp::EvictElement {
+                            element_id: pid,
+                            reason: "node detached from scene".into(),
+                        },
+                    ));
                 }
             }
         }
@@ -528,18 +550,35 @@ impl Scene {
                     node.listeners.remove(event);
                 }
             }
-            Mutation::Animation { id, command } => {
-                if !self.nodes.contains_key(id) {
-                    return Err(format!("animation target missing {id}"));
+            Mutation::Motion { id, command } => {
+                if let Some(nid) = id {
+                    if matches!(
+                        command,
+                        MotionOp::RegisterIdentity { .. } | MotionOp::SubmitTrack { .. }
+                    ) && !self.nodes.contains_key(nid)
+                    {
+                        return Err(format!("motion target missing {nid}"));
+                    }
                 }
-                match command.action {
-                    AnimationAction::Cancel => {
-                        self.animations.remove(&(*id, command.track_id.clone()));
+                self.next_motion_seq += 1;
+                let seq = self.next_motion_seq;
+                match command {
+                    MotionOp::SubmitTrack { track } => {
+                        self.motion_tracks
+                            .insert(track.track_id.clone(), (*id, track.clone()));
                     }
-                    _ => {
-                        self.animations
-                            .insert((*id, command.track_id.clone()), command.clone());
+                    MotionOp::ControlTrack {
+                        track_id,
+                        action: cavetto_motion::TrackControlOp::Cancel,
+                    } => {
+                        self.motion_tracks.remove(track_id);
                     }
+                    _ => {}
+                }
+                self.motion_log.push((seq, *id, command.clone()));
+                if self.motion_log.len() > 4096 {
+                    let excess = self.motion_log.len() - 2048;
+                    self.motion_log.drain(0..excess);
                 }
             }
         }
@@ -621,8 +660,20 @@ impl Scene {
         &self.diagnostics
     }
 
-    pub fn animations(&self) -> &BTreeMap<(u64, String), AnimationCommand> {
-        &self.animations
+    pub fn motion_seq(&self) -> u64 {
+        self.next_motion_seq
+    }
+
+    pub fn motion_events_since(&self, since_seq: u64) -> Vec<(u64, Option<u64>, &MotionOp)> {
+        self.motion_log
+            .iter()
+            .filter(|(seq, _, _)| *seq > since_seq)
+            .map(|(seq, nid, op)| (*seq, *nid, op))
+            .collect()
+    }
+
+    pub fn motion_tracks(&self) -> &BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)> {
+        &self.motion_tracks
     }
 
     pub fn has_listener(&self, id: u64, event: &str) -> bool {
@@ -1254,7 +1305,17 @@ mod tests {
                     ["attr", 2, "background", "#829D89"],
                     ["attr", 2, "width", "120px"],
                     ["event", 2, "click", true, {"listenerId": "l-1", "generation": 1, "phase": "bubble"}],
-                    ["anim", 2, {"track_id": "press", "action": {"op": "start"}, "property": "opacity", "from": 1.0, "to": 0.8, "duration_ms": 120}],
+                    ["motion", 2, {
+                        "op": "submit_track",
+                        "track": {
+                            "track_id": "press",
+                            "identity": {"scene_id": "main", "element_id": "save-btn"},
+                            "channel": "opacity",
+                            "driver": {"kind": "tween", "duration_ms": 120, "easing": "ease_out"},
+                            "from": {"kind": "scalar", "value": 1.0},
+                            "to": {"kind": "scalar", "value": 0.8}
+                        }
+                    }],
                     ["create", 3, "text", "", "Save"],
                     ["insert", 2, 3, null],
                     ["insert", 1, 2, null],
@@ -1269,7 +1330,8 @@ mod tests {
             .unwrap();
         assert_eq!(scene.revision(), 1);
         assert!(scene.has_listener(2, "click"));
-        assert_eq!(scene.animations().len(), 1);
+        assert_eq!(scene.motion_tracks().len(), 1);
+        assert_eq!(scene.motion_seq(), 1);
         assert!(scene.diagnostics().iter().any(|d| d.code == DiagnosticCode::UnsupportedElement));
         assert!(scene.diagnostics().iter().any(|d| d.code == DiagnosticCode::DuplicatePublicId));
         assert!(scene.diagnostics().iter().any(|d| d.code == DiagnosticCode::InvalidColor));
@@ -1311,7 +1373,17 @@ mod tests {
                     ["attr", 2, "focusable", true],
                     ["attr", 2, "tabIndex", 0],
                     ["attr", 2, "focusUp", "header-btn"],
-                    ["anim", 2, {"track_id": "spring-w", "action": {"op": "start"}, "property": "width", "from": 160.0, "to": 280.0, "easing": "spring", "stiffness": 220.0, "damping": 22.0, "mass": 1.0}],
+                    ["motion", 2, {
+                        "op": "submit_track",
+                        "track": {
+                            "track_id": "spring-w",
+                            "identity": {"scene_id": "main", "element_id": "hero-panel"},
+                            "channel": "width",
+                            "driver": {"kind": "spring", "preset": {"preset": "raw", "stiffness": 220.0, "damping": 22.0, "mass": 1.0}},
+                            "from": {"kind": "scalar", "value": 160.0},
+                            "to": {"kind": "scalar", "value": 280.0}
+                        }
+                    }],
                     ["create", 3, "element", "custom_paint", ""],
                     ["attr", 3, "paintCommands", [
                         {"kind": "path", "fill": false, "stroke_width": 2.0, "color": {"r": 0.51, "g": 0.62, "b": 0.54, "a": 1.0}, "ops": [

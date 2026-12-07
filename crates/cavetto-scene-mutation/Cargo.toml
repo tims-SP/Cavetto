@@ -5,5 +5,6 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+cavetto-motion = { path = "../cavetto-motion" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
