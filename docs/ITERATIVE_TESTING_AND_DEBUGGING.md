@@ -1,6 +1,6 @@
 # Iterative Testing and Debugging Guide
 
-- **Status:** Design/operating guide; target Development Runtime is not implemented yet
+- **Status:** Accepted operating guide; implementation status is tracked by docs/product/catalog.json
 - **Version:** 0.3
 - **Branch baseline:** `design/agent-gui-development-v0.1`
 - **Authority:** Explains how to apply the accepted architecture; it does not replace the runtime or protocol specifications.
@@ -172,7 +172,7 @@ The pause callback must not re-enter Rust, call back into `SceneRuntime`, or ret
 
 The D0 snapshot is an **internal experiment artifact**, not the public `DebugValue` or Development Runtime wire schema. A later D8 implementation may map proven Hermes values into the shared inspection model, but it must keep capability and source provenance. A named variable with actual value `undefined` is different from unavailable scope metadata. Do not infer `OptimizedOut` from an empty or missing value.
 
-Current D0 status on this branch: source/API feasibility audit and execution plan are documented; debugger-enabled engine build, lean-symbol preflight, fixture execution, C++ capture, Rust assertions and reproducible CI evidence are still pending. The D0 work order and exact commands live in the dedicated [execution plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md). Do not mark D0 passed from documentation or source inspection alone.
+The repository now contains the feature-gated Hermes DebuggerAPI adapter, Rust snapshot/control boundary, scope-debug tests and CLI/E2E debugger checks. The current development/verification status is `FTR-DEV-005` in docs/product/catalog.json. The original D0 feasibility report and execution plan remain useful for pinned-engine/build provenance and must not override the current Feature Catalog status.
 
 ### 6.2 Debug evidence
 
@@ -260,7 +260,7 @@ A real remote debug session needs an interactive paused state, not just a copied
 
 The Agent has an Observer role by default. Pause/step/breakpoint control requires an explicit Debug Controller lease; Session Owner can grant/revoke it. One controller owns execution control at a time. Pause-scoped handles expire on resume or app-generation change. A target-owned pause lease/watchdog resumes safely after the permitted disconnect grace period, so network loss cannot freeze the app indefinitely. Remote requests never call runtime-thread-only Hermes APIs directly; the C++ adapter and Hermes owner thread process typed commands.
 
-The initial remote scope excludes arbitrary expression evaluation, local-variable writes, shell access, filesystem access, unrestricted heap dumps and public relay infrastructure. The full topology, MCP authentication and authorization mapping, request/error semantics and acceptance plan are in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). The design is not implemented yet.
+The remote debugging contract excludes arbitrary expression evaluation, local-variable writes, shell access, filesystem access, unrestricted heap dumps and public relay infrastructure. Its current implementation/verification status is tracked by `FTR-IFC-003` in docs/product/catalog.json; consult that record and its source/tests rather than inferring status from this operating guide.
 
 ## 10. Current repository capabilities and honest limits
 
