@@ -30,6 +30,7 @@ fn ios_main() {
         use_tls,
         data_dir,
         token,
+        None,
     )
     .expect("start_dev_host on iOS");
 

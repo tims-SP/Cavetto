@@ -54,8 +54,8 @@ def validate_parity_doc(doc: dict, path: Path) -> None:
         raise ValueError(f"{path}: expected parity schema {PARITY_SCHEMA!r}")
     if doc.get("t4_gpu_present_latency_ms") is not None:
         raise ValueError(f"{path}: parity t4_gpu_present_latency_ms must stay null")
-    if doc.get("uikit_components") != 66:
-        raise ValueError(f"{path}: expected 66 UIKit components, got {doc.get('uikit_components')!r}")
+    if doc.get("uikit_components") != 79:
+        raise ValueError(f"{path}: expected 79 UIKit components, got {doc.get('uikit_components')!r}")
     if set(doc.get("frameworks") or []) != {"solid", "svelte", "vue", "react"}:
         raise ValueError(f"{path}: parity must cover all 4 frameworks")
 
@@ -140,7 +140,7 @@ def render_markdown(report: dict) -> str:
             rw = parity.get("reactive_workload", {}).get(fw) or {}
             muts = rw.get("mutations", "-")
             p50 = (rw.get("matched_step_latency") or {}).get("p50_us", "-")
-            lines.append(f"| `{fw}` | 66/66 | {demo_ms} | {muts} | {p50} | `null` |")
+            lines.append(f"| `{fw}` | 79/79 | {demo_ms} | {muts} | {p50} | `null` |")
         lines.append("")
 
     lines += [

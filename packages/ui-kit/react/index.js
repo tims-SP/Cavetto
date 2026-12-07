@@ -1,9 +1,10 @@
 /**
- * Cavetto UI Kit — React 19 adapter (`U8`) exporting all 66 cataloged components
+ * Cavetto UI Kit — React 19 adapter (`U8`) exporting all 79 cataloged components
  * sharing `packages/ui-kit/tokens.js` and Host Contract primitives (`react-reconciler`).
  */
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { resolveButtonRecipe, resolveCardRecipe, themes, scales } from "../tokens.js";
+import { emitAnimation } from "../../../shared/scene.js";
 
 const el = React.createElement;
 const themeOf = (p) => themes[p?.theme || "dark"] || themes.dark;
@@ -76,11 +77,11 @@ export function AspectRatio(props) {
 
 export function Avatar(props) {
   const t = themeOf(props);
-  const size = props.size || 36;
+  const sz = props.size || 36;
   return el(
     "panel",
-    { id: props.id, width: size, height: size, radius: 9999, background: t.secondary, align: "center", justify: "center" },
-    props.src ? el("image", { src: props.src, alt: props.alt || "avatar", fit: "cover" }) : el("label", null, props.fallback || "?")
+    { id: props.id, width: sz, height: sz, radius: 9999, clip: true, background: t.secondary, align: "center", justify: "center" },
+    props.src ? el("image", { src: props.src, alt: props.alt || "avatar", fit: props.fit || "cover", width: sz, height: sz, radius: 9999 }) : el("label", null, props.fallback || "?")
   );
 }
 
@@ -126,8 +127,38 @@ export function Progress(props) {
 }
 
 export function Separator(props) { return el("divider", { id: props.id, role: "separator" }); }
-export function Skeleton(props) { return el("panel", { id: props.id, width: props.width || 120, height: props.height || 16, radius: 4, background: themes.dark.secondary, opacity: 0.6 }); }
-export function Spinner(props) { return el("label", { id: props.id, role: "status", busy: true }, props.label || "Loading..."); }
+const _mountedPulseNodes = new WeakSet();
+export function Skeleton(props) {
+  return el("panel", {
+    id: props.id,
+    width: props.width || 120,
+    height: props.height || 16,
+    radius: 4,
+    background: themes.dark.secondary,
+    opacity: 0.55,
+    ref: (node) => {
+      if (node && props.animated !== false && !_mountedPulseNodes.has(node)) {
+        _mountedPulseNodes.add(node);
+        queueMicrotask(() => emitAnimation(node, `${props.id || "skeleton"}-shimmer`, "opacity", 0.35, 0.9, 650, "ease-in-out", "start"));
+      }
+    },
+  });
+}
+export function Spinner(props) {
+  const t = themeOf(props);
+  return el("row", { id: props.id, role: "status", busy: true, gap: 6, align: "center" },
+    el("panel", {
+      width: 14, height: 14, radius: 9999, borderColor: t.primary, borderWidth: 2, background: t.secondary,
+      ref: (node) => {
+        if (node && !_mountedPulseNodes.has(node)) {
+          _mountedPulseNodes.add(node);
+          queueMicrotask(() => emitAnimation(node, `${props.id || "spinner"}-pulse`, "opacity", 0.35, 1.0, 420, "ease-in-out", "start"));
+        }
+      },
+    }),
+    el("label", { fontSize: 12, color: t.mutedForeground }, props.label || "Loading...")
+  );
+}
 export function Typography(props) {
   const sizes = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
   return el("label", { id: props.id, fontSize: sizes[props.variant || "p"] || 14, fontWeight: props.variant?.startsWith("h") ? "bold" : "normal" }, props.children);
@@ -197,12 +228,21 @@ export function RadioGroup(props) {
 }
 
 export function Slider(props) {
-  const val = Number(props.value ?? 50);
+  const min = Number(props.min ?? 0);
+  const max = Number(props.max ?? 100);
+  const val = Math.max(min, Math.min(max, Number(props.value ?? 50)));
+  const pct = Math.max(0, Math.min(100, ((val - min) / Math.max(1, max - min)) * 100));
   const step = props.step ?? 5;
-  return el("row", { id: props.id, role: "slider", value: val, gap: 6 },
-    el("button", { onClick: () => props.onValueChange?.(Math.max(props.min ?? 0, val - step)) }, "-"),
+  const t = themeOf(props);
+  return el("row", { id: props.id, role: "slider", value: val, gap: 8, align: "center" },
+    el("button", { id: props.id ? `${props.id}-dec` : undefined, onClick: () => props.onValueChange?.(Math.max(min, val - step)) }, "-"),
+    el("row", { width: 120, height: 14, align: "center", position: "relative" },
+      el("panel", { width: 120, height: 6, radius: 9999, background: t.secondary, overflow: "hidden" },
+        el("panel", { width: Math.max(4, Math.round(pct * 1.2)), height: 6, radius: 9999, background: t.primary })),
+      el("panel", { position: "absolute", left: Math.max(0, Math.min(108, Math.round(pct * 1.08))), top: 1, width: 12, height: 12, radius: 9999, background: t.foreground, borderColor: t.primary, borderWidth: 2 })
+    ),
     el("label", null, String(val)),
-    el("button", { onClick: () => props.onValueChange?.(Math.min(props.max ?? 100, val + step)) }, "+")
+    el("button", { id: props.id ? `${props.id}-inc` : undefined, onClick: () => props.onValueChange?.(Math.min(max, val + step)) }, "+")
   );
 }
 
@@ -321,7 +361,7 @@ export function Combobox(props) {
   const filtered = (props.options || []).filter((o) => o.label.toLowerCase().includes(q.toLowerCase()));
   return el("column", { id: props.id, gap: 4 },
     el("input", { value: q, placeholder: props.placeholder || "Filter...", onInput: (ev) => setQ(ev.value ?? ev.text ?? "") }),
-    el(Select, { ...props, options: filtered })
+    el(Select, { ...props, id: props.id ? `${props.id}-select` : undefined, options: filtered })
   );
 }
 
@@ -393,3 +433,183 @@ export function Trace(props) { return el("column", { id: props.id, gap: 4 }, (pr
 export function Message(props) { return el("column", { id: props.id, gap: 4, padding: 8 }, el("label", { fontSize: 11, fontWeight: "bold" }, props.author || "Agent"), el(Bubble, { text: props.text }, props.children)); }
 export function MessageScroller(props) { return el("scroll", { id: props.id, height: props.height || 240 }, props.children); }
 export function Attachment(props) { return el("row", { id: props.id, gap: 6, align: "center" }, el(Button, { size: "sm", variant: "outline", onClick: () => props.onPick?.() }, props.label || "Attach File"), props.fileName ? el("label", { fontSize: 12 }, props.fileName) : null); }
+
+export function TitleBar(props) {
+  const t = themeOf(props);
+  return el("row", { id: props.id, role: "banner", height: 40, padding: [6, 12, 6, 12], gap: 10, align: "center", justify: "between", background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md },
+    el("row", { gap: 8, align: "center" },
+      props.leading || null,
+      el("column", { gap: 1 },
+        el("label", { fontSize: 13, fontWeight: "semibold" }, props.title || "Cavetto Window"),
+        props.subtitle ? el("label", { fontSize: 11, color: t.mutedForeground }, props.subtitle) : null
+      )
+    ),
+    el("row", { gap: 6, align: "center" },
+      props.children,
+      props.actions || null,
+      (props.showControls || props.onMinimize || props.onMaximize || props.onClose)
+        ? el("row", { gap: 4 },
+            props.onMinimize ? el("button", { id: props.id ? `${props.id}-min-btn` : undefined, onClick: () => props.onMinimize?.() }, "_") : null,
+            props.onMaximize ? el("button", { id: props.id ? `${props.id}-max-btn` : undefined, onClick: () => props.onMaximize?.() }, "[]") : null,
+            props.onClose ? el("button", { id: props.id ? `${props.id}-close-btn` : undefined, onClick: () => props.onClose?.() }, "x") : null
+          )
+        : null
+    )
+  );
+}
+
+export function Toolbar(props) {
+  const t = themeOf(props);
+  return el("row", { id: props.id, role: "toolbar", direction: props.orientation === "vertical" ? "column" : "row", gap: 6, padding: 6, radius: scales.radius.md, background: t.muted, borderColor: t.border, borderWidth: 1, align: "center" },
+    (props.items || []).map((it, idx) => el("button", { key: it.id || idx, id: it.id, selected: !!it.active, disabled: !!it.disabled, onClick: () => !it.disabled && it.onSelect?.(it) }, it.label)),
+    props.children
+  );
+}
+
+export function SplitPane(props) {
+  const t = themeOf(props);
+  const ratio = Math.max(0.15, Math.min(0.85, Number(props.ratio ?? 0.4)));
+  const minW = Number(props.minPaneWidth ?? 140);
+  const isVert = props.orientation === "vertical";
+  return el("panel", { id: props.id, direction: isVert ? "column" : "row", gap: 6, width: props.width || "100%", minHeight: props.height || 140 },
+    el("panel", { id: props.id ? `${props.id}-primary` : undefined, flex: ratio, minWidth: isVert ? undefined : minW, background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md, padding: 8 }, props.left),
+    el("row", { id: props.id ? `${props.id}-splitter` : undefined, role: "separator", direction: isVert ? "row" : "column", gap: 4, align: "center", justify: "center" },
+      props.onRatioChange ? el("button", { id: props.id ? `${props.id}-shrink-btn` : undefined, onClick: () => props.onRatioChange?.(Math.max(0.2, Math.round((ratio - 0.1) * 100) / 100)) }, "-") : null,
+      el("divider"),
+      props.onRatioChange ? el("button", { id: props.id ? `${props.id}-grow-btn` : undefined, onClick: () => props.onRatioChange?.(Math.min(0.8, Math.round((ratio + 0.1) * 100) / 100)) }, "+") : null
+    ),
+    el("panel", { id: props.id ? `${props.id}-secondary` : undefined, flex: Math.max(0.15, 1 - ratio), minWidth: isVert ? undefined : minW, background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md, padding: 8 }, props.right)
+  );
+}
+
+export function StatusBar(props) {
+  const t = themeOf(props);
+  return el("row", { id: props.id, role: "status", height: 28, padding: [4, 10, 4, 10], gap: 12, align: "center", justify: "between", background: t.muted, borderColor: t.border, borderWidth: 1, radius: scales.radius.sm },
+    el("row", { gap: 8, align: "center" }, el("label", { fontSize: 11, color: t.mutedForeground }, props.leftText ?? props.status ?? "Ready"), props.children),
+    el("row", { gap: 8, align: "center" },
+      (props.items || []).map((it, i) => el("label", { key: i, fontSize: 11, color: t.mutedForeground }, typeof it === "string" ? it : `${it.label}: ${it.value}`)),
+      props.rightText ? el("label", { fontSize: 11, color: t.mutedForeground }, props.rightText) : null
+    )
+  );
+}
+
+function flattenTree(items, expandedSet, depth = 0, out = []) {
+  for (const item of items || []) {
+    const hasKids = Array.isArray(item.children) && item.children.length > 0;
+    const isExp = expandedSet.has(item.id);
+    out.push({ item, depth, hasKids, isExp });
+    if (hasKids && isExp) flattenTree(item.children, expandedSet, depth + 1, out);
+  }
+  return out;
+}
+
+export function TreeView(props) {
+  const t = themeOf(props);
+  const rows = flattenTree(props.items, new Set(props.expandedIds || []));
+  return el("column", { id: props.id, role: "tree", gap: 2, padding: 6, background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md },
+    rows.map(({ item, depth, hasKids, isExp }) =>
+      el("row", { key: item.id, id: props.id ? `${props.id}-row-${item.id}` : undefined, padding: [2, 6, 2, 6 + depth * 14], gap: 4, align: "center" },
+        hasKids ? el("button", { id: props.id ? `${props.id}-toggle-${item.id}` : undefined, onClick: () => props.onToggle?.(item.id) }, isExp ? "v" : ">") : null,
+        el("button", { id: props.id ? `${props.id}-item-${item.id}` : undefined, role: "treeitem", selected: props.selectedId === item.id, onClick: () => props.onSelect?.(item.id) }, item.label)
+      )
+    )
+  );
+}
+
+export function SafeArea(props) {
+  const t = themeOf(props);
+  return el("column", { id: props.id, role: "region", width: props.width, height: props.height, padding: [props.top ?? 12, props.right ?? 12, props.bottom ?? 12, props.left ?? 12], background: props.background ?? t.background, borderColor: t.border, borderWidth: 1, radius: scales.radius.lg, gap: 8 }, props.children);
+}
+
+export function TopBar(props) {
+  const t = themeOf(props);
+  return el("row", { id: props.id, role: "banner", height: 46, padding: [6, 12, 6, 12], gap: 10, align: "center", justify: "between", background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md },
+    el("row", { gap: 8, align: "center" },
+      props.canGoBack ? el("button", { id: props.id ? `${props.id}-back` : undefined, onClick: () => props.onBack?.() }, props.backLabel || "Back") : null,
+      el("column", { gap: 1 },
+        el("label", { fontSize: 14, fontWeight: "semibold" }, props.title || "Screen"),
+        props.subtitle ? el("label", { fontSize: 11, color: t.mutedForeground }, props.subtitle) : null
+      )
+    ),
+    el("row", { gap: 6, align: "center" }, props.rightAction || null, props.children)
+  );
+}
+
+export function BottomTabBar(props) {
+  const t = themeOf(props);
+  return el("row", { id: props.id, role: "tablist", height: 48, padding: [4, 8, 4, 8], gap: 6, align: "center", justify: "around", background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md },
+    (props.items || []).map((it) =>
+      el("button", { key: it.id, id: props.id ? `${props.id}-${it.id}` : undefined, role: "tab", selected: props.activeId === it.id, flex: 1, background: props.activeId === it.id ? t.primary : t.secondary, color: props.activeId === it.id ? t.primaryForeground : t.secondaryForeground, onClick: () => props.onChange?.(it.id) }, it.badge != null ? `${it.label} (${it.badge})` : it.label)
+    )
+  );
+}
+
+export function ActionSheet(props) {
+  const t = themeOf(props);
+  return el("column", { id: props.id ? `${props.id}-root` : undefined },
+    props.open ? el("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, exitDurationMs: 180, exitOffsetY: 18, onDismiss: () => props.onOpenChange?.(false) },
+      el("column", { gap: 8, padding: 12, minWidth: 280 },
+        props.title ? el("label", { fontSize: 15, fontWeight: "semibold" }, props.title) : null,
+        props.description ? el("label", { fontSize: 12, color: t.mutedForeground }, props.description) : null,
+        el("column", { gap: 6 }, (props.actions || []).map((act, idx) =>
+          el("button", { key: act.id || idx, id: act.id || (props.id ? `${props.id}-action-${idx}` : undefined), background: act.variant === "destructive" ? t.destructive : t.secondary, color: act.variant === "destructive" ? t.destructiveForeground : t.secondaryForeground, onClick: () => { act.onSelect?.(); if (act.closeOnSelect !== false) props.onOpenChange?.(false); } }, act.label)
+        )),
+        el("button", { id: props.id ? `${props.id}-cancel` : undefined, onClick: () => props.onOpenChange?.(false) }, props.cancelLabel || "Cancel")
+      )
+    ) : null
+  );
+}
+
+export function BottomSheet(props) {
+  const t = themeOf(props);
+  return el("column", { id: props.id ? `${props.id}-root` : undefined },
+    props.open ? el("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, exitDurationMs: 180, exitOffsetY: 24, onDismiss: () => props.onOpenChange?.(false) },
+      el("column", { gap: 8, padding: 12, minWidth: 320, minHeight: props.snapHeight || 200 },
+        el("row", { justify: "center" }, el("panel", { width: 40, height: 4, radius: 9999, background: t.border })),
+        el("row", { justify: "between", align: "center" },
+          el("label", { fontSize: 15, fontWeight: "semibold" }, props.title || "Sheet"),
+          el("button", { id: props.id ? `${props.id}-close` : undefined, onClick: () => props.onOpenChange?.(false) }, "Close")
+        ),
+        props.description ? el("label", { fontSize: 12, color: t.mutedForeground }, props.description) : null,
+        props.children
+      )
+    ) : null
+  );
+}
+
+export function Animated(props) {
+  const nodeRef = useRef(null);
+  const lastVal = useRef(props.from ?? 0);
+  const prop = props.prop || "opacity";
+  const target = Number(props.value ?? props.to ?? 1);
+  useEffect(() => {
+    if (!nodeRef.current) return;
+    emitAnimation(nodeRef.current, props.trackId || `${props.id || "animated"}-${prop}`, prop, Number(props.from ?? lastVal.current), target, Number(props.duration ?? 220), props.easing ?? "spring", props.action ?? "start", props.spring ?? null);
+    lastVal.current = target;
+  }, [prop, target, props.duration, props.easing, props.action]);
+  return el("panel", {
+    id: props.id, ref: nodeRef,
+    width: props.width, height: props.height, padding: props.padding, background: props.background, borderColor: props.borderColor, borderWidth: props.borderWidth, radius: props.radius, gap: props.gap, position: props.position, top: props.top, left: props.left,
+  }, props.children);
+}
+
+export function Transition(props) {
+  const nodeRef = useRef(null);
+  const show = props.show !== false;
+  useEffect(() => {
+    if (show && nodeRef.current) {
+      emitAnimation(nodeRef.current, `${props.id || "transition"}-enter-opacity`, "opacity", 0, 1, Number(props.enterDuration ?? 180), props.easing || "ease-out", "start");
+    }
+  }, [show]);
+  if (!show) return null;
+  return el("panel", {
+    id: props.id, ref: nodeRef,
+    exitDurationMs: Number(props.exitDuration ?? props.exitDurationMs ?? 160),
+    exitOffsetY: Number(props.offsetY ?? 8),
+    padding: props.padding, gap: props.gap,
+  }, props.children);
+}
+
+export function AnimatedPresence(props) {
+  return el(Transition, { id: props.id, show: props.present !== false, enterDuration: props.enterDuration ?? 180, exitDuration: props.exitDuration ?? 180, offsetY: props.offsetY ?? 10, padding: props.padding, gap: props.gap }, props.children);
+}

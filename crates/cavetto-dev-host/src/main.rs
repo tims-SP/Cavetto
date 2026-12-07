@@ -35,6 +35,9 @@ struct Args {
     /// Window height in logical pixels
     #[arg(long, default_value_t = 680.0)]
     height: f32,
+    /// Optional explicit path for RuntimeReadyDescriptor JSON
+    #[arg(long)]
+    ready_file: Option<PathBuf>,
 }
 
 fn main() {
@@ -54,6 +57,7 @@ fn main() {
         args.tls,
         data_dir,
         args.token.clone(),
+        args.ready_file.clone(),
     )
     .expect("start_dev_host");
 

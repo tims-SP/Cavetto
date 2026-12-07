@@ -97,6 +97,7 @@ mod android_entry {
             use_tls,
             data_dir,
             token,
+            None,
         )
         .expect("start_dev_host on Android");
 

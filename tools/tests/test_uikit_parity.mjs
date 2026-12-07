@@ -5,11 +5,11 @@ import path from "node:path";
 import vm from "node:vm";
 
 const registry = JSON.parse(fs.readFileSync("packages/ui-kit/registry.json", "utf8"));
-assert.equal(registry.components.length, 66, "registry must track all 66 components");
+assert.equal(registry.components.length, 79, "registry must track all 79 components");
 
-// 1. Verify every framework UI Kit exports the same 66 components.
+// 1. Verify every framework UI Kit exports the same 79 components.
 const exportChecks = [
-  ["solid", "packages/ui-kit/solid/base.jsx", "packages/ui-kit/solid/inputs.jsx", "packages/ui-kit/solid/overlays.jsx", "packages/ui-kit/solid/collections.jsx", "packages/ui-kit/solid/data_content.jsx"],
+  ["solid", "packages/ui-kit/solid/base.jsx", "packages/ui-kit/solid/inputs.jsx", "packages/ui-kit/solid/overlays.jsx", "packages/ui-kit/solid/collections.jsx", "packages/ui-kit/solid/data_content.jsx", "packages/ui-kit/solid/companions.jsx", "packages/ui-kit/solid/motion.jsx"],
   ["svelte", "packages/ui-kit/svelte/index.js"],
   ["vue", "packages/ui-kit/vue/index.js"],
   ["react", "packages/ui-kit/react/index.js"],
@@ -23,7 +23,7 @@ for (const [fw, ...files] of exportChecks) {
     assert.ok(re.test(combined) || namedRe.test(combined), `${fw} UI Kit missing export '${comp.name}'`);
   }
 }
-console.log("UI_KIT_EXPORTS_66X4_OK");
+console.log("UI_KIT_EXPORTS_79X4_OK");
 
 // 2. Run built settings-{solid,svelte,vue,react} bundles inside fresh VM sandboxes using Host Event dispatch!
 async function runDemoConformance(bundlePath, label) {

@@ -1,9 +1,10 @@
 /**
- * Cavetto UI Kit — Vue 3 adapter (`U7`) exporting all 66 cataloged components
+ * Cavetto UI Kit — Vue 3 adapter (`U7`) exporting all 79 cataloged components
  * sharing `packages/ui-kit/tokens.js` and Host Contract primitives (`@vue/runtime-core`).
  */
 import { defineComponent, h, ref, computed } from "vue";
 import { resolveButtonRecipe, resolveCardRecipe, themes, scales } from "../tokens.js";
+import { emitAnimation } from "../../../shared/scene.js";
 
 const fc = (fn) =>
   defineComponent({
@@ -88,11 +89,11 @@ export const AspectRatio = fc((props, { slots }) => {
 
 export const Avatar = fc((props) => {
   const t = themeOf(props);
-  const size = props.size || 36;
+  const sz = props.size || 36;
   return h(
     "panel",
-    { id: props.id, width: size, height: size, radius: 9999, background: t.secondary, align: "center", justify: "center" },
-    props.src ? h("image", { src: props.src, alt: props.alt || "avatar", fit: "cover" }) : h("label", null, props.fallback || "?")
+    { id: props.id, width: sz, height: sz, radius: 9999, clip: true, background: t.secondary, align: "center", justify: "center" },
+    props.src ? h("image", { src: props.src, alt: props.alt || "avatar", fit: props.fit || "cover", width: sz, height: sz, radius: 9999 }) : h("label", null, props.fallback || "?")
   );
 });
 
@@ -140,8 +141,38 @@ export const Progress = fc((props) => {
 });
 
 export const Separator = fc((props) => h("divider", { id: props.id, role: "separator" }));
-export const Skeleton = fc((props) => h("panel", { id: props.id, width: props.width || 120, height: props.height || 16, radius: 4, background: themes.dark.secondary, opacity: 0.6 }));
-export const Spinner = fc((props) => h("label", { id: props.id, role: "status", busy: true }, props.label || "Loading..."));
+const _mountedPulseNodes = new WeakSet();
+export const Skeleton = fc((props) =>
+  h("panel", {
+    id: props.id,
+    width: props.width || 120,
+    height: props.height || 16,
+    radius: 4,
+    background: themes.dark.secondary,
+    opacity: 0.55,
+    ref: (el) => {
+      if (el && props.animated !== false && !_mountedPulseNodes.has(el)) {
+        _mountedPulseNodes.add(el);
+        queueMicrotask(() => emitAnimation(el, `${props.id || "skeleton"}-shimmer`, "opacity", 0.35, 0.9, 650, "ease-in-out", "start"));
+      }
+    },
+  })
+);
+export const Spinner = fc((props) => {
+  const t = themeOf(props);
+  return h("row", { id: props.id, role: "status", busy: true, gap: 6, align: "center" }, [
+    h("panel", {
+      width: 14, height: 14, radius: 9999, borderColor: t.primary, borderWidth: 2, background: t.secondary,
+      ref: (el) => {
+        if (el && !_mountedPulseNodes.has(el)) {
+          _mountedPulseNodes.add(el);
+          queueMicrotask(() => emitAnimation(el, `${props.id || "spinner"}-pulse`, "opacity", 0.35, 1.0, 420, "ease-in-out", "start"));
+        }
+      },
+    }),
+    h("label", { fontSize: 12, color: t.mutedForeground }, props.label || "Loading..."),
+  ]);
+});
 export const Typography = fc((props, { slots }) => {
   const sizes = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
   return h("label", { id: props.id, fontSize: sizes[props.variant || "p"] || 14, fontWeight: props.variant?.startsWith("h") ? "bold" : "normal" }, slots.default ? slots.default() : textChild(props));
@@ -206,12 +237,21 @@ export const RadioGroup = fc((props) =>
 );
 
 export const Slider = fc((props) => {
-  const val = Number(props.value ?? 50);
+  const min = Number(props.min ?? 0);
+  const max = Number(props.max ?? 100);
+  const val = Math.max(min, Math.min(max, Number(props.value ?? 50)));
+  const pct = Math.max(0, Math.min(100, ((val - min) / Math.max(1, max - min)) * 100));
   const step = props.step ?? 5;
-  return h("row", { id: props.id, role: "slider", value: val, gap: 6 }, [
-    h("button", { onClick: () => props.onValueChange?.(Math.max(props.min ?? 0, val - step)) }, "-"),
+  const t = themeOf(props);
+  return h("row", { id: props.id, role: "slider", value: val, gap: 8, align: "center" }, [
+    h("button", { id: props.id ? `${props.id}-dec` : undefined, onClick: () => props.onValueChange?.(Math.max(min, val - step)) }, "-"),
+    h("row", { width: 120, height: 14, align: "center", position: "relative" }, [
+      h("panel", { width: 120, height: 6, radius: 9999, background: t.secondary, overflow: "hidden" },
+        h("panel", { width: Math.max(4, Math.round(pct * 1.2)), height: 6, radius: 9999, background: t.primary })),
+      h("panel", { position: "absolute", left: Math.max(0, Math.min(108, Math.round(pct * 1.08))), top: 1, width: 12, height: 12, radius: 9999, background: t.foreground, borderColor: t.primary, borderWidth: 2 }),
+    ]),
     h("label", null, String(val)),
-    h("button", { onClick: () => props.onValueChange?.(Math.min(props.max ?? 100, val + step)) }, "+"),
+    h("button", { id: props.id ? `${props.id}-inc` : undefined, onClick: () => props.onValueChange?.(Math.min(max, val + step)) }, "+"),
   ]);
 });
 
@@ -337,7 +377,7 @@ export const Combobox = defineComponent({
       const filtered = (attrs.options || []).filter((o) => o.label.toLowerCase().includes(q.value.toLowerCase()));
       return h("column", { id: attrs.id, gap: 4 }, [
         h("input", { value: q.value, placeholder: attrs.placeholder || "Filter...", onInput: (ev) => { q.value = ev.value ?? ev.text ?? ""; } }),
-        h(Select, { ...attrs, options: filtered }),
+        h(Select, { ...attrs, id: attrs.id ? `${attrs.id}-select` : undefined, options: filtered }),
       ]);
     };
   },
@@ -415,3 +455,187 @@ export const Trace = fc((props) => h("column", { id: props.id, gap: 4 }, (props.
 export const Message = fc((props, { slots }) => h("column", { id: props.id, gap: 4, padding: 8 }, [h("label", { fontSize: 11, fontWeight: "bold" }, props.author || "Agent"), h(Bubble, { text: props.text }, slots.default)]));
 export const MessageScroller = fc((props, { slots }) => h("scroll", { id: props.id, height: props.height || 240 }, slots.default?.()));
 export const Attachment = fc((props) => h("row", { id: props.id, gap: 6, align: "center" }, [h(Button, { size: "sm", variant: "outline", onClick: () => props.onPick?.() }, () => props.label || "Attach File"), props.fileName ? h("label", { fontSize: 12 }, props.fileName) : null].filter(Boolean)));
+
+export const TitleBar = fc((props, { slots }) => {
+  const t = themeOf(props);
+  return h("row", { id: props.id, role: "banner", height: 40, padding: [6, 12, 6, 12], gap: 10, align: "center", justify: "between", background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md }, [
+    h("row", { gap: 8, align: "center" }, [
+      props.leading || null,
+      h("column", { gap: 1 }, [
+        h("label", { fontSize: 13, fontWeight: "semibold" }, props.title || "Cavetto Window"),
+        props.subtitle ? h("label", { fontSize: 11, color: t.mutedForeground }, props.subtitle) : null,
+      ].filter(Boolean)),
+    ].filter(Boolean)),
+    h("row", { gap: 6, align: "center" }, [
+      ...(slots.default ? slots.default() : []),
+      props.actions || null,
+      (props.showControls || props.onMinimize || props.onMaximize || props.onClose)
+        ? h("row", { gap: 4 }, [
+            props.onMinimize ? h("button", { id: props.id ? `${props.id}-min-btn` : undefined, onClick: () => props.onMinimize?.() }, "_") : null,
+            props.onMaximize ? h("button", { id: props.id ? `${props.id}-max-btn` : undefined, onClick: () => props.onMaximize?.() }, "[]") : null,
+            props.onClose ? h("button", { id: props.id ? `${props.id}-close-btn` : undefined, onClick: () => props.onClose?.() }, "x") : null,
+          ].filter(Boolean))
+        : null,
+    ].filter(Boolean)),
+  ]);
+});
+
+export const Toolbar = fc((props, { slots }) => {
+  const t = themeOf(props);
+  return h("row", { id: props.id, role: "toolbar", direction: props.orientation === "vertical" ? "column" : "row", gap: 6, padding: 6, radius: scales.radius.md, background: t.muted, borderColor: t.border, borderWidth: 1, align: "center" }, [
+    ...(props.items || []).map((it) => h("button", { id: it.id, selected: !!it.active, disabled: !!it.disabled, onClick: () => !it.disabled && it.onSelect?.(it) }, it.label)),
+    ...(slots.default ? slots.default() : []),
+  ]);
+});
+
+export const SplitPane = fc((props) => {
+  const t = themeOf(props);
+  const ratio = Math.max(0.15, Math.min(0.85, Number(props.ratio ?? 0.4)));
+  const minW = Number(props.minPaneWidth ?? 140);
+  const isVert = props.orientation === "vertical";
+  return h("panel", { id: props.id, direction: isVert ? "column" : "row", gap: 6, width: props.width || "100%", minHeight: props.height || 140 }, [
+    h("panel", { id: props.id ? `${props.id}-primary` : undefined, flex: ratio, minWidth: isVert ? undefined : minW, background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md, padding: 8 }, props.left),
+    h("row", { id: props.id ? `${props.id}-splitter` : undefined, role: "separator", direction: isVert ? "row" : "column", gap: 4, align: "center", justify: "center" }, [
+      props.onRatioChange ? h("button", { id: props.id ? `${props.id}-shrink-btn` : undefined, onClick: () => props.onRatioChange?.(Math.max(0.2, Math.round((ratio - 0.1) * 100) / 100)) }, "-") : null,
+      h("divider"),
+      props.onRatioChange ? h("button", { id: props.id ? `${props.id}-grow-btn` : undefined, onClick: () => props.onRatioChange?.(Math.min(0.8, Math.round((ratio + 0.1) * 100) / 100)) }, "+") : null,
+    ].filter(Boolean)),
+    h("panel", { id: props.id ? `${props.id}-secondary` : undefined, flex: Math.max(0.15, 1 - ratio), minWidth: isVert ? undefined : minW, background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md, padding: 8 }, props.right),
+  ]);
+});
+
+export const StatusBar = fc((props, { slots }) => {
+  const t = themeOf(props);
+  return h("row", { id: props.id, role: "status", height: 28, padding: [4, 10, 4, 10], gap: 12, align: "center", justify: "between", background: t.muted, borderColor: t.border, borderWidth: 1, radius: scales.radius.sm }, [
+    h("row", { gap: 8, align: "center" }, [h("label", { fontSize: 11, color: t.mutedForeground }, props.leftText ?? props.status ?? "Ready"), ...(slots.default ? slots.default() : [])]),
+    h("row", { gap: 8, align: "center" }, [
+      ...(props.items || []).map((it) => h("label", { fontSize: 11, color: t.mutedForeground }, typeof it === "string" ? it : `${it.label}: ${it.value}`)),
+      props.rightText ? h("label", { fontSize: 11, color: t.mutedForeground }, props.rightText) : null,
+    ].filter(Boolean)),
+  ]);
+});
+
+function flattenTree(items, expandedSet, depth = 0, out = []) {
+  for (const item of items || []) {
+    const hasKids = Array.isArray(item.children) && item.children.length > 0;
+    const isExp = expandedSet.has(item.id);
+    out.push({ item, depth, hasKids, isExp });
+    if (hasKids && isExp) flattenTree(item.children, expandedSet, depth + 1, out);
+  }
+  return out;
+}
+
+export const TreeView = fc((props) => {
+  const t = themeOf(props);
+  const rows = flattenTree(props.items, new Set(props.expandedIds || []));
+  return h("column", { id: props.id, role: "tree", gap: 2, padding: 6, background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md },
+    rows.map(({ item, depth, hasKids, isExp }) =>
+      h("row", { id: props.id ? `${props.id}-row-${item.id}` : undefined, padding: [2, 6, 2, 6 + depth * 14], gap: 4, align: "center" }, [
+        hasKids ? h("button", { id: props.id ? `${props.id}-toggle-${item.id}` : undefined, onClick: () => props.onToggle?.(item.id) }, isExp ? "v" : ">") : null,
+        h("button", { id: props.id ? `${props.id}-item-${item.id}` : undefined, role: "treeitem", selected: props.selectedId === item.id, onClick: () => props.onSelect?.(item.id) }, item.label),
+      ].filter(Boolean))
+    )
+  );
+});
+
+export const SafeArea = fc((props, { slots }) => {
+  const t = themeOf(props);
+  return h("column", { id: props.id, role: "region", width: props.width, height: props.height, padding: [props.top ?? 12, props.right ?? 12, props.bottom ?? 12, props.left ?? 12], background: props.background ?? t.background, borderColor: t.border, borderWidth: 1, radius: scales.radius.lg, gap: 8 }, slots.default?.());
+});
+
+export const TopBar = fc((props, { slots }) => {
+  const t = themeOf(props);
+  return h("row", { id: props.id, role: "banner", height: 46, padding: [6, 12, 6, 12], gap: 10, align: "center", justify: "between", background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md }, [
+    h("row", { gap: 8, align: "center" }, [
+      props.canGoBack ? h("button", { id: props.id ? `${props.id}-back` : undefined, onClick: () => props.onBack?.() }, props.backLabel || "Back") : null,
+      h("column", { gap: 1 }, [
+        h("label", { fontSize: 14, fontWeight: "semibold" }, props.title || "Screen"),
+        props.subtitle ? h("label", { fontSize: 11, color: t.mutedForeground }, props.subtitle) : null,
+      ].filter(Boolean)),
+    ].filter(Boolean)),
+    h("row", { gap: 6, align: "center" }, [props.rightAction || null, ...(slots.default ? slots.default() : [])].filter(Boolean)),
+  ]);
+});
+
+export const BottomTabBar = fc((props) => {
+  const t = themeOf(props);
+  return h("row", { id: props.id, role: "tablist", height: 48, padding: [4, 8, 4, 8], gap: 6, align: "center", justify: "around", background: t.card, borderColor: t.border, borderWidth: 1, radius: scales.radius.md },
+    (props.items || []).map((it) =>
+      h("button", { id: props.id ? `${props.id}-${it.id}` : undefined, role: "tab", selected: props.activeId === it.id, flex: 1, background: props.activeId === it.id ? t.primary : t.secondary, color: props.activeId === it.id ? t.primaryForeground : t.secondaryForeground, onClick: () => props.onChange?.(it.id) }, it.badge != null ? `${it.label} (${it.badge})` : it.label)
+    )
+  );
+});
+
+export const ActionSheet = fc((props) => {
+  const t = themeOf(props);
+  return h("column", { id: props.id ? `${props.id}-root` : undefined },
+    props.open ? h("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, exitDurationMs: 180, exitOffsetY: 18, onDismiss: () => props.onOpenChange?.(false) },
+      h("column", { gap: 8, padding: 12, minWidth: 280 }, [
+        props.title ? h("label", { fontSize: 15, fontWeight: "semibold" }, props.title) : null,
+        props.description ? h("label", { fontSize: 12, color: t.mutedForeground }, props.description) : null,
+        h("column", { gap: 6 }, (props.actions || []).map((act, idx) =>
+          h("button", { id: act.id || (props.id ? `${props.id}-action-${idx}` : undefined), background: act.variant === "destructive" ? t.destructive : t.secondary, color: act.variant === "destructive" ? t.destructiveForeground : t.secondaryForeground, onClick: () => { act.onSelect?.(); if (act.closeOnSelect !== false) props.onOpenChange?.(false); } }, act.label)
+        )),
+        h("button", { id: props.id ? `${props.id}-cancel` : undefined, onClick: () => props.onOpenChange?.(false) }, props.cancelLabel || "Cancel"),
+      ].filter(Boolean))
+    ) : null
+  );
+});
+
+export const BottomSheet = fc((props, { slots }) => {
+  const t = themeOf(props);
+  return h("column", { id: props.id ? `${props.id}-root` : undefined },
+    props.open ? h("overlay_scope", { id: props.id, overlayScope: "sheet", modal: true, open: true, dismissOnEscape: true, dismissOnOutside: true, exitDurationMs: 180, exitOffsetY: 24, onDismiss: () => props.onOpenChange?.(false) },
+      h("column", { gap: 8, padding: 12, minWidth: 320, minHeight: props.snapHeight || 200 }, [
+        h("row", { justify: "center" }, h("panel", { width: 40, height: 4, radius: 9999, background: t.border })),
+        h("row", { justify: "between", align: "center" }, [
+          h("label", { fontSize: 15, fontWeight: "semibold" }, props.title || "Sheet"),
+          h("button", { id: props.id ? `${props.id}-close` : undefined, onClick: () => props.onOpenChange?.(false) }, "Close"),
+        ]),
+        props.description ? h("label", { fontSize: 12, color: t.mutedForeground }, props.description) : null,
+        ...(slots.default ? slots.default() : []),
+      ].filter(Boolean))
+    ) : null
+  );
+});
+
+const _lastAnimTarget = new WeakMap();
+export const Animated = fc((props, { slots }) => {
+  const prop = props.prop || "opacity";
+  const target = Number(props.value ?? props.to ?? 1);
+  return h("panel", {
+    id: props.id,
+    width: props.width, height: props.height, padding: props.padding, background: props.background, borderColor: props.borderColor, borderWidth: props.borderWidth, radius: props.radius, gap: props.gap, position: props.position, top: props.top, left: props.left,
+    ref: (node) => {
+      if (!node) return;
+      const prev = _lastAnimTarget.get(node);
+      if (prev === target && !props.action) return;
+      const fromVal = prev ?? Number(props.from ?? 0);
+      _lastAnimTarget.set(node, target);
+      queueMicrotask(() => emitAnimation(node, props.trackId || `${props.id || "animated"}-${prop}`, prop, fromVal, target, Number(props.duration ?? 220), props.easing ?? "spring", props.action ?? "start", props.spring ?? null));
+    },
+  }, slots.default?.());
+});
+
+export const Transition = fc((props, { slots }) => {
+  if (props.show === false) return null;
+  const enterMs = Number(props.enterDuration ?? 180);
+  const exitMs = Number(props.exitDuration ?? props.exitDurationMs ?? 160);
+  return h("panel", {
+    id: props.id,
+    exitDurationMs: exitMs,
+    exitOffsetY: Number(props.offsetY ?? 8),
+    padding: props.padding,
+    gap: props.gap,
+    ref: (node) => {
+      if (node && !_mountedPulseNodes.has(node)) {
+        _mountedPulseNodes.add(node);
+        queueMicrotask(() => emitAnimation(node, `${props.id || "transition"}-enter-opacity`, "opacity", 0, 1, enterMs, props.easing || "ease-out", "start"));
+      }
+    },
+  }, slots.default?.());
+});
+
+export const AnimatedPresence = fc((props, { slots }) =>
+  h(Transition, { id: props.id, show: props.present !== false, enterDuration: props.enterDuration ?? 180, exitDuration: props.exitDuration ?? 180, offsetY: props.offsetY ?? 10, padding: props.padding, gap: props.gap }, slots.default)
+);

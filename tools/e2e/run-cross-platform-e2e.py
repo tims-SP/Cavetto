@@ -135,7 +135,7 @@ def run_single(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
-    ap.add_argument("--all", action="store_true", help="Run all 4 frameworks + 66-component UIKit + 4-framework host bench")
+    ap.add_argument("--all", action="store_true", help="Run all 4 frameworks + 79-component UIKit + 4-framework host bench")
     ap.add_argument("--mode", default="full", choices=["full", "bench"])
     ap.add_argument("--bundle", default=None)
     ap.add_argument("--profile", default="release", choices=["debug", "release"])

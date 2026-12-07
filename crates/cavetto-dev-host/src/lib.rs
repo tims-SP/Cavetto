@@ -854,6 +854,7 @@ pub fn start_dev_host(
     use_tls: bool,
     data_dir: PathBuf,
     token: String,
+    ready_file: Option<PathBuf>,
 ) -> Result<HostRuntimeInit, String> {
     let _ = fs::create_dir_all(&data_dir);
     let bytecode = bundle_source.load_hbc()?;
@@ -958,7 +959,7 @@ pub fn start_dev_host(
                 None,
                 use_tls,
             );
-            let _ = cavetto_dev_runtime::write_ready_descriptor(&ready_desc, None);
+            let _ = cavetto_dev_runtime::write_ready_descriptor(&ready_desc, ready_file.as_deref());
             let ready_line = format!(
                 "CAVETTO_DEV_HOST_READY:{}",
                 json!({

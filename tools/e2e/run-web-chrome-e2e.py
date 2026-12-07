@@ -10,7 +10,7 @@ Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
    queried through real `cavetto-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`).
 4. Verifies:
    - All 4 frameworks (`solid`, `svelte`, `vue`, `react`) Settings/Fault/Retry + Theme Toggle + Dialog
-   - Full 66-Component UI Kit Showcase (`uikit-showcase`) in Chrome WebGL2
+   - Full 79-Component UI Kit Showcase (`uikit-showcase`) in Chrome WebGL2
    - Cross-Origin Isolation (`COOP`/`COEP`) -> real Browser `OPFS` + `IndexedDB` (`DB5`) persistence across
      an actual `window.location.reload()` + `--no-coop-coep` honest `web_volatile_memory` fallback
    - Browser `Fetch` Network Gateway host-locking, SSRF private/metadata block, and 302 redirect SSRF block

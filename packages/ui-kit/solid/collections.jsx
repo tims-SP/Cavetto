@@ -87,7 +87,7 @@ export function Combobox(props) {
   return (
     <column id={props.id} gap={4}>
       <input value={query()} placeholder={props.placeholder || "Filter..."} onInput={(ev) => setQuery(ev.value ?? ev.text ?? "")} />
-      <Select {...props} options={filtered()} />
+      <Select {...props} id={props.id ? `${props.id}-select` : undefined} options={filtered()} />
     </column>
   );
 }

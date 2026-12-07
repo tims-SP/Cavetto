@@ -95,9 +95,9 @@ bridgeProc.stdout.on("data", (chunk) => {
       console.log(`RPC Endpoint : ${readyInfo.rpc_endpoint}`);
       console.log(`Ready File   : ${readyFile}`);
       console.log(`CLI Examples :`);
-      console.log(`  ${cliBin} status`);
-      console.log(`  ${cliBin} observe`);
+      console.log(`  ${cliBin} wait --ready`);
       console.log(`  ${cliBin} acquire`);
+      console.log(`  ${cliBin} observe`);
       console.log(`  ${cliBin} app status`);
       console.log(`  ${cliBin} capture --out results/preview.png`);
       console.log("=================================");
@@ -105,7 +105,7 @@ bridgeProc.stdout.on("data", (chunk) => {
   }
 });
 
-let leaseEpoch = null;
+let leaseAcquired = false;
 let reloadTimer = null;
 let rebuilding = false;
 
@@ -116,15 +116,18 @@ function triggerRebuildAndReload(changedFile) {
     console.log(`[preview:web] Change detected (${changedFile}); rebuilding JS bundles...`);
     runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
     if (readyInfo) {
-      if (leaseEpoch === null) {
+      if (!leaseAcquired) {
+        const acq = spawnSync(cliBin, ["acquire"], { encoding: "utf8" });
+        leaseAcquired = acq.status === 0;
+      }
+      let rel = spawnSync(cliBin, ["app", "reload"], { encoding: "utf8" });
+      if (rel.status !== 0) {
         const acq = spawnSync(cliBin, ["acquire"], { encoding: "utf8" });
         if (acq.status === 0) {
-          const parsed = JSON.parse(acq.stdout);
-          leaseEpoch = parsed?.data?.lease_epoch ?? null;
+          leaseAcquired = true;
+          rel = spawnSync(cliBin, ["app", "reload"], { encoding: "utf8" });
         }
       }
-      const relArgs = leaseEpoch !== null ? ["--lease-epoch", String(leaseEpoch), "reload"] : ["reload"];
-      const rel = spawnSync(cliBin, relArgs, { encoding: "utf8" });
       if (rel.status === 0) {
         const parsed = JSON.parse(rel.stdout);
         console.log(`[preview:web] Reloaded -> ${parsed?.data?.new_generation || "ok"} (rev ${parsed?.data?.scene_revision})`);

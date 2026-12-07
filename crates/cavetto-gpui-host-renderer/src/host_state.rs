@@ -130,7 +130,18 @@ impl AnimationTrackRuntime {
 pub struct ClosingOverlaySnapshot {
     pub node_id: u64,
     pub title: String,
+    pub started_at: Instant,
+    pub duration_ms: u32,
+    pub offset_y: f32,
+    pub bounds: Option<BoundsRect>,
     pub expires_at: Instant,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExitSnapshotConfig {
+    pub title: String,
+    pub duration_ms: u32,
+    pub offset_y: f32,
 }
 
 pub struct NodeHostEntry {
@@ -139,6 +150,7 @@ pub struct NodeHostEntry {
     pub input: InputHostState,
     pub animations: BTreeMap<String, AnimationTrackRuntime>,
     pub overlay_title: Option<String>,
+    pub exit_spec: Option<ExitSnapshotConfig>,
 }
 
 pub struct HostStateTable {
@@ -179,6 +191,7 @@ impl HostStateTable {
             input: InputHostState::default(),
             animations: BTreeMap::new(),
             overlay_title: None,
+            exit_spec: None,
         })
     }
 
@@ -197,16 +210,33 @@ impl HostStateTable {
             .collect();
 
         for rid in removed_ids {
+            let last_bounds = self.bounds_by_node.remove(&rid);
             if let Some(old_entry) = self.entries.remove(&rid) {
-                if let Some(title) = old_entry.overlay_title {
-                    self.closing_overlays.push(ClosingOverlaySnapshot {
-                        node_id: rid,
-                        title,
-                        expires_at: now + Duration::from_millis(160),
-                    });
+                if !self.reduce_motion {
+                    if let Some(cfg) = old_entry.exit_spec {
+                        let dur = cfg.duration_ms.max(40);
+                        self.closing_overlays.push(ClosingOverlaySnapshot {
+                            node_id: rid,
+                            title: cfg.title,
+                            started_at: now,
+                            duration_ms: dur,
+                            offset_y: cfg.offset_y,
+                            bounds: last_bounds,
+                            expires_at: now + Duration::from_millis(dur as u64),
+                        });
+                    } else if let Some(title) = old_entry.overlay_title {
+                        self.closing_overlays.push(ClosingOverlaySnapshot {
+                            node_id: rid,
+                            title,
+                            started_at: now,
+                            duration_ms: 160,
+                            offset_y: 8.0,
+                            bounds: last_bounds,
+                            expires_at: now + Duration::from_millis(160),
+                        });
+                    }
                 }
             }
-            self.bounds_by_node.remove(&rid);
             if self.pointer_capture_node == Some(rid) {
                 self.pointer_capture_node = None;
             }
@@ -222,14 +252,37 @@ impl HostStateTable {
                 input: InputHostState::default(),
                 animations: BTreeMap::new(),
                 overlay_title: None,
+                exit_spec: None,
             });
-            if node.name.contains("overlay")
+            let is_overlay = node.name.contains("overlay")
                 || node.attrs.contains_key("overlayScope")
-                || node.attrs.contains_key("overlay_scope")
-            {
+                || node.attrs.contains_key("overlay_scope");
+            if is_overlay {
                 entry.overlay_title = Some(scene.text_content(nid));
             } else {
                 entry.overlay_title = None;
+            }
+            if let Some(dur) = node
+                .attrs
+                .get("exitDurationMs")
+                .or_else(|| node.attrs.get("exit_duration_ms"))
+                .and_then(|v| v.as_u64())
+                .filter(|&d| d > 0)
+            {
+                let offset_y = node
+                    .attrs
+                    .get("exitOffsetY")
+                    .or_else(|| node.attrs.get("exit_offset_y"))
+                    .and_then(|v| v.as_f64())
+                    .map(|n| n as f32)
+                    .unwrap_or(10.0);
+                entry.exit_spec = Some(ExitSnapshotConfig {
+                    title: scene.text_content(nid),
+                    duration_ms: dur as u32,
+                    offset_y,
+                });
+            } else {
+                entry.exit_spec = None;
             }
             // Input anti-bounce revision guard: only adopt Scene `value` when not immediately conflicting
             // with an in-flight local keystroke burst within 50ms, or if Scene matches/commits newer value.

@@ -1,4 +1,5 @@
 import { resolveButtonRecipe, resolveCardRecipe, themes, scales } from "../tokens.js";
+import { emitAnimation } from "../../../shared/scene.js";
 
 export function Button(props) {
   const recipe = () => resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme });
@@ -73,9 +74,10 @@ export function AspectRatio(props) {
 
 export function Avatar(props) {
   const t = () => themes[props.theme || "dark"] || themes.dark;
+  const sz = () => props.size || 36;
   return (
-    <panel id={props.id} width={props.size || 36} height={props.size || 36} radius={9999} background={t().secondary} align="center" justify="center">
-      {props.src ? <image src={props.src} alt={props.alt || "avatar"} fit="cover" /> : <label>{props.fallback || "?"}</label>}
+    <panel id={props.id} width={sz()} height={sz()} radius={9999} clip={true} background={t().secondary} align="center" justify="center">
+      {props.src ? <image src={props.src} alt={props.alt || "avatar"} fit={props.fit || "cover"} width={sz()} height={sz()} radius={9999} /> : <label>{props.fallback || "?"}</label>}
     </panel>
   );
 }
@@ -140,11 +142,39 @@ export function Separator(props) {
 }
 
 export function Skeleton(props) {
-  return <panel id={props.id} width={props.width || 120} height={props.height || 16} radius={4} background={themes.dark.secondary} opacity={0.6} />;
+  return (
+    <panel
+      id={props.id}
+      width={props.width || 120}
+      height={props.height || 16}
+      radius={4}
+      background={themes.dark.secondary}
+      opacity={0.55}
+      ref={(el) => {
+        if (props.animated !== false) {
+          queueMicrotask(() => emitAnimation(el, `${props.id || "skeleton"}-shimmer`, "opacity", 0.35, 0.9, 650, "ease-in-out", "start"));
+        }
+      }}
+    />
+  );
 }
 
 export function Spinner(props) {
-  return <label id={props.id} role="status" busy={true}>{props.label || "Loading..."}</label>;
+  const t = () => themes[props.theme || "dark"] || themes.dark;
+  return (
+    <row id={props.id} role="status" busy={true} gap={6} align="center">
+      <panel
+        width={14}
+        height={14}
+        radius={9999}
+        borderColor={t().primary}
+        borderWidth={2}
+        background={t().secondary}
+        ref={(el) => queueMicrotask(() => emitAnimation(el, `${props.id || "spinner"}-pulse`, "opacity", 0.35, 1.0, 420, "ease-in-out", "start"))}
+      />
+      <label fontSize={12} color={t().mutedForeground}>{props.label || "Loading..."}</label>
+    </row>
+  );
 }
 
 export function Typography(props) {

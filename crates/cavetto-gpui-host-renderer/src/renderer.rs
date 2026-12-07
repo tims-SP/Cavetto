@@ -3,22 +3,25 @@
 //! with zero framework-specific branches and persistent `NodeHostState`.
 
 use crate::host_state::HostStateTable;
+use base64::Engine as _;
 use gpui::{
-    anchored, canvas, deferred, div, fill, linear_color_stop, linear_gradient, point, prelude::*,
-    px, size, uniform_list, AnyElement, App, Background, Bounds, BoxShadow, DefiniteLength,
-    ElementId, FocusHandle, FontWeight, Length, MouseButton, PathBuilder, Pixels, Rgba,
-    SharedString, TextAlign, TextRenderingMode, TextRun, Window,
+    anchored, canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, point,
+    prelude::*, px, size, uniform_list, AnyElement, App, Background, Bounds, BoxShadow,
+    DefiniteLength, ElementId, FocusHandle, FontWeight, Image, ImageFormat, ImageSource, Length,
+    MouseButton, ObjectFit, PathBuilder, Pixels, Position, Rgba, SharedString, SharedUri,
+    TextAlign, TextRenderingMode, TextRun, Window,
 };
 use cavetto_scene_mutation::contract::{
     parse_focus_props, parse_layout_and_visual, AlignProp, BoxShadowSpec, DirectionProp,
     HostEvent, JustifyProp, LengthValue, LinearGradientSpec, NodeCategory, OverflowProp,
-    OverlayIntent, OverlaySpec, PaintCommand, PathOp, RgbaColor, TextRenderingModeProp,
-    VisualProps,
+    OverlayIntent, OverlaySpec, PaintCommand, PathOp, PositionProp, RgbaColor,
+    TextRenderingModeProp, VisualProps,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub type EventDispatcherFn = Rc<dyn Fn(Vec<HostEvent>)>;
 
@@ -412,9 +415,39 @@ pub fn render_scene_tree(
         .child(root_el);
 
     // Visual exit-retention overlays (render-only snapshots; dispatch zero events)
-    for snap in closing_overlays {
-        wrapper = wrapper.child(
-            deferred(
+    if !closing_overlays.is_empty() {
+        window.request_animation_frame();
+        let now = web_time::Instant::now();
+        for snap in closing_overlays {
+            let elapsed_ms = now.saturating_duration_since(snap.started_at).as_secs_f32() * 1000.0;
+            let dur_ms = (snap.duration_ms.max(1)) as f32;
+            let progress = (elapsed_ms / dur_ms).clamp(0.0, 1.0);
+            let eased = 1.0 - (1.0 - progress).powi(3);
+            let opacity = ((1.0 - eased) * 0.92).clamp(0.0, 1.0);
+            let dy = snap.offset_y * eased;
+            let card_title = if snap.title.trim().is_empty() {
+                "Closing".to_string()
+            } else {
+                snap.title
+            };
+            let exit_el = if let Some(b) = snap.bounds {
+                div()
+                    .id(ElementId::Name(SharedString::from(format!("exit-overlay-{}", snap.node_id))))
+                    .absolute()
+                    .left(px(b.x))
+                    .top(px(b.y + dy))
+                    .w(px(b.width.max(48.0)))
+                    .h(px(b.height.max(28.0)))
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(BORDER_DEFAULT_HEX, 0.85)))
+                    .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_POPOVER_HEX, 0.95)))
+                    .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_PRIMARY_HEX, 1.0)))
+                    .opacity(opacity)
+                    .overflow_hidden()
+                    .child(card_title)
+            } else {
                 div()
                     .id(ElementId::Name(SharedString::from(format!("exit-overlay-{}", snap.node_id))))
                     .absolute()
@@ -422,17 +455,21 @@ pub fn render_scene_tree(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .opacity(0.45)
+                    .opacity(opacity)
                     .child(
                         div()
+                            .mt(px(dy))
                             .p_4()
                             .rounded_md()
-                            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_POPOVER_HEX, 0.9)))
-                            .child(snap.title),
-                    ),
-            )
-            .with_priority(900),
-        );
+                            .border_1()
+                            .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(BORDER_DEFAULT_HEX, 0.85)))
+                            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_POPOVER_HEX, 0.95)))
+                            .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_PRIMARY_HEX, 1.0)))
+                            .child(card_title),
+                    )
+            };
+            wrapper = wrapper.child(deferred(exit_el).with_priority(900));
+        }
     }
 
     wrapper.into_any_element()
@@ -515,6 +552,9 @@ fn render_node(
     if cat == NodeCategory::CustomPaint {
         return render_custom_paint(node, &layout, host_state);
     }
+    if cat == NodeCategory::Image {
+        return render_image_node(node, &layout, &visual, host_state);
+    }
     if let Some(overlay_spec) = overlay_opt {
         if !overlay_spec.open {
             return div().into_any_element();
@@ -543,6 +583,8 @@ fn render_node(
             "opacity" => visual.opacity = Some(val.clamp(0.0, 1.0)),
             "width" | "w" => layout.width = Some(LengthValue::Px(val.max(0.0))),
             "height" | "h" => layout.height = Some(LengthValue::Px(val.max(0.0))),
+            "top" | "y" => layout.top = Some(LengthValue::Px(val)),
+            "left" | "x" => layout.left = Some(LengthValue::Px(val)),
             "radius" | "borderRadius" => visual.radius = Some(val.max(0.0)),
             "padding" => layout.padding = Some([val.max(0.0); 4]),
             "borderWidth" => visual.border_width = Some(val.max(0.0)),
@@ -662,6 +704,46 @@ fn render_node(
     }
     if let Some(h) = layout.height {
         box_el = box_el.h(to_gpui_length(h));
+    }
+    if let Some(mw) = layout.min_width {
+        box_el.style().min_size.width = Some(to_gpui_length(mw));
+    }
+    if let Some(mw) = layout.max_width {
+        box_el.style().max_size.width = Some(to_gpui_length(mw));
+    }
+    if let Some(mh) = layout.min_height {
+        box_el.style().min_size.height = Some(to_gpui_length(mh));
+    }
+    if let Some(mh) = layout.max_height {
+        box_el.style().max_size.height = Some(to_gpui_length(mh));
+    }
+    if let Some(f) = layout.flex {
+        box_el.style().flex_grow = Some(f.max(0.0));
+        box_el.style().flex_shrink = Some(1.0);
+    }
+    if let Some(fg) = layout.flex_grow {
+        box_el.style().flex_grow = Some(fg.max(0.0));
+    }
+    if let Some(fs) = layout.flex_shrink {
+        box_el.style().flex_shrink = Some(fs.max(0.0));
+    }
+    if let Some(pos) = layout.position {
+        box_el.style().position = Some(match pos {
+            PositionProp::Relative => Position::Relative,
+            PositionProp::Absolute => Position::Absolute,
+        });
+    }
+    if let Some(t) = layout.top {
+        box_el.style().inset.top = Some(to_gpui_length(t));
+    }
+    if let Some(r) = layout.right {
+        box_el.style().inset.right = Some(to_gpui_length(r));
+    }
+    if let Some(b) = layout.bottom {
+        box_el.style().inset.bottom = Some(to_gpui_length(b));
+    }
+    if let Some(l) = layout.left {
+        box_el.style().inset.left = Some(to_gpui_length(l));
     }
     if let Some(gap) = layout.gap {
         box_el = box_el.gap(px(gap));
@@ -1156,6 +1238,162 @@ fn render_custom_paint(
     el.into_any_element()
 }
 
+fn parse_object_fit(attrs: &serde_json::Map<String, Value>) -> ObjectFit {
+    let raw = attrs
+        .get("objectFit")
+        .or_else(|| attrs.get("object_fit"))
+        .or_else(|| attrs.get("fit"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("cover");
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "contain" => ObjectFit::Contain,
+        "fill" => ObjectFit::Fill,
+        "scale-down" | "scale_down" | "scaledown" => ObjectFit::ScaleDown,
+        "none" => ObjectFit::None,
+        _ => ObjectFit::Cover,
+    }
+}
+
+fn decode_data_uri_image(src: &str) -> Option<Image> {
+    let rest = src.trim().strip_prefix("data:")?;
+    let (meta, payload) = rest.split_once(',')?;
+    if !meta.to_ascii_lowercase().contains(";base64") {
+        return None;
+    }
+    let mime = meta.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let format = match mime.as_str() {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,
+        "image/webp" => ImageFormat::Webp,
+        "image/gif" => ImageFormat::Gif,
+        "image/svg+xml" => ImageFormat::Svg,
+        "image/bmp" => ImageFormat::Bmp,
+        "image/tiff" => ImageFormat::Tiff,
+        "image/x-icon" | "image/vnd.microsoft.icon" => ImageFormat::Ico,
+        _ => return None,
+    };
+    let clean_b64: String = payload.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(clean_b64).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    Some(Image::from_bytes(format, bytes))
+}
+
+fn render_image_node(
+    node: &SceneNode,
+    layout: &cavetto_scene_mutation::contract::LayoutProps,
+    visual: &VisualProps,
+    host_state: Rc<RefCell<HostStateTable>>,
+) -> AnyElement {
+    let src = node
+        .attrs
+        .get("src")
+        .or_else(|| node.attrs.get("source"))
+        .or_else(|| node.attrs.get("uri"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    let alt = node
+        .attrs
+        .get("alt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Image")
+        .to_string();
+    let fit = parse_object_fit(&node.attrs);
+
+    let mut wrapper = div()
+        .id(ElementId::Name(SharedString::from(format!("img-wrap-{}", node.id))))
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(to_gpui_rgba(
+            visual
+                .background
+                .unwrap_or_else(|| RgbaColor::from_hex_u32(BG_SECONDARY_HEX, 1.0)),
+        ));
+    if let Some(w) = layout.width {
+        wrapper = wrapper.w(to_gpui_length(w));
+    } else {
+        wrapper = wrapper.w(px(40.0));
+    }
+    if let Some(h) = layout.height {
+        wrapper = wrapper.h(to_gpui_length(h));
+    } else {
+        wrapper = wrapper.h(px(40.0));
+    }
+    if let Some(rad) = visual.radius {
+        let len = gpui::AbsoluteLength::Pixels(px(rad));
+        wrapper.style().corner_radii = gpui::CornersRefinement {
+            top_left: Some(len),
+            top_right: Some(len),
+            bottom_right: Some(len),
+            bottom_left: Some(len),
+        };
+    }
+    if let Some(op) = visual.opacity {
+        wrapper = wrapper.opacity(op.clamp(0.0, 1.0));
+    }
+    if let Some(bc) = visual.border_color {
+        wrapper = wrapper.border_color(to_gpui_rgba(bc));
+    }
+    if let Some(bw) = visual.border_width {
+        if bw > 0.0 {
+            let len = gpui::AbsoluteLength::Pixels(px(bw));
+            wrapper.style().border_widths = gpui::EdgesRefinement {
+                top: Some(len),
+                right: Some(len),
+                bottom: Some(len),
+                left: Some(len),
+            };
+        }
+    }
+
+    let img_source: Option<ImageSource> = if src.starts_with("data:") {
+        decode_data_uri_image(src).map(|decoded| ImageSource::Image(Arc::new(decoded)))
+    } else if !src.is_empty() {
+        Some(ImageSource::from(SharedUri::from(src.to_string())))
+    } else {
+        None
+    };
+
+    if let Some(source) = img_source {
+        let alt_fb = alt.clone();
+        wrapper = wrapper.child(
+            img(source)
+                .object_fit(fit)
+                .w_full()
+                .h_full()
+                .with_fallback(move || {
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .child(alt_fb.clone())
+                        .into_any_element()
+                }),
+        );
+    } else {
+        wrapper = wrapper.child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_MUTED_HEX, 1.0)))
+                .child(alt),
+        );
+    }
+
+    wrapper
+        .child(bounds_probe(node.id, host_state))
+        .into_any_element()
+}
+
 fn render_overlay_scope(
     scene: &Scene,
     node: &SceneNode,
@@ -1298,3 +1536,31 @@ fn render_overlay_scope(
 
     deferred(presented).with_priority(priority).into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_data_uri_image_handles_png_and_rejects_bad_input() {
+        let png_b64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let decoded = decode_data_uri_image(png_b64).expect("valid png data uri should decode");
+        assert_eq!(decoded.format, ImageFormat::Png);
+
+        assert!(decode_data_uri_image("https://example.com/a.png").is_none());
+        assert!(decode_data_uri_image("data:text/plain;base64,aGVsbG8=").is_none());
+        assert!(decode_data_uri_image("data:image/png;base64,!!!invalid!!!").is_none());
+    }
+
+    #[test]
+    fn parse_object_fit_maps_expected_variants() {
+        let mut attrs = serde_json::Map::new();
+        attrs.insert("objectFit".to_string(), Value::String("contain".to_string()));
+        assert!(matches!(parse_object_fit(&attrs), ObjectFit::Contain));
+        attrs.insert("objectFit".to_string(), Value::String("scale-down".to_string()));
+        assert!(matches!(parse_object_fit(&attrs), ObjectFit::ScaleDown));
+        attrs.insert("objectFit".to_string(), Value::String("fill".to_string()));
+        assert!(matches!(parse_object_fit(&attrs), ObjectFit::Fill));
+    }
+}
+

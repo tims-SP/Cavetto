@@ -1,201 +1,546 @@
 import { createSignal, Show } from "solid-js";
-import * as UI from "../../packages/ui-kit/solid/index.jsx";
 import { themes } from "../../packages/ui-kit/tokens.js";
+import {
+  Button,
+  ButtonGroup,
+  Badge,
+  Card,
+  Alert,
+  AspectRatio,
+  Avatar,
+  Breadcrumb,
+  Empty,
+  Item,
+  Kbd,
+  Marker,
+  Progress,
+  Separator,
+  Skeleton,
+  Spinner,
+  Typography,
+  Direction,
+  Label,
+  Field,
+  Input,
+  Textarea,
+  InputGroup,
+  Checkbox,
+  Switch,
+  RadioGroup,
+  Slider,
+  Toggle,
+  ToggleGroup,
+  NativeSelect,
+  InputOTP,
+  Questionnaire,
+  Dialog,
+  AlertDialog,
+  Popover,
+  Tooltip,
+  DropdownMenu,
+  ContextMenu,
+  HoverCard,
+  Sheet,
+  Drawer,
+  Toast,
+  Accordion,
+  Collapsible,
+  Tabs,
+  Select,
+  Combobox,
+  Command,
+  Menubar,
+  NavigationMenu,
+  ScrollArea,
+  Sidebar,
+  Carousel,
+  Resizable,
+  Table,
+  DataTable,
+  Calendar,
+  DatePicker,
+  Pagination,
+  Chart,
+  Bubble,
+  CodeBlock,
+  Trace,
+  Message,
+  MessageScroller,
+  Attachment,
+  TitleBar,
+  Toolbar,
+  SplitPane,
+  StatusBar,
+  TreeView,
+  SafeArea,
+  TopBar,
+  BottomTabBar,
+  ActionSheet,
+  BottomSheet,
+  Animated,
+  Transition,
+  AnimatedPresence,
+} from "../../packages/ui-kit/solid/index.js";
 import { emitAnimation, findById, getRoot } from "../../shared/scene.js";
 
-export default function ShowcaseApp() {
+const SAMPLE_AVATAR_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAwklEQVR4nGNU11T7zzCAgGkgLR91AAMDAwMLOZqiS5Kxii/tmUuyWYzEJkJcluICxDqGqCgg1XJS9BB0ADmWk6IXrwMosZxYM3A6gBqWE2MWVgdQ03JCZg69cqAoJBGvfN+a+SSZhxECtAh+fGYPeBSMOmDUARgOIKdKJRZgM5vkcoDUfE4IDL4oYGCgTTTgMhNnCFDTEfjMwhsF1HAEITMIpgFKHEGMXqISITmOIFYP0a1iZDAgzXJagcFZDowoBwAAiFo38KLC+2EAAAAASUVORK5CYII=";
+
+export function UIKitShowcaseApp() {
   const [section, setSection] = createSignal("base");
-  const [checked, setChecked] = createSignal(false);
+  const [sliderVal, setSliderVal] = createSignal(65);
+  const [checked, setChecked] = createSignal(true);
   const [switched, setSwitched] = createSignal(true);
-  const [dialogOpen, setDialogOpen] = createSignal(false);
-  const [selected, setSelected] = createSignal("a");
-  const [sliderVal, setSliderVal] = createSignal(42);
+  const [radio, setRadio] = createSignal("gpui");
+  const [pressed, setPressed] = createSignal(true);
+  const [toggleMode, setToggleMode] = createSignal("grid");
+  const [nativeSel, setNativeSel] = createSignal("native");
+  const [inputTxt, setInputTxt] = createSignal("Cavetto 79");
+  const [textareaTxt, setTextareaTxt] = createSignal("Cross-platform GPUI scene tree");
+  const [otpVal, setOtpVal] = createSignal("842910");
+  const [colTab, setColTab] = createSignal("a");
+  const [selVal, setSelVal] = createSignal("s1");
+  const [carouselIdx, setCarouselIdx] = createSignal(0);
   const [page, setPage] = createSignal(1);
-  const [springExpanded, setSpringExpanded] = createSignal(false);
+  const [day, setDay] = createSignal(7);
+  const [dateVal, setDateVal] = createSignal(12);
+  const [attachedFile, setAttachedFile] = createSignal("theme-tokens.json");
+
+  // Overlays state (all 10 interactive)
+  const [dialogOpen, setDialogOpen] = createSignal(false);
+  const [alertOpen, setAlertOpen] = createSignal(false);
+  const [popoverOpen, setPopoverOpen] = createSignal(false);
+  const [tooltipOpen, setTooltipOpen] = createSignal(false);
+  const [hoverOpen, setHoverOpen] = createSignal(false);
+  const [dropdownOpen, setDropdownOpen] = createSignal(false);
+  const [contextOpen, setContextOpen] = createSignal(false);
+  const [sheetOpen, setSheetOpen] = createSignal(false);
+  const [drawerOpen, setDrawerOpen] = createSignal(false);
+  const [toastOpen, setToastOpen] = createSignal(false);
+  const [lastOverlayEvent, setLastOverlayEvent] = createSignal("none");
+
+  // Desktop & Mobile companions state
+  const [windowAction, setWindowAction] = createSignal("normal");
+  const [activeTool, setActiveTool] = createSignal("inspect");
+  const [splitRatio, setSplitRatio] = createSignal(0.45);
+  const [treeExpanded, setTreeExpanded] = createSignal(["src"]);
+  const [treeSelected, setTreeSelected] = createSignal("renderer");
+  const [mobileTab, setMobileTab] = createSignal("home");
+  const [mobileBackCount, setMobileBackCount] = createSignal(0);
+  const [actionSheetOpen, setActionSheetOpen] = createSignal(false);
+  const [bottomSheetOpen, setBottomSheetOpen] = createSignal(false);
+
+  // Motion Lab state
+  const [springWide, setSpringWide] = createSignal(false);
+  const [animatedWide, setAnimatedWide] = createSignal(false);
+  const [transitionShown, setTransitionShown] = createSignal(true);
+  const [presenceShown, setPresenceShown] = createSignal(true);
+  const [tweenState, setTweenState] = createSignal("idle");
+
+  const runTweenAction = (op) => {
+    const node = findById(getRoot(), "showcase-tween-box");
+    if (!node) return;
+    setTweenState(op);
+    if (op === "start") {
+      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "start");
+    } else if (op === "pause") {
+      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "pause");
+    } else if (op === "resume") {
+      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "resume");
+    } else if (op === "finish") {
+      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "finish");
+    } else if (op === "cancel") {
+      emitAnimation(node, "showcase-tween-width", "width", 110, 260, 1200, "linear", "cancel");
+    }
+  };
 
   return (
-    <UI.ScrollArea id="uikit-showcase-root" height={780} width={1240} textRenderingMode="subpixel">
-      <column gap={12} padding={16} background={themes.dark.background} color={themes.dark.foreground}>
-        <row justify="between" align="center" gap={8}>
-          <UI.Typography id="uikit-title" variant="h2">Cavetto UI Kit 66-Component WebGL2 Showcase</UI.Typography>
-          <UI.ButtonGroup id="showcase-tabs-btns">
-            <UI.Button id="tab-base-btn" size="sm" onClick={() => setSection("base")}>Base & Inputs</UI.Button>
-            <UI.Button id="tab-overlays-btn" size="sm" onClick={() => setSection("overlays")}>Overlays & Data</UI.Button>
-            <UI.Button id="showcase-open-dialog-btn" size="sm" variant="secondary" onClick={() => setDialogOpen(true)}>
-              Open Showcase Dialog
-            </UI.Button>
-          </UI.ButtonGroup>
-        </row>
+    <column id="uikit-showcase-root" padding={14} gap={10} width="100%" height="100%">
+      <TitleBar
+        id="showcase-shell-titlebar"
+        title="Cavetto UI Kit Showcase (79 Components)"
+        subtitle="GPUI Host Renderer · Design System P1 · Motion M0"
+        showControls={true}
+        onMinimize={() => setWindowAction("minimized")}
+        onMaximize={() => setWindowAction("maximized")}
+        onClose={() => setWindowAction("closed-ignored")}
+      >
+        <Badge id="showcase-count-badge" variant="secondary">79/79</Badge>
+      </TitleBar>
 
-        <UI.Badge id="showcase-section-badge">{`section:${section()} checked:${checked()} selected:${selected()}`}</UI.Badge>
+      <row id="showcase-nav-row" gap={6} align="center">
+        <Button id="tab-base-btn" variant={section() === "base" ? "default" : "outline"} size="sm" onClick={() => setSection("base")}>Base & Inputs</Button>
+        <Button id="tab-collections-btn" variant={section() === "collections" ? "default" : "outline"} size="sm" onClick={() => setSection("collections")}>Collections & Data</Button>
+        <Button id="tab-overlays-btn" variant={section() === "overlays" ? "default" : "outline"} size="sm" onClick={() => setSection("overlays")}>Overlays (10)</Button>
+        <Button id="tab-desktop-btn" variant={section() === "desktop" ? "default" : "outline"} size="sm" onClick={() => setSection("desktop")}>Desktop & Mobile (10)</Button>
+        <Button id="tab-motion-btn" variant={section() === "motion" ? "default" : "outline"} size="sm" onClick={() => setSection("motion")}>Motion Lab (3)</Button>
+      </row>
 
-        <Show when={section() === "base"}>
-          <column id="showcase-base-panel" gap={8}>
-            <UI.Alert id="uk-alert" title="66-Component Parity">Rendered in Chrome gpui_web WASM</UI.Alert>
-            <UI.Card id="uk-card" title="Base & Inputs">
-              <row gap={8}>
-                <UI.Button id="uk-btn" onClick={() => setChecked((v) => !v)}>Button</UI.Button>
-                <UI.Checkbox id="uk-checkbox" label="Agree" checked={checked()} onCheckedChange={setChecked} />
-                <UI.Switch id="uk-switch" label="Enabled" checked={switched()} onCheckedChange={setSwitched} />
-                <UI.Toggle id="uk-toggle" pressed={checked()} onPressedChange={setChecked}>Toggle</UI.Toggle>
-                <UI.ToggleGroup id="uk-togglegroup" items={[{ value: "a", label: "A" }, { value: "b", label: "B" }]} value={selected()} onValueChange={setSelected} />
-              </row>
-              <row gap={8}>
-                <UI.AspectRatio id="uk-aspect" ratio={16 / 9}><UI.Avatar id="uk-avatar" fallback="GP" /></UI.AspectRatio>
-                <UI.Breadcrumb id="uk-breadcrumb" items={[{ label: "Home" }, { label: "UIKit" }]} />
-                <UI.Empty id="uk-empty" title="EmptyState" />
-                <UI.Item id="uk-item" label="ListItem" />
-                <UI.Kbd id="uk-kbd">Ctrl+K</UI.Kbd>
-                <UI.Marker id="uk-marker" label="v1" />
-                <UI.Progress id="uk-progress" value={66} />
-                <UI.Separator id="uk-separator" />
-                <UI.Skeleton id="uk-skeleton" />
-                <UI.Spinner id="uk-spinner" />
-                <UI.Direction id="uk-direction" dir="ltr"><UI.Label id="uk-label">Label</UI.Label></UI.Direction>
-              </row>
-              <row gap={8}>
-                <UI.Field id="uk-field" label="Input Field">
-                  <UI.InputGroup id="uk-inputgroup" prefix="$" suffix=".00">
-                    <UI.Input id="uk-input" value="100" placeholder="Amount" />
-                  </UI.InputGroup>
-                </UI.Field>
-                <UI.Textarea id="uk-textarea" value="Notes" />
-                <UI.RadioGroup id="uk-radiogroup" options={[{ value: "a", label: "Opt A" }, { value: "b", label: "Opt B" }]} value={selected()} onValueChange={setSelected} />
-                <UI.Slider id="uk-slider" value={sliderVal()} onValueChange={setSliderVal} />
-                <UI.NativeSelect id="uk-nativeselect" options={[{ value: "a", label: "Opt A" }]} value={selected()} onValueChange={setSelected} />
-                <UI.InputOTP id="uk-inputotp" length={4} value="1234" />
-                <UI.Questionnaire id="uk-questionnaire" title="Survey" questions={[{ id: "q1", prompt: "Ready?" }]} />
-              </row>
-            </UI.Card>
-          </column>
-        </Show>
+      <scroll id="showcase-scroll-body" flex={1} width="100%">
+        <column gap={10} padding={[4, 4, 8, 4]}>
+          <Show when={section() === "base"}>
+            <column id="showcase-base-panel" gap={10}>
+              <Card id="showcase-base-card" title="Base Primitives (18)" description="Avatar (PNG + fallback), Slider, Spinner, Skeleton, Badges & Surfaces">
+                <row gap={10} align="center">
+                  <Avatar id="showcase-avatar-img" src={SAMPLE_AVATAR_PNG} alt="Cavetto Avatar" size={40} />
+                  <Avatar id="showcase-avatar-fallback" fallback="CV" size={36} />
+                  <Badge id="showcase-badge-default">Sage Token</Badge>
+                  <Badge id="showcase-badge-destructive" variant="destructive">Alert Token</Badge>
+                  <Marker id="showcase-marker" />
+                  <Kbd id="showcase-kbd">Ctrl+K</Kbd>
+                  <Spinner id="showcase-spinner" label="Live Pulse" />
+                  <Skeleton id="showcase-skeleton" width={120} height={16} />
+                </row>
+                <row gap={8} align="center">
+                  <ButtonGroup id="showcase-btn-group">
+                    <Button id="showcase-btn-primary">Primary</Button>
+                    <Button id="showcase-btn-secondary" variant="secondary">Secondary</Button>
+                    <Button id="showcase-btn-outline" variant="outline">Outline</Button>
+                    <Button id="showcase-btn-destructive" variant="destructive">Delete</Button>
+                  </ButtonGroup>
+                  <AspectRatio id="showcase-aspect" width={120} ratio={2}>
+                    <panel background={themes.dark.secondary} padding={6}><label fontSize={11}>2:1 Ratio</label></panel>
+                  </AspectRatio>
+                </row>
+                <Breadcrumb id="showcase-breadcrumb" items={[{ label: "Cavetto" }, { label: "UI Kit" }, { label: "79" }]} />
+                <Alert id="showcase-alert" title="Architectural Graphite">Theme parity locked to Design System P1 tokens.</Alert>
+                <row gap={8} align="center">
+                  <Typography id="showcase-typography" variant="h3">Progress: {sliderVal()}%</Typography>
+                  <Progress id="showcase-progress" value={sliderVal()} width={180} />
+                </row>
+                <Separator id="showcase-separator" />
+                <Direction id="showcase-direction" dir="row">
+                  <Item id="showcase-item" label="Item Entry" />
+                  <Empty id="showcase-empty" title="Empty Slot" description="Nominal state" />
+                </Direction>
+              </Card>
 
-        <Show when={section() === "overlays"}>
-          <column id="showcase-overlays-panel" gap={8}>
-            <UI.Tabs
-              id="uk-tabs"
-              value="t1"
-              items={[
-                { value: "t1", label: "Collections", content: <UI.Collapsible id="uk-collapsible" title="More" open={true}><UI.Accordion id="uk-accordion" items={[{ value: "1", title: "One", content: "Content 1" }]} /></UI.Collapsible> },
-                { value: "t2", label: "Navigation", content: <UI.NavigationMenu id="uk-nav" items={[{ label: "Docs", href: "/docs" }]} /> },
-              ]}
-            />
-            <row gap={8}>
-              <UI.Select id="uk-select" options={[{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }]} value={selected()} onValueChange={setSelected} />
-              <UI.Combobox id="uk-combobox" options={[{ value: "a", label: "Alpha" }]} value={selected()} onValueChange={setSelected} />
-              <UI.Command id="uk-command" items={[{ label: "Run Check" }]} />
-              <UI.Menubar id="uk-menubar" menus={[{ label: "File" }]} />
-            </row>
-            <row gap={8}>
-              <UI.Sidebar id="uk-sidebar"><UI.Label>Side</UI.Label></UI.Sidebar>
-              <UI.Carousel id="uk-carousel" items={[<UI.Label>Slide 1</UI.Label>]} />
-              <UI.Resizable id="uk-resizable" left={<UI.Label>L</UI.Label>} right={<UI.Label>R</UI.Label>} />
-            </row>
-            <UI.Table id="uk-table" columns={[{ key: "k", header: "Key" }]} rows={[{ k: "row1" }]} />
-            <UI.DataTable id="uk-datatable" columns={[{ key: "k", header: "Data" }]} rows={[{ id: "d1", k: "val1" }]} />
-            <row gap={8}>
-              <UI.Calendar id="uk-calendar" selectedDay={4} />
-              <UI.DatePicker id="uk-datepicker" value={4} />
-              <UI.Pagination id="uk-pagination" page={page()} totalPages={3} onPageChange={setPage} />
-              <UI.Chart id="uk-chart" title="Frames" series={[{ label: "t", value: 12 }]} />
-            </row>
-            <row gap={8}>
-              <UI.Bubble id="uk-bubble">Hello</UI.Bubble>
-              <UI.CodeBlock id="uk-codeblock">{"const x = 1;"}</UI.CodeBlock>
-              <UI.Trace id="uk-trace" spans={[{ id: "s1", name: "render", status: "ok" }]} />
-              <UI.Message id="uk-message" role="assistant">Done</UI.Message>
-              <UI.MessageScroller id="uk-msgscroller"><UI.Attachment id="uk-attachment" name="log.json" /></UI.MessageScroller>
-            </row>
-            <UI.Popover id="uk-popover" open={false} trigger={<UI.Button size="sm">Pop</UI.Button>}><UI.Label>P</UI.Label></UI.Popover>
-            <UI.Tooltip id="uk-tooltip" open={false} content="Tip"><UI.Button size="sm">Hover</UI.Button></UI.Tooltip>
-            <UI.DropdownMenu id="uk-dropdown" open={false} items={[]} trigger={<UI.Button size="sm">Menu</UI.Button>} />
-            <UI.ContextMenu id="uk-contextmenu" open={false} items={[]} trigger={<UI.Button size="sm">Ctx</UI.Button>} />
-            <UI.HoverCard id="uk-hovercard" open={false} trigger={<UI.Button size="sm">HC</UI.Button>}><UI.Label>H</UI.Label></UI.HoverCard>
-            <UI.AlertDialog id="uk-alertdialog" open={false} title="Alert"><UI.Label>A</UI.Label></UI.AlertDialog>
-            <UI.Sheet id="uk-sheet" open={false}><UI.Label>S</UI.Label></UI.Sheet>
-            <UI.Drawer id="uk-drawer" open={false}><UI.Label>D</UI.Label></UI.Drawer>
-            <UI.Toast id="uk-toast" open={false} title="T" />
-          </column>
-        </Show>
+              <Card id="showcase-inputs-card" title="Form Inputs (14)" description="Visual Slider track/thumb, Checkbox, Switch, RadioGroup, OTP, Textarea">
+                <Questionnaire id="showcase-questionnaire" title="Interactive Form Controls">
+                  <Field id="showcase-field" label="Project Name" description="Single-line input + InputGroup">
+                    <InputGroup id="showcase-input-group" prefix="@" suffix=".ui">
+                      <Input id="showcase-input" value={inputTxt()} onInput={setInputTxt} />
+                    </InputGroup>
+                  </Field>
+                  <Label id="showcase-label">Notes & Multiline Textarea</Label>
+                  <Textarea id="showcase-textarea" value={textareaTxt()} height={64} onInput={setTextareaTxt} />
+                  <row gap={12} align="center">
+                    <Checkbox id="showcase-checkbox" label="Enable GPUI" checked={checked()} onCheckedChange={setChecked} />
+                    <Switch id="showcase-switch" label="Strict Mode" checked={switched()} onCheckedChange={setSwitched} />
+                    <Toggle id="showcase-toggle" pressed={pressed()} onPressedChange={setPressed}>Pinned</Toggle>
+                    <ToggleGroup id="showcase-toggle-group" items={[{ value: "grid", label: "Grid" }, { value: "list", label: "List" }]} value={toggleMode()} onValueChange={setToggleMode} />
+                  </row>
+                  <row gap={12} align="center">
+                    <Slider id="showcase-slider" value={sliderVal()} min={0} max={100} step={5} onValueChange={setSliderVal} />
+                    <InputOTP id="showcase-otp" value={otpVal()} onChange={setOtpVal} />
+                  </row>
+                  <row gap={14} align="center">
+                    <RadioGroup id="showcase-radio" options={[{ value: "gpui", label: "GPUI Host" }, { value: "wasm", label: "WebGL2 WASM" }]} value={radio()} onValueChange={setRadio} />
+                    <NativeSelect id="showcase-native-select" options={[{ value: "native", label: "Native" }, { value: "web", label: "Web Preview" }]} value={nativeSel()} onValueChange={setNativeSel} />
+                  </row>
+                </Questionnaire>
+              </Card>
+            </column>
+          </Show>
 
-        <column
-          id="p0-surface-card"
-          gap={8}
-          padding={14}
-          radius={6}
-          borderWidth={1}
-          borderColor={themes.dark.border}
-          gradient={{ angle: 135, colors: ["#272926", "#313C34"] }}
-          boxShadow={{ color: "rgba(0,0,0,0.45)", offsetY: 6, blurRadius: 16 }}
-        >
-          <row gap={8} align="center">
-            <label fontSize={14} fontWeight="semibold">Cavetto Rendering P0 · Motion M0 · Focus P2</label>
-            <UI.Button
-              id="m0-toggle-btn"
-              size="sm"
-              tabIndex={0}
-              onClick={() => {
-                const next = !springExpanded();
-                setSpringExpanded(next);
-                const boxNode = findById(getRoot(), "m0-spring-box");
-                if (boxNode) {
-                  emitAnimation(
-                    boxNode,
-                    "spring-w",
-                    "width",
-                    next ? 140 : 340,
-                    next ? 340 : 140,
-                    0,
-                    "spring",
-                    "start",
-                    { stiffness: 220, damping: 18, mass: 1 }
-                  );
-                }
-              }}
-            >
-              {springExpanded() ? "Collapse Spring Bar" : "Expand Spring Bar"}
-            </UI.Button>
-          </row>
-          <panel
-            id="m0-spring-box"
-            width={140}
-            height={14}
-            radius={4}
-            background={themes.dark.primary}
-          />
-          <custom_paint
-            id="p0-vector-canvas"
-            width={420}
-            height={78}
-            paintCommands={[
-              { kind: "rect", x: 0, y: 0, w: 420, h: 78, color: { r: 0.12, g: 0.13, b: 0.12, a: 1.0 }, radius: 4 },
-              { kind: "line", x1: 14, y1: 60, x2: 406, y2: 60, width: 1.5, color: { r: 0.27, g: 0.28, b: 0.25, a: 1.0 } },
-              {
-                kind: "path",
-                fill: false,
-                stroke_width: 2.5,
-                color: { r: 0.51, g: 0.616, b: 0.537, a: 1.0 },
-                ops: [
-                  { op: "move_to", x: 18, y: 56 },
-                  { op: "curve_to", x: 180, y: 24, cx: 95, cy: 12 },
-                  { op: "curve_to", x: 396, y: 18, cx: 280, cy: 52 },
-                ],
-              },
-              { kind: "text", x: 16, y: 12, text: "Vector Path + Text Rendering (P0)", size: 12, color: { r: 0.957, g: 0.945, b: 0.918, a: 1.0 } },
-            ]}
-          />
+          <Show when={section() === "collections"}>
+            <column id="showcase-collections-panel" gap={10}>
+              <Card id="showcase-collections-card" title="Collections & Navigation (10)" description="Menubar, NavigationMenu, Tabs, Accordion, Collapsible, Select, Combobox, Command, Sidebar, ScrollArea">
+                <row gap={8} align="center">
+                  <Menubar id="showcase-menubar" menus={[{ label: "File" }, { label: "Edit" }, { label: "View" }]} />
+                  <NavigationMenu id="showcase-navmenu" items={[{ label: "Docs" }, { label: "Bench" }]} />
+                </row>
+                <row gap={10}>
+                  <Sidebar id="showcase-sidebar" width={160}>
+                    <label fontWeight="semibold">Sidebar Nav</label>
+                    <Collapsible id="showcase-collapsible" title="Advanced">{<label fontSize={11}>Collapsible Body</label>}</Collapsible>
+                    <Accordion id="showcase-accordion" defaultValue="a1" items={[{ value: "a1", title: "Spec Section", content: "Token verified" }]} />
+                  </Sidebar>
+                  <column flex={1} gap={8}>
+                    <Tabs id="showcase-tabs" value={colTab()} onValueChange={setColTab} items={[{ value: "a", label: "Tab Alpha", content: <label>Alpha Panel</label> }, { value: "b", label: "Tab Beta", content: <label>Beta Panel</label> }]} />
+                    <row gap={8}>
+                      <Select id="showcase-select" options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} value={selVal()} onValueChange={setSelVal} />
+                      <Combobox id="showcase-combobox" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={selVal()} onValueChange={setSelVal} />
+                    </row>
+                    <Command id="showcase-command" items={[{ label: "Run Diagnostics" }, { label: "Capture PNG" }]} />
+                    <ScrollArea id="showcase-scrollarea" height={56}>
+                      <label>Scrollable region row 1 · row 2 · row 3</label>
+                    </ScrollArea>
+                  </column>
+                </row>
+              </Card>
+
+              <Card id="showcase-data-card" title="Data & Content (14)" description="Table, DataTable (virtual_list), Carousel, Resizable, Calendar, DatePicker, Pagination, Chart, Messages">
+                <row gap={8}>
+                  <Carousel id="showcase-carousel" index={carouselIdx()} onIndexChange={setCarouselIdx} items={[<label>Slide 1</label>, <label>Slide 2</label>]} />
+                  <Resizable id="showcase-resizable" left={<label>Left Pane</label>} right={<label>Right Pane</label>} />
+                </row>
+                <Table id="showcase-table" columns={[{ key: "k", header: "Key" }, { key: "v", header: "Status" }]} rows={[{ k: "WGPU", v: "OK" }, { k: "OPFS", v: "OK" }]} />
+                <DataTable id="showcase-datatable" columns={[{ key: "id", header: "ID" }, { key: "comp", header: "Component" }]} rows={[{ id: "1", comp: "VirtualList" }, { id: "2", comp: "CustomPaint" }]} />
+                <row gap={8} align="center">
+                  <Calendar id="showcase-calendar" selectedDay={day()} onSelectDay={setDay} />
+                  <DatePicker id="showcase-datepicker" value={dateVal()} onChange={setDateVal} />
+                  <Pagination id="showcase-pagination" page={page()} totalPages={5} onPageChange={setPage} />
+                </row>
+                <Chart id="showcase-chart" values={[28, 64, 48, 88, 72]} />
+                <row gap={8}>
+                  <Message id="showcase-message" author="Agent" text="79 components verified." />
+                  <Bubble id="showcase-bubble" text="Pipeline steady." />
+                  <CodeBlock id="showcase-codeblock" code="cavetto-dev capture --out proof.png" />
+                  <Trace id="showcase-trace" spans={[{ name: "scene.commit", status: "ok" }]} />
+                  <MessageScroller id="showcase-msgscroller" height={48}><label>Transcript ready</label></MessageScroller>
+                  <Attachment id="showcase-attachment" fileName={attachedFile()} onPick={() => setAttachedFile("updated.json")} />
+                </row>
+              </Card>
+            </column>
+          </Show>
+
+          <Show when={section() === "overlays"}>
+            <column id="showcase-overlays-panel" gap={10}>
+              <Card title="Interactive Overlay Surface Suite (10/10 Live Controls)" description={`Last overlay event: ${lastOverlayEvent()}`}>
+                <row gap={8} align="center">
+                  <Button id="showcase-open-dialog-btn" onClick={() => setDialogOpen(true)}>Dialog</Button>
+                  <Button id="showcase-open-alert-btn" variant="destructive" onClick={() => setAlertOpen(true)}>AlertDialog</Button>
+                  <Button id="showcase-open-popover-btn" variant="secondary" onClick={() => setPopoverOpen((v) => !v)}>Popover</Button>
+                  <Button id="showcase-open-tooltip-btn" variant="outline" onClick={() => setTooltipOpen((v) => !v)}>Tooltip</Button>
+                  <Button id="showcase-open-hovercard-btn" variant="outline" onClick={() => setHoverOpen((v) => !v)}>HoverCard</Button>
+                </row>
+                <row gap={8} align="center">
+                  <Button id="showcase-open-dropdown-btn" variant="secondary" onClick={() => setDropdownOpen((v) => !v)}>DropdownMenu</Button>
+                  <Button id="showcase-open-contextmenu-btn" variant="outline" onClick={() => setContextOpen((v) => !v)}>ContextMenu</Button>
+                  <Button id="showcase-open-sheet-btn" onClick={() => setSheetOpen(true)}>Sheet</Button>
+                  <Button id="showcase-open-drawer-btn" variant="secondary" onClick={() => setDrawerOpen(true)}>Drawer</Button>
+                  <Button id="showcase-open-toast-btn" variant="outline" onClick={() => setToastOpen((v) => !v)}>Toast</Button>
+                </row>
+              </Card>
+
+              <Dialog id="showcase-dialog" open={dialogOpen()} title="UI Kit Modal Dialog" description="Focus trapped, Esc or Close dismisses" onOpenChange={(o) => { setDialogOpen(o); setLastOverlayEvent(`dialog:${o}`); }}>
+                <Button id="showcase-close-dialog-btn" onClick={() => { setDialogOpen(false); setLastOverlayEvent("dialog:closed"); }}>Close Dialog</Button>
+              </Dialog>
+              <AlertDialog id="showcase-alert-dialog" open={alertOpen()} title="Confirm Action" description="Destructive alert modal verification" onOpenChange={(o) => { setAlertOpen(o); setLastOverlayEvent(`alert:${o}`); }}>
+                <row gap={8}>
+                  <Button id="showcase-alert-confirm-btn" variant="destructive" onClick={() => { setAlertOpen(false); setLastOverlayEvent("alert:confirmed"); }}>Confirm</Button>
+                  <Button id="showcase-alert-cancel-btn" variant="outline" onClick={() => { setAlertOpen(false); setLastOverlayEvent("alert:cancelled"); }}>Cancel</Button>
+                </row>
+              </AlertDialog>
+              <Popover id="showcase-popover" open={popoverOpen()} anchorRef="showcase-open-popover-btn" onOpenChange={setPopoverOpen}>
+                <column gap={6}>
+                  <label>Anchored Popover Content</label>
+                  <Button id="showcase-close-popover-btn" size="sm" onClick={() => setPopoverOpen(false)}>Done</Button>
+                </column>
+              </Popover>
+              <Tooltip id="showcase-tooltip" open={tooltipOpen()} anchorRef="showcase-open-tooltip-btn" content="GPUI Anchored Tooltip" onOpenChange={setTooltipOpen} />
+              <HoverCard id="showcase-hovercard" open={hoverOpen()} anchorRef="showcase-open-hovercard-btn" onOpenChange={setHoverOpen}>
+                <column gap={4}>
+                  <label fontWeight="semibold">Cavetto Runtime Card</label>
+                  <Button id="showcase-close-hovercard-btn" size="sm" onClick={() => setHoverOpen(false)}>Close Card</Button>
+                </column>
+              </HoverCard>
+              <DropdownMenu id="showcase-dropdown" open={dropdownOpen()} anchorRef="showcase-open-dropdown-btn" onOpenChange={setDropdownOpen} items={[{ label: "Inspect Tree", onSelect: () => setLastOverlayEvent("dropdown:inspect") }, { label: "Reload App", onSelect: () => setLastOverlayEvent("dropdown:reload") }]} />
+              <ContextMenu id="showcase-contextmenu" open={contextOpen()} anchorRef="showcase-open-contextmenu-btn" onOpenChange={setContextOpen} items={[{ label: "Copy Node ID", onSelect: () => setLastOverlayEvent("context:copy") }, { label: "Close Menu", onSelect: () => setContextOpen(false) }]} />
+              <Sheet id="showcase-sheet" open={sheetOpen()} onOpenChange={setSheetOpen}>
+                <column gap={8} padding={8}>
+                  <label fontWeight="semibold">Inspector Sheet Surface</label>
+                  <Button id="showcase-close-sheet-btn" onClick={() => setSheetOpen(false)}>Close Sheet</Button>
+                </column>
+              </Sheet>
+              <Drawer id="showcase-drawer" open={drawerOpen()} onOpenChange={setDrawerOpen}>
+                <column gap={8} padding={8}>
+                  <label fontWeight="semibold">Navigation Drawer Surface</label>
+                  <Button id="showcase-close-drawer-btn" onClick={() => setDrawerOpen(false)}>Close Drawer</Button>
+                </column>
+              </Drawer>
+              <Toast id="showcase-toast" open={toastOpen()} title="Saved Snapshot" description="Non-modal Toast overlay rendered cleanly" action={<Button id="showcase-close-toast-btn" size="sm" onClick={() => setToastOpen(false)}>Dismiss</Button>} />
+            </column>
+          </Show>
+
+          <Show when={section() === "desktop"}>
+            <column id="showcase-desktop-mobile-panel" gap={10}>
+              <Card id="showcase-desktop-card" title="Desktop Companion Components (5)" description={`Window: ${windowAction()} | Tool: ${activeTool()} | Split: ${splitRatio()} | Node: ${treeSelected()}`}>
+                <Toolbar
+                  id="showcase-toolbar"
+                  items={[
+                    { id: "tool-inspect-btn", label: "Inspect", active: activeTool() === "inspect", onSelect: () => setActiveTool("inspect") },
+                    { id: "tool-measure-btn", label: "Measure", active: activeTool() === "measure", onSelect: () => setActiveTool("measure") },
+                    { id: "tool-capture-btn", label: "Capture", active: activeTool() === "capture", onSelect: () => setActiveTool("capture") },
+                  ]}
+                />
+                <SplitPane
+                  id="showcase-splitpane"
+                  ratio={splitRatio()}
+                  onRatioChange={setSplitRatio}
+                  height={150}
+                  left={
+                    <TreeView
+                      id="showcase-treeview"
+                      items={[
+                        { id: "src", label: "crates/", children: [{ id: "renderer", label: "renderer.rs" }, { id: "host_state", label: "host_state.rs" }] },
+                        { id: "docs", label: "docs/" },
+                      ]}
+                      expandedIds={treeExpanded()}
+                      selectedId={treeSelected()}
+                      onSelect={setTreeSelected}
+                      onToggle={(nid) => setTreeExpanded((prev) => prev.includes(nid) ? prev.filter((x) => x !== nid) : [...prev, nid])}
+                    />
+                  }
+                  right={
+                    <column gap={6}>
+                      <label fontWeight="semibold">Detail Pane ({treeSelected()})</label>
+                      <label fontSize={12} color={themes.dark.mutedForeground}>Ratio: {splitRatio()}</label>
+                    </column>
+                  }
+                />
+              </Card>
+
+              <Card id="showcase-mobile-card" title="Mobile Companion Components (5)" description={`Tab: ${mobileTab()} | Back presses: ${mobileBackCount()}`}>
+                <SafeArea id="showcase-safearea" top={10} bottom={10} left={10} right={10}>
+                  <TopBar id="showcase-topbar" title="Mobile Workspace" subtitle={`Tab: ${mobileTab()}`} canGoBack={true} onBack={() => setMobileBackCount((n) => n + 1)} />
+                  <row gap={8} padding={[6, 0, 6, 0]}>
+                    <Button id="showcase-open-actionsheet-btn" variant="secondary" onClick={() => setActionSheetOpen(true)}>Open ActionSheet</Button>
+                    <Button id="showcase-open-bottomsheet-btn" onClick={() => setBottomSheetOpen(true)}>Open BottomSheet</Button>
+                  </row>
+                  <BottomTabBar
+                    id="showcase-bottomtabbar"
+                    activeId={mobileTab()}
+                    onChange={setMobileTab}
+                    items={[
+                      { id: "home", label: "Home" },
+                      { id: "feed", label: "Feed", badge: 3 },
+                      { id: "profile", label: "Profile" },
+                    ]}
+                  />
+                </SafeArea>
+              </Card>
+
+              <ActionSheet
+                id="showcase-actionsheet"
+                open={actionSheetOpen()}
+                title="Share Artifact"
+                description="Choose export target"
+                onOpenChange={setActionSheetOpen}
+                actions={[
+                  { id: "showcase-actionsheet-export", label: "Export PNG", onSelect: () => setLastOverlayEvent("actionsheet:export") },
+                  { id: "showcase-actionsheet-delete", label: "Reset", variant: "destructive", onSelect: () => setLastOverlayEvent("actionsheet:reset") },
+                ]}
+              />
+              <BottomSheet id="showcase-bottomsheet" open={bottomSheetOpen()} title="Device Inspector Sheet" description="Mobile bottom sheet with drag handle" onOpenChange={setBottomSheetOpen}>
+                <label>Sheet metrics synchronized with Host Bounds.</label>
+              </BottomSheet>
+            </column>
+          </Show>
+
+          <Show when={section() === "motion"}>
+            <column id="showcase-motion-panel" gap={10}>
+              <panel
+                id="p0-surface-card"
+                padding={12}
+                radius={8}
+                gradient={{ angle: 135, from: { color: "#272926", percentage: 0 }, to: { color: "#1F2622", percentage: 1 } }}
+                borderColor="#829D89"
+                borderWidth={1}
+                boxShadow={[{ color: "#00000088", offsetX: 0, offsetY: 6, blurRadius: 16, spreadRadius: 0 }]}
+                gap={8}
+              >
+                <label fontSize={14} fontWeight="bold" textRenderingMode="subpixel">
+                  Rendering P0 & Motion M0 Lab
+                </label>
+
+                <row gap={8} align="center">
+                  <Button id="showcase-animated-toggle-btn" onClick={() => setAnimatedWide((w) => !w)}>
+                    Toggle Animated ({animatedWide() ? "240px" : "120px"})
+                  </Button>
+                  <Button
+                    id="m0-spring-toggle-btn"
+                    variant="secondary"
+                    onClick={() => {
+                      const next = !springWide();
+                      setSpringWide(next);
+                      const box = findById(getRoot(), "m0-spring-box");
+                      if (box) {
+                        emitAnimation(box, "spring-width", "width", next ? 96 : 220, next ? 220 : 96, 0, "spring", "start", { stiffness: 220, damping: 18, mass: 1 });
+                      }
+                    }}
+                  >
+                    Retarget Spring
+                  </Button>
+                  <Button id="showcase-transition-toggle-btn" variant="outline" onClick={() => setTransitionShown((s) => !s)}>
+                    Transition: {transitionShown() ? "Visible" : "Hidden"}
+                  </Button>
+                  <Button id="showcase-presence-toggle-btn" variant="outline" onClick={() => setPresenceShown((s) => !s)}>
+                    Presence: {presenceShown() ? "In" : "Out"}
+                  </Button>
+                </row>
+
+                <row gap={10} align="center">
+                  <Animated
+                    id="showcase-animated-box"
+                    prop="width"
+                    from={120}
+                    value={animatedWide() ? 240 : 120}
+                    easing="spring"
+                    spring={{ stiffness: 210, damping: 20, mass: 1 }}
+                    height={28}
+                    radius={6}
+                    background="#829D89"
+                    padding={4}
+                  >
+                    <label color="#1B1C1A" fontWeight="bold">Animated Box</label>
+                  </Animated>
+                  <panel id="m0-spring-box" width={96} height={28} radius={6} background="#D6A477" padding={4}>
+                    <label color="#1B1C1A" fontWeight="semibold">Spring</label>
+                  </panel>
+                </row>
+
+                <row gap={8} align="center">
+                  <Button id="showcase-tween-start-btn" size="sm" onClick={() => runTweenAction("start")}>Start Tween</Button>
+                  <Button id="showcase-tween-pause-btn" size="sm" variant="secondary" onClick={() => runTweenAction("pause")}>Pause</Button>
+                  <Button id="showcase-tween-resume-btn" size="sm" variant="secondary" onClick={() => runTweenAction("resume")}>Resume</Button>
+                  <Button id="showcase-tween-finish-btn" size="sm" variant="outline" onClick={() => runTweenAction("finish")}>Finish</Button>
+                  <Button id="showcase-tween-cancel-btn" size="sm" variant="destructive" onClick={() => runTweenAction("cancel")}>Cancel</Button>
+                  <label id="showcase-tween-state-label" fontSize={11}>Tween: {tweenState()}</label>
+                </row>
+                <panel id="showcase-tween-box" width={110} height={24} radius={4} background={themes.dark.accent} padding={4}>
+                  <label color="#1B1C1A" fontSize={11}>Tween Bar</label>
+                </panel>
+
+                <row gap={10}>
+                  <Transition id="showcase-transition-card" show={transitionShown()} enterDuration={200} exitDuration={220} offsetY={10} padding={8}>
+                    <panel background={themes.dark.card} borderColor={themes.dark.primary} borderWidth={1} radius={6} padding={8}>
+                      <label>Transition Target Card</label>
+                    </panel>
+                  </Transition>
+                  <AnimatedPresence id="showcase-presence-card" present={presenceShown()} enterDuration={200} exitDuration={220} offsetY={14} padding={8}>
+                    <panel background={themes.dark.card} borderColor={themes.dark.accent} borderWidth={1} radius={6} padding={8}>
+                      <label>AnimatedPresence Target</label>
+                    </panel>
+                  </AnimatedPresence>
+                </row>
+
+                <custom_paint
+                  id="p0-vector-canvas"
+                  width={360}
+                  height={90}
+                  paintCommands={[
+                    { kind: "rect", x: 6, y: 6, w: 348, h: 78, color: { r: 0.106, g: 0.110, b: 0.102, a: 1.0 }, radius: 6 },
+                    { kind: "line", x1: 18, y1: 68, x2: 340, y2: 68, width: 2, color: { r: 0.267, g: 0.278, b: 0.255, a: 1.0 } },
+                    { kind: "path", fill: false, stroke_width: 2.5, color: { r: 0.510, g: 0.616, b: 0.537, a: 1.0 }, ops: [{ op: "move_to", x: 18, y: 60 }, { op: "curve_to", x: 140, y: 14, cx: 80, cy: 14 }, { op: "curve_to", x: 260, y: 52, cx: 200, cy: 52 }, { op: "line_to", x: 336, y: 22 }] },
+                    { kind: "text", text: "P0 Vector Curve + Line + Text", x: 22, y: 12, size: 12, color: { r: 0.957, g: 0.945, b: 0.918, a: 1.0 } },
+                  ]}
+                />
+              </panel>
+            </column>
+          </Show>
         </column>
+      </scroll>
 
-        <UI.Dialog
-          id="showcase-dialog"
-          open={dialogOpen()}
-          onOpenChange={setDialogOpen}
-          title="UI Kit WASM Dialog"
-          description="Verified inside Chrome gpui_web WebGL2"
-        >
-          <UI.Button id="showcase-close-dialog-btn" size="sm" onClick={() => setDialogOpen(false)}>Close Showcase Dialog</UI.Button>
-        </UI.Dialog>
-      </column>
-    </UI.ScrollArea>
+      <StatusBar
+        id="showcase-statusbar"
+        leftText={`Section: ${section()} | Overlay: ${lastOverlayEvent()}`}
+        items={[{ label: "UIKit", value: "79" }, { label: "Slider", value: `${sliderVal()}%` }]}
+        rightText={`Tool: ${activeTool()}`}
+      />
+    </column>
   );
 }
+
+export default UIKitShowcaseApp;

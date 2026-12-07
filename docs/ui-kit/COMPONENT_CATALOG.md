@@ -1,6 +1,6 @@
 # Cavetto UI Kit — Component Catalog and Adaptation Queue
 
-- **Status:** 66-component baseline implemented (`FTR-UIK-001`..`FTR-UIK-008`); Design System P1 brand token alignment pending
+- **Status:** 79-component parity across Solid, Svelte, Vue, and React implemented & verified (`FTR-UIK-001`..`FTR-UIK-008` in `docs/product/catalog.json`); Design System P1 tokens & Motion M0 aligned
 - **Upstream:** shadcn/ui v4 reference set (`docs/ui-kit/baseline-pin.json`)
 - **Authority:** Feature status and dependencies are owned by `docs/product/catalog.json`.
 

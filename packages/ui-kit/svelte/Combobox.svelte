@@ -7,5 +7,5 @@
 </script>
 <column {id} gap={4}>
   <input value={query} {placeholder} oninput={(ev) => query = ev.value ?? ev.text ?? ""} />
-  <Select options={filtered} {value} {onValueChange} />
+  <Select id={id ? `${id}-select` : undefined} options={filtered} {value} {onValueChange} />
 </column>

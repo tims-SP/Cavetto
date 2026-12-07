@@ -961,6 +961,7 @@ dependencies = [
 name = "cavetto-gpui-host-renderer"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "cavetto-scene-mutation",
  "gpui",
  "parking_lot",

@@ -5,7 +5,7 @@
  * Drives ANY live GPUI Runtime Host `--endpoint` (Linux Xvfb, macOS, Windows,
  * Web Chrome bridge, iOS Simulator, Android KVM AVD) over `/runtime/v1/rpc`:
  * - DB5 storage capability verification & T4=null enforcement
- * - Interactive framework Settings flow + 66-component UIKit showcase
+ * - Interactive framework Settings flow + 79-component UIKit showcase
  * - Inspector redaction, capability probes, hot reload (gen-2)
  * - 20x independent Scenario IR replay + latency percentiles
  * - Matched host action/workload performance benchmark (`bench.run_matched` or timed `ui.act`)
@@ -100,11 +100,11 @@ async function main() {
     assert.equal(tClose.response.ok, true, `uikit showcase-close-dialog-btn click failed`);
     actionRttsUs.push(tClose.rttUs);
 
-    // Switch back to the Base tab so uk-btn (state-toggling button) is mounted before interactive host benchmark
+    // Switch back to the Base tab so showcase-btn-primary is mounted before interactive host benchmark
     const tBase = await sdk.actTimed("tab-base-btn", "click");
     assert.equal(tBase.response.ok, true, `uikit tab-base-btn click failed`);
     actionRttsUs.push(tBase.rttUs);
-    await sdk.waitForId("uk-btn", 8000);
+    await sdk.waitForId("showcase-btn-primary", 8000);
 
     // Run timed UIKit interactive benchmark if host supports bench.run_matched, else SDK actTimed loop
     const matchedTry = await sdk.runMatchedBenchmark(benchSteps);

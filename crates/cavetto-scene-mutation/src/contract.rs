@@ -336,10 +336,22 @@ pub enum FontWeightProp {
     Bold,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionProp {
+    Relative,
+    Absolute,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct LayoutProps {
     pub direction: Option<DirectionProp>,
     pub hidden: bool,
+    pub position: Option<PositionProp>,
+    pub top: Option<LengthValue>,
+    pub right: Option<LengthValue>,
+    pub bottom: Option<LengthValue>,
+    pub left: Option<LengthValue>,
     pub width: Option<LengthValue>,
     pub height: Option<LengthValue>,
     pub min_width: Option<LengthValue>,
@@ -355,6 +367,8 @@ pub struct LayoutProps {
     pub justify: Option<JustifyProp>,
     pub overflow: Option<OverflowProp>,
     pub clip: Option<bool>,
+    pub exit_duration_ms: Option<u32>,
+    pub exit_offset_y: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -894,6 +908,30 @@ pub fn parse_layout_and_visual(
                     explanation: e,
                 }),
             },
+            "position" => match v.as_str() {
+                Some("absolute") => layout.position = Some(PositionProp::Absolute),
+                Some("relative") => layout.position = Some(PositionProp::Relative),
+                _ => {}
+            },
+            "top" => {
+                if let Ok(l) = parse_length(v) { layout.top = Some(l); }
+            }
+            "right" => {
+                if let Ok(l) = parse_length(v) { layout.right = Some(l); }
+            }
+            "bottom" => {
+                if let Ok(l) = parse_length(v) { layout.bottom = Some(l); }
+            }
+            "left" => {
+                if let Ok(l) = parse_length(v) { layout.left = Some(l); }
+            }
+            "exitDurationMs" | "exit_duration_ms" => {
+                layout.exit_duration_ms = v.as_u64().map(|n| n as u32);
+            }
+            "exitOffsetY" | "exit_offset_y" => {
+                layout.exit_offset_y = v.as_f64().map(|n| n as f32);
+            }
+            "exitAnimation" => {}
             "minWidth" => {
                 if let Ok(l) = parse_length(v) { layout.min_width = Some(l); }
             }

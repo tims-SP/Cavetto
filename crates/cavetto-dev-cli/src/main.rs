@@ -48,7 +48,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    Targets,
+    Targets {
+        #[arg(long)]
+        prune: bool,
+    },
     Status,
     Acquire {
         #[arg(long, default_value = "controller")]
@@ -79,10 +82,12 @@ enum Cmd {
     },
     Wait {
         #[arg(long)]
-        id: String,
+        id: Option<String>,
         #[arg(long)]
         text: Option<String>,
-        #[arg(long, default_value_t = 5000)]
+        #[arg(long)]
+        ready: bool,
+        #[arg(long, default_value_t = 8000)]
         timeout_ms: u64,
     },
     Capture {
@@ -118,6 +123,15 @@ enum Cmd {
     Doctor,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedLease {
+    endpoint: String,
+    principal: String,
+    #[serde(default)]
+    session_id: Option<String>,
+    lease_epoch: u64,
+}
+
 fn ready_registry_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
         if !dir.is_empty() {
@@ -125,6 +139,63 @@ fn ready_registry_dir() -> PathBuf {
         }
     }
     std::env::temp_dir().join("cavetto-targets")
+}
+
+fn lease_cache_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir).join("cavetto").join("leases");
+        }
+    }
+    std::env::temp_dir().join("cavetto-leases")
+}
+
+fn lease_cache_path_in(dir: &Path, endpoint: &str, principal: &str) -> PathBuf {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in endpoint
+        .trim_end_matches('/')
+        .as_bytes()
+        .iter()
+        .chain(b"|")
+        .chain(principal.as_bytes())
+    {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    dir.join(format!("lease-{hash:016x}.json"))
+}
+
+fn load_cached_lease_in(dir: &Path, endpoint: &str, principal: &str) -> Option<u64> {
+    let p = lease_cache_path_in(dir, endpoint, principal);
+    let raw = fs::read_to_string(p).ok()?;
+    let cached: CachedLease = serde_json::from_str(&raw).ok()?;
+    if cached.endpoint.trim_end_matches('/') == endpoint.trim_end_matches('/')
+        && cached.principal == principal
+    {
+        Some(cached.lease_epoch)
+    } else {
+        None
+    }
+}
+
+fn save_cached_lease_in(
+    dir: &Path,
+    endpoint: &str,
+    principal: &str,
+    session_id: Option<&str>,
+    lease_epoch: u64,
+) {
+    let _ = fs::create_dir_all(dir);
+    let p = lease_cache_path_in(dir, endpoint, principal);
+    let entry = CachedLease {
+        endpoint: endpoint.trim_end_matches('/').to_string(),
+        principal: principal.to_string(),
+        session_id: session_id.map(str::to_string),
+        lease_epoch,
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&entry) {
+        let _ = fs::write(p, json);
+    }
 }
 
 fn is_pid_alive(pid: u32) -> bool {
@@ -148,7 +219,7 @@ fn load_ready_file(path: &Path) -> Option<ReadyTarget> {
     }
 }
 
-fn discover_live_targets() -> Vec<ReadyTarget> {
+fn discover_live_targets(prune: bool) -> Vec<ReadyTarget> {
     let dir = ready_registry_dir();
     let Ok(entries) = fs::read_dir(&dir) else {
         return Vec::new();
@@ -161,6 +232,8 @@ fn discover_live_targets() -> Vec<ReadyTarget> {
         }
         if let Some(desc) = load_ready_file(&p) {
             out.push(desc);
+        } else if prune {
+            let _ = fs::remove_file(&p);
         }
     }
     out.sort_by(|a, b| b.written_at_utc.cmp(&a.written_at_utc));
@@ -182,7 +255,7 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
             return Ok(t.rpc_endpoint);
         }
     }
-    let live = discover_live_targets();
+    let live = discover_live_targets(false);
     if let Some(ref sel) = cli.target {
         let matches: Vec<&ReadyTarget> = live
             .iter()
@@ -221,6 +294,14 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
 
 fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
     let endpoint = resolve_endpoint(cli)?;
+    let lease_dir = lease_cache_dir();
+    let effective_epoch = cli.lease_epoch.or_else(|| {
+        if method == "session.lease.acquire" {
+            None
+        } else {
+            load_cached_lease_in(&lease_dir, &endpoint, &cli.principal)
+        }
+    });
     let client = reqwest::blocking::Client::builder()
         .danger_accept_invalid_certs(true)
         .timeout(Duration::from_secs(15))
@@ -229,7 +310,7 @@ fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
     let body = json!({
         "request_id": format!("cli-{}", uuid::Uuid::new_v4()),
         "principal_id": cli.principal,
-        "lease_epoch": cli.lease_epoch,
+        "lease_epoch": effective_epoch,
         "method": method,
         "params": params
     });
@@ -240,7 +321,19 @@ fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
         .json(&body)
         .send()
         .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
-    resp.json::<Value>().map_err(|e| e.to_string())
+    let val = resp.json::<Value>().map_err(|e| e.to_string())?;
+    if method == "session.lease.acquire" && val.get("ok").and_then(Value::as_bool) == Some(true) {
+        if let Some(ep) = val["data"]["lease_epoch"].as_u64() {
+            save_cached_lease_in(
+                &lease_dir,
+                &endpoint,
+                &cli.principal,
+                val["sessionId"].as_str(),
+                ep,
+            );
+        }
+    }
+    Ok(val)
 }
 
 fn main() {
@@ -263,8 +356,8 @@ fn main() {
 
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
-        Cmd::Targets => {
-            let live = discover_live_targets();
+        Cmd::Targets { prune } => {
+            let live = discover_live_targets(*prune);
             Ok(json!({ "ok": true, "targets": live }))
         }
         Cmd::Status => rpc(cli, "session.status", json!({})),
@@ -312,30 +405,71 @@ fn run(cli: &Cli) -> Result<Value, String> {
         Cmd::Wait {
             id,
             text,
+            ready,
             timeout_ms,
         } => {
             let start = Instant::now();
-            loop {
-                let q = rpc(cli, "ui.query", json!({ "id": id, "allow_ambiguous": true }))?;
-                let matched = q["data"]["matches"]
-                    .as_array()
-                    .and_then(|arr| arr.first())
-                    .cloned();
-                if let Some(el) = matched {
-                    let ok = match text {
-                        Some(want) => {
-                            let name_hit = el["name"].as_str().is_some_and(|n| n.contains(want));
-                            let val_hit = el["value"].as_str().is_some_and(|v| v.contains(want));
-                            name_hit || val_hit
+            if *ready {
+                loop {
+                    if let Ok(obs) = rpc(cli, "ui.observe", json!({})) {
+                        let rev = obs["data"]["sceneRevision"].as_u64().unwrap_or(0);
+                        let nodes = obs["data"]["nodeCount"].as_u64().unwrap_or(0);
+                        if obs.get("ok").and_then(Value::as_bool) == Some(true) && rev >= 1 && nodes >= 1 {
+                            if let Some(target_id) = id.as_deref() {
+                                if let Ok(q) = rpc(cli, "ui.query", json!({ "id": target_id, "allow_ambiguous": true })) {
+                                    if let Some(el) = q["data"]["matches"].as_array().and_then(|a| a.first()) {
+                                        if el["bounds"]["width"].as_f64().unwrap_or(0.0) > 0.0 {
+                                            return Ok(json!({
+                                                "ok": true,
+                                                "ready": true,
+                                                "sceneRevision": rev,
+                                                "nodeCount": nodes,
+                                                "matched": el
+                                            }));
+                                        }
+                                    }
+                                }
+                            } else {
+                                return Ok(json!({
+                                    "ok": true,
+                                    "ready": true,
+                                    "sceneRevision": rev,
+                                    "nodeCount": nodes
+                                }));
+                            }
                         }
-                        None => true,
-                    };
-                    if ok {
-                        break Ok(json!({ "ok": true, "matched": el }));
+                    }
+                    if start.elapsed() >= Duration::from_millis(*timeout_ms) {
+                        return Err(format!("wait --ready timed out after {timeout_ms}ms"));
+                    }
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            }
+            let target_id = id
+                .as_deref()
+                .ok_or_else(|| "wait requires --id <ID> or --ready".to_string())?;
+            loop {
+                if let Ok(q) = rpc(cli, "ui.query", json!({ "id": target_id, "allow_ambiguous": true })) {
+                    let matched = q["data"]["matches"]
+                        .as_array()
+                        .and_then(|arr| arr.first())
+                        .cloned();
+                    if let Some(el) = matched {
+                        let ok = match text {
+                            Some(want) => {
+                                let name_hit = el["name"].as_str().is_some_and(|n| n.contains(want));
+                                let val_hit = el["value"].as_str().is_some_and(|v| v.contains(want));
+                                name_hit || val_hit
+                            }
+                            None => true,
+                        };
+                        if ok {
+                            break Ok(json!({ "ok": true, "matched": el }));
+                        }
                     }
                 }
                 if start.elapsed() >= Duration::from_millis(*timeout_ms) {
-                    break Err(format!("wait timed out after {timeout_ms}ms for id='{id}'"));
+                    break Err(format!("wait timed out after {timeout_ms}ms for id='{target_id}'"));
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -455,7 +589,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             let zed = PathBuf::from(".zed-source/Cargo.toml").exists();
             let hermes_dbg = PathBuf::from("linux/Frameworks-vanilla/hermes-input-receipt.json").exists();
             let xvfb = std::env::var("DISPLAY").ok();
-            let live = discover_live_targets();
+            let live = discover_live_targets(false);
             let resolved = resolve_endpoint(cli).ok();
             Ok(json!({
                 "zed_v1_30_2_staged": zed,
@@ -465,5 +599,25 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "live_targets": live.len()
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lease_cache_persists_per_endpoint_and_principal() {
+        let dir = std::env::temp_dir().join(format!("cavetto-cli-lease-test-{}", uuid::Uuid::new_v4()));
+        save_cached_lease_in(&dir, "https://127.0.0.1:41234/", "cli-dev", Some("sess-1"), 7);
+        assert_eq!(
+            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "cli-dev"),
+            Some(7)
+        );
+        assert_eq!(
+            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "other-user"),
+            None
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

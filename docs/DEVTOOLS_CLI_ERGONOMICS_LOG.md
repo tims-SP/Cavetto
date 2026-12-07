@@ -13,12 +13,18 @@ Recorded during Web Preview (`cavetto-web-bridge` + `gpui_web`) and Host integra
 4. **`session.hot_reload` mixed Session identity with Application lifecycle:**
    - *Fix:* Clean-break replaced `"session.hot_reload"` with `"app.reload"` + `"app.status"` (`cavetto-dev app status|reload` / `cavetto-dev reload`) per `DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md §7.3`.
 
+## Resolved in Phase 2 / CLI Ergonomics Iteration
+
+5. **Lease epoch friction on CLI mutating calls:**
+   - *Fix:* `cavetto-dev` now caches `lease_epoch` per `(endpoint, principal)` under `$XDG_RUNTIME_DIR/cavetto/leases` (fallback `temp_dir/cavetto-leases`) on `acquire` and automatically injects it in subsequent mutating RPCs (`act`, `reload`, `cap grant`, `scenario`). Verified by `tests::lease_cache_persists_per_endpoint_and_principal` and E2E `run-uikit-cli-suite.py`.
+6. **`--ready-file` symmetry on Native `cavetto-dev-host`:**
+   - *Fix:* Added `--ready-file <path>` to `cavetto-dev-host` matching `cavetto-web-bridge`, forwarding through `start_dev_host` across desktop/iOS/Android hosts.
+7. **Startup `SCENE_EMPTY` exit status during readiness polling & stale target files:**
+   - *Fix:* Added `cavetto-dev wait --ready [--id <ID>]` to poll until `ui.observe` returns `sceneRevision >= 1` and `nodeCount >= 1` (and optional positive `BoundsRect`), plus `cavetto-dev targets --prune` to clean dead PID descriptors.
+
 ## Open CLI Ergonomics Improvements (Backlog)
 
-1. **Lease epoch friction on CLI mutating calls:** Every mutating command (`act`, `reload`, `cap grant`, `scenario`) currently requires manually passing `--lease-epoch <N>` after `cavetto-dev acquire`, or caching it in an external shell variable. A local CLI state cache (e.g. keyed by `session_id` + `endpoint` under `$XDG_RUNTIME_DIR/cavetto/`) or an interactive `cavetto-dev session attach` helper would eliminate repetitive `--lease-epoch` flags while keeping explicit lease enforcement on the server.
-2. **Human-readable `--format table|compact` mode:** Currently `cavetto-dev` prints raw multi-hundred-line JSON for `observe` and `status` (required by E2E Python scripts). Adding an opt-in `--pretty` / `--compact` summary mode (keeping JSON as default) will make manual terminal debugging much faster.
-3. **Bundle switching over RPC (`app.update`):** Currently switching between `uikit-showcase` and `settings-solid` in Web Preview requires changing `?bundle=...` in the browser HUD rather than `cavetto-dev app update --artifact ...`. Implementing the typed Build Artifact manifest and `app.update` (`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md §7.2–7.4`) will unify CLI-driven target switching across Native and Web.
-4. **Browser must stay connected before `ui.observe`/`ui.capture_frame`:** When `cavetto-web-bridge` starts without a browser tab open, `ui.capture_frame` waits 5s and falls back/fails. `session.status` / `app.status` should surface `browser_connected: bool` explicitly so `cavetto-dev` fails fast with an actionable message ("no browser client connected to preview_url").
-5. **`--ready-file` symmetry on Native `cavetto-dev-host`:** `cavetto-dev-host` already publishes `RuntimeReadyDescriptor` to `$XDG_RUNTIME_DIR/cavetto/targets/`, whereas `--ready-file` is currently only accepted by `cavetto-web-bridge`. Adding `--ready-file` to `cavetto-dev-host` will give Native and Web launchers identical explicit ready-file contracts.
-6. **Build-launcher `--bin` Cargo flag pitfall (Fixed in `tools/dev-preview.mjs`):** Combining `-p cavetto-dev-host -p cavetto-dev-cli --bin cavetto-web-bridge` skips building `cavetto-dev`; split into separate package builds in `dev-preview.mjs`.
-7. **Startup `SCENE_EMPTY` exit status during readiness polling:** Polling `cavetto-dev query` right after bridge launch returns exit code `2` (`SCENE_EMPTY`) until the browser executes its initial bundle flush; a dedicated `cavetto-dev wait --ready` (or quiet retry flag) would avoid noisy error loops in automation scripts.
+1. **Human-readable `--format table|compact` mode:** Adding an opt-in `--pretty` / `--compact` summary mode (keeping JSON as default) for faster manual terminal debugging.
+2. **Bundle switching over RPC (`app.update`):** Switching active app bundles over RPC (`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md §7.2–7.4`) rather than `?bundle=...` query overrides.
+3. **Browser connection liveness in `session.status` / `app.status`:** Surface `browser_connected: bool` explicitly in `cavetto-web-bridge` status for faster pre-flight diagnostics when no browser tab is attached.
+4. **Build-launcher `--bin` Cargo flag pitfall (Fixed in `tools/dev-preview.mjs`):** Kept as build script invariant (`-p cavetto-dev-host --bins` separate from `-p cavetto-dev-cli`).

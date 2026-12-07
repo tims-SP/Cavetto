@@ -107,13 +107,33 @@ export function RadioGroup(props) {
 }
 
 export function Slider(props) {
-  const val = () => Number(props.value ?? 50);
+  const min = () => Number(props.min ?? 0);
+  const max = () => Number(props.max ?? 100);
+  const val = () => Math.max(min(), Math.min(max(), Number(props.value ?? 50)));
+  const pct = () => Math.max(0, Math.min(100, ((val() - min()) / Math.max(1, max() - min())) * 100));
   const step = props.step ?? 5;
+  const t = () => themes[props.theme || "dark"] || themes.dark;
   return (
-    <row id={props.id} role="slider" value={val()} gap={6}>
-      <button onClick={() => props.onValueChange?.(Math.max(props.min ?? 0, val() - step))}>-</button>
+    <row id={props.id} role="slider" value={val()} gap={8} align="center">
+      <button id={props.id ? `${props.id}-dec` : undefined} onClick={() => props.onValueChange?.(Math.max(min(), val() - step))}>-</button>
+      <row width={120} height={14} align="center" position="relative">
+        <panel width={120} height={6} radius={9999} background={t().secondary} overflow="hidden">
+          <panel width={Math.max(4, Math.round(pct() * 1.2))} height={6} radius={9999} background={t().primary} />
+        </panel>
+        <panel
+          position="absolute"
+          left={Math.max(0, Math.min(108, Math.round(pct() * 1.08)))}
+          top={1}
+          width={12}
+          height={12}
+          radius={9999}
+          background={t().foreground}
+          borderColor={t().primary}
+          borderWidth={2}
+        />
+      </row>
       <label>{`${val()}`}</label>
-      <button onClick={() => props.onValueChange?.(Math.min(props.max ?? 100, val() + step))}>+</button>
+      <button id={props.id ? `${props.id}-inc` : undefined} onClick={() => props.onValueChange?.(Math.min(max(), val() + step))}>+</button>
     </row>
   );
 }

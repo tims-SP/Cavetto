@@ -1238,14 +1238,16 @@
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-uikit-cli-suite.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
-        "cargo test -p cavetto-gpui-host-renderer",
+        "cargo test -p cavetto-gpui-host-renderer (incl. NodeCategory::Image base64 data URI decoding & Motion M0 tracks)",
         "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe GPUI E2E pass on solid & svelte)",
-        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (real Zed v1.30.2 gpui_web WASM + ANGLE SwiftShader WebGL2 + xdotool clicks across solid, svelte, vue, react & 66-component uikit-showcase)",
+        "python3 tools/e2e/run-uikit-cli-suite.py --tls (cavetto-dev CLI + Chrome WebGL2 79-component UIKit + Motion Lab E2E + 5 captured PNGs)",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (real Zed v1.30.2 gpui_web WASM + ANGLE SwiftShader WebGL2 + xdotool clicks across solid, svelte, vue, react & 79-component uikit-showcase)",
         "cargo check -p cavetto-gpui-host-renderer across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc",
         "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass)",
         "GitHub Actions Run 47558965029 (4/4 jobs, 6/6 live platforms: XVFB_E2E_PASS, WEB_CHROME_E2E_PASS 6/6, XPLAT_E2E_PASS macOS & Windows 5/5 + 20x replay, IOS_E2E_PASS 5/5 1206x2622, ANDROID_E2E_PASS 5/5 1920x1200 + arm64-v8a NDK build)",
@@ -3043,10 +3045,12 @@
       ],
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
-        "tools/e2e/run-xvfb-e2e.py"
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-uikit-cli-suite.py"
       ],
       "evidence": [
-        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK)",
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_79X4_OK)",
+        "python3 tools/e2e/run-uikit-cli-suite.py --tls (Avatar PNG + fallback, Slider track, Spinner pulse, Skeleton shimmer)",
         "python3 tools/e2e/run-xvfb-e2e.py (4/4 frameworks)"
       ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
@@ -3056,7 +3060,7 @@
       "title": "GPUI Overlay & Composite Interaction Components",
       "domain": "DOM-UIK",
       "capability": "Base and Composite Components",
-      "summary": "Implement dialog, popover, menu, tooltip, sheet and drawer behavior using semantic overlay scopes, focus, anchoring, dismissal and animation.",
+      "summary": "Implement dialog, popover, menu, tooltip, sheet, drawer, desktop/mobile companion sheets, and declarative motion transitions using semantic overlay scopes, focus, anchoring, dismissal and animation.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -3092,10 +3096,12 @@
       ],
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-uikit-cli-suite.py",
         "crates/cavetto-gpui-host-renderer/src/renderer.rs"
       ],
       "evidence": [
-        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK)",
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_79X4_OK)",
+        "python3 tools/e2e/run-uikit-cli-suite.py --tls (10/10 interactive overlays + ActionSheet/BottomSheet + X11 Escape dismissal + Animated/Transition/AnimatedPresence)",
         "python3 tools/e2e/run-xvfb-e2e.py (Dialog/Toast/Tabs overlays & focus)"
       ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
@@ -3105,7 +3111,7 @@
       "title": "GPUI Data, Date, Visualization & Content Components",
       "domain": "DOM-UIK",
       "capability": "Data, Date & Content Components",
-      "summary": "Implement data/date/content components with explicit framework-owned data contracts and bounded host virtualization, input, resource and custom-paint capabilities.",
+      "summary": "Implement data/date/content/desktop/mobile components with explicit framework-owned data contracts and bounded host virtualization, input, resource and custom-paint capabilities.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -3141,10 +3147,12 @@
       ],
       "verified_by": [
         "tools/tests/test_uikit_parity.mjs",
+        "tools/e2e/run-uikit-cli-suite.py",
         "crates/cavetto-gpui-host-renderer/src/renderer.rs"
       ],
       "evidence": [
-        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & Demo Table/Chart/MessageScroller)"
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_79X4_OK & Demo Table/Chart/MessageScroller)",
+        "python3 tools/e2e/run-uikit-cli-suite.py --tls (24 Collections/Data + TitleBar/Toolbar/SplitPane/StatusBar/TreeView/SafeArea/TopBar/BottomTabBar)"
       ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
@@ -3185,7 +3193,7 @@
         "tools/tests/test_uikit_parity.mjs"
       ],
       "evidence": [
-        "node tools/tests/test_uikit_parity.mjs (66 components verified across Solid, Svelte, Vue, React)"
+        "node tools/tests/test_uikit_parity.mjs (79 components verified across Solid, Svelte, Vue, React)"
       ],
       "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
     },
@@ -3229,6 +3237,7 @@
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-uikit-cli-suite.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
@@ -3237,10 +3246,11 @@
         "tests/ts/run-runtime-suite.ts"
       ],
       "evidence": [
-        "node tools/tests/test_uikit_parity.mjs (DEMO_CONFORMANCE_OK solid/svelte/vue/react)",
+        "node tools/tests/test_uikit_parity.mjs (DEMO_CONFORMANCE_OK solid/svelte/vue/react; 79/79 exports)",
+        "python3 tools/e2e/run-uikit-cli-suite.py --tls (UIKIT_CLI_ACCEPTANCE_PASS: 79 components, 10 overlays, 10 desktop/mobile companions, Motion Lab Tween/Spring/Transition/AnimatedPresence, app.reload, 5 PNG captures)",
         "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe solid & svelte)",
-        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome gpui_web WASM WebGL2 + xdotool clicks across solid/svelte/vue/react + 66-component uikit-showcase)",
-        "GitHub Actions Run 47558965029 (4 frameworks solid/svelte/vue/react + 66-component uikit parity verified live across all 6 platforms: XVFB_E2E_PASS, WEB_CHROME_E2E_PASS, XPLAT_E2E_PASS macOS/Windows, IOS_E2E_PASS, ANDROID_E2E_PASS)",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome gpui_web WASM WebGL2 + xdotool clicks across solid/svelte/vue/react + 79-component uikit-showcase)",
+        "GitHub Actions Run 47558965029 (4 frameworks solid/svelte/vue/react + uikit parity verified live across all 6 platforms: XVFB_E2E_PASS, WEB_CHROME_E2E_PASS, XPLAT_E2E_PASS macOS/Windows, IOS_E2E_PASS, ANDROID_E2E_PASS)",
         "GitHub Actions Run 47639392930 (5/5 jobs pass, 43/43 standardized cells across 6 platforms x 4 frameworks + UIKit recorded in benchmarks/results/standard-baseline.json)",
         "GitHub Actions Runs 47661156251 & 47664606635 (Solid UIKit reactive parity 360/360/360/360 settings ops across all 4 frameworks; standalone uikit_theme_toggle 9/10/9/9 ops verified across 24/24 Release packages)"
       ],
