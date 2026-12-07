@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the single Runtime Evidence Collector boundary, closed typed event/span/log/observation catalog, function invocation & dependency call tracing, causal operation receipts, actual frame/screenshot observation capture, and the local SQLite Persistent Evidence Store (`DB0–DB5`). The planned Motion evidence family adds correlated lifecycle events, bounded track samples, Host Presentation Snapshots, frame references, and Motion Evaluation results to this same collector and store.
+Owns the single Runtime Evidence Collector boundary, closed typed event/span/log/observation catalog, function invocation & dependency call tracing, causal operation receipts, actual frame/screenshot observation capture, and the local SQLite Persistent Evidence Store (`DB0–DB5`). Deterministic Recording reuses this Store for manifests, ordered segment indexes, replay results and content-addressed segment artifacts; it does not create a second evidence bus or database. Coverage is a query projection derived from committed evidence. The planned Motion evidence family adds correlated lifecycle events, bounded track samples, Host Presentation Snapshots, frame references, and Motion Evaluation results to this same collector and store.
 
 ## 2. Explicit Non-Goals
 
@@ -33,6 +33,8 @@ Owns the single Runtime Evidence Collector boundary, closed typed event/span/log
 ## 4. Authoritative Contracts & References
 
 - [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](../../RUNTIME_EVIDENCE_EVENT_CATALOG.md)
+- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
+- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
 - [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`PERSISTENT_EVIDENCE_STORE_DESIGN.md`](../../PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - [`schemas/evidence/0.1/record.schema.json`](../../../schemas/evidence/0.1/record.schema.json)
