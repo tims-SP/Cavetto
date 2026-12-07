@@ -1,7 +1,7 @@
 # Cavetto Dev Runtime — Persistent Evidence Store Design
 
-- **Status:** Accepted design direction; implementation not started
-- **Version:** 0.2
+- **Status:** Accepted storage contract; current implementation status is tracked in docs/product/catalog.json; implementation not started
+- **Version:** 0.3
 - **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
 - **Runtime design:** [Development Runtime Design](./DEV_RUNTIME_DESIGN.md)
 - **Testing model:** [GUI Testing / Debugging Iteration Plan](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
@@ -630,3 +630,47 @@ DB4a does not imply completion of the P8 export/bundle capability.
 ### 15.3 Schema version separation
 
 Envelope version, per-event payload version, Runtime wire protocol version and SQLite schema version are independent. The JSON Schema files under `schemas/evidence/0.1/` validate record envelopes and payload families; Rust typed models/validators enforce the same contract at runtime. SQLite migrations remain independently versioned.
+
+## 16. Recording and Replay persistence
+
+The detailed runtime semantics are defined by [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md). This section defines how those records reuse the existing Evidence Store.
+
+### 16.1 Storage ownership
+
+Recording metadata and Replay Run results belong in the existing Project + Target Environment Evidence Store. Do not add a second database, Recording daemon, or a Recording-specific event bus.
+
+The Store is responsible for durable metadata, indexes, relationships, integrity results and content-addressed artifacts. The Replay Coordinator and Recording Collector remain services in the existing Development Runtime.
+
+### 16.2 Logical storage model
+
+The storage design may add the following logical records/projections after the Recording contract is validated:
+
+| Record/projection | Responsibility |
+|---|---|
+| `recordings` | Recording identity, manifest reference, first/last Recording sequence, completeness and finalization state |
+| `recording_segments` | Immutable segment metadata, sequence range, event count, checksum and content-addressed artifact reference |
+| `replay_runs` | Replay Target identity, parent Recording, Replay outcome, last matched sequence and first divergence |
+| `replay_overrides` | Explicit Branch Replay parent cursor, replacement inputs and intervention provenance |
+| `recording_capabilities` | Capability Replay Policies and per-target support/unsupported reasons |
+
+These are candidate logical names, not a frozen SQL schema. Follow DB0-style review of exact indexes/constraints only after capture/replay payloads are stable. Do not add migration/compatibility machinery for obsolete development-only data.
+
+### 16.3 Ordering and integrity
+
+Recording sequence is a separate monotonically increasing order scoped to one Recording. It is not producer-local sequence, monotonic timestamp, Evidence Store `store_sequence`, or Operation/Span sequence.
+
+The SQLite Store indexes Recording sequence ranges and segment metadata. The Recording journal preserves the exact ordered inputs. Causal links remain explicit and are never inferred from timestamp proximity.
+
+Every finalized segment includes content digest, schema/format version, first/last sequence and count. Replay verifies every required segment before claiming an identical/complete result. A missing segment, checksum mismatch, sequence gap, failed append, or process interruption before finalization marks the Recording incomplete.
+
+### 16.4 High-volume payloads
+
+Do not put every high-frequency input sample, timer event or replay input in a synchronous SQLite transaction or a general-purpose `event_records` row. Use the recorder-owned bounded journal and immutable content-addressed segment artifacts. SQLite stores the indexes and lifecycle events.
+
+Recording-critical events cannot be silently sampled. If the recorder cannot preserve an event before application consumption, the Runtime must apply the declared backpressure/stop-and-mark-incomplete policy. Any sampling used for optional diagnostic observations must be declared separately and cannot change the required replay input sequence.
+
+### 16.5 Coverage projection
+
+Coverage Ledger data is derived from Feature/Behavior declarations, Scenario assertions, Recording/Replay results and committed evidence. It must not be a manually editable parallel status database.
+
+Initially query the existing Evidence Store and external test report artifacts. Materialize a projection only after measured query patterns justify it. The projection must be rebuildable from authoritative source evidence and must mark deleted/expired evidence unavailable instead of retaining a false verified state.
