@@ -1,11 +1,13 @@
 # Cavetto Dev Runtime — Design
 
-- **Status:** Proposed architecture; implementation not started
-- **Version:** 0.5
+- **Status:** Accepted Runtime design boundary; current implementation and verification status are tracked in docs/product/catalog.json
+- **Version:** 0.6
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Iteration workflow:** [Iterative Testing and Debugging Guide](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
+- **Recording/Replay:** [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
+- **Coverage:** [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
 - **Authority:** Subordinate to [DEVTOOLS_ARCHITECTURE.md](./DEVTOOLS_ARCHITECTURE.md); implementation sequencing is defined in [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md).
 - **Scope:** Self-owned development inspection, debugging, test control, exploration trace and regression scenario capabilities for Hermes-hosted frameworks rendered by GPUI.
 
@@ -15,7 +17,9 @@ Build one development runtime for inspecting and controlling a live GPUI applica
 
 1. **Development and debugging:** inspect framework state, application objects, execution state, diagnostics and state changes.
 2. **Exploration and testing:** interact with the actual GPUI host, prepare fixtures, replace dependencies, inject controlled failures and verify multiple outcomes.
-3. **Learning and regression:** capture exploration traces, turn selected behavior into independent scenarios, replay them and promote stable scenarios into repository tests.
+3. **Learning and regression:** capture exploration traces, promote selected behavior into independent Scenarios, replay them and promote stable Scenarios into repository tests.
+4. **Deterministic reproduction:** capture supported non-deterministic inputs, replay the exact application artifact in a fresh target, inspect a historical cursor and branch with explicit input overrides.
+5. **Coverage feedback:** derive behavior coverage from declared expectations and committed evidence, then expose concrete gaps to the external developer/Agent.
 
 The runtime is deterministic infrastructure, not an LLM, planner or autonomous Agent. An external person or Agent chooses the next action.
 
@@ -30,6 +34,7 @@ The runtime is deterministic infrastructure, not an LLM, planner or autonomous A
 7. Debug and test features are opt-in development capabilities. Release builds do not expose their control surface.
 8. Unsupported or unavailable information is represented explicitly. The runtime must not invent values, infer missing execution stages or silently downgrade assertions.
 9. Keep the implementation bounded. No arbitrary code execution, arbitrary JSI calls, arbitrary Rust closures, shell access or unrestricted heap serialization through the development protocol.
+10. Deterministic Replay is capability- and evidence-gated. Missing inputs, capture loss, incompatible artifact identity or unsupported native boundaries must prevent a complete-replay claim.
 
 ### Explicit exclusions
 
@@ -102,6 +107,9 @@ Session   Inspection   Test Control      Scenario
 | Synchronization | Stage-aware barriers, deadlines, cancellation and operation receipts |
 | Scenario Engine | Scenario IR validation, setup, execution, assertions, replay and promotion |
 | Protocol Adapters | CLI, MCP and Test SDK access to the same core capabilities |
+| Recording & Replay | Recording lifecycle, Replay Target orchestration, cursor, divergence, branch and integrity | Existing Runtime adapters and Evidence Store |
+| Coverage Projection | Derive/query behavior coverage from Features, Scenarios, external reports and committed evidence | Evidence Store and Test SDK |
+| Application State Adapters | Publish selected app-owned State/Action evidence (first-party Redux Toolkit adapter) | Registered Debug Providers and Evidence Collector |
 
 These are logical service boundaries. They do not require one crate per row. Crate and module boundaries should follow the existing workspace after code-level inspection.
 
@@ -652,33 +660,19 @@ Use the unified **Settings / Retry / Capability Demo** (`apps/settings-svelte` a
 
 This acceptance scenario is not a substitute for the individual service gates. It is the final integration proof.
 
-## 15. Current repository baseline
+## 15. Current repository baseline and status authority
 
-At the time this design was written, the repository contains:
+The Development Runtime design is not an implementation status registry. The current source paths, tests, feature decisions and 3D status (decision/development/verification) are maintained only in [docs/product/catalog.json](./product/catalog.json) and its generated read-only [Feature Catalog](./product/feature-catalog.md).
 
-- a pinned Hermes integration in crates/cavetto-hermes-bridge;
-- a JSI mutation sink and HBC evaluation path;
-- typed Rust Mutation and transactional Scene support in crates/cavetto-scene-mutation;
-- Svelte and Solid renderer adapters;
-- a shared non-DOM Scene model;
-- a native GPUI benchmark/summary view and Web/WASM scene path;
-- architecture, implementation-plan and host-contract documents.
+The repository already contains implementation records for the Runtime core, CLI/MCP/Test SDK, Inspector, Debug Providers, Test Control, Scenario, Trace and Persistent Evidence Store. The existence and verification state of each capability must be read from the Feature Catalog and its referenced source/tests. This document does not restate those statuses.
 
-The inspected Hermes bridge exposes runtime creation/destruction, mutation-sink installation and HBC evaluation. That is not yet a general frame/scope debugger.
+The following are new accepted design capabilities and remain not started until the relevant Feature Catalog status changes on executable evidence:
 
-Not implemented or not demonstrated by the inspected baseline:
+- Deterministic Recording and Time-Travel Replay (FTR-DEV-006).
+- First-party Redux Toolkit state-observation adapter (FTR-DEV-007).
+- Coverage Ledger and generative testing integration (FTR-TST-006).
 
-- module-root Debug Registry and generic object Inspector;
-- framework component/reactive-state inspection;
-- application Debug Providers;
-- local-variable frame inspection;
-- watch/diff/history and causality-aware Trace;
-- shared Fixture/Mock/Hook/Route Test Control;
-- Scenario IR and independent promotion;
-- one shared CLI/MCP/Test SDK control protocol.
-
-This document specifies a target design. It does not claim any of these capabilities are already implemented or tested.
-
+The current CLI command implementation is in crates/cavetto-dev-cli/src/main.rs. New record/replay/coverage command groups are proposed surfaces only; do not describe them as runnable before the corresponding Runtime operations and CLI handlers exist.
 
 ## 16. Compatibility with existing repository contracts
 
@@ -752,3 +746,24 @@ The following rules apply to all Development Runtime services:
 - Unbounded object serialization, Getter/Proxy execution and implicit `toJSON()` calls are prohibited.
 
 The Event Catalog does not promise automatic tracing of all arbitrary Hermes/JavaScript execution. First-version coverage is limited to explicit Runtime-managed and registered instrumentation boundaries. Unsupported or uncaptured paths must be reported honestly.
+
+
+## 19. Deterministic Recording and Replay boundary
+
+The detailed recording/replay contract is [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md). The Dev Runtime owns orchestration, authorization, Recording identity, Replay Target lifecycle, cursor queries, divergence reporting and evidence references. Runtime adapters capture inputs only at registered boundaries.
+
+The Runtime must not claim deterministic replay for arbitrary JavaScript behavior or unregistered native/OS capabilities. Each capability declares a Replay Policy. A Recording with missing inputs, sequence gaps, invalid segments or required redaction is explicitly incomplete/partial.
+
+Trace remains causal observability. Recording is an ordered replay-input journal. Scenario remains an independently initialized test with explicit expected outcomes. Replay re-executes the original app and must not replay a stored Redux Action list to force state.
+
+Historical navigation initially re-executes from the Recording origin (or a proven checkpoint) to a logical event cursor. It is not CPU reverse execution. Existing Hermes DebuggerAPI/AsyncDebuggerAPI inspects the real state at a supported pause; a Heap Snapshot is not a restorable VM Checkpoint.
+
+## 20. Application State and Coverage adapters
+
+The detailed coverage contract is [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md).
+
+Cavetto first-party applications adopt Redux Toolkit as the default business/application state-management standard. This is an application convention and adapter integration, not a Dev Runtime dependency. Third-party apps may register another state provider. Each logical Application Instance owns its own Store.
+
+The first-party Redux adapter publishes bounded Action metadata, selected before/after State diffs, stable checkpoint hashes and async dependency spans through the existing Debug Provider and Evidence boundaries. It does not serialize the full Store on every dispatch, track animation frames as Redux state, or replace the native reactivity of the selected UI framework.
+
+Coverage is derived from declared Feature/Behavior keys, Scenario assertions and committed evidence. Source coverage, behavior coverage, mutation coverage and Replay completeness are separate dimensions. Only independently asserted behavior with committed required evidence is marked evidenced.
