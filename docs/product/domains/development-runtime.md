@@ -10,7 +10,7 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session life
 
 - Does **not** expose arbitrary JS/Rust code evaluation, arbitrary heap serialization, or generic state setters.
 - Does **not** integrate third-party DevTools (Svelte/Solid/Vue/React DevTools, CDP, browser inspector servers).
-- Does **not** claim active local-variable visibility where `D0` evidence has not proved VM/HBC support.
+- Does **not** claim active local-variable visibility for a VM/HBC build or target whose debugger capability has not been verified.
 
 ## 3. Capabilities
 
@@ -29,7 +29,11 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session life
 
 ### Execution Scope Debugging
 - `FTR-DEV-005`: Pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` scope inspection, pause/step control, and source mapping (`D0`, `D8`, `RD0–RD5`).
+
+### Deterministic Recording & Time Travel
 - `FTR-DEV-006`: Deterministic Recording, Replay Target orchestration, logical historical cursors, first-divergence reporting and Branch Replay (planned; see the Recording/Replay design).
+
+### First-Party Application State Adapter
 - `FTR-DEV-007`: First-party Redux Toolkit state-observation adapter for bounded Action/State/effect evidence and replay checkpoints (planned; no Runtime dependency on Redux).
 
 ## 4. Authoritative Contracts & References
