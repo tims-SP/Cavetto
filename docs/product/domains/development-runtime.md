@@ -33,6 +33,7 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session life
 ## 4. Authoritative Contracts & References
 
 - [`DEV_RUNTIME_DESIGN.md`](../../DEV_RUNTIME_DESIGN.md)
+- [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](../../DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)
 - [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
 - [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](../../D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
