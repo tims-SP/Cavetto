@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session lifecycle, App Generation and Observer/Controller/Owner lease governance, bounded Object Inspection, framework inspection adapters, Application Debug Providers with watch/diff, Hermes scope debugging where feasible, and planned Motion Graph/snapshot inspection and control. The Motion Engine itself belongs to Cavetto Runtime, not Dev Runtime.
+Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session lifecycle, App Generation and Observer/Controller/Owner lease governance, bounded Object Inspection, framework inspection adapters, Application Debug Providers with watch/diff, Hermes scope debugging where feasible, and the planned Deterministic Recording/Replay and Coverage query services. First-party Redux state observation is an adapter into these services. The Motion Engine itself belongs to Cavetto Runtime, not Dev Runtime.
 
 ## 2. Explicit Non-Goals
 
@@ -29,10 +29,14 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session life
 
 ### Execution Scope Debugging
 - `FTR-DEV-005`: Pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` scope inspection, pause/step control, and source mapping (`D0`, `D8`, `RD0–RD5`).
+- `FTR-DEV-006`: Deterministic Recording, Replay Target orchestration, logical historical cursors, first-divergence reporting and Branch Replay (planned; see the Recording/Replay design).
+- `FTR-DEV-007`: First-party Redux Toolkit state-observation adapter for bounded Action/State/effect evidence and replay checkpoints (planned; no Runtime dependency on Redux).
 
 ## 4. Authoritative Contracts & References
 
 - [`DEV_RUNTIME_DESIGN.md`](../../DEV_RUNTIME_DESIGN.md)
+- [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
+- [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
 - [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](../../DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)
 - [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
