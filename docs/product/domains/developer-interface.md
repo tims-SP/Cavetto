@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the single versioned Cavetto Dev Runtime control protocol and all external entrypoints (`cavetto-dev` CLI, MCP local & Streamable HTTP remote transport, and Cavetto Test SDK client), plus existing cloud CI interactive runner SSH diagnostic tooling.
+Owns the single versioned Cavetto Dev Runtime control protocol and all external entrypoints (`cavetto-dev` CLI, MCP local & Streamable HTTP remote transport, and Cavetto Test SDK client), plus existing cloud CI interactive runner SSH diagnostic tooling. The current CLI command baseline is implemented; planned `record`, `replay`, and `coverage` groups will expose the new Runtime services only after their shared operations and schemas are implemented.
 
 ## 2. Explicit Non-Goals
 
@@ -17,7 +17,7 @@ Owns the single versioned Cavetto Dev Runtime control protocol and all external 
 - `FTR-IFC-001`: Authenticated loopback and versioned typed request/receipt protocol (`schemas/dev-runtime/0.2/operation-result.schema.json`).
 
 ### Agent & Developer Entrypoints
-- `FTR-IFC-002`: `cavetto-dev` CLI for session discovery, attach, observe, inspect, act, wait, trace, test control, and the planned `cavetto-dev motion` command group (`P6`).
+- `FTR-IFC-002`: `cavetto-dev` CLI for session discovery, attach, observe, inspect, act, wait, trace, test control and doctor. Future `record`, `replay` and `coverage` command groups are planned extensions over the same protocol, not current executable commands.
 - `FTR-IFC-003`: MCP adapter and authenticated Streamable HTTP remote endpoint (`P7`, `RD3`).
 - `FTR-IFC-004`: Test SDK client sharing identical validation, leases, and receipts (`P6`, `D7`).
 
