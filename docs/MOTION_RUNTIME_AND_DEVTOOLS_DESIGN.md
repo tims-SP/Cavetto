@@ -538,6 +538,7 @@ Motion identity must be independent of component instance identity, raw Scene no
 
 Conceptual identity fields:
 - Domain/window identity.
+- Logical application identity and optional provider-owned Surface instance identity.
 - Namespace.
 - Stable semantic key.
 - Optional repeated-instance key.
@@ -546,7 +547,7 @@ Conceptual identity fields:
 
 The Host-side Motion Domain registry resolves a stable semantic key to currently mounted logical participant(s). A key must not silently resolve to multiple ambiguous participants. Duplicate resolution requires an explicit instance key or deterministic matching policy.
 
-Nested scopes narrow matching but do not change the identity format. Default matching is Window-local. Cross-Window matching requires an explicit compositor/platform capability and is outside the default contract.
+Nested scopes narrow matching but do not change the identity format. The Window Motion Domain is a coordination boundary, not an authorization boundary: default participant matching is constrained to the owning logical application and its namespace, even when multiple applications share one Runtime Window. A provider-owned Surface may participate in a cross-application visual transition only through an explicit composition/Surface contract that exports bounded participant handles for Host orchestration; the consumer cannot enumerate or inspect the provider's private component tree. Cross-Window matching requires an explicit compositor/platform capability and is outside the default contract.
 
 ### 6.6 Transition Session and participant types
 
