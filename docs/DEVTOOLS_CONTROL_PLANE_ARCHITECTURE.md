@@ -330,7 +330,7 @@ An Artifact ID or digest is an identity, not permission to execute arbitrary cod
 
 The application project remains the single editable source of truth. Component/page code, application state, navigation, interaction logic, Motion declarations, and references to visual assets live together in the application source tree. An Agent edits those ordinary project files with the project's normal coding tools; there is no separate Motion project, Motion workspace, or Motion-specific application lifecycle.
 
-The existing project build toolchain remains authoritative. The current TypeScript/JavaScript build path includes Svelte compilation, the Solid transform, and esbuild bundling in \`tools/build.mjs\`, followed by the project's Hermes/HBC and target packaging stages. Motion compilation is a **build pass inside this existing pipeline**, not a Dev Runtime service or a separate build product.
+The existing project build toolchain remains authoritative. The current TypeScript/JavaScript build path includes Svelte compilation, the Solid transform, and esbuild bundling in `tools/build.mjs`, followed by the project's Hermes/HBC and target packaging stages. Motion compilation is a **build pass inside this existing pipeline**, not a Dev Runtime service or a separate build product.
 
 The Motion Build Pass is responsible for:
 
@@ -580,7 +580,7 @@ One immutable application Build Artifact
   app bundles + Motion Program + resources + manifest + source/debug mappings
         |
         v
-Existing Dev Runtime app.update
+Proposed app.update operation in the existing Dev Runtime protocol
   artifact validation + expectedGeneration + target capability check
         |
         v
