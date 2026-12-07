@@ -50,6 +50,7 @@ Use these names in new designs and code:
 The proposed `cavetto-motion` crate is a new, platform-independent Runtime component. It must not depend on GPUI, Hermes, a particular UI framework, Dev Runtime, or CLI. The GPUI host adapter consumes its presentation output.
 
 The Motion API is authored inside application source and lowered by the existing project build pipeline. The Motion Build Pass is a logical build stage, not a second compiler service or standalone product. The Motion Program is packaged with the application artifact and activated with the same App Generation; it does not have an independent install/reload lifecycle.
+
 Motion inspection, control, and evaluation are capabilities/modules of Cavetto Dev Runtime, not separate daemons. CLI and MCP are protocol clients/adapters; they do not implement another motion engine.
 
 The repository-wide Clean Break rename is a separate, unfinished repository workstream. Existing source paths cited below still use pre-rename names. They are source-audit locations, not approved names for new Cavetto-owned identifiers. Apply target names from the naming plan when the paths are renamed.
