@@ -852,11 +852,18 @@ Initial assertion families:
 | no-position-discontinuity | Detect jumps at handoff |
 | no-velocity-discontinuity | Detect velocity breaks during interruption/retarget |
 | presentation-bounds-match | Compare intended and rendered geometry |
+| visual-frame-match | Compare selected actual Host frames with target-specific reference frames under declared region/tolerance rules |
 | property-owner-valid | Detect undeclared property conflicts |
 | frame-observed | Confirm associated Host frame exists |
 | max-frame-time / missed-frames | Real-clock performance checks |
 
 Each assertion result contains expected constraint, actual observation, motion/track/target, test time, tolerance/units, status, and evidence references. Status distinguishes passed, failed, inconclusive, unsupported, timed out, and infrastructure failed.
+
+Each MotionSpec may declare a bounded visual sample plan: normalized timeline times, key state-machine states, gesture progress points, and transition commit/cancel boundaries. Captures are made from the actual Host frame and recorded with the exact frame, target environment, Build Artifact, and App Generation identities.
+
+Visual baselines are test inputs under the application/project's existing test-fixture ownership; the Evidence Store holds the run's captured frames and comparison results. Compare like-for-like target environments and renderer configurations. Support explicit dynamic-region masks and per-region tolerances so clocks, data, text or platform chrome do not make the whole frame unusable. Selected frames may be assembled into a contact sheet or short review sequence as Evidence Artifacts for Agent inspection; this is evidence output, not a separate Motion editor or media pipeline.
+
+Pixel/region comparison is a useful regression oracle, not a complete judgement of motion quality. Combine it with semantic geometry, lifecycle, continuity, and performance assertions. An image/vision model may produce a diagnostic hypothesis, but must not be the sole authority for PASS on subjective qualities such as naturalness or visual polish.
 
 Diagnostic hypotheses must be separate from measured facts and carry a confidence label. Missing evidence is inconclusive, not pass.
 
