@@ -1,6 +1,6 @@
 {
   "schema": "cavetto-docs-catalog/0.1",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "domains": [
     {
       "id": "DOM-FRM",
@@ -41,24 +41,27 @@
       "id": "DOM-DEV",
       "slug": "development-runtime",
       "name": "Development Runtime",
-      "summary": "Development sessions, generation leases, bounded object inspection, framework inspection adapters, debug providers, and Hermes scope debugging.",
+      "summary": "Development sessions, generation leases, bounded inspection, framework/application state adapters, Hermes scope debugging, deterministic recording/replay, and first-party Redux observation.",
       "doc_path": "docs/product/domains/development-runtime.md",
       "capabilities": [
         "Session & Lease Management",
         "State & Object Inspection",
-        "Execution Scope Debugging"
+        "Execution Scope Debugging",
+        "Deterministic Recording & Time Travel",
+        "First-Party Application State Adapter"
       ]
     },
     {
       "id": "DOM-TST",
       "slug": "test-control",
       "name": "Test Control & Scenario",
-      "summary": "Typed fixtures, dependency overrides (Stub/Fake/Spy/Fault Injection), registered hooks, route providers, and declarative Scenario IR replay.",
+      "summary": "Typed fixtures, dependency overrides, hooks, route providers, independent Scenario replay, Coverage Ledger, and generative testing integration.",
       "doc_path": "docs/product/domains/test-control.md",
       "capabilities": [
         "Fixtures & Dependency Overrides",
         "Hooks & Navigation Control",
-        "Scenario Authoring & Replay"
+        "Scenario Authoring & Replay",
+        "Behavior Coverage & Generative Testing"
       ]
     },
     {
@@ -77,7 +80,7 @@
       "id": "DOM-IFC",
       "slug": "developer-interface",
       "name": "Developer Interface",
-      "summary": "Versioned Development Runtime protocol, cavetto-dev CLI, local/remote MCP adapters, Test SDK client, and CI SSH runner diagnostics.",
+      "summary": "Versioned Dev Runtime protocol, cavetto-dev CLI, MCP and Test SDK clients, and cloud runner diagnostics, including planned Recording/Replay/Coverage command groups.",
       "doc_path": "docs/product/domains/developer-interface.md",
       "capabilities": [
         "Shared Control Protocol",
@@ -552,6 +555,15 @@
         "crates/cavetto-capability-gateway/src/native_hosts.rs"
       ],
       "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2)."
+    },
+    {
+      "id": "CMP-REDUX-DEVTOOLS-ADAPTER",
+      "name": "Cavetto First-Party Redux Toolkit DevTools Adapter",
+      "kind": "adapter",
+      "status": "planned",
+      "owner_domain": "DOM-DEV",
+      "source_paths": [],
+      "summary": "First-party Redux Toolkit adapter publishing bounded Action, selected State diff/hash, async-effect spans and replay verification checkpoints through existing Debug Provider and Evidence Collector boundaries."
     }
   ],
   "contracts": [
@@ -797,6 +809,24 @@
       "path": "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
       "version": "0.1",
       "summary": "Proposed in-program application identity and dependencies, Feature and Model contracts, provider-owned Operations and Surfaces, Resource exchange, and AI-assisted composition."
+    },
+    {
+      "id": "CTR-REPLAY-0.1",
+      "name": "Deterministic Recording & Time-Travel Debugging",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md",
+      "version": "0.1",
+      "summary": "Recording manifest and deterministic input boundary, ordered segment journal, fresh-target replay, logical cursor, divergence and immutable branch semantics."
+    },
+    {
+      "id": "CTR-COVERAGE-0.1",
+      "name": "Test Coverage & Generative Testing",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
+      "version": "0.1",
+      "summary": "Evidence-derived Coverage Ledger, first-party Redux Toolkit state adapter, property/model testing, mutation testing, combinatorial testing and Agent-guided gap closure."
     }
   ],
   "features": [
@@ -824,7 +854,8 @@
           "FTR-FRM-007",
           "FTR-INP-002",
           "FTR-DEV-005",
-          "FTR-PLT-004"
+          "FTR-PLT-004",
+          "FTR-DEV-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1584,7 +1615,8 @@
           "FTR-TST-004",
           "FTR-IFC-001",
           "FTR-OBS-005",
-          "FTR-CAP-001"
+          "FTR-CAP-001",
+          "FTR-DEV-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1717,7 +1749,9 @@
         "depends_on": [
           "FTR-DEV-002"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-DEV-007"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
@@ -1811,7 +1845,8 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-TST-005"
+          "FTR-TST-005",
+          "FTR-TST-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1858,7 +1893,9 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-TST-005"
+          "FTR-TST-005",
+          "FTR-DEV-006",
+          "FTR-TST-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1996,7 +2033,9 @@
           "FTR-OBS-003",
           "FTR-OBS-005"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-TST-006"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -2046,7 +2085,8 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-OBS-003"
+          "FTR-OBS-003",
+          "FTR-DEV-007"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2151,7 +2191,10 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-TST-005"
+          "FTR-TST-005",
+          "FTR-DEV-006",
+          "FTR-DEV-007",
+          "FTR-TST-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2267,7 +2310,10 @@
           "FTR-TST-002",
           "FTR-TST-003",
           "FTR-TST-005",
-          "FTR-CAP-001"
+          "FTR-CAP-001",
+          "FTR-DEV-006",
+          "FTR-DEV-007",
+          "FTR-TST-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -3394,6 +3440,157 @@
         "GitHub Actions Run 47558965029 (all 6 platforms verified live: Linux/macOS/Windows host backends, Chrome web_opfs_worker + web_volatile_memory + fetch gateway, iOS Simulator & Android KVM AVD mobile_sandbox_sqlite)"
       ],
       "platforms": "Host-first Linux/macOS/Windows/Chrome Web/iOS Simulator/Android KVM AVD backends verified live across all 6 target profiles."
+    },
+    {
+      "id": "FTR-DEV-006",
+      "title": "Deterministic Recording & Time-Travel Replay",
+      "domain": "DOM-DEV",
+      "capability": "Deterministic Recording & Time Travel",
+      "summary": "Capture supported non-deterministic inputs in an immutable artifact-pinned Recording, replay them in a fresh isolated Runtime target, detect first divergence, inspect logical historical cursors and create immutable input-override branches.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md",
+      "phase_refs": [
+        "R0",
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-FRM-001",
+          "FTR-OBS-003",
+          "FTR-OBS-005",
+          "FTR-TST-002"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-005",
+          "FTR-DEV-007",
+          "FTR-TST-005"
+        ]
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-EVIDENCE-STORE"
+      ],
+      "contracts": [
+        "CTR-REPLAY-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-EVIDENCE-STORE"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Initial deterministic application Replay is capability-gated per target. Native instruction-level recording and restorable VM checkpoint support are not implied across desktop, mobile and Web."
+    },
+    {
+      "id": "FTR-DEV-007",
+      "title": "First-Party Redux Toolkit State Adapter",
+      "domain": "DOM-DEV",
+      "capability": "First-Party Application State Adapter",
+      "summary": "First-party adapter publishes bounded Redux Action metadata, selected before/after State diffs and hashes, Listener Middleware async spans, redacted Debug Provider snapshots and Recording verification checkpoints; Redux Toolkit is not a Runtime dependency.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
+      "phase_refs": [
+        "Redux-A0",
+        "Redux-A1"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-004",
+          "FTR-OBS-001",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-006",
+          "FTR-TST-006"
+        ]
+      },
+      "implemented_by": [
+        "CMP-REDUX-DEVTOOLS-ADAPTER",
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-COVERAGE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "First-party app adapter for Hermes-hosted frameworks. Third-party apps remain state-library agnostic and may use registered Debug Providers."
+    },
+    {
+      "id": "FTR-TST-006",
+      "title": "Coverage Ledger & Generative Testing",
+      "domain": "DOM-TST",
+      "capability": "Behavior Coverage & Generative Testing",
+      "summary": "Derive per-behavior and per-target coverage from independent Scenario assertions and committed evidence; integrate property/model-based generation, async scheduling, mutation testing, combinatorial profiles, differential tests and Agent-guided gap closure.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
+      "phase_refs": [
+        "C0",
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-TST-001",
+          "FTR-TST-002",
+          "FTR-TST-005",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-006",
+          "FTR-DEV-007"
+        ]
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-EVIDENCE-STORE",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-COVERAGE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG",
+        "CTR-DEV-SCENARIO-0.1",
+        "CTR-DEV-EVIDENCE-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Coverage is scoped by supported framework, platform and environment profile. fast-check/StrykerJS/PICT run in language-native test/CI layers, not inside the Runtime."
     }
   ]
 }
