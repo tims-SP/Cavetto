@@ -1,6 +1,6 @@
 # D0 — Hermes Scope Debugger Execution Plan
 
-- **Status:** Planned; runtime code unchanged
+- **Status:** Original implementation plan; current implementation and verification status is tracked by FTR-DEV-005 in docs/product/catalog.json
 - **Version:** 0.1
 - **Date:** 2026-12-03
 - **Branch:** `design/agent-gui-development-v0.1`
@@ -8,7 +8,9 @@
 - **Parent plan:** [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Runtime design:** [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md)
 
-## 1. Objective and completion criteria
+## 1. Objective and original acceptance criteria
+
+This document preserves the reproducible pinned-engine build and verification procedure for the scope-debugger work. It is not a statement that runtime code remains unchanged; the current implementation is in `crates/cavetto-hermes-bridge` and its status is recorded by `FTR-DEV-005`.
 
 Prove that the exact Hermes VM already linked by `cavetto-hermes-bridge` can report actual local and captured closure variables at a real execution pause, without changing application behavior or re-entering Rust while `SceneRuntime::eval_hbc(&mut self)` is active.
 
