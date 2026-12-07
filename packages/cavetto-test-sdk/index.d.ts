@@ -83,15 +83,17 @@ export declare class CavettoTestSdkClient {
   callTimed<T = any>(method: string, params?: Record<string, unknown>): Promise<{ response: RuntimeResponse<T>; rttUs: number }>;
   acquireController(ttlSecs?: number, role?: LeaseRole): Promise<number>;
   status(): Promise<RuntimeResponse>;
+  appStatus(): Promise<RuntimeResponse>;
   observe(): Promise<RuntimeResponse>;
   query(criteria: Record<string, unknown>): Promise<RuntimeResponse>;
   act(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse>;
   actTimed(targetId: string, action?: string, value?: unknown): Promise<{ response: RuntimeResponse; rttUs: number }>;
   waitForId(targetId: string, timeoutMs?: number, pollMs?: number): Promise<RuntimeResponse>;
-  hotReload(): Promise<RuntimeResponse>;
+  reloadApp(): Promise<RuntimeResponse>;
   trace(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
   runScenario(scenario: ScenarioSpec): Promise<RuntimeResponse>;
   capture(): Promise<RuntimeResponse>;
+  readArtifact(relativeKey: string): Promise<RuntimeResponse>;
   capList(): Promise<RuntimeResponse>;
   capInvoke(capabilityId: string, action?: string, args?: Record<string, unknown>): Promise<RuntimeResponse>;
   inspectCatalog(): Promise<RuntimeResponse>;

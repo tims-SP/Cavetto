@@ -121,7 +121,7 @@ export function Chart(props) {
       y: Math.max(8, 130 - v),
       w: 26,
       h: Math.min(122, v),
-      color: { r: 0.22, g: 0.74, b: 0.97, a: 1.0 },
+      color: { r: 0.51, g: 0.616, b: 0.537, a: 1.0 },
       radius: 4,
     }));
   return <custom_paint id={props.id} paintCommands={cmds()} />;

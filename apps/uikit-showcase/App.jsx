@@ -1,6 +1,7 @@
 import { createSignal, Show } from "solid-js";
 import * as UI from "../../packages/ui-kit/solid/index.jsx";
 import { themes } from "../../packages/ui-kit/tokens.js";
+import { emitAnimation, findById, getRoot } from "../../shared/scene.js";
 
 export default function ShowcaseApp() {
   const [section, setSection] = createSignal("base");
@@ -10,9 +11,10 @@ export default function ShowcaseApp() {
   const [selected, setSelected] = createSignal("a");
   const [sliderVal, setSliderVal] = createSignal(42);
   const [page, setPage] = createSignal(1);
+  const [springExpanded, setSpringExpanded] = createSignal(false);
 
   return (
-    <UI.ScrollArea id="uikit-showcase-root" height={780} width={1240}>
+    <UI.ScrollArea id="uikit-showcase-root" height={780} width={1240} textRenderingMode="subpixel">
       <column gap={12} padding={16} background={themes.dark.background} color={themes.dark.foreground}>
         <row justify="between" align="center" gap={8}>
           <UI.Typography id="uikit-title" variant="h2">Cavetto UI Kit 66-Component WebGL2 Showcase</UI.Typography>
@@ -115,6 +117,74 @@ export default function ShowcaseApp() {
             <UI.Toast id="uk-toast" open={false} title="T" />
           </column>
         </Show>
+
+        <column
+          id="p0-surface-card"
+          gap={8}
+          padding={14}
+          radius={6}
+          borderWidth={1}
+          borderColor={themes.dark.border}
+          gradient={{ angle: 135, colors: ["#272926", "#313C34"] }}
+          boxShadow={{ color: "rgba(0,0,0,0.45)", offsetY: 6, blurRadius: 16 }}
+        >
+          <row gap={8} align="center">
+            <label fontSize={14} fontWeight="semibold">Cavetto Rendering P0 · Motion M0 · Focus P2</label>
+            <UI.Button
+              id="m0-toggle-btn"
+              size="sm"
+              tabIndex={0}
+              onClick={() => {
+                const next = !springExpanded();
+                setSpringExpanded(next);
+                const boxNode = findById(getRoot(), "m0-spring-box");
+                if (boxNode) {
+                  emitAnimation(
+                    boxNode,
+                    "spring-w",
+                    "width",
+                    next ? 140 : 340,
+                    next ? 340 : 140,
+                    0,
+                    "spring",
+                    "start",
+                    { stiffness: 220, damping: 18, mass: 1 }
+                  );
+                }
+              }}
+            >
+              {springExpanded() ? "Collapse Spring Bar" : "Expand Spring Bar"}
+            </UI.Button>
+          </row>
+          <panel
+            id="m0-spring-box"
+            width={140}
+            height={14}
+            radius={4}
+            background={themes.dark.primary}
+          />
+          <custom_paint
+            id="p0-vector-canvas"
+            width={420}
+            height={78}
+            paintCommands={[
+              { kind: "rect", x: 0, y: 0, w: 420, h: 78, color: { r: 0.12, g: 0.13, b: 0.12, a: 1.0 }, radius: 4 },
+              { kind: "line", x1: 14, y1: 60, x2: 406, y2: 60, width: 1.5, color: { r: 0.27, g: 0.28, b: 0.25, a: 1.0 } },
+              {
+                kind: "path",
+                fill: false,
+                stroke_width: 2.5,
+                color: { r: 0.51, g: 0.616, b: 0.537, a: 1.0 },
+                ops: [
+                  { op: "move_to", x: 18, y: 56 },
+                  { op: "curve_to", x: 180, y: 24, cx: 95, cy: 12 },
+                  { op: "curve_to", x: 396, y: 18, cx: 280, cy: 52 },
+                ],
+              },
+              { kind: "text", x: 16, y: 12, text: "Vector Path + Text Rendering (P0)", size: 12, color: { r: 0.957, g: 0.945, b: 0.918, a: 1.0 } },
+            ]}
+          />
+        </column>
 
         <UI.Dialog
           id="showcase-dialog"

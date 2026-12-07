@@ -182,8 +182,8 @@ async function main() {
     const initialGenStr = String(statusRes.data?.session?.generation_id ?? "gen-1");
     const initialGenNum = Number.parseInt(initialGenStr.replace(/^gen-/, ""), 10) || 1;
     const expectedNextGen = `gen-${initialGenNum + 1}`;
-    const rel = await sdk.hotReload();
-    assert.equal(rel.ok, true, `hotReload failed: ${JSON.stringify(rel)}`);
+    const rel = await sdk.reloadApp();
+    assert.equal(rel.ok, true, `reloadApp failed: ${JSON.stringify(rel)}`);
     assert.equal(rel.data?.new_generation, expectedNextGen, `expected ${expectedNextGen}, got ${rel.data?.new_generation}`);
     postReloadGeneration = rel.data.new_generation;
 
@@ -231,8 +231,8 @@ async function main() {
       const replayTimesUs: number[] = [];
       const replayStart = process.hrtime.bigint();
       for (let i = 0; i < replayCount; i++) {
-        const rReload = await sdk.hotReload();
-        assert.equal(rReload.ok, true, `hotReload before replay ${i} failed`);
+        const rReload = await sdk.reloadApp();
+        assert.equal(rReload.ok, true, `reloadApp before replay ${i} failed`);
         const t0 = process.hrtime.bigint();
         const r = await sdk.runScenario(scenario);
         const dtUs = Number((process.hrtime.bigint() - t0) / 1000n);

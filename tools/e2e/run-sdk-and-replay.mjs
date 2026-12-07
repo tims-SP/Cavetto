@@ -70,7 +70,7 @@ try {
   for (let i = 0; i < 20; i++) {
     // Hot reload back to clean gen before every scenario step, or reset fault state cleanly via hot reload!
     if (i > 0) {
-      const rel = await sdk.hotReload();
+      const rel = await sdk.reloadApp();
       assert.equal(rel.ok, true);
     }
     const r = await sdk.runScenario(sc);

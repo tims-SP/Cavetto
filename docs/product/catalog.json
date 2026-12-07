@@ -1603,7 +1603,7 @@
       ],
       "evidence": [
         "cargo test -p cavetto-dev-runtime",
-        "python3 tools/e2e/run-xvfb-e2e.py (controller lease retained across hot_reload gen-1->gen-2)"
+        "python3 tools/e2e/run-xvfb-e2e.py (controller lease retained across app.reload gen-1->gen-2)"
       ],
       "platforms": "Core Rust Agent Runtime service."
     },

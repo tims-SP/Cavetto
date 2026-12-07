@@ -164,6 +164,9 @@ pub trait EvidenceStoreBackend: Send + Sync {
         generation_id: Option<&str>,
         operation_id: Option<&str>,
     ) -> Result<ArtifactRecord, String>;
+    fn read_artifact(&self, _relative_key: &str) -> Result<Vec<u8>, String> {
+        Err("UNSUPPORTED_CAPABILITY: artifact readback not implemented by this store".into())
+    }
     fn query_events(
         &self,
         session_id: Option<&str>,
@@ -1110,6 +1113,19 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
         operation_id: Option<&str>,
     ) -> Result<ArtifactRecord, String> {
         SqliteEvidenceStore::write_artifact(self, kind, mime_type, bytes, session_id, generation_id, operation_id)
+    }
+
+    fn read_artifact(&self, relative_key: &str) -> Result<Vec<u8>, String> {
+        let rel = Path::new(relative_key);
+        if rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
+        {
+            return Err("invalid artifact relativeKey".into());
+        }
+        let path = self.artifacts_dir.join(rel);
+        fs::read(&path).map_err(|e| format!("read artifact '{}': {e}", path.display()))
     }
 
     fn query_events(

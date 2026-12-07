@@ -843,8 +843,10 @@ dependencies = [
 name = "cavetto-dev-cli"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "clap",
  "reqwest",
+ "serde",
  "serde_json",
  "uuid",
 ]
@@ -854,6 +856,7 @@ name = "cavetto-dev-host"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "base64 0.22.1",
  "cavetto-capability-gateway",
  "cavetto-dev-mcp",
  "cavetto-dev-runtime",
@@ -910,6 +913,7 @@ dependencies = [
 name = "cavetto-dev-runtime"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "cavetto-capability-gateway",
  "cavetto-evidence-store",
  "cavetto-scene-mutation",

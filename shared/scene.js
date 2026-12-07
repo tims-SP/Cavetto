@@ -68,10 +68,16 @@ export function flush(){
   }
   return batch;
 }
-export function emitAnimation(node,trackId,prop,fromValue,toValue,durationMs=180,easing="ease-out",actionOp="start"){
+export function emitAnimation(node,trackId,prop,fromValue,toValue,durationMs=180,easing="ease-out",actionOp="start",springOpts=null){
   const nid=typeof node==="number"?node:node?.id;
   if(!nid)return;
-  record(["anim",nid,{track_id:String(trackId),action:{op:actionOp},property:String(prop),from:Number(fromValue),to:Number(toValue),duration_ms:Math.max(0,Math.round(durationMs)),easing:easing??null}]);
+  const cmd={track_id:String(trackId),action:{op:actionOp},property:String(prop),from:Number(fromValue),to:Number(toValue),duration_ms:Math.max(0,Math.round(durationMs)),easing:easing??null};
+  if(springOpts&&typeof springOpts==="object"){
+    if(springOpts.stiffness!=null)cmd.stiffness=Number(springOpts.stiffness);
+    if(springOpts.damping!=null)cmd.damping=Number(springOpts.damping);
+    if(springOpts.mass!=null)cmd.mass=Number(springOpts.mass);
+  }
+  record(["anim",nid,cmd]);
 }
 export function attach(parent,node,before=null){
   if(node.type==="fragment"){for(const child of [...node.children])attach(parent,child,before);return;}

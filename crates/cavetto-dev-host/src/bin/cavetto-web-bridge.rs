@@ -4,8 +4,8 @@
 
 use clap::Parser;
 use cavetto_dev_runtime::{
-    DevRuntimeCore, DebugTargetDescriptor, HostDriver, OperationStage, OperationTracker,
-    SessionState, StageStatus,
+    write_ready_descriptor, DevRuntimeCore, DebugTargetDescriptor, HostDriver, OperationStage,
+    OperationTracker, RuntimeReadyDescriptor, SessionState, StageStatus,
 };
 use cavetto_capability_gateway::{
     DynamicPermissionEngine, NetworkGateway, TargetProfileHostBackend,
@@ -42,6 +42,8 @@ struct Args {
     listen: String,
     #[arg(long)]
     data_dir: Option<PathBuf>,
+    #[arg(long)]
+    ready_file: Option<PathBuf>,
     #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", default_value = "local-dev-token")]
     token: String,
     #[arg(long, default_value_t = false)]
@@ -161,6 +163,16 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
+        use base64::Engine as _;
+        if let Ok(data) = self.queue_and_wait("capture_canvas", json!({}), Duration::from_secs(5)) {
+            if let Some(b64) = data.get("pngBase64").and_then(Value::as_str) {
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                    if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+                        return Ok(bytes);
+                    }
+                }
+            }
+        }
         NativeFrameCapture.capture_png()
     }
 
@@ -649,13 +661,21 @@ async fn main() {
             .expect("init web TargetProfileHostBackend"),
     );
 
+    let web_listener = TcpListener::bind(&args.web_listen).await.expect("bind web server");
+    let web_addr = web_listener.local_addr().unwrap();
+    let web_url = format!("http://{}/", web_addr);
+
+    let echo_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind echo server");
+    let echo_addr = echo_listener.local_addr().unwrap();
+
     let session = SessionState::new(
         "cavetto-gpui-web-host",
         "web-wasm32",
         args.bundle.to_string_lossy(),
         args.framework.clone(),
         "web-wasm32",
-    );
+    )
+    .with_preview_url(&web_url);
     let session_id = session.session_id.clone();
     let process_id = session.runtime_process_instance_id.clone();
 
@@ -665,7 +685,7 @@ async fn main() {
         shared: shared.clone(),
         cmd_notify: cmd_notify.clone(),
         framework: args.framework.clone(),
-        session_id,
+        session_id: session_id.clone(),
         process_id,
     });
 
@@ -686,19 +706,25 @@ async fn main() {
         .await
         .expect("bind RPC/MCP server");
 
-    let web_listener = TcpListener::bind(&args.web_listen).await.expect("bind web server");
-    let web_addr = web_listener.local_addr().unwrap();
-
-    let echo_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind echo server");
-    let echo_addr = echo_listener.local_addr().unwrap();
-
     let coop_coep = !args.no_coop_coep;
     let scheme = if args.tls { "https" } else { "http" };
+    let rpc_endpoint = format!("{scheme}://{}", rpc_srv.addr);
+
+    let ready_desc = RuntimeReadyDescriptor::from_session(
+        &rt_core.session_snapshot(),
+        &rpc_endpoint,
+        Some(web_url.clone()),
+        args.tls,
+    );
+    let _ = write_ready_descriptor(&ready_desc, args.ready_file.as_deref());
+
     println!(
         "CAVETTO_WEB_BRIDGE_READY:{}",
         json!({
-            "rpc_endpoint": format!("{scheme}://{}", rpc_srv.addr),
-            "web_url": format!("http://{}/", web_addr),
+            "rpc_endpoint": rpc_endpoint,
+            "web_url": web_url,
+            "session_id": session_id,
+            "generation_id": ready_desc.generation_id,
             "echo_url": format!("http://{}/echo/ok", echo_addr),
             "echo_origin": format!("127.0.0.1:{}", echo_addr.port()),
             "echo_redirect_url": format!("http://{}/echo/redirect-private", echo_addr),

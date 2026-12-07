@@ -206,6 +206,7 @@ export class CavettoTestSdkClient {
   }
 
   status() { return this.call("session.status", {}); }
+  appStatus() { return this.call("app.status", {}); }
   observe() { return this.call("ui.observe", {}); }
   query(criteria: Record<string, unknown>) { return this.call("ui.query", criteria); }
   act(targetId: string, action = "click", value: unknown = undefined) {
@@ -223,10 +224,11 @@ export class CavettoTestSdkClient {
     }
     throw new Error(`Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
   }
-  hotReload() { return this.call("session.hot_reload", {}); }
+  reloadApp() { return this.call("app.reload", {}); }
   trace(filter: Record<string, unknown> = {}) { return this.call("trace.query", filter); }
   runScenario(scenario: ScenarioSpec) { return this.call("scenario.run", { scenario }); }
   capture() { return this.call("ui.capture_frame", {}); }
+  readArtifact(relativeKey: string) { return this.call("evidence.artifact.read", { relativeKey }); }
   capList() { return this.call("capability.list", {}); }
   capInvoke(capabilityId: string, action = "probe", args: Record<string, unknown> = {}) {
     return this.call("capability.invoke", { capabilityId, action, args });

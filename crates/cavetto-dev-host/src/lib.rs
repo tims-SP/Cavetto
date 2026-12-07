@@ -946,16 +946,27 @@ pub fn start_dev_host(
             } else {
                 None
             };
-            let running = spawn_http_server(rt_server, cfg, &listen, tls)
+            let running = spawn_http_server(rt_server.clone(), cfg, &listen, tls)
                 .await
                 .expect("bind control/MCP HTTP server");
             let scheme = if use_tls { "https" } else { "http" };
+            let rpc_ep = format!("{scheme}://{}", running.addr);
+            let sess_snap = rt_server.session_snapshot();
+            let ready_desc = cavetto_dev_runtime::RuntimeReadyDescriptor::from_session(
+                &sess_snap,
+                &rpc_ep,
+                None,
+                use_tls,
+            );
+            let _ = cavetto_dev_runtime::write_ready_descriptor(&ready_desc, None);
             let ready_line = format!(
                 "CAVETTO_DEV_HOST_READY:{}",
                 json!({
-                    "endpoint": format!("{scheme}://{}", running.addr),
+                    "endpoint": rpc_ep,
                     "mcp_url": format!("{scheme}://{}/mcp", running.addr),
                     "rpc_url": format!("{scheme}://{}/runtime/v1/rpc", running.addr),
+                    "session_id": sess_snap.session_id,
+                    "generation_id": sess_snap.generation_id,
                     "pid": std::process::id(),
                     "os": std::env::consts::OS,
                     "arch": std::env::consts::ARCH,

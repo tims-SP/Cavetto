@@ -1251,7 +1251,7 @@ mod tests {
                     ["create", 1, "fragment", "", ""],
                     ["create", 2, "element", "button", ""],
                     ["attr", 2, "id", "save-btn"],
-                    ["attr", 2, "background", "#2563eb"],
+                    ["attr", 2, "background", "#829D89"],
                     ["attr", 2, "width", "120px"],
                     ["event", 2, "click", true, {"listenerId": "l-1", "generation": 1, "phase": "bubble"}],
                     ["anim", 2, {"track_id": "press", "action": {"op": "start"}, "property": "opacity", "from": 1.0, "to": 0.8, "duration_ms": 120}],
@@ -1294,6 +1294,69 @@ mod tests {
         assert_eq!(btn["role"], "button");
         assert_eq!(btn["name"], "Save");
         assert_eq!(btn["states"]["focused"], true);
+    }
+
+    #[test]
+    fn rendering_p0_gradient_shadow_path_spring_and_focus_props_parse_cleanly() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(
+                json!([
+                    ["create", 1, "fragment", "", ""],
+                    ["create", 2, "element", "panel", ""],
+                    ["attr", 2, "id", "hero-panel"],
+                    ["attr", 2, "gradient", {"angle": 135, "colors": ["#272926", "#829D89"]}],
+                    ["attr", 2, "boxShadow", {"color": "rgba(0,0,0,0.4)", "offsetY": 8, "blurRadius": 20}],
+                    ["attr", 2, "textRenderingMode", "grayscale"],
+                    ["attr", 2, "focusable", true],
+                    ["attr", 2, "tabIndex", 0],
+                    ["attr", 2, "focusUp", "header-btn"],
+                    ["anim", 2, {"track_id": "spring-w", "action": {"op": "start"}, "property": "width", "from": 160.0, "to": 280.0, "easing": "spring", "stiffness": 220.0, "damping": 22.0, "mass": 1.0}],
+                    ["create", 3, "element", "custom_paint", ""],
+                    ["attr", 3, "paintCommands", [
+                        {"kind": "path", "fill": false, "stroke_width": 2.0, "color": {"r": 0.51, "g": 0.62, "b": 0.54, "a": 1.0}, "ops": [
+                            {"op": "move_to", "x": 4.0, "y": 24.0},
+                            {"op": "curve_to", "x": 44.0, "y": 8.0, "cx": 24.0, "cy": 2.0}
+                        ]}
+                    ]],
+                    ["insert", 2, 3, null],
+                    ["create", 4, "element", "panel", ""],
+                    ["attr", 4, "radialGradient", {"colors": ["#272926", "#829D89"]}],
+                    ["insert", 1, 2, null],
+                    ["insert", 1, 4, null]
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+
+        let n2 = scene.node(2).unwrap();
+        let mut diags = Vec::new();
+        let (_layout, visual, _overlay, _recipe) =
+            parse_layout_and_visual(2, Some("hero-panel"), &n2.attrs, &mut diags);
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+        assert!(visual.gradient.is_some());
+        assert_eq!(visual.box_shadow.as_ref().map(|v| v.len()), Some(1));
+        assert_eq!(
+            visual.text_rendering_mode,
+            Some(contract::TextRenderingModeProp::Grayscale)
+        );
+        let focus = contract::parse_focus_props(&n2.attrs);
+        assert_eq!(focus.focusable, Some(true));
+        assert_eq!(focus.tab_index, Some(0));
+        assert_eq!(focus.focus_up.as_deref(), Some("header-btn"));
+
+        let n3 = scene.node(3).unwrap();
+        let cmds: Vec<contract::PaintCommand> =
+            serde_json::from_value(n3.attrs["paintCommands"].clone()).unwrap();
+        assert!(matches!(cmds[0], contract::PaintCommand::Path { .. }));
+
+        assert!(
+            scene
+                .diagnostics()
+                .iter()
+                .any(|d| d.code == DiagnosticCode::UnsupportedProperty && d.target == "radialGradient")
+        );
     }
 }
 

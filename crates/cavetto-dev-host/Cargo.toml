@@ -10,6 +10,7 @@ scope-debug = ["cavetto-hermes-bridge/scope-debug"]
 
 [dependencies]
 async-channel = "2"
+base64 = "0.22"
 clap = { version = "4.4", features = ["derive", "env"] }
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
 gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }

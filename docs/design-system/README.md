@@ -1,6 +1,6 @@
 # Cavetto Design System
 
-- **Status:** P0 baseline established; P1 (`VISUAL_LANGUAGE.md` / `TOKENS.md` with clean-break replacement of temporary [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) & [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) defaults) and P2 (`INTERACTION_MODEL.md` minimal `FocusScope`/`Focusable` + `Tab`/`Esc` contract, reserving extensible directional-focus attribute slots) prioritized next; P3–P6 downstream specifications pending
+- **Status:** P0, P1 (`VISUAL_LANGUAGE.md` / `TOKENS.md`), and minimal P2 (`INTERACTION_MODEL.md`) established; `PLATFORM_ADAPTATION.md` and P3–P6 specifications pending
 - **Scope:** The visual, interaction, motion, and component design language for Cavetto-owned product experiences.
 - **Design authority:** [Design Philosophy](PHILOSOPHY.md)
 - **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto UI Kit.
@@ -48,9 +48,9 @@ The accepted P0 direction is recorded in [Design Philosophy](PHILOSOPHY.md).
 | Phase | Document | Responsibility | Status |
 |---|---|---|---|
 | P0 | [PHILOSOPHY.md](PHILOSOPHY.md) | Design philosophy, precedence, product scope, platform boundaries | Accepted direction; recorded |
-| P1 | `VISUAL_LANGUAGE.md` | Geometry, color semantics, typography, icons, spacing, surfaces | Planned |
-| P1 | `TOKENS.md` | Semantic token taxonomy, themes, scales, and implementation mapping | Planned |
-| P2 | `INTERACTION_MODEL.md` | Input capabilities, semantic actions, interaction states, gesture conflicts | Planned |
+| P1 | [VISUAL_LANGUAGE.md](VISUAL_LANGUAGE.md) | Geometry, color semantics, typography, icons, spacing, surfaces | Accepted baseline |
+| P1 | [TOKENS.md](TOKENS.md) | Semantic token taxonomy, themes, scales, and implementation mapping | Accepted baseline |
+| P2 | [INTERACTION_MODEL.md](INTERACTION_MODEL.md) | Input capabilities, minimal `FocusScope`/`Focusable`/`Tab`/`Esc`, reserved directional slots | Accepted minimal baseline |
 | P2 | `PLATFORM_ADAPTATION.md` | Desktop, tablet, mobile, TV, and system behavior adaptations | Planned |
 | P3 | `MOTION.md` | Motion principles, duration/easing/spring tokens, transitions, gesture motion | Planned |
 | P4 | `COMPONENT_GUIDELINES.md` | Component anatomy, variants, states, accessibility, adaptive presentation | Planned |

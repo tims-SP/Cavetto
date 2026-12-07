@@ -1,17 +1,41 @@
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
+use base64::Engine as _;
 use clap::{Parser, Subcommand};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ReadyTarget {
+    schema: String,
+    rpc_endpoint: String,
+    #[serde(default)]
+    preview_url: Option<String>,
+    runtime_process_instance_id: String,
+    session_id: String,
+    target_environment_id: String,
+    app_id: String,
+    generation_id: String,
+    framework: String,
+    build_profile: String,
+    tls: bool,
+    pid: u32,
+    written_at_utc: String,
+}
 
 #[derive(Parser)]
 #[command(name = "cavetto-dev", version = "0.1.0", about = "Cavetto DevTools CLI")]
 struct Cli {
-    #[arg(long, env = "CAVETTO_DEV_RUNTIME_ENDPOINT", default_value = "http://127.0.0.1:8787")]
-    endpoint: String,
+    #[arg(long, env = "CAVETTO_DEV_RUNTIME_ENDPOINT")]
+    endpoint: Option<String>,
+    #[arg(long)]
+    ready_file: Option<PathBuf>,
+    #[arg(long)]
+    target: Option<String>,
     #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", default_value = "local-dev-token")]
     token: String,
     #[arg(long, default_value = "cli-dev")]
@@ -24,10 +48,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    Targets,
     Status,
     Acquire {
         #[arg(long, default_value = "controller")]
         role: String,
+    },
+    App {
+        #[arg(default_value = "status")]
+        sub: String, // status | reload
     },
     Reload,
     Observe,
@@ -89,7 +118,109 @@ enum Cmd {
     Doctor,
 }
 
+fn ready_registry_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir).join("cavetto").join("targets");
+        }
+    }
+    std::env::temp_dir().join("cavetto-targets")
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        pid > 0
+    }
+}
+
+fn load_ready_file(path: &Path) -> Option<ReadyTarget> {
+    let raw = fs::read_to_string(path).ok()?;
+    let desc: ReadyTarget = serde_json::from_str(&raw).ok()?;
+    if is_pid_alive(desc.pid) {
+        Some(desc)
+    } else {
+        None
+    }
+}
+
+fn discover_live_targets() -> Vec<ReadyTarget> {
+    let dir = ready_registry_dir();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Some(desc) = load_ready_file(&p) {
+            out.push(desc);
+        }
+    }
+    out.sort_by(|a, b| b.written_at_utc.cmp(&a.written_at_utc));
+    out
+}
+
+fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
+    if let Some(ref ep) = cli.endpoint {
+        return Ok(ep.clone());
+    }
+    if let Some(ref rf) = cli.ready_file {
+        let t = load_ready_file(rf)
+            .ok_or_else(|| format!("ready file '{}' missing, invalid, or process exited", rf.display()))?;
+        return Ok(t.rpc_endpoint);
+    }
+    let local_ready = PathBuf::from(".cavetto/runtime-ready.json");
+    if cli.target.is_none() && local_ready.is_file() {
+        if let Some(t) = load_ready_file(&local_ready) {
+            return Ok(t.rpc_endpoint);
+        }
+    }
+    let live = discover_live_targets();
+    if let Some(ref sel) = cli.target {
+        let matches: Vec<&ReadyTarget> = live
+            .iter()
+            .filter(|t| {
+                t.pid.to_string() == *sel
+                    || t.session_id == *sel
+                    || t.session_id.starts_with(sel)
+                    || t.target_environment_id == *sel
+                    || t.app_id.contains(sel)
+            })
+            .collect();
+        return match matches.len() {
+            0 => Err(format!("no live target matching '--target {sel}'")),
+            1 => Ok(matches[0].rpc_endpoint.clone()),
+            _ => Err(format!(
+                "ambiguous '--target {sel}' matched {} live targets; pass exact session_id, pid, or --endpoint",
+                matches.len()
+            )),
+        };
+    }
+    match live.len() {
+        0 => Ok("http://127.0.0.1:8787".to_string()),
+        1 => Ok(live[0].rpc_endpoint.clone()),
+        n => {
+            let desc: Vec<String> = live
+                .iter()
+                .map(|t| format!("pid={} session={} app={} endpoint={}", t.pid, t.session_id, t.app_id, t.rpc_endpoint))
+                .collect();
+            Err(format!(
+                "multiple live Preview Targets found ({n}); pass --target <pid|session> or --endpoint:\n  {}",
+                desc.join("\n  ")
+            ))
+        }
+    }
+}
+
 fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
+    let endpoint = resolve_endpoint(cli)?;
     let client = reqwest::blocking::Client::builder()
         .danger_accept_invalid_certs(true)
         .timeout(Duration::from_secs(15))
@@ -102,13 +233,13 @@ fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
         "method": method,
         "params": params
     });
-    let url = format!("{}/runtime/v1/rpc", cli.endpoint.trim_end_matches('/'));
+    let url = format!("{}/runtime/v1/rpc", endpoint.trim_end_matches('/'));
     let resp = client
         .post(url)
         .header("Authorization", format!("Bearer {}", cli.token))
         .json(&body)
         .send()
-        .map_err(|e| format!("failed reaching {}: {e}", cli.endpoint))?;
+        .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
     resp.json::<Value>().map_err(|e| e.to_string())
 }
 
@@ -132,17 +263,26 @@ fn main() {
 
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
+        Cmd::Targets => {
+            let live = discover_live_targets();
+            Ok(json!({ "ok": true, "targets": live }))
+        }
         Cmd::Status => rpc(cli, "session.status", json!({})),
         Cmd::Acquire { role } => rpc(cli, "session.lease.acquire", json!({ "role": role })),
-        Cmd::Reload => rpc(cli, "session.hot_reload", json!({})),
-        Cmd::Observe => rpc(&cli, "ui.observe", json!({})),
+        Cmd::App { sub } => match sub.as_str() {
+            "status" => rpc(cli, "app.status", json!({})),
+            "reload" => rpc(cli, "app.reload", json!({})),
+            other => Err(format!("unknown app subcommand '{other}' (expected status | reload)")),
+        },
+        Cmd::Reload => rpc(cli, "app.reload", json!({})),
+        Cmd::Observe => rpc(cli, "ui.observe", json!({})),
         Cmd::Query {
             id,
             role,
             text,
             allow_ambiguous,
         } => rpc(
-            &cli,
+            cli,
             "ui.query",
             json!({
                 "id": id,
@@ -160,7 +300,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 .as_deref()
                 .map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!(v)));
             rpc(
-                &cli,
+                cli,
                 "ui.act",
                 json!({
                     "targetId": target_id,
@@ -176,7 +316,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
         } => {
             let start = Instant::now();
             loop {
-                let q = rpc(&cli, "ui.query", json!({ "id": id, "allow_ambiguous": true }))?;
+                let q = rpc(cli, "ui.query", json!({ "id": id, "allow_ambiguous": true }))?;
                 let matched = q["data"]["matches"]
                     .as_array()
                     .and_then(|arr| arr.first())
@@ -201,8 +341,24 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
         }
         Cmd::Capture { out } => {
-            let res = rpc(&cli, "ui.capture_frame", json!({}))?;
+            let mut res = rpc(cli, "ui.capture_frame", json!({}))?;
             if let Some(p) = out {
+                if let Some(rel_key) = res["data"]["artifact"]["relative_key"].as_str() {
+                    let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
+                    if let Some(b64) = read_res["data"]["bytesBase64"].as_str() {
+                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                            if let Some(parent) = p.parent() {
+                                if !parent.as_os_str().is_empty() {
+                                    let _ = fs::create_dir_all(parent);
+                                }
+                            }
+                            fs::write(p, &bytes).map_err(|e| format!("write PNG '{}': {e}", p.display()))?;
+                            if let Some(obj) = res["data"].as_object_mut() {
+                                obj.insert("savedPath".into(), json!(p.to_string_lossy()));
+                            }
+                        }
+                    }
+                }
                 let txt = serde_json::to_string_pretty(&res).unwrap();
                 let _ = fs::write(p.with_extension("json"), txt);
             }
@@ -262,6 +418,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             rpc(&cli, "scenario.run", sc)
         }
         Cmd::McpStdio => {
+            let endpoint = resolve_endpoint(cli)?;
             let stdin = io::stdin();
             let mut stdout = io::stdout();
             for line in stdin.lock().lines() {
@@ -274,7 +431,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     .danger_accept_invalid_certs(true)
                     .build()
                     .unwrap();
-                let url = format!("{}/mcp", cli.endpoint.trim_end_matches('/'));
+                let url = format!("{}/mcp", endpoint.trim_end_matches('/'));
                 match client
                     .post(url)
                     .header("Authorization", format!("Bearer {}", cli.token))
@@ -298,11 +455,14 @@ fn run(cli: &Cli) -> Result<Value, String> {
             let zed = PathBuf::from(".zed-source/Cargo.toml").exists();
             let hermes_dbg = PathBuf::from("linux/Frameworks-vanilla/hermes-input-receipt.json").exists();
             let xvfb = std::env::var("DISPLAY").ok();
+            let live = discover_live_targets();
+            let resolved = resolve_endpoint(cli).ok();
             Ok(json!({
                 "zed_v1_30_2_staged": zed,
                 "hermes_debug_staged": hermes_dbg,
                 "display": xvfb,
-                "endpoint": cli.endpoint
+                "resolved_endpoint": resolved,
+                "live_targets": live.len()
             }))
         }
     }

@@ -45,7 +45,9 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](DEVTOOLS_IMPLEMENTATION_PLAN.md) | Master implementation and acceptance plan |
 | [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](GUI_TESTING_DEBUGGING_ITERATION_PLAN.md) | Accepted testing, debugging, and iteration sequence |
 | [`ITERATIVE_TESTING_AND_DEBUGGING.md`](ITERATIVE_TESTING_AND_DEBUGGING.md) | Developer/Agent iterative test, debug, and regression workflow |
+| [`DEVTOOLS_CLI_ERGONOMICS_LOG.md`](DEVTOOLS_CLI_ERGONOMICS_LOG.md) | `cavetto-dev` CLI usability findings and resolved/open friction log |
 | [`MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md`](MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) | Motion Engine/DevTools implementation phases, architecture stress tests, and acceptance gates |
+| [`HOST_CAPABILITY_AND_MOTION_AUDIT.md`](HOST_CAPABILITY_AND_MOTION_AUDIT.md) | Unified pinned Zed `v1.30.2` capability matrix (`Rendering P0.1/P0.6` + `Motion M0`) |
 | [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) | Source/API feasibility report for Hermes scope debugging |
 | [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for Hermes scope-capture proof |
 
@@ -86,6 +88,9 @@ Retained in [`archive/`](archive) for historical context only; do not implement 
 
 - [Design System overview](design-system/README.md)
 - [Design Philosophy and Product Scope (P0)](design-system/PHILOSOPHY.md)
+- [Visual Language (P1)](design-system/VISUAL_LANGUAGE.md)
+- [Semantic Tokens & Scales (P1)](design-system/TOKENS.md)
+- [Interaction Model & Minimal Focus Contract (P2)](design-system/INTERACTION_MODEL.md)
 
 The Design System defines Cavetto's product design philosophy and, in subsequent phases, its own visual language, platform interaction adaptation, motion rules, component guidelines, and cross-platform validation. It consumes the existing brand assets and governs the design direction implemented by the Cavetto UI Kit; it does not create a second UI runtime.
 

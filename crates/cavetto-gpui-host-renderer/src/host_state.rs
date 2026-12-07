@@ -1,7 +1,9 @@
 //! Persistent Rust-side `NodeHostState` keyed by `Scene NodeId`, plus FrameCapture trait.
 
-use gpui::{Bounds, FocusHandle, Pixels, ScrollHandle};
-use cavetto_scene_mutation::contract::{AnimationCommand, BoundsRect, EventPhase, HostEvent};
+use gpui::{Bounds, FocusHandle, Pixels, ScrollHandle, SpringConfig, SpringState};
+use cavetto_scene_mutation::contract::{
+    AnimationAction, AnimationCommand, BoundsRect, EventPhase, HostEvent, TextRenderingModeProp,
+};
 use cavetto_scene_mutation::Scene;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
@@ -31,7 +33,97 @@ impl Default for InputHostState {
 pub struct AnimationTrackRuntime {
     pub command: AnimationCommand,
     pub started_at: Instant,
+    pub paused_at: Option<Instant>,
     pub paused: bool,
+    pub completed: bool,
+    pub start_value: f32,
+    pub velocity: f32,
+}
+
+impl AnimationTrackRuntime {
+    pub fn from_command(command: AnimationCommand, now: Instant, reduce_motion: bool) -> Self {
+        let finished = reduce_motion || matches!(command.action, AnimationAction::Finish);
+        let paused = matches!(command.action, AnimationAction::Pause) && !finished;
+        Self {
+            start_value: if finished { command.to } else { command.from },
+            velocity: 0.0,
+            started_at: now,
+            paused_at: if paused { Some(now) } else { None },
+            paused,
+            completed: finished,
+            command,
+        }
+    }
+
+    pub fn is_spring(&self) -> bool {
+        self.command
+            .easing
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case("spring"))
+    }
+
+    fn spring_config(&self) -> SpringConfig {
+        SpringConfig::new(
+            self.command.stiffness.unwrap_or(220.0).max(1.0),
+            self.command.damping.unwrap_or(24.0).max(0.1),
+            self.command.mass.unwrap_or(1.0).max(0.05),
+        )
+    }
+
+    /// Evaluates `(position, velocity, still_active)` at monotonic timestamp `now`.
+    pub fn sample_state_at(&self, now: Instant) -> (f32, f32, bool) {
+        if self.completed || matches!(self.command.action, AnimationAction::Finish) {
+            return (self.command.to, 0.0, false);
+        }
+        let eval_at = if self.paused {
+            self.paused_at.unwrap_or(now)
+        } else {
+            now
+        };
+        let elapsed = eval_at.saturating_duration_since(self.started_at);
+
+        if self.is_spring() {
+            let cfg = self.spring_config();
+            let dt = elapsed.as_secs_f32();
+            let state = cfg.step(
+                SpringState {
+                    position: self.start_value,
+                    velocity: self.velocity,
+                },
+                self.command.to,
+                dt,
+            );
+            if cfg.is_settled(state, self.command.to, 0.002) {
+                return (self.command.to, 0.0, false);
+            }
+            return (state.position, state.velocity, !self.paused);
+        }
+
+        let duration_ms = self.command.duration_ms;
+        if duration_ms == 0 {
+            return (self.command.to, 0.0, false);
+        }
+        let t = (elapsed.as_secs_f32() * 1000.0 / duration_ms as f32).clamp(0.0, 1.0);
+        let eased = match self.command.easing.as_deref() {
+            Some("linear") => t,
+            Some("ease-in" | "ease_in") => t * t,
+            Some("ease-in-out" | "ease_in_out") => {
+                if t < 0.5 {
+                    2.0 * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+                }
+            }
+            _ => 1.0 - (1.0 - t).powi(2),
+        };
+        let value = self.start_value + (self.command.to - self.start_value) * eased;
+        (value, 0.0, t < 1.0 && !self.paused)
+    }
+
+    pub fn sample_at(&self, now: Instant) -> (f32, bool) {
+        let (pos, _vel, active) = self.sample_state_at(now);
+        (pos, active)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +147,9 @@ pub struct HostStateTable {
     pub pointer_capture_node: Option<u64>,
     pub bounds_by_node: BTreeMap<u64, BoundsRect>,
     pub focused_node: Option<u64>,
+    pub restore_focus_stack: Vec<(u64, Option<u64>)>,
+    pub last_text_rendering_mode: Option<TextRenderingModeProp>,
+    pub reduce_motion: bool,
     pub frame_seq: u64,
     pub event_seq: u64,
     pub last_scene_revision: u64,
@@ -68,6 +163,9 @@ impl HostStateTable {
             pointer_capture_node: None,
             bounds_by_node: BTreeMap::new(),
             focused_node: None,
+            restore_focus_stack: Vec::new(),
+            last_text_rendering_mode: None,
+            reduce_motion: false,
             frame_seq: 0,
             event_seq: 0,
             last_scene_revision: 0,
@@ -125,7 +223,10 @@ impl HostStateTable {
                 animations: BTreeMap::new(),
                 overlay_title: None,
             });
-            if node.name.contains("overlay") || node.attrs.contains_key("overlayScope") {
+            if node.name.contains("overlay")
+                || node.attrs.contains_key("overlayScope")
+                || node.attrs.contains_key("overlay_scope")
+            {
                 entry.overlay_title = Some(scene.text_content(nid));
             } else {
                 entry.overlay_title = None;
@@ -144,19 +245,41 @@ impl HostStateTable {
             }
         }
 
-        for ((nid, tid), cmd) in scene.animations() {
-            if let Some(entry) = self.entries.get_mut(nid) {
-                entry.animations.insert(
-                    tid.clone(),
-                    AnimationTrackRuntime {
-                        command: cmd.clone(),
-                        started_at: now,
-                        paused: false,
-                    },
-                );
+        self.reduce_motion = cx.reduce_motion();
+        self.reconcile_animations_at(scene, now);
+        self.last_scene_revision = scene.revision();
+    }
+
+    pub fn reconcile_animations_at(&mut self, scene: &Scene, now: Instant) {
+        for (&nid, entry) in self.entries.iter_mut() {
+            let mut node_cmds = BTreeMap::new();
+            for ((snid, tid), cmd) in scene.animations() {
+                if *snid == nid {
+                    node_cmds.insert(tid.clone(), cmd);
+                }
+            }
+            reconcile_node_animations(&mut entry.animations, &node_cmds, now, self.reduce_motion);
+        }
+    }
+
+    /// Samples all active/completed tracks for `node_id` at `now`, returning `(property -> value, any_active)`.
+    pub fn sample_node_animations(&mut self, node_id: u64, now: Instant) -> (BTreeMap<String, f32>, bool) {
+        let mut overrides = BTreeMap::new();
+        let mut any_active = false;
+        if let Some(entry) = self.entries.get_mut(&node_id) {
+            for track in entry.animations.values_mut() {
+                let (val, active) = track.sample_at(now);
+                if !active && !track.paused && !track.completed {
+                    track.completed = true;
+                    track.velocity = 0.0;
+                }
+                if active {
+                    any_active = true;
+                }
+                overrides.insert(track.command.property.clone(), val);
             }
         }
-        self.last_scene_revision = scene.revision();
+        (overrides, any_active)
     }
 
     pub fn record_bounds(&mut self, node_id: u64, bounds: Bounds<Pixels>, scale_factor: f32) {
@@ -409,6 +532,179 @@ mod tests {
         if std::env::var_os("DISPLAY").is_none() {
             let err = LinuxXvfbCapture.capture_png().unwrap_err();
             assert!(err.contains("FrameCaptureUnsupported"));
+        }
+    }
+
+    #[test]
+    fn animation_reconciliation_preserves_tracks_supports_pause_resume_and_retargets_spring() {
+        let mut tracks: BTreeMap<String, AnimationTrackRuntime> = BTreeMap::new();
+        let t0 = Instant::now();
+
+        let tween_start = AnimationCommand {
+            track_id: "fade".into(),
+            action: AnimationAction::Start,
+            property: "opacity".into(),
+            from: 0.0,
+            to: 1.0,
+            duration_ms: 200,
+            easing: Some("linear".into()),
+            stiffness: None,
+            damping: None,
+            mass: None,
+        };
+        let mut scene_cmds = BTreeMap::new();
+        scene_cmds.insert("fade".to_string(), &tween_start);
+        reconcile_node_animations(&mut tracks, &scene_cmds, t0, false);
+
+        // Unrelated revision re-sync at t0 + 100ms MUST NOT reset started_at!
+        let t_mid = t0 + Duration::from_millis(100);
+        reconcile_node_animations(&mut tracks, &scene_cmds, t_mid, false);
+        assert_eq!(tracks["fade"].started_at, t0);
+        let (val_mid, active_mid) = tracks["fade"].sample_at(t_mid);
+        assert!((val_mid - 0.5).abs() < 0.05, "expected ~0.5, got {val_mid}");
+        assert!(active_mid);
+
+        // Pause at t0 + 100ms holds value steady even at t0 + 500ms, Resume shifts started_at
+        let tween_pause = AnimationCommand {
+            action: AnimationAction::Pause,
+            ..tween_start.clone()
+        };
+        scene_cmds.insert("fade".to_string(), &tween_pause);
+        reconcile_node_animations(&mut tracks, &scene_cmds, t_mid, false);
+        let (val_paused, active_paused) = tracks["fade"].sample_at(t0 + Duration::from_millis(500));
+        assert!((val_paused - 0.5).abs() < 0.05);
+        assert!(!active_paused);
+
+        let tween_resume = AnimationCommand {
+            action: AnimationAction::Resume,
+            ..tween_start.clone()
+        };
+        scene_cmds.insert("fade".to_string(), &tween_resume);
+        reconcile_node_animations(&mut tracks, &scene_cmds, t0 + Duration::from_millis(500), false);
+        let (val_after_resume, _) = tracks["fade"].sample_at(t0 + Duration::from_millis(550));
+        assert!((val_after_resume - 0.75).abs() < 0.06, "got {val_after_resume}");
+
+        // Velocity-preserving Spring retargeting (H08/H09)
+        let spring_1 = AnimationCommand {
+            track_id: "card-w".into(),
+            action: AnimationAction::Start,
+            property: "width".into(),
+            from: 100.0,
+            to: 300.0,
+            duration_ms: 0,
+            easing: Some("spring".into()),
+            stiffness: Some(200.0),
+            damping: Some(18.0),
+            mass: Some(1.0),
+        };
+        scene_cmds.clear();
+        scene_cmds.insert("card-w".to_string(), &spring_1);
+        reconcile_node_animations(&mut tracks, &scene_cmds, t0, false);
+
+        // Retarget mid-flight at +60ms while spring is moving fast toward 300 -> flip target back to 120
+        let t_retarget = t0 + Duration::from_millis(60);
+        let spring_2 = AnimationCommand {
+            to: 120.0,
+            ..spring_1.clone()
+        };
+        scene_cmds.insert("card-w".to_string(), &spring_2);
+        reconcile_node_animations(&mut tracks, &scene_cmds, t_retarget, false);
+        let retargeted = &tracks["card-w"];
+        assert!(retargeted.velocity > 100.0, "expected positive preserved momentum, got {}", retargeted.velocity);
+        assert!(retargeted.start_value > 100.0 && retargeted.start_value < 300.0);
+
+        // Cancel removes track cleanly
+        scene_cmds.clear();
+        reconcile_node_animations(&mut tracks, &scene_cmds, t_retarget, false);
+        assert!(tracks.is_empty());
+    }
+}
+
+pub fn reconcile_node_animations(
+    tracks: &mut BTreeMap<String, AnimationTrackRuntime>,
+    scene_cmds: &BTreeMap<String, &AnimationCommand>,
+    now: Instant,
+    reduce_motion: bool,
+) {
+    tracks.retain(|tid, _| scene_cmds.contains_key(tid));
+    for (tid, &cmd) in scene_cmds {
+        match cmd.action {
+            AnimationAction::Cancel => {
+                tracks.remove(tid);
+            }
+            AnimationAction::Pause => {
+                if let Some(existing) = tracks.get_mut(tid) {
+                    if !existing.paused && !existing.completed {
+                        existing.paused = true;
+                        existing.paused_at = Some(now);
+                    }
+                    existing.command = cmd.clone();
+                } else {
+                    tracks.insert(
+                        tid.clone(),
+                        AnimationTrackRuntime::from_command(cmd.clone(), now, reduce_motion),
+                    );
+                }
+            }
+            AnimationAction::Resume => {
+                if let Some(existing) = tracks.get_mut(tid) {
+                    if existing.paused {
+                        if let Some(paused_at) = existing.paused_at.take() {
+                            existing.started_at += now.saturating_duration_since(paused_at);
+                        }
+                        existing.paused = false;
+                    }
+                    existing.command = cmd.clone();
+                } else {
+                    tracks.insert(
+                        tid.clone(),
+                        AnimationTrackRuntime::from_command(cmd.clone(), now, reduce_motion),
+                    );
+                }
+            }
+            AnimationAction::Finish => {
+                if let Some(existing) = tracks.get_mut(tid) {
+                    existing.completed = true;
+                    existing.paused = false;
+                    existing.paused_at = None;
+                    existing.start_value = cmd.to;
+                    existing.velocity = 0.0;
+                    existing.command = cmd.clone();
+                } else {
+                    tracks.insert(
+                        tid.clone(),
+                        AnimationTrackRuntime::from_command(cmd.clone(), now, reduce_motion),
+                    );
+                }
+            }
+            AnimationAction::Start => {
+                if let Some(existing) = tracks.get_mut(tid) {
+                    if &existing.command == cmd {
+                        continue;
+                    }
+                    let (cur_pos, cur_vel, _active) = existing.sample_state_at(now);
+                    let keep_vel = existing.is_spring()
+                        && cmd
+                            .easing
+                            .as_deref()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("spring"));
+                    let finished = reduce_motion;
+                    *existing = AnimationTrackRuntime {
+                        command: cmd.clone(),
+                        started_at: now,
+                        paused_at: None,
+                        paused: false,
+                        completed: finished,
+                        start_value: if finished { cmd.to } else { cur_pos },
+                        velocity: if keep_vel && !finished { cur_vel } else { 0.0 },
+                    };
+                } else {
+                    tracks.insert(
+                        tid.clone(),
+                        AnimationTrackRuntime::from_command(cmd.clone(), now, reduce_motion),
+                    );
+                }
+            }
         }
     }
 }

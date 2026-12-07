@@ -63,11 +63,13 @@ pub fn mcp_tools_manifest() -> Value {
     let tools = [
         ("session.status", "Inspect current Session, App Generation, target capabilities, and Evidence Store health"),
         ("session.lease.acquire", "Acquire or inspect Observer/Controller/Owner session lease"),
-        ("session.hot_reload", "Trigger hot reload and advance App Generation cleanly"),
+        ("app.status", "Inspect active application identity, framework, App Generation, and Preview URL"),
+        ("app.reload", "Reload active application bundle and advance App Generation cleanly"),
         ("ui.observe", "Capture current GCP 0.1 semantic snapshot, revision, bounds, and diagnostics"),
         ("ui.query", "Query rendered UI elements by id, role, name, or text"),
         ("ui.act", "Dispatch real GPUI host UI action (click/type/toggle) with stage-aware receipt"),
         ("ui.capture_frame", "Capture real window/GPUI PNG frame artifact if supported"),
+        ("evidence.artifact.read", "Read base64-encoded bytes of a recorded Evidence Artifact by relativeKey"),
         ("inspect.catalog", "List registered application and framework inspection modules"),
         ("inspect.read", "Read bounded DebugValue summary of a registered module"),
         ("inspect.expand", "Lazily expand generation-scoped object handle with pagination & redaction"),
@@ -139,7 +141,7 @@ pub fn handle_mcp_jsonrpc(
             let requires_controller = matches!(
                 tool_name,
                 "ui.act"
-                    | "session.hot_reload"
+                    | "app.reload"
                     | "debug.pause"
                     | "debug.continue"
                     | "debug.step_over"

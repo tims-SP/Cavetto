@@ -131,7 +131,7 @@ impl DevRuntimeCore {
         let p = &req.params;
         match req.method.as_str() {
             // ── Session & Leases ─────────────────────────────────────────
-            "session.status" | "debug.status" => {
+            "session.status" | "debug.status" | "app.status" => {
                 let s = self.session.lock().clone();
                 let desc = self.host.target_descriptor();
                 let telemetry = self.host.host_telemetry();
@@ -139,6 +139,14 @@ impl DevRuntimeCore {
                     format!("session {} gen {}", s.session_id, s.generation_id),
                     json!({
                         "session": s,
+                        "app": {
+                            "app_id": s.app_id,
+                            "framework": s.framework,
+                            "build_profile": s.build_profile,
+                            "generation_id": s.generation_id,
+                            "generation_num": s.generation_num,
+                            "preview_url": s.preview_url,
+                        },
                         "target": desc,
                         "storeHealth": self.evidence.health(),
                         "route": self.test_control.route(),
@@ -173,7 +181,7 @@ impl DevRuntimeCore {
                     vec![],
                 ))
             }
-            "session.hot_reload" => {
+            "app.reload" => {
                 let old_gen = {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -193,8 +201,25 @@ impl DevRuntimeCore {
                 self.debugger.teardown_generation(&old_g);
                 self.permissions.teardown_generation(&old_g);
                 Ok((
-                    format!("hot reload {old_g} -> {new_g} (scene rev {new_rev})"),
+                    format!("app reload {old_g} -> {new_g} (scene rev {new_rev})"),
                     json!({ "old_generation": old_g, "new_generation": new_g, "scene_revision": new_rev }),
+                    vec![],
+                ))
+            }
+            "evidence.artifact.read" => {
+                use base64::Engine as _;
+                let key = p
+                    .get("relativeKey")
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing relativeKey".into(), false))?;
+                let bytes = self
+                    .evidence
+                    .read_artifact(key)
+                    .map_err(|e| ("ARTIFACT_READ_FAILED", e, false))?;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                Ok((
+                    format!("read {} bytes from artifact '{key}'", bytes.len()),
+                    json!({ "relativeKey": key, "byteSize": bytes.len(), "bytesBase64": encoded }),
                     vec![],
                 ))
             }
@@ -989,11 +1014,21 @@ mod tests {
         assert_eq!(p_res["data"]["status"], "paused");
         let pause_id = p_res["data"]["pause"]["pause_id"].as_str().unwrap().to_string();
 
+        let app_st = rt.handle_request(RuntimeRequest {
+            request_id: "req-5b".into(),
+            principal_id: "cli-agent".into(),
+            lease_epoch: None,
+            method: "app.status".into(),
+            params: json!({}),
+        });
+        assert_eq!(app_st["ok"], true);
+        assert_eq!(app_st["data"]["app"]["generation_id"], "gen-1");
+
         let reload = rt.handle_request(RuntimeRequest {
             request_id: "req-6".into(),
             principal_id: "cli-agent".into(),
             lease_epoch: Some(epoch),
-            method: "session.hot_reload".into(),
+            method: "app.reload".into(),
             params: json!({}),
         });
         assert_eq!(reload["ok"], true);
@@ -1007,6 +1042,26 @@ mod tests {
         });
         assert_eq!(stale_pause["ok"], false);
         assert_eq!(stale_pause["error"]["code"], "STALE_PAUSE");
+
+        // Verify artifact write + evidence.artifact.read roundtrip
+        let cap = rt.handle_request(RuntimeRequest {
+            request_id: "req-cap".into(),
+            principal_id: "cli-agent".into(),
+            lease_epoch: None,
+            method: "ui.capture_frame".into(),
+            params: json!({}),
+        });
+        assert_eq!(cap["ok"], true);
+        let rel_key = cap["data"]["artifact"]["relative_key"].as_str().unwrap().to_string();
+        let art_read = rt.handle_request(RuntimeRequest {
+            request_id: "req-cap-read".into(),
+            principal_id: "cli-agent".into(),
+            lease_epoch: None,
+            method: "evidence.artifact.read".into(),
+            params: json!({ "relativeKey": rel_key }),
+        });
+        assert_eq!(art_read["ok"], true);
+        assert_eq!(art_read["data"]["byteSize"], 4);
 
         // 5. D4 Fault once -> retry succeeds; D6 20x replay gate
         let ctx = rt.session_snapshot().execution_context(None);

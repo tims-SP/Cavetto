@@ -296,8 +296,77 @@ window.__cavettoWebHostOnEvents = function (eventsJson) {
     });
 };
 
+function updatePreviewHud(snapOverride = null) {
+  try {
+    const snap = snapOverride || JSON.parse(cavetto_web_snapshot());
+    const rev = snap.sceneRevision ?? 0;
+    const frame = snap.frameSeq ?? latestFrameSeq;
+    const gen = window.__CAVETTO_PREVIEW_GEN__ || "gen-1";
+    const summaryEl = document.getElementById("cavetto-hud-summary");
+    if (summaryEl) summaryEl.textContent = `Cavetto · ${gen} · rev ${rev} · f${frame}`;
+    const genEl = document.getElementById("cavetto-hud-gen");
+    if (genEl) genEl.textContent = gen;
+    const revEl = document.getElementById("cavetto-hud-rev");
+    if (revEl) revEl.textContent = String(rev);
+    const frameEl = document.getElementById("cavetto-hud-frame");
+    if (frameEl) frameEl.textContent = String(frame);
+  } catch (_e) {}
+}
+
+function initPreviewHud() {
+  const pill = document.getElementById("cavetto-hud-pill");
+  const panel = document.getElementById("cavetto-hud-panel");
+  const bundleSel = document.getElementById("cavetto-hud-bundle");
+  const reloadBtn = document.getElementById("cavetto-hud-reload");
+  const capBtn = document.getElementById("cavetto-hud-capture");
+  if (!pill || !panel) return;
+  pill.addEventListener("click", () => panel.classList.toggle("open"));
+  if (bundleSel) {
+    bundleSel.value = bundleUrl;
+    bundleSel.addEventListener("change", () => {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set("bundle", bundleSel.value);
+      window.location.href = nextUrl.toString();
+    });
+  }
+  if (reloadBtn) {
+    reloadBtn.addEventListener("click", async () => {
+      await fetch("/bridge/queue-cmd", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cmd_type: "hot_reload", payload: {} }),
+      });
+    });
+  }
+  if (capBtn) {
+    capBtn.addEventListener("click", async () => {
+      const b64 = await captureCanvasPngBase64();
+      const a = document.createElement("a");
+      a.href = `data:image/png;base64,${b64}`;
+      a.download = `cavetto-web-frame-${latestFrameSeq}.png`;
+      a.click();
+    });
+  }
+}
+
+async function captureCanvasPngBase64() {
+  const canvas = document.querySelector("canvas");
+  if (!canvas) throw new Error("CanvasCaptureUnsupported: no <canvas> present");
+  try {
+    cavetto_web_commit_batch("[]");
+  } catch (_e) {}
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const dataUrl = canvas.toDataURL("image/png");
+  const prefix = "data:image/png;base64,";
+  if (!dataUrl.startsWith(prefix)) {
+    throw new Error("CanvasCaptureUnsupported: unexpected toDataURL format");
+  }
+  return dataUrl.slice(prefix.length);
+}
+
 window.__cavettoWebHostOnFrame = function (frameSeq, _rev) {
   latestFrameSeq = Number(frameSeq);
+  updatePreviewHud();
   flushTelemetrySoon();
 };
 
@@ -430,14 +499,22 @@ async function handleBridgeCommand(cmd) {
       cavetto_web_reset_scene();
       bridgeBatchQueue = [];
       window.__CAVETTO_PENDING_BATCHES__ = [];
-      await loadFrameworkBundle(bundleUrl);
+      const targetBundle = payload?.bundle || bundleUrl;
+      await loadFrameworkBundle(targetBundle);
       if (typeof window.__cavettoTick === "function") {
         await Promise.resolve(window.__cavettoTick());
       }
       await sleep(120);
+      if (payload?.generation) {
+        window.__CAVETTO_PREVIEW_GEN__ = `gen-${payload.generation}`;
+      }
       await pushTelemetryNow();
       const snap = JSON.parse(cavetto_web_snapshot());
+      updatePreviewHud(snap);
       data = { sceneRevision: snap.sceneRevision, generation: payload?.generation };
+    } else if (cmd_type === "capture_canvas") {
+      const pngBase64 = await captureCanvasPngBase64();
+      data = { pngBase64, frameSeq: latestFrameSeq };
     } else if (cmd_type === "run_gateway_suite") {
       data = await runGatewayAndCapabilityChecks(payload || {});
     } else if (cmd_type === "write_db5_marker") {
@@ -494,8 +571,10 @@ async function main() {
   // Initial DB5 probe (captures persisted OPFS/IndexedDB state across reloads)
   latestBrowserReports.db5Probe = await probeDb5Storage();
 
+  initPreviewHud();
   await loadFrameworkBundle(bundleUrl);
   await sleep(180);
+  updatePreviewHud();
   await pushTelemetryNow();
 
   // Continuous poll loop for cavetto-dev CLI & E2E orchestrator commands

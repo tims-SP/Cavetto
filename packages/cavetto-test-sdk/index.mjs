@@ -125,6 +125,9 @@ class CavettoTestSdkClient {
   status() {
     return this.call("session.status", {});
   }
+  appStatus() {
+    return this.call("app.status", {});
+  }
   observe() {
     return this.call("ui.observe", {});
   }
@@ -146,8 +149,8 @@ class CavettoTestSdkClient {
     }
     throw new Error(`Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
   }
-  hotReload() {
-    return this.call("session.hot_reload", {});
+  reloadApp() {
+    return this.call("app.reload", {});
   }
   trace(filter = {}) {
     return this.call("trace.query", filter);
@@ -157,6 +160,9 @@ class CavettoTestSdkClient {
   }
   capture() {
     return this.call("ui.capture_frame", {});
+  }
+  readArtifact(relativeKey) {
+    return this.call("evidence.artifact.read", { relativeKey });
   }
   capList() {
     return this.call("capability.list", {});

@@ -357,9 +357,62 @@ pub struct LayoutProps {
     pub clip: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextRenderingModeProp {
+    PlatformDefault,
+    Subpixel,
+    Grayscale,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinearGradientStopSpec {
+    pub color: RgbaColor,
+    #[serde(default)]
+    pub percentage: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinearGradientSpec {
+    #[serde(default)]
+    pub angle: f32,
+    pub from: LinearGradientStopSpec,
+    pub to: LinearGradientStopSpec,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoxShadowSpec {
+    pub color: RgbaColor,
+    #[serde(default)]
+    pub offset_x: f32,
+    #[serde(default)]
+    pub offset_y: f32,
+    #[serde(default)]
+    pub blur_radius: f32,
+    #[serde(default)]
+    pub spread_radius: f32,
+    #[serde(default)]
+    pub inset: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FocusProps {
+    pub focusable: Option<bool>,
+    pub tab_index: Option<i32>,
+    pub focus_scope: bool,
+    pub restore_focus: Option<bool>,
+    /// Reserved directional focus hint slots (parsed per INTERACTION_MODEL.md; no-op until TV unfreezes).
+    pub focus_up: Option<String>,
+    pub focus_down: Option<String>,
+    pub focus_left: Option<String>,
+    pub focus_right: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct VisualProps {
     pub background: Option<RgbaColor>,
+    pub gradient: Option<LinearGradientSpec>,
+    pub box_shadow: Option<Vec<BoxShadowSpec>>,
     pub color: Option<RgbaColor>,
     pub border_color: Option<RgbaColor>,
     pub border_width: Option<f32>,
@@ -367,6 +420,7 @@ pub struct VisualProps {
     pub opacity: Option<f32>,
     pub font_size: Option<f32>,
     pub font_weight: Option<FontWeightProp>,
+    pub text_rendering_mode: Option<TextRenderingModeProp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -391,10 +445,29 @@ pub struct AnimationCommand {
     pub track_id: String,
     pub action: AnimationAction,
     pub property: String,
+    #[serde(default)]
     pub from: f32,
+    #[serde(default)]
     pub to: f32,
+    #[serde(default)]
     pub duration_ms: u32,
+    #[serde(default)]
     pub easing: Option<String>,
+    #[serde(default)]
+    pub stiffness: Option<f32>,
+    #[serde(default)]
+    pub damping: Option<f32>,
+    #[serde(default)]
+    pub mass: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PathOp {
+    MoveTo { x: f32, y: f32 },
+    LineTo { x: f32, y: f32 },
+    CurveTo { x: f32, y: f32, cx: f32, cy: f32 },
+    Close,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -421,6 +494,15 @@ pub enum PaintCommand {
         y: f32,
         text: String,
         size: f32,
+        color: RgbaColor,
+    },
+    Path {
+        #[serde(default)]
+        ops: Vec<PathOp>,
+        #[serde(default)]
+        fill: bool,
+        #[serde(default)]
+        stroke_width: Option<f32>,
         color: RgbaColor,
     },
 }
@@ -583,6 +665,171 @@ pub fn parse_padding(val: &Value) -> Result<[f32; 4], String> {
     Err(format!("invalid padding value: {val}"))
 }
 
+pub fn parse_focus_props(attrs: &Map<String, Value>) -> FocusProps {
+    let mut focus = FocusProps::default();
+    if let Some(b) = attrs.get("focusable").and_then(Value::as_bool) {
+        focus.focusable = Some(b);
+    }
+    if let Some(ti) = attrs
+        .get("tabIndex")
+        .or_else(|| attrs.get("tab_index"))
+        .and_then(Value::as_i64)
+    {
+        focus.tab_index = i32::try_from(ti).ok();
+    }
+    if let Some(b) = attrs
+        .get("focusScope")
+        .or_else(|| attrs.get("focus_scope"))
+        .and_then(Value::as_bool)
+    {
+        focus.focus_scope = b;
+    }
+    if let Some(b) = attrs
+        .get("restoreFocus")
+        .or_else(|| attrs.get("restore_focus"))
+        .and_then(Value::as_bool)
+    {
+        focus.restore_focus = Some(b);
+    }
+    focus.focus_up = attrs.get("focusUp").and_then(Value::as_str).map(str::to_string);
+    focus.focus_down = attrs.get("focusDown").and_then(Value::as_str).map(str::to_string);
+    focus.focus_left = attrs.get("focusLeft").and_then(Value::as_str).map(str::to_string);
+    focus.focus_right = attrs.get("focusRight").and_then(Value::as_str).map(str::to_string);
+    focus
+}
+
+fn parse_text_rendering_mode(val: &Value) -> Result<TextRenderingModeProp, String> {
+    match val.as_str().map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("default" | "platform_default" | "platformdefault") => {
+            Ok(TextRenderingModeProp::PlatformDefault)
+        }
+        Some("subpixel") => Ok(TextRenderingModeProp::Subpixel),
+        Some("grayscale") => Ok(TextRenderingModeProp::Grayscale),
+        _ => Err(format!("unsupported textRenderingMode: {val}")),
+    }
+}
+
+fn parse_gradient_stop(val: &Value, default_pct: f32) -> Result<LinearGradientStopSpec, String> {
+    if let Some(obj) = val.as_object() {
+        let color_val = obj
+            .get("color")
+            .ok_or_else(|| "gradient stop missing 'color'".to_string())?;
+        let pct = obj
+            .get("percentage")
+            .or_else(|| obj.get("stop"))
+            .and_then(Value::as_f64)
+            .map(|n| n as f32)
+            .unwrap_or(default_pct)
+            .clamp(0.0, 1.0);
+        return Ok(LinearGradientStopSpec {
+            color: parse_color(color_val)?,
+            percentage: pct,
+        });
+    }
+    Ok(LinearGradientStopSpec {
+        color: parse_color(val)?,
+        percentage: default_pct,
+    })
+}
+
+fn parse_linear_gradient(val: &Value) -> Result<LinearGradientSpec, String> {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| format!("gradient must be an object: {val}"))?;
+    if obj.get("kind").and_then(Value::as_str) == Some("radial") {
+        return Err("radial gradient is unsupported in pinned GPUI v1.30.2".to_string());
+    }
+    let angle = obj
+        .get("angle")
+        .and_then(Value::as_f64)
+        .map(|n| n as f32)
+        .unwrap_or(180.0);
+    if let Some(colors) = obj.get("colors").and_then(Value::as_array) {
+        if colors.len() >= 2 {
+            return Ok(LinearGradientSpec {
+                angle,
+                from: parse_gradient_stop(&colors[0], 0.0)?,
+                to: parse_gradient_stop(&colors[colors.len() - 1], 1.0)?,
+            });
+        }
+    }
+    let from_val = obj
+        .get("from")
+        .ok_or_else(|| "gradient missing 'from' stop or 'colors' pair".to_string())?;
+    let to_val = obj
+        .get("to")
+        .ok_or_else(|| "gradient missing 'to' stop or 'colors' pair".to_string())?;
+    Ok(LinearGradientSpec {
+        angle,
+        from: parse_gradient_stop(from_val, 0.0)?,
+        to: parse_gradient_stop(to_val, 1.0)?,
+    })
+}
+
+fn parse_one_box_shadow(val: &Value) -> Result<BoxShadowSpec, String> {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| format!("boxShadow entry must be an object: {val}"))?;
+    let color = match obj.get("color") {
+        Some(c) => parse_color(c)?,
+        None => RgbaColor {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.35,
+        },
+    };
+    let offset_x = obj
+        .get("offsetX")
+        .or_else(|| obj.get("offset_x"))
+        .or_else(|| obj.get("x"))
+        .and_then(Value::as_f64)
+        .map(|n| n as f32)
+        .unwrap_or(0.0);
+    let offset_y = obj
+        .get("offsetY")
+        .or_else(|| obj.get("offset_y"))
+        .or_else(|| obj.get("y"))
+        .and_then(Value::as_f64)
+        .map(|n| n as f32)
+        .unwrap_or(4.0);
+    let blur_radius = obj
+        .get("blurRadius")
+        .or_else(|| obj.get("blur_radius"))
+        .or_else(|| obj.get("blur"))
+        .and_then(Value::as_f64)
+        .map(|n| n as f32)
+        .unwrap_or(12.0)
+        .max(0.0);
+    let spread_radius = obj
+        .get("spreadRadius")
+        .or_else(|| obj.get("spread_radius"))
+        .or_else(|| obj.get("spread"))
+        .and_then(Value::as_f64)
+        .map(|n| n as f32)
+        .unwrap_or(0.0);
+    let inset = obj.get("inset").and_then(Value::as_bool).unwrap_or(false);
+    Ok(BoxShadowSpec {
+        color,
+        offset_x,
+        offset_y,
+        blur_radius,
+        spread_radius,
+        inset,
+    })
+}
+
+fn parse_box_shadows(val: &Value) -> Result<Vec<BoxShadowSpec>, String> {
+    if let Some(arr) = val.as_array() {
+        let mut out = Vec::with_capacity(arr.len());
+        for entry in arr {
+            out.push(parse_one_box_shadow(entry)?);
+        }
+        return Ok(out);
+    }
+    Ok(vec![parse_one_box_shadow(val)?])
+}
+
 pub fn parse_layout_and_visual(
     node_id: u64,
     public_id: Option<&str>,
@@ -600,7 +847,9 @@ pub fn parse_layout_and_visual(
             | "description" | "value" | "checked" | "selected" | "disabled" | "readOnly"
             | "expanded" | "busy" | "required" | "invalid" | "inputType" | "src" | "alt"
             | "fit" | "theme" | "surfaceId" | "paintCommands" | "itemCount" | "itemHeight"
-            | "overscan" | "scrollToIndex" => {}
+            | "overscan" | "scrollToIndex" | "focusable" | "tabIndex" | "tab_index"
+            | "focusScope" | "focus_scope" | "restoreFocus" | "restore_focus"
+            | "focusUp" | "focusDown" | "focusLeft" | "focusRight" => {}
             "hidden" => {
                 if let Some(b) = v.as_bool() {
                     layout.hidden = b;
@@ -720,6 +969,47 @@ pub fn parse_layout_and_visual(
                 Ok(c) => visual.border_color = Some(c),
                 Err(e) => diagnostics.push(HostDiagnostic {
                     code: DiagnosticCode::InvalidColor,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: e,
+                }),
+            },
+            "gradient" | "linearGradient" => match parse_linear_gradient(v) {
+                Ok(g) => visual.gradient = Some(g),
+                Err(e) => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::UnsupportedProperty,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: e,
+                }),
+            },
+            "radialGradient" => diagnostics.push(HostDiagnostic {
+                code: DiagnosticCode::UnsupportedProperty,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node_id),
+                public_id: public_id.map(str::to_string),
+                target: k.clone(),
+                explanation: "radial gradient is unsupported in pinned GPUI v1.30.2".into(),
+            }),
+            "boxShadow" | "shadow" => match parse_box_shadows(v) {
+                Ok(shadows) => visual.box_shadow = Some(shadows),
+                Err(e) => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::InvalidPropertyType,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: e,
+                }),
+            },
+            "textRenderingMode" | "textRendering" => match parse_text_rendering_mode(v) {
+                Ok(mode) => visual.text_rendering_mode = Some(mode),
+                Err(e) => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::UnsupportedProperty,
                     severity: DiagnosticSeverity::Warning,
                     scene_node_id: Some(node_id),
                     public_id: public_id.map(str::to_string),

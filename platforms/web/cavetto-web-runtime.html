@@ -11,14 +11,123 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #0f172a;
-    color: #f8fafc;
-    font-family: sans-serif;
+    background: #272926;
+    color: #F4F1EA;
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+  #cavetto-preview-hud {
+    position: fixed;
+    top: 8px;
+    right: 8px;
+    z-index: 9999;
+    font-size: 12px;
+    color: #F4F1EA;
+    user-select: none;
+  }
+  #cavetto-hud-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(185, 187, 179, 0.35);
+    background: rgba(39, 41, 38, 0.92);
+    color: #F4F1EA;
+    cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 11px;
+  }
+  #cavetto-hud-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 9999px;
+    background: #829D89;
+  }
+  #cavetto-hud-panel {
+    display: none;
+    margin-top: 6px;
+    width: 280px;
+    padding: 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(185, 187, 179, 0.35);
+    background: rgba(39, 41, 38, 0.96);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  }
+  #cavetto-hud-panel.open {
+    display: block;
+  }
+  .cavetto-hud-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .cavetto-hud-row label {
+    color: #B9BBB3;
+    font-size: 11px;
+  }
+  .cavetto-hud-val {
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 11px;
+    color: #F4F1EA;
+  }
+  .cavetto-hud-select, .cavetto-hud-btn {
+    background: #1d1f1c;
+    color: #F4F1EA;
+    border: 1px solid rgba(185, 187, 179, 0.35);
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .cavetto-hud-btn.primary {
+    background: #829D89;
+    color: #272926;
+    border-color: #829D89;
+    font-weight: 600;
   }
 </style>
 </head>
 <body>
+<div id="cavetto-preview-hud">
+  <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Preview HUD">
+    <span id="cavetto-hud-dot"></span>
+    <span id="cavetto-hud-summary">Cavetto · init</span>
+  </button>
+  <div id="cavetto-hud-panel">
+    <div class="cavetto-hud-row">
+      <label>Target</label>
+      <select id="cavetto-hud-bundle" class="cavetto-hud-select">
+        <option value="/bundle.js">Default (--bundle)</option>
+        <option value="/dist/uikit-showcase.debug.js">UIKit Showcase (66)</option>
+        <option value="/dist/settings-solid.debug.js">Settings (Solid)</option>
+        <option value="/dist/settings-svelte.debug.js">Settings (Svelte)</option>
+        <option value="/dist/settings-vue.debug.js">Settings (Vue)</option>
+        <option value="/dist/settings-react.debug.js">Settings (React)</option>
+      </select>
+    </div>
+    <div class="cavetto-hud-row"><label>Generation</label><span id="cavetto-hud-gen" class="cavetto-hud-val">gen-1</span></div>
+    <div class="cavetto-hud-row"><label>Scene Rev</label><span id="cavetto-hud-rev" class="cavetto-hud-val">0</span></div>
+    <div class="cavetto-hud-row"><label>Frame Seq</label><span id="cavetto-hud-frame" class="cavetto-hud-val">0</span></div>
+    <div class="cavetto-hud-row" style="margin-bottom: 0; margin-top: 8px;">
+      <button id="cavetto-hud-reload" class="cavetto-hud-btn primary" type="button">Reload</button>
+      <button id="cavetto-hud-capture" class="cavetto-hud-btn" type="button">Capture PNG</button>
+    </div>
+  </div>
+</div>
 <script>
+// Ensure WebGL2 drawing buffer remains readable for `capture_canvas` frame evidence.
+(function () {
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, attrs) {
+    if (kind === "webgl2" || kind === "webgl" || kind === "experimental-webgl") {
+      return origGetContext.call(this, kind, { ...(attrs || {}), preserveDrawingBuffer: true });
+    }
+    return origGetContext.call(this, kind, attrs);
+  };
+})();
+
 // Early hooks before framework bundle or WASM finishes initializing
 window.__CAVETTO_PENDING_BATCHES__ = [];
 window.__CAVETTO_PENDING_INSPECTOR__ = {};

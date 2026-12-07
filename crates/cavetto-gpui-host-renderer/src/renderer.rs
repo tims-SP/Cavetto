@@ -4,13 +4,16 @@
 
 use crate::host_state::HostStateTable;
 use gpui::{
-    anchored, canvas, deferred, div, fill, point, prelude::*, px, size, uniform_list, AnyElement,
-    App, Bounds, DefiniteLength, ElementId, FontWeight, Length, MouseButton, Pixels, Rgba,
-    SharedString, Window,
+    anchored, canvas, deferred, div, fill, linear_color_stop, linear_gradient, point, prelude::*,
+    px, size, uniform_list, AnyElement, App, Background, Bounds, BoxShadow, DefiniteLength,
+    ElementId, FocusHandle, FontWeight, Length, MouseButton, PathBuilder, Pixels, Rgba,
+    SharedString, TextAlign, TextRenderingMode, TextRun, Window,
 };
 use cavetto_scene_mutation::contract::{
-    parse_layout_and_visual, AlignProp, DirectionProp, HostEvent, JustifyProp, LengthValue,
-    NodeCategory, OverflowProp, OverlayIntent, OverlaySpec, PaintCommand, RgbaColor, VisualProps,
+    parse_focus_props, parse_layout_and_visual, AlignProp, BoxShadowSpec, DirectionProp,
+    HostEvent, JustifyProp, LengthValue, LinearGradientSpec, NodeCategory, OverflowProp,
+    OverlayIntent, OverlaySpec, PaintCommand, PathOp, RgbaColor, TextRenderingModeProp,
+    VisualProps,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use serde_json::Value;
@@ -19,12 +22,54 @@ use std::rc::Rc;
 
 pub type EventDispatcherFn = Rc<dyn Fn(Vec<HostEvent>)>;
 
+// Cavetto Design System P1 — Dark Theme Architectural Graphite (`docs/design-system/TOKENS.md`)
+const BG_CANVAS_HEX: u32 = 0x1B1C1A;
+const FG_PRIMARY_HEX: u32 = 0xF4F1EA;
+const BG_POPOVER_HEX: u32 = 0x2F312E;
+const BG_PRIMARY_HEX: u32 = 0x829D89;
+const FG_ON_PRIMARY_HEX: u32 = 0x1B1C1A;
+const BG_SECONDARY_HEX: u32 = 0x353733;
+const BG_INPUT_HEX: u32 = 0x1F201D;
+const BORDER_DEFAULT_HEX: u32 = 0x444741;
+const FG_MUTED_HEX: u32 = 0xB9BBB3;
+const RING_FOCUS_HEX: u32 = 0x829D89;
+const BACKDROP_MODAL_HEX: u32 = 0x121311;
+
 fn to_gpui_rgba(c: RgbaColor) -> Rgba {
     Rgba {
         r: c.r,
         g: c.g,
         b: c.b,
         a: c.a,
+    }
+}
+
+fn to_gpui_gradient(g: &LinearGradientSpec) -> Background {
+    linear_gradient(
+        g.angle,
+        linear_color_stop(to_gpui_rgba(g.from.color), g.from.percentage),
+        linear_color_stop(to_gpui_rgba(g.to.color), g.to.percentage),
+    )
+}
+
+fn to_gpui_shadows(shadows: &[BoxShadowSpec]) -> Vec<BoxShadow> {
+    shadows
+        .iter()
+        .map(|s| BoxShadow {
+            color: to_gpui_rgba(s.color).into(),
+            offset: point(px(s.offset_x), px(s.offset_y)),
+            blur_radius: px(s.blur_radius),
+            spread_radius: px(s.spread_radius),
+            inset: s.inset,
+        })
+        .collect()
+}
+
+fn to_gpui_text_rendering_mode(mode: TextRenderingModeProp) -> TextRenderingMode {
+    match mode {
+        TextRenderingModeProp::PlatformDefault => TextRenderingMode::PlatformDefault,
+        TextRenderingModeProp::Subpixel => TextRenderingMode::Subpixel,
+        TextRenderingModeProp::Grayscale => TextRenderingMode::Grayscale,
     }
 }
 
@@ -38,8 +83,13 @@ fn to_gpui_length(l: LengthValue) -> Length {
 }
 
 fn apply_visual_to_style(mut d: gpui::StyleRefinement, v: &VisualProps) -> gpui::StyleRefinement {
-    if let Some(bg) = v.background {
+    if let Some(ref grad) = v.gradient {
+        d.background = Some(to_gpui_gradient(grad).into());
+    } else if let Some(bg) = v.background {
         d.background = Some(to_gpui_rgba(bg).into());
+    }
+    if let Some(ref shadows) = v.box_shadow {
+        d.box_shadow = Some(to_gpui_shadows(shadows));
     }
     if let Some(col) = v.color {
         d.text.color = Some(to_gpui_rgba(col).into());
@@ -83,6 +133,126 @@ fn apply_visual_to_style(mut d: gpui::StyleRefinement, v: &VisualProps) -> gpui:
     d
 }
 
+fn is_node_open_modal_overlay(node: &SceneNode) -> Option<OverlaySpec> {
+    let mut diags = Vec::new();
+    let (layout, _visual, overlay_opt, _recipe) =
+        parse_layout_and_visual(node.id, None, &node.attrs, &mut diags);
+    if layout.hidden {
+        return None;
+    }
+    overlay_opt.filter(|spec| spec.open && spec.modal)
+}
+
+fn collect_open_modal_overlays(scene: &Scene, node_id: u64, out: &mut Vec<u64>) {
+    let Some(node) = scene.node(node_id) else {
+        return;
+    };
+    if is_non_visual_node(&node) {
+        return;
+    }
+    if is_node_open_modal_overlay(&node).is_some() {
+        out.push(node_id);
+    }
+    for &cid in &node.children {
+        collect_open_modal_overlays(scene, cid, out);
+    }
+}
+
+fn collect_focusables_in_subtree(
+    scene: &Scene,
+    node_id: u64,
+    host_state: &Rc<RefCell<HostStateTable>>,
+    cx: &mut App,
+    out: &mut Vec<(u64, i32, FocusHandle)>,
+) {
+    let Some(node) = scene.node(node_id) else {
+        return;
+    };
+    if is_non_visual_node(&node) {
+        return;
+    }
+    let mut diags = Vec::new();
+    let (layout, _vis, overlay_opt, _rec) =
+        parse_layout_and_visual(node_id, None, &node.attrs, &mut diags);
+    if layout.hidden {
+        return;
+    }
+    if let Some(spec) = overlay_opt {
+        if !spec.open {
+            return;
+        }
+    }
+    let cat = NodeCategory::from_node(&node.kind, &node.name);
+    let disabled = node.attrs.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+    let focus_props = parse_focus_props(&node.attrs);
+    let default_focusable = matches!(
+        cat,
+        NodeCategory::Button
+            | NodeCategory::Input
+            | NodeCategory::Textarea
+            | NodeCategory::Checkbox
+            | NodeCategory::Switch
+    );
+    let is_focusable = !disabled && focus_props.focusable.unwrap_or(default_focusable);
+    let tab_index = focus_props.tab_index.unwrap_or(0);
+    if is_focusable && tab_index >= 0 {
+        let fh = host_state
+            .borrow_mut()
+            .ensure_entry(node_id, cx)
+            .focus_handle
+            .clone();
+        out.push((node_id, tab_index, fh));
+    }
+    for &cid in &node.children {
+        collect_focusables_in_subtree(scene, cid, host_state, cx, out);
+    }
+}
+
+fn order_focusables(mut items: Vec<(u64, i32, FocusHandle)>) -> Vec<(u64, FocusHandle)> {
+    items.sort_by_key(|(_, tab_index, _)| if *tab_index > 0 { (0, *tab_index) } else { (1, 0) });
+    items.into_iter().map(|(id, _, fh)| (id, fh)).collect()
+}
+
+fn cycle_focus_in_list(
+    focusables: &[(u64, FocusHandle)],
+    reverse: bool,
+    host_state: &Rc<RefCell<HostStateTable>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if focusables.is_empty() {
+        return false;
+    }
+    let current = focusables
+        .iter()
+        .position(|(_, fh)| fh.is_focused(window))
+        .or_else(|| {
+            let cur_nid = host_state.borrow().focused_node;
+            cur_nid.and_then(|nid| focusables.iter().position(|(id, _)| *id == nid))
+        });
+    let next_idx = match current {
+        Some(idx) if reverse => {
+            if idx == 0 {
+                focusables.len() - 1
+            } else {
+                idx - 1
+            }
+        }
+        Some(idx) => (idx + 1) % focusables.len(),
+        None => {
+            if reverse {
+                focusables.len() - 1
+            } else {
+                0
+            }
+        }
+    };
+    let (next_id, ref next_fh) = focusables[next_idx];
+    next_fh.focus(window, cx);
+    host_state.borrow_mut().focused_node = Some(next_id);
+    true
+}
+
 fn bounds_probe(
     node_id: u64,
     host_state: Rc<RefCell<HostStateTable>>,
@@ -110,7 +280,91 @@ pub fn render_scene_tree(
     cx: &mut App,
 ) -> AnyElement {
     host_state.borrow_mut().sync_with_scene(scene, cx);
+
+    // Apply requested TextRenderingMode from root scene node (Rendering P0)
+    if let Some(root_id) = scene.root_id() {
+        if let Some(root_node) = scene.node(root_id) {
+            let mut diags = Vec::new();
+            let (_l, root_vis, _o, _r) =
+                parse_layout_and_visual(root_id, None, &root_node.attrs, &mut diags);
+            if let Some(mode) = root_vis.text_rendering_mode {
+                let prev = host_state.borrow().last_text_rendering_mode;
+                if prev != Some(mode) {
+                    cx.set_text_rendering_mode(to_gpui_text_rendering_mode(mode));
+                    host_state.borrow_mut().last_text_rendering_mode = Some(mode);
+                }
+            }
+        }
+    }
+
+    // Reconcile modal FocusScope push/pop & focus restoration (Design System P2)
+    let mut open_modals = Vec::new();
+    if let Some(root_id) = scene.root_id() {
+        collect_open_modal_overlays(scene, root_id, &mut open_modals);
+    }
+    let popped_restore = {
+        let mut hs = host_state.borrow_mut();
+        let mut restored = None;
+        while let Some(&(modal_id, prev_focus)) = hs.restore_focus_stack.last() {
+            if !open_modals.contains(&modal_id) {
+                hs.restore_focus_stack.pop();
+                restored = prev_focus;
+            } else {
+                break;
+            }
+        }
+        restored
+    };
+    if let Some(restore_nid) = popped_restore {
+        let fh_opt = host_state
+            .borrow()
+            .entries
+            .get(&restore_nid)
+            .map(|e| e.focus_handle.clone());
+        if let Some(fh) = fh_opt {
+            fh.focus(window, cx);
+            host_state.borrow_mut().focused_node = Some(restore_nid);
+        }
+    }
+    if let Some(&active_modal_id) = open_modals.last() {
+        let already_pushed = host_state
+            .borrow()
+            .restore_focus_stack
+            .iter()
+            .any(|(id, _)| *id == active_modal_id);
+        if !already_pushed {
+            let prev_focus = host_state.borrow().focused_node;
+            host_state
+                .borrow_mut()
+                .restore_focus_stack
+                .push((active_modal_id, prev_focus));
+            let mut modal_items = Vec::new();
+            collect_focusables_in_subtree(scene, active_modal_id, &host_state, cx, &mut modal_items);
+            let ordered = order_focusables(modal_items);
+            if let Some((first_id, first_fh)) = ordered.into_iter().next() {
+                first_fh.focus(window, cx);
+                host_state.borrow_mut().focused_node = Some(first_id);
+            } else {
+                let overlay_fh = host_state
+                    .borrow_mut()
+                    .ensure_entry(active_modal_id, cx)
+                    .focus_handle
+                    .clone();
+                overlay_fh.focus(window, cx);
+                host_state.borrow_mut().focused_node = Some(active_modal_id);
+            }
+        }
+    }
+
     let closing_overlays = host_state.borrow().closing_overlays.clone();
+    let scope_root_id = open_modals.last().copied().or_else(|| scene.root_id());
+    let scope_focusables = if let Some(srid) = scope_root_id {
+        let mut items = Vec::new();
+        collect_focusables_in_subtree(scene, srid, &host_state, cx, &mut items);
+        order_focusables(items)
+    } else {
+        Vec::new()
+    };
 
     let root_el = if let Some(root_id) = scene.root_id() {
         render_node(
@@ -133,14 +387,28 @@ pub fn render_scene_tree(
             .into_any_element()
     };
 
+    let hs_tab = host_state.clone();
     let mut wrapper = div()
         .id("cavetto-host-viewport")
         .relative()
         .size_full()
         .flex()
         .flex_col()
-        .bg(to_gpui_rgba(RgbaColor::from_hex_u32(0x0f172a, 1.0)))
-        .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(0xf8fafc, 1.0)))
+        .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_CANVAS_HEX, 1.0)))
+        .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_PRIMARY_HEX, 1.0)))
+        .on_key_down(move |ev, window, cx| {
+            if ev.keystroke.key == "tab"
+                && cycle_focus_in_list(
+                    &scope_focusables,
+                    ev.keystroke.modifiers.shift,
+                    &hs_tab,
+                    window,
+                    cx,
+                )
+            {
+                cx.stop_propagation();
+            }
+        })
         .child(root_el);
 
     // Visual exit-retention overlays (render-only snapshots; dispatch zero events)
@@ -159,7 +427,7 @@ pub fn render_scene_tree(
                         div()
                             .p_4()
                             .rounded_md()
-                            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(0x1e293b, 0.9)))
+                            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_POPOVER_HEX, 0.9)))
                             .child(snap.title),
                     ),
             )
@@ -226,7 +494,7 @@ fn render_node(
 
     let pub_id = cavetto_scene_mutation::contract::extract_public_id(&node.attrs);
     let mut local_diags = Vec::new();
-    let (layout, visual, overlay_opt, recipe) =
+    let (mut layout, mut visual, overlay_opt, recipe) =
         parse_layout_and_visual(node_id, pub_id.as_deref(), &node.attrs, &mut local_diags);
     if layout.hidden {
         return div().into_any_element();
@@ -245,7 +513,7 @@ fn render_node(
         );
     }
     if cat == NodeCategory::CustomPaint {
-        return render_custom_paint(node, host_state);
+        return render_custom_paint(node, &layout, host_state);
     }
     if let Some(overlay_spec) = overlay_opt {
         if !overlay_spec.open {
@@ -263,6 +531,27 @@ fn render_node(
         );
     }
 
+    // Motion M0: sample active Tween/Spring tracks and schedule next frame while active
+    let (anim_overrides, anim_active) = host_state
+        .borrow_mut()
+        .sample_node_animations(node_id, web_time::Instant::now());
+    if anim_active {
+        window.request_animation_frame();
+    }
+    for (prop, val) in anim_overrides {
+        match prop.as_str() {
+            "opacity" => visual.opacity = Some(val.clamp(0.0, 1.0)),
+            "width" | "w" => layout.width = Some(LengthValue::Px(val.max(0.0))),
+            "height" | "h" => layout.height = Some(LengthValue::Px(val.max(0.0))),
+            "radius" | "borderRadius" => visual.radius = Some(val.max(0.0)),
+            "padding" => layout.padding = Some([val.max(0.0); 4]),
+            "borderWidth" => visual.border_width = Some(val.max(0.0)),
+            "fontSize" => visual.font_size = Some(val.max(6.0)),
+            "gap" => layout.gap = Some(val.max(0.0)),
+            _ => {}
+        }
+    }
+
     let el_id = ElementId::Name(SharedString::from(format!("scene-node-{node_id}")));
     let focus_handle = {
         let mut hs = host_state.borrow_mut();
@@ -272,20 +561,31 @@ fn render_node(
         let mut hs = host_state.borrow_mut();
         hs.ensure_entry(node_id, cx).scroll_handle.clone()
     };
+    let disabled = node.attrs.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+    let focus_props = parse_focus_props(&node.attrs);
+    let default_focusable = matches!(
+        cat,
+        NodeCategory::Button
+            | NodeCategory::Input
+            | NodeCategory::Textarea
+            | NodeCategory::Checkbox
+            | NodeCategory::Switch
+    );
+    let is_focusable = !disabled && focus_props.focusable.unwrap_or(default_focusable);
     let is_focused = focus_handle.is_focused(window);
     if is_focused {
         host_state.borrow_mut().focused_node = Some(node_id);
     }
 
     let mut box_el = div().id(el_id).relative().flex();
-    // Apply category defaults
+    // Apply category defaults (Architectural Graphite P1 tokens)
     match cat {
         NodeCategory::Row => box_el = box_el.flex_row().gap_2().items_center(),
         NodeCategory::Divider => {
             box_el = box_el
                 .w_full()
                 .h(px(1.0))
-                .bg(to_gpui_rgba(RgbaColor::from_hex_u32(0x334155, 1.0)));
+                .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BORDER_DEFAULT_HEX, 1.0)));
         }
         NodeCategory::Spacer => {
             box_el = box_el.flex_1();
@@ -299,9 +599,8 @@ fn render_node(
                 .py_1p5()
                 .rounded_md()
                 .cursor_pointer()
-                .bg(to_gpui_rgba(RgbaColor::from_hex_u32(0x2563eb, 1.0)))
-                .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(0xffffff, 1.0)))
-                .track_focus(&focus_handle);
+                .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_PRIMARY_HEX, 1.0)))
+                .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_ON_PRIMARY_HEX, 1.0)));
         }
         NodeCategory::Input | NodeCategory::Textarea => {
             box_el = box_el
@@ -313,12 +612,11 @@ fn render_node(
                 .rounded_md()
                 .border_1()
                 .border_color(to_gpui_rgba(if is_focused {
-                    RgbaColor::from_hex_u32(0x38bdf8, 1.0)
+                    RgbaColor::from_hex_u32(RING_FOCUS_HEX, 1.0)
                 } else {
-                    RgbaColor::from_hex_u32(0x475569, 1.0)
+                    RgbaColor::from_hex_u32(BORDER_DEFAULT_HEX, 1.0)
                 }))
-                .bg(to_gpui_rgba(RgbaColor::from_hex_u32(0x0f172a, 1.0)))
-                .track_focus(&focus_handle);
+                .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_INPUT_HEX, 1.0)));
         }
         NodeCategory::Checkbox | NodeCategory::Switch => {
             let checked = node.attrs.get("checked").and_then(Value::as_bool).unwrap_or(false);
@@ -331,11 +629,15 @@ fn render_node(
                 .rounded_md()
                 .cursor_pointer()
                 .bg(to_gpui_rgba(if checked {
-                    RgbaColor::from_hex_u32(0x16a34a, 1.0)
+                    RgbaColor::from_hex_u32(BG_PRIMARY_HEX, 1.0)
                 } else {
-                    RgbaColor::from_hex_u32(0x334155, 1.0)
+                    RgbaColor::from_hex_u32(BG_SECONDARY_HEX, 1.0)
                 }))
-                .track_focus(&focus_handle);
+                .text_color(to_gpui_rgba(if checked {
+                    RgbaColor::from_hex_u32(FG_ON_PRIMARY_HEX, 1.0)
+                } else {
+                    RgbaColor::from_hex_u32(FG_PRIMARY_HEX, 1.0)
+                }));
         }
         NodeCategory::Scroll | NodeCategory::List => {
             box_el = box_el.flex_col().gap_1().overflow_y_scroll().track_scroll(&scroll_handle);
@@ -343,6 +645,9 @@ fn render_node(
         _ => {
             box_el = box_el.flex_col().gap_1();
         }
+    }
+    if is_focusable || focus_props.focus_scope {
+        box_el = box_el.track_focus(&focus_handle);
     }
 
     // Explicit layout overrides
@@ -388,8 +693,13 @@ fn render_node(
     }
 
     // Apply visual & recipe properties
-    if let Some(bg) = visual.background {
+    if let Some(ref grad) = visual.gradient {
+        box_el = box_el.bg(to_gpui_gradient(grad));
+    } else if let Some(bg) = visual.background {
         box_el = box_el.bg(to_gpui_rgba(bg));
+    }
+    if let Some(ref shadows) = visual.box_shadow {
+        box_el = box_el.shadow(to_gpui_shadows(shadows));
     }
     if let Some(col) = visual.color {
         box_el = box_el.text_color(to_gpui_rgba(col));
@@ -401,6 +711,11 @@ fn render_node(
         if bw > 0.0 {
             box_el = box_el.border_1();
         }
+    }
+    if is_focused && is_focusable && !matches!(cat, NodeCategory::Input | NodeCategory::Textarea) {
+        box_el = box_el
+            .border_2()
+            .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(RING_FOCUS_HEX, 1.0)));
     }
     if let Some(rad) = visual.radius {
         box_el = box_el.rounded(px(rad));
@@ -420,7 +735,6 @@ fn render_node(
             FontWeightProp::Bold => FontWeight::BOLD,
         });
     }
-    let disabled = node.attrs.get("disabled").and_then(Value::as_bool).unwrap_or(false);
     if disabled {
         box_el = box_el.opacity(0.5);
     }
@@ -454,9 +768,15 @@ fn render_node(
             let disp_click = dispatcher.clone();
             let current_checked = node.attrs.get("checked").and_then(Value::as_bool);
             box_el = box_el.on_click(move |ev, window, cx| {
-                if cat == NodeCategory::Input || cat == NodeCategory::Button {
-                    if let Some(e) = hs_click.borrow().entries.get(&node_id) {
-                        window.focus(&e.focus_handle, cx);
+                if is_focusable {
+                    let fh_opt = hs_click
+                        .borrow()
+                        .entries
+                        .get(&node_id)
+                        .map(|e| e.focus_handle.clone());
+                    if let Some(fh) = fh_opt {
+                        window.focus(&fh, cx);
+                        hs_click.borrow_mut().focused_node = Some(node_id);
                     }
                 }
                 let pt = [f32::from(ev.position().x), f32::from(ev.position().y)];
@@ -483,6 +803,44 @@ fn render_node(
                     disp_click(chain);
                 }
             });
+
+            if matches!(
+                cat,
+                NodeCategory::Button | NodeCategory::Checkbox | NodeCategory::Switch
+            ) {
+                let sc_act = scene.clone();
+                let hs_act = host_state.clone();
+                let wid_act = window_id.clone();
+                let disp_act = dispatcher.clone();
+                let current_checked = node.attrs.get("checked").and_then(Value::as_bool);
+                box_el = box_el.on_key_down(move |ev, _window, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        let ev_name = if matches!(cat, NodeCategory::Checkbox | NodeCategory::Switch)
+                            && sc_act.has_listener(node_id, "change")
+                        {
+                            "change"
+                        } else {
+                            "click"
+                        };
+                        let next_checked = current_checked.map(|c| !c);
+                        let chain = hs_act.borrow_mut().build_dispatch_chain(
+                            &sc_act,
+                            node_id,
+                            ev_name,
+                            &wid_act,
+                            None,
+                            Some(ev.keystroke.key.clone()),
+                            None,
+                            next_checked.map(Value::Bool),
+                            next_checked,
+                        );
+                        if !chain.is_empty() {
+                            disp_act(chain);
+                        }
+                        cx.stop_propagation();
+                    }
+                });
+            }
         }
 
         if matches!(cat, NodeCategory::Input | NodeCategory::Textarea) {
@@ -557,7 +915,7 @@ fn render_node(
                 if val_str.is_empty() {
                     box_el = box_el.child(
                         div()
-                            .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(0x64748b, 1.0)))
+                            .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_MUTED_HEX, 1.0)))
                             .child(placeholder.to_string()),
                     );
                 } else {
@@ -685,6 +1043,7 @@ fn render_virtual_list(
 
 fn render_custom_paint(
     node: &SceneNode,
+    layout: &cavetto_scene_mutation::contract::LayoutProps,
     host_state: Rc<RefCell<HostStateTable>>,
 ) -> AnyElement {
     let commands: Vec<PaintCommand> = node
@@ -694,31 +1053,107 @@ fn render_custom_paint(
         .unwrap_or_default();
     let nid = node.id;
     let hs = host_state.clone();
-    canvas(
+    let mut el = canvas(
         move |bounds, window, _| {
             hs.borrow_mut()
                 .record_bounds(nid, bounds, window.scale_factor());
             commands
         },
-        move |bounds, cmds, window, _cx| {
+        move |bounds, cmds, window, cx| {
             for cmd in cmds {
-                if let PaintCommand::Rect { x, y, w, h, color, radius } = cmd {
-                    let b = Bounds {
-                        origin: point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
-                        size: size(px(w), px(h)),
-                    };
-                    let mut q = fill(b, to_gpui_rgba(color));
-                    if let Some(r) = radius {
-                        q = q.corner_radii(gpui::Corners::all(px(r)));
+                match cmd {
+                    PaintCommand::Rect { x, y, w, h, color, radius } => {
+                        let b = Bounds {
+                            origin: point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                            size: size(px(w), px(h)),
+                        };
+                        let mut q = fill(b, to_gpui_rgba(color));
+                        if let Some(r) = radius {
+                            q = q.corner_radii(gpui::Corners::all(px(r)));
+                        }
+                        window.paint_quad(q);
                     }
-                    window.paint_quad(q);
+                    PaintCommand::Line { x1, y1, x2, y2, width, color } => {
+                        let mut pb = PathBuilder::stroke(px(width.max(0.5)));
+                        pb.move_to(point(bounds.origin.x + px(x1), bounds.origin.y + px(y1)));
+                        pb.line_to(point(bounds.origin.x + px(x2), bounds.origin.y + px(y2)));
+                        if let Ok(path) = pb.build() {
+                            window.paint_path(path, to_gpui_rgba(color));
+                        }
+                    }
+                    PaintCommand::Text { x, y, text, size: font_px, color } => {
+                        let clean = text.replace('\n', " ");
+                        if !clean.is_empty() {
+                            let font = window.text_style().font();
+                            let px_size = px(font_px.max(8.0));
+                            let run = TextRun {
+                                len: clean.len(),
+                                font,
+                                color: to_gpui_rgba(color).into(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            };
+                            let shaped = window.text_system().shape_line(
+                                SharedString::from(clean),
+                                px_size,
+                                &[run],
+                                None,
+                            );
+                            let _ = shaped.paint(
+                                point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                                px((font_px * 1.25).max(10.0)),
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    PaintCommand::Path { ops, fill: is_fill, stroke_width, color } => {
+                        if !ops.is_empty() {
+                            let mut pb = if is_fill {
+                                PathBuilder::fill()
+                            } else {
+                                PathBuilder::stroke(px(stroke_width.unwrap_or(2.0).max(0.5)))
+                            };
+                            for op in ops {
+                                match op {
+                                    PathOp::MoveTo { x, y } => {
+                                        pb.move_to(point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
+                                    }
+                                    PathOp::LineTo { x, y } => {
+                                        pb.line_to(point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
+                                    }
+                                    PathOp::CurveTo { x, y, cx: ctrl_x, cy: ctrl_y } => {
+                                        pb.curve_to(
+                                            point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                                            point(bounds.origin.x + px(ctrl_x), bounds.origin.y + px(ctrl_y)),
+                                        );
+                                    }
+                                    PathOp::Close => pb.close(),
+                                }
+                            }
+                            if let Ok(path) = pb.build() {
+                                window.paint_path(path, to_gpui_rgba(color));
+                            }
+                        }
+                    }
                 }
             }
         },
-    )
-    .w_full()
-    .h(px(160.0))
-    .into_any_element()
+    );
+    el = if let Some(w) = layout.width {
+        el.w(to_gpui_length(w))
+    } else {
+        el.w_full()
+    };
+    el = if let Some(h) = layout.height {
+        el.h(to_gpui_length(h))
+    } else {
+        el.h(px(160.0))
+    };
+    el.into_any_element()
 }
 
 fn render_overlay_scope(
@@ -742,6 +1177,11 @@ fn render_overlay_scope(
         OverlayIntent::Toast => 700,
     };
 
+    let overlay_fh = {
+        let mut hs = host_state.borrow_mut();
+        hs.ensure_entry(node.id, cx).focus_handle.clone()
+    };
+
     let mut content = div()
         .id(ElementId::Name(SharedString::from(format!("overlay-content-{}", node.id))))
         .relative()
@@ -751,9 +1191,38 @@ fn render_overlay_scope(
         .p_4()
         .rounded_lg()
         .border_1()
-        .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(0x475569, 1.0)))
-        .bg(to_gpui_rgba(RgbaColor::from_hex_u32(0x1e293b, 1.0)))
-        .shadow_lg();
+        .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(BORDER_DEFAULT_HEX, 1.0)))
+        .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BG_POPOVER_HEX, 1.0)))
+        .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_PRIMARY_HEX, 1.0)))
+        .shadow_lg()
+        .track_focus(&overlay_fh);
+
+    if spec.dismiss_on_escape {
+        let sc_esc = scene.clone();
+        let hs_esc = host_state.clone();
+        let wid_esc = window_id.clone();
+        let disp_esc = dispatcher.clone();
+        let nid = node.id;
+        content = content.on_key_down(move |ev, _window, cx| {
+            if ev.keystroke.key == "escape" && sc_esc.has_listener(nid, "dismiss") {
+                let chain = hs_esc.borrow_mut().build_dispatch_chain(
+                    &sc_esc,
+                    nid,
+                    "dismiss",
+                    &wid_esc,
+                    None,
+                    Some("escape".into()),
+                    None,
+                    None,
+                    None,
+                );
+                if !chain.is_empty() {
+                    disp_esc(chain);
+                }
+                cx.stop_propagation();
+            }
+        });
+    }
 
     for &cid in &node.children {
         if scene.node(cid).is_some_and(|ch| is_non_visual_node(&ch)) {
@@ -792,17 +1261,18 @@ fn render_overlay_scope(
         let wid_bd = window_id.clone();
         let disp_bd = dispatcher.clone();
         let nid = node.id;
+        let dismiss_on_outside = spec.dismiss_on_outside;
         div()
             .id(ElementId::Name(SharedString::from(format!("modal-backdrop-{}", node.id))))
             .absolute()
             .inset_0()
-            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(0x020617, 0.72)))
+            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BACKDROP_MODAL_HEX, 0.80)))
             .flex()
             .items_center()
             .justify_center()
             .occlude()
             .on_mouse_down(MouseButton::Left, move |ev, _, _| {
-                if sc_bd.has_listener(nid, "dismiss") {
+                if dismiss_on_outside && sc_bd.has_listener(nid, "dismiss") {
                     let pt = [f32::from(ev.position.x), f32::from(ev.position.y)];
                     let chain = hs_bd.borrow_mut().build_dispatch_chain(
                         &sc_bd,
