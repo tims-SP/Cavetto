@@ -326,6 +326,45 @@ The exact manifest schema is a follow-up contract, but an Artifact must identify
 
 An Artifact ID or digest is an identity, not permission to execute arbitrary code. Activation still requires an authenticated Controller and target-scoped validation.
 
+### 7.2.1 Application source and build ownership
+
+The application project remains the single editable source of truth. Component/page code, application state, navigation, interaction logic, Motion declarations, and references to visual assets live together in the application source tree. An Agent edits those ordinary project files with the project's normal coding tools; there is no separate Motion project, Motion workspace, or Motion-specific application lifecycle.
+
+The existing project build toolchain remains authoritative. The current TypeScript/JavaScript build path includes Svelte compilation, the Solid transform, and esbuild bundling in \`tools/build.mjs\`, followed by the project's Hermes/HBC and target packaging stages. Motion compilation is a **build pass inside this existing pipeline**, not a Dev Runtime service or a separate build product.
+
+The Motion Build Pass is responsible for:
+
+1. Collecting application-authored Motion definitions and stable binding declarations.
+2. Validating the typed Motion graph: property/channel types, units and coordinate spaces, interpolation/model compatibility, dependencies, property ownership, state-machine transitions, and resource references.
+3. Validating static target requirements and declared fallbacks against the build target's known capability profile. Runtime-only capabilities still require activation-time validation.
+4. Lowering the source declarations into a versioned, serializable Motion IR and a Runtime-consumable Motion Program.
+5. Emitting source mappings from Motion IDs, track IDs, and compiled program locations back to the original application source.
+
+Compile-time and Runtime-time information must remain separate.
+
+- **Compile-time:** semantic IDs, graph structure, typed channels, keyframe/timeline definitions, state-machine topology, static resource references, source locations, and declared capability requirements.
+- **Runtime-time:** mounted node handles, actual source/target geometry, coordinate transforms, Window and display metrics, live application state bindings, pointer/touch/scroll trajectories, gesture velocity, and the actual Host/renderer capability descriptor.
+
+Do not bake live geometry or gesture-dependent progress into the compiled program. A Hero transition must resolve its participants and actual layout snapshots at Runtime; an interactive back gesture must consume the real input progress while it occurs.
+
+### 7.2.2 One application Build Artifact
+
+The Motion Program is part of the same immutable application Build Artifact as the framework application. It may be stored as a separately addressed file within the artifact, but it shares the application's digest, manifest, target binding, activation, App Generation, and rollback/failure semantics.
+
+The artifact manifest must identify, as applicable:
+
+- Application JS/HBC entry bundles and framework identity.
+- Motion IR/program format version and Motion Program digest.
+- Required and optional Motion resources (including Rive/Lottie or other asset references where used).
+- Runtime/Host capability requirements and declared fallback policies.
+- Build target/profile, toolchain and Runtime identities.
+- Application source revision and build provenance.
+- Source-map/debug-symbol reference and digest, including Motion source mappings.
+
+Development builds may carry directly accessible source maps. Optimized/release builds should be able to retain private sidecar debug symbols keyed by the immutable Build Artifact digest, so diagnostics can identify the original Motion declaration without requiring application source or source maps to be shipped to end users.
+
+The Build Artifact and Evidence Artifact remain different types. Motion programs and application resources are executable inputs; frame captures, traces, reports, and diagnostic bundles are evidence outputs. The Evidence Store's content-addressed file storage does not automatically become an executable package registry.
+
 ### 7.3 Application lifecycle operations
 
 The target operation model should distinguish application lifecycle from Session identity.
@@ -438,6 +477,9 @@ Motion is not an optional visual overlay or an independent debugging tool. It is
 | Concern | Owner | Rule |
 |---|---|---|
 | Motion principles, semantic tokens, reduced-motion policy | Cavetto Design System | Defines desired product motion language and values |
+| Motion authoring declarations | Application source and framework adapters | Keep Motion definitions beside the component, page, state, and interaction code that owns them |
+| Motion validation and compilation | Existing project Build Toolchain | Add a Motion Build Pass; do not create a standalone Motion builder or put compilation in Dev Runtime |
+| Motion IR and Program packaging | Application Build Artifact | Ship Motion programs and app code under one artifact identity and App Generation |
 | Motion execution | Cavetto Runtime / cavetto-motion | Owns clocks, drivers, models, sampling, lifecycle and property mixing |
 | Effective presentation | Cavetto GPUI Host Renderer | Applies effective values to actual layout/presentation and associates them with frames |
 | Motion observation/control/evaluation | Cavetto Dev Runtime | Reads and controls the same Motion Runtime; does not mirror its state |
@@ -453,10 +495,13 @@ Keep expected behavior, actual declarations, engine state, Host presentation, an
 
 | Object | Meaning | Authority |
 |---|---|---|
-| MotionSpec | Expected constraints, tolerances and sampling plan | Test/DevTools input |
+| MotionAuthoringSource | Agent-editable declarations in the application source tree | Application project |
 | MotionDescriptor | Semantic transition, owner, trigger, sources and targets | Application/framework declaration |
 | MotionTrackDescriptor | Typed property channel, driver, model, dependencies and interruption policy | Motion declaration |
-| MotionGraph | Derived view of transitions, tracks, dependencies, targets and property ownership | Motion Runtime state projected by Dev Runtime |
+| MotionIR | Versioned, typed, serializable semantic graph retaining bindings, dependencies, capability requirements, and source-map identity | Existing project Build Toolchain |
+| MotionProgram | Validated/optimized Runtime execution representation included in the application Build Artifact | Application Build Artifact |
+| MotionSpec | Expected constraints, tolerances and sampling plan; never generated from the actual result being judged | Test/DevTools input |
+| MotionGraph | Derived view of loaded definitions, active transitions, tracks, dependencies, targets and property ownership | Motion Runtime state projected by Dev Runtime |
 | MotionSnapshot | Actual value, progress, velocity, lifecycle and clock position | Motion Runtime |
 | MotionTrace | Ordered lifecycle, input, retarget and interruption events plus selected samples | Evidence Collector |
 | PresentationSnapshot | Effective Host values, geometry and renderer stage tied to a real frame | GPUI Host Renderer |
@@ -478,6 +523,8 @@ The Agent must be able to inspect:
 
 Use motion_id, track_id, parent_motion_id, stable target_public_id, generation-scoped scene_node_id, app_generation, and source_location as applicable. Raw Scene node IDs must not be treated as stable identities across generations.
 
+The source mapping must bridge the entire build/runtime chain: application source location → MotionDescriptor/MotionTrackDescriptor → MotionIR node → MotionProgram instruction or track → Runtime motion/track instance. Each mapping is bound to the Build Artifact digest and App Generation. Missing, stripped, ambiguous, or unavailable mappings must be reported explicitly; a raw runtime ID is not enough for Agent source repair.
+
 ### 9.4 Motion observation and control
 
 The CLI command family is defined by the Motion architecture:
@@ -498,6 +545,8 @@ cavetto-dev motion report --run run-a
 
 The matching Runtime operations are in the motion.* family. Exact request/response schemas are owned by the Motion M0/M3/M4/M5 design work and must be added to the shared protocol before CLI/MCP/SDK clients expose them.
 
+The `cavetto-dev motion` group is a **Runtime inspection/control client**, not the application compiler or source editor. An Agent invokes the existing project build command to compile the application artifact, then uses the shared Dev Runtime protocol to activate, inspect, test, and diagnose that artifact. MCP and the Test SDK expose the same typed operations and receipts; no client implements its own Motion state or evaluator.
+
 Live Debug uses real monotonic time and actual Host scheduling. Deterministic Test uses the existing Runtime clock abstraction and controlled scheduling where supported. Performance Profiling uses real clocks and actual frame scheduling. Virtual-time results must never be presented as real device/display performance.
 
 Do not issue one RPC or Hermes callback per animation frame. Use lifecycle events, bounded Runtime-owned sample buffers, explicit sample requests, Scenario sampling schedules, subscriptions/cursors, and explicit loss/overflow reporting.
@@ -513,6 +562,49 @@ The core model is not frozen after a simple opacity tween. M0 must establish a v
 5. **Composition and advanced channels:** sequential, parallel, staggered, nested tracks, scroll-linked motion, transform, clipping, color, opacity, and explicit property ownership/composition rules.
 
 A node-local animation track alone is insufficient for a complete Hero lifecycle. A deterministic injected gesture does not replace physical-device acceptance for OS-reserved gestures.
+
+### 9.6 Application development lifecycle integration
+
+The required Agent workflow is one application workflow, with Motion participating in the same build, activation, test, and evidence lifecycle:
+
+~~~text
+Agent edits application source
+  components / pages / state / interactions / Motion declarations / asset references
+        |
+        v
+Existing project build toolchain
+  framework transforms + Motion Build Pass + JS/HBC + target packaging
+        |
+        v
+One immutable application Build Artifact
+  app bundles + Motion Program + resources + manifest + source/debug mappings
+        |
+        v
+Existing Dev Runtime app.update
+  artifact validation + expectedGeneration + target capability check
+        |
+        v
+One Cavetto Runtime App Generation
+  framework + Logical UI Scene + Motion Runtime + Window Motion Domain
+        |
+        v
+GPUI Host Renderer
+  layout + effective presentation + hit testing + actual frame
+        |
+        v
+Existing Scenario / Test Control / Trace / Evidence
+  controlled clock + real Host input + assertions + frame capture
+        |
+        v
+Agent diagnosis
+  Motion Graph + snapshots + causal trace + source mapping + evidence
+        |
+        +----> source edit / rebuild / app.update / replay
+~~~
+
+The Dev Runtime remains the control plane. It does not execute the build, edit source, or run a second UI/motion engine. The application Runtime owns the production Motion execution path; Dev Runtime observes and controls that same instance under the existing Session/Controller lease. The test path uses the same Runtime and Host path as the product, with only declared clock/input/dependency controls.
+
+A Motion-only preview target, separate animation daemon, independent Motion package activation, or second Scenario runner would split the state and evidence needed to close the loop and is not part of this architecture.
 
 ## 10. Test Control, Clock, Scenario, and replay
 
@@ -541,6 +633,16 @@ Time-control semantics required by Motion include:
 Input replay must traverse the actual Host input, hit-testing, event bridge, framework callback, Scene commit, Motion Runtime, and Host rendering path. Direct callback invocation can test an adapter but cannot pass an interactive Host end-to-end gate.
 
 Scenario assertions may cover lifecycle, value-at-time/range, target/settled, position/velocity continuity, presentation bounds, property ownership, frame observation, frame-time, and missed frames. Each assertion records expected constraint, actual observation, units/tolerance, status, and evidence references.
+
+For Motion, keep the following test claims distinct:
+
+- **Compiler/IR tests:** typed graph validation, deterministic lowering, stable IDs, resource/capability declarations, and source-map integrity.
+- **Motion engine tests:** interpolation, state transitions, scheduling, interruption, retargeting, and velocity continuity independent of GPUI.
+- **Host integration tests:** effective presentation, layout/FLIP, hit testing, clipping, proxy lifetime, and frame-correlated values through the actual GPUI Host.
+- **Scenario/E2E tests:** real Host input, application/framework state, Motion execution, and the resulting frame/evidence on the selected target.
+- **Visual/performance acceptance:** actual captured output and real-clock frame/performance measurements. Virtual-time tests do not prove device performance.
+
+A callback-level or mathematical test may be useful, but it cannot substitute for a Host integration or Scenario assertion when the claim concerns actual user-visible behavior.
 
 Scenario Outcome and Evidence Status remain separate. PASS requires all required assertions to pass and all declared required Evidence to be committed.
 
