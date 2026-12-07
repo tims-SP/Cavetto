@@ -71,7 +71,7 @@ Existing Project Build Toolchain
 One immutable Application Build Artifact
   app bundle(s) + versioned Motion Program + resources + manifest + source/debug map
                          |
-                 Dev Runtime app.update
+                 Proposed app.update operation in the existing Dev Runtime protocol
                          |
                          v
 Cavetto Runtime App Generation
@@ -173,7 +173,7 @@ The Presentation Scene exists so that an element, subtree, or page surface can r
 | Motion semantics and product policy | Cavetto Design System | Motion principles, reduced-motion behavior, semantic tokens, platform adaptation |
 | Application Motion declarations | Application source / framework adapters | Declare semantic transitions, targets, bindings, state/input triggers, and asset references |
 | Static validation and lowering | Existing project Build Toolchain | Motion Build Pass produces typed Motion IR and Motion Program; no separate build service |
-| Platform-independent motion model | Cavetto Runtime / proposed \`cavetto-motion\` | Typed values, graph, drivers, solvers, composition, mixing, lifecycle |
+| Platform-independent motion model | Cavetto Runtime / proposed `cavetto-motion` | Typed values, graph, drivers, solvers, composition, mixing, lifecycle |
 | Window coordination and transition lifecycle | Cavetto GPUI Host Renderer integration | Motion Domain registry, layout snapshots, Transition Sessions, presentation proxies |
 | Actual GPUI presentation | Cavetto GPUI Host Renderer | Layout integration, transforms, clips, effects, hit testing, paint/composition, frame identity |
 | Platform input integration | GPUI platform backends / Cavetto adapters | Touch, pointer, system transition progress, OS gesture ownership |
@@ -181,7 +181,7 @@ The Presentation Scene exists so that an element, subtree, or page surface can r
 | Test execution | Existing Test Control and Scenario facilities | Fixtures, virtual clock, timestamped input replay, assertions |
 | Evidence | Existing Runtime Evidence Collector and Evidence Store | Correlated events, bounded samples, frame references, evaluations, artifacts |
 
-The proposed \`cavetto-motion\` remains platform-independent. It must not depend on GPUI, Hermes, a particular UI framework, Dev Runtime, CLI, or MCP. It defines the model and evaluates motion values. The GPUI integration owns node discovery, coordinate/renderer integration, proxy presentation, and final application of those values.
+The proposed `cavetto-motion` remains platform-independent. It must not depend on GPUI, Hermes, a particular UI framework, Dev Runtime, CLI, or MCP. It defines the model and evaluates motion values. The GPUI integration owns node discovery, coordinate/renderer integration, proxy presentation, and final application of those values.
 
 Motion Domain and Presentation Scene are Host coordination/presentation concepts. They must not force GPUI-specific types into the platform-independent motion core.
 
@@ -983,14 +983,17 @@ These references inform the architecture; they are not dependencies approved for
 
 ## 16. Decision summary
 
+### Application build and source integration
+
 - The application build pipeline statically validates Motion definitions and emits a versioned Motion IR/Program within the same immutable Build Artifact as the app bundle.
 - Motion Program, application bundle, assets, manifest, source/debug mappings, and App Generation remain bound to one artifact identity; no independent Motion activation lifecycle exists.
 - The Agent can trace an actual Runtime track to its source declaration through Build Artifact-bound source mapping, then rebuild/update/replay through the existing project and DevTools toolchain.
 - Dynamic geometry, input trajectories, and live renderer capability are resolved at Runtime, not baked into the Motion Program.
 
+### Runtime and Host architecture decisions
 
 1. Motion Engine belongs to Cavetto Runtime; inspection/control belong to Cavetto Dev Runtime through the existing DevTools control plane.
-2. The platform-independent engine is the proposed \`cavetto-motion\` component. It does not depend on GPUI, Hermes, a framework, CLI, or Dev Runtime.
+2. The platform-independent engine is the proposed `cavetto-motion` component. It does not depend on GPUI, Hermes, a framework, CLI, or Dev Runtime.
 3. Logical UI Scene remains the authoritative application structure. Motion does not mutate business state or target layout every frame.
 4. Every Window has a default Motion Domain with stable semantic identities and nested matching scopes. Motion identity is independent of component, page, and Route identity.
 5. Transition Session owns cross-node, cross-subtree, and page/surface transition lifetime.
