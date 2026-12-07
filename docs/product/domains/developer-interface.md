@@ -35,6 +35,7 @@ Owns the single versioned Cavetto Dev Runtime control protocol and all external 
 ## 4. Authoritative Contracts & References
 
 - [`DEVTOOLS_ARCHITECTURE.md`](../../DEVTOOLS_ARCHITECTURE.md)
+- [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](../../DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)
 - [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - [`REMOTE_DEBUGGING_DESIGN.md`](../../REMOTE_DEBUGGING_DESIGN.md)
 - [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)
