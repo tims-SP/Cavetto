@@ -1,10 +1,12 @@
 # Agent-Native GPUI Framework Runtime — Architecture
 
-- **Status:** Accepted design direction; implementation pending
+- **Status:** Accepted top-level architecture; implementation and verification status are tracked in docs/product/catalog.json
 - **Version:** 0.5
 - **Authority:** Canonical architecture for four-framework GPUI runtime and Agent-driven GUI development
 - **Scope:** Hermes-hosted Svelte, Vue, React and Solid UI rendered and interacted with through GPUI
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
+- **Recording/Replay:** [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
+- **Coverage:** [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
 - **Platform API boundary:** [Host-First Platform API Design](./PLATFORM_NATIVE_API_DESIGN.md)
 
 ## 1. Product goal
@@ -388,3 +390,19 @@ No third-party DevTools, CDP, browser automation or framework-specific inspector
 The Persistent Evidence Store contract, including GCP 0.1 event-field mapping, per-process SQLite writer concurrency, persistence acknowledgements and DB0–DB5 phase ownership, is specified in [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). The project implements these capabilities itself. See [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md) for the authoritative design and [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) for sequencing.
 
 This is a target design, not an implementation claim. The repository baseline and unimplemented capabilities are recorded in the design document.
+
+
+## 10. Recording, Replay and Coverage
+
+Cavetto DevTools includes two planned extensions over the existing Runtime and Evidence foundation:
+
+- Deterministic Recording & Time-Travel Replay captures supported non-deterministic inputs, re-executes the exact recorded application artifact in a fresh Replay Target, and exposes logical historical cursors for inspection. It does not claim CPU instruction-level reverse execution or restorable VM snapshots until proven.
+- Coverage Ledger derives behavior coverage from declared Feature/Behavior requirements, independent Scenario assertions, Recording/Replay outcomes and committed Evidence. Property/model-based tests and Mutation/Combinatorial Testing run in language-native test/CI layers.
+
+The detailed contracts are:
+- [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
+- [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
+
+Trace, Recording, Replay Run, Scenario and Coverage Ledger are separate concepts with one shared Runtime operation model and Evidence Store. No second recorder, Scenario runner, DevTools server, or test database is introduced.
+
+The first-party application convention is Redux Toolkit for business/application state. A project-owned adapter publishes bounded Action/State observations through Debug Providers and the Evidence Collector. This does not replace the native reactivity of Solid, Svelte, Vue or React, and it is not a dependency of the Cavetto Runtime.
