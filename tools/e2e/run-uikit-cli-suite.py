@@ -185,7 +185,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                     f"--user-data-dir={user_data}",
                     "--window-position=0,0",
                     "--window-size=1280,860",
-                    f"--app={ready['web_url']}?backend=webgl&bundle=/bundle.js",
+                    f"--app={ready['web_url']}?backend=webgl",
                 ],
                 env=env,
                 stdout=subprocess.DEVNULL,

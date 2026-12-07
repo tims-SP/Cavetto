@@ -13,6 +13,7 @@ use cavetto_capability_gateway::{
 use cavetto_evidence_store::{OriginActor, OriginChannel, SqliteEvidenceStore};
 use cavetto_gpui_host_renderer::{FrameCaptureBackend, NativeFrameCapture};
 use cavetto_dev_mcp::{build_loopback_tls_config, spawn_http_server, RemoteEndpointConfig};
+use cavetto_hermes_bridge::HERMESC_PATH;
 use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
 use cavetto_scene_mutation::Scene;
 use parking_lot::{Condvar, Mutex};
@@ -21,14 +22,15 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 #[derive(Parser, Clone)]
-#[command(name = "cavetto-web-bridge", about = "Chrome WASM <-> DevRuntimeCore Bridge")]
+#[command(name = "cavetto-web-bridge", about = "Cavetto Web Preview <-> DevRuntimeCore Bridge")]
 struct Args {
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
@@ -36,6 +38,8 @@ struct Args {
     framework: String,
     #[arg(long, default_value = ".")]
     web_root: PathBuf,
+    #[arg(long, default_value = "target/hermes-wasm-debug")]
+    hermes_wasm_dir: PathBuf,
     #[arg(long, default_value = "127.0.0.1:0")]
     web_listen: String,
     #[arg(long, default_value = "127.0.0.1:0")]
@@ -48,8 +52,6 @@ struct Args {
     token: String,
     #[arg(long, default_value_t = false)]
     tls: bool,
-    #[arg(long, default_value_t = false)]
-    no_coop_coep: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +81,10 @@ struct SharedWebState {
     pending_cmds: VecDeque<BridgeCmd>,
     cmd_results: BTreeMap<String, BridgeCmdResult>,
     browser_reports: Value,
+    active_pause: Option<Value>,
+    pending_pause_for_runtime: Option<(String, Vec<Value>)>,
+    host_errors: VecDeque<Value>,
+    hbc_cache: Option<(PathBuf, Option<SystemTime>, Vec<u8>)>,
 }
 
 impl Default for SharedWebState {
@@ -93,6 +99,10 @@ impl Default for SharedWebState {
             pending_cmds: VecDeque::new(),
             cmd_results: BTreeMap::new(),
             browser_reports: Value::Null,
+            active_pause: None,
+            pending_pause_for_runtime: None,
+            host_errors: VecDeque::new(),
+            hbc_cache: None,
         }
     }
 }
@@ -103,6 +113,7 @@ struct WebProxyHostDriver {
     framework: String,
     session_id: String,
     process_id: String,
+    hermes_debug_available: bool,
 }
 
 impl WebProxyHostDriver {
@@ -280,11 +291,15 @@ impl HostDriver for WebProxyHostDriver {
             generation_id: format!("gen-{gen}"),
             process_instance_id: self.process_id.clone(),
             framework: self.framework.clone(),
-            hermes_engine_digest: "browser-v8-wasm".to_string(),
-            bytecode_version: "web-es2020".to_string(),
-            build_profile: "web-wasm32".to_string(),
-            scope_debug_supported: false,
-            source_breakpoints_supported: false,
+            hermes_engine_digest: "hermes-wasm-d412d3bd".to_string(),
+            bytecode_version: "99".to_string(),
+            build_profile: if self.hermes_debug_available {
+                "web-wasm32-debug".to_string()
+            } else {
+                "web-wasm32-missing".to_string()
+            },
+            scope_debug_supported: self.hermes_debug_available,
+            source_breakpoints_supported: self.hermes_debug_available,
         }
     }
 
@@ -293,16 +308,97 @@ impl HostDriver for WebProxyHostDriver {
         json!({
             "frame_seq": g.frame_seq,
             "generation": g.generation,
+            "hermes_debug_available": self.hermes_debug_available,
             "t4_gpu_present_latency_ms": Value::Null
         })
     }
 
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
-        Err("UNSUPPORTED_CAPABILITY: Hermes scope debugger is unavailable inside browser JS engine".into())
+        if !self.hermes_debug_available {
+            return Err("UNSUPPORTED_CAPABILITY: Hermes WASM debugger artifacts missing".into());
+        }
+        {
+            let g = self.shared.0.lock();
+            if let Some(frames) = g
+                .active_pause
+                .as_ref()
+                .and_then(|p| p.get("frames"))
+                .and_then(Value::as_array)
+            {
+                return Ok(Some(frames.clone()));
+            }
+        }
+        let data = self.queue_and_wait("debug_pause", json!({}), Duration::from_secs(10))?;
+        let frames = data
+            .get("frames")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if frames.is_empty() {
+            return Ok(None);
+        }
+        let reason = data
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("interrupt")
+            .to_string();
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        g.active_pause = Some(json!({
+            "reason": reason,
+            "frames": frames,
+            "source": "hermes-worker"
+        }));
+        cv.notify_all();
+        Ok(Some(frames))
     }
 
-    fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
-        Err("UNSUPPORTED_CAPABILITY: Hermes scope debugger is unavailable inside browser JS engine".into())
+    fn set_breakpoint(&self, file: &str, line: u32) -> Result<(), String> {
+        if !self.hermes_debug_available {
+            return Err("UNSUPPORTED_CAPABILITY: Hermes WASM debugger artifacts missing".into());
+        }
+        let _ = self.queue_and_wait(
+            "debug_set_breakpoint",
+            json!({ "file": file, "line": line }),
+            Duration::from_secs(10),
+        )?;
+        Ok(())
+    }
+
+    fn poll_active_pause_frames(&self) -> Option<(String, Vec<Value>)> {
+        self.shared.0.lock().pending_pause_for_runtime.take()
+    }
+
+    fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
+        if !self.hermes_debug_available {
+            return Err("UNSUPPORTED_CAPABILITY: Hermes WASM debugger artifacts missing".into());
+        }
+        let data = self.queue_and_wait(
+            "debug_resume",
+            json!({ "action": action }),
+            Duration::from_secs(10),
+        )?;
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        g.active_pause = None;
+        if let Some(paused) = data.get("paused").filter(|v| !v.is_null()) {
+            let frames = paused
+                .get("frames")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if !frames.is_empty() {
+                let reason = paused
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("step")
+                    .to_string();
+                g.active_pause = Some(paused.clone());
+                g.pending_pause_for_runtime = Some((reason, frames));
+            }
+        }
+        cv.notify_all();
+        Ok(())
     }
 }
 
@@ -380,7 +476,7 @@ async fn send_response(
     extra_headers: &str,
 ) {
     let isolation_headers = if coop_coep {
-        "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\n"
+        "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\nCross-Origin-Resource-Policy: same-origin\r\n"
     } else {
         ""
     };
@@ -393,11 +489,117 @@ async fn send_response(
     let _ = stream.flush().await;
 }
 
+fn query_param(raw_path: &str, key: &str) -> Option<String> {
+    let (_, q) = raw_path.split_once('?')?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                let decoded = v.replace("%2F", "/").replace("%2f", "/").replace("%20", " ");
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
+fn resolve_bundle_source(web_root: &Path, default_bundle: &Path, requested: Option<&str>) -> Result<PathBuf, String> {
+    match requested {
+        Some(raw) if !raw.trim().is_empty() => {
+            let clean = raw.trim().trim_start_matches('/');
+            if clean == "bundle.hbc" || clean == "bundle.js" {
+                return Ok(if default_bundle.is_absolute() {
+                    default_bundle.to_path_buf()
+                } else {
+                    web_root.join(default_bundle)
+                });
+            }
+            let rel = safe_rel_path(clean).ok_or_else(|| format!("invalid bundle path '{raw}'"))?;
+            let candidate = web_root.join(rel);
+            if candidate.is_file() {
+                Ok(candidate)
+            } else {
+                Err(format!("bundle not found: {}", candidate.display()))
+            }
+        }
+        _ => Ok(if default_bundle.is_absolute() {
+            default_bundle.to_path_buf()
+        } else {
+            web_root.join(default_bundle)
+        }),
+    }
+}
+
+fn compile_bundle_to_hbc(
+    web_root: &Path,
+    source_path: &Path,
+    shared: &Arc<(Mutex<SharedWebState>, Condvar)>,
+) -> Result<Vec<u8>, String> {
+    let ext = source_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ext.eq_ignore_ascii_case("hbc") {
+        return fs::read(source_path).map_err(|e| format!("read {}: {e}", source_path.display()));
+    }
+    let canon_src = fs::canonicalize(source_path).unwrap_or_else(|_| source_path.to_path_buf());
+    let modified = fs::metadata(&canon_src).ok().and_then(|m| m.modified().ok());
+    {
+        let g = shared.0.lock();
+        if let Some((ref cached_path, cached_mod, ref bytes)) = g.hbc_cache {
+            if cached_path == &canon_src && cached_mod == modified && modified.is_some() {
+                return Ok(bytes.clone());
+            }
+        }
+    }
+    let out_path = std::env::temp_dir().join(format!(
+        "cavetto-web-hbc-{}-{}.hbc",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let web_root_abs = fs::canonicalize(web_root).unwrap_or_else(|_| web_root.to_path_buf());
+    let mut cmd = Command::new(HERMESC_PATH);
+    cmd.args(["-Xes6-block-scoping", "-Og", "-Xg3", "-emit-binary", "-out"]);
+    cmd.arg(&out_path);
+    if let Ok(rel) = canon_src.strip_prefix(&web_root_abs) {
+        cmd.current_dir(&web_root_abs);
+        cmd.arg(rel);
+    } else {
+        cmd.arg(&canon_src);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed executing hermesc ({HERMESC_PATH}): {e}"))?;
+    if !out.status.success() {
+        let _ = fs::remove_file(&out_path);
+        return Err(format!(
+            "hermesc failed on {}: {}",
+            source_path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let bytes = fs::read(&out_path).map_err(|e| format!("read compiled hbc: {e}"))?;
+    let _ = fs::remove_file(&out_path);
+    {
+        let mut g = shared.0.lock();
+        g.hbc_cache = Some((canon_src, modified, bytes.clone()));
+    }
+    Ok(bytes)
+}
+
+fn bundle_label_for_name(name: &str) -> String {
+    match name {
+        "uikit-showcase.debug.js" => "UIKit Showcase (79)".to_string(),
+        "settings-solid.debug.js" => "Settings Solid".to_string(),
+        "settings-svelte.debug.js" => "Settings Svelte".to_string(),
+        "settings-vue.debug.js" => "Settings Vue".to_string(),
+        "settings-react.debug.js" => "Settings React".to_string(),
+        other => other.trim_end_matches(".debug.js").trim_end_matches(".js").to_string(),
+    }
+}
+
 async fn handle_web_conn(
     mut stream: TcpStream,
     web_root: PathBuf,
     bundle_path: PathBuf,
-    coop_coep: bool,
+    hermes_wasm_dir: PathBuf,
+    hermes_debug_available: bool,
     shared: Arc<(Mutex<SharedWebState>, Condvar)>,
     cmd_notify: Arc<Notify>,
     rt_core: Arc<DevRuntimeCore>,
@@ -406,6 +608,7 @@ async fn handle_web_conn(
         return;
     };
     let path_only = raw_path.split('?').next().unwrap_or("/");
+    let coop_coep = true;
 
     if method == "OPTIONS" {
         send_response(
@@ -429,11 +632,86 @@ async fn handle_web_conn(
         return;
     }
 
-    if method == "GET" && path_only == "/bundle.js" {
-        match fs::read(&bundle_path) {
-            Ok(bytes) => send_response(&mut stream, "200 OK", "application/javascript; charset=utf-8", &bytes, coop_coep, "").await,
-            Err(e) => send_response(&mut stream, "404 Not Found", "text/plain", e.to_string().as_bytes(), coop_coep, "").await,
+    if method == "GET" && path_only == "/bundle.hbc" {
+        let req_bundle = query_param(&raw_path, "bundle");
+        match resolve_bundle_source(&web_root, &bundle_path, req_bundle.as_deref())
+            .and_then(|src| compile_bundle_to_hbc(&web_root, &src, &shared))
+        {
+            Ok(bytes) => send_response(&mut stream, "200 OK", "application/octet-stream", &bytes, coop_coep, "").await,
+            Err(e) => send_response(&mut stream, "500 Internal Server Error", "text/plain", e.as_bytes(), coop_coep, "").await,
         }
+        return;
+    }
+
+    if method == "GET" && (path_only == "/hermes-wasm/hermes.js" || path_only == "/hermes-wasm/hermes.wasm") {
+        let fname = path_only.trim_start_matches("/hermes-wasm/");
+        let asset = hermes_wasm_dir.join(fname);
+        match fs::read(&asset) {
+            Ok(bytes) => send_response(&mut stream, "200 OK", content_type_for(&asset), &bytes, coop_coep, "").await,
+            Err(e) => send_response(&mut stream, "404 Not Found", "text/plain", format!("{}: {e}", asset.display()).as_bytes(), coop_coep, "").await,
+        }
+        return;
+    }
+
+    if method == "GET" && path_only == "/bridge/bundles" {
+        let mut entries: Vec<Value> = Vec::new();
+        let dist_dir = web_root.join("dist");
+        let mut found_names: Vec<String> = Vec::new();
+        if let Ok(rd) = fs::read_dir(&dist_dir) {
+            for ent in rd.flatten() {
+                if let Some(name) = ent.file_name().to_str() {
+                    if name.ends_with(".debug.js") && ent.path().is_file() {
+                        found_names.push(name.to_string());
+                    }
+                }
+            }
+        }
+        found_names.sort_by(|a, b| {
+            let key = |s: &str| match s {
+                "uikit-showcase.debug.js" => (0, s.to_string()),
+                "settings-solid.debug.js" => (1, s.to_string()),
+                "settings-svelte.debug.js" => (2, s.to_string()),
+                "settings-vue.debug.js" => (3, s.to_string()),
+                "settings-react.debug.js" => (4, s.to_string()),
+                _ => (5, s.to_string()),
+            };
+            key(a).cmp(&key(b))
+        });
+        let web_root_abs = fs::canonicalize(&web_root).unwrap_or_else(|_| web_root.clone());
+        let active_abs = fs::canonicalize(if bundle_path.is_absolute() {
+            bundle_path.clone()
+        } else {
+            web_root.join(&bundle_path)
+        })
+        .unwrap_or_else(|_| bundle_path.clone());
+        let active_rel = active_abs
+            .strip_prefix(&web_root_abs)
+            .ok()
+            .map(|p| format!("/{}", p.to_string_lossy().replace('\\', "/")));
+        for name in found_names {
+            let rel = format!("/dist/{name}");
+            let hbc_url = format!("/bundle.hbc?bundle={}", rel);
+            entries.push(json!({
+                "name": name,
+                "path": rel,
+                "hbcUrl": hbc_url,
+                "label": bundle_label_for_name(&name),
+                "isDefault": active_rel.as_deref() == Some(rel.as_str()),
+            }));
+        }
+        let default_url = if let Some(ref rel) = active_rel {
+            format!("/bundle.hbc?bundle={rel}")
+        } else {
+            "/bundle.hbc".to_string()
+        };
+        let payload = serde_json::to_vec(&json!({
+            "ok": true,
+            "defaultBundle": active_rel.clone().unwrap_or_else(|| "/bundle.hbc".to_string()),
+            "defaultHbcUrl": default_url,
+            "bundles": entries,
+        }))
+        .unwrap();
+        send_response(&mut stream, "200 OK", "application/json", &payload, coop_coep, "").await;
         return;
     }
 
@@ -488,10 +766,44 @@ async fn handle_web_conn(
                     g.browser_reports = rep.clone();
                 }
             }
+            if parsed.get("debuggerCleared").and_then(Value::as_bool).unwrap_or(false) {
+                g.active_pause = None;
+            }
+            if let Some(pause_val) = parsed.get("debuggerPause").filter(|v| v.is_object()) {
+                let reason = pause_val
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("breakpoint")
+                    .to_string();
+                let frames = pause_val
+                    .get("frames")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                g.active_pause = Some(pause_val.clone());
+                if !frames.is_empty() {
+                    g.pending_pause_for_runtime = Some((reason, frames));
+                }
+            }
+            if let Some(err_val) = parsed.get("hostError").filter(|v| !v.is_null()) {
+                g.host_errors.push_back(err_val.clone());
+                while g.host_errors.len() > 50 {
+                    g.host_errors.pop_front();
+                }
+            }
+            if let Some(errs) = parsed.get("hostErrors").and_then(Value::as_array) {
+                for ev in errs {
+                    g.host_errors.push_back(ev.clone());
+                    while g.host_errors.len() > 50 {
+                        g.host_errors.pop_front();
+                    }
+                }
+            }
             g.telemetry_count += 1;
             cv.notify_all();
             (g.generation, g.scene.revision(), g.frame_seq)
         };
+        rt_core.sync_host_debugger_pause();
         if let Some(hevs) = parsed.get("hostEvents").and_then(Value::as_array) {
             if !hevs.is_empty() {
                 let s = rt_core.session_snapshot();
@@ -522,7 +834,7 @@ async fn handle_web_conn(
                     "application_provider",
                     &gen_str,
                     val.clone(),
-                    "live Chrome WASM inspector",
+                    "Cavetto Web Preview live inspector",
                 );
             }
         }
@@ -578,16 +890,98 @@ async fn handle_web_conn(
         return;
     }
 
+    if method == "GET" && path_only == "/bridge/preview-inspector" {
+        rt_core.sync_host_debugger_pause();
+        let s = rt_core.session_snapshot();
+        let (scene, bounds, focused, fseq, gen_num, active_pause, host_errors, telemetry_count) = {
+            let g = shared.0.lock();
+            (
+                g.scene.clone(),
+                g.bounds_by_node.clone(),
+                g.focused_node,
+                g.frame_seq,
+                g.generation,
+                g.active_pause.clone(),
+                g.host_errors.iter().cloned().collect::<Vec<_>>(),
+                g.telemetry_count,
+            )
+        };
+        let gen_str = format!("gen-{gen_num}");
+        let gcp_snap = scene
+            .to_gcp_snapshot(
+                &s.app_id,
+                &format!("{}:{}", s.runtime_process_instance_id, gen_str),
+                "main-window",
+                "web-main",
+                "stream-web",
+                fseq.max(1),
+                fseq * 1000,
+                &bounds,
+                focused,
+            )
+            .ok();
+        let diags: Vec<Value> = scene
+            .diagnostics()
+            .iter()
+            .map(|d| json!({"code": format!("{:?}", d.code), "severity": format!("{:?}", d.severity), "nodeId": d.scene_node_id, "publicId": d.public_id, "message": d.explanation}))
+            .collect();
+        let trace_events = rt_core
+            .evidence_store()
+            .query_events(None, None, None, 50)
+            .unwrap_or_default();
+        let insp_modules: Vec<Value> = rt_core
+            .inspector
+            .catalog(&gen_str)
+            .into_iter()
+            .map(|m| {
+                let val = rt_core
+                    .inspector
+                    .read_module(&m.module_id, &gen_str)
+                    .ok()
+                    .and_then(|v| serde_json::to_value(v).ok())
+                    .unwrap_or(Value::Null);
+                json!({ "summary": m, "value": val })
+            })
+            .collect();
+        let payload = serde_json::to_vec(&json!({
+            "ok": true,
+            "readOnly": true,
+            "engine": "hermes-worker",
+            "crossOriginIsolated": true,
+            "hermesDebugAvailable": hermes_debug_available,
+            "telemetryCount": telemetry_count,
+            "generationId": gen_str,
+            "sceneRevision": scene.revision(),
+            "frameSeq": fseq,
+            "nodeCount": scene.node_count(),
+            "focusedNode": focused,
+            "boundsByNode": bounds,
+            "gcp": gcp_snap,
+            "diagnostics": diags,
+            "traceEvents": trace_events,
+            "inspectorModules": insp_modules,
+            "activePause": active_pause,
+            "hostErrors": host_errors,
+        }))
+        .unwrap();
+        send_response(&mut stream, "200 OK", "application/json", &payload, coop_coep, "").await;
+        return;
+    }
+
     if method == "GET" && path_only == "/bridge/state" {
         let out = {
             let g = shared.0.lock();
             serde_json::to_vec(&json!({
                 "ok": true,
+                "engine": "hermes-worker",
+                "hermesDebugAvailable": hermes_debug_available,
                 "telemetryCount": g.telemetry_count,
                 "frameSeq": g.frame_seq,
                 "sceneRevision": g.scene.revision(),
                 "nodeCount": g.scene.node_count(),
                 "generation": g.generation,
+                "activePause": g.active_pause,
+                "hostErrors": g.host_errors,
                 "browserReports": g.browser_reports,
             }))
             .unwrap()
@@ -647,6 +1041,14 @@ async fn main() {
     });
     fs::create_dir_all(&data_dir).expect("create web bridge data dir");
 
+    let hermes_wasm_dir = if args.hermes_wasm_dir.is_absolute() {
+        args.hermes_wasm_dir.clone()
+    } else {
+        args.web_root.join(&args.hermes_wasm_dir)
+    };
+    let hermes_debug_available =
+        hermes_wasm_dir.join("hermes.wasm").is_file() && hermes_wasm_dir.join("hermes.js").is_file();
+
     let store = Arc::new(
         SqliteEvidenceStore::open(data_dir.join("evidence.sqlite"), data_dir.join("artifacts"))
             .expect("open SqliteEvidenceStore"),
@@ -669,11 +1071,11 @@ async fn main() {
     let echo_addr = echo_listener.local_addr().unwrap();
 
     let session = SessionState::new(
-        "cavetto-gpui-web-host",
+        "cavetto-web-preview",
         "web-wasm32",
         args.bundle.to_string_lossy(),
         args.framework.clone(),
-        "web-wasm32",
+        "web-wasm32-debug",
     )
     .with_preview_url(&web_url);
     let session_id = session.session_id.clone();
@@ -687,6 +1089,7 @@ async fn main() {
         framework: args.framework.clone(),
         session_id: session_id.clone(),
         process_id,
+        hermes_debug_available,
     });
 
     let rt_core = Arc::new(DevRuntimeCore::new(
@@ -706,7 +1109,7 @@ async fn main() {
         .await
         .expect("bind RPC/MCP server");
 
-    let coop_coep = !args.no_coop_coep;
+    let coop_coep = true;
     let scheme = if args.tls { "https" } else { "http" };
     let rpc_endpoint = format!("{scheme}://{}", rpc_srv.addr);
 
@@ -729,6 +1132,8 @@ async fn main() {
             "echo_origin": format!("127.0.0.1:{}", echo_addr.port()),
             "echo_redirect_url": format!("http://{}/echo/redirect-private", echo_addr),
             "coop_coep": coop_coep,
+            "hermes_wasm_dir": hermes_wasm_dir,
+            "hermes_debug_available": hermes_debug_available,
             "pid": std::process::id(),
         })
     );
@@ -743,10 +1148,20 @@ async fn main() {
             if let Ok((stream, _)) = web_listener.accept().await {
                 let wr = web_root.clone();
                 let bp = bundle_path.clone();
+                let hd = hermes_wasm_dir.clone();
                 let sh = shared_web.clone();
                 let cn = notify_web.clone();
                 let rt = rt_web.clone();
-                tokio::spawn(handle_web_conn(stream, wr, bp, coop_coep, sh, cn, rt));
+                tokio::spawn(handle_web_conn(
+                    stream,
+                    wr,
+                    bp,
+                    hd,
+                    hermes_debug_available,
+                    sh,
+                    cn,
+                    rt,
+                ));
             }
         }
     });

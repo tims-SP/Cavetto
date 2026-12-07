@@ -114,6 +114,7 @@ impl DebugPauseController {
     ) -> PauseSnapshot {
         let mut g = self.inner.lock();
         g.pending_pause_request = false;
+        g.last_command_seq = 0;
         let pause_id = format!("pause-{}-{}", ctx.generation_id, Uuid::new_v4());
         let exp = Utc::now() + Duration::seconds(lease_ttl_secs.max(2));
         let snap = PauseSnapshot {

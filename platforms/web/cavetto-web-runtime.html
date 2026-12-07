@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Cavetto Web WASM Runtime Host</title>
+<title>Cavetto Web Preview</title>
 <style>
   html, body {
     margin: 0;
@@ -15,16 +15,70 @@
     color: #F4F1EA;
     font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
   }
+  #cavetto-host-error-banner {
+    display: none;
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    right: 360px;
+    z-index: 10010;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid #d96b52;
+    background: rgba(88, 28, 22, 0.95);
+    color: #FFE7E0;
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  }
+  #cavetto-host-error-banner.visible {
+    display: flex;
+  }
+  #cavetto-bounds-overlay {
+    display: none;
+    position: fixed;
+    pointer-events: none;
+    z-index: 9990;
+    border: 1.5px solid #829D89;
+    background: rgba(130, 157, 137, 0.14);
+    box-sizing: border-box;
+  }
+  #cavetto-bounds-overlay.selected {
+    border-color: #D48A5A;
+    background: rgba(212, 138, 90, 0.14);
+  }
+  #cavetto-bounds-label {
+    position: absolute;
+    left: 0;
+    top: -20px;
+    white-space: nowrap;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(29, 31, 28, 0.94);
+    border: 1px solid rgba(185, 187, 179, 0.45);
+    color: #F4F1EA;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 10px;
+  }
   #cavetto-preview-hud {
     position: fixed;
     top: 8px;
     right: 8px;
-    z-index: 9999;
+    z-index: 10005;
     font-size: 12px;
     color: #F4F1EA;
     user-select: none;
   }
-  #cavetto-hud-pill {
+  #cavetto-hud-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: flex-end;
+  }
+  #cavetto-hud-pill, #cavetto-hud-inspector-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -37,16 +91,26 @@
     font-family: ui-monospace, SFMono-Regular, monospace;
     font-size: 11px;
   }
+  #cavetto-hud-inspector-btn.active {
+    border-color: #829D89;
+    color: #829D89;
+  }
   #cavetto-hud-dot {
     width: 7px;
     height: 7px;
     border-radius: 9999px;
     background: #829D89;
   }
+  #cavetto-hud-dot.paused {
+    background: #D48A5A;
+  }
+  #cavetto-hud-dot.error {
+    background: #d96b52;
+  }
   #cavetto-hud-panel {
     display: none;
     margin-top: 6px;
-    width: 280px;
+    width: 300px;
     padding: 10px;
     border-radius: 6px;
     border: 1px solid rgba(185, 187, 179, 0.35);
@@ -87,26 +151,120 @@
     border-color: #829D89;
     font-weight: 600;
   }
+  #cavetto-inspector-drawer {
+    display: none;
+    position: fixed;
+    top: 42px;
+    right: 8px;
+    bottom: 8px;
+    width: 390px;
+    z-index: 10000;
+    flex-direction: column;
+    border-radius: 8px;
+    border: 1px solid rgba(185, 187, 179, 0.35);
+    background: rgba(29, 31, 28, 0.96);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+    font-size: 11px;
+  }
+  #cavetto-inspector-drawer.open {
+    display: flex;
+  }
+  #cavetto-insp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(185, 187, 179, 0.2);
+    background: rgba(39, 41, 38, 0.95);
+  }
+  #cavetto-insp-badge {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(130, 157, 137, 0.18);
+    color: #9bb8a3;
+    border: 1px solid rgba(130, 157, 137, 0.35);
+    font-family: ui-monospace, SFMono-Regular, monospace;
+  }
+  #cavetto-insp-tabs {
+    display: flex;
+    border-bottom: 1px solid rgba(185, 187, 179, 0.2);
+    background: #232522;
+  }
+  .cavetto-insp-tab {
+    flex: 1;
+    padding: 7px 6px;
+    background: transparent;
+    color: #B9BBB3;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+  }
+  .cavetto-insp-tab.active {
+    color: #F4F1EA;
+    border-bottom-color: #829D89;
+    background: rgba(130, 157, 137, 0.08);
+  }
+  #cavetto-insp-body {
+    flex: 1;
+    overflow: auto;
+    padding: 8px 10px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    line-height: 1.45;
+  }
+  .cavetto-tree-row {
+    padding: 2px 4px;
+    border-radius: 3px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cavetto-tree-row:hover {
+    background: rgba(130, 157, 137, 0.2);
+  }
+  .cavetto-tree-row.selected {
+    background: rgba(212, 138, 90, 0.24);
+    color: #FFE7D2;
+  }
+  .cavetto-insp-card {
+    margin-top: 8px;
+    padding: 7px 8px;
+    border-radius: 5px;
+    background: rgba(39, 41, 38, 0.85);
+    border: 1px solid rgba(185, 187, 179, 0.2);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
 </style>
 </head>
 <body>
+<div id="cavetto-host-error-banner" role="alert">
+  <span id="cavetto-host-error-text"></span>
+  <button id="cavetto-host-error-dismiss" class="cavetto-hud-btn" type="button">Dismiss</button>
+</div>
+
+<div id="cavetto-bounds-overlay"><span id="cavetto-bounds-label"></span></div>
+
 <div id="cavetto-preview-hud">
-  <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Preview HUD">
-    <span id="cavetto-hud-dot"></span>
-    <span id="cavetto-hud-summary">Cavetto · init</span>
-  </button>
+  <div id="cavetto-hud-bar">
+    <button id="cavetto-hud-inspector-btn" type="button" title="Toggle Read-Only Cavetto Preview Inspector">Inspector</button>
+    <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Web Preview HUD">
+      <span id="cavetto-hud-dot"></span>
+      <span id="cavetto-hud-summary">Cavetto Web Preview · init</span>
+    </button>
+  </div>
   <div id="cavetto-hud-panel">
     <div class="cavetto-hud-row">
       <label>Target</label>
       <select id="cavetto-hud-bundle" class="cavetto-hud-select">
-        <option value="/bundle.js">Default (--bundle)</option>
-        <option value="/dist/uikit-showcase.debug.js">UIKit Showcase (66)</option>
-        <option value="/dist/settings-solid.debug.js">Settings (Solid)</option>
-        <option value="/dist/settings-svelte.debug.js">Settings (Svelte)</option>
-        <option value="/dist/settings-vue.debug.js">Settings (Vue)</option>
-        <option value="/dist/settings-react.debug.js">Settings (React)</option>
+        <option value="/bundle.hbc">Loading bundles...</option>
       </select>
     </div>
+    <div class="cavetto-hud-row"><label>Engine</label><span id="cavetto-hud-engine" class="cavetto-hud-val">hermes-worker (HBC v99)</span></div>
     <div class="cavetto-hud-row"><label>Generation</label><span id="cavetto-hud-gen" class="cavetto-hud-val">gen-1</span></div>
     <div class="cavetto-hud-row"><label>Scene Rev</label><span id="cavetto-hud-rev" class="cavetto-hud-val">0</span></div>
     <div class="cavetto-hud-row"><label>Frame Seq</label><span id="cavetto-hud-frame" class="cavetto-hud-val">0</span></div>
@@ -116,6 +274,20 @@
     </div>
   </div>
 </div>
+
+<aside id="cavetto-inspector-drawer" aria-label="Cavetto Preview Inspector">
+  <div id="cavetto-insp-header">
+    <strong>Cavetto Preview Inspector</strong>
+    <span id="cavetto-insp-badge">Read-Only · CLI/MCP</span>
+  </div>
+  <div id="cavetto-insp-tabs">
+    <button class="cavetto-insp-tab active" data-tab="tree" type="button">Tree</button>
+    <button class="cavetto-insp-tab" data-tab="trace" type="button">Trace &amp; Diags</button>
+    <button class="cavetto-insp-tab" data-tab="state" type="button">State &amp; Debug</button>
+  </div>
+  <div id="cavetto-insp-body"></div>
+</aside>
+
 <script>
 // Ensure WebGL2 drawing buffer remains readable for `capture_canvas` frame evidence.
 (function () {
@@ -128,7 +300,6 @@
   };
 })();
 
-// Early hooks before framework bundle or WASM finishes initializing
 window.__CAVETTO_PENDING_BATCHES__ = [];
 window.__CAVETTO_PENDING_INSPECTOR__ = {};
 window.__CAVETTO_RUNTIME_HOOKS__ = {

@@ -37,9 +37,9 @@ function runOrFail(cmd, cmdArgs, extraEnv = {}) {
 const hermesDir = process.env.HERMES_LEAN_SYS_DIR || "/home/antigravity/.cache/hermes-vanilla";
 const buildEnv = fs.existsSync(hermesDir) ? { HERMES_LEAN_SYS_DIR: hermesDir } : {};
 
-// 1. Ensure gpui_web WASM artifact exists
+// 1. Ensure gpui_web WASM artifact + Hermes WASM Debug Worker artifact exist
 if (rebuildWasm || !fs.existsSync("pkg/cavetto_gpui_web_host_bg.wasm")) {
-  console.log("[preview:web] Building cavetto-gpui-web-host WASM...");
+  console.log("[Cavetto Web Preview] Building cavetto-gpui-web-host WASM...");
   runOrFail("cargo", ["build", "-p", "cavetto-gpui-web-host", "--target", "wasm32-unknown-unknown", "--release"]);
   runOrFail("wasm-bindgen", [
     "--target",
@@ -50,8 +50,26 @@ if (rebuildWasm || !fs.existsSync("pkg/cavetto_gpui_web_host_bg.wasm")) {
   ]);
 }
 
-// 2. Ensure debug JS bundles exist
-console.log(`[preview:web] Building debug JS bundles (primary: ${target})...`);
+const hermesWasmDir = "target/hermes-wasm-debug";
+const rebuildHermesWasm = args.includes("--rebuild-hermes-wasm");
+if (
+  rebuildHermesWasm ||
+  !fs.existsSync(path.join(hermesWasmDir, "hermes.wasm")) ||
+  !fs.existsSync(path.join(hermesWasmDir, "hermes.js"))
+) {
+  console.log("[Cavetto Web Preview] Building pinned Hermes WASM debug engine (-DHERMES_ENABLE_DEBUGGER=true)...");
+  runOrFail("python3", [
+    "tools/bench/build_hermes_wasm.py",
+    "--enable-debugger",
+    "--out-dir",
+    hermesWasmDir,
+    "--build-root",
+    "target/hermes-wasm-debug-build",
+  ]);
+}
+
+// 2. Ensure debug JS bundles exist (compiled to debug HBC v99 on serve)
+console.log(`[Cavetto Web Preview] Building debug JS bundles (primary: ${target})...`);
 runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
 
 // 3. Ensure `cavetto-web-bridge` & `cavetto-dev` binaries exist
@@ -63,7 +81,7 @@ const cliBin = fs.existsSync("target/release/cavetto-dev")
   : "target/debug/cavetto-dev";
 
 if (!fs.existsSync(bridgeBin) || !fs.existsSync(cliBin)) {
-  console.log("[preview:web] Building cavetto-web-bridge and cavetto-dev...");
+  console.log("[Cavetto Web Preview] Building cavetto-web-bridge and cavetto-dev...");
   runOrFail("cargo", ["build", "-p", "cavetto-dev-host", "--bin", "cavetto-web-bridge"], buildEnv);
   runOrFail("cargo", ["build", "-p", "cavetto-dev-cli"], buildEnv);
 }
@@ -74,12 +92,14 @@ const bridgeArgs = [
   bundlePath,
   "--framework",
   framework,
+  "--hermes-wasm-dir",
+  hermesWasmDir,
   "--ready-file",
   readyFile,
 ];
 if (tls) bridgeArgs.push("--tls");
 
-console.log(`[preview:web] Starting ${bridgeBin} (${bundlePath})...`);
+console.log(`[Cavetto Web Preview] Starting ${bridgeBin} (${bundlePath})...`);
 const bridgeProc = spawn(bridgeBin, bridgeArgs, { stdio: ["ignore", "pipe", "inherit"] });
 
 let readyInfo = null;
@@ -92,6 +112,7 @@ bridgeProc.stdout.on("data", (chunk) => {
       console.log("");
       console.log("=== Cavetto Web Preview Ready ===");
       console.log(`Preview URL  : ${readyInfo.web_url}`);
+      console.log(`Engine       : Hermes WASM Worker (HBC v99, Debugger=${readyInfo.hermes_debug_available})`);
       console.log(`RPC Endpoint : ${readyInfo.rpc_endpoint}`);
       console.log(`Ready File   : ${readyFile}`);
       console.log(`CLI Examples :`);
@@ -99,6 +120,7 @@ bridgeProc.stdout.on("data", (chunk) => {
       console.log(`  ${cliBin} acquire`);
       console.log(`  ${cliBin} observe`);
       console.log(`  ${cliBin} app status`);
+      console.log(`  ${cliBin} debug targets`);
       console.log(`  ${cliBin} capture --out results/preview.png`);
       console.log("=================================");
     }

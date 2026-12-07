@@ -87,6 +87,14 @@ impl DevRuntimeCore {
         &self.evidence
     }
 
+    pub fn sync_host_debugger_pause(&self) -> Option<crate::debugger::PauseSnapshot> {
+        if let Some((reason, frames)) = self.host.poll_active_pause_frames() {
+            let ctx = self.session.lock().execution_context(None);
+            return Some(self.debugger.record_paused(&ctx, &reason, frames, 120));
+        }
+        None
+    }
+
     pub fn handle_request(&self, req: RuntimeRequest) -> Value {
         let op_id = if req.request_id.is_empty() {
             format!("op-{}", Uuid::new_v4())
@@ -395,10 +403,12 @@ impl DevRuntimeCore {
 
             // ── Hermes Scope Debugger (D0/D8/RD0-RD5) ───────────────────
             "debug.targets.list" => {
+                self.sync_host_debugger_pause();
                 let desc = self.host.target_descriptor();
                 Ok(("1 reachable debug target".into(), json!({ "targets": [desc] }), vec![]))
             }
             "debug.pause" => {
+                self.sync_host_debugger_pause();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -426,6 +436,7 @@ impl DevRuntimeCore {
                 Ok(("pause interrupt queued (accepted_pending)".into(), json!({ "status": "accepted_pending" }), vec![]))
             }
             "debug.stack" | "debug.scopes" | "debug.variables" => {
+                self.sync_host_debugger_pause();
                 let pid = p.get("pauseId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
                 let gen = self.session.lock().generation_id.clone();
                 let snap = self.debugger.validate_active_pause(pid, &gen).map_err(|e| ("STALE_PAUSE", e, false))?;
@@ -448,7 +459,12 @@ impl DevRuntimeCore {
                 self.host
                     .step_or_continue_debugger(action)
                     .map_err(|e| ("DEBUG_ERROR", e, false))?;
-                Ok((format!("debugger {action} completed"), json!({ "pauseId": pid, "action": action }), vec![]))
+                let next_pause = self.sync_host_debugger_pause();
+                Ok((
+                    format!("debugger {action} completed"),
+                    json!({ "pauseId": pid, "action": action, "pause": next_pause }),
+                    vec![],
+                ))
             }
             "debug.breakpoints.set" => {
                 let s = {
@@ -459,6 +475,7 @@ impl DevRuntimeCore {
                 };
                 let file = p.get("file").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing file".into(), false))?;
                 let line = p.get("line").and_then(Value::as_u64).ok_or(("INVALID_ARGUMENT", "missing line".into(), false))? as u32;
+                self.host.set_breakpoint(file, line).map_err(|e| ("DEBUG_ERROR", e, false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let bp = self.debugger.set_breakpoint(&ctx, file, line, None).map_err(|e| ("DEBUG_ERROR", e, false))?;
                 Ok((format!("breakpoint {} set", bp.breakpoint_id), json!({ "breakpoint": bp }), vec![]))

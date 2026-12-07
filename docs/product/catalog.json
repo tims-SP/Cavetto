@@ -241,6 +241,7 @@
         "platforms/web/browser-bench.html",
         "platforms/web/hermes-wasm/hermes_wasm_bridge.cpp",
         "platforms/web/bootstrap-web.js",
+        "platforms/web/cavetto-hermes-worker.js",
         "platforms/web/cavetto-web-runtime.html",
         "platforms/web/cavetto-web-runtime.js",
         "platforms/web/index.html",
@@ -249,7 +250,7 @@
         "platforms/web/verify-cavetto-canvas.py",
         "platforms/web/verify-cavetto-live.py"
       ],
-      "summary": "WASM Hermes + single-threaded Zed v1.30.2 gpui_web WASM host, standalone Release WebGL2 perf runner, loopback bridge, and Chrome verification."
+      "summary": "Cavetto Web Preview: Dedicated Hermes WASM Worker (HBC v99 debug), single-threaded Zed v1.30.2 gpui_web WebGL2 host, COOP/COEP bridge, read-only Cavetto Preview Inspector, and Chrome E2E verification."
     },
     {
       "id": "CMP-PLATFORM-MOBILE",
@@ -1247,7 +1248,7 @@
         "cargo test -p cavetto-gpui-host-renderer (incl. NodeCategory::Image base64 data URI decoding & Motion M0 tracks)",
         "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe GPUI E2E pass on solid & svelte)",
         "python3 tools/e2e/run-uikit-cli-suite.py --tls (cavetto-dev CLI + Chrome WebGL2 79-component UIKit + Motion Lab E2E + 5 captured PNGs)",
-        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (real Zed v1.30.2 gpui_web WASM + ANGLE SwiftShader WebGL2 + xdotool clicks across solid, svelte, vue, react & 79-component uikit-showcase)",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Cavetto Web Preview: Zed v1.30.2 gpui_web WebGL2 + Dedicated Hermes WASM Worker HBC v99 + read-only /bridge/preview-inspector + xdotool clicks across solid, svelte, vue, react & 79-component uikit-showcase)",
         "cargo check -p cavetto-gpui-host-renderer across wasm32-unknown-unknown, aarch64-apple-ios-sim, aarch64-linux-android, x86_64-pc-windows-msvc",
         "GitHub Actions Run 47469291426 (linux-xvfb-and-web-chrome + macos-15-cocoa-metal-and-ios-sim + windows-latest-win32-dx11 3/3 pass)",
         "GitHub Actions Run 47558965029 (4/4 jobs, 6/6 live platforms: XVFB_E2E_PASS, WEB_CHROME_E2E_PASS 6/6, XPLAT_E2E_PASS macOS & Windows 5/5 + 20x replay, IOS_E2E_PASS 5/5 1206x2622, ANDROID_E2E_PASS 5/5 1920x1200 + arm64-v8a NDK build)",
@@ -1782,14 +1783,16 @@
       "verified_by": [
         "tools/verify-hermes-scope-debugger.py",
         "crates/cavetto-hermes-bridge/src/lib.rs",
-        "tools/e2e/run-xvfb-e2e.py"
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py"
       ],
       "evidence": [
         "python3 tools/verify-hermes-scope-debugger.py",
         "cargo test --features scope-debug -p cavetto-hermes-bridge",
-        "python3 tools/e2e/run-xvfb-e2e.py --tls --expect-scope-debug"
+        "python3 tools/e2e/run-xvfb-e2e.py --tls --expect-scope-debug",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Dedicated Hermes WASM Worker -DHERMES_ENABLE_DEBUGGER=true HBC v99 SharedArrayBuffer+Atomics pause/stack/step-over/source-breakpoint/continue via cavetto-dev debug)"
       ],
-      "platforms": "Opt-in scope-debug build profile; strictly gated by D0 Linux proof before D8/RD1."
+      "platforms": "Opt-in native scope-debug profile & Cavetto Web Preview Hermes WASM Worker (-DHERMES_ENABLE_DEBUGGER=true, HBC v99); strictly gated by D0/D8 verification."
     },
     {
       "id": "FTR-TST-001",
@@ -3398,7 +3401,7 @@
       "evidence": [
         "cargo test -p cavetto-capability-gateway",
         "python3 tools/e2e/run-xvfb-e2e.py (media.camera honest deny/unsupported on Linux)",
-        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome OPFS+IndexedDB DB5 reload persistence, --no-coop-coep web_volatile_memory fallback, storage.app, clipboard & honest unsupported camera/nfc)",
+        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (mandatory COOP/COEP Chrome OPFS+IndexedDB DB5 reload persistence, storage.app, clipboard & honest unsupported camera/nfc via Hermes WASM Worker SharedArrayBuffer bridge)",
         "cargo test -p cavetto-capability-gateway (macOS/Windows/iOS/Android/Web host backends & honest unsupported)",
         "GitHub Actions Run 47469291426 (MacosHostBackend, WindowsHostBackend, LinuxHostBackend capability checks on live darwin/windows/linux targets)",
         "GitHub Actions Run 47558965029 (all 6 platforms verified live: Linux/macOS/Windows host backends, Chrome web_opfs_worker + web_volatile_memory + fetch gateway, iOS Simulator & Android KVM AVD mobile_sandbox_sqlite)"

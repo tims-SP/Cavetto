@@ -6,6 +6,10 @@
 #include <jsi/instrumentation.h>
 #include <jsi/jsi.h>
 
+#ifdef HERMES_ENABLE_DEBUGGER
+#include <hermes/DebuggerAPI.h>
+#endif
+
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -35,18 +39,6 @@ class OwnedBytes final : public jsi::Buffer {
   std::vector<uint8_t> bytes_;
 };
 
-struct WasmVmSlot {
-  int32_t handle = 0;
-  std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
-  std::string last_error;
-  uint64_t eval_count = 0;
-  uint64_t emit_calls = 0;
-};
-
-int32_t g_next_handle = 1;
-std::unordered_map<int32_t, std::unique_ptr<WasmVmSlot>> g_vms;
-std::string g_result_scratch;
-
 std::string json_escape(const std::string &s) {
   std::string out;
   out.reserve(s.size() + 8);
@@ -74,11 +66,6 @@ std::string json_escape(const std::string &s) {
   return out;
 }
 
-const char *set_scratch(const std::string &s) {
-  g_result_scratch = s;
-  return g_result_scratch.c_str();
-}
-
 double now_us() {
   return emscripten_get_now() * 1000.0;
 }
@@ -97,6 +84,23 @@ EM_JS(int, js_forward_emit_binary, (int32_t handle, const uint8_t *ptr, int len)
     return globalThis.__cavettoHermesWasmOnEmitBinary(handle, view) | 0;
   }
   return 0;
+});
+
+EM_JS(void, js_forward_inspector_json, (int32_t handle, const char *ptr, int len), {
+  if (typeof globalThis.__cavettoHermesWasmOnInspector === "function") {
+    globalThis.__cavettoHermesWasmOnInspector(handle, UTF8ToString(ptr, len));
+  }
+});
+
+EM_JS(int, js_capability_call_sync, (int32_t handle, const char *req_ptr, int req_len, char *out_buf, int out_cap), {
+  if (typeof globalThis.__cavettoHermesWasmCapabilityCallSync === "function") {
+    const res = String(globalThis.__cavettoHermesWasmCapabilityCallSync(handle, UTF8ToString(req_ptr, req_len)) || "{}");
+    const written = stringToUTF8(res, out_buf, out_cap);
+    return written | 0;
+  }
+  const fb = '{"status":"unsupported","reason":"no capability handler"}';
+  stringToUTF8(fb, out_buf, out_cap);
+  return fb.length | 0;
 });
 
 EM_JS(void, js_forward_console, (int32_t handle, const char *level, const char *msg), {
@@ -137,9 +141,184 @@ EM_JS(void, js_reset_host_scene, (int32_t handle), {
   }
 });
 
+#ifdef HERMES_ENABLE_DEBUGGER
+EM_JS(int, js_wait_for_debug_command, (int32_t handle, const char *snap_ptr, int snap_len, char *act_buf, int act_cap), {
+  if (typeof globalThis.__cavettoHermesWasmWaitDebugPause === "function") {
+    const act = String(globalThis.__cavettoHermesWasmWaitDebugPause(handle, UTF8ToString(snap_ptr, snap_len)) || "continue");
+    stringToUTF8(act, act_buf, act_cap);
+    return 1;
+  }
+  stringToUTF8("continue", act_buf, act_cap);
+  return 0;
+});
+
+std::string pause_reason_str(facebook::hermes::debugger::PauseReason r) {
+  using PR = facebook::hermes::debugger::PauseReason;
+  switch (r) {
+    case PR::ScriptLoaded: return "script_loaded";
+    case PR::DebuggerStatement: return "debugger_statement";
+    case PR::Breakpoint: return "breakpoint";
+    case PR::StepFinish: return "step_finish";
+    case PR::Exception: return "exception";
+    case PR::AsyncTriggerImplicit: return "async_implicit";
+    case PR::AsyncTriggerExplicit: return "interrupt";
+    case PR::EvalComplete: return "eval_complete";
+  }
+  return "unknown";
+}
+
+std::string jsi_value_to_json(jsi::Runtime &rt, const jsi::Value &val) {
+  if (val.isUndefined()) return R"({"kind":"undefined"})";
+  if (val.isNull()) return R"({"kind":"null"})";
+  if (val.isBool()) {
+    return std::string(R"({"kind":"boolean","value":)") + (val.getBool() ? "true}" : "false}");
+  }
+  if (val.isNumber()) {
+    std::ostringstream os;
+    os << val.asNumber();
+    return std::string(R"({"kind":"number","value":)") + os.str() + "}";
+  }
+  if (val.isString()) {
+    try {
+      return std::string(R"({"kind":"string","value":)") + json_escape(val.asString(rt).utf8(rt)) + "}";
+    } catch (...) {
+      return R"({"kind":"string","value":"[unreadable]"})";
+    }
+  }
+  if (val.isSymbol()) {
+    return R"({"kind":"symbol"})";
+  }
+  if (val.isObject()) {
+    try {
+      auto obj = val.asObject(rt);
+      if (obj.isFunction(rt)) return R"({"kind":"function"})";
+      if (obj.isArray(rt)) return R"({"kind":"array"})";
+      return R"({"kind":"object"})";
+    } catch (...) {
+      return R"({"kind":"object"})";
+    }
+  }
+  return R"({"kind":"unknown"})";
+}
+
+class WasmDebugObserver final : public facebook::hermes::debugger::EventObserver {
+ public:
+  WasmDebugObserver(int32_t handle, facebook::hermes::HermesRuntime *rt)
+      : handle_(handle), runtime_(rt) {}
+
+  facebook::hermes::debugger::Command didPause(
+      facebook::hermes::debugger::Debugger &debugger) override {
+    const auto &state = debugger.getProgramState();
+    last_pause_json_ = serialize_state(state);
+    if (!hold_on_pause_) {
+      return facebook::hermes::debugger::Command::continueExecution();
+    }
+    paused_ = true;
+    char action_buf[64] = {0};
+    js_wait_for_debug_command(
+        handle_,
+        last_pause_json_.data(),
+        static_cast<int>(last_pause_json_.size()),
+        action_buf,
+        sizeof(action_buf));
+    paused_ = false;
+    std::string act(action_buf);
+    if (act == "step_over") {
+      return facebook::hermes::debugger::Command::step(facebook::hermes::debugger::StepMode::Over);
+    }
+    if (act == "step_into") {
+      return facebook::hermes::debugger::Command::step(facebook::hermes::debugger::StepMode::Into);
+    }
+    if (act == "step_out") {
+      return facebook::hermes::debugger::Command::step(facebook::hermes::debugger::StepMode::Out);
+    }
+    return facebook::hermes::debugger::Command::continueExecution();
+  }
+
+  void set_hold_on_pause(bool hold) { hold_on_pause_ = hold; }
+  bool is_paused() const { return paused_; }
+  const std::string &last_pause_json() const { return last_pause_json_; }
+
+ private:
+  std::string serialize_state(const facebook::hermes::debugger::ProgramState &state) {
+    std::ostringstream os;
+    os << "{\"reason\":" << json_escape(pause_reason_str(state.getPauseReason()))
+       << ",\"frames\":[";
+    const auto &stack = state.getStackTrace();
+    const uint32_t count = stack.callFrameCount();
+    for (uint32_t fi = 0; fi < count; ++fi) {
+      if (fi > 0) os << ",";
+      auto frame = stack.callFrameForIndex(fi);
+      os << "{\"frameIndex\":" << fi
+         << ",\"functionName\":" << json_escape(frame.functionName)
+         << ",\"fileName\":" << json_escape(frame.location.fileName)
+         << ",\"line\":" << frame.location.line
+         << ",\"column\":" << frame.location.column;
+      try {
+        auto thisVar = state.getVariableInfoForThis(fi);
+        os << ",\"thisValue\":" << jsi_value_to_json(*runtime_, thisVar.value);
+      } catch (...) {
+        os << ",\"thisValue\":{\"kind\":\"unavailable\"}";
+      }
+      os << ",\"scopes\":[";
+      try {
+        auto lex = state.getLexicalInfo(fi);
+        auto sc_count = lex.getScopesCount();
+        for (uint32_t si = 0; si < sc_count; ++si) {
+          if (si > 0) os << ",";
+          os << "{\"depth\":" << si << ",\"variables\":[";
+          auto vc = lex.getVariablesCountInScope(si);
+          for (uint32_t vi = 0; vi < vc; ++vi) {
+            if (vi > 0) os << ",";
+            auto var = state.getVariableInfo(fi, si, vi);
+            os << "{\"name\":" << json_escape(var.name)
+               << ",\"value\":" << jsi_value_to_json(*runtime_, var.value) << "}";
+          }
+          os << "]}";
+        }
+      } catch (...) {
+      }
+      os << "]}";
+    }
+    os << "]}";
+    return os.str();
+  }
+
+  int32_t handle_;
+  facebook::hermes::HermesRuntime *runtime_;
+  bool hold_on_pause_ = false;
+  bool paused_ = false;
+  std::string last_pause_json_;
+};
+#endif
+
+struct WasmVmSlot {
+  int32_t handle = 0;
+  std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
+#ifdef HERMES_ENABLE_DEBUGGER
+  std::unique_ptr<WasmDebugObserver> debug_observer;
+#endif
+  std::string last_error;
+  uint64_t eval_count = 0;
+  uint64_t emit_calls = 0;
+};
+
+int32_t g_next_handle = 1;
+std::unordered_map<int32_t, std::unique_ptr<WasmVmSlot>> g_vms;
+std::string g_result_scratch;
+
+const char *set_scratch(const std::string &s) {
+  g_result_scratch = s;
+  return g_result_scratch.c_str();
+}
+
 void install_host_bindings(WasmVmSlot *slot) {
   jsi::Runtime &rt = *slot->runtime;
   int32_t handle = slot->handle;
+
+  // Ensure common global self/window aliases exist inside Hermes Worker
+  rt.global().setProperty(rt, "self", rt.global());
+  rt.global().setProperty(rt, "window", rt.global());
 
   // 1. Real JSI mutation bridge (`cavettoEmit` & `cavettoEmitBinary`)
   auto emit_name = jsi::PropNameID::forUtf8(rt, "cavettoEmit");
@@ -176,6 +355,48 @@ void install_host_bindings(WasmVmSlot *slot) {
       });
   rt.global().setProperty(rt, bin_name, std::move(bin_fn));
 
+  // 1b. Application Inspector snapshot bridge (`__cavettoInspectorPublish`)
+  auto insp_name = jsi::PropNameID::forUtf8(rt, "__cavettoInspectorPublish");
+  auto insp_fn = jsi::Function::createFromHostFunction(
+      rt, insp_name, 2,
+      [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+        if (count < 2) return jsi::Value::undefined();
+        std::string mod_id = args[0].toString(r).utf8(r);
+        auto json_obj = r.global().getPropertyAsObject(r, "JSON");
+        auto str_fn = json_obj.getPropertyAsFunction(r, "stringify");
+        auto s_val = str_fn.call(r, args[1]);
+        std::string val_json = s_val.isString() ? s_val.asString(r).utf8(r) : "null";
+        std::string envelope = std::string("{\"moduleId\":") + json_escape(mod_id) + ",\"value\":" + val_json + "}";
+        js_forward_inspector_json(handle, envelope.data(), static_cast<int>(envelope.size()));
+        return jsi::Value::undefined();
+      });
+  rt.global().setProperty(rt, insp_name, std::move(insp_fn));
+
+  // 1c. Synchronous Host Capability call bridge (`__cavettoCapabilityCall`)
+  auto cap_name = jsi::PropNameID::forUtf8(rt, "__cavettoCapabilityCall");
+  auto cap_fn = jsi::Function::createFromHostFunction(
+      rt, cap_name, 3,
+      [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+        std::string cap_id = count >= 1 ? args[0].toString(r).utf8(r) : "";
+        std::string action = (count >= 2 && !args[1].isUndefined() && !args[1].isNull()) ? args[1].toString(r).utf8(r) : "invoke";
+        std::string args_json = "{}";
+        if (count >= 3 && !args[2].isUndefined()) {
+          auto json_obj = r.global().getPropertyAsObject(r, "JSON");
+          auto str_fn = json_obj.getPropertyAsFunction(r, "stringify");
+          auto s_val = str_fn.call(r, args[2]);
+          if (s_val.isString()) args_json = s_val.asString(r).utf8(r);
+        }
+        std::string req = std::string("{\"capId\":") + json_escape(cap_id) +
+                          ",\"action\":" + json_escape(action) +
+                          ",\"args\":" + args_json + "}";
+        char out_buf[8192] = {0};
+        js_capability_call_sync(handle, req.data(), static_cast<int>(req.size()), out_buf, sizeof(out_buf));
+        auto json_obj = r.global().getPropertyAsObject(r, "JSON");
+        auto parse_fn = json_obj.getPropertyAsFunction(r, "parse");
+        return parse_fn.call(r, jsi::String::createFromUtf8(r, out_buf));
+      });
+  rt.global().setProperty(rt, cap_name, std::move(cap_fn));
+
   // 2. Cryptographic/structural in-VM execution proof JSI function
   auto proof_name = jsi::PropNameID::forUtf8(rt, "cavettoVmProof");
   auto proof_fn = jsi::Function::createFromHostFunction(
@@ -187,6 +408,11 @@ void install_host_bindings(WasmVmSlot *slot) {
         obj.setProperty(r, "bytecodeVersion", jsi::Value(99));
         obj.setProperty(r, "vmHandle", jsi::Value(static_cast<int>(handle)));
         obj.setProperty(r, "inHermesRuntime", jsi::Value(true));
+#ifdef HERMES_ENABLE_DEBUGGER
+        obj.setProperty(r, "debuggerEnabled", jsi::Value(true));
+#else
+        obj.setProperty(r, "debuggerEnabled", jsi::Value(false));
+#endif
         return obj;
       });
   rt.global().setProperty(rt, proof_name, std::move(proof_fn));
@@ -226,7 +452,7 @@ void install_host_bindings(WasmVmSlot *slot) {
   }
   rt.global().setProperty(rt, "console", std::move(console_obj));
 
-  // 5. Real browser-scheduled timers & requestAnimationFrame forwarded to host scheduler
+  // 5. Timers & requestAnimationFrame forwarded to Worker scheduler
   auto timer_seq = std::make_shared<int32_t>(1);
   auto st_name = jsi::PropNameID::forUtf8(rt, "setTimeout");
   auto st_fn = jsi::Function::createFromHostFunction(
@@ -300,6 +526,7 @@ void install_host_bindings(WasmVmSlot *slot) {
         return jsi::Value::undefined();
       });
   rt.global().setProperty(rt, qm_name, std::move(qm_fn));
+
   auto done_name = jsi::PropNameID::forUtf8(rt, "__cavettoAsyncDone");
   auto done_fn = jsi::Function::createFromHostFunction(
       rt, done_name, 2,
@@ -352,6 +579,11 @@ const char *cavetto_hermes_wasm_build_info() {
   os << "{\"engine\":\"hermes-wasm\""
      << ",\"hermes_commit\":" << json_escape(CAVETTO_HERMES_COMMIT)
      << ",\"bytecode_version\":99"
+#ifdef HERMES_ENABLE_DEBUGGER
+     << ",\"debugger_supported\":true"
+#else
+     << ",\"debugger_supported\":false"
+#endif
      << ",\"wasm_linear_memory_bytes\":" << static_cast<uint64_t>(emscripten_get_heap_size())
      << "}";
   return set_scratch(os.str());
@@ -381,6 +613,11 @@ int32_t cavetto_hermes_wasm_create(uint32_t init_heap_mb, uint32_t max_heap_mb) 
   auto slot = std::make_unique<WasmVmSlot>();
   slot->handle = g_next_handle++;
   slot->runtime = std::move(runtime);
+#ifdef HERMES_ENABLE_DEBUGGER
+  slot->debug_observer = std::make_unique<WasmDebugObserver>(slot->handle, slot->runtime.get());
+  slot->runtime->getDebugger().setIsDebuggerAttached(true);
+  slot->runtime->getDebugger().setEventObserver(slot->debug_observer.get());
+#endif
   install_host_bindings(slot.get());
   int32_t handle = slot->handle;
   g_vms.emplace(handle, std::move(slot));
@@ -389,6 +626,13 @@ int32_t cavetto_hermes_wasm_create(uint32_t init_heap_mb, uint32_t max_heap_mb) 
 
 EMSCRIPTEN_KEEPALIVE
 void cavetto_hermes_wasm_destroy(int32_t handle) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  if (WasmVmSlot *slot = get_slot(handle)) {
+    if (slot->runtime) {
+      slot->runtime->getDebugger().setEventObserver(nullptr);
+    }
+  }
+#endif
   g_vms.erase(handle);
 }
 
@@ -401,7 +645,6 @@ const char *cavetto_hermes_wasm_eval_hbc(int32_t handle, const uint8_t *bytes, i
   if (len < 12) {
     return set_scratch(R"({"ok":false,"failure_kind":"invalid_hbc","error":"HBC buffer shorter than header"})");
   }
-  // Verify Hermes bytecode magic (0x1f 0xc6 0x03 0xbc little-endian u64/u32: c6 1f bc 03 00 00 00 00) and version 99
   const uint32_t version = static_cast<uint32_t>(bytes[8]) |
                            (static_cast<uint32_t>(bytes[9]) << 8) |
                            (static_cast<uint32_t>(bytes[10]) << 16) |
@@ -478,6 +721,45 @@ const char *cavetto_hermes_wasm_call_global(int32_t handle, const char *fn_name,
     std::string out_str = ret.isUndefined() ? "undefined" : ret.toString(rt).utf8(rt);
     std::ostringstream os;
     os << "{\"ok\":true,\"eval_us\":" << eval_us << ",\"result\":" << json_escape(out_str) << "}";
+    return set_scratch(os.str());
+  } catch (const ::hermes::vm::JSOutOfMemoryError &) {
+    return set_scratch(R"({"ok":false,"failure_kind":"oom","error":"Hermes JSOutOfMemoryError"})");
+  } catch (const jsi::JSError &err) {
+    std::ostringstream os;
+    os << "{\"ok\":false,\"failure_kind\":\"js_error\",\"error\":" << json_escape(err.getMessage()) << "}";
+    return set_scratch(os.str());
+  } catch (const std::exception &err) {
+    std::ostringstream os;
+    os << "{\"ok\":false,\"failure_kind\":\"cpp_exception\",\"error\":" << json_escape(err.what()) << "}";
+    return set_scratch(os.str());
+  }
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *cavetto_hermes_wasm_dispatch_events(int32_t handle, const char *events_json) {
+  WasmVmSlot *slot = get_slot(handle);
+  if (!slot || !slot->runtime || !events_json) {
+    return set_scratch(R"({"ok":false,"error":"invalid dispatch args"})");
+  }
+  double t0 = now_us();
+  try {
+    jsi::Runtime &rt = *slot->runtime;
+    auto disp = rt.global().getProperty(rt, "__cavettoDispatchEvent");
+    if (disp.isObject() && disp.asObject(rt).isFunction(rt)) {
+      auto json_obj = rt.global().getPropertyAsObject(rt, "JSON");
+      auto parse_fn = json_obj.getPropertyAsFunction(rt, "parse");
+      auto parsed = parse_fn.call(rt, jsi::String::createFromUtf8(rt, events_json));
+      disp.asObject(rt).asFunction(rt).call(rt, parsed);
+      rt.drainMicrotasks();
+    }
+    auto tick = rt.global().getProperty(rt, "__cavettoTick");
+    if (tick.isObject() && tick.asObject(rt).isFunction(rt)) {
+      tick.asObject(rt).asFunction(rt).call(rt);
+      rt.drainMicrotasks();
+    }
+    double eval_us = now_us() - t0;
+    std::ostringstream os;
+    os << "{\"ok\":true,\"eval_us\":" << eval_us << "}";
     return set_scratch(os.str());
   } catch (const ::hermes::vm::JSOutOfMemoryError &) {
     return set_scratch(R"({"ok":false,"failure_kind":"oom","error":"Hermes JSOutOfMemoryError"})");
@@ -613,6 +895,97 @@ const char *cavetto_hermes_wasm_collect_garbage(int32_t handle) {
   std::ostringstream os;
   os << "{\"ok\":true,\"gc_pause_us\":" << gc_us << ",\"heap\":" << heap_info_json(*slot->runtime) << "}";
   return set_scratch(os.str());
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t cavetto_hermes_wasm_debugger_is_supported() {
+#ifdef HERMES_ENABLE_DEBUGGER
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+void cavetto_hermes_wasm_debugger_set_mode(int32_t handle, int32_t hold_on_pause) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  if (WasmVmSlot *slot = get_slot(handle)) {
+    if (slot->debug_observer) slot->debug_observer->set_hold_on_pause(hold_on_pause != 0);
+  }
+#else
+  (void)handle; (void)hold_on_pause;
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t cavetto_hermes_wasm_debugger_is_paused(int32_t handle) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  if (WasmVmSlot *slot = get_slot(handle)) {
+    if (slot->debug_observer) return slot->debug_observer->is_paused() ? 1 : 0;
+  }
+#else
+  (void)handle;
+#endif
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *cavetto_hermes_wasm_debugger_take_last_pause(int32_t handle) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  if (WasmVmSlot *slot = get_slot(handle)) {
+    if (slot->debug_observer) return set_scratch(slot->debug_observer->last_pause_json());
+  }
+#else
+  (void)handle;
+#endif
+  return set_scratch("");
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t cavetto_hermes_wasm_debugger_trigger_async_pause(int32_t handle) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  if (WasmVmSlot *slot = get_slot(handle)) {
+    if (slot->runtime) {
+      slot->runtime->getDebugger().triggerAsyncPause(
+          facebook::hermes::debugger::AsyncPauseKind::Explicit);
+      return 0;
+    }
+  }
+#else
+  (void)handle;
+#endif
+  return 1;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *cavetto_hermes_wasm_debugger_set_breakpoint(int32_t handle, const char *file, uint32_t line) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  WasmVmSlot *slot = get_slot(handle);
+  if (!slot || !slot->runtime || !file) {
+    return set_scratch(R"({"ok":false,"error":"invalid breakpoint args"})");
+  }
+  facebook::hermes::debugger::SourceLocation loc;
+  loc.fileName = file;
+  loc.line = line;
+  loc.column = 1;
+  auto bp_id = slot->runtime->getDebugger().setBreakpoint(loc);
+  if (bp_id == facebook::hermes::debugger::kInvalidBreakpoint) {
+    return set_scratch(R"({"ok":false,"error":"kInvalidBreakpoint"})");
+  }
+  std::ostringstream os;
+  os << "{\"ok\":true,\"breakpointId\":" << bp_id << "}";
+  return set_scratch(os.str());
+#else
+  (void)handle; (void)file; (void)line;
+  return set_scratch(R"({"ok":false,"error":"Hermes debugger disabled"})");
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *cavetto_hermes_wasm_debugger_resume(int32_t handle, const char *action) {
+  (void)handle; (void)action;
+  // In single-thread Worker mode, resumption is unblocked directly via Atomics.notify from Main Thread.
+  return set_scratch(R"({"ok":true,"transport":"atomics_notify"})");
 }
 
 } // extern "C"

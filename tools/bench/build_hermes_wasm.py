@@ -124,6 +124,7 @@ def build_hermes_wasm(
     emsdk_dir: Path | None,
     jobs: int,
     force: bool,
+    enable_debugger: bool = False,
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "manifest.json"
@@ -140,6 +141,7 @@ def build_hermes_wasm(
             prev = json.loads(manifest_path.read_text(encoding="utf-8"))
             if (
                 prev.get("hermes_source_commit") == PINNED_HERMES_COMMIT
+                and prev.get("enable_debugger", False) == enable_debugger
                 and prev.get("bridge_cpp_sha256") == bridge_sha
                 and prev.get("hermes_js_sha256") == sha256_file(out_dir / "hermes.js")
                 and prev.get("hermes_wasm_sha256") == sha256_file(out_dir / "hermes.wasm")
@@ -183,18 +185,19 @@ def build_hermes_wasm(
         subprocess.check_call(["cmake", "--build", str(host_build), "--target", "hermesc", "-j", str(jobs)], env=env)
 
     # 2. Emscripten static Hermes VM + JSI libraries
-    wasm_build = build_root / "emscripten-wasm"
+    wasm_build = build_root / ("emscripten-wasm-debug" if enable_debugger else "emscripten-wasm")
     cmake_flags = [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DHERMESVM_ALLOW_CONCURRENT_GC=OFF",
         "-DHERMESVM_EXCEPTION_ON_OOM=true",
         "-DHERMES_ENABLE_RTTI=true",
-        "-DHERMES_ENABLE_DEBUGGER=false",
+        f"-DHERMES_ENABLE_DEBUGGER={'true' if enable_debugger else 'false'}",
         "-DHERMES_BUILD_SHARED_JSI=false",
         "-DHERMES_ENABLE_TEST_SUITE=false",
         "-DHERMES_ENABLE_WASM_INTRINSICS=false",
         "-DHERMES_UNICODE_LITE=true",
         "-DHERMES_ENABLE_INTL=false",
+        "-DCMAKE_CXX_FLAGS=-include type_traits -include exception -include cstdint",
         f"-DIMPORT_HOST_COMPILERS={(host_build / 'ImportHostCompilers.cmake').resolve()}",
     ]
     subprocess.check_call(
@@ -230,11 +233,19 @@ def build_hermes_wasm(
         "_cavetto_hermes_wasm_destroy",
         "_cavetto_hermes_wasm_eval_hbc",
         "_cavetto_hermes_wasm_call_global",
+        "_cavetto_hermes_wasm_dispatch_events",
         "_cavetto_hermes_wasm_call_step",
         "_cavetto_hermes_wasm_fire_timer",
         "_cavetto_hermes_wasm_fire_raf",
         "_cavetto_hermes_wasm_heap_stats",
         "_cavetto_hermes_wasm_collect_garbage",
+        "_cavetto_hermes_wasm_debugger_is_supported",
+        "_cavetto_hermes_wasm_debugger_set_mode",
+        "_cavetto_hermes_wasm_debugger_is_paused",
+        "_cavetto_hermes_wasm_debugger_take_last_pause",
+        "_cavetto_hermes_wasm_debugger_trigger_async_pause",
+        "_cavetto_hermes_wasm_debugger_set_breakpoint",
+        "_cavetto_hermes_wasm_debugger_resume",
         "_malloc",
         "_free",
     ]
@@ -243,6 +254,7 @@ def build_hermes_wasm(
         "-std=c++17",
         "-fexceptions",
         f'-DCAVETTO_HERMES_COMMIT="{PINNED_HERMES_COMMIT}"',
+        *(["-DHERMES_ENABLE_DEBUGGER=1"] if enable_debugger else []),
         "-I", str((src_dir / "API").resolve()),
         "-I", str((src_dir / "API" / "jsi").resolve()),
         "-I", str((src_dir / "public").resolve()),
@@ -282,6 +294,7 @@ def build_hermes_wasm(
         "hermes_source_commit": PINNED_HERMES_COMMIT,
         "hermes_version": HERMES_VERSION,
         "bytecode_version": BYTECODE_VERSION,
+        "enable_debugger": enable_debugger,
         "emcc_version": emcc_ver,
         "cmake_flags": cmake_flags,
         "emcc_flags": emcc_flags,
@@ -297,7 +310,7 @@ def build_hermes_wasm(
     }
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(
-        f"HERMES_WASM_BUILT:commit={PINNED_HERMES_COMMIT[:12]}:wasm_bytes={manifest['hermes_wasm_bytes']}:wasm_sha256={manifest['hermes_wasm_sha256']}"
+        f"HERMES_WASM_BUILT:commit={PINNED_HERMES_COMMIT[:12]}:debug={enable_debugger}:wasm_bytes={manifest['hermes_wasm_bytes']}:wasm_sha256={manifest['hermes_wasm_sha256']}"
     )
     return manifest_path
 
@@ -310,6 +323,7 @@ def main() -> int:
     ap.add_argument("--emsdk-dir", default=None)
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 8))
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--enable-debugger", action="store_true")
     args = ap.parse_args()
 
     build_hermes_wasm(
@@ -319,6 +333,7 @@ def main() -> int:
         Path(args.emsdk_dir) if args.emsdk_dir else None,
         args.jobs,
         args.force,
+        args.enable_debugger,
     )
     return 0
 

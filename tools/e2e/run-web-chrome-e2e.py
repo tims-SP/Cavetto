@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Full Local Web + Real Google Chrome WASM (`gpui_web` + `cavetto-gpui-host-renderer`) E2E Verifier.
+"""Full Local Cavetto Web Preview + Real Google Chrome WASM (`gpui_web` + `cavetto-gpui-host-renderer` + Hermes WASM Worker) E2E Verifier.
 
 Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
 1. Serves real Zed v1.30.2 single-threaded `gpui_web` + `cavetto-gpui-host-renderer` WASM (`pkg/cavetto_gpui_web_host*`)
-   via `cavetto-web-bridge` (exposing real `DevRuntimeCore`, `SqliteEvidenceStore`, `DynamicPermissionEngine`,
-   `NetworkGateway`, `/runtime/v1/rpc`, `/mcp`, and Echo origins).
+   alongside Dedicated Worker `hermes.wasm` (`-DHERMES_ENABLE_DEBUGGER=true`, HBC v99) via `cavetto-web-bridge`.
 2. Launches real `/usr/bin/google-chrome` in Xvfb with ANGLE/SwiftShader WebGL2 enabled.
 3. Drives real OS mouse clicks via `xdotool` computed directly from `gpui_web` prepaint `BoundsRect`
-   queried through real `cavetto-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`).
+   queried through real `cavetto-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`, `debug`).
 4. Verifies:
    - All 4 frameworks (`solid`, `svelte`, `vue`, `react`) Settings/Fault/Retry + Theme Toggle + Dialog
    - Full 79-Component UI Kit Showcase (`uikit-showcase`) in Chrome WebGL2
-   - Cross-Origin Isolation (`COOP`/`COEP`) -> real Browser `OPFS` + `IndexedDB` (`DB5`) persistence across
-     an actual `window.location.reload()` + `--no-coop-coep` honest `web_volatile_memory` fallback
+   - Mandatory Cross-Origin Isolation (`COOP`/`COEP`) -> real Browser `OPFS` + `IndexedDB` (`DB5`) persistence across
+     an actual `window.location.reload()` and Dedicated Worker `SharedArrayBuffer` + `Atomics` debugger IPC
+   - Full `cavetto-dev debug` closure (`targets`, `breakpoint`, `pause`, `stack`, `step-over`, `continue`) inside Hermes WASM Worker
+   - Read-only `Cavetto Preview Inspector` endpoint (`/bridge/preview-inspector` + dynamic `/bridge/bundles`)
    - Browser `Fetch` Network Gateway host-locking, SSRF private/metadata block, and 302 redirect SSRF block
    - Honest `unsupported` Web capabilities (`media.camera`, `device.nfc`) and `storage.app` / `clipboard` probe
 """
@@ -103,12 +104,13 @@ def verify_single_target(
     cli_bin: str,
     chrome_bin: str,
     tls: bool,
-    coop_coep: bool,
     full_suite: bool,
     suite_dir: Path,
+    hermes_wasm_dir: Path = Path("target/hermes-wasm-debug"),
 ) -> dict:
     assert bundle_path.exists(), f"Missing bundle: {bundle_path}"
     assert Path("pkg/cavetto_gpui_web_host_bg.wasm").exists(), "Missing pkg/cavetto_gpui_web_host_bg.wasm (run wasm-bindgen)"
+    assert (hermes_wasm_dir / "hermes.wasm").exists(), f"Missing {hermes_wasm_dir / 'hermes.wasm'}"
 
     display = find_free_display()
     with tempfile.TemporaryDirectory(prefix=f"cavetto-web-wasm-{framework}-", ignore_cleanup_errors=True) as td:
@@ -129,13 +131,12 @@ def verify_single_target(
             "--bundle", str(bundle_path),
             "--framework", framework,
             "--web-root", str(Path.cwd()),
+            "--hermes-wasm-dir", str(hermes_wasm_dir),
             "--data-dir", str(data_dir),
             "--token", "local-dev-token",
         ]
         if tls:
             bridge_cmd.append("--tls")
-        if not coop_coep:
-            bridge_cmd.append("--no-coop-coep")
 
         bridge_proc = subprocess.Popen(
             bridge_cmd,
@@ -160,6 +161,7 @@ def verify_single_target(
                     ready = json.loads(line[len("CAVETTO_WEB_BRIDGE_READY:"):])
                     break
             assert ready, "Timed out waiting for CAVETTO_WEB_BRIDGE_READY"
+            assert ready.get("hermes_debug_available") is True, f"Hermes debug artifacts missing: {ready}"
 
             rpc_endpoint = ready["rpc_endpoint"]
             web_url = ready["web_url"]
@@ -180,14 +182,14 @@ def verify_single_target(
                     f"--user-data-dir={user_data}",
                     "--window-position=0,0",
                     "--window-size=1280,800",
-                    f"--app={web_url}?backend=webgl&bundle=/bundle.js",
+                    f"--app={web_url}?backend=webgl",
                 ],
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
             )
 
-            # Wait for real gpui_web WASM paint & bounds telemetry via cavetto-dev CLI
+            # Wait for real gpui_web WASM paint & Hermes Worker bounds telemetry via cavetto-dev CLI
             target_probe_id = "uikit-showcase-root" if framework == "uikit" else "save-settings-btn"
             ready_frame = False
             for _ in range(160):
@@ -206,7 +208,7 @@ def verify_single_target(
                 except Exception:
                     pass
                 time.sleep(0.15)
-            assert ready_frame, f"Timed out waiting for Chrome gpui_web WebGL2 render + bounds for {framework}"
+            assert ready_frame, f"Timed out waiting for Chrome gpui_web WebGL2 render + Hermes Worker bounds for {framework}"
 
             acq = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
             epoch = acq["data"]["lease_epoch"]
@@ -219,15 +221,28 @@ def verify_single_target(
             assert max_stddev > 8.0, f"Chrome gpui_web canvas appears blank (max_stddev={max_stddev})"
 
             state_before = http_json(f"{web_url}bridge/state")
+            assert state_before.get("engine") == "hermes-worker", f"Expected hermes-worker engine: {state_before}"
+            assert state_before.get("hermesDebugAvailable") is True
             db5_probe = (state_before.get("browserReports") or {}).get("db5Probe") or {}
-            if coop_coep:
-                assert db5_probe.get("crossOriginIsolated") is True, f"Expected COOP/COEP isolation: {db5_probe}"
-                assert db5_probe.get("db5Backend") == "web_opfs_worker", f"Expected OPFS DB5 backend: {db5_probe}"
-            else:
-                assert db5_probe.get("crossOriginIsolated") is False
-                assert db5_probe.get("db5Backend") == "web_volatile_memory"
+            assert db5_probe.get("crossOriginIsolated") is True, f"Expected mandatory COOP/COEP isolation: {db5_probe}"
+            assert db5_probe.get("db5Backend") == "web_opfs_worker", f"Expected OPFS DB5 backend: {db5_probe}"
+            hermes_proof = (state_before.get("browserReports") or {}).get("hermesProof") or {}
+            assert hermes_proof.get("inHermesRuntime") is True and hermes_proof.get("bytecode_version") == 99, (
+                f"Expected HBC v99 Hermes proof: {hermes_proof}"
+            )
+
+            # Verify dynamic /bridge/bundles & read-only /bridge/preview-inspector
+            bundles_info = http_json(f"{web_url}bridge/bundles")
+            assert any(b.get("label") == "UIKit Showcase (79)" for b in bundles_info.get("bundles", [])), (
+                f"Expected UIKit Showcase (79) in /bridge/bundles: {bundles_info}"
+            )
+            insp_info = http_json(f"{web_url}bridge/preview-inspector")
+            assert insp_info.get("readOnly") is True and insp_info.get("engine") == "hermes-worker"
+            assert insp_info.get("gcp", {}).get("root") is not None
+            assert len(insp_info.get("boundsByNode", {})) > 0
 
             clicks = []
+            debug_report = None
             if framework in ("solid", "svelte", "vue", "react"):
                 # 1. Real OS mouse click on save-settings-btn -> fault -> retry-save-btn
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "save-settings-btn", env))
@@ -254,11 +269,78 @@ def verify_single_target(
                 act_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "click")
                 assert act_res["ok"], f"{framework}: cavetto-dev act failed: {act_res}"
 
-                # 5. Hot reload gen-1 -> gen-2 over live Chrome WASM bridge
+                # 5. Hot reload gen-1 -> gen-2 over live Chrome Hermes WASM Worker bridge
                 rel = run_cli(cli_bin, rpc_endpoint, token, epoch, "reload")
                 assert rel["ok"] and rel["data"]["new_generation"] == "gen-2", f"hot reload failed: {rel}"
 
-                # 6. Capability registry + trace checks
+                # 6. Full Hermes WASM Worker Scope Debugger verification via cavetto-dev debug CLI
+                if full_suite:
+                    tgt_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "targets")
+                    tgt = tgt_res["data"]["targets"][0]
+                    assert tgt["scope_debug_supported"] is True and tgt["source_breakpoints_supported"] is True, (
+                        f"Expected Hermes WASM debug support in targets: {tgt}"
+                    )
+                    assert tgt["bytecode_version"] == "99"
+
+                    pause_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "pause")
+                    assert pause_res["ok"] and pause_res["data"]["status"] == "paused", f"debug pause failed: {pause_res}"
+                    pause_id = pause_res["data"]["pause"]["pause_id"]
+                    frames = pause_res["data"]["pause"]["frames"]
+                    assert len(frames) >= 1, f"Expected JS frames while paused: {pause_res}"
+
+                    stack_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "stack", pause_id)
+                    assert stack_res["ok"] and len(stack_res["data"]["pause"]["frames"]) >= 1
+
+                    insp_paused = http_json(f"{web_url}bridge/preview-inspector")
+                    assert insp_paused.get("activePause") is not None, "Expected activePause in /bridge/preview-inspector"
+
+                    step_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "step-over", pause_id)
+                    assert step_res["ok"], f"debug step-over failed: {step_res}"
+                    next_pause = step_res["data"].get("pause")
+                    if next_pause and next_pause.get("pause_id"):
+                        cont_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "continue", next_pause["pause_id"])
+                        assert cont_res["ok"], f"debug continue failed: {cont_res}"
+
+                    # Also verify source breakpoint set -> dispatch trigger -> pause at breakpoint -> stack -> continue
+                    src_lines = bundle_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    bp_line = next(
+                        (idx + 1 for idx, ln in enumerate(src_lines) if "function dispatchHostEvent(" in ln),
+                        None,
+                    )
+                    assert bp_line is not None, f"Missing dispatchHostEvent in {bundle_path}"
+                    rel_bp_file = str(bundle_path)
+                    bp_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "breakpoint", rel_bp_file, str(bp_line + 1))
+                    assert bp_res["ok"], f"debug breakpoint failed: {bp_res}"
+                    bp_id = bp_res["data"]["breakpoint"]["breakpoint_id"]
+                    act_bp = run_cli(cli_bin, rpc_endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "click")
+                    assert act_bp["ok"], f"ui act before breakpoint pause failed: {act_bp}"
+                    bp_pause = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "pause")
+                    assert bp_pause["ok"] and bp_pause["data"]["status"] == "paused"
+                    assert bp_pause["data"]["pause"]["frames"][0]["functionName"] == "dispatchHostEvent", (
+                        f"Expected pause inside dispatchHostEvent: {bp_pause}"
+                    )
+                    bp_pause_id = bp_pause["data"]["pause"]["pause_id"]
+                    bp_stack = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "stack", bp_pause_id)
+                    assert len(bp_stack["data"]["pause"]["frames"]) >= 1
+                    bp_cont = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "continue", bp_pause_id)
+                    assert bp_cont["ok"]
+
+                    debug_report = {
+                        "target": tgt,
+                        "pauseFrames": len(frames),
+                        "stepPausedAgain": bool(next_pause),
+                        "breakpointLine": bp_line + 1,
+                        "breakpointId": bp_id,
+                        "breakpointFrames": len(bp_stack["data"]["pause"]["frames"]),
+                        "breakpointTopFrame": {
+                            "functionName": bp_stack["data"]["pause"]["frames"][0].get("functionName"),
+                            "fileName": bp_stack["data"]["pause"]["frames"][0].get("fileName"),
+                            "line": bp_stack["data"]["pause"]["frames"][0].get("line"),
+                            "scopeCount": len(bp_stack["data"]["pause"]["frames"][0].get("scopes", [])),
+                        },
+                    }
+
+                # 7. Capability registry + trace checks
                 caps = run_cli(cli_bin, rpc_endpoint, token, epoch, "cap", "list")
                 assert any(c["descriptor"]["id"] == "os.health" for c in caps["data"]["capabilities"])
                 tr = run_cli(cli_bin, rpc_endpoint, token, epoch, "trace")
@@ -269,7 +351,7 @@ def verify_single_target(
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "tab-overlays-btn", env))
                 w_ov = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "showcase-overlays-panel")
                 assert w_ov["ok"], f"uikit: overlays panel wait failed: {w_ov}"
-                # Open 66-component showcase Dialog via real OS mouse click & dismiss
+                # Open 79-component showcase Dialog via real OS mouse click & dismiss
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "showcase-open-dialog-btn", env))
                 w_dlg = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "showcase-dialog")
                 assert w_dlg["ok"], f"uikit: showcase-dialog wait failed: {w_dlg}"
@@ -278,7 +360,7 @@ def verify_single_target(
 
             gateway_res = None
             reload_persisted = False
-            if full_suite and coop_coep:
+            if full_suite:
                 # Fetch Network Gateway + Capabilities suite in Chrome
                 gw_cmd = http_json(
                     f"{web_url}bridge/queue-cmd",
@@ -330,10 +412,12 @@ def verify_single_target(
                     time.sleep(0.15)
                 assert reload_persisted, "DB5 OPFS + IndexedDB marker did not survive Chrome page reload!"
 
-            out_tag = f"web-wasm32-{framework}-full.json" if coop_coep else f"web-wasm32-{framework}-volatile.json"
+            out_tag = f"web-wasm32-{framework}-full.json"
             out_json = suite_dir / out_tag
             smoke_payload = {
-                "coop_coep": coop_coep,
+                "coop_coep": True,
+                "engine": "hermes-worker",
+                "hermes_debug_available": True,
                 "png_size": list(im.size),
                 "max_stddev": max_stddev,
                 "xdotool_clicks": len(clicks),
@@ -341,7 +425,7 @@ def verify_single_target(
                 "db5_reload_persisted": reload_persisted,
                 "webgl_renderer": (gateway_res or {}).get("capabilities", {}).get("webglRenderer"),
             }
-            ts_replays = 5 if (framework == "solid" and coop_coep) else 0
+            ts_replays = 5 if framework == "solid" else 0
             subprocess.check_call([
                 "node",
                 "tools/run-ts.mjs",
@@ -360,7 +444,9 @@ def verify_single_target(
             ])
             summary = json.loads(out_json.read_text(encoding="utf-8"))
             summary["wasm_gpui_web"] = True
-            summary["coop_coep"] = coop_coep
+            summary["coop_coep"] = True
+            summary["hermes_worker"] = True
+            summary["hermes_debugger"] = debug_report
             summary["fetch_gateway_verified"] = bool(gateway_res)
             summary["db5_reload_persisted"] = reload_persisted
             out_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -384,10 +470,10 @@ def verify_single_target(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
-    ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across all 4 frameworks, 66-component UIKit, DB5 reload & fallback")
+    ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across all 4 frameworks, 79-component UIKit, DB5 reload & Hermes Worker Debugger")
     ap.add_argument("--bundle", default=None)
+    ap.add_argument("--hermes-wasm-dir", default="target/hermes-wasm-debug")
     ap.add_argument("--tls", action="store_true")
-    ap.add_argument("--no-coop-coep", action="store_true")
     ap.add_argument("--full-suite", action="store_true")
     ap.add_argument("--bridge-bin", default=None)
     ap.add_argument("--cli-bin", default=None)
@@ -402,15 +488,14 @@ def main() -> int:
     suite_dir.mkdir(parents=True, exist_ok=True)
     bridge_bin = args.bridge_bin or ("target/release/cavetto-web-bridge" if Path("target/release/cavetto-web-bridge").exists() else "target/debug/cavetto-web-bridge")
     cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
+    hermes_wasm_dir = Path(args.hermes_wasm_dir)
 
     if args.all:
         results = []
-        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, True, suite_dir))
+        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, suite_dir, hermes_wasm_dir))
         for fw in ("svelte", "vue", "react"):
-            results.append(verify_single_target(fw, Path(f"dist/settings-{fw}.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, False, suite_dir))
-        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, False, suite_dir))
-        # Also verify un-isolated --no-coop-coep honest volatile fallback
-        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, False, suite_dir))
+            results.append(verify_single_target(fw, Path(f"dist/settings-{fw}.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
+        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
         for r in results:
             print("WEB_CHROME_E2E_PASS:" + json.dumps(r))
         return 0
@@ -423,9 +508,9 @@ def main() -> int:
         cli_bin,
         chrome_bin,
         args.tls,
-        not args.no_coop_coep,
         args.full_suite or args.framework == "solid",
         suite_dir,
+        hermes_wasm_dir,
     )
     print("WEB_CHROME_E2E_PASS:" + json.dumps(res))
     return 0

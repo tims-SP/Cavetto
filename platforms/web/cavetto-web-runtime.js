@@ -8,7 +8,9 @@ import initWasm, {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const params = new URLSearchParams(window.location.search);
-const bundleUrl = params.get("bundle") || "/bundle.js";
+const requestedBundle = params.get("bundle") || "";
+const bundleUrl = requestedBundle || "/bundle.hbc";
+const toHbcUrl = (b) => (!b || b === "/bundle.hbc" ? "/bundle.hbc" : `/bundle.hbc?bundle=${encodeURIComponent(b)}`);
 
 // ---------------------------------------------------------------------------
 // 1. DB5 Honest Web Persistence (OPFS + IndexedDB when CrossOriginIsolated)
@@ -200,15 +202,89 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
 };
 
 // ---------------------------------------------------------------------------
-// 4. Bridge Sync & WASM Lifecycle
+// 4. Bridge Sync, Hermes WASM Worker & Read-Only Cavetto Preview Inspector
 // ---------------------------------------------------------------------------
+const WORKER_SCRIPT_URL = "/platforms/web/cavetto-hermes-worker.js";
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+let sharedBuffer = null;
+let ctrlI32 = null;
+let sharedU8 = null;
+let hermesWorker = null;
+let workerReady = false;
+let workerCmdSeq = 1;
+const workerWaiters = new Map();
+let activePauseWaiter = null;
+let activeResumeWaiter = null;
+let lastResumeAction = "continue";
+let inFlightDispatchCmdId = null;
+const settledBridgeCmds = new Set();
+
 let bridgeBatchQueue = [];
 let pendingHostEvents = [];
+let pendingHostErrors = [];
+let pendingDebuggerPause = null;
+let pendingDebuggerCleared = false;
+let latestActivePause = null;
+let allHostErrors = [];
 let needSceneReset = false;
 let latestFrameSeq = 0;
+let lastSentFrameSeq = -1;
 let telemetryTimer = null;
-let flushInFlight = false;
+let activeFlushPromise = null;
 let latestBrowserReports = {};
+let activeBundlePath = bundleUrl;
+
+// Read-only Inspector state
+let inspectorOpen = false;
+let inspectorTab = "tree";
+let inspectorTimer = null;
+let latestInspectorData = null;
+let selectedNodeId = null;
+let hoveredNodeId = null;
+const collapsedNodeIds = new Set();
+
+function showHostErrorBanner(message) {
+  const banner = document.getElementById("cavetto-host-error-banner");
+  const text = document.getElementById("cavetto-host-error-text");
+  if (!banner || !text) return;
+  text.textContent = `[Cavetto Web Preview Error] ${message}`;
+  banner.classList.add("visible");
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+async function sendBridgeCmdResult(cmdId, ok, data = {}, error = null) {
+  if (!cmdId || settledBridgeCmds.has(cmdId)) return;
+  settledBridgeCmds.add(cmdId);
+  if (settledBridgeCmds.size > 200) {
+    const first = settledBridgeCmds.values().next().value;
+    settledBridgeCmds.delete(first);
+  }
+  await fetch("/bridge/cmd-result", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cmd_id: cmdId, ok, data, error }),
+  });
+}
+
+function hasPendingTelemetry() {
+  return (
+    bridgeBatchQueue.length > 0 ||
+    pendingHostEvents.length > 0 ||
+    pendingHostErrors.length > 0 ||
+    Boolean(pendingDebuggerPause) ||
+    pendingDebuggerCleared ||
+    needSceneReset ||
+    latestFrameSeq !== lastSentFrameSeq
+  );
+}
 
 function flushTelemetrySoon() {
   if (telemetryTimer) return;
@@ -218,58 +294,84 @@ function flushTelemetrySoon() {
   }, 30);
 }
 
+async function doPushTelemetryOnce() {
+  const batches = bridgeBatchQueue.splice(0, bridgeBatchQueue.length);
+  const hostEvents = pendingHostEvents.splice(0, pendingHostEvents.length);
+  const hostErrors = pendingHostErrors.splice(0, pendingHostErrors.length);
+  const resetScene = needSceneReset;
+  needSceneReset = false;
+  const debuggerPause = pendingDebuggerPause;
+  pendingDebuggerPause = null;
+  const debuggerCleared = pendingDebuggerCleared;
+  pendingDebuggerCleared = false;
+
+  const snapRaw = cavetto_web_snapshot();
+  const snap = JSON.parse(snapRaw);
+  const frameSeqToSend = Number(snap.frameSeq || latestFrameSeq || 0);
+  lastSentFrameSeq = frameSeqToSend;
+  const canvas = document.querySelector("canvas");
+  const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+
+  latestBrowserReports.windowGeometry = {
+    screenX: window.screenX,
+    screenY: window.screenY,
+    outerWidth: window.outerWidth,
+    outerHeight: window.outerHeight,
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    canvasLeft: rect.left,
+    canvasTop: rect.top,
+    canvasWidth: rect.width,
+    canvasHeight: rect.height,
+  };
+  latestBrowserReports.crossOriginIsolated = Boolean(window.crossOriginIsolated);
+  latestBrowserReports.engine = "hermes-worker";
+
+  const insp = window.__CAVETTO_PENDING_INSPECTOR__ || {};
+  window.__CAVETTO_PENDING_INSPECTOR__ = {};
+
+  await fetch("/bridge/telemetry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      resetScene,
+      batchOps: batches,
+      hostEvents,
+      hostErrors,
+      debuggerPause,
+      debuggerCleared,
+      boundsByNode: snap.boundsByNode || {},
+      focusedNode: snap.focusedNode ?? null,
+      frameSeq: snap.frameSeq || latestFrameSeq,
+      inspectorUpdates: insp,
+      browserReports: latestBrowserReports,
+    }),
+  });
+  if (inspectorOpen) {
+    refreshPreviewInspector().catch(() => {});
+  }
+}
+
 async function pushTelemetryNow() {
-  if (flushInFlight) return;
-  flushInFlight = true;
-  try {
-    const batches = bridgeBatchQueue.splice(0, bridgeBatchQueue.length);
-    const hostEvents = pendingHostEvents.splice(0, pendingHostEvents.length);
-    const resetScene = needSceneReset;
-    needSceneReset = false;
-
-    const snapRaw = cavetto_web_snapshot();
-    const snap = JSON.parse(snapRaw);
-    const canvas = document.querySelector("canvas");
-    const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
-
-    latestBrowserReports.windowGeometry = {
-      screenX: window.screenX,
-      screenY: window.screenY,
-      outerWidth: window.outerWidth,
-      outerHeight: window.outerHeight,
-      innerWidth: window.innerWidth,
-      innerHeight: window.innerHeight,
-      canvasLeft: rect.left,
-      canvasTop: rect.top,
-      canvasWidth: rect.width,
-      canvasHeight: rect.height,
-    };
-
-    const insp = window.__CAVETTO_PENDING_INSPECTOR__ || {};
-    window.__CAVETTO_PENDING_INSPECTOR__ = {};
-
-    await fetch("/bridge/telemetry", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        resetScene,
-        batchOps: batches,
-        hostEvents,
-        boundsByNode: snap.boundsByNode || {},
-        focusedNode: snap.focusedNode ?? null,
-        frameSeq: snap.frameSeq || latestFrameSeq,
-        inspectorUpdates: insp,
-        browserReports: latestBrowserReports,
-      }),
-    });
-  } catch (err) {
-    console.error("pushTelemetryNow failed:", err);
-  } finally {
-    flushInFlight = false;
-    if (bridgeBatchQueue.length > 0 || pendingHostEvents.length > 0 || needSceneReset) {
-      flushTelemetrySoon();
+  while (activeFlushPromise) {
+    await activeFlushPromise;
+    if (!hasPendingTelemetry()) {
+      return;
     }
   }
+  const run = (async () => {
+    try {
+      do {
+        await doPushTelemetryOnce();
+      } while (hasPendingTelemetry());
+    } catch (err) {
+      console.error("pushTelemetryNow failed:", err);
+    } finally {
+      activeFlushPromise = null;
+    }
+  })();
+  activeFlushPromise = run;
+  await run;
 }
 
 window.__cavettoWebHostOnEvents = function (eventsJson) {
@@ -281,15 +383,10 @@ window.__cavettoWebHostOnEvents = function (eventsJson) {
       } else if (evs) {
         pendingHostEvents.push(evs);
       }
-      if (typeof window.__cavettoDispatchEvent === "function") {
-        window.__cavettoDispatchEvent(evs);
-        if (typeof window.__cavettoTick === "function") {
-          await Promise.resolve(window.__cavettoTick());
-          await sleep(10);
-          await Promise.resolve(window.__cavettoTick());
-        }
-        flushTelemetrySoon();
+      if (hermesWorker && workerReady) {
+        await callWorker("dispatch_events", { events: Array.isArray(evs) ? evs : [evs] }, 10000);
       }
+      flushTelemetrySoon();
     })
     .catch((err) => {
       console.error("__cavettoWebHostOnEvents error:", err);
@@ -302,8 +399,14 @@ function updatePreviewHud(snapOverride = null) {
     const rev = snap.sceneRevision ?? 0;
     const frame = snap.frameSeq ?? latestFrameSeq;
     const gen = window.__CAVETTO_PREVIEW_GEN__ || "gen-1";
+    const statusTag = allHostErrors.length > 0 ? "ERROR" : latestActivePause ? "PAUSED" : "hermes-worker";
     const summaryEl = document.getElementById("cavetto-hud-summary");
-    if (summaryEl) summaryEl.textContent = `Cavetto · ${gen} · rev ${rev} · f${frame}`;
+    if (summaryEl) summaryEl.textContent = `Cavetto Web Preview · ${statusTag} · ${gen} · rev ${rev} · f${frame}`;
+    const dotEl = document.getElementById("cavetto-hud-dot");
+    if (dotEl) {
+      dotEl.classList.toggle("paused", Boolean(latestActivePause));
+      dotEl.classList.toggle("error", allHostErrors.length > 0 && !latestActivePause);
+    }
     const genEl = document.getElementById("cavetto-hud-gen");
     if (genEl) genEl.textContent = gen;
     const revEl = document.getElementById("cavetto-hud-rev");
@@ -313,16 +416,296 @@ function updatePreviewHud(snapOverride = null) {
   } catch (_e) {}
 }
 
+function collectNodesMap(node, out = new Map()) {
+  if (!node || typeof node !== "object") return out;
+  if (node.scene_node_id != null) {
+    out.set(Number(node.scene_node_id), node);
+  }
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) collectNodesMap(c, out);
+  }
+  return out;
+}
+
+function updateBoundsOverlay() {
+  const overlay = document.getElementById("cavetto-bounds-overlay");
+  const label = document.getElementById("cavetto-bounds-label");
+  if (!overlay || !label) return;
+  const targetId = selectedNodeId ?? hoveredNodeId;
+  if (targetId == null || !latestInspectorData) {
+    overlay.style.display = "none";
+    return;
+  }
+  const rectMap = latestInspectorData.boundsByNode || {};
+  const b = rectMap[String(targetId)];
+  const canvas = document.querySelector("canvas");
+  if (!b || !canvas) {
+    overlay.style.display = "none";
+    return;
+  }
+  const crect = canvas.getBoundingClientRect();
+  overlay.style.display = "block";
+  overlay.classList.toggle("selected", selectedNodeId != null && targetId === selectedNodeId);
+  overlay.style.left = `${crect.left + Number(b.x || 0)}px`;
+  overlay.style.top = `${crect.top + Number(b.y || 0)}px`;
+  overlay.style.width = `${Math.max(2, Number(b.width || 0))}px`;
+  overlay.style.height = `${Math.max(2, Number(b.height || 0))}px`;
+
+  const nodeMap = collectNodesMap(latestInspectorData.gcp?.root);
+  const node = nodeMap.get(Number(targetId));
+  const idTag = node?.id ? `#${node.id}` : `node:${targetId}`;
+  const roleTag = node?.role || node?.kind || "node";
+  label.textContent = `${idTag} · ${roleTag} · [${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}×${Math.round(b.height)}]`;
+}
+
+function renderInspectorTreeNode(node, depth, container, nodeMap) {
+  if (!node) return;
+  const sid = Number(node.scene_node_id);
+  const children = Array.isArray(node.children) ? node.children : [];
+  const collapsed = collapsedNodeIds.has(sid);
+
+  const row = document.createElement("div");
+  row.className = "cavetto-tree-row";
+  if (selectedNodeId === sid) row.classList.add("selected");
+  row.style.paddingLeft = `${depth * 12 + 4}px`;
+
+  const caret = children.length > 0 ? (collapsed ? "▶ " : "▼ ") : "· ";
+  const idPart = node.id ? `#${node.id}` : `@${sid}`;
+  const rolePart = node.role || node.kind || "element";
+  const textPart = node.name || node.text || node.value ? ` "${String(node.name || node.text || node.value).slice(0, 28)}"` : "";
+  row.textContent = `${caret}<${rolePart}> ${idPart}${textPart}`;
+
+  row.addEventListener("mouseenter", () => {
+    hoveredNodeId = sid;
+    updateBoundsOverlay();
+  });
+  row.addEventListener("mouseleave", () => {
+    if (hoveredNodeId === sid) {
+      hoveredNodeId = null;
+      updateBoundsOverlay();
+    }
+  });
+  row.addEventListener("click", () => {
+    if (children.length > 0 && selectedNodeId === sid) {
+      if (collapsed) collapsedNodeIds.delete(sid);
+      else collapsedNodeIds.add(sid);
+    }
+    selectedNodeId = sid;
+    updateBoundsOverlay();
+    renderInspectorBody();
+  });
+  container.appendChild(row);
+
+  if (!collapsed) {
+    for (const c of children) {
+      renderInspectorTreeNode(c, depth + 1, container, nodeMap);
+    }
+  }
+}
+
+function renderInspectorBody() {
+  const body = document.getElementById("cavetto-insp-body");
+  if (!body) return;
+  body.innerHTML = "";
+  const data = latestInspectorData;
+  if (!data) {
+    const empty = document.createElement("div");
+    empty.className = "cavetto-insp-card";
+    empty.textContent = "Loading /bridge/preview-inspector snapshot...";
+    body.appendChild(empty);
+    return;
+  }
+
+  if (inspectorTab === "tree") {
+    const root = data.gcp?.root;
+    if (!root) {
+      const card = document.createElement("div");
+      card.className = "cavetto-insp-card";
+      card.textContent = "No GCP scene root committed yet.";
+      body.appendChild(card);
+      return;
+    }
+    const treeWrap = document.createElement("div");
+    const nodeMap = collectNodesMap(root);
+    renderInspectorTreeNode(root, 0, treeWrap, nodeMap);
+    body.appendChild(treeWrap);
+
+    if (selectedNodeId != null && nodeMap.has(selectedNodeId)) {
+      const sel = nodeMap.get(selectedNodeId);
+      const card = document.createElement("div");
+      card.className = "cavetto-insp-card";
+      card.textContent = JSON.stringify(
+        {
+          scene_node_id: sel.scene_node_id,
+          id: sel.id,
+          role: sel.role,
+          name: sel.name,
+          value: sel.value,
+          bounds: sel.bounds,
+          states: sel.states,
+          actions: sel.actions,
+        },
+        null,
+        2
+      );
+      body.appendChild(card);
+    }
+    return;
+  }
+
+  if (inspectorTab === "trace") {
+    const diagCard = document.createElement("div");
+    diagCard.className = "cavetto-insp-card";
+    const diags = data.diagnostics || [];
+    diagCard.textContent =
+      `Diagnostics (${diags.length}):\n` +
+      (diags.length === 0 ? "(none)" : diags.map((d) => `[${d.severity}] ${d.code}: ${d.message}`).join("\n"));
+    body.appendChild(diagCard);
+
+    const traceCard = document.createElement("div");
+    traceCard.className = "cavetto-insp-card";
+    const events = (data.traceEvents || []).slice(-25).reverse();
+    traceCard.textContent =
+      `Trace Events (latest ${events.length}):\n` +
+      (events.length === 0
+        ? "(none recorded yet)"
+        : events
+            .map((e) => `${e.event_name || e.eventName || "event"} · op=${e.operation_id || e.operationId || "-"} · ${e.summary || ""}`)
+            .join("\n"));
+    body.appendChild(traceCard);
+    return;
+  }
+
+  // "state" tab (read-only engine status, inspectorModules, activePause callstack, hostErrors)
+  const statusCard = document.createElement("div");
+  statusCard.className = "cavetto-insp-card";
+  statusCard.textContent = JSON.stringify(
+    {
+      readOnly: true,
+      engine: data.engine,
+      crossOriginIsolated: data.crossOriginIsolated,
+      hermesDebugAvailable: data.hermesDebugAvailable,
+      generationId: data.generationId,
+      sceneRevision: data.sceneRevision,
+      frameSeq: data.frameSeq,
+      nodeCount: data.nodeCount,
+    },
+    null,
+    2
+  );
+  body.appendChild(statusCard);
+
+  const pauseCard = document.createElement("div");
+  pauseCard.className = "cavetto-insp-card";
+  pauseCard.textContent =
+    "Debugger Pause (Read-Only · Control via `cavetto-dev debug` CLI):\n" +
+    (data.activePause ? JSON.stringify(data.activePause, null, 2) : "Running (not paused)");
+  body.appendChild(pauseCard);
+
+  const inspCard = document.createElement("div");
+  inspCard.className = "cavetto-insp-card";
+  inspCard.textContent =
+    `Inspector Modules (${(data.inspectorModules || []).length}, redacted):\n` +
+    JSON.stringify(data.inspectorModules || [], null, 2);
+  body.appendChild(inspCard);
+
+  const errCard = document.createElement("div");
+  errCard.className = "cavetto-insp-card";
+  errCard.textContent =
+    `Host Errors (${(data.hostErrors || []).length}):\n` +
+    ((data.hostErrors || []).length ? JSON.stringify(data.hostErrors, null, 2) : "(none)");
+  body.appendChild(errCard);
+}
+
+async function refreshPreviewInspector() {
+  const r = await fetch("/bridge/preview-inspector");
+  if (!r.ok) return;
+  latestInspectorData = await r.json();
+  if (Array.isArray(latestInspectorData.hostErrors) && latestInspectorData.hostErrors.length > 0) {
+    allHostErrors = latestInspectorData.hostErrors;
+  }
+  updateBoundsOverlay();
+  if (inspectorOpen) {
+    renderInspectorBody();
+  }
+}
+
+async function populateDynamicBundles() {
+  const sel = document.getElementById("cavetto-hud-bundle");
+  if (!sel) return;
+  try {
+    const r = await fetch("/bridge/bundles");
+    if (!r.ok) return;
+    const info = await r.json();
+    const list = info.bundles || [];
+    sel.innerHTML = "";
+    for (const item of list) {
+      const opt = document.createElement("option");
+      opt.value = item.path;
+      opt.textContent = item.label;
+      sel.appendChild(opt);
+    }
+    const desired = requestedBundle || info.defaultBundle;
+    if (desired && list.some((b) => b.path === desired)) {
+      sel.value = desired;
+      activeBundlePath = desired;
+    } else if (list.length > 0) {
+      activeBundlePath = list[0].path;
+      sel.value = activeBundlePath;
+    }
+  } catch (err) {
+    console.warn("populateDynamicBundles failed:", err);
+  }
+}
+
 function initPreviewHud() {
   const pill = document.getElementById("cavetto-hud-pill");
   const panel = document.getElementById("cavetto-hud-panel");
+  const inspBtn = document.getElementById("cavetto-hud-inspector-btn");
+  const drawer = document.getElementById("cavetto-inspector-drawer");
   const bundleSel = document.getElementById("cavetto-hud-bundle");
   const reloadBtn = document.getElementById("cavetto-hud-reload");
   const capBtn = document.getElementById("cavetto-hud-capture");
-  if (!pill || !panel) return;
-  pill.addEventListener("click", () => panel.classList.toggle("open"));
+  const errDismiss = document.getElementById("cavetto-host-error-dismiss");
+  const errBanner = document.getElementById("cavetto-host-error-banner");
+
+  if (errDismiss && errBanner) {
+    errDismiss.addEventListener("click", () => errBanner.classList.remove("visible"));
+  }
+  if (pill && panel) {
+    pill.addEventListener("click", () => panel.classList.toggle("open"));
+  }
+  if (inspBtn && drawer) {
+    inspBtn.addEventListener("click", () => {
+      inspectorOpen = !inspectorOpen;
+      drawer.classList.toggle("open", inspectorOpen);
+      inspBtn.classList.toggle("active", inspectorOpen);
+      if (inspectorOpen) {
+        refreshPreviewInspector().catch(() => {});
+        if (!inspectorTimer) {
+          inspectorTimer = setInterval(() => {
+            if (inspectorOpen) refreshPreviewInspector().catch(() => {});
+          }, 450);
+        }
+      } else {
+        hoveredNodeId = null;
+        selectedNodeId = null;
+        updateBoundsOverlay();
+      }
+    });
+  }
+  document.querySelectorAll(".cavetto-insp-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      inspectorTab = btn.getAttribute("data-tab") || "tree";
+      document.querySelectorAll(".cavetto-insp-tab").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      renderInspectorBody();
+    });
+  });
+
   if (bundleSel) {
-    bundleSel.value = bundleUrl;
+    populateDynamicBundles().catch(() => {});
     bundleSel.addEventListener("change", () => {
       const nextUrl = new URL(window.location.href);
       nextUrl.searchParams.set("bundle", bundleSel.value);
@@ -347,6 +730,42 @@ function initPreviewHud() {
       a.click();
     });
   }
+
+  // Passive canvas hover hit-testing for BoundsRect overlay (does not intercept clicks)
+  document.addEventListener("mousemove", (ev) => {
+    if (!inspectorOpen || selectedNodeId != null || !latestInspectorData?.boundsByNode) return;
+    const canvas = document.querySelector("canvas");
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+    if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
+      if (hoveredNodeId != null) {
+        hoveredNodeId = null;
+        updateBoundsOverlay();
+      }
+      return;
+    }
+    let bestId = null;
+    let bestArea = Infinity;
+    for (const [k, b] of Object.entries(latestInspectorData.boundsByNode)) {
+      const bx = Number(b.x || 0);
+      const by = Number(b.y || 0);
+      const bw = Number(b.width || 0);
+      const bh = Number(b.height || 0);
+      if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
+        const area = bw * bh;
+        if (area <= bestArea) {
+          bestArea = area;
+          bestId = Number(k);
+        }
+      }
+    }
+    if (hoveredNodeId !== bestId) {
+      hoveredNodeId = bestId;
+      updateBoundsOverlay();
+    }
+  });
 }
 
 async function captureCanvasPngBase64() {
@@ -370,13 +789,230 @@ window.__cavettoWebHostOnFrame = function (frameSeq, _rev) {
   flushTelemetrySoon();
 };
 
-async function loadFrameworkBundle(url) {
-  const sep = url.includes("?") ? "&" : "?";
-  const resp = await fetch(`${url}${sep}_t=${Date.now()}`);
-  if (!resp.ok) throw new Error(`failed loading bundle ${url}: ${resp.status}`);
-  const code = await resp.text();
-  // Execute bundle cleanly inside global scope
-  (0, eval)(code);
+function callWorker(type, payload = {}, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    if (!hermesWorker) {
+      reject(new Error("Hermes WASM Worker not initialized"));
+      return;
+    }
+    const id = `wcmd-${workerCmdSeq++}`;
+    const timer = setTimeout(() => {
+      workerWaiters.delete(id);
+      reject(new Error(`Timed out waiting for Hermes Worker '${type}'`));
+    }, timeoutMs);
+    workerWaiters.set(id, { resolve, reject, timer });
+    hermesWorker.postMessage({ type, id, ...payload });
+  });
+}
+
+function handleCapabilityCallFromWorker(reqJson) {
+  Promise.resolve()
+    .then(async () => {
+      const req = JSON.parse(reqJson || "{}");
+      const out = await Promise.resolve(
+        window.__cavettoCapabilityCall(
+          req.capabilityId || req.capId || "",
+          req.action || "invoke",
+          req.args || req.payload || {}
+        )
+      );
+      return JSON.stringify(out ?? {});
+    })
+    .catch((err) => JSON.stringify({ status: "error", error: String(err) }))
+    .then((jsonText) => {
+      const encoded = textEncoder.encode(jsonText);
+      const maxBytes = sharedBuffer.byteLength - 4096;
+      const slice = encoded.subarray(0, maxBytes);
+      sharedU8.set(slice, 4096);
+      Atomics.store(ctrlI32, 3, slice.length);
+      Atomics.store(ctrlI32, 2, 1);
+      Atomics.notify(ctrlI32, 2, 1);
+    });
+}
+
+function bootHermesWorker(initialHbcUrl) {
+  if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
+    const msg = "CrossOriginIsolated + SharedArrayBuffer required (COOP/COEP headers missing)";
+    showHostErrorBanner(msg);
+    return Promise.reject(new Error(msg));
+  }
+
+  sharedBuffer = new SharedArrayBuffer(65536);
+  ctrlI32 = new Int32Array(sharedBuffer, 0, 8);
+  sharedU8 = new Uint8Array(sharedBuffer);
+  hermesWorker = new Worker(WORKER_SCRIPT_URL, { type: "module" });
+
+  return new Promise((resolveReady, rejectReady) => {
+    let settledReady = false;
+    hermesWorker.onerror = (err) => {
+      const msg = err?.message || "Hermes Worker crashed";
+      allHostErrors.push({ source: "worker-onerror", message: msg, timestampMs: Date.now() });
+      pendingHostErrors.push({ source: "worker-onerror", message: msg, timestampMs: Date.now() });
+      showHostErrorBanner(msg);
+      updatePreviewHud();
+      flushTelemetrySoon();
+      if (!settledReady) {
+        settledReady = true;
+        rejectReady(new Error(msg));
+      }
+    };
+
+    hermesWorker.onmessage = (ev) => {
+      const msg = ev.data || {};
+      if (msg.type === "ready") {
+        workerReady = true;
+        if (!settledReady) {
+          settledReady = true;
+          resolveReady(msg);
+        }
+        return;
+      }
+
+      if (msg.type === "emit") {
+        const rawStr = typeof msg.batchJson === "string" ? msg.batchJson : JSON.stringify(msg.batchJson);
+        const arr = JSON.parse(rawStr);
+        bridgeBatchQueue.push(arr);
+        try {
+          cavetto_web_commit_batch(rawStr);
+        } catch (e) {
+          console.error("cavetto_web_commit_batch error:", e);
+        }
+        requestAnimationFrame(() => flushTelemetrySoon());
+        return;
+      }
+
+      if (msg.type === "emit_binary") {
+        const rawStr = textDecoder.decode(new Uint8Array(msg.bytes || []));
+        const arr = JSON.parse(rawStr);
+        bridgeBatchQueue.push(arr);
+        try {
+          cavetto_web_commit_batch(rawStr);
+        } catch (e) {
+          console.error("cavetto_web_commit_batch error:", e);
+        }
+        requestAnimationFrame(() => flushTelemetrySoon());
+        return;
+      }
+
+      if (msg.type === "reset_scene") {
+        needSceneReset = true;
+        bridgeBatchQueue = [];
+        try {
+          cavetto_web_reset_scene();
+        } catch (_e) {}
+        return;
+      }
+
+      if (msg.type === "inspector") {
+        try {
+          const parsed = JSON.parse(msg.payloadJson || "{}");
+          if (parsed && parsed.moduleId !== undefined) {
+            window.__CAVETTO_PENDING_INSPECTOR__[parsed.moduleId] = parsed.value;
+          } else if (parsed && typeof parsed === "object") {
+            Object.assign(window.__CAVETTO_PENDING_INSPECTOR__, parsed);
+          }
+          flushTelemetrySoon();
+        } catch (_e) {}
+        return;
+      }
+
+      if (msg.type === "console") {
+        const fn = console[msg.level] || console.log;
+        fn.call(console, `[hermes-worker] ${msg.message}`);
+        return;
+      }
+
+      if (msg.type === "host_error") {
+        const errObj = msg.error || { source: "hermes-worker", message: "Unknown error" };
+        allHostErrors.push(errObj);
+        pendingHostErrors.push(errObj);
+        showHostErrorBanner(errObj.message || "Hermes Worker error");
+        updatePreviewHud();
+        flushTelemetrySoon();
+        return;
+      }
+
+      if (msg.type === "cap_call") {
+        handleCapabilityCallFromWorker(msg.reqJson);
+        return;
+      }
+
+      if (msg.type === "paused") {
+        latestActivePause = msg.snapshot || { reason: "pause", frames: [] };
+        pendingDebuggerCleared = false;
+        updatePreviewHud();
+
+        const consumedByCommand = Boolean(
+          activePauseWaiter ||
+            (msg.ackCmdId && workerWaiters.has(msg.ackCmdId)) ||
+            activeResumeWaiter
+        );
+        if (!consumedByCommand) {
+          pendingDebuggerPause = latestActivePause;
+          pushTelemetryNow().catch(() => {});
+        } else {
+          pendingDebuggerPause = null;
+        }
+
+        if (activePauseWaiter) {
+          const w = activePauseWaiter;
+          activePauseWaiter = null;
+          clearTimeout(w.timer);
+          w.resolve(latestActivePause);
+        }
+        if (msg.ackCmdId && workerWaiters.has(msg.ackCmdId)) {
+          const w = workerWaiters.get(msg.ackCmdId);
+          workerWaiters.delete(msg.ackCmdId);
+          clearTimeout(w.timer);
+          w.resolve(latestActivePause);
+        }
+        if (activeResumeWaiter) {
+          const w = activeResumeWaiter;
+          activeResumeWaiter = null;
+          clearTimeout(w.timer);
+          w.resolve({ action: lastResumeAction, paused: latestActivePause });
+        }
+        if (inFlightDispatchCmdId) {
+          const cid = inFlightDispatchCmdId;
+          inFlightDispatchCmdId = null;
+          sendBridgeCmdResult(cid, true, { pausedAtBreakpoint: true, pause: latestActivePause }).catch(() => {});
+        }
+        return;
+      }
+
+      if (msg.type === "turn_idle") {
+        if (activeResumeWaiter) {
+          const w = activeResumeWaiter;
+          activeResumeWaiter = null;
+          clearTimeout(w.timer);
+          latestActivePause = null;
+          pendingDebuggerCleared = true;
+          updatePreviewHud();
+          pushTelemetryNow().catch(() => {});
+          w.resolve({ action: lastResumeAction, paused: null });
+        }
+        return;
+      }
+
+      if (msg.type === "cmd_result") {
+        const w = workerWaiters.get(msg.id);
+        if (w) {
+          workerWaiters.delete(msg.id);
+          clearTimeout(w.timer);
+          if (msg.ok) w.resolve(msg.data || {});
+          else w.reject(new Error(msg.error || "Worker command failed"));
+        }
+      }
+    };
+
+    hermesWorker.postMessage({
+      type: "init",
+      sharedBuffer,
+      wasmDir: "/hermes-wasm/",
+      wasmJsUrl: "/hermes-wasm/hermes.js",
+      bundleHbcUrl: initialHbcUrl,
+    });
+  });
 }
 
 async function runGatewayAndCapabilityChecks(payload = {}) {
@@ -386,7 +1022,6 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
 
   const db5Probe = await probeDb5Storage();
 
-  // 1. Default-deny fetch check before grant
   let deniedReason = null;
   try {
     await window.cavettoWebFetch(echoUrl);
@@ -395,7 +1030,6 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
     deniedReason = String(e.message || e);
   }
 
-  // 2. Private IP SSRF block check
   let ssrfReason = null;
   try {
     await window.cavettoWebFetch("http://169.254.169.254/latest/meta-data/");
@@ -404,7 +1038,6 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
     ssrfReason = String(e.message || e);
   }
 
-  // 3. Grant scope -> allowed fetch succeeds
   let echoResponse = null;
   if (echoOrigin && echoUrl) {
     allowedNetworkHosts.add(echoOrigin);
@@ -412,7 +1045,6 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
     echoResponse = await r.json();
   }
 
-  // 4. Redirect SSRF check
   let redirectReason = null;
   if (echoRedirectUrl) {
     try {
@@ -423,7 +1055,6 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
     }
   }
 
-  // 5. Clipboard / Permissions API probe
   let clipboardPerm = "unavailable";
   try {
     if (navigator.permissions?.query) {
@@ -434,17 +1065,14 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
     clipboardPerm = `error:${e.message}`;
   }
 
-  // 6. Camera / NFC honest unsupported check
   const camProbe = window.__cavettoCapabilityCall("media.camera", "probe", {});
   const nfcProbe = window.__cavettoCapabilityCall("device.nfc", "probe", {});
   const storageSet = window.__cavettoCapabilityCall("storage.app", "set", { key: "k1", value: "v1" });
   const storageGet = window.__cavettoCapabilityCall("storage.app", "get", { key: "k1" });
 
-  // 7. WebGL context check
   const canvas = document.querySelector("canvas");
   let webglRenderer = "unknown";
   if (canvas) {
-    // GPUI already owns the WebGL2 context on this canvas; probe via helper offscreen canvas for vendor info
     const probeCanvas = document.createElement("canvas");
     const gl = probeCanvas.getContext("webgl2");
     if (gl) {
@@ -485,33 +1113,59 @@ async function handleBridgeCommand(cmd) {
     let data = {};
     if (cmd_type === "dispatch_events") {
       const evs = payload?.events || [];
-      window.__cavettoDispatchEvent?.(evs);
-      if (typeof window.__cavettoTick === "function") {
-        await Promise.resolve(window.__cavettoTick());
-        await sleep(15);
-        await Promise.resolve(window.__cavettoTick());
+      inFlightDispatchCmdId = cmd_id;
+      try {
+        await callWorker("dispatch_events", { events: evs }, 10000);
+      } finally {
+        if (inFlightDispatchCmdId === cmd_id) {
+          inFlightDispatchCmdId = null;
+        }
       }
-      await sleep(80);
+      await sleep(60);
       await pushTelemetryNow();
       data = { dispatched: evs.length, frameSeq: latestFrameSeq };
     } else if (cmd_type === "hot_reload") {
-      needSceneReset = true;
-      cavetto_web_reset_scene();
-      bridgeBatchQueue = [];
-      window.__CAVETTO_PENDING_BATCHES__ = [];
-      const targetBundle = payload?.bundle || bundleUrl;
-      await loadFrameworkBundle(targetBundle);
-      if (typeof window.__cavettoTick === "function") {
-        await Promise.resolve(window.__cavettoTick());
-      }
-      await sleep(120);
+      const targetHbc = payload?.bundle ? toHbcUrl(payload.bundle) : toHbcUrl(activeBundlePath);
+      const reloadRes = await callWorker("hot_reload", { bundleHbcUrl: targetHbc }, 15000);
+      await sleep(100);
       if (payload?.generation) {
         window.__CAVETTO_PREVIEW_GEN__ = `gen-${payload.generation}`;
       }
       await pushTelemetryNow();
       const snap = JSON.parse(cavetto_web_snapshot());
       updatePreviewHud(snap);
-      data = { sceneRevision: snap.sceneRevision, generation: payload?.generation };
+      data = { sceneRevision: snap.sceneRevision, generation: payload?.generation, proof: reloadRes.proof || null };
+    } else if (cmd_type === "debug_set_breakpoint") {
+      data = await callWorker(
+        "debug_set_breakpoint",
+        { file: payload?.file || "", line: Number(payload?.line || 1) },
+        10000
+      );
+    } else if (cmd_type === "debug_pause") {
+      if (latestActivePause && Array.isArray(latestActivePause.frames) && latestActivePause.frames.length > 0) {
+        data = latestActivePause;
+      } else {
+        data = await callWorker("debug_pause", {}, 10000);
+      }
+    } else if (cmd_type === "debug_resume") {
+      const action = String(payload?.action || "continue");
+      lastResumeAction = action;
+      const settlement = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (activeResumeWaiter?.resolve === resolve) activeResumeWaiter = null;
+          reject(new Error(`Timed out waiting for debug_resume '${action}'`));
+        }, 10000);
+        activeResumeWaiter = { resolve, reject, timer };
+      });
+      const encoded = textEncoder.encode(action);
+      const slice = encoded.subarray(0, 4032);
+      sharedU8.set(slice, 64);
+      Atomics.store(ctrlI32, 1, slice.length);
+      latestActivePause = null;
+      updatePreviewHud();
+      Atomics.store(ctrlI32, 0, 1);
+      Atomics.notify(ctrlI32, 0, 1);
+      data = await settlement;
     } else if (cmd_type === "capture_canvas") {
       const pngBase64 = await captureCanvasPngBase64();
       data = { pngBase64, frameSeq: latestFrameSeq };
@@ -522,11 +1176,7 @@ async function handleBridgeCommand(cmd) {
       latestBrowserReports.db5Write = data;
       await pushTelemetryNow();
     } else if (cmd_type === "reload_page") {
-      await fetch("/bridge/cmd-result", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cmd_id, ok: true, data: { reloading: true } }),
-      });
+      await sendBridgeCmdResult(cmd_id, true, { reloading: true });
       window.location.reload();
       return;
     } else if (cmd_type === "probe_db5") {
@@ -534,17 +1184,9 @@ async function handleBridgeCommand(cmd) {
       latestBrowserReports.db5Probe = data;
       await pushTelemetryNow();
     }
-    await fetch("/bridge/cmd-result", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cmd_id, ok: true, data }),
-    });
+    await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {
-    await fetch("/bridge/cmd-result", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cmd_id, ok: false, error: String(err) }),
-    });
+    await sendBridgeCmdResult(cmd_id, false, {}, String(err));
   }
 }
 
@@ -552,46 +1194,35 @@ async function main() {
   await initWasm();
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800);
 
-  // Flush any batches emitted before WASM initialized
-  window.__CAVETTO_RUNTIME_HOOKS__.onEmit = (arr) => {
-    bridgeBatchQueue.push(arr);
-    try {
-      cavetto_web_commit_batch(JSON.stringify(arr));
-    } catch (e) {
-      console.error("cavetto_web_commit_batch error:", e);
-    }
-    flushTelemetrySoon();
-  };
-
-  for (const b of window.__CAVETTO_PENDING_BATCHES__.splice(0)) {
-    bridgeBatchQueue.push(b);
-    cavetto_web_commit_batch(JSON.stringify(b));
-  }
-
-  // Initial DB5 probe (captures persisted OPFS/IndexedDB state across reloads)
   latestBrowserReports.db5Probe = await probeDb5Storage();
-
   initPreviewHud();
-  await loadFrameworkBundle(bundleUrl);
-  await sleep(180);
+
+  const initialHbcUrl = toHbcUrl(bundleUrl);
+  const readyMsg = await bootHermesWorker(initialHbcUrl);
+  latestBrowserReports.hermesProof = readyMsg.proof || null;
+  latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
+
+  await sleep(150);
   updatePreviewHud();
   await pushTelemetryNow();
 
-  // Continuous poll loop for cavetto-dev CLI & E2E orchestrator commands
+  // Non-blocking poll loop: debug commands (pause, stack, step, continue) arrive
+  // and settle even while another Worker command is blocked at a breakpoint.
   while (true) {
     try {
       const r = await fetch("/bridge/poll");
       if (r.ok) {
         const msg = await r.json();
         if (msg && msg.command) {
-          await handleBridgeCommand(msg.command);
+          void handleBridgeCommand(msg.command);
         }
       }
     } catch (_e) {}
-    await sleep(60);
+    await sleep(50);
   }
 }
 
 main().catch((err) => {
   console.error("cavetto-web-runtime fatal error:", err);
+  showHostErrorBanner(err?.message || String(err));
 });

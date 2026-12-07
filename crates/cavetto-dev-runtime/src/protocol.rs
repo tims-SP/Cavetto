@@ -41,6 +41,12 @@ pub trait HostDriver: Send + Sync {
     fn trigger_hot_reload(&self) -> Result<u64, String>;
     fn target_descriptor(&self) -> crate::debugger::DebugTargetDescriptor;
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String>;
+    fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll_active_pause_frames(&self) -> Option<(String, Vec<Value>)> {
+        None
+    }
     fn step_or_continue_debugger(&self, action: &str) -> Result<(), String>;
     fn host_telemetry(&self) -> Value {
         Value::Null
