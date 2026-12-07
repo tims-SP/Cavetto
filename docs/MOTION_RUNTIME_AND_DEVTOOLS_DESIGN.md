@@ -1,7 +1,7 @@
 # Cavetto Motion Architecture — Runtime & DevTools
 
 - **Status:** Proposed architecture; implementation not started
-- **Scope:** Motion execution in Cavetto Runtime; inspection, testing, diagnostics, and Agent iteration in Cavetto DevTools
+- **Scope:** Application-source Motion authoring and build integration; Motion execution in Cavetto Runtime; inspection, testing, diagnostics, and Agent iteration in Cavetto DevTools
 - **Design authority:** [Cavetto Design System](design-system/README.md) and [Design Philosophy](design-system/PHILOSOPHY.md)
 - **Product backlog:** [Motion Engine & DevTools Motion](product/feature-inbox.md)
 - **Naming authority:** [Cavetto Project Naming and Clean-Break Rename Plan](PROJECT_NAMING_AND_REBRANDING_PLAN.md)
@@ -15,6 +15,8 @@ This is the technical architecture. It does not define visual motion tokens or f
 | Area | Owner | Responsibility |
 |---|---|---|
 | Motion design language | Cavetto Design System | Spatial Continuity, motion principles, reduced-motion behavior, semantic tokens, visual recipes, platform adaptation |
+| Motion authoring API | Application source / framework adapters | Declarative transitions, timelines, state machines, bindings, shared identities and gesture/scroll intent beside application code |
+| Motion validation and compilation | Existing project Build Toolchain | Static validation and lowering into the versioned Motion IR/Program as part of the application build |
 | Motion execution | Cavetto Runtime | Typed models, clocks, sampling, lifecycle, track composition, effective presentation values |
 | GPUI integration | Cavetto GPUI Host Renderer | Apply effective values to real GPUI layout/presentation and associate them with rendered frames |
 | Inspection and control | Cavetto DevTools through Cavetto Dev Runtime | Motion Graph, snapshots, source mapping, test-time control, replay, diagnostics |
@@ -34,6 +36,10 @@ Use these names in new designs and code:
 | Application execution environment | Cavetto Runtime |
 | Developer and Agent toolchain | Cavetto DevTools |
 | Developer-facing runtime service/core | Cavetto Dev Runtime |
+| Application-facing authoring surface | Cavetto Motion API (inside normal application source) |
+| Build integration | Motion Build Pass (inside the existing project Build Toolchain) |
+| Canonical compiled semantic representation | Motion IR |
+| Runtime execution representation | Motion Program (inside the application Build Artifact) |
 | Proposed motion engine crate | `cavetto-motion` |
 | GPUI-backed renderer | Cavetto GPUI Host Renderer |
 | Dev Runtime module | `motion` |
@@ -43,11 +49,51 @@ Use these names in new designs and code:
 
 The proposed `cavetto-motion` crate is a new, platform-independent Runtime component. It must not depend on GPUI, Hermes, a particular UI framework, Dev Runtime, or CLI. The GPUI host adapter consumes its presentation output.
 
+The Motion API is authored inside application source and lowered by the existing project build pipeline. The Motion Build Pass is a logical build stage, not a second compiler service or standalone product. The Motion Program is packaged with the application artifact and activated with the same App Generation; it does not have an independent install/reload lifecycle.
 Motion inspection, control, and evaluation are capabilities/modules of Cavetto Dev Runtime, not separate daemons. CLI and MCP are protocol clients/adapters; they do not implement another motion engine.
 
 The repository-wide Clean Break rename is a separate, unfinished repository workstream. Existing source paths cited below still use pre-rename names. They are source-audit locations, not approved names for new Cavetto-owned identifiers. Apply target names from the naming plan when the paths are renamed.
 
 ## 3. Architecture and data flow
+
+Cavetto Motion is not a separate animation project. It participates in the same application source, build, artifact, Runtime, test, and release lifecycle as every other application capability.
+
+~~~text
+Application Project (Agent edits ordinary source files)
+  framework components / pages / application state / navigation / interactions
+  Cavetto Motion API declarations / Design System tokens / Rive-Lottie asset references
+                         |
+                         v
+Existing Project Build Toolchain
+  Svelte/Solid/Vue/React transforms + Motion Build Pass + JS/HBC + resource packaging
+                         |
+                         v
+One immutable Application Build Artifact
+  app bundle(s) + versioned Motion Program + resources + manifest + source/debug map
+                         |
+                 Dev Runtime app.update
+                         |
+                         v
+Cavetto Runtime App Generation
+  Hermes + framework + Logical UI Scene + Motion Runtime + Window Motion Domain
+                         |
+                         v
+Cavetto GPUI Host Renderer -> actual rendered frames
+                         |
+                         v
+Existing Dev Runtime / Scenario / Trace / Evidence
+  inspect + clock/input control + replay + assertions + frame evidence
+                         |
+                         v
+Agent maps failure to source -> edits application -> rebuilds -> updates -> replays
+~~~
+
+The Motion API is a source-level, declarative authoring surface. It should make high-level intent expressible without forcing the Agent to hand-author low-level per-frame instructions: shared-element/shared-bounds transitions, layout/FLIP policies, timelines, sequence/parallel/stagger composition, state machines, typed property tracks, gesture/scroll drivers, and explicit interruption/retarget policies.
+
+The authoring model should be data-driven. Arbitrary JavaScript closures must not execute once per frame or be sent through Hermes/Dev Runtime RPC for every sample. Dynamic application values are exposed through typed bindings and discrete state/input changes; high-frequency pointer, touch, scroll, and frame-time data enters through the Host-owned Runtime path and is evaluated by the Rust Motion Runtime.
+
+The compiler must retain semantic intent in the Motion IR instead of flattening every high-level transition into anonymous scalar tweens. This allows Runtime inspection, useful diagnostics, source mapping, and target-specific capability validation after optimization.
+
 
 ### 3.1 Three separate scenes
 
@@ -125,6 +171,8 @@ The Presentation Scene exists so that an element, subtree, or page surface can r
 | Area | Owner | Responsibility |
 |---|---|---|
 | Motion semantics and product policy | Cavetto Design System | Motion principles, reduced-motion behavior, semantic tokens, platform adaptation |
+| Application Motion declarations | Application source / framework adapters | Declare semantic transitions, targets, bindings, state/input triggers, and asset references |
+| Static validation and lowering | Existing project Build Toolchain | Motion Build Pass produces typed Motion IR and Motion Program; no separate build service |
 | Platform-independent motion model | Cavetto Runtime / proposed \`cavetto-motion\` | Typed values, graph, drivers, solvers, composition, mixing, lifecycle |
 | Window coordination and transition lifecycle | Cavetto GPUI Host Renderer integration | Motion Domain registry, layout snapshots, Transition Sessions, presentation proxies |
 | Actual GPUI presentation | Cavetto GPUI Host Renderer | Layout integration, transforms, clips, effects, hit testing, paint/composition, frame identity |
@@ -139,7 +187,7 @@ Motion Domain and Presentation Scene are Host coordination/presentation concepts
 
 ### 3.3 Execution flow
 
-1. Framework adapters commit the new logical state and declare the semantic transition, participants, drivers, and target properties.
+1. The current App Generation loads its validated Motion Program from the same Build Artifact as the application bundle. Framework adapters register semantic identities/bindings and commit the new logical state that triggers the declared transition, participants, drivers, and target properties.
 2. Motion Domain resolves stable participant identities without requiring a shared component parent or Navigator Route.
 3. Layout Transition Engine captures source geometry, obtains the target layout, resolves coordinate spaces, and produces target snapshots.
 4. Transition Coordinator creates a Transition Session and chooses the presentation strategy for each participant.
@@ -172,6 +220,8 @@ The initial source audit corresponds to the following Cavetto crate locations:
 | `crates/cavetto-scene-mutation/src/contract.rs` | `AnimationCommand` has one track ID, action, string property, scalar `f32` from/to, duration, and optional easing. Actions are Start, Pause, Resume, Cancel, Finish. | Narrow command shape, not a typed multi-property model or complete transition graph. |
 | `crates/cavetto-gpui-host-renderer/src/host_state.rs` | `AnimationTrackRuntime` stores command, `started_at`, and paused state. | Stored track state does not prove the motion is sampled and applied to final rendered properties. |
 | `crates/cavetto-gpui-host-renderer/src/host_state.rs` | `sync_with_scene()` reinserts observed tracks with `started_at = now`; `render_scene_tree()` calls this reconciliation. | Repeated reconciliation can reset a running track's start time. Reconciliation must preserve unchanged active state and only create/retarget when its descriptor or lifecycle changes. |
+| `tools/build.mjs` | Existing build uses Svelte compilation, a Solid Babel transform, and esbuild bundling; development sourcemaps are inline while release sourcemaps are disabled. No Motion Build Pass is present in the inspected file. | Motion validation/lowering belongs inside this build pipeline, and release diagnostics need a private source-map/debug-symbol sidecar strategy if source-level repair is required. |
+| `shared/scene.js` | `emitAnimation()` emits a Scene animation command containing one property, scalar from/to values, duration, and easing. | Current authoring output is a narrow transport command, not a semantic authoring API or compiled Motion graph. |
 | `crates/cavetto-gpui-host-renderer/src/renderer.rs` | The inspected renderer synchronizes HostState and builds GPUI elements; the initial audit did not identify a complete sampler-to-effective-property-to-frame path. | M0 must trace and verify the complete execution path before adding inspection commands. |
 | `crates/cavetto-dev-runtime/src/scenario.rs` | Scenario steps are generic UI actions and assertions cover general UI/application outcomes. No motion-specific clock, gesture trajectory, or continuity assertions were identified. | Extend the existing Scenario IR/Test Control instead of creating a motion runner. |
 | `crates/cavetto-dev-cli/src/main.rs` | The current command enum has no Motion command group. | Add Motion under `cavetto-dev` after Dev Runtime operations exist. |
@@ -407,6 +457,9 @@ Keep expected behavior, actual declarations, engine state, final presentation, a
 | `MotionSpec` | Expected behavior, measurable constraints, tolerances, sampling plan | Test/DevTools input |
 | `MotionDescriptor` | Semantic transition, owner, trigger, source, targets, track graph | Application/framework adapter |
 | `MotionTrackDescriptor` | Property channel, driver, model, dependencies, interruption policy | Motion declaration |
+| `MotionAuthoringSource` | Agent-editable declarations stored beside application code and resources | Application project |
+| `MotionIR` | Versioned, typed, serializable semantic representation retaining high-level transition meaning, bindings, dependencies, capability requirements, and source-map identity | Existing project Build Toolchain |
+| `MotionProgram` | Validated/optimized Runtime execution representation packaged in the application Build Artifact | Application Build Artifact |
 | `MotionGraph` | Queryable view of transitions, tracks, dependencies, targets, property ownership | Derived from descriptors and Runtime state |
 | `MotionSnapshot` | Actual value, progress, velocity, lifecycle, and clock position at a sample point | Motion Runtime |
 | `MotionTrace` | Ordered lifecycle/input/retarget/interruption events and selected causal samples | Runtime Evidence Collector |
@@ -423,9 +476,12 @@ Each motion/track needs:
 - Generation-scoped `scene_node_id` and `app_generation`; raw node IDs are not stable across generations.
 - Group and dependency edges.
 - `source_location` (file and symbol/range) when source mapping is available.
+- Build Artifact digest, Motion IR node identity, and Motion Program instruction/track identity.
 - Clock, run/session, Scene revision, and frame identity on observations.
 
-An Agent must be able to navigate from an observed track to its declaration and owner. Missing source mapping must be explicit.
+The source map must bridge application source → MotionDescriptor/MotionTrackDescriptor → Motion IR → Motion Program → Runtime motion/track instance. It is bound to the immutable Build Artifact and App Generation. Development builds can expose source maps directly; optimized builds may use private sidecar debug symbols keyed by artifact digest. Do not require publishing application source to end users.
+
+An Agent must be able to navigate from an observed track to its declaration and owner. Missing, stripped, ambiguous, or unavailable source mapping must be explicit.
 
 ### 6.2 Typed values and property channels
 
@@ -896,6 +952,9 @@ Validate representative archetypes on supported desktop, mobile, and Web targets
 
 ## 14. Non-goals and constraints
 
+- Do not create a standalone Motion project/workspace, Motion application package lifecycle, separate Motion build service, or Motion-only preview Runtime. Authoring source belongs to the application; compiled programs belong to the application Build Artifact.
+- Do not move application compilation or source mutation into Cavetto Dev Runtime. The project Build Toolchain owns build passes; Dev Runtime owns live application control and diagnostics.
+
 - Do not make a third-party JavaScript animation library the authoritative Runtime engine.
 - Do not make screenshot recognition the only way to understand or test motion.
 - Do not add a second application UI tree, framework runtime, animation scheduler, Scenario Runner, trace bus, or evidence database.
@@ -907,7 +966,28 @@ Validate representative archetypes on supported desktop, mobile, and Web targets
 - Do not claim platform support or GPU presentation latency without target-specific evidence.
 - Do not silently downgrade unsupported effects, transforms, snapshots, or platform transition capabilities.
 
-## 15. Decision summary
+## 15. Research references and adopted lessons
+
+These references inform the architecture; they are not dependencies approved for direct inclusion in Cavetto Runtime.
+
+| Reference | Verified capability | Adopted architectural lesson |
+|---|---|---|
+| [Rive CLI overview](https://github.com/rive-app/rive-docs/blob/main/cli/overview.mdx) and [Rive for AI agents](https://rive.app/agents) | Text-based RML authoring, CLI compilation, inspection, no-window frame capture, simulated input/data, script tests, and CI integration | Agent-authored source, deterministic build artifacts, inspectable outputs, and tests belong in one development pipeline. Rive remains an optional graphical-asset runtime, not Cavetto's UI-transition engine. |
+| [Figma Motion timeline](https://help.figma.com/hc/en-us/articles/41405906446999-Use-the-Figma-Motion-timeline), [Figma Motion handoff](https://help.figma.com/hc/en-us/articles/41296356954263-Hand-off-animations-to-development) | Keyframes, timeline/playhead, easing/timing variables, reusable animated components, and MCP-delivered animation context; Figma Motion is documented as open beta | Preserve high-level keyframe/timeline semantics and design references in authoring/IR; do not require a GUI editor inside Cavetto. |
+| [Anime.js Timeline](https://animejs.com/documentation/timeline) | Timelines synchronize animations, timers, callbacks, labels, and relative positions | Use explicit timeline coordinates and reusable composition semantics rather than unrelated node-local scalar tracks. |
+| [GSAP Flip](https://gsap.com/docs/v3/Plugins/Flip/) | First/Last/Invert/Play; geometry snapshots; nested transforms; multiple elements; interruption handling | Layout transitions require source/target layout capture, coordinate-aware inverse presentation, and session-level ownership. |
+| [React Native Reanimated Worklets](https://docs.swmansion.com/react-native-reanimated/docs/guides/worklets/) | Worklets are transformed into serializable objects and run on the UI Runtime to calculate view styles/react to events | Keep high-frequency evaluation close to the Host/render thread; do not route every animation frame through framework renders or cross-runtime RPC. |
+| [Flutter WidgetTester.pump](https://api.flutter.dev/flutter/flutter_test/WidgetTester/pump.html) | A duration advances FakeAsync time and triggers a frame; live mode uses real delay | Reuse one controlled Runtime clock and explicit frame-step barriers for deterministic tests, while keeping real-time performance tests separate. |
+| [Android predictive back](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture) | Compose exposes a progress stream for custom animations; callbacks can change whether system predictive animations run | Model system-owned versus app-owned gesture control explicitly. A framework must not assume it can always replace OS navigation motion. |
+| [Figma animation export limitations](https://help.figma.com/hc/en-us/articles/41307983648407-Export-animations-from-Figma) | Lottie export does not preserve all shader/video/gradient/glass behavior | Import/export adapters must perform capability checks and report semantic loss; an exported preview file is not proof of Runtime equivalence. |
+
+## 16. Decision summary
+
+- The application build pipeline statically validates Motion definitions and emits a versioned Motion IR/Program within the same immutable Build Artifact as the app bundle.
+- Motion Program, application bundle, assets, manifest, source/debug mappings, and App Generation remain bound to one artifact identity; no independent Motion activation lifecycle exists.
+- The Agent can trace an actual Runtime track to its source declaration through Build Artifact-bound source mapping, then rebuild/update/replay through the existing project and DevTools toolchain.
+- Dynamic geometry, input trajectories, and live renderer capability are resolved at Runtime, not baked into the Motion Program.
+
 
 1. Motion Engine belongs to Cavetto Runtime; inspection/control belong to Cavetto Dev Runtime through the existing DevTools control plane.
 2. The platform-independent engine is the proposed \`cavetto-motion\` component. It does not depend on GPUI, Hermes, a framework, CLI, or Dev Runtime.
