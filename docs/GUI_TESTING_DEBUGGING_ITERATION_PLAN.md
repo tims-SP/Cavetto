@@ -1,6 +1,6 @@
 # GUI Testing, Debugging and Iterative Development Plan
 
-- **Status:** Accepted plan; implementation not started by this document
+- **Status:** Accepted testing contract; current implementation and verification are tracked in docs/product/catalog.json
 - **Version:** 0.3
 - **Scope:** Agent-controlled testing, inspection, debugging and iterative development of GPUI-hosted framework applications
 - **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
@@ -9,6 +9,8 @@
 - **Implementation plan:** [Agent GUI Runtime Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Operating guide:** [Iterative Testing and Debugging](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Remote transport:** [Remote Debugging Design](./REMOTE_DEBUGGING_DESIGN.md)
+- **Deterministic replay:** [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
+- **Coverage:** [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
 
 ## 1. Goal
 
@@ -343,3 +345,28 @@ Scenario promotion starts with 20 consecutive successful replays in the same con
 This document records the accepted plan only. It does not mean Host Renderer, bidirectional event bridge, Rust Development Runtime, CLI, MCP server, Test Control, Trace, Scenario or interactive Hermes debugger have been implemented.
 
 Existing G1-G5 platform/benchmark acceptance remains separate. Existing D0 Hermes scope-debugger source/API audit and execution plan remain separate. The first implementation task is to align the P0 Host Contract with the core identity, revision and operation-receipt model (alongside `D0`), execute the minimal Solid Host render/input vertical slice (`P1 + P2`), and immediately stand up the CLI + Debug self-hosting spine (`P5/P6/D1–D5/D8`). Persistent evidence identity, per-process writer ownership and DB0–DB5 phase mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md).
+
+## 12. Deterministic reproduction and historical inspection
+
+Use [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md) for the execution reproduction contract.
+
+Keep the following claims separate:
+
+- **Trace:** causal history that explains what was observed; it is not sufficient to recreate execution.
+- **Recording:** immutable ordered non-deterministic inputs bound to an exact Build Artifact and execution environment.
+- **Replay Run:** a fresh execution supplied with the Recording inputs; replay may be identical, diverged, partial, unsupported or infrastructure-failed.
+- **Scenario:** an independent test definition with preconditions, operations, assertions, evidence and cleanup.
+
+The first replay implementation re-executes the same HBC in a fresh Hermes Runtime and supplies captured results at registered boundaries. It does not replay a saved Redux Action list, call framework callbacks directly, or repeat real network/storage/native side effects. GPUI input assertions continue through the real Host path.
+
+Historical navigation initially uses logical Recording sequence cursors and re-execution from the origin or a proven checkpoint. It does not promise CPU instruction reverse-execution or arbitrary VM restore. At a supported pause, use the existing Inspector and Hermes Debugger capabilities to inspect actual available values.
+
+## 13. Behavior coverage and generated test cases
+
+Use [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md) for Coverage Ledger semantics and tool integration.
+
+Coverage is scoped by behavior, dimension and target profile. A behavior that executed without an independent assertion remains `executed`, not verified. Passing assertions with required evidence committed become `evidenced`; unsupported, failed, inconclusive or blocked outcomes remain distinct.
+
+Property-based/model-based tests, async scheduling permutations, Mutation Testing and pairwise environment combinations run through language-native test/CI tooling and the Test SDK where a live Runtime is necessary. They do not create an in-Hermes test runner.
+
+The first-party Redux Toolkit adapter contributes bounded Action/State/effect observations and replay checkpoints through the existing Debug Provider and Evidence Collector. Redux is the first-party application-state convention, not a replacement for each UI framework's native reactivity and not a Dev Runtime dependency.
