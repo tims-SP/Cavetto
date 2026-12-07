@@ -49,55 +49,119 @@ The repository-wide Clean Break rename is a separate, unfinished repository work
 
 ## 3. Architecture and data flow
 
+### 3.1 Three separate scenes
+
+The architecture separates the application's logical UI, the current motion presentation, and final GPUI rendering. These are different responsibilities, not three competing UI trees.
+
 ~~~text
-Cavetto Design System
-  motion principles / tokens / recipes
-                 |
-                 v
-Application + Framework Adapter
-  semantic motion declarations and trigger context
-                 |
-                 v
-Cavetto Runtime: cavetto-motion
-  Clock -> Drivers -> Motion Models -> Sampler
-                    -> Property Mixer
-                    -> Effective Presentation State
-                 |
-                 v
-Cavetto GPUI Host Renderer
-  layout / prepaint / paint / hit-test geometry
-                 |
-                 v
-             Actual Frame
-                 |
-       +---------+----------+
-       |                    |
-       v                    v
-Presentation Snapshot   Frame Evidence
-       |                    |
-       +---------+----------+
-                 |
-                 v
-Cavetto Dev Runtime
-  Motion Graph / Inspector / Controller / Evaluator
-                 |
-       +---------+----------+
-       |                    |
-       v                    v
-cavetto-dev motion       MCP / Test SDK
-       |
-       v
-Existing Scenario + Evidence Collector + SQLite Evidence Store
+Logical UI Scene
+  component/framework ownership
+  semantic state and target layout
+            |
+            | stable motion declarations / node registration
+            v
+Window Motion Domain
+  identity registry / scopes / transition sessions
+            |
+            +--------------------+
+            |                    |
+            v                    v
+Layout Transition Engine    Motion Runtime
+  old/target snapshots       drivers / graph / solvers
+  coordinate resolution     controllers / composition
+  lookahead / FLIP           mixer / lifecycle
+            |                    |
+            +---------+----------+
+                      |
+                      v
+             Effective Presentation
+                      |
+                      v
+               Presentation Scene
+  ordinary GPUI node references + temporary presentation proxies
+  transition groups / clips / transforms / effects / z-order
+                      |
+                      v
+             Cavetto GPUI Host Renderer
+       layout / prepaint / hit-test / paint / composite
+                      |
+                      v
+                 Actual Frame
+                      |
+          +-----------+-----------+
+          |                       |
+          v                       v
+ Presentation Snapshot       Frame Evidence
+          |                       |
+          +-----------+-----------+
+                      |
+                      v
+              Cavetto Dev Runtime
+       inspect / control / replay / evaluate
+                      |
+                      v
+ Existing Scenario + Evidence Collector + SQLite Evidence Store
 ~~~
 
-Ownership constraints:
+**Logical UI Scene** is the application's authoritative component and semantic structure. Framework adapters create, update, and remove logical nodes. Business state and target layout belong here.
+
+**Motion Domain** is a Window-level coordination boundary. It maintains stable motion identity, scoped matching, active Transition Sessions, and references to logical nodes. It is not owned by Navigator, a page, a component, or a framework adapter.
+
+**Presentation Scene** is a render-oriented projection assembled for a frame. It contains references to ordinary GPUI-rendered content plus temporary presentation proxies for content that must move independently of its original logical node.
+
+Presentation Scene is **not a second UI tree**:
+- It does not own component reconciliation, application state, or independent layout semantics.
+- It does not duplicate every logical node.
+- Ordinary nodes are referenced or mapped into presentation entries.
+- Temporary proxy entries exist only when a transition needs independent presentation or lifetime.
+- Its values are derived from the Logical UI Scene, Motion Runtime, layout snapshots, and renderer resources.
+
+The Presentation Scene exists so that an element, subtree, or page surface can remain visible while its original logical node moves, changes parent, or is removed.
+
+**Render output** is owned by the GPUI Host Renderer, the only authoritative path that turns Presentation Scene entries into actual frames. Motion calculations or debug snapshots alone do not prove that the Host applied the intended result.
+
+### 3.2 Runtime ownership and boundaries
+
+| Area | Owner | Responsibility |
+|---|---|---|
+| Motion semantics and product policy | Cavetto Design System | Motion principles, reduced-motion behavior, semantic tokens, platform adaptation |
+| Platform-independent motion model | Cavetto Runtime / proposed \`cavetto-motion\` | Typed values, graph, drivers, solvers, composition, mixing, lifecycle |
+| Window coordination and transition lifecycle | Cavetto GPUI Host Renderer integration | Motion Domain registry, layout snapshots, Transition Sessions, presentation proxies |
+| Actual GPUI presentation | Cavetto GPUI Host Renderer | Layout integration, transforms, clips, effects, hit testing, paint/composition, frame identity |
+| Platform input integration | GPUI platform backends / Cavetto adapters | Touch, pointer, system transition progress, OS gesture ownership |
+| Inspection and control | Cavetto Dev Runtime | Motion Graph, snapshots, source mapping, clock/input control, trace, replay, evaluation |
+| Test execution | Existing Test Control and Scenario facilities | Fixtures, virtual clock, timestamped input replay, assertions |
+| Evidence | Existing Runtime Evidence Collector and Evidence Store | Correlated events, bounded samples, frame references, evaluations, artifacts |
+
+The proposed \`cavetto-motion\` remains platform-independent. It must not depend on GPUI, Hermes, a particular UI framework, Dev Runtime, CLI, or MCP. It defines the model and evaluates motion values. The GPUI integration owns node discovery, coordinate/renderer integration, proxy presentation, and final application of those values.
+
+Motion Domain and Presentation Scene are Host coordination/presentation concepts. They must not force GPUI-specific types into the platform-independent motion core.
+
+### 3.3 Execution flow
+
+1. Framework adapters commit the new logical state and declare the semantic transition, participants, drivers, and target properties.
+2. Motion Domain resolves stable participant identities without requiring a shared component parent or Navigator Route.
+3. Layout Transition Engine captures source geometry, obtains the target layout, resolves coordinate spaces, and produces target snapshots.
+4. Transition Coordinator creates a Transition Session and chooses the presentation strategy for each participant.
+5. Motion Runtime evaluates the graph using active drivers, models, and inputs.
+6. Property Mixer produces one deterministic effective value per target property channel.
+7. Presentation Scene assembly maps effective values to ordinary nodes and creates temporary proxies where necessary.
+8. GPUI Host applies layout-affecting values at the appropriate layout stage and presentation-only values at the appropriate prepaint/paint/composition stage.
+9. Hit testing uses the same effective presentation geometry as rendering, subject to the declared interaction ownership policy.
+10. Host emits frame-correlated presentation observations. Dev Runtime observes or controls the same Motion Runtime; it never runs a mirrored engine.
+
+### 3.4 Non-negotiable ownership constraints
 
 1. Cavetto Runtime owns motion correctness and executes motion in production and development builds. Motion must not require DevTools.
-2. Framework adapters declare motion intent, targets, triggers, and owners; they must not run competing hidden animation algorithms for host-controlled properties.
-3. Cavetto GPUI Host Renderer is the authoritative GPUI presentation path. A debug preview or summary renderer is not evidence that the real Host Renderer applied a motion.
-4. Cavetto Dev Runtime observes and controls the same Runtime engine; it does not mirror animation state in a second implementation.
-5. CLI, MCP, and Test SDK share the same versioned Dev Runtime protocol, validation, permissions, leases, receipts, and evidence references.
-6. Motion events and samples use the existing Runtime Evidence Collector. Do not add a Motion-only bus or database.
+2. Framework adapters declare intent, identities, targets, and triggers; they must not run hidden competing animation algorithms for Host-controlled properties.
+3. Logical application state and target layout are not overwritten with per-frame presentation samples.
+4. Motion Runtime owns time-dependent calculations and lifecycle state; the GPUI Host owns how effective presentation is applied to the actual renderer.
+5. A Transition Session may outlive any participating logical node, but it must not keep obsolete application components alive merely to preserve a visual transition.
+6. Presentation Scene is derived and frame-scoped. It is not a second retained application UI tree or another source of truth.
+7. CLI, MCP, and Test SDK reuse the existing Dev Runtime protocol, validation, permissions, leases, receipts, and evidence references.
+8. Motion events and samples use the existing Runtime Evidence Collector. Do not add a Motion-only bus or database.
+9. A frame that was not actually rendered cannot be reported as a successful Host presentation.
+10. Unsupported platform or compositor capabilities fail explicitly or use a declared fallback; they must not be silently simulated by a different semantic operation.
 
 ## 4. Existing repository baseline and gaps
 
@@ -118,55 +182,221 @@ These findings are a starting audit, not a claim that every call site has been e
 
 ## 5. Hard-case architecture validation
 
-Do not freeze the architecture after testing only a simple opacity tween. The following are architecture stress tests: the model, Host boundary, interruption rules, clock, and observation contract must all be capable of expressing them.
+Architecture is designed against difficult cases first. A simple opacity Tween is not an adequate architecture test. The cases below are capability requirements, not an implementation priority list.
 
-### 5.1 Shared-element / Hero transition
+The architecture must express each case without adding a special-purpose parallel animation engine or making the core depend on a specific navigation, component, or framework abstraction.
 
-A source element in one component/page transitions into a corresponding destination element, potentially across page ownership and Scene subtree lifetimes.
+### 5.1 Shared Element / Hero across arbitrary components
 
-Required capabilities:
-
-- Stable shared-element identity independent of ephemeral Scene node IDs.
-- Source and destination geometry snapshots in declared coordinate spaces.
-- A transition-owned flight/presentation layer that can outlive either original subtree.
-- Interpolation of position, size, transform, corner geometry, clipping, and content presentation.
-- Explicit z-order, hit-test ownership, and handoff at completion/cancellation.
-- A traceable record of source, destination, transition owner, and handoff frame.
-
-A normal node-local track is insufficient for the complete lifecycle.
-
-### 5.2 Interactive edge-back / gesture-driven transition
-
-The transition is driven by pointer/touch input, not elapsed time alone.
+A source element and destination element may belong to unrelated components, different subtrees, different pages, or different framework owners.
 
 Required capabilities:
+- Stable identity independent of ephemeral Scene node IDs, component instances, or Navigator Route IDs.
+- Window-level Motion Domain with explicit namespace, key, instance identity, and optional nested scope.
+- Source and destination geometry snapshots in explicit coordinate spaces.
+- A transition-owned presentation proxy that can outlive either original logical node.
+- Interpolation of bounds, transform, corner geometry, clipping, opacity, content, and z-order.
+- Source/destination visibility suppression and explicit handoff at completion or cancellation.
+- A policy for duplicate keys, missing sources, missing targets, virtualized nodes, and nodes destroyed mid-transition.
+- Traceable matching and handoff events.
 
-- Pointer capture and normalized gesture trajectory.
-- Progress driven by displacement, with velocity available for completion decisions.
-- Distinct commit and cancel outcomes.
-- Cancel/reversal beginning from the current presentation state.
-- Interruption/handoff without position or velocity discontinuity.
-- Explicit OS ownership and system-reserved gesture boundaries. Cavetto must not assume it can intercept a gesture owned by the operating system.
+A node-local animation track and a Route-scoped Hero registry are insufficient as the general model.
 
-A deterministic Host-injected gesture test does not replace physical-device OS gesture acceptance.
+### 5.2 Shared Bounds and Container Transform
 
-### 5.3 Spring interruption and retargeting
+Two different contents may share a changing visual container, such as a card expanding into a detail surface, a search field expanding into results, or a Bottom Sheet becoming full-screen.
 
-A running spring receives a new destination before settling. Preserve current value and velocity, define the target handoff, and emit a traceable retarget event. Do not restart from the original source or silently drop velocity.
+Required capabilities:
+- Shared container geometry separate from shared content identity.
+- Container bounds, corner radii, clip, shadow, and background interpolation.
+- Independent source-content exit and target-content enter policies.
+- Nested child transitions with independent timing and curves.
+- Gesture-driven partial expansion and reversal.
+- Optional background dimming, blur, and material effects when the renderer supports them.
 
-### 5.4 Additional required model coverage
+Shared Element and Shared Bounds are separate semantic transition modes. Container Transform composes shared bounds with content and child transitions; it is not just a larger Hero.
 
-Also validate:
+### 5.3 Interactive navigation and predictive back
 
-- Layout/FLIP transitions using before/after geometry and layout invalidation.
-- Scroll-linked and continuously input-driven motion.
-- Parallel, sequential, staggered, and nested multi-track transitions.
-- Navigation enter/exit transitions with overlapping lifetimes.
-- Morphing, 2D/3D transforms, clipping, masks, color, and opacity where supported by the Host.
-- Competing tracks targeting one property, with explicit ownership/composition semantics.
-- Reduce Motion and platform-specific motion policy without changing semantic task outcomes.
+Examples include iOS edge-back, Android Predictive Back, in-app navigation, and interactive modal dismissal.
 
-M0 produces a feasibility matrix per archetype: required data, driver, lifecycle, Host capabilities, replay method, evidence, and platform limitations. Resolve architecture-level blockers before freezing the model.
+Required capabilities:
+- A page/surface can participate as a transition group, not only as individual nodes.
+- Outgoing and incoming surfaces can coexist in Presentation Scene during the transition.
+- Gesture displacement maps to normalized transition progress.
+- Velocity is available for commit/cancel decisions.
+- Commit and cancel are distinct terminal outcomes.
+- A cancelled transition returns to the current logical destination without a visual jump.
+- Reversal, interruption, and a new navigation request can be handled by the existing session lifecycle.
+- System-owned gesture boundaries and platform callbacks remain explicit. Cavetto must not claim ownership of OS-reserved gestures.
+
+A deterministic Host-injected gesture test does not replace validation of actual OS gesture acceptance on physical devices.
+
+### 5.4 Layout change, reflow, and virtualization
+
+Examples include Grid/List conversion, reorder, insert/remove, responsive reflow, expanding sidebars, and list virtualization.
+
+Required capabilities:
+- Before/after layout snapshots.
+- Target layout measurement or lookahead.
+- Stable node identity across layout revisions.
+- Coordinate-space conversion, including ancestor transforms.
+- A distinction between layout-affecting animation and presentation-only compensation.
+- FLIP/inverse-transform presentation for cases where final layout can be computed first.
+- Continuous relayout for cases where the real layout itself must evolve.
+- Snapshot/resource fallback when a virtualized source node is removed.
+- Explicit behavior when a target is not mounted or cannot yet be measured.
+
+Do not animate layout by blindly applying visual transforms where sibling layout must also change. Do not force a full layout pass every frame where presentation-only compensation is sufficient.
+
+### 5.5 Scroll physics and nested scroll handoff
+
+Examples include iOS rubber-banding, Android nested scroll, collapsing headers, pull-to-refresh, snapping, and scroll-linked parallax.
+
+Required capabilities:
+- Direct user-offset physics.
+- Boundary condition and overscroll policy.
+- Fling/friction simulation and spring-back.
+- Carried momentum where applicable.
+- Scroll delta consumption and propagation.
+- Nested pre-scroll/post-scroll and pre-fling/post-fling coordination.
+- Velocity handoff when one scroll container reaches a boundary.
+- Scroll-linked properties driven from actual scroll position.
+- Distinct handling for touch, wheel, and trackpad event sources.
+
+A free-fling simulation alone is not a complete scroll architecture.
+
+### 5.6 Multi-touch and gesture arbitration
+
+Examples include simultaneous pan/pinch/rotate, drag between containers, card tilt, and nested gesture surfaces.
+
+Required capabilities:
+- Pointer/touch identity and capture.
+- Gesture recognizer arbitration and explicit priority/failure relationships.
+- Multiple pointers and combined gesture values.
+- Coordinate conversion across transformed surfaces.
+- Velocity tracking per relevant degree of freedom.
+- Cancellation and ownership handoff.
+- Interaction policy for moving transition proxies.
+
+The Motion Runtime consumes normalized inputs. Platform backends and the Host input coordinator own event capture, recognition, and OS integration.
+
+### 5.7 Retargeting, interruption, and overlapping transitions
+
+Examples include reversing a page transition mid-gesture, changing a spring target while moving, starting another transition before the previous one settles, or removing a transition participant.
+
+Required capabilities:
+- Current value and velocity are first-class runtime state.
+- Explicit Replace, Reverse, Retarget, ContinueVelocity, Blend, Freeze, and Cancel policies where meaningful.
+- Session-level and property-level interruption rules.
+- Atomic property ownership handoff.
+- No implicit last-writer-wins behavior.
+- Safe cleanup of stale participants and proxies.
+- Deterministic terminal state and trace events.
+
+### 5.8 Multi-object choreography and state-driven motion
+
+Examples include a complete media-player expansion, coordinated page enter/exit, interactive onboarding, and layered Rive-like state-driven UI.
+
+Required capabilities:
+- Nested Motion Graphs.
+- Sequence, parallel, delay, stagger, dependencies, loops, and nested groups.
+- State machines with typed inputs and guarded transitions.
+- Multiple independent state layers where appropriate.
+- Blend states and explicit blending rules.
+- One shared progress input driving multiple tracks with different mappings.
+- Independent tracks that can continue or be interrupted without resetting unrelated tracks.
+
+A State Machine is a controller/composer, not a replacement for interpolation and physics solvers.
+
+### 5.9 Shape, path, mask, and reveal transitions
+
+Examples include icon morphs, circle-to-rounded-rectangle transitions, SVG path morphing, radial reveal, liquid/shape transitions, and animated clipping.
+
+Required capabilities:
+- Typed path/shape representation.
+- Path compatibility/topology validation.
+- Explicit path correspondence or resampling strategy for compatible morphs.
+- Clip and mask coordinate spaces.
+- Nested clipping and reveal composition.
+- Deterministic behavior for incompatible paths: declared cross-fade, replacement, or unsupported result rather than fabricated interpolation.
+
+### 5.10 2D/3D spatial transitions
+
+Examples include card flips, perspective carousels, depth-based navigation, layered parallax, and spatial window movement.
+
+Required capabilities:
+- Transform decomposition and composition.
+- Transform origin and parent/child transform propagation.
+- 3D transform, perspective/camera parameters, and depth ordering where renderer capabilities permit.
+- Consistent hit testing under the supported transform model.
+- Explicit unsupported/fallback behavior on renderers without the required 3D path.
+
+### 5.11 Material and compositor effects
+
+Examples include backdrop blur, glass-like surfaces, blur/dim transitions, color matrix changes, gradients, shadows, and blend modes.
+
+Required capabilities:
+- Typed effect properties and grouping.
+- Correct effect order and clip interaction.
+- Backdrop sampling semantics.
+- Renderer capability declaration.
+- Bounded resource/layer allocation and predictable fallback.
+- Frame scheduling and invalidation for animated effects.
+
+A Motion property being expressible does not prove every GPUI backend can render it. Renderer support must be independently verified.
+
+### 5.12 Text and content transitions
+
+Examples include numeric text changes, title replacement, font-size/weight changes, line reflow, glyph effects, and symbol animation.
+
+Required capabilities:
+- Distinguish text-layout properties from glyph/presentation effects.
+- Re-layout when font metrics or content changes require it.
+- Stable semantic identity for content continuity.
+- Explicit policy for incompatible text/glyph structures.
+- Correct accessibility and selection semantics during temporary presentation.
+
+### 5.13 Adaptive and system-integrated transitions
+
+Examples include window resizing, orientation changes, fold/unfold, keyboard/IME appearance, safe-area updates, and platform-controlled navigation transitions.
+
+Required capabilities:
+- New target layout snapshots after environment changes.
+- Retargeting without presentation jumps.
+- Platform adapters for system progress and completion/cancellation callbacks.
+- Explicit distinction between app-controlled and OS-controlled animation.
+- Capability reporting for each platform/backend.
+- Reduced-motion adaptation without changing the semantic outcome.
+
+### 5.14 Architecture stress matrix
+
+The following matrix is the minimum architecture acceptance set. It is not ordered by implementation priority.
+
+| ID | Stress case | Required architecture |
+|---|---|---|
+| H01 | Shared element between unrelated components | Motion Domain, stable identity, transition proxy |
+| H02 | Shared element across page replacement | Session-owned lifetime, source/target snapshots, handoff |
+| H03 | Apple Music-style multi-element expansion | Transition group, shared progress, nested composition |
+| H04 | Interactive iOS edge-back | Gesture driver, page surfaces, commit/cancel, velocity handoff |
+| H05 | Android Predictive Back | Platform progress adapter, OS ownership boundary |
+| H06 | Bottom Sheet drag/expand/dismiss | Direct manipulation, physics, nested-scroll arbitration |
+| H07 | Grid/List reflow and reorder | Layout snapshots, stable identity, FLIP/lookahead |
+| H08 | Nested scroll with collapsing header | Delta consumption and velocity handoff |
+| H09 | Multi-touch pan/pinch/rotate | Gesture arbitration and multi-pointer input |
+| H10 | Spring target changes mid-flight | Retargetable simulation and velocity continuity |
+| H11 | Multiple animations write related properties | Typed channels and explicit mixer rules |
+| H12 | Path morph and radial reveal | Shape/path model, mask and clip pipeline |
+| H13 | 3D card/spatial transition | Transform3D, perspective, depth and hit-test policy |
+| H14 | Blur/glass/material transition | Effect graph and backend capability contract |
+| H15 | Text and number transition with reflow | Text layout/presentation separation |
+| H16 | Window resize/orientation during a transition | Environment retarget and layout snapshots |
+| H17 | Virtualized source removed during Hero | Snapshot/resource proxy and stable identity |
+| H18 | A second transition starts before the first ends | Session interruption and participant handoff |
+| H19 | Gesture, state machine, and timeline affect one element | Shared graph, drivers, typed mixer, ownership |
+| H20 | Reduced-motion preference during navigation | Motion policy that preserves semantic navigation |
+
+M0 must produce a feasibility record for every row: participant type, required geometry/data, driver, property channels, lifecycle, Host stage, renderer capability, replay method, expected evidence, and platform limitation. An unresolved architecture-level blocker must be resolved or documented as an explicit unsupported capability before the core contract is frozen.
 
 ## 6. Core motion model
 
@@ -245,44 +475,223 @@ The property mixer owns the final value for each supported presentation channel.
 
 Base Scene value and effective animated presentation value are distinct. Sampling must not create a framework Scene mutation/Scene revision for every animation tick.
 
+### 6.5 Motion Domain and stable identity
+
+Motion identity must be independent of component instance identity, raw Scene node IDs, and Navigator Route IDs.
+
+Conceptual identity fields:
+- Domain/window identity.
+- Namespace.
+- Stable semantic key.
+- Optional repeated-instance key.
+- Generation-scoped logical node handle.
+- Source mapping and owner, when available.
+
+The Host-side Motion Domain registry resolves a stable semantic key to currently mounted logical participant(s). A key must not silently resolve to multiple ambiguous participants. Duplicate resolution requires an explicit instance key or deterministic matching policy.
+
+Nested scopes narrow matching but do not change the identity format. Default matching is Window-local. Cross-Window matching requires an explicit compositor/platform capability and is outside the default contract.
+
+### 6.6 Transition Session and participant types
+
+A Transition Session owns the lifetime of one semantic transition, independently of the lifetime of its logical participants.
+
+A session can contain:
+- A single element.
+- Multiple shared elements.
+- A subtree or container.
+- A page/surface group.
+- A renderer resource such as an image or vector asset.
+
+Each participant records stable motion identity and node generation, source/target snapshots, presentation strategy, property bindings, visibility/hit-test/accessibility handoff policy, and resource cleanup behavior.
+
+Session lifecycle is explicit: created, prepared, running, settling, committed, cancelled, failed. Terminal states release session-owned resources exactly once.
+
+### 6.7 Presentation Proxy model
+
+A Presentation Proxy is a temporary render participant that is not required to remain attached to its original logical node.
+
+| Strategy | Meaning | Typical use |
+|---|---|---|
+| Live Proxy | References live renderable content without moving/reparenting the logical component | Dynamic controls or content that must keep updating |
+| Snapshot Proxy | Presents a captured render snapshot | A complex subtree whose original lifetime may end |
+| Resource Proxy | Presents an existing image, texture, vector, or other renderer resource | Covers, icons, images, vector assets |
+
+A proxy declares coordinate space, effective transform, clip chain, corner geometry, opacity, z-order, input ownership, accessibility semantics, and cleanup/handoff policy.
+
+Do not assume snapshot capture is supported for every GPUI element/backend. Unsupported capture must fail explicitly or use a declared live/resource fallback. A proxy is a Presentation Scene entry, not a new application component and not a second UI subtree.
+
+### 6.8 Layout snapshots and coordinate spaces
+
+A Rect alone is insufficient for cross-component transitions. A LayoutSnapshot should contain, where available:
+- Generation-scoped node identity and layout revision.
+- Local bounds and Window-space bounds.
+- Local-to-parent and local-to-Window transform.
+- Ancestor transform context.
+- Effective clip chain and corner geometry.
+- Z-order/stacking context.
+- Relevant opacity and visibility.
+- Optional text/image/resource geometry needed by the transition.
+
+Snapshots declare units and coordinate spaces. Physical pixels, device-independent logical units, and normalized transition progress must not be mixed implicitly.
+
+Source and target geometry are captured at defined Host layout barriers. If a target does not yet exist, the caller must request a target layout/materialization phase or provide an explicitly estimated target; the Runtime must not invent geometry.
+
+### 6.9 Presentation and layout property semantics
+
+Keep three values distinct:
+- Base logical value: the value committed by the application/framework.
+- Target layout value: the geometry/layout result that the application intends to reach.
+- Effective presentation value: the value currently shown after motion evaluation and mixing.
+
+Property channels are classified by their effect:
+- Layout-affecting: width, height, flex basis, constraints, layout position.
+- Presentation transform: translation, scale, rotation, skew, transform origin.
+- Paint/compositor: opacity, color, shadow, blur, blend mode.
+- Geometry/clip: bounds, corner radii, clip path, mask.
+- Spatial: 3D transform, perspective, depth.
+- Content-specific: text/glyph, path morph, asset progress.
+
+The Host selects a valid application stage for each class. A transform-only transition must not mutate target layout. A real layout animation must update layout according to its declared mode; it must not pretend a paint transform moved siblings.
+
+### 6.10 Continuous motion state and transform semantics
+
+For continuously evolving properties, the Runtime preserves the meaningful handoff state: current value, current velocity when defined, current target, active driver/model, logical time, and lifecycle. Not every property has meaningful velocity; discrete/content changes use explicit transition policies.
+
+Transform interpolation must not blindly interpolate matrix elements if that can produce invalid rotation/scale behavior. Prefer decomposition into translation, rotation, scale, skew, and perspective when supported. Path morph validates topology/correspondence; incompatible paths use a declared fallback rather than fabricated interpolation.
+
 ## 7. Runtime execution and GPUI presentation
 
+### 7.1 Frame pipeline
+
 ~~~text
-Committed Scene / Semantic Motion Declaration
-                  |
-                  v
-          Motion Descriptor
-                  |
-                  v
-          Driver + Motion Model
-                  |
-                  v
-            Clock / Input
-                  |
-                  v
-             Sampler
-                  |
-                  v
-           Property Mixer
-                  |
-                  v
-     Effective Presentation State
-                  |
-                  v
-       Host Layout / Prepaint / Paint
-                  |
-                  v
-             Actual Frame
+Framework / Application
+  logical state + MotionDescriptor
+              |
+              v
+       Window Motion Domain
+  identity registry / Transition Session
+              |
+              +-----------------------------+
+              |                             |
+              v                             v
+  Layout Transition Engine             Motion Runtime
+  source/target snapshots              graph / drivers
+  coordinate resolution                controllers / models
+  lookahead / FLIP                     simulation / composition
+              |                             |
+              +--------------+--------------+
+                             |
+                             v
+                      Property Mixer
+                             |
+                             v
+                Effective Presentation State
+                             |
+                             v
+                    Presentation Scene
+             normal entries + temporary proxies
+                             |
+                             v
+                 Cavetto GPUI Host Renderer
+          layout / prepaint / hit-test / paint / composite
+                             |
+                             v
+                         Actual Frame
 ~~~
 
-1. Framework adapters declare motion intent, target, trigger, and owner. They do not run a hidden competing engine for host-controlled properties.
-2. Motion Runtime owns time-dependent calculations and lifecycle state.
-3. Property Mixer produces effective values without mutating base Scene state each tick.
-4. Host Renderer maps values to GPUI properties. Layout-affecting properties trigger required layout work; paint/compositor properties may use a presentation-only path only when the pinned Host supports it. Do not assume all properties bypass layout.
-5. Presentation observation occurs after the relevant Host stage and is tied to the actual frame identity.
-6. Frame capture is supporting evidence, not a substitute for engine trajectory or final geometry measurements.
+The Host frame pipeline must define barriers between source capture, target layout, motion evaluation, presentation assembly, hit testing, painting, and frame completion. A transition must not read half-updated geometry from one layout revision and half-updated content from another.
 
-The implementation must define scheduler invalidation and frame wake-up behavior. A logically running motion that schedules no further frame is not a working animation.
+### 7.2 Layout Transition modes
+
+The Layout Transition Engine supports three semantic modes:
+
+1. **Presentation compensation / FLIP**: compute final layout first, apply an inverse presentation transform, and animate it away. Use when the target layout can be resolved up front and visual compensation is sufficient.
+2. **Lookahead-driven bounds transition**: measure target bounds before committing their presentation and animate observed bounds toward the target. Use when the layout system can provide a stable target measurement.
+3. **Continuous relayout**: animate actual layout inputs and recompute layout as values evolve. Use only when the layout itself must change continuously, such as text reflow or constraints whose intermediate states matter.
+
+The mode is selected by semantic property behavior and Host capability, not by a blanket rule that all layout animation should use transforms.
+
+### 7.3 Presentation Scene assembly and proxy lifecycle
+
+Presentation Scene assembly:
+- Maps ordinary logical nodes to renderer presentation entries.
+- Applies effective property values after mixing.
+- Inserts transition-owned proxies for participants requiring independent presentation.
+- Preserves explicit z-order and stacking relationships.
+- Resolves clip/effect ancestry.
+- Determines the single owner of input and accessibility semantics during a transition.
+- Removes proxies only after a committed/cancelled handoff barrier.
+
+For a shared-element transition, source and destination logical nodes must not both paint duplicate copies of the same visual element. The session declares when each original is suppressed and when the destination resumes normal presentation.
+
+A page-level transition may use a Presentation Group representing a subtree or surface. It is not necessary to move every child node into the global layer individually.
+
+### 7.4 GPUI integration stages
+
+1. **Build/Commit**: commit logical Scene and semantic motion declarations.
+2. **Layout**: resolve source/target layouts at explicit revisions.
+3. **Motion evaluation**: evaluate Runtime state using clock and normalized inputs.
+4. **Presentation assembly**: produce effective values and proxy entries.
+5. **Hit testing**: use the same effective transform/clip geometry used by rendering, with declared input-owner policy.
+6. **Prepaint/Paint/Composite**: render Presentation Scene through the authoritative GPUI Host path.
+7. **Frame completion**: correlate MotionSnapshot and PresentationSnapshot with the completed frame identity.
+
+Define invalidation and wake-up behavior. A logically running motion that schedules no further frame is not a working animation. A completed motion must stop requesting frames.
+
+### 7.5 Transform, clipping, and hit-test consistency
+
+- Define transform origin, local-to-Window transform, parent/child composition order, and coordinate conversion once.
+- Transform decomposition must be consistent with the interpolation model.
+- Clip chains must be represented in the coordinate spaces in which they are applied.
+- Hit testing must account for the same presentation transforms and clips used to paint.
+- A proxy's interaction ownership must be explicit: non-interactive, source-owned, destination-owned, proxy-owned, or redirected.
+- Accessibility ownership must be declared by transition semantics; it must not be inferred solely from visual z-order.
+
+### 7.6 Renderer capability contract
+
+The Host exposes real capabilities for:
+- Presentation transforms and transformed hit testing.
+- Subtree/resource snapshot capture.
+- Clip/mask and nested clip composition.
+- Backdrop effects and blend modes.
+- Transform3D, perspective, and depth.
+- Dynamic path/shape rendering.
+- Frame completion and presentation observation.
+
+Motion descriptions can be portable while renderer support differs. Capability negotiation is explicit. Unsupported effects fail explicitly or use a documented fallback. A semantic requirement must not be silently downgraded to a visually different operation without recording that downgrade.
+
+### 7.7 Platform input and system transition adapters
+
+Platform adapters normalize input and system transition participation into Motion Runtime inputs:
+- Touch/pointer trajectories, timestamps, capture, cancellation, and coordinate space.
+- Gesture progress and release velocity.
+- System-provided predictive-back/interactive-transition progress.
+- Commit/cancel/completion callbacks.
+- Scroll delta and velocity where the platform exposes them.
+
+The adapter does not implement a second animation engine. It exposes available platform inputs and ownership constraints. App-controlled navigation and OS-controlled transitions remain distinct capabilities.
+
+### 7.8 Scroll and nested-interaction coordinator
+
+Nested scrolling belongs to the Host interaction coordinator, while motion physics belongs to Motion Runtime.
+
+The coordinator defines:
+- Which recognizer/container receives an input first.
+- How much delta each participant consumes.
+- How unconsumed delta propagates.
+- How pre-scroll/post-scroll and fling phases are represented.
+- How velocity is handed to a parent or sibling when a child reaches a boundary.
+- How scroll-driven Motion Graph inputs are updated.
+
+Do not let multiple nested scroll containers independently consume the same full delta.
+
+### 7.9 Animation asset boundary
+
+Rive, Lottie/dotLottie, and other asset runtimes are adapters/resources, not the UI Motion core.
+
+Motion Runtime may control an asset adapter through typed inputs such as play, pause, seek/progress, speed, state-machine inputs, and lifecycle. The asset runtime owns its internal timeline/state/renderer semantics. Its output appears as a renderable resource or proxy in Presentation Scene.
+
+This permits gesture progress to drive an asset or a Rive input without converting the asset's internal animation graph into Cavetto UI property tracks.
 
 ## 8. Motion Graph, snapshots, and events for DevTools
 
@@ -435,7 +844,7 @@ Clock/input operations are exposed through the same Dev Runtime protocol and exi
 
 ## 13. Implementation plan and acceptance gates
 
-These are dependency-ordered gates, not permission to skip prerequisite validation.
+These are dependency-ordered gates **after the complete architecture has been designed and frozen**. They are not an animation-feature priority list. Do not implement only Tween/Fade/Spring first and defer Shared Element, interactive navigation, layout transitions, presentation proxies, nested scrolling, or interruption semantics. Section 5's hard-case matrix is the architecture authority.
 
 ### M0 — Existing-path audit and hard-case feasibility
 
@@ -489,19 +898,30 @@ Validate representative archetypes on supported desktop, mobile, and Web targets
 
 - Do not make a third-party JavaScript animation library the authoritative Runtime engine.
 - Do not make screenshot recognition the only way to understand or test motion.
-- Do not add a second UI tree, animation scheduler, Scenario Runner, trace bus, or evidence database.
+- Do not add a second application UI tree, framework runtime, animation scheduler, Scenario Runner, trace bus, or evidence database.
 - Do not execute every animation frame through Hermes or DevTools RPC.
 - Do not turn DevTools into an autonomous Agent or source-code mutation system.
+- Do not design or implement a Motion GUI editor, visual timeline editor, or user-facing animation debugging application as part of this architecture. Agent-driven development uses structured declarations, CLI, Runtime operations, trace, simulation, and replay. A human-facing inspection UI is a later product concern and is intentionally out of scope here.
 - Do not define visual timing tokens here; they belong to the Cavetto Design System Motion specification.
+- Do not promise cross-Window transitions unless the platform compositor explicitly supports them.
 - Do not claim platform support or GPU presentation latency without target-specific evidence.
+- Do not silently downgrade unsupported effects, transforms, snapshots, or platform transition capabilities.
 
 ## 15. Decision summary
 
-1. Motion Engine belongs to Cavetto Runtime; inspection/control belong to Cavetto DevTools through Cavetto Dev Runtime.
-2. The proposed engine is a platform-independent `cavetto-motion` crate; GPUI-specific application belongs in Cavetto GPUI Host Renderer.
-3. Agent reasoning uses Motion Graph and source mapping, not screenshots alone.
-4. Engine state and final Host presentation are separate evidence layers.
-5. Clock control and input replay extend existing Test Control and Scenario.
-6. Evaluation compares explicit expectations with independent Runtime/Host evidence.
-7. Existing Trace and SQLite Evidence Store remain the single evidence system.
-8. Begin with M0 hard-case feasibility and actual execution-path audit, not CLI commands or simple tween demos.
+1. Motion Engine belongs to Cavetto Runtime; inspection/control belong to Cavetto Dev Runtime through the existing DevTools control plane.
+2. The platform-independent engine is the proposed \`cavetto-motion\` component. It does not depend on GPUI, Hermes, a framework, CLI, or Dev Runtime.
+3. Logical UI Scene remains the authoritative application structure. Motion does not mutate business state or target layout every frame.
+4. Every Window has a default Motion Domain with stable semantic identities and nested matching scopes. Motion identity is independent of component, page, and Route identity.
+5. Transition Session owns cross-node, cross-subtree, and page/surface transition lifetime.
+6. Presentation Scene is a derived render-oriented projection, not a second UI tree. It contains ordinary node references and temporary proxies.
+7. Shared Element, Shared Bounds, Container Transform, page transitions, and Layout/FLIP are different transition policies built on the same Domain, Session, layout snapshot, and Presentation infrastructure.
+8. Motion Graph separates Driver, Controller, Evaluator, Simulation, Composition, and Mixer.
+9. Typed Property Channels provide deterministic ownership and composition. Retargeting and interruption preserve meaningful current value and velocity.
+10. Layout-affecting values, presentation transforms, paint/compositor effects, geometry/clip, and content-specific animation use distinct Host application stages.
+11. GPUI rendering and hit testing share effective presentation geometry. Renderer capabilities and platform limitations are explicit.
+12. Platform input adapters supply normalized gestures and system transition progress; they do not implement a competing animation engine or claim OS-owned gestures.
+13. Rive/Lottie and other animated assets remain separate asset runtimes controlled through adapters and represented as Presentation Scene resources.
+14. Agent development uses CLI, Runtime inspection, Manual Clock, input simulation, Trace, and Replay. No Motion GUI is in scope for this architecture.
+15. The hard-case matrix H01–H20 is the architecture acceptance authority. Freeze the complete model before implementation; implementation gates are dependency constraints, not a simple-animation-first strategy.
+16. Existing Trace, Scenario, Test Control, and SQLite Evidence Store remain the single testing and evidence infrastructure.
