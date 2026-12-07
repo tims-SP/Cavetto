@@ -1,6 +1,6 @@
 # Cavetto Dev Runtime — Persistent Evidence Store Design
 
-- **Status:** Accepted storage contract; current implementation status is tracked in docs/product/catalog.json; implementation not started
+- **Status:** Accepted storage contract; current implementation and verification status are tracked in docs/product/catalog.json
 - **Version:** 0.3
 - **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
 - **Runtime design:** [Development Runtime Design](./DEV_RUNTIME_DESIGN.md)
