@@ -145,5 +145,5 @@ fn main() {
         build.std("c++17");
     }
     // The JSI shim intentionally translates C++ exceptions into Rust errors.
-    build.flag_if_supported("/EHsc").warnings(true).compile("gpui_hermes_shim");
+    build.flag_if_supported("/EHsc").warnings(true).compile("cavetto_hermes_shim");
 }

@@ -1,6 +1,6 @@
 # Cavetto Design System
 
-- **Status:** P0 baseline established; downstream specifications pending
+- **Status:** P0 baseline established; P1 (`VISUAL_LANGUAGE.md` / `TOKENS.md` with clean-break replacement of temporary [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) & [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) defaults) and P2 (`INTERACTION_MODEL.md` minimal `FocusScope`/`Focusable` + `Tab`/`Esc` contract, reserving extensible directional-focus attribute slots) prioritized next; P3–P6 downstream specifications pending
 - **Scope:** The visual, interaction, motion, and component design language for Cavetto-owned product experiences.
 - **Design authority:** [Design Philosophy](PHILOSOPHY.md)
 - **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto UI Kit.

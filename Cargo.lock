@@ -773,6 +773,252 @@ dependencies = [
 ]
 
 [[package]]
+name = "cavetto-bench-android"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "cavetto-bench-core",
+ "cavetto-gpui-android-backend",
+ "gpui",
+ "gpui_platform",
+ "log",
+]
+
+[[package]]
+name = "cavetto-bench-core"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "cavetto-gpui-host-renderer",
+ "cavetto-hermes-bridge",
+ "cavetto-scene-mutation",
+ "gpui",
+ "parking_lot",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cavetto-bench-runner"
+version = "0.1.0"
+dependencies = [
+ "cavetto-bench-core",
+ "clap",
+ "gpui",
+ "gpui_ios",
+ "gpui_platform",
+]
+
+[[package]]
+name = "cavetto-bench-web"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "cavetto-gpui-host-renderer",
+ "cavetto-scene-mutation",
+ "gpui",
+ "gpui_platform",
+ "gpui_web",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "cavetto-capability-gateway"
+version = "0.1.0"
+dependencies = [
+ "cavetto-evidence-store",
+ "chrono",
+ "parking_lot",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "cavetto-dev-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "reqwest",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "cavetto-dev-host"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "cavetto-capability-gateway",
+ "cavetto-dev-mcp",
+ "cavetto-dev-runtime",
+ "cavetto-evidence-store",
+ "cavetto-gpui-host-renderer",
+ "cavetto-hermes-bridge",
+ "cavetto-scene-mutation",
+ "clap",
+ "gpui",
+ "gpui_ios",
+ "gpui_platform",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "cavetto-dev-host-android"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "cavetto-dev-host",
+ "cavetto-gpui-android-backend",
+ "gpui",
+ "gpui_platform",
+ "log",
+ "serde_json",
+]
+
+[[package]]
+name = "cavetto-dev-mcp"
+version = "0.1.0"
+dependencies = [
+ "cavetto-capability-gateway",
+ "cavetto-dev-runtime",
+ "cavetto-evidence-store",
+ "cavetto-scene-mutation",
+ "httparse",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "uuid",
+]
+
+[[package]]
+name = "cavetto-dev-runtime"
+version = "0.1.0"
+dependencies = [
+ "cavetto-capability-gateway",
+ "cavetto-evidence-store",
+ "cavetto-scene-mutation",
+ "chrono",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "cavetto-evidence-store"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "cavetto-gpui-android-backend"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "anyhow",
+ "futures",
+ "gpui",
+ "gpui_util",
+ "gpui_wgpu",
+ "log",
+ "ndk",
+ "parking_lot",
+ "raw-window-handle",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "cavetto-gpui-host-renderer"
+version = "0.1.0"
+dependencies = [
+ "cavetto-scene-mutation",
+ "gpui",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
+name = "cavetto-gpui-web-host"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "cavetto-gpui-host-renderer",
+ "cavetto-scene-mutation",
+ "gpui",
+ "gpui_platform",
+ "gpui_web",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "cavetto-hermes-bridge"
+version = "0.1.0"
+dependencies = [
+ "cavetto-scene-mutation",
+ "cc",
+ "hermes-lean-sys",
+ "serde_json",
+]
+
+[[package]]
+name = "cavetto-scene-mutation"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cavetto-test-sdk"
+version = "0.1.0"
+dependencies = [
+ "cavetto-capability-gateway",
+ "cavetto-dev-mcp",
+ "cavetto-dev-runtime",
+ "cavetto-evidence-store",
+ "cavetto-scene-mutation",
+ "parking_lot",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "cbc"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1971,252 +2217,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cavetto-dev-runtime"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "cavetto-capability-gateway",
- "cavetto-evidence-store",
- "cavetto-scene-mutation",
- "parking_lot",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "cavetto-bench-android"
-version = "0.1.0"
-dependencies = [
- "android-activity",
- "gpui",
- "cavetto-bench-core",
- "cavetto-gpui-android-backend",
- "gpui_platform",
- "log",
-]
-
-[[package]]
-name = "cavetto-dev-host-android"
-version = "0.1.0"
-dependencies = [
- "android-activity",
- "gpui",
- "cavetto-dev-host",
- "cavetto-gpui-android-backend",
- "gpui_platform",
- "log",
- "serde_json",
-]
-
-[[package]]
-name = "cavetto-bench-runner"
-version = "0.1.0"
-dependencies = [
- "clap",
- "gpui",
- "cavetto-bench-core",
- "gpui_ios",
- "gpui_platform",
-]
-
-[[package]]
-name = "cavetto-bench-core"
-version = "0.1.0"
-dependencies = [
- "async-channel",
- "gpui",
- "cavetto-gpui-host-renderer",
- "cavetto-hermes-bridge",
- "cavetto-scene-mutation",
- "parking_lot",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cavetto-capability-gateway"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "cavetto-evidence-store",
- "parking_lot",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "cavetto-dev-host"
-version = "0.1.0"
-dependencies = [
- "async-channel",
- "clap",
- "gpui",
- "cavetto-dev-runtime",
- "cavetto-capability-gateway",
- "cavetto-evidence-store",
- "cavetto-gpui-host-renderer",
- "cavetto-hermes-bridge",
- "cavetto-dev-mcp",
- "cavetto-scene-mutation",
- "gpui_ios",
- "gpui_platform",
- "parking_lot",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "cavetto-dev-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "reqwest",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "cavetto-evidence-store"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "cavetto-gpui-host-renderer"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "cavetto-scene-mutation",
- "parking_lot",
- "serde",
- "serde_json",
- "uuid",
- "web-time",
-]
-
-[[package]]
-name = "cavetto-hermes-bridge"
-version = "0.1.0"
-dependencies = [
- "cc",
- "cavetto-scene-mutation",
- "hermes-lean-sys",
- "serde_json",
-]
-
-[[package]]
-name = "cavetto-dev-mcp"
-version = "0.1.0"
-dependencies = [
- "cavetto-dev-runtime",
- "cavetto-capability-gateway",
- "cavetto-evidence-store",
- "cavetto-scene-mutation",
- "httparse",
- "rcgen",
- "reqwest",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "uuid",
-]
-
-[[package]]
-name = "cavetto-test-sdk"
-version = "0.1.0"
-dependencies = [
- "cavetto-dev-runtime",
- "cavetto-capability-gateway",
- "cavetto-evidence-store",
- "cavetto-dev-mcp",
- "cavetto-scene-mutation",
- "parking_lot",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "cavetto-scene-mutation"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cavetto-bench-web"
-version = "0.1.0"
-dependencies = [
- "async-channel",
- "gpui",
- "cavetto-gpui-host-renderer",
- "cavetto-scene-mutation",
- "gpui_platform",
- "gpui_web",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "cavetto-gpui-web-host"
-version = "0.1.0"
-dependencies = [
- "async-channel",
- "gpui",
- "cavetto-gpui-host-renderer",
- "cavetto-scene-mutation",
- "gpui_platform",
- "gpui_web",
- "serde",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "cavetto-gpui-android-backend"
-version = "0.1.0"
-dependencies = [
- "android-activity",
- "anyhow",
- "futures",
- "gpui",
- "gpui_util",
- "gpui_wgpu",
- "log",
- "ndk",
- "parking_lot",
- "raw-window-handle",
- "serde_json",
- "uuid",
-]
-
-[[package]]
 name = "gpui_apple"
 version = "0.1.0"
 dependencies = [
@@ -2374,7 +2374,6 @@ dependencies = [
  "anyhow",
  "console_error_panic_hook",
  "gpui",
- "cavetto-gpui-android-backend",
  "gpui_ios",
  "gpui_linux",
  "gpui_macos",

@@ -1,7 +1,7 @@
 # Cavetto UI Kit — Component Catalog and Adaptation Queue
 
-- **Status:** Initial planning inventory
-- **Upstream:** shadcn/ui v4 reference set; exact commit pin is a U0 gate.
+- **Status:** 66-component baseline implemented (`FTR-UIK-001`..`FTR-UIK-008`); Design System P1 brand token alignment pending
+- **Upstream:** shadcn/ui v4 reference set (`docs/ui-kit/baseline-pin.json`)
 - **Authority:** Feature status and dependencies are owned by `docs/product/catalog.json`.
 
 ## 1. Catalog Rules

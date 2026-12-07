@@ -1,6 +1,6 @@
 # Remote Debugging for Agent-Controlled GPUI Runtime
 
-- **Status:** Proposed design; not implemented
+- **Status:** RD0–RD3 baseline implemented & verified in [`FTR-DEV-005`](./product/catalog.json) and [`FTR-IFC-003`](./product/catalog.json); RD4/RD5 lifecycle hardening & source breakpoints remain follow-on enhancements
 - **Version:** 0.1
 - **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
 - **Development Runtime:** [Design](./DEV_RUNTIME_DESIGN.md)

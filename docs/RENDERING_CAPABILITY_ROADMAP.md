@@ -1,6 +1,6 @@
 # Cavetto Rendering Capability & Visual Effects Roadmap
 
-- **Status:** Candidate task plan; not an implementation commitment
+- **Status:** Candidate task plan; P0.1/P0.6 unified with Motion M0 as the active Host Capability & Presentation Audit gate; P1–P3 heavy GPU effects frozen/on-demand under [Design Philosophy](design-system/PHILOSOPHY.md) (`Architectural Geometric + Flat`)
 - **Owning domain:** `DOM-SCN` — Scene & Rendering
 - **Consumer domain:** `DOM-UIK` — Cavetto UI Kit & Components
 - **Runtime baseline:** Project-pinned Zed GPUI `v1.30.2`

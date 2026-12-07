@@ -1,6 +1,6 @@
 # Cavetto Motion Architecture — Runtime & DevTools
 
-- **Status:** Proposed architecture; implementation not started
+- **Status:** Proposed architecture; implementation not started; M0 unified with [Rendering P0.1/P0.6](./RENDERING_CAPABILITY_ROADMAP.md) into a single Host Capability & Presentation Audit gate (iterated via Web preview + `cavetto-dev` CLI, verified on Native Host)
 - **Scope:** Motion execution in Cavetto Runtime; inspection, testing, diagnostics, and Agent iteration in Cavetto DevTools
 - **Design authority:** [Cavetto Design System](design-system/README.md) and [Design Philosophy](design-system/PHILOSOPHY.md)
 - **Product backlog:** [Motion Engine & DevTools Motion](product/feature-inbox.md)

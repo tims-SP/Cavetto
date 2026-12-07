@@ -1,5 +1,6 @@
 # DOM-ECO — In-Program Application Ecosystem
 
+- **Status:** Frozen post-Host-convergence; narrowed to first-party shared capabilities and bounded in-process `Surface`/`Operation` contracts (third-party package manager & untrusted code hot-loading deferred to isolated VM/process sandboxing; unfreezing gated on freezing [`PLATFORM_CAPABILITY_INVENTORY.md`](../../PLATFORM_CAPABILITY_INVENTORY.md) filesystem, credential, and background-task contracts)
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - **Technical architecture:** [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)

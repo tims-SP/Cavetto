@@ -1,10 +1,10 @@
 # Cavetto Project Naming and Clean-Break Rename Plan
 
-**Status:** Naming baseline accepted; repository-wide rename execution is pending  
+**Status:** Executed clean-break baseline (PR #17, commit `3e74619`, plus residual `cavetto_hermes_shim` cleanup); kept as normative naming reference  
 **Repository:** https://github.com/tims-SP/Cavetto  
-**Inventory snapshot:** main at 840f97bb718b10805304e43f3742c18747ffde00 (2026-12-06 16:49 UTC)
+**Inventory snapshot:** Pre-rename inventory baseline `840f97bb718b10805304e43f3742c18747ffde00` (executed in `3e74619`)
 
-This document is the normative source for Cavetto-owned product names, package identifiers, runtime/tooling names, platform application identities, and the remaining rename work. It records the decisions and the concrete repository inventory; it does not claim that the source tree has already been renamed.
+This document is the normative source for Cavetto-owned product names, package identifiers, runtime/tooling names, platform application identities, and naming rules. Historical pre-rename path tables below are retained as the rename audit map from `3e74619`.
 
 ## 1. Decision and scope
 

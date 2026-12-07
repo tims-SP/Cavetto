@@ -1,6 +1,6 @@
 # TV Platform Support Plan — Android TV and Apple TV
 
-- **Status:** Candidate plan; pre-implementation
+- **Status:** Frozen post-P9 candidate plan; pre-implementation (Design System P2 + `contract.rs` defines minimal `FocusScope`/`Focusable`/`Tab`/`Esc` first and reserves extensible directional-focus slots without implementing D-pad or TV targets yet)
 - **Date:** 2026-12-05
 - **Scope:** Android TV / Google TV and Apple TV (tvOS)
 - **Parent roadmap:** [Agent-Native GPUI Framework Runtime Implementation Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)

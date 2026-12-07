@@ -1,6 +1,6 @@
 # Built-in Foundation Applications & Open Application Ecosystem Plan
 
-- **Status:** Product and runtime architecture plan; implementation is not implied
+- **Status:** Frozen / deferred post-Host-convergence; narrowed to first-party built-in application capability sharing (third-party untrusted package installation deferred to isolated VM/process sandboxing; gated on freezing [`PLATFORM_CAPABILITY_INVENTORY.md`](./PLATFORM_CAPABILITY_INVENTORY.md) filesystem, credential, and background-task contracts)
 - **Scope:** First-party built-in applications, reusable application implementations, and application-to-application composition inside the GPUI Runtime
 - **Related architecture:** [Host-first Platform API & Capability Authorization](./PLATFORM_NATIVE_API_DESIGN.md), [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Cavetto UI Kit](./ui-kit/README.md)
 

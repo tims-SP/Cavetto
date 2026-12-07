@@ -11,7 +11,14 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 
 ## Open Candidates
 
-## GPUI Rendering & Visual Effects (DOM-SCN)
+### Priority Sequencing & Guardrails (Aligned)
+
+1. **Web Preview & Control Plane Iteration:** Extend [`cavetto-web-bridge`](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs) + `gpui_web` + `cavetto-dev` CLI (`Runtime Ready Descriptor`, rapid reload/preview workflow, CLI ergonomics log) for fast visual iteration; Native Hermes + GPUI Host remains required for final contract acceptance.
+2. **Unified Host Capability & Presentation Audit (`Rendering P0.1/P0.6` + `Motion M0`):** Fix `HostStateTable::sync_with_scene` track-reset defect, audit Zed `v1.30.2` native rendering/animation APIs, and land native `P0` primitives + basic `Tween`/`Spring` before any `P1` compositor work. `Rendering P1–P3` heavy GPU effects remain frozen/on-demand under `Architectural Geometric + Flat`.
+3. **Design System P1/P2 Clean-Break Alignment:** Author `VISUAL_LANGUAGE.md`, `TOKENS.md`, and `INTERACTION_MODEL.md`; clean-break replace temporary Slate/Blue tokens in [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) and hardcoded [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) defaults; add minimal `FocusScope`/`Focusable`/`Tab`/`Esc` restoration in `contract.rs` while reserving extensible directional-focus slots.
+4. **Frozen / Deferred Workstreams:** `DOM-ECO` (narrowed to first-party shared capabilities + bounded `Surface`/`Operation` contracts; third-party package manager/untrusted hot-loading removed/deferred to separate VM/process isolation; gated on freezing `DOM-CAP` filesystem/credential/background-task contracts) and `TV` (Android TV / tvOS).
+
+### GPUI Rendering & Visual Effects (DOM-SCN)
 
 See [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md).
 
@@ -19,15 +26,16 @@ Implementation references are consolidated in the roadmap: [GPUI-CE](https://git
 
 Priority order:
 
-1. **P0 — Audit and expose existing GPUI capabilities:** verify the pinned GPUI `v1.30.2` APIs and backend support; connect linear gradients, box shadows, and complete the bounded CustomPaint/Path command mapping where the pinned implementation supports them; expose existing text-rendering controls and audit the existing transform/animation execution path.
-2. **P1 — Rendering foundations:** offscreen render targets; layer isolation and group compositing; multi-pass effect graph; texture/backdrop sampling; shader/material execution; blend modes; GPU resource lifecycle/cache; subtree transforms with transform-aware hit testing; path clipping and alpha masks.
-3. **P2 — Common advanced effects:** Blur/Backdrop Blur; Saturation and Color Matrix; Gradient Mask; Bloom/true Glow; Dynamic Highlight; Displacement/Refraction.
-4. **P3 — Refinement effects:** 3D Transform/Perspective; Continuous Corners/Squircle; Reflection; Noise/Grain; advanced shadow refinements; glyph effects; subpixel rendering controls.
+1. **P0 (Active — unified with Motion M0) — Audit and expose existing GPUI capabilities:** verify the pinned GPUI `v1.30.2` APIs and backend support; connect linear gradients, box shadows, and complete the bounded CustomPaint/Path command mapping where the pinned implementation supports them; expose existing text-rendering controls and audit the existing transform/animation execution path.
+2. **P1 (Frozen / On-Demand) — Rendering foundations:** offscreen render targets; layer isolation and group compositing; multi-pass effect graph; texture/backdrop sampling; shader/material execution; blend modes; GPU resource lifecycle/cache; subtree transforms with transform-aware hit testing; path clipping and alpha masks.
+3. **P2 (Frozen / On-Demand) — Common advanced effects:** Blur/Backdrop Blur; Saturation and Color Matrix; Gradient Mask; Bloom/true Glow; Dynamic Highlight; Displacement/Refraction.
+4. **P3 (Frozen / On-Demand) — Refinement effects:** 3D Transform/Perspective; Continuous Corners/Squircle; Reflection; Noise/Grain; advanced shadow refinements; glyph effects; subpixel rendering controls.
 
 Upper-layer work that should not block the Host roadmap: static noise overlays, static image reflection, gradient highlights, simple glow approximations, basic tint/opacity composition and animation of already-supported properties.
 
-The first task is the evidence-based pinned-GPUI capability audit. For every item, distinguish GPUI-native support, Host mapping gaps, and genuine backend/core gaps before implementation. See the roadmap for task-level scope, dependencies, acceptance criteria and verification strategy. Promote only independently testable capabilities into permanent catalog Features; do not create one Feature per filter or helper.
-## Motion Engine & DevTools Motion
+The first task is the evidence-based pinned-GPUI capability audit (merged with Motion M0). For every item, distinguish GPUI-native support, Host mapping gaps, and genuine backend/core gaps before implementation. See the roadmap for task-level scope, dependencies, acceptance criteria and verification strategy. Promote only independently testable capabilities into permanent catalog Features; do not create one Feature per filter or helper.
+
+### Motion Engine & DevTools Motion
 
 See [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). This is a cross-domain candidate group, not a separate product or test runtime.
 
@@ -43,33 +51,31 @@ Ownership boundaries:
 
 Architecture is designed against the complete H01–H20 hard-case matrix in the Motion architecture document, including cross-component and cross-page Shared Element, Shared Bounds/Container Transform, iOS interactive edge-back, Android Predictive Back, layout reflow/virtualization, nested scroll handoff, multi-touch arbitration, interrupt/retarget/velocity continuity, multi-object choreography/state machines, path/mask morphs, 2D/3D transforms, compositor effects, text/content transitions, adaptive/system transitions, and reduced motion. These cases are architecture constraints, not an implementation priority list. Do not freeze a simple Tween/Spring model and retrofit the missing capabilities later.
 
-The first work is M0: audit the declaration-to-frame path and pinned GPUI capabilities, produce the complete H01–H20 feasibility matrix, and freeze identity, transition/session/proxy lifecycle, layout/coordinate, Motion Graph/property ownership, input, renderer, clock, and evidence contracts before implementation. Keep this in the Feature Inbox until architecture contracts and independently testable feature boundaries are accepted; do not assign permanent FTR IDs merely to every model, CLI command, or helper.
+The first work is **M0 (unified with Rendering P0.1/P0.6)**: audit the declaration-to-frame path and pinned GPUI capabilities, resolve the `sync_with_scene` track-reset bug, produce the complete H01–H20 feasibility matrix, and freeze identity, transition/session/proxy lifecycle, layout/coordinate, Motion Graph/property ownership, input, renderer, clock, and evidence contracts before implementation. Keep this in the Feature Inbox until architecture contracts and independently testable feature boundaries are accepted; do not assign permanent FTR IDs merely to every model, CLI command, or helper.
 
-See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md). These are candidate behaviors, not approved implementation tasks or permanent Feature IDs:
+### In-Program Application Ecosystem (DOM-ECO — Frozen / Narrowed)
 
-- *Application Identity & Dependency Resolution*: Publisher/Application/Package identity, trusted sources, Feature-level dependencies, internal package installation, version compatibility, and on-demand resolution.
-- *Feature Discovery & Invocation*: Feature Contract, Application API Broker, provider-owned Operations, Invocation Session, application-level authorization, and lifecycle.
+See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Status: **Frozen post-Host-convergence**, narrowed to first-party built-in application shared capabilities and bounded in-process `Surface`/`Operation` contracts; in-process third-party package management and untrusted code hot-loading are deferred/excluded pending separate VM/process sandboxing. Unfreezing is gated on freezing [`PLATFORM_CAPABILITY_INVENTORY.md`](../PLATFORM_CAPABILITY_INVENTORY.md) filesystem, credential, and background-task contracts. Candidate behaviors:
+
+- *First-Party Feature Discovery & Bounded Invocation*: Feature Contract, Application API Broker, provider-owned Operations, Invocation Session, application-level authorization, and lifecycle.
 - *Application Data Model Contracts*: semantic Models, EntityRef, relationships, projections, query/cursors, Events, Drafts/Transactions, Context Bundles, and explicit Model Mapping.
 - *Resource & Task Exchange*: Resource ID/Handle/Lease, ownership, bounded streams, backpressure, cancellation, quotas, Task progress, and Artifact results.
-- *Provider-owned Surface & Composition*: provider-owned interactive workflows, Surfaces/Embeddable Components, private backend ownership, independent UI roots, Composition Blueprint, and AI-assisted saved compositions.
+- *Provider-owned Surface & Composition*: provider-owned interactive workflows, Surfaces/Embeddable Components, private backend ownership, independent UI roots, and bounded composition.
 
 Do not promote every term into an independent Feature. Promote only behavior with a distinct owner, contract, dependency boundary, and acceptance criteria.
 
+### Platform & Focus Candidates
 
-- *Android Official `crates/cavetto-gpui-android-backend` Port*: Track promotion from `FTR-PLT-003` bounded `gpui-mobile` into `P9` cross-platform unification on Zed `v1.30.2` (referenced in [`ANDROID_GPUI_PORTING.md`](../ANDROID_GPUI_PORTING.md)).
-- *TV Platform Support (Android TV + Apple TV/tvOS)*: Candidate post-P9 platform expansion. Track remote-only operation, TV application packaging, lifecycle and physical-device acceptance separately from phone targets; see [TV Platform Support Plan](../TV_PLATFORM_SUPPORT_PLAN.md). Owning domains: DOM-PLT and DOM-INP. Do not promote to a permanent FTR until the focus/input contract, dependencies and independent acceptance criteria are frozen.
-- *Directional Focus Navigation & Remote Input*: Candidate Host-level behavior required by TV and useful for other non-pointer environments. Define focusability, scopes, directional traversal, activation, back/cancel, focused presentation, restoration across Scene updates/virtualized lists, and the boundary with native accessibility focus. See [TV Platform Support Plan](../TV_PLATFORM_SUPPORT_PLAN.md). Owning domain: DOM-INP; depends on the Host Renderer and real GPUI input path.
+- *(Promoted: `Android Official crates/cavetto-gpui-android-backend Port` implemented and verified on Zed `v1.30.2` KVM AVD in P9; physical mobile device QA remains outside CI scope.)*
+- *TV Platform Support (Android TV + Apple TV/tvOS — Frozen post-P9)*: Candidate post-P9 platform expansion. Track remote-only operation, TV application packaging, lifecycle and physical-device acceptance separately from phone targets; see [TV Platform Support Plan](../TV_PLATFORM_SUPPORT_PLAN.md). Owning domains: DOM-PLT and DOM-INP. Do not promote to a permanent FTR until the focus/input contract, dependencies and independent acceptance criteria are frozen.
+- *Directional Focus Navigation & Remote Input (Reserved / Pre-Frozen)*: Design System P2 + `contract.rs` delivers minimal `FocusScope` / `Focusable` / keyboard `Tab` / `Esc` restoration first and reserves extensible directional-focus attribute slots; full 4-way D-pad traversal and TV remote input remain frozen with TV. Owning domain: DOM-INP; depends on the Host Renderer and real GPUI input path.
 
 *(Promoted: `Virtual Scrolling / List Windowing` has been promoted into the extended Host Contract [`FRAMEWORK_HOST_CONTRACT.md`](../FRAMEWORK_HOST_CONTRACT.md#L291) and [`FTR-UIK-003`](features/FTR-UIK-003-native-primitives.md) / [`FTR-UIK-006`](features/FTR-UIK-006-data-content-components.md).)*
 
-## Browser Engine Differential & Extreme Stress Benchmark (DOM-PLT)
+### Browser Engine Differential & Extreme Stress Benchmark (DOM-PLT — Baseline Merged in PR #18)
 
-See [Browser Engine Differential & Extreme Stress Benchmark Plan](../BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md). This extends the existing FTR-PLT-004 benchmark system; it does not create a second benchmark project.
+See [Browser Engine Differential & Extreme Stress Benchmark Plan](../BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md) and [`FTR-PLT-004`](features/FTR-PLT-004-layered-benchmark-matrix-gate.md).
 
-The task compares Chrome/V8, Firefox/SpiderMonkey, and real Safari/JavaScriptCore in two modes per browser: browser-native JavaScript and Hermes WASM + HBC v99. Native Hermes + HBC is an additional reference. It reuses the existing four-framework workloads, GPUI Web Host, benchmark runners, result collection, and CI infrastructure.
-
-The first gate is execution-path evidence, not a performance chart: reconcile the repository's browser-Hermes-WASM documentation with the actual checked-in browser runner and prove that HBC executes inside Hermes WASM in each browser. A Node Hermes WASM smoke test or the GPUI Web Host WASM does not satisfy this gate.
-
-The work adds B1 engine microbenchmarks, B2 framework workloads, B3 Host/Mutation/Scene/Render attribution, B4 animation/interaction tests, and T5 extreme stress tests. T5 covers VM execution, memory/GC, HBC/module limits, Host/JSI/Mutation throughput, Scene/renderer pressure, animation concurrency, scheduler/event-loop saturation, and soak/failure/recovery. Its Ramp, Burst, Soak, Adversarial, and Recovery profiles must produce stable-load and failure-boundary evidence under bounded resource limits.
-
-Keep the current six-platform benchmark and T0–T3 latency definitions. Existing T4 physical GPU-present fields remain null unless actually measured. T5 is a separate stress suite, not a new latency stage. Promote this candidate to a permanent catalog Feature only when the execution contract, owner, and acceptance boundary are implemented and independently verifiable.
+- Baseline P0–P6 implementation merged to `main` via PR #18 (`ea85e7c`).
+- Follow-on alignment: `B4` (animation/interaction workloads) and `T5.6` (animation concurrency stress) currently exercise the pre-`cavetto-motion` JS/rAF harness and must be re-baselined once Motion `M2` lands on the authoritative Host presentation path.
+- Keep the current six-platform benchmark and T0–T3 latency definitions (`t4_gpu_present_latency_ms = null` unless genuinely measured).

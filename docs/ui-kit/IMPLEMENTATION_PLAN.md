@@ -1,6 +1,6 @@
 # Cavetto UI Kit — Implementation Plan
 
-- **Status:** Planned
+- **Status:** U0–U7 66-component parity baseline implemented & verified (`FTR-UIK-001`..`FTR-UIK-008` in `docs/product/catalog.json`); clean-break token replacement pending [Design System P1](../design-system/README.md)
 - **Owner:** `DOM-UIK`
 - **Precondition:** Real Host Renderer and Host Input are required for runtime acceptance.
 

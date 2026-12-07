@@ -1,7 +1,8 @@
 # Agent-Native GPUI Framework Runtime — Implementation Plan
 
-- **Status:** Planned
+- **Status:** Historical P0–P9 / D0–D8 / CAP0–CAP2 baseline implemented & verified (see [`docs/product/catalog.json`](./product/catalog.json) `52/52` and [`docs/EXECUTION_STATUS.md`](./EXECUTION_STATUS.md)); active follow-on integration deltas are tracked in [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](./DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md) and [`docs/product/feature-inbox.md`](./product/feature-inbox.md)
 - **Architecture:** [DEVTOOLS_ARCHITECTURE.md](./DEVTOOLS_ARCHITECTURE.md)
+- **Control-plane integration:** [DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md](./DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)
 - **Development Runtime design:** [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md)
 - **Persistent evidence store:** [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Testing and debugging workflow:** [ITERATIVE_TESTING_AND_DEBUGGING.md](./ITERATIVE_TESTING_AND_DEBUGGING.md)
