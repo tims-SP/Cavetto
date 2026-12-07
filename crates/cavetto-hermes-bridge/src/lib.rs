@@ -60,6 +60,23 @@ unsafe extern "C" {
         action: *const c_char,
         out_error: *mut *mut c_char,
     ) -> i32;
+    fn cavetto_hermes_call_global(
+        handle: *mut c_void,
+        fn_name: *const c_char,
+        arg_json: *const c_char,
+        out_value: *mut *mut c_char,
+        out_error: *mut *mut c_char,
+    ) -> i32;
+    fn cavetto_hermes_heap_stats(
+        handle: *mut c_void,
+        out_json: *mut *mut c_char,
+        out_error: *mut *mut c_char,
+    ) -> i32;
+    fn cavetto_hermes_collect_garbage(
+        handle: *mut c_void,
+        out_json: *mut *mut c_char,
+        out_error: *mut *mut c_char,
+    ) -> i32;
     fn cavetto_hermes_free_string(value: *mut c_char);
 }
 
@@ -226,6 +243,49 @@ impl HermesBridge {
             Ok(())
         } else {
             Err(unsafe { take_string(err) })
+        }
+    }
+
+    pub fn call_global(&mut self, fn_name: &str, arg_json: Option<&str>) -> Result<String, String> {
+        let cfn = CString::new(fn_name).map_err(|e| e.to_string())?;
+        let carg = arg_json.map(CString::new).transpose().map_err(|e| e.to_string())?;
+        let mut out_val = ptr::null_mut();
+        let mut out_err = ptr::null_mut();
+        let rc = unsafe {
+            cavetto_hermes_call_global(
+                self.handle,
+                cfn.as_ptr(),
+                carg.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
+                &mut out_val,
+                &mut out_err,
+            )
+        };
+        if rc == 0 {
+            Ok(unsafe { take_string(out_val) })
+        } else {
+            Err(unsafe { take_string(out_err) })
+        }
+    }
+
+    pub fn heap_stats(&self) -> Result<String, String> {
+        let mut out_json = ptr::null_mut();
+        let mut out_err = ptr::null_mut();
+        let rc = unsafe { cavetto_hermes_heap_stats(self.handle, &mut out_json, &mut out_err) };
+        if rc == 0 {
+            Ok(unsafe { take_string(out_json) })
+        } else {
+            Err(unsafe { take_string(out_err) })
+        }
+    }
+
+    pub fn collect_garbage(&mut self) -> Result<String, String> {
+        let mut out_json = ptr::null_mut();
+        let mut out_err = ptr::null_mut();
+        let rc = unsafe { cavetto_hermes_collect_garbage(self.handle, &mut out_json, &mut out_err) };
+        if rc == 0 {
+            Ok(unsafe { take_string(out_json) })
+        } else {
+            Err(unsafe { take_string(out_err) })
         }
     }
 }
@@ -462,6 +522,40 @@ impl SceneRuntime {
 
     pub fn bridge(&self) -> &HermesBridge {
         self.runtime.as_ref().expect("live Hermes runtime")
+    }
+
+    pub fn call_global(&mut self, fn_name: &str, arg_json: Option<&str>) -> Result<String, String> {
+        let res = self
+            .runtime
+            .as_mut()
+            .expect("live Hermes runtime")
+            .call_global(fn_name, arg_json)?;
+        if let Some(error) = &self.state.error {
+            return Err(error.clone());
+        }
+        Ok(res)
+    }
+
+    pub fn heap_stats_json(&self) -> Result<Value, String> {
+        let raw = self
+            .runtime
+            .as_ref()
+            .expect("live Hermes runtime")
+            .heap_stats()?;
+        serde_json::from_str(&raw).map_err(|e| e.to_string())
+    }
+
+    pub fn collect_garbage_json(&mut self) -> Result<Value, String> {
+        let raw = self
+            .runtime
+            .as_mut()
+            .expect("live Hermes runtime")
+            .collect_garbage()?;
+        serde_json::from_str(&raw).map_err(|e| e.to_string())
+    }
+
+    pub fn batches_count(&self) -> usize {
+        self.state.batches
     }
 
     pub fn take_pending_timing(&mut self) -> Option<PendingTiming> {

@@ -238,6 +238,8 @@
         "crates/cavetto-bench-web/src/lib.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
         "platforms/web/bench-index.html",
+        "platforms/web/browser-bench.html",
+        "platforms/web/hermes-wasm/hermes_wasm_bridge.cpp",
         "platforms/web/bootstrap-web.js",
         "platforms/web/cavetto-web-runtime.html",
         "platforms/web/cavetto-web-runtime.js",
@@ -326,6 +328,12 @@
         "tools/tests/test_collect_standard_baseline.py",
         "tools/collect_perf_baseline.py",
         "tools/tests/test_collect_perf_baseline.py",
+        "tools/bench/build_hermes_wasm.py",
+        "tools/bench/build_browser_bench.py",
+        "tools/bench/run_browser_matrix.py",
+        "tools/collect_browser_benchmark.py",
+        "tools/tests/test_collect_browser_benchmark.py",
+        ".github/workflows/cavetto-browser-extreme-bench.yml",
         "tests/ts/run-contract-and-parity.ts",
         "tests/ts/run-runtime-suite.ts"
       ],
@@ -708,6 +716,15 @@
       "path": "tools/matrix_spec.json",
       "version": "1",
       "summary": "Authoritative target matrix, pinned Hermes commit, and unsupported target exclusions."
+    },
+    {
+      "id": "CTR-BROWSER-BENCH-V1",
+      "name": "Browser Differential & Extreme Benchmark Schema v1",
+      "kind": "schema",
+      "status": "active",
+      "path": "schemas/bench/cavetto-browser-benchmark-v1.schema.json",
+      "version": "1",
+      "summary": "Schema for Chrome/Firefox/Safari Native-JS vs Hermes-WASM-HBC + Native Hermes reference across B1-B4 and T5 stress limits."
     },
     {
       "id": "CTR-DOCS-CATALOG-0.1",
@@ -2760,7 +2777,8 @@
         "CMP-CI-TOOLS"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V1",
+        "CTR-BROWSER-BENCH-V1"
       ],
       "verified_by": [
         "tools/collect_matrix.py",
@@ -2772,10 +2790,16 @@
         "tools/tests/test_verify_and_collect_matrix.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         ".github/workflows/cavetto-performance-suite.yml",
+        ".github/workflows/cavetto-browser-extreme-bench.yml",
         "tools/collect_standard_baseline.py",
         "tools/tests/test_collect_standard_baseline.py",
         "tools/collect_perf_baseline.py",
         "tools/tests/test_collect_perf_baseline.py",
+        "tools/collect_browser_benchmark.py",
+        "tools/tests/test_collect_browser_benchmark.py",
+        "tools/bench/build_hermes_wasm.py",
+        "tools/bench/build_browser_bench.py",
+        "tools/bench/run_browser_matrix.py",
         "tools/bench/build_bench_hbc.py",
         "tools/bench/run-desktop-bench.py",
         "tools/bench/run-web-bench.py",

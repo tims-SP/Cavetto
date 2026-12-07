@@ -1,11 +1,13 @@
 #include <hermes/hermes.h>
 #include <hermes/Public/JSOutOfMemoryError.h>
+#include <jsi/instrumentation.h>
 #include <jsi/jsi.h>
 
 #ifdef HERMES_ENABLE_DEBUGGER
 #include <hermes/DebuggerAPI.h>
 #endif
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
@@ -423,15 +425,32 @@ int cavetto_hermes_install_mutation_sink(void *raw, MutationCallback callback,
       runtime.global().setProperty(runtime, raf_name, std::move(raf_fn));
     }
     if (runtime.global().getProperty(runtime, "performance").isUndefined()) {
+      static const auto kPerfOrigin = std::chrono::steady_clock::now();
       auto perf = jsi::Object(runtime);
       auto now_name = jsi::PropNameID::forUtf8(runtime, std::string("now"));
       auto now_fn = jsi::Function::createFromHostFunction(
           runtime, now_name, 0,
           [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
-            return jsi::Value(0.0);
+            auto us = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now() - kPerfOrigin)
+                          .count();
+            return jsi::Value(static_cast<double>(us) / 1e6);
           });
       perf.setProperty(runtime, now_name, std::move(now_fn));
       runtime.global().setProperty(runtime, "performance", std::move(perf));
+    }
+    if (runtime.global().getProperty(runtime, "cavettoVmProof").isUndefined()) {
+      auto proof_name = jsi::PropNameID::forUtf8(runtime, std::string("cavettoVmProof"));
+      auto proof_fn = jsi::Function::createFromHostFunction(
+          runtime, proof_name, 0,
+          [](jsi::Runtime &r, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+            auto obj = jsi::Object(r);
+            obj.setProperty(r, "engine", jsi::String::createFromUtf8(r, "native-hermes"));
+            obj.setProperty(r, "bytecodeVersion", jsi::Value(99));
+            obj.setProperty(r, "inHermesRuntime", jsi::Value(true));
+            return obj;
+          });
+      runtime.global().setProperty(runtime, proof_name, std::move(proof_fn));
     }
 
     return 0;
@@ -672,6 +691,106 @@ int cavetto_hermes_debugger_resume(void *raw, const char *action, char **out_err
   set_error(out_err, "Hermes debugger disabled in this build profile");
   return 1;
 #endif
+}
+
+int cavetto_hermes_call_global(void *raw, const char *fn_name, const char *arg_json,
+                               char **out_value, char **out_error) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle || !handle->runtime || !fn_name) {
+    set_error(out_error, "invalid call_global args");
+    return 1;
+  }
+  try {
+    jsi::Runtime &rt = *handle->runtime;
+    auto prop = rt.global().getProperty(rt, fn_name);
+    if (!prop.isObject() || !prop.asObject(rt).isFunction(rt)) {
+      set_error(out_error, std::string("missing global function: ") + fn_name);
+      return 1;
+    }
+    auto fn = prop.asObject(rt).asFunction(rt);
+    jsi::Value ret = jsi::Value::undefined();
+    if (arg_json && arg_json[0] != '\0') {
+      auto json_obj = rt.global().getPropertyAsObject(rt, "JSON");
+      auto parse_fn = json_obj.getPropertyAsFunction(rt, "parse");
+      auto arg_str = jsi::String::createFromUtf8(rt, arg_json);
+      auto parsed = parse_fn.call(rt, jsi::Value(rt, std::move(arg_str)));
+      ret = fn.call(rt, parsed);
+    } else {
+      ret = fn.call(rt);
+    }
+    rt.drainMicrotasks();
+    if (out_value != nullptr) {
+      std::string out_str = ret.isUndefined() ? "undefined" : ret.toString(rt).utf8(rt);
+      *out_value = copy_string(out_str);
+    }
+    return 0;
+  } catch (const ::hermes::vm::JSOutOfMemoryError &) {
+    set_error(out_error, "Hermes out of memory during call_global");
+    return 2;
+  } catch (const jsi::JSError &error) {
+    set_error(out_error, error.getMessage());
+    return 1;
+  } catch (const std::exception &error) {
+    set_error(out_error, error.what());
+    return 1;
+  }
+}
+
+int cavetto_hermes_heap_stats(void *raw, char **out_json, char **out_error) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle || !handle->runtime || !out_json) {
+    set_error(out_error, "invalid heap_stats args");
+    return 1;
+  }
+  try {
+    auto info = handle->runtime->instrumentation().getHeapInfo(false);
+    std::ostringstream os;
+    os << "{";
+    bool first = true;
+    for (const auto &kv : info) {
+      if (!first) os << ",";
+      first = false;
+      os << "\"" << kv.first << "\":" << kv.second;
+    }
+    os << "}";
+    *out_json = copy_string(os.str());
+    return 0;
+  } catch (const std::exception &error) {
+    set_error(out_error, error.what());
+    return 1;
+  }
+}
+
+int cavetto_hermes_collect_garbage(void *raw, char **out_json, char **out_error) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle || !handle->runtime) {
+    set_error(out_error, "invalid collect_garbage args");
+    return 1;
+  }
+  try {
+    auto t0 = std::chrono::steady_clock::now();
+    handle->runtime->instrumentation().collectGarbage("cavetto_bench");
+    auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                  std::chrono::steady_clock::now() - t0)
+                  .count();
+    if (out_json) {
+      auto info = handle->runtime->instrumentation().getHeapInfo(false);
+      std::ostringstream os;
+      os << "{\"gc_pause_us\":" << us << ",\"heap\":{";
+      bool first = true;
+      for (const auto &kv : info) {
+        if (!first) os << ",";
+        first = false;
+        os << "\"" << kv.first << "\":" << kv.second;
+      }
+      os << "}}";
+      *out_json = copy_string(os.str());
+    }
+    return 0;
+  } catch (const std::exception &error) {
+    set_error(out_error, error.what());
+    return 1;
+  }
 }
 
 void cavetto_hermes_free_string(char *value) { std::free(value); }

@@ -1,0 +1,278 @@
+name: Browser Engine Differential & Extreme Stress Benchmark
+
+on:
+  pull_request:
+    paths:
+      - 'benchmarks/**'
+      - 'crates/cavetto-bench-web/**'
+      - 'crates/cavetto-hermes-bridge/**'
+      - 'platforms/web/**'
+      - 'schemas/bench/**'
+      - 'tools/bench/**'
+      - 'tools/collect_browser_benchmark.py'
+      - 'tools/tests/test_collect_browser_benchmark.py'
+      - '.github/workflows/cavetto-browser-extreme-bench.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'benchmarks/**'
+      - 'crates/cavetto-bench-web/**'
+      - 'crates/cavetto-hermes-bridge/**'
+      - 'platforms/web/**'
+      - 'schemas/bench/**'
+      - 'tools/bench/**'
+      - 'tools/collect_browser_benchmark.py'
+      - 'tools/tests/test_collect_browser_benchmark.py'
+      - '.github/workflows/cavetto-browser-extreme-bench.yml'
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Execution profile"
+        type: choice
+        required: false
+        default: 'full-and-stress'
+        options:
+          - 'pr-smoke'
+          - 'full-matrix'
+          - 'nightly-stress'
+          - 'full-and-stress'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-hermes-wasm:
+    name: p0-build-pinned-hermes-wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.74'
+          actions-cache-folder: 'emsdk-cache'
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build python3
+      - uses: actions/cache@v4
+        id: hermes-wasm-cache
+        with:
+          path: target/hermes-wasm
+          key: cavetto-hermes-wasm-d412d3bd-${{ hashFiles('platforms/web/hermes-wasm/**', 'tools/bench/build_hermes_wasm.py') }}
+      - name: Build pinned Hermes Emscripten WASM + JSI bridge
+        if: steps.hermes-wasm-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python3 tools/bench/build_hermes_wasm.py --out-dir target/hermes-wasm
+      - name: Verify Hermes WASM manifest & SHA-256
+        run: |
+          set -euo pipefail
+          cat target/hermes-wasm/manifest.json
+          test -s target/hermes-wasm/hermes.js
+          test -s target/hermes-wasm/hermes.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cavetto-hermes-wasm-artifact
+          path: target/hermes-wasm/
+          retention-days: 14
+
+  linux-chrome-firefox-and-t5:
+    name: linux-chrome-firefox-native-hermes-and-t5
+    needs: build-hermes-wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          target: wasm32-unknown-unknown
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: cavetto-browser-bench-linux-v1
+          cache-on-failure: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: actions/download-artifact@v4
+        with:
+          name: cavetto-hermes-wasm-artifact
+          path: target/hermes-wasm
+      - name: Install Linux Xvfb, Mesa, Chrome & official Firefox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake ninja-build \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth \
+            libgtk-3-0 libdbus-glib-1-2 libxt6 libx11-xcb1 curl xz-utils python3-pil
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US" -o /tmp/firefox.tar.xz
+          tar -xf /tmp/firefox.tar.xz -C "$HOME/.local"
+          ln -sf "$HOME/.local/firefox/firefox" "$HOME/.local/bin/firefox"
+          rm -f /tmp/firefox.tar.xz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build browser benchmark site & run Linux matrix + T5 limits
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          python3 tools/patch_zed_android.py
+          python3 -m unittest discover -s tools/tests -v
+
+          selected_profile="${{ inputs.profile || (github.event_name == 'pull_request' && 'pr-smoke') || (github.event_name == 'schedule' && 'nightly-stress') || 'full-matrix' }}"
+          if [[ "$selected_profile" == "pr-smoke" ]]; then
+            ladder="1,10"
+            bench_profile="pr-smoke"
+            fws="solid,svelte"
+            t5_repeats="1"
+          elif [[ "$selected_profile" == "nightly-stress" ]]; then
+            ladder="1,10,50"
+            bench_profile="nightly-stress"
+            fws="solid,svelte,vue,react"
+            t5_repeats="3"
+          else
+            ladder="1,10,50"
+            bench_profile="full-matrix"
+            fws="solid,svelte,vue,react"
+            t5_repeats="3"
+          fi
+
+          python3 tools/bench/build_browser_bench.py --ladder-mb "$ladder"
+          t5_flag="--t5 --t5-repeats $t5_repeats"
+          python3 tools/bench/run_browser_matrix.py \
+            --browsers chrome,firefox \
+            --modes native-js,hermes-wasm-hbc \
+            --frameworks "$fws" \
+            --suites b1,b2,b4 \
+            --profile "$bench_profile" \
+            --native-hermes \
+            $t5_flag \
+            --out-dir results/browser-bench
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-browser-bench-linux
+          path: results/browser-bench/
+          retention-days: 30
+
+  macos-three-browsers-and-safari:
+    name: macos-15-chrome-firefox-real-safari-and-native-hermes
+    needs: build-hermes-wasm
+    if: github.event_name != 'pull_request' || inputs.profile == 'full-and-stress' || inputs.profile == 'full-matrix'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zed-industries/zed
+          ref: v1.30.2
+          path: .zed-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+          target: wasm32-unknown-unknown
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: cavetto-browser-bench-macos-v1
+          cache-on-failure: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: actions/download-artifact@v4
+        with:
+          name: cavetto-hermes-wasm-artifact
+          path: target/hermes-wasm
+      - name: Ensure Chrome & Firefox installed alongside real Safari on macOS-15
+        run: |
+          if [[ ! -d "/Applications/Google Chrome.app" ]]; then brew install --cask google-chrome || true; fi
+          if [[ ! -d "/Applications/Firefox.app" ]]; then brew install --cask firefox || true; fi
+          ls -ld "/Applications/Safari.app" "/Applications/Google Chrome.app" "/Applications/Firefox.app" || true
+      - name: Build browser benchmark site & run same-machine 3-browser + Native Hermes matrix
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          python3 tools/patch_zed_macos.py
+          selected_profile="${{ inputs.profile || (github.event_name == 'schedule' && 'nightly-stress') || 'full-matrix' }}"
+          bench_profile="full-matrix"
+          t5_args=""
+          if [[ "$selected_profile" == "nightly-stress" || "$selected_profile" == "full-and-stress" ]]; then
+            bench_profile="nightly-stress"
+            t5_args="--t5 --t5-repeats 1"
+          fi
+          python3 tools/bench/build_browser_bench.py --ladder-mb 1,10
+          python3 tools/bench/run_browser_matrix.py \
+            --browsers chrome,firefox,safari \
+            --modes native-js,hermes-wasm-hbc \
+            --frameworks solid,svelte,vue,react \
+            --suites b1,b2,b4 \
+            --profile "$bench_profile" \
+            --native-hermes \
+            $t5_args \
+            --out-dir results/browser-bench
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-browser-bench-macos
+          path: results/browser-bench/
+          retention-days: 30
+
+  collect-browser-bench-report:
+    name: collect-browser-differential-and-stress-report
+    needs:
+      - linux-chrome-firefox-and-t5
+      - macos-three-browsers-and-safari
+    if: >-
+      always() &&
+      (needs.linux-chrome-firefox-and-t5.result == 'success' ||
+       needs.macos-three-browsers-and-safari.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cavetto-browser-bench-*
+          path: downloaded-browser-bench
+          merge-multiple: true
+      - name: Collect & validate cavetto-browser-benchmark/v1 report
+        run: |
+          set -euo pipefail
+          python3 tools/collect_browser_benchmark.py \
+            downloaded-browser-bench \
+            --require-browser chrome,firefox \
+            --out-json results/browser-benchmark-report.json \
+            --out-md results/BROWSER_BENCHMARK_REPORT.md
+          cat results/BROWSER_BENCHMARK_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cavetto-browser-benchmark-report
+          path: |
+            results/browser-benchmark-report.json
+            results/BROWSER_BENCHMARK_REPORT.md
+          retention-days: 30
