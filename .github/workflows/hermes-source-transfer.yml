@@ -6,6 +6,7 @@ on:
       - tmp/hermes-source-transfer-20261207
     paths:
       - .github/workflows/hermes-source-transfer.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
