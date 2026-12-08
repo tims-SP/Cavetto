@@ -167,4 +167,121 @@ impl CavettoTestClient {
     pub fn ui_trajectory(&self, steps: Value) -> Result<Value, String> {
         self.call("ui.trajectory", json!({ "steps": steps }))
     }
+
+    pub fn session_capabilities(&self) -> Result<Value, String> {
+        self.call("session.capabilities", json!({}))
+    }
+
+    pub fn state_register_provider(&self, params: Value) -> Result<Value, String> {
+        self.call("state.register_provider", params)
+    }
+
+    pub fn state_list(&self) -> Result<Value, String> {
+        self.call("state.list", json!({}))
+    }
+
+    pub fn state_read(&self, provider_id: &str) -> Result<Value, String> {
+        self.call("state.read", json!({ "providerId": provider_id }))
+    }
+
+    pub fn state_edit(&self, params: Value) -> Result<Value, String> {
+        self.call("state.edit", params)
+    }
+
+    pub fn state_dispatch(&self, store_id: &str, action: Value) -> Result<Value, String> {
+        self.call("state.dispatch", json!({ "storeId": store_id, "action": action }))
+    }
+
+    pub fn fixture_apply(&self, fixture_id: &str, data: Value, scope: &str) -> Result<Value, String> {
+        self.call("fixture.apply", json!({ "fixtureId": fixture_id, "data": data, "scope": scope }))
+    }
+
+    pub fn fixture_remove(&self, fixture_id: &str) -> Result<Value, String> {
+        self.call("fixture.remove", json!({ "fixtureId": fixture_id }))
+    }
+
+    pub fn mock_install(&self, spec: Value) -> Result<Value, String> {
+        self.call("mock.install", spec)
+    }
+
+    pub fn mock_remove(&self, override_id: &str) -> Result<Value, String> {
+        self.call("mock.remove", json!({ "overrideId": override_id }))
+    }
+
+    pub fn intervention_list(&self) -> Result<Value, String> {
+        self.call("intervention.list", json!({}))
+    }
+
+    pub fn intervention_rollback(&self, intervention_id: &str, expected_revision: Option<u64>) -> Result<Value, String> {
+        self.call("intervention.rollback", json!({ "interventionId": intervention_id, "expectedRevision": expected_revision }))
+    }
+
+    pub fn test_start(&self, params: Value) -> Result<Value, String> {
+        self.call("test.start", params)
+    }
+
+    pub fn test_attempt(&self, run_id: &str) -> Result<Value, String> {
+        self.call("test.attempt", json!({ "runId": run_id }))
+    }
+
+    pub fn test_step_begin(&self, run_id: &str, attempt_id: &str, name: &str) -> Result<Value, String> {
+        self.call("test.step_begin", json!({ "runId": run_id, "attemptId": attempt_id, "name": name }))
+    }
+
+    pub fn test_step_end(&self, step_id: &str, status: &str, diagnostics: Option<Value>) -> Result<Value, String> {
+        self.call("test.step_end", json!({ "stepId": step_id, "status": status, "diagnostics": diagnostics }))
+    }
+
+    pub fn test_finish(&self, run_id: &str, status: &str) -> Result<Value, String> {
+        self.call("test.finish", json!({ "runId": run_id, "status": status }))
+    }
+
+    pub fn debug_eval_frame(&self, pause_id: &str, frame_index: u32, expression: &str, expected_code_revision: Option<&str>) -> Result<Value, String> {
+        self.call("debug.eval_frame", json!({
+            "pauseId": pause_id,
+            "frameIndex": frame_index,
+            "expression": expression,
+            "expectedCodeRevision": expected_code_revision,
+        }))
+    }
+
+    pub fn app_update_module(&self, params: Value) -> Result<Value, String> {
+        self.call("app.update.module", params)
+    }
+
+    pub fn app_update_reload(&self, params: Value) -> Result<Value, String> {
+        self.call("app.update.reload", params)
+    }
+
+    pub fn record_start(&self, params: Value) -> Result<Value, String> {
+        self.call("record.start", params)
+    }
+
+    pub fn record_stop(&self) -> Result<Value, String> {
+        self.call("record.stop", json!({}))
+    }
+
+    pub fn replay_open(&self, recording_id: &str, overrides: Option<Value>) -> Result<Value, String> {
+        self.call("replay.open", json!({ "recordingId": recording_id, "overrides": overrides }))
+    }
+
+    pub fn replay_seek(&self, replay_id: &str, seq: u64) -> Result<Value, String> {
+        self.call("replay.seek", json!({ "replayId": replay_id, "seq": seq }))
+    }
+
+    pub fn replay_fork(&self, replay_id: &str, seek_seq: Option<u64>, overrides: Value) -> Result<Value, String> {
+        self.call("replay.fork", json!({ "replayId": replay_id, "seekSeq": seek_seq, "overrides": overrides }))
+    }
+
+    pub fn coverage_record(&self, params: Value) -> Result<Value, String> {
+        self.call("coverage.record", params)
+    }
+
+    pub fn coverage_report(&self, feature_id: Option<&str>) -> Result<Value, String> {
+        self.call("coverage.report", json!({ "featureId": feature_id }))
+    }
+
+    pub fn coverage_gaps(&self, feature_id: Option<&str>) -> Result<Value, String> {
+        self.call("coverage.gaps", json!({ "featureId": feature_id }))
+    }
 }

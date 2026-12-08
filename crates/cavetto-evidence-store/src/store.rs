@@ -150,6 +150,161 @@ pub struct ArtifactRecord {
     pub operation_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InterventionRecord {
+    pub intervention_id: String,
+    pub kind: String,
+    pub scope: String,
+    pub target_id: String,
+    pub field_or_port: Option<String>,
+    pub session_id: Option<String>,
+    pub generation_id: Option<String>,
+    pub code_revision: Option<String>,
+    pub test_run_id: Option<String>,
+    pub step_id: Option<String>,
+    pub actor: String,
+    pub channel: String,
+    pub reason: String,
+    pub expected_effect: Option<String>,
+    pub status: String,
+    pub before_revision: Option<String>,
+    pub before_value: Option<Value>,
+    pub requested_value: Option<Value>,
+    pub readback_value: Option<Value>,
+    pub after_revision: Option<String>,
+    pub config_digest: String,
+    pub expires_utc: Option<String>,
+    pub rollback_reason: Option<String>,
+    pub created_utc: String,
+    pub updated_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestRunRecord {
+    pub run_id: String,
+    pub suite_id: String,
+    pub test_name: String,
+    pub target_profile: Value,
+    pub session_id: Option<String>,
+    pub status: String,
+    pub active_attempt_id: Option<String>,
+    pub active_step_id: Option<String>,
+    pub started_utc: String,
+    pub completed_utc: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestAttemptRecord {
+    pub attempt_id: String,
+    pub run_id: String,
+    pub attempt_index: u32,
+    pub generation_id: Option<String>,
+    pub code_revision: Option<String>,
+    pub status: String,
+    pub failure_classification: Option<String>,
+    pub failure_summary: Option<Value>,
+    pub started_utc: String,
+    pub completed_utc: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestStepRecord {
+    pub step_id: String,
+    pub run_id: String,
+    pub attempt_id: String,
+    pub step_index: u32,
+    pub label: String,
+    pub source_file: Option<String>,
+    pub source_line: Option<u32>,
+    pub barrier_kind: Option<String>,
+    pub status: String,
+    pub failure_classification: Option<String>,
+    pub receipt: Option<Value>,
+    pub active_interventions: Value,
+    pub started_utc: String,
+    pub completed_utc: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestRunDetail {
+    pub run: TestRunRecord,
+    pub attempts: Vec<TestAttemptRecord>,
+    pub steps: Vec<TestStepRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordingManifestRecord {
+    pub recording_id: String,
+    pub format_version: u32,
+    pub session_id: String,
+    pub app_id: String,
+    pub generation_id: String,
+    pub artifact_digest: String,
+    pub bundle_artifact_id: Option<String>,
+    pub manifest: Value,
+    pub completeness: String,
+    pub entry_count: u64,
+    pub last_rec_seq: u64,
+    pub created_utc: String,
+    pub finalized_utc: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingSegmentRecord {
+    pub segment_id: String,
+    pub recording_id: String,
+    pub start_seq: u64,
+    pub end_seq: u64,
+    pub event_count: u64,
+    pub payload_sha256: String,
+    pub artifact_id: String,
+    pub created_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayRunRecord {
+    pub replay_id: String,
+    pub recording_id: String,
+    pub parent_replay_id: Option<String>,
+    pub branch_overrides: Option<Value>,
+    pub current_seq: u64,
+    pub status: String,
+    pub first_divergence: Option<Value>,
+    pub state_summary: Option<Value>,
+    pub created_utc: String,
+    pub updated_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CoverageRecord {
+    pub coverage_id: String,
+    pub project_id: String,
+    pub app_id: String,
+    pub feature_id: Option<String>,
+    pub behavior_id: String,
+    pub dimension: String,
+    pub target_profile: String,
+    pub state: String,
+    pub run_ref: Option<String>,
+    pub evidence_refs: Value,
+    pub metadata: Option<Value>,
+    pub updated_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppUpdateReceiptRecord {
+    pub receipt_id: String,
+    pub session_id: String,
+    pub update_kind: String,
+    pub artifact_digest: String,
+    pub code_revision: String,
+    pub previous_generation_id: String,
+    pub new_generation_id: Option<String>,
+    pub status: String,
+    pub details: Value,
+    pub created_utc: String,
+}
+
 /// Platform-independent Evidence Store interface (`P9` kernel boundary).
 pub trait EvidenceStoreBackend: Send + Sync {
     fn submit(&self, record: EvidenceRecordEnvelope) -> Result<CommitAck, String>;
@@ -180,6 +335,82 @@ pub trait EvidenceStoreBackend: Send + Sync {
         operation_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<StoredSpan>, String>;
+
+    fn upsert_intervention(&self, _rec: &InterventionRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: upsert_intervention".into())
+    }
+    fn get_intervention(&self, _id: &str) -> Result<Option<InterventionRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: get_intervention".into())
+    }
+    fn list_interventions(
+        &self,
+        _session_id: Option<&str>,
+        _status: Option<&str>,
+        _limit: usize,
+    ) -> Result<Vec<InterventionRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: list_interventions".into())
+    }
+
+    fn upsert_test_run(&self, _run: &TestRunRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: upsert_test_run".into())
+    }
+    fn upsert_test_attempt(&self, _attempt: &TestAttemptRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: upsert_test_attempt".into())
+    }
+    fn upsert_test_step(&self, _step: &TestStepRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: upsert_test_step".into())
+    }
+    fn list_test_runs(&self, _session_id: Option<&str>, _limit: usize) -> Result<Vec<TestRunRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: list_test_runs".into())
+    }
+    fn get_test_run_detail(&self, _run_id: &str) -> Result<Option<TestRunDetail>, String> {
+        Err("UNSUPPORTED_CAPABILITY: get_test_run_detail".into())
+    }
+
+    fn upsert_recording_manifest(&self, _rec: &RecordingManifestRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: upsert_recording_manifest".into())
+    }
+    fn insert_recording_segment(&self, _seg: &RecordingSegmentRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: insert_recording_segment".into())
+    }
+    fn list_recordings(&self, _session_id: Option<&str>, _limit: usize) -> Result<Vec<RecordingManifestRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: list_recordings".into())
+    }
+    fn get_recording(&self, _recording_id: &str) -> Result<Option<RecordingManifestRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: get_recording".into())
+    }
+    fn list_recording_segments(&self, _recording_id: &str) -> Result<Vec<RecordingSegmentRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: list_recording_segments".into())
+    }
+
+    fn upsert_replay_run(&self, _rep: &ReplayRunRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: upsert_replay_run".into())
+    }
+    fn get_replay_run(&self, _replay_id: &str) -> Result<Option<ReplayRunRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: get_replay_run".into())
+    }
+    fn list_replay_runs(&self, _recording_id: Option<&str>, _limit: usize) -> Result<Vec<ReplayRunRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: list_replay_runs".into())
+    }
+
+    fn upsert_coverage_record(&self, _cov: &CoverageRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: upsert_coverage_record".into())
+    }
+    fn query_coverage_records(
+        &self,
+        _feature_id: Option<&str>,
+        _behavior_id: Option<&str>,
+        _limit: usize,
+    ) -> Result<Vec<CoverageRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: query_coverage_records".into())
+    }
+
+    fn insert_app_update_receipt(&self, _rec: &AppUpdateReceiptRecord) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: insert_app_update_receipt".into())
+    }
+    fn list_app_update_receipts(&self, _session_id: Option<&str>, _limit: usize) -> Result<Vec<AppUpdateReceiptRecord>, String> {
+        Err("UNSUPPORTED_CAPABILITY: list_app_update_receipts".into())
+    }
 }
 
 enum WriterCmd {
@@ -521,6 +752,157 @@ impl SqliteEvidenceStore {
                 ",
             )
             .map_err(|e| format!("sqlite migrate v1: {e}"))?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+        let version: u32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if version < 2 {
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            tx.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS interventions (
+                    intervention_id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    field_or_port TEXT,
+                    session_id TEXT,
+                    generation_id TEXT,
+                    code_revision TEXT,
+                    test_run_id TEXT,
+                    step_id TEXT,
+                    actor TEXT NOT NULL,
+                    channel TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    expected_effect TEXT,
+                    status TEXT NOT NULL,
+                    before_revision TEXT,
+                    before_value_json TEXT,
+                    requested_value_json TEXT,
+                    readback_value_json TEXT,
+                    after_revision TEXT,
+                    config_digest TEXT NOT NULL,
+                    expires_utc TEXT,
+                    rollback_reason TEXT,
+                    created_utc TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_iv_session_status ON interventions(session_id, status);
+
+                CREATE TABLE IF NOT EXISTS test_runs (
+                    run_id TEXT PRIMARY KEY,
+                    suite_id TEXT NOT NULL,
+                    test_name TEXT NOT NULL,
+                    target_profile_json TEXT NOT NULL,
+                    session_id TEXT,
+                    status TEXT NOT NULL,
+                    active_attempt_id TEXT,
+                    active_step_id TEXT,
+                    started_utc TEXT NOT NULL,
+                    completed_utc TEXT
+                );
+                CREATE TABLE IF NOT EXISTS test_attempts (
+                    attempt_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    attempt_index INTEGER NOT NULL,
+                    generation_id TEXT,
+                    code_revision TEXT,
+                    status TEXT NOT NULL,
+                    failure_classification TEXT,
+                    failure_summary_json TEXT,
+                    started_utc TEXT NOT NULL,
+                    completed_utc TEXT
+                );
+                CREATE TABLE IF NOT EXISTS test_steps (
+                    step_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    attempt_id TEXT NOT NULL,
+                    step_index INTEGER NOT NULL,
+                    label TEXT NOT NULL,
+                    source_file TEXT,
+                    source_line INTEGER,
+                    barrier_kind TEXT,
+                    status TEXT NOT NULL,
+                    failure_classification TEXT,
+                    receipt_json TEXT,
+                    active_interventions_json TEXT NOT NULL,
+                    started_utc TEXT NOT NULL,
+                    completed_utc TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS recording_manifests (
+                    recording_id TEXT PRIMARY KEY,
+                    format_version INTEGER NOT NULL,
+                    session_id TEXT NOT NULL,
+                    app_id TEXT NOT NULL,
+                    generation_id TEXT NOT NULL,
+                    artifact_digest TEXT NOT NULL,
+                    bundle_artifact_id TEXT,
+                    manifest_json TEXT NOT NULL,
+                    completeness TEXT NOT NULL,
+                    entry_count INTEGER NOT NULL,
+                    last_rec_seq INTEGER NOT NULL,
+                    created_utc TEXT NOT NULL,
+                    finalized_utc TEXT
+                );
+                CREATE TABLE IF NOT EXISTS recording_segments (
+                    segment_id TEXT PRIMARY KEY,
+                    recording_id TEXT NOT NULL,
+                    start_seq INTEGER NOT NULL,
+                    end_seq INTEGER NOT NULL,
+                    event_count INTEGER NOT NULL,
+                    payload_sha256 TEXT NOT NULL,
+                    artifact_id TEXT NOT NULL,
+                    created_utc TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_rec_seg ON recording_segments(recording_id, start_seq);
+
+                CREATE TABLE IF NOT EXISTS replay_runs (
+                    replay_id TEXT PRIMARY KEY,
+                    recording_id TEXT NOT NULL,
+                    parent_replay_id TEXT,
+                    branch_overrides_json TEXT,
+                    current_seq INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    first_divergence_json TEXT,
+                    state_summary_json TEXT,
+                    created_utc TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS coverage_records (
+                    coverage_id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    app_id TEXT NOT NULL,
+                    feature_id TEXT,
+                    behavior_id TEXT NOT NULL,
+                    dimension TEXT NOT NULL,
+                    target_profile TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    run_ref TEXT,
+                    evidence_refs_json TEXT NOT NULL,
+                    metadata_json TEXT,
+                    updated_utc TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_cov_feature ON coverage_records(feature_id, behavior_id);
+
+                CREATE TABLE IF NOT EXISTS app_update_receipts (
+                    receipt_id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    update_kind TEXT NOT NULL,
+                    artifact_digest TEXT NOT NULL,
+                    code_revision TEXT NOT NULL,
+                    previous_generation_id TEXT NOT NULL,
+                    new_generation_id TEXT,
+                    status TEXT NOT NULL,
+                    details_json TEXT NOT NULL,
+                    created_utc TEXT NOT NULL
+                );
+                PRAGMA user_version = 2;
+                ",
+            )
+            .map_err(|e| format!("sqlite migrate v2: {e}"))?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -1210,6 +1592,777 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         Ok(rows)
+    }
+
+    fn upsert_intervention(&self, rec: &InterventionRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT INTO interventions (
+                intervention_id, kind, scope, target_id, field_or_port, session_id, generation_id,
+                code_revision, test_run_id, step_id, actor, channel, reason, expected_effect, status,
+                before_revision, before_value_json, requested_value_json, readback_value_json,
+                after_revision, config_digest, expires_utc, rollback_reason, created_utc, updated_utc
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+            ON CONFLICT(intervention_id) DO UPDATE SET
+                status=excluded.status,
+                readback_value_json=COALESCE(excluded.readback_value_json, interventions.readback_value_json),
+                after_revision=COALESCE(excluded.after_revision, interventions.after_revision),
+                rollback_reason=COALESCE(excluded.rollback_reason, interventions.rollback_reason),
+                updated_utc=excluded.updated_utc",
+            params![
+                rec.intervention_id,
+                rec.kind,
+                rec.scope,
+                rec.target_id,
+                rec.field_or_port,
+                rec.session_id,
+                rec.generation_id,
+                rec.code_revision,
+                rec.test_run_id,
+                rec.step_id,
+                rec.actor,
+                rec.channel,
+                rec.reason,
+                rec.expected_effect,
+                rec.status,
+                rec.before_revision,
+                rec.before_value.as_ref().map(|v| v.to_string()),
+                rec.requested_value.as_ref().map(|v| v.to_string()),
+                rec.readback_value.as_ref().map(|v| v.to_string()),
+                rec.after_revision,
+                rec.config_digest,
+                rec.expires_utc,
+                rec.rollback_reason,
+                rec.created_utc,
+                rec.updated_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn get_intervention(&self, id: &str) -> Result<Option<InterventionRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT intervention_id, kind, scope, target_id, field_or_port, session_id, generation_id,
+                        code_revision, test_run_id, step_id, actor, channel, reason, expected_effect, status,
+                        before_revision, before_value_json, requested_value_json, readback_value_json,
+                        after_revision, config_digest, expires_utc, rollback_reason, created_utc, updated_utc
+                 FROM interventions WHERE intervention_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query_map(params![id], |r| {
+                Ok(InterventionRecord {
+                    intervention_id: r.get(0)?,
+                    kind: r.get(1)?,
+                    scope: r.get(2)?,
+                    target_id: r.get(3)?,
+                    field_or_port: r.get(4)?,
+                    session_id: r.get(5)?,
+                    generation_id: r.get(6)?,
+                    code_revision: r.get(7)?,
+                    test_run_id: r.get(8)?,
+                    step_id: r.get(9)?,
+                    actor: r.get(10)?,
+                    channel: r.get(11)?,
+                    reason: r.get(12)?,
+                    expected_effect: r.get(13)?,
+                    status: r.get(14)?,
+                    before_revision: r.get(15)?,
+                    before_value: r.get::<_, Option<String>>(16)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    requested_value: r.get::<_, Option<String>>(17)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    readback_value: r.get::<_, Option<String>>(18)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    after_revision: r.get(19)?,
+                    config_digest: r.get(20)?,
+                    expires_utc: r.get(21)?,
+                    rollback_reason: r.get(22)?,
+                    created_utc: r.get(23)?,
+                    updated_utc: r.get(24)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        match rows.next() {
+            Some(row) => row.map(Some).map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    }
+
+    fn list_interventions(
+        &self,
+        session_id: Option<&str>,
+        status: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<InterventionRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT intervention_id, kind, scope, target_id, field_or_port, session_id, generation_id,
+                        code_revision, test_run_id, step_id, actor, channel, reason, expected_effect, status,
+                        before_revision, before_value_json, requested_value_json, readback_value_json,
+                        after_revision, config_digest, expires_utc, rollback_reason, created_utc, updated_utc
+                 FROM interventions
+                 WHERE (?1 IS NULL OR session_id = ?1)
+                   AND (?2 IS NULL OR status = ?2)
+                 ORDER BY created_utc DESC LIMIT ?3",
+            )
+            .map_err(|e| e.to_string())?;
+        let out = stmt
+            .query_map(params![session_id, status, limit as i64], |r| {
+                Ok(InterventionRecord {
+                    intervention_id: r.get(0)?,
+                    kind: r.get(1)?,
+                    scope: r.get(2)?,
+                    target_id: r.get(3)?,
+                    field_or_port: r.get(4)?,
+                    session_id: r.get(5)?,
+                    generation_id: r.get(6)?,
+                    code_revision: r.get(7)?,
+                    test_run_id: r.get(8)?,
+                    step_id: r.get(9)?,
+                    actor: r.get(10)?,
+                    channel: r.get(11)?,
+                    reason: r.get(12)?,
+                    expected_effect: r.get(13)?,
+                    status: r.get(14)?,
+                    before_revision: r.get(15)?,
+                    before_value: r.get::<_, Option<String>>(16)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    requested_value: r.get::<_, Option<String>>(17)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    readback_value: r.get::<_, Option<String>>(18)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    after_revision: r.get(19)?,
+                    config_digest: r.get(20)?,
+                    expires_utc: r.get(21)?,
+                    rollback_reason: r.get(22)?,
+                    created_utc: r.get(23)?,
+                    updated_utc: r.get(24)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    fn upsert_test_run(&self, run: &TestRunRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT INTO test_runs (run_id, suite_id, test_name, target_profile_json, session_id, status, active_attempt_id, active_step_id, started_utc, completed_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(run_id) DO UPDATE SET
+               status=excluded.status,
+               active_attempt_id=excluded.active_attempt_id,
+               active_step_id=excluded.active_step_id,
+               completed_utc=COALESCE(excluded.completed_utc, test_runs.completed_utc)",
+            params![
+                run.run_id,
+                run.suite_id,
+                run.test_name,
+                run.target_profile.to_string(),
+                run.session_id,
+                run.status,
+                run.active_attempt_id,
+                run.active_step_id,
+                run.started_utc,
+                run.completed_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn upsert_test_attempt(&self, attempt: &TestAttemptRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT INTO test_attempts (attempt_id, run_id, attempt_index, generation_id, code_revision, status, failure_classification, failure_summary_json, started_utc, completed_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(attempt_id) DO UPDATE SET
+               status=excluded.status,
+               failure_classification=COALESCE(excluded.failure_classification, test_attempts.failure_classification),
+               failure_summary_json=COALESCE(excluded.failure_summary_json, test_attempts.failure_summary_json),
+               completed_utc=COALESCE(excluded.completed_utc, test_attempts.completed_utc)",
+            params![
+                attempt.attempt_id,
+                attempt.run_id,
+                attempt.attempt_index as i64,
+                attempt.generation_id,
+                attempt.code_revision,
+                attempt.status,
+                attempt.failure_classification,
+                attempt.failure_summary.as_ref().map(|v| v.to_string()),
+                attempt.started_utc,
+                attempt.completed_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn upsert_test_step(&self, step: &TestStepRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT INTO test_steps (step_id, run_id, attempt_id, step_index, label, source_file, source_line, barrier_kind, status, failure_classification, receipt_json, active_interventions_json, started_utc, completed_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             ON CONFLICT(step_id) DO UPDATE SET
+               status=excluded.status,
+               failure_classification=COALESCE(excluded.failure_classification, test_steps.failure_classification),
+               receipt_json=COALESCE(excluded.receipt_json, test_steps.receipt_json),
+               completed_utc=COALESCE(excluded.completed_utc, test_steps.completed_utc)",
+            params![
+                step.step_id,
+                step.run_id,
+                step.attempt_id,
+                step.step_index as i64,
+                step.label,
+                step.source_file,
+                step.source_line.map(|l| l as i64),
+                step.barrier_kind,
+                step.status,
+                step.failure_classification,
+                step.receipt.as_ref().map(|v| v.to_string()),
+                step.active_interventions.to_string(),
+                step.started_utc,
+                step.completed_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn list_test_runs(&self, session_id: Option<&str>, limit: usize) -> Result<Vec<TestRunRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT run_id, suite_id, test_name, target_profile_json, session_id, status, active_attempt_id, active_step_id, started_utc, completed_utc
+                 FROM test_runs
+                 WHERE (?1 IS NULL OR session_id = ?1)
+                 ORDER BY started_utc DESC LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let out = stmt
+            .query_map(params![session_id, limit as i64], |r| {
+                let prof: String = r.get(3)?;
+                Ok(TestRunRecord {
+                    run_id: r.get(0)?,
+                    suite_id: r.get(1)?,
+                    test_name: r.get(2)?,
+                    target_profile: serde_json::from_str(&prof).unwrap_or(Value::Null),
+                    session_id: r.get(4)?,
+                    status: r.get(5)?,
+                    active_attempt_id: r.get(6)?,
+                    active_step_id: r.get(7)?,
+                    started_utc: r.get(8)?,
+                    completed_utc: r.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    fn get_test_run_detail(&self, run_id: &str) -> Result<Option<TestRunDetail>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut run_stmt = conn
+            .prepare(
+                "SELECT run_id, suite_id, test_name, target_profile_json, session_id, status, active_attempt_id, active_step_id, started_utc, completed_utc
+                 FROM test_runs WHERE run_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut run_rows = run_stmt
+            .query_map(params![run_id], |r| {
+                let prof: String = r.get(3)?;
+                Ok(TestRunRecord {
+                    run_id: r.get(0)?,
+                    suite_id: r.get(1)?,
+                    test_name: r.get(2)?,
+                    target_profile: serde_json::from_str(&prof).unwrap_or(Value::Null),
+                    session_id: r.get(4)?,
+                    status: r.get(5)?,
+                    active_attempt_id: r.get(6)?,
+                    active_step_id: r.get(7)?,
+                    started_utc: r.get(8)?,
+                    completed_utc: r.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let Some(run) = run_rows.next().transpose().map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        let mut att_stmt = conn
+            .prepare(
+                "SELECT attempt_id, run_id, attempt_index, generation_id, code_revision, status, failure_classification, failure_summary_json, started_utc, completed_utc
+                 FROM test_attempts WHERE run_id = ?1 ORDER BY attempt_index ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let attempts = att_stmt
+            .query_map(params![run_id], |r| {
+                Ok(TestAttemptRecord {
+                    attempt_id: r.get(0)?,
+                    run_id: r.get(1)?,
+                    attempt_index: r.get::<_, i64>(2)? as u32,
+                    generation_id: r.get(3)?,
+                    code_revision: r.get(4)?,
+                    status: r.get(5)?,
+                    failure_classification: r.get(6)?,
+                    failure_summary: r.get::<_, Option<String>>(7)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    started_utc: r.get(8)?,
+                    completed_utc: r.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        let mut step_stmt = conn
+            .prepare(
+                "SELECT step_id, run_id, attempt_id, step_index, label, source_file, source_line, barrier_kind, status, failure_classification, receipt_json, active_interventions_json, started_utc, completed_utc
+                 FROM test_steps WHERE run_id = ?1 ORDER BY step_index ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let steps = step_stmt
+            .query_map(params![run_id], |r| {
+                let iv_s: String = r.get(11)?;
+                Ok(TestStepRecord {
+                    step_id: r.get(0)?,
+                    run_id: r.get(1)?,
+                    attempt_id: r.get(2)?,
+                    step_index: r.get::<_, i64>(3)? as u32,
+                    label: r.get(4)?,
+                    source_file: r.get(5)?,
+                    source_line: r.get::<_, Option<i64>>(6)?.map(|l| l as u32),
+                    barrier_kind: r.get(7)?,
+                    status: r.get(8)?,
+                    failure_classification: r.get(9)?,
+                    receipt: r.get::<_, Option<String>>(10)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    active_interventions: serde_json::from_str(&iv_s).unwrap_or(Value::Array(vec![])),
+                    started_utc: r.get(12)?,
+                    completed_utc: r.get(13)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        Ok(Some(TestRunDetail { run, attempts, steps }))
+    }
+
+    fn upsert_recording_manifest(&self, rec: &RecordingManifestRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT INTO recording_manifests (recording_id, format_version, session_id, app_id, generation_id, artifact_digest, bundle_artifact_id, manifest_json, completeness, entry_count, last_rec_seq, created_utc, finalized_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             ON CONFLICT(recording_id) DO UPDATE SET
+               manifest_json=excluded.manifest_json,
+               completeness=excluded.completeness,
+               entry_count=excluded.entry_count,
+               last_rec_seq=excluded.last_rec_seq,
+               bundle_artifact_id=COALESCE(excluded.bundle_artifact_id, recording_manifests.bundle_artifact_id),
+               finalized_utc=COALESCE(excluded.finalized_utc, recording_manifests.finalized_utc)",
+            params![
+                rec.recording_id,
+                rec.format_version as i64,
+                rec.session_id,
+                rec.app_id,
+                rec.generation_id,
+                rec.artifact_digest,
+                rec.bundle_artifact_id,
+                rec.manifest.to_string(),
+                rec.completeness,
+                rec.entry_count as i64,
+                rec.last_rec_seq as i64,
+                rec.created_utc,
+                rec.finalized_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn insert_recording_segment(&self, seg: &RecordingSegmentRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO recording_segments (segment_id, recording_id, start_seq, end_seq, event_count, payload_sha256, artifact_id, created_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                seg.segment_id,
+                seg.recording_id,
+                seg.start_seq as i64,
+                seg.end_seq as i64,
+                seg.event_count as i64,
+                seg.payload_sha256,
+                seg.artifact_id,
+                seg.created_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn list_recordings(&self, session_id: Option<&str>, limit: usize) -> Result<Vec<RecordingManifestRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT recording_id, format_version, session_id, app_id, generation_id, artifact_digest, bundle_artifact_id, manifest_json, completeness, entry_count, last_rec_seq, created_utc, finalized_utc
+                 FROM recording_manifests WHERE (?1 IS NULL OR session_id = ?1) ORDER BY created_utc DESC LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let out = stmt
+            .query_map(params![session_id, limit as i64], |r| {
+                let mj: String = r.get(7)?;
+                Ok(RecordingManifestRecord {
+                    recording_id: r.get(0)?,
+                    format_version: r.get::<_, i64>(1)? as u32,
+                    session_id: r.get(2)?,
+                    app_id: r.get(3)?,
+                    generation_id: r.get(4)?,
+                    artifact_digest: r.get(5)?,
+                    bundle_artifact_id: r.get(6)?,
+                    manifest: serde_json::from_str(&mj).unwrap_or(Value::Null),
+                    completeness: r.get(8)?,
+                    entry_count: r.get::<_, i64>(9)? as u64,
+                    last_rec_seq: r.get::<_, i64>(10)? as u64,
+                    created_utc: r.get(11)?,
+                    finalized_utc: r.get(12)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    fn get_recording(&self, recording_id: &str) -> Result<Option<RecordingManifestRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT recording_id, format_version, session_id, app_id, generation_id, artifact_digest, bundle_artifact_id, manifest_json, completeness, entry_count, last_rec_seq, created_utc, finalized_utc
+                 FROM recording_manifests WHERE recording_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query_map(params![recording_id], |r| {
+                let mj: String = r.get(7)?;
+                Ok(RecordingManifestRecord {
+                    recording_id: r.get(0)?,
+                    format_version: r.get::<_, i64>(1)? as u32,
+                    session_id: r.get(2)?,
+                    app_id: r.get(3)?,
+                    generation_id: r.get(4)?,
+                    artifact_digest: r.get(5)?,
+                    bundle_artifact_id: r.get(6)?,
+                    manifest: serde_json::from_str(&mj).unwrap_or(Value::Null),
+                    completeness: r.get(8)?,
+                    entry_count: r.get::<_, i64>(9)? as u64,
+                    last_rec_seq: r.get::<_, i64>(10)? as u64,
+                    created_utc: r.get(11)?,
+                    finalized_utc: r.get(12)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        match rows.next() {
+            Some(r) => r.map(Some).map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    }
+
+    fn list_recording_segments(&self, recording_id: &str) -> Result<Vec<RecordingSegmentRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT segment_id, recording_id, start_seq, end_seq, event_count, payload_sha256, artifact_id, created_utc
+                 FROM recording_segments WHERE recording_id = ?1 ORDER BY start_seq ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let out = stmt
+            .query_map(params![recording_id], |r| {
+                Ok(RecordingSegmentRecord {
+                    segment_id: r.get(0)?,
+                    recording_id: r.get(1)?,
+                    start_seq: r.get::<_, i64>(2)? as u64,
+                    end_seq: r.get::<_, i64>(3)? as u64,
+                    event_count: r.get::<_, i64>(4)? as u64,
+                    payload_sha256: r.get(5)?,
+                    artifact_id: r.get(6)?,
+                    created_utc: r.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    fn upsert_replay_run(&self, rep: &ReplayRunRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT INTO replay_runs (replay_id, recording_id, parent_replay_id, branch_overrides_json, current_seq, status, first_divergence_json, state_summary_json, created_utc, updated_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(replay_id) DO UPDATE SET
+               current_seq=excluded.current_seq,
+               status=excluded.status,
+               first_divergence_json=excluded.first_divergence_json,
+               state_summary_json=excluded.state_summary_json,
+               updated_utc=excluded.updated_utc",
+            params![
+                rep.replay_id,
+                rep.recording_id,
+                rep.parent_replay_id,
+                rep.branch_overrides.as_ref().map(|v| v.to_string()),
+                rep.current_seq as i64,
+                rep.status,
+                rep.first_divergence.as_ref().map(|v| v.to_string()),
+                rep.state_summary.as_ref().map(|v| v.to_string()),
+                rep.created_utc,
+                rep.updated_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn get_replay_run(&self, replay_id: &str) -> Result<Option<ReplayRunRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT replay_id, recording_id, parent_replay_id, branch_overrides_json, current_seq, status, first_divergence_json, state_summary_json, created_utc, updated_utc
+                 FROM replay_runs WHERE replay_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query_map(params![replay_id], |r| {
+                Ok(ReplayRunRecord {
+                    replay_id: r.get(0)?,
+                    recording_id: r.get(1)?,
+                    parent_replay_id: r.get(2)?,
+                    branch_overrides: r.get::<_, Option<String>>(3)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    current_seq: r.get::<_, i64>(4)? as u64,
+                    status: r.get(5)?,
+                    first_divergence: r.get::<_, Option<String>>(6)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    state_summary: r.get::<_, Option<String>>(7)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    created_utc: r.get(8)?,
+                    updated_utc: r.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        match rows.next() {
+            Some(r) => r.map(Some).map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    }
+
+    fn list_replay_runs(&self, recording_id: Option<&str>, limit: usize) -> Result<Vec<ReplayRunRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT replay_id, recording_id, parent_replay_id, branch_overrides_json, current_seq, status, first_divergence_json, state_summary_json, created_utc, updated_utc
+                 FROM replay_runs WHERE (?1 IS NULL OR recording_id = ?1) ORDER BY created_utc DESC LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let out = stmt
+            .query_map(params![recording_id, limit as i64], |r| {
+                Ok(ReplayRunRecord {
+                    replay_id: r.get(0)?,
+                    recording_id: r.get(1)?,
+                    parent_replay_id: r.get(2)?,
+                    branch_overrides: r.get::<_, Option<String>>(3)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    current_seq: r.get::<_, i64>(4)? as u64,
+                    status: r.get(5)?,
+                    first_divergence: r.get::<_, Option<String>>(6)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    state_summary: r.get::<_, Option<String>>(7)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    created_utc: r.get(8)?,
+                    updated_utc: r.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    fn upsert_coverage_record(&self, cov: &CoverageRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT INTO coverage_records (coverage_id, project_id, app_id, feature_id, behavior_id, dimension, target_profile, state, run_ref, evidence_refs_json, metadata_json, updated_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(coverage_id) DO UPDATE SET
+               state=excluded.state,
+               run_ref=excluded.run_ref,
+               evidence_refs_json=excluded.evidence_refs_json,
+               metadata_json=COALESCE(excluded.metadata_json, coverage_records.metadata_json),
+               updated_utc=excluded.updated_utc",
+            params![
+                cov.coverage_id,
+                cov.project_id,
+                cov.app_id,
+                cov.feature_id,
+                cov.behavior_id,
+                cov.dimension,
+                cov.target_profile,
+                cov.state,
+                cov.run_ref,
+                cov.evidence_refs.to_string(),
+                cov.metadata.as_ref().map(|v| v.to_string()),
+                cov.updated_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn query_coverage_records(
+        &self,
+        feature_id: Option<&str>,
+        behavior_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<CoverageRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT coverage_id, project_id, app_id, feature_id, behavior_id, dimension, target_profile, state, run_ref, evidence_refs_json, metadata_json, updated_utc
+                 FROM coverage_records
+                 WHERE (?1 IS NULL OR feature_id = ?1)
+                   AND (?2 IS NULL OR behavior_id = ?2)
+                 ORDER BY updated_utc DESC LIMIT ?3",
+            )
+            .map_err(|e| e.to_string())?;
+        let out = stmt
+            .query_map(params![feature_id, behavior_id, limit as i64], |r| {
+                let ev_s: String = r.get(9)?;
+                Ok(CoverageRecord {
+                    coverage_id: r.get(0)?,
+                    project_id: r.get(1)?,
+                    app_id: r.get(2)?,
+                    feature_id: r.get(3)?,
+                    behavior_id: r.get(4)?,
+                    dimension: r.get(5)?,
+                    target_profile: r.get(6)?,
+                    state: r.get(7)?,
+                    run_ref: r.get(8)?,
+                    evidence_refs: serde_json::from_str(&ev_s).unwrap_or(Value::Array(vec![])),
+                    metadata: r.get::<_, Option<String>>(10)?.and_then(|s| serde_json::from_str(&s).ok()),
+                    updated_utc: r.get(11)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    fn insert_app_update_receipt(&self, rec: &AppUpdateReceiptRecord) -> Result<(), String> {
+        let mut conn = Self::configure_connection(&self.db_path)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let active_fence: u64 = tx
+            .query_row("SELECT current_fencing_token FROM store_meta WHERE id = 1", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if active_fence != self.writer_fencing_token {
+            return Err(format!("writer fenced: active={active_fence} ours={}", self.writer_fencing_token));
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO app_update_receipts (receipt_id, session_id, update_kind, artifact_digest, code_revision, previous_generation_id, new_generation_id, status, details_json, created_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                rec.receipt_id,
+                rec.session_id,
+                rec.update_kind,
+                rec.artifact_digest,
+                rec.code_revision,
+                rec.previous_generation_id,
+                rec.new_generation_id,
+                rec.status,
+                rec.details.to_string(),
+                rec.created_utc,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn list_app_update_receipts(&self, session_id: Option<&str>, limit: usize) -> Result<Vec<AppUpdateReceiptRecord>, String> {
+        let conn = Self::configure_connection(&self.db_path)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT receipt_id, session_id, update_kind, artifact_digest, code_revision, previous_generation_id, new_generation_id, status, details_json, created_utc
+                 FROM app_update_receipts WHERE (?1 IS NULL OR session_id = ?1) ORDER BY created_utc DESC LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let out = stmt
+            .query_map(params![session_id, limit as i64], |r| {
+                let dj: String = r.get(8)?;
+                Ok(AppUpdateReceiptRecord {
+                    receipt_id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    update_kind: r.get(2)?,
+                    artifact_digest: r.get(3)?,
+                    code_revision: r.get(4)?,
+                    previous_generation_id: r.get(5)?,
+                    new_generation_id: r.get(6)?,
+                    status: r.get(7)?,
+                    details: serde_json::from_str(&dj).unwrap_or(Value::Null),
+                    created_utc: r.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(out)
     }
 }
 

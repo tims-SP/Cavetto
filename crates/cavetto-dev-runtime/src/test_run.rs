@@ -1,0 +1,426 @@
+//! T0–T5: Debug-First Test Run, Attempt, and Step Execution Engine (`FTR-TST-008`).
+//!
+//! Enforces `DEBUG_FIRST_TESTING_STANDARD.md`:
+//! - Every live test exposes TestRun -> Attempt -> Step boundaries and receipts.
+//! - Retries create new separate Attempts (`attempt_index + 1`), never overwriting
+//!   the first attempt's failure evidence.
+//! - First-failure evidence (Trace, Scene/Bounds, Active Interventions, Diagnostics)
+//!   is durably committed before reporting failure.
+
+use chrono::Utc;
+use cavetto_evidence_store::{
+    CaptureInfo, CaptureLevel, EvidenceRecordEnvelope, EvidenceStoreBackend, ExecutionContext,
+    OccurredAt, OriginActor, OriginChannel, OriginInfo, PersistenceClass, ProducerInfo,
+    ProducerKind, RecordKind, TestAttemptRecord, TestRunDetail, TestRunRecord, TestStepRecord,
+};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClassification {
+    Application,
+    TestCode,
+    Synchronization,
+    Infrastructure,
+    Unsupported,
+    Inconclusive,
+}
+
+impl FailureClassification {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Application => "application",
+            Self::TestCode => "test_code",
+            Self::Synchronization => "synchronization",
+            Self::Infrastructure => "infrastructure",
+            Self::Unsupported => "unsupported",
+            Self::Inconclusive => "inconclusive",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "application" | "app" => Ok(Self::Application),
+            "test_code" | "test" => Ok(Self::TestCode),
+            "synchronization" | "sync" | "timeout" => Ok(Self::Synchronization),
+            "infrastructure" | "infra" => Ok(Self::Infrastructure),
+            "unsupported" => Ok(Self::Unsupported),
+            "inconclusive" => Ok(Self::Inconclusive),
+            other => Err(format!("invalid failure_classification '{other}'")),
+        }
+    }
+}
+
+struct TestRunInner {
+    step_counters: BTreeMap<String, u32>,
+    seq: u64,
+}
+
+pub struct TestRunEngine {
+    inner: Mutex<TestRunInner>,
+    evidence: Arc<dyn EvidenceStoreBackend>,
+}
+
+impl TestRunEngine {
+    pub fn new(evidence: Arc<dyn EvidenceStoreBackend>) -> Self {
+        Self {
+            inner: Mutex::new(TestRunInner {
+                step_counters: BTreeMap::new(),
+                seq: 0,
+            }),
+            evidence,
+        }
+    }
+
+    fn emit_event(&self, ctx: &ExecutionContext, event_name: &str, payload: Value) -> Result<(), String> {
+        let seq = {
+            let mut g = self.inner.lock();
+            g.seq += 1;
+            g.seq
+        };
+        let env = EvidenceRecordEnvelope {
+            envelope_version: 1,
+            record_id: format!("rec-tr-{}", Uuid::new_v4()),
+            record_kind: RecordKind::Event,
+            event_name: event_name.to_string(),
+            payload_version: 1,
+            occurred_at: OccurredAt::now("runtime-mono", seq),
+            observed_at_utc: Some(Utc::now().to_rfc3339()),
+            producer: ProducerInfo {
+                producer_id: "runtime.test_run".into(),
+                instance_id: ctx.runtime_process_instance_id.clone(),
+                kind: ProducerKind::TestControl,
+                scope: None,
+                sequence: seq,
+            },
+            origin: OriginInfo {
+                actor: OriginActor::TestRunner,
+                channel: OriginChannel::TestSdk,
+            },
+            context: ctx.to_record_context(),
+            intervention: None,
+            capture: CaptureInfo {
+                policy_id: "default".into(),
+                level: CaptureLevel::Lifecycle,
+            },
+            persistence_class: PersistenceClass::Critical,
+            payload,
+        };
+        self.evidence.submit(env)?;
+        Ok(())
+    }
+
+    pub fn start_run(
+        &self,
+        ctx: &ExecutionContext,
+        suite_id: &str,
+        test_name: &str,
+        target_profile: Value,
+        code_revision: Option<&str>,
+    ) -> Result<(TestRunRecord, TestAttemptRecord), String> {
+        let now = Utc::now().to_rfc3339();
+        let run_id = format!("trun-{}", Uuid::new_v4());
+        let attempt_id = format!("tatt-{}", Uuid::new_v4());
+        let run = TestRunRecord {
+            run_id: run_id.clone(),
+            suite_id: suite_id.to_string(),
+            test_name: test_name.to_string(),
+            target_profile,
+            session_id: Some(ctx.session_id.clone()),
+            status: "running".into(),
+            active_attempt_id: Some(attempt_id.clone()),
+            active_step_id: None,
+            started_utc: now.clone(),
+            completed_utc: None,
+        };
+        let attempt = TestAttemptRecord {
+            attempt_id: attempt_id.clone(),
+            run_id: run_id.clone(),
+            attempt_index: 1,
+            generation_id: Some(ctx.generation_id.clone()),
+            code_revision: code_revision.map(str::to_string),
+            status: "running".into(),
+            failure_classification: None,
+            failure_summary: None,
+            started_utc: now,
+            completed_utc: None,
+        };
+        self.evidence.upsert_test_run(&run)?;
+        self.evidence.upsert_test_attempt(&attempt)?;
+        self.emit_event(
+            ctx,
+            "test_run.started",
+            json!({
+                "run_id": run_id,
+                "attempt_id": attempt_id,
+                "suite_id": suite_id,
+                "test_name": test_name,
+            }),
+        )?;
+        Ok((run, attempt))
+    }
+
+    pub fn start_retry_attempt(
+        &self,
+        ctx: &ExecutionContext,
+        run_id: &str,
+        code_revision: Option<&str>,
+    ) -> Result<TestAttemptRecord, String> {
+        let detail = self
+            .evidence
+            .get_test_run_detail(run_id)?
+            .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
+        let next_idx = detail.attempts.len() as u32 + 1;
+        let now = Utc::now().to_rfc3339();
+        let attempt_id = format!("tatt-{}", Uuid::new_v4());
+        let attempt = TestAttemptRecord {
+            attempt_id: attempt_id.clone(),
+            run_id: run_id.to_string(),
+            attempt_index: next_idx,
+            generation_id: Some(ctx.generation_id.clone()),
+            code_revision: code_revision.map(str::to_string),
+            status: "running".into(),
+            failure_classification: None,
+            failure_summary: None,
+            started_utc: now,
+            completed_utc: None,
+        };
+        let mut run = detail.run;
+        run.status = "running".into();
+        run.active_attempt_id = Some(attempt_id.clone());
+        run.active_step_id = None;
+        self.evidence.upsert_test_attempt(&attempt)?;
+        self.evidence.upsert_test_run(&run)?;
+        self.emit_event(
+            ctx,
+            "test_run.attempt.started",
+            json!({
+                "run_id": run_id,
+                "attempt_id": attempt_id,
+                "attempt_index": next_idx,
+                "prior_attempts": detail.attempts.len(),
+            }),
+        )?;
+        Ok(attempt)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_step(
+        &self,
+        ctx: &ExecutionContext,
+        run_id: &str,
+        label: &str,
+        source_file: Option<&str>,
+        source_line: Option<u32>,
+        barrier_kind: Option<&str>,
+        active_interventions: Vec<String>,
+    ) -> Result<TestStepRecord, String> {
+        let mut detail = self
+            .evidence
+            .get_test_run_detail(run_id)?
+            .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
+        if detail.run.status == "paused" {
+            return Err("TEST_RUN_PAUSED: resume test run before starting next step".into());
+        }
+        if detail.run.status == "aborted" {
+            return Err("TEST_RUN_ABORTED: test run already aborted".into());
+        }
+        let attempt_id = detail
+            .run
+            .active_attempt_id
+            .clone()
+            .ok_or_else(|| "test run has no active attempt".to_string())?;
+        let step_index = {
+            let mut g = self.inner.lock();
+            let c = g.step_counters.entry(attempt_id.clone()).or_insert(0);
+            *c += 1;
+            *c
+        };
+        let step_id = format!("tstep-{}", Uuid::new_v4());
+        let step = TestStepRecord {
+            step_id: step_id.clone(),
+            run_id: run_id.to_string(),
+            attempt_id: attempt_id.clone(),
+            step_index,
+            label: label.to_string(),
+            source_file: source_file.map(str::to_string),
+            source_line,
+            barrier_kind: barrier_kind.map(str::to_string),
+            status: "running".into(),
+            failure_classification: None,
+            receipt: None,
+            active_interventions: Value::Array(
+                active_interventions.into_iter().map(Value::String).collect(),
+            ),
+            started_utc: Utc::now().to_rfc3339(),
+            completed_utc: None,
+        };
+        detail.run.active_step_id = Some(step_id.clone());
+        self.evidence.upsert_test_step(&step)?;
+        self.evidence.upsert_test_run(&detail.run)?;
+        self.emit_event(
+            ctx,
+            "test_run.step.started",
+            json!({
+                "run_id": run_id,
+                "attempt_id": attempt_id,
+                "step_id": step_id,
+                "step_index": step_index,
+                "label": label,
+            }),
+        )?;
+        Ok(step)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn end_step(
+        &self,
+        ctx: &ExecutionContext,
+        run_id: &str,
+        step_id: &str,
+        passed: bool,
+        failure_classification: Option<FailureClassification>,
+        receipt: Value,
+        failure_evidence: Option<Value>,
+    ) -> Result<TestStepRecord, String> {
+        let mut detail = self
+            .evidence
+            .get_test_run_detail(run_id)?
+            .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
+        let mut step = detail
+            .steps
+            .into_iter()
+            .find(|s| s.step_id == step_id)
+            .ok_or_else(|| format!("unknown step_id '{step_id}' in run '{run_id}'"))?;
+
+        let now = Utc::now().to_rfc3339();
+        step.completed_utc = Some(now.clone());
+
+        if passed {
+            step.status = "passed".into();
+            step.receipt = Some(receipt.clone());
+            self.evidence.upsert_test_step(&step)?;
+            detail.run.active_step_id = None;
+            self.evidence.upsert_test_run(&detail.run)?;
+            self.emit_event(
+                ctx,
+                "test_run.step.completed",
+                json!({
+                    "run_id": run_id,
+                    "attempt_id": step.attempt_id,
+                    "step_id": step_id,
+                    "receipt": receipt,
+                }),
+            )?;
+        } else {
+            let class = failure_classification.unwrap_or(FailureClassification::Application);
+            step.status = "failed".into();
+            step.failure_classification = Some(class.as_str().into());
+            let enriched_receipt = json!({
+                "receipt": receipt,
+                "failure_evidence": failure_evidence.unwrap_or(Value::Null),
+                "preserved_before_retry": true,
+            });
+            step.receipt = Some(enriched_receipt.clone());
+            self.evidence.upsert_test_step(&step)?;
+
+            if let Some(mut att) = detail.attempts.into_iter().find(|a| a.attempt_id == step.attempt_id) {
+                att.status = "failed".into();
+                att.failure_classification = Some(class.as_str().into());
+                att.failure_summary = Some(enriched_receipt.clone());
+                att.completed_utc = Some(now.clone());
+                self.evidence.upsert_test_attempt(&att)?;
+            }
+            detail.run.status = "failed".into();
+            detail.run.active_step_id = None;
+            self.evidence.upsert_test_run(&detail.run)?;
+            self.evidence.flush()?;
+            self.emit_event(
+                ctx,
+                "test_run.step.failed",
+                json!({
+                    "run_id": run_id,
+                    "attempt_id": step.attempt_id,
+                    "step_id": step_id,
+                    "failure_classification": class.as_str(),
+                    "preserved_before_retry": true,
+                }),
+            )?;
+        }
+        Ok(step)
+    }
+
+    pub fn finish_run(&self, ctx: &ExecutionContext, run_id: &str, passed: bool) -> Result<TestRunRecord, String> {
+        let mut detail = self
+            .evidence
+            .get_test_run_detail(run_id)?
+            .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
+        let now = Utc::now().to_rfc3339();
+        let status_str = if passed { "passed" } else { "failed" };
+        if let Some(att_id) = detail.run.active_attempt_id.clone() {
+            if let Some(mut att) = detail.attempts.into_iter().find(|a| a.attempt_id == att_id) {
+                if att.status == "running" {
+                    att.status = status_str.into();
+                    att.completed_utc = Some(now.clone());
+                    self.evidence.upsert_test_attempt(&att)?;
+                }
+            }
+        }
+        detail.run.status = status_str.into();
+        detail.run.active_step_id = None;
+        detail.run.completed_utc = Some(now);
+        self.evidence.upsert_test_run(&detail.run)?;
+        self.emit_event(
+            ctx,
+            "test_run.completed",
+            json!({ "run_id": run_id, "status": status_str }),
+        )?;
+        Ok(detail.run)
+    }
+
+    pub fn set_run_control(
+        &self,
+        ctx: &ExecutionContext,
+        run_id: &str,
+        action: &str,
+    ) -> Result<TestRunRecord, String> {
+        let mut detail = self
+            .evidence
+            .get_test_run_detail(run_id)?
+            .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
+        let ev_name = match action {
+            "pause" => {
+                detail.run.status = "paused".into();
+                "test_run.paused"
+            }
+            "resume" => {
+                detail.run.status = "running".into();
+                "test_run.resumed"
+            }
+            "abort" => {
+                detail.run.status = "aborted".into();
+                detail.run.completed_utc = Some(Utc::now().to_rfc3339());
+                "test_run.aborted"
+            }
+            other => return Err(format!("invalid test run control '{other}'")),
+        };
+        self.evidence.upsert_test_run(&detail.run)?;
+        self.emit_event(ctx, ev_name, json!({ "run_id": run_id, "status": detail.run.status }))?;
+        Ok(detail.run)
+    }
+
+    pub fn list_runs(&self, session_id: Option<&str>, limit: usize) -> Result<Vec<TestRunRecord>, String> {
+        self.evidence.list_test_runs(session_id, limit)
+    }
+
+    pub fn inspect_run(&self, run_id: &str) -> Result<TestRunDetail, String> {
+        self.evidence
+            .get_test_run_detail(run_id)?
+            .ok_or_else(|| format!("unknown test run '{run_id}'"))
+    }
+}

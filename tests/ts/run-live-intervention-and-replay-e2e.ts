@@ -1,0 +1,244 @@
+#!/usr/bin/env node
+/**
+ * Debug-First Live Development, Runtime Intervention, HMR/Update, Recording & Fresh-VM Replay E2E
+ * driving a live `settings-redux` host (Native GPUI `cavetto-dev-host` or Web `cavetto-web-bridge`)
+ * via `CavettoTestSdkClient`.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { CavettoTestSdkClient } from "../../packages/cavetto-test-sdk/src/index.ts";
+
+function getArg(argv: string[], flag: string, fallback: string | null = null): string | null {
+  const idx = argv.indexOf(flag);
+  if (idx >= 0 && idx + 1 < argv.length) return argv[idx + 1];
+  return fallback;
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const endpoint = getArg(argv, "--endpoint");
+  if (!endpoint) {
+    throw new Error("Usage: run-ts.mjs tests/ts/run-live-intervention-and-replay-e2e.ts --endpoint <url> [--token <tok>] [--bundle <path>] [--out <path>]");
+  }
+  const token = getArg(argv, "--token", "local-dev-token")!;
+  const bundlePath = getArg(argv, "--bundle", "dist/settings-redux.debug.js")!;
+  const outPath = getArg(argv, "--out");
+
+  const client = new CavettoTestSdkClient({
+    endpoint,
+    token,
+    principalId: "live-e2e-sdk",
+    allowSelfSignedLoopback: true,
+  });
+  await client.acquireController(600, "controller");
+
+  let recordingId = "";
+  let replayId = "";
+  let forkReplayId = "";
+  let hmrStatus = "";
+
+  const report = await client.runDebugFirstTest(
+    { suiteName: "pr20-pr21-live-e2e", testName: "settings-redux-intervention-hmr-replay" },
+    async ({ runId, step }) => {
+      await step("l0_capabilities", async () => {
+        const caps = await client.sessionCapabilities();
+        assert.equal(caps.ok, true);
+        assert.ok(Array.isArray(caps.data.capabilities));
+      });
+
+      await step("l2_provider_sync_edit_and_rollback", async () => {
+        // Ensure Debug Provider mirrors live JS runtime registration or register/sync
+        const stateList = await client.stateList();
+        assert.equal(stateList.ok, true);
+        const reg = await client.call("state.register_provider", {
+          providerId: "settings.redux.runtime",
+          ownerKind: "application_provider",
+          fields: [
+            { field_name: "endpoint", field_type: "string", writable: true, redacted: false },
+            { field_name: "env", field_type: "string", writable: true, redacted: false },
+            { field_name: "retries", field_type: "number", writable: true, redacted: false },
+            { field_name: "apiToken", field_type: "string", writable: false, redacted: true },
+          ],
+          values: {
+            endpoint: "https://api.example.com/v1/settings",
+            env: "staging",
+            retries: 1,
+            apiToken: "sk-live-secret-token-9988",
+          },
+        });
+        assert.equal(reg.ok, true);
+
+        const rd = await client.stateRead("settings.redux.runtime");
+        assert.equal(rd.ok, true);
+        assert.equal(rd.data.values.apiToken, "[REDACTED]");
+
+        const ed = await client.stateEdit({
+          providerId: "settings.redux.runtime",
+          field: "retries",
+          value: 4,
+          expectedRevision: rd.data.revision,
+          reason: "E2E retry budget adjustment",
+        });
+        assert.equal(ed.ok, true);
+        assert.equal(ed.data.intervention.readback_value, 4);
+
+        const ivId = ed.data.intervention.intervention_id as string;
+        const rb = await client.interventionRollback(ivId);
+        assert.equal(rb.ok, true);
+        const rdAfter = await client.stateRead("settings.redux.runtime");
+        assert.equal(rdAfter.data.values.retries, 1);
+      });
+
+      await step("l2_store_dispatch_action", async () => {
+        const disp = await client.stateDispatch("settingsStore", {
+          type: "settings/setEnv",
+          payload: "canary",
+        });
+        assert.equal(disp.ok, true, `state.dispatch failed: ${JSON.stringify(disp)}`);
+        assert.equal(disp.data.readback.state.settings.env, "canary");
+      });
+
+      await step("l3_storage_fault_override_save_and_retry", async () => {
+        const mInst = await client.mockInstall({
+          override_id: "ov-settings-storage-fault",
+          port_id: "settings.storage",
+          provider_id: "storage.fake",
+          provider_kind: "stub",
+          spied: true,
+          scope: "session",
+          fault: {
+            profile_id: "eio-fault",
+            delay_ms: 0,
+            remaining_failures: 1,
+            error_code: "EIO",
+            error_message: "Injected storage EIO via Live Intervention",
+          },
+          call_count: 0,
+          reason: "verify settings fault/retry UX under storage fault",
+        });
+        assert.equal(mInst.ok, true, `mock.install failed: ${JSON.stringify(mInst)}`);
+
+        const clickSave = await client.act("save-btn", "click");
+        assert.equal(clickSave.ok, true, `act(save-btn) failed: ${JSON.stringify(clickSave)}`);
+        await client.waitForId("fault-alert", 6000, 50);
+
+        const mRem = await client.mockRemove("ov-settings-storage-fault");
+        assert.equal(mRem.ok, true, `mock.remove failed: ${JSON.stringify(mRem)}`);
+
+        const clickRetry = await client.act("retry-save-btn", "click");
+        assert.equal(clickRetry.ok, true, `act(retry-save-btn) failed: ${JSON.stringify(clickRetry)}`);
+        await client.waitForId("saved-toast", 6000, 50);
+      });
+
+      await step("u3_eval_source_module_hmr", async () => {
+        const hmr = await client.appUpdateModule({
+          moduleId: "apps/settings-redux/App.jsx",
+          codeRevision: "rev-e2e-hmr-1",
+          artifactDigest: "sha256:e2e-hmr-1",
+          hmrAccepted: true,
+          source:
+            "JSON.stringify(globalThis.__cavettoHmrApply('apps/settings-redux/App.jsx', 'rev-e2e-hmr-1'));",
+        });
+        assert.equal(hmr.ok, true, `app.update.module failed: ${JSON.stringify(hmr)}`);
+        hmrStatus = hmr.data.receipt.status;
+        assert.equal(hmrStatus, "committed", `unexpected hmr receipt: ${JSON.stringify(hmr)}`);
+        assert.equal(hmr.data.receipt.details.hmr_result.preserved, true);
+        await client.waitForId("settings-redux-root", 4000, 50);
+      });
+
+      await step("r0_r5_recording_and_fresh_vm_replay", async () => {
+        const bundleB64 = fs.existsSync(bundlePath)
+          ? fs.readFileSync(bundlePath).toString("base64")
+          : undefined;
+        const recStart = await client.recordStart({
+          appId: "settings-redux",
+          bundleBase64: bundleB64,
+        });
+        assert.equal(recStart.ok, true, `record.start failed: ${JSON.stringify(recStart)}`);
+        recordingId = recStart.data.recording.recording_id;
+
+        const d1 = await client.stateDispatch("settingsStore", {
+          type: "settings/toggleTheme",
+        });
+        assert.equal(d1.ok, true, `toggleTheme dispatch failed: ${JSON.stringify(d1)}`);
+
+        const act1 = await client.act("trigger-race-btn", "click");
+        assert.equal(act1.ok, true, `trigger-race-btn failed: ${JSON.stringify(act1)}`);
+
+        const recStop = await client.recordStop();
+        assert.equal(recStop.ok, true, `record.stop failed: ${JSON.stringify(recStop)}`);
+
+        const recInsp = await client.recordInspect(recordingId);
+        assert.equal(recInsp.ok, true, `record.inspect failed: ${JSON.stringify(recInsp)}`);
+        assert.ok(recInsp.data.entries.length >= 2);
+
+        const repOpen = await client.replayOpen(recordingId);
+        assert.equal(repOpen.ok, true, `replay.open failed: ${JSON.stringify(repOpen)}`);
+        replayId = repOpen.data.replay.replay_id;
+
+        const repSeekEnd = await client.replaySeek(replayId, recInsp.data.entries.length);
+        assert.equal(repSeekEnd.ok, true, `replay.seek end failed: ${JSON.stringify(repSeekEnd)}`);
+
+        // Rewind cursor back to seq 1
+        const repRewind = await client.replaySeek(replayId, 1);
+        assert.equal(repRewind.ok, true, `replay.seek rewind failed: ${JSON.stringify(repRewind)}`);
+        assert.equal(repRewind.data.replay.current_seq, 1);
+
+        // Fork immutable What-If replay branch
+        const forked = await client.replayFork(replayId, { raceMode: "guarded", retries: 5 }, 2);
+        assert.equal(forked.ok, true, `replay.fork failed: ${JSON.stringify(forked)}`);
+        forkReplayId = forked.data.replay.replay_id;
+        assert.notEqual(forkReplayId, replayId);
+
+        const diff = await client.replayDiff(replayId);
+        assert.equal(diff.ok, true, `replay.diff failed: ${JSON.stringify(diff)}`);
+
+        await client.replayClose(replayId);
+        await client.replayClose(forkReplayId);
+      });
+
+      await step("c0_coverage_record_and_explain", async () => {
+        const covOk = await client.coverageRecord({
+          featureId: "FTR-DEV-008",
+          behaviorId: "settings-redux.save-retry-and-hmr",
+          dimension: "e2e_live_host",
+          targetProfile: "hermes",
+          state: "evidenced",
+          runRef: `test://${runId}`,
+          evidenceRefs: [`rec://${recordingId}`, `test://${runId}`],
+          metadata: { hmrStatus },
+        });
+        assert.equal(covOk.ok, true, `coverage.record failed: ${JSON.stringify(covOk)}`);
+        assert.equal(covOk.data.coverage.state, "evidenced");
+
+        const rep = await client.coverageReport("FTR-DEV-008");
+        assert.equal(rep.ok, true, `coverage.report failed: ${JSON.stringify(rep)}`);
+      });
+
+      await step("u2_reliable_full_reload", async () => {
+        const rel = await client.appUpdateReload({ reason: "e2e final reliable full reload" });
+        assert.equal(rel.ok, true, `app.update.reload failed: ${JSON.stringify(rel)}`);
+      });
+    }
+  );
+
+  assert.equal(report.ok, true);
+  const summary = {
+    ok: true,
+    suite: "pr20-pr21-live-e2e",
+    testRunId: report.data.run.run_id,
+    recordingId,
+    replayId,
+    forkReplayId,
+    hmrStatus,
+  };
+  if (outPath) {
+    fs.writeFileSync(outPath, JSON.stringify(summary, null, 2) + "\n");
+  }
+  console.log("LIVE_INTERVENTION_REPLAY_E2E_PASS:" + JSON.stringify(summary));
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -3,6 +3,7 @@ import {compile} from "svelte/compiler";
 import babel from "@babel/core";
 import fs from "node:fs/promises";
 import path from "node:path";
+import {createHash} from "node:crypto";
 
 const args = process.argv.slice(2);
 const profileArg = args.find((a) => a.startsWith("--profile="))?.split("=")[1] || "release";
@@ -55,6 +56,7 @@ const demoTargets = [
   ["settings-svelte", "apps/settings-svelte/main.js", [sveltePlugin]],
   ["settings-vue", "apps/settings-vue/main.js", []],
   ["settings-react", "apps/settings-react/main.jsx", []],
+  ["settings-redux", "apps/settings-redux/main.jsx", [solidPlugin]],
   ["uikit-showcase", "apps/uikit-showcase/main.jsx", [solidPlugin]],
 ];
 
@@ -69,9 +71,10 @@ if (targetArg) {
 await fs.mkdir("dist",{recursive:true});
 for(const [name,entry,plugins] of selected){
  const outFile = !isRelease && !targetArg ? `dist/${name}.${profileArg}.js` : targetArg && !isRelease ? `dist/${name}.${profileArg}.js` : `dist/${name}.js`;
- await build({absWorkingDir:process.cwd(),entryPoints:[entry],outfile:outFile,
+ const res = await build({absWorkingDir:process.cwd(),entryPoints:[entry],outfile:outFile,
    bundle:true,format:"iife",platform:"neutral",target:"es2020",minify:isRelease,
    sourcemap:isRelease ? false : "inline",
+   metafile:true,
    define:{
      "process.env.NODE_ENV":JSON.stringify(isRelease ? "production" : "development"),
      "__VUE_OPTIONS_API__":"true",
@@ -80,6 +83,25 @@ for(const [name,entry,plugins] of selected){
    },
    conditions:["svelte-custom-renderer","browser","module"],
    plugins,logLevel:"info"});
+ const bundleBytes = await fs.readFile(outFile);
+ const artifactDigest = createHash("sha256").update(bundleBytes).digest("hex");
+ const modules = Object.entries(res.metafile?.inputs || {}).map(([modPath, info]) => ({
+   module_id: modPath,
+   digest: createHash("sha256").update(`${modPath}:${info.bytes}`).digest("hex"),
+   hmr_accepted: modPath.startsWith("apps/") || modPath.startsWith("packages/"),
+   state_policy: "preserve",
+ }));
+ const manifest = {
+   artifact_id: `${name}:${profileArg}`,
+   artifact_digest: artifactDigest,
+   code_revision: `rev-${artifactDigest.slice(0, 12)}`,
+   framework: name.replace(/^settings-/, ""),
+   build_profile: profileArg,
+   hermes_bytecode_version: 99,
+   sourcemap_digest: isRelease ? null : artifactDigest,
+   modules,
+ };
+ await fs.writeFile(`${outFile}.manifest.json`, JSON.stringify(manifest, null, 2) + "\n", "utf8");
 }
 
 await build({

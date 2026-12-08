@@ -176,6 +176,50 @@ impl DebugPauseController {
         Ok(snap.clone())
     }
 
+    pub fn has_active_pause(&self) -> bool {
+        let g = self.inner.lock();
+        matches!(&g.active_pause, Some((_, exp)) if Utc::now() <= *exp)
+    }
+
+    pub fn update_pause_frames_after_eval(
+        &self,
+        ctx: &ExecutionContext,
+        pause_id: &str,
+        frame_index: u32,
+        updated_frames: Option<Vec<serde_json::Value>>,
+    ) {
+        let seq = {
+            let mut g = self.inner.lock();
+            if let Some((ref mut snap, _)) = g.active_pause {
+                if snap.pause_id == pause_id {
+                    if let Some(frames) = updated_frames {
+                        snap.frames = frames;
+                    } else {
+                        snap.frames.clear();
+                    }
+                }
+            }
+            g.seq += 1;
+            g.seq
+        };
+        let rec = make_event(
+            "debugger.frame.evaluated",
+            json!({
+                "pause_id": pause_id,
+                "frame_index": frame_index,
+                "generation_id": ctx.generation_id,
+            }),
+            "runtime.debugger",
+            ProducerKind::Debugger,
+            OriginActor::Agent,
+            OriginChannel::Cli,
+            ctx,
+            PersistenceClass::Critical,
+            seq,
+        );
+        let _ = self.evidence.submit(rec);
+    }
+
     /// Watchdog tick / controller revoke auto-resume so VM never hangs frozen indefinitely.
     pub fn enforce_watchdog(&self, ctx: &ExecutionContext, reason: &str) -> Option<String> {
         let mut g = self.inner.lock();

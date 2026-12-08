@@ -59,8 +59,15 @@ enum Cmd {
     },
     App {
         #[arg(default_value = "status")]
-        sub: String, // status | reload
+        sub: String, // status | reload | update-status | update-validate | update-reload | update-module | update-receipts | eval-bench
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        module: Option<String>,
+        #[arg(long)]
+        revision: Option<String>,
     },
+    Capabilities,
     Reload,
     Observe,
     Query {
@@ -99,9 +106,12 @@ enum Cmd {
         target: Option<String>,
     },
     Debug {
-        sub: String, // targets | pause | stack | step-over | step-into | step-out | continue | breakpoint
+        sub: String, // targets | pause | stack | step-over | step-into | step-out | continue | breakpoint | eval-frame
         arg1: Option<String>,
         arg2: Option<String>,
+        arg3: Option<String>,
+        #[arg(long)]
+        revision: Option<String>,
     },
     Trace {
         #[arg(long)]
@@ -115,6 +125,65 @@ enum Cmd {
         action: Option<String>,
         #[arg(long)]
         host: Option<String>,
+    },
+    State {
+        sub: String, // list | read | edit | dispatch
+        target: Option<String>,
+        arg1: Option<String>,
+        arg2: Option<String>,
+        #[arg(long)]
+        expected_revision: Option<u64>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    Fixture {
+        sub: String, // list | apply | remove
+        id: Option<String>,
+        #[arg(long, default_value = "session")]
+        scope: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    Mock {
+        sub: String, // list | install | remove
+        target: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    Intervention {
+        sub: String, // list | inspect | revoke | rollback
+        id: Option<String>,
+        #[arg(long)]
+        expected_revision: Option<u64>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    Test {
+        sub: String, // start | attempt | step-begin | step-end | finish | pause | resume | abort | list | inspect
+        arg1: Option<String>,
+        arg2: Option<String>,
+        arg3: Option<String>,
+        #[arg(long)]
+        status: Option<String>,
+    },
+    Record {
+        sub: String, // start | stop | list | inspect | ingest
+        target: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    Replay {
+        sub: String, // open | seek | step | inspect | diff | fork | close
+        id: Option<String>,
+        arg1: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    Coverage {
+        sub: String, // record | report | gaps | explain
+        target: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
     },
     Scenario {
         file: PathBuf,
@@ -373,10 +442,45 @@ fn run(cli: &Cli) -> Result<Value, String> {
         }
         Cmd::Status => rpc(cli, "session.status", json!({})),
         Cmd::Acquire { role } => rpc(cli, "session.lease.acquire", json!({ "role": role })),
-        Cmd::App { sub } => match sub.as_str() {
+        Cmd::Capabilities => rpc(cli, "session.capabilities", json!({})),
+        Cmd::App { sub, file, module, revision } => match sub.as_str() {
             "status" => rpc(cli, "app.status", json!({})),
             "reload" => rpc(cli, "app.reload", json!({})),
-            other => Err(format!("unknown app subcommand '{other}' (expected status | reload)")),
+            "update-status" => rpc(cli, "app.update.status", json!({})),
+            "update-receipts" => rpc(cli, "app.update.receipts", json!({})),
+            "eval-bench" => rpc(cli, "app.update.eval_bench", json!({ "source": module })),
+            "update-validate" => {
+                let body = if let Some(p) = file {
+                    let raw = fs::read_to_string(p).map_err(|e| e.to_string())?;
+                    serde_json::from_str::<Value>(&raw).map_err(|e| e.to_string())?
+                } else {
+                    json!({ "manifest": { "codeRevision": revision } })
+                };
+                rpc(cli, "app.update.validate", body)
+            }
+            "update-reload" => {
+                let body = if let Some(p) = file {
+                    let raw = fs::read_to_string(p).map_err(|e| e.to_string())?;
+                    serde_json::from_str::<Value>(&raw).map_err(|e| e.to_string())?
+                } else {
+                    json!({ "codeRevision": revision })
+                };
+                rpc(cli, "app.update.reload", body)
+            }
+            "update-module" => {
+                let body = if let Some(p) = file {
+                    let raw = fs::read_to_string(p).map_err(|e| e.to_string())?;
+                    if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                        v
+                    } else {
+                        json!({ "moduleId": module.as_deref().unwrap_or("app/module.js"), "source": raw, "codeRevision": revision, "hmrAccepted": true })
+                    }
+                } else {
+                    json!({ "moduleId": module, "codeRevision": revision })
+                };
+                rpc(cli, "app.update.module", body)
+            }
+            other => Err(format!("unknown app subcommand '{other}'")),
         },
         Cmd::Reload => rpc(cli, "app.reload", json!({})),
         Cmd::Observe => rpc(cli, "ui.observe", json!({})),
@@ -516,7 +620,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             "history" => rpc(&cli, "inspect.history", json!({ "moduleId": target })),
             other => Err(format!("unknown inspect subcommand '{other}'")),
         },
-        Cmd::Debug { sub, arg1, arg2 } => match sub.as_str() {
+        Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
             "targets" => rpc(&cli, "debug.targets.list", json!({})),
             "pause" => rpc(&cli, "debug.pause", json!({})),
             "stack" => rpc(&cli, "debug.stack", json!({ "pauseId": arg1 })),
@@ -530,6 +634,16 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 json!({
                     "file": arg1,
                     "line": arg2.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(1)
+                }),
+            ),
+            "eval-frame" => rpc(
+                &cli,
+                "debug.eval_frame",
+                json!({
+                    "pauseId": arg1,
+                    "frameIndex": arg2.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "expression": arg3,
+                    "expectedCodeRevision": revision,
                 }),
             ),
             other => Err(format!("unknown debug subcommand '{other}'")),
@@ -556,6 +670,111 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 json!({ "capabilityId": id, "action": action.as_deref().unwrap_or("invoke"), "args": {} }),
             ),
             other => Err(format!("unknown cap subcommand '{other}'")),
+        },
+        Cmd::State { sub, target, arg1, arg2, expected_revision, file } => match sub.as_str() {
+            "list" => rpc(&cli, "state.list", json!({})),
+            "read" => rpc(&cli, "state.read", json!({ "providerId": target })),
+            "edit" => {
+                let val = arg2.as_deref().map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!(v)));
+                rpc(&cli, "state.edit", json!({
+                    "providerId": target,
+                    "field": arg1,
+                    "value": val,
+                    "expectedRevision": expected_revision,
+                }))
+            }
+            "dispatch" => {
+                let action = if let Some(p) = file {
+                    serde_json::from_str::<Value>(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+                } else {
+                    arg1.as_deref().map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!({ "type": v }))).unwrap_or_else(|| json!({}))
+                };
+                rpc(&cli, "state.dispatch", json!({ "storeId": target.as_deref().unwrap_or("default"), "action": action }))
+            }
+            other => Err(format!("unknown state subcommand '{other}'")),
+        },
+        Cmd::Fixture { sub, id, scope, file } => match sub.as_str() {
+            "list" => rpc(&cli, "fixture.list", json!({})),
+            "apply" => {
+                let data = if let Some(p) = file {
+                    serde_json::from_str::<Value>(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+                } else {
+                    json!({})
+                };
+                rpc(&cli, "fixture.apply", json!({ "fixtureId": id, "scope": scope, "data": data }))
+            }
+            "remove" => rpc(&cli, "fixture.remove", json!({ "fixtureId": id })),
+            other => Err(format!("unknown fixture subcommand '{other}'")),
+        },
+        Cmd::Mock { sub, target, file } => match sub.as_str() {
+            "list" => rpc(&cli, "mock.list", json!({ "portId": target })),
+            "install" => {
+                let p = file.as_ref().ok_or_else(|| "mock install requires --file <override.json>".to_string())?;
+                let spec: Value = serde_json::from_str(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                rpc(&cli, "mock.install", spec)
+            }
+            "remove" => rpc(&cli, "mock.remove", json!({ "overrideId": target })),
+            other => Err(format!("unknown mock subcommand '{other}'")),
+        },
+        Cmd::Intervention { sub, id, expected_revision, reason } => match sub.as_str() {
+            "list" => rpc(&cli, "intervention.list", json!({})),
+            "inspect" => rpc(&cli, "intervention.inspect", json!({ "interventionId": id })),
+            "revoke" => rpc(&cli, "intervention.revoke", json!({ "interventionId": id, "reason": reason })),
+            "rollback" => rpc(&cli, "intervention.rollback", json!({ "interventionId": id, "expectedRevision": expected_revision, "reason": reason })),
+            other => Err(format!("unknown intervention subcommand '{other}'")),
+        },
+        Cmd::Test { sub, arg1, arg2, arg3, status } => match sub.as_str() {
+            "start" => rpc(&cli, "test.start", json!({ "suiteName": arg1, "testName": arg2 })),
+            "attempt" => rpc(&cli, "test.attempt", json!({ "runId": arg1 })),
+            "step-begin" => rpc(&cli, "test.step_begin", json!({ "runId": arg1, "attemptId": arg2, "name": arg3 })),
+            "step-end" => rpc(&cli, "test.step_end", json!({ "stepId": arg1, "status": status.as_deref().unwrap_or("passed") })),
+            "finish" => rpc(&cli, "test.finish", json!({ "runId": arg1, "status": status.as_deref().unwrap_or("passed") })),
+            "pause" => rpc(&cli, "test.pause", json!({ "runId": arg1 })),
+            "resume" => rpc(&cli, "test.resume", json!({ "runId": arg1 })),
+            "abort" => rpc(&cli, "test.abort", json!({ "runId": arg1 })),
+            "list" => rpc(&cli, "test.list", json!({})),
+            "inspect" => rpc(&cli, "test.inspect", json!({ "runId": arg1 })),
+            other => Err(format!("unknown test subcommand '{other}'")),
+        },
+        Cmd::Record { sub, target, file } => match sub.as_str() {
+            "start" => rpc(&cli, "record.start", json!({ "appId": target })),
+            "stop" => rpc(&cli, "record.stop", json!({})),
+            "list" => rpc(&cli, "record.list", json!({})),
+            "inspect" => rpc(&cli, "record.inspect", json!({ "recordingId": target })),
+            "ingest" => {
+                let p = file.as_ref().ok_or_else(|| "record ingest requires --file <entry.json>".to_string())?;
+                let body: Value = serde_json::from_str(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                rpc(&cli, "record.ingest", body)
+            }
+            other => Err(format!("unknown record subcommand '{other}'")),
+        },
+        Cmd::Replay { sub, id, arg1, file } => match sub.as_str() {
+            "open" => rpc(&cli, "replay.open", json!({ "recordingId": id })),
+            "seek" => rpc(&cli, "replay.seek", json!({ "replayId": id, "seq": arg1.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) })),
+            "step" => rpc(&cli, "replay.step", json!({ "replayId": id })),
+            "inspect" => rpc(&cli, "replay.inspect", json!({ "replayId": id, "query": arg1 })),
+            "diff" => rpc(&cli, "replay.diff", json!({ "replayId": id })),
+            "fork" => {
+                let overrides = if let Some(p) = file {
+                    serde_json::from_str::<Value>(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+                } else {
+                    json!({})
+                };
+                rpc(&cli, "replay.fork", json!({ "replayId": id, "seekSeq": arg1.as_deref().and_then(|s| s.parse::<u64>().ok()), "overrides": overrides }))
+            }
+            "close" => rpc(&cli, "replay.close", json!({ "replayId": id })),
+            other => Err(format!("unknown replay subcommand '{other}'")),
+        },
+        Cmd::Coverage { sub, target, file } => match sub.as_str() {
+            "record" => {
+                let p = file.as_ref().ok_or_else(|| "coverage record requires --file <record.json>".to_string())?;
+                let body: Value = serde_json::from_str(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                rpc(&cli, "coverage.record", body)
+            }
+            "report" => rpc(&cli, "coverage.report", json!({ "featureId": target })),
+            "gaps" => rpc(&cli, "coverage.gaps", json!({ "featureId": target })),
+            "explain" => rpc(&cli, "coverage.explain", json!({ "target": target })),
+            other => Err(format!("unknown coverage subcommand '{other}'")),
         },
         Cmd::Scenario { file } => {
             let raw = fs::read_to_string(file).map_err(|e| e.to_string())?;

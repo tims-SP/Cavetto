@@ -19,6 +19,10 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cavetto-ts-run-"));
 const outFile = path.join(tmpDir, "bundle.mjs");
 
 try {
+  const cwdModules = path.join(process.cwd(), "node_modules");
+  if (fs.existsSync(cwdModules)) {
+    fs.symlinkSync(cwdModules, path.join(tmpDir, "node_modules"), "dir");
+  }
   await build({
     entryPoints: [absEntry],
     outfile: outFile,

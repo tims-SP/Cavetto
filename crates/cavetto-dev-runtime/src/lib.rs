@@ -1,25 +1,36 @@
+pub mod coverage;
 pub mod debugger;
 pub mod inspector;
+pub mod intervention;
 pub mod operations;
 pub mod protocol;
+pub mod recording;
 pub mod scenario;
 pub mod session;
 pub mod test_control;
+pub mod test_run;
+pub mod update;
 
+pub use coverage::*;
 pub use debugger::*;
 pub use inspector::*;
+pub use intervention::*;
 pub use operations::*;
 pub use protocol::*;
+pub use recording::*;
 pub use scenario::*;
 pub use session::*;
 pub use test_control::*;
+pub use test_run::*;
+pub use update::*;
 
 use cavetto_capability_gateway::{
     AppLifecyclePhase, CapabilityBackend, DynamicPermissionEngine, GrantScope, HttpRequestSpec,
     NetworkGateway,
 };
 use cavetto_evidence_store::{
-    EvidenceStoreBackend, OriginActor, OriginChannel, PersistenceClass, ProducerKind, make_event,
+    EvidenceStoreBackend, InterventionKind, OriginActor, OriginChannel, PersistenceClass,
+    ProducerKind, make_event,
 };
 use cavetto_scene_mutation::contract::GcpElement;
 use parking_lot::Mutex;
@@ -49,6 +60,11 @@ pub struct DevRuntimeCore {
     pub inspector: Arc<InspectorRegistry>,
     pub test_control: Arc<TestControlEngine>,
     pub debugger: Arc<DebugPauseController>,
+    pub intervention: Arc<InterventionEngine>,
+    pub test_run: Arc<TestRunEngine>,
+    pub update_manager: Arc<UpdateManager>,
+    pub recording: Arc<RecordingReplayEngine>,
+    pub coverage: Arc<CoverageLedger>,
     host: Arc<dyn HostDriver>,
     event_seq: Mutex<u64>,
 }
@@ -65,6 +81,14 @@ impl DevRuntimeCore {
         let test_control = Arc::new(TestControlEngine::new(Arc::clone(&evidence)));
         let debugger = Arc::new(DebugPauseController::new(Arc::clone(&evidence)));
         let inspector = Arc::new(InspectorRegistry::new());
+        let intervention = Arc::new(InterventionEngine::new(Arc::clone(&evidence)));
+        let test_run = Arc::new(TestRunEngine::new(Arc::clone(&evidence)));
+        let update_manager = Arc::new(UpdateManager::new(
+            Arc::clone(&evidence),
+            format!("rev-{}", session.generation_id),
+        ));
+        let recording = Arc::new(RecordingReplayEngine::new(Arc::clone(&evidence)));
+        let coverage = Arc::new(CoverageLedger::new(Arc::clone(&evidence)));
         Self {
             session: Mutex::new(session),
             evidence,
@@ -74,6 +98,11 @@ impl DevRuntimeCore {
             inspector,
             test_control,
             debugger,
+            intervention,
+            test_run,
+            update_manager,
+            recording,
+            coverage,
             host,
             event_seq: Mutex::new(0),
         }
@@ -189,12 +218,21 @@ impl DevRuntimeCore {
                     vec![],
                 ))
             }
-            "app.reload" => {
-                let old_gen = {
+            "app.reload" | "app.update.reload" => {
+                let (old_gen, sess_snapshot) = {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                    s.generation_id.clone()
+                    (s.generation_id.clone(), s.clone())
+                };
+                let manifest: Option<ArtifactManifest> = match p.get("manifest") {
+                    Some(m_val) if !m_val.is_null() => {
+                        let parsed: ArtifactManifest = serde_json::from_value(m_val.clone())
+                            .map_err(|e| ("ARTIFACT_INVALID", format!("invalid manifest: {e}"), false))?;
+                        parsed.validate().map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                        Some(parsed)
+                    }
+                    _ => None,
                 };
                 let new_rev = self
                     .host
@@ -208,9 +246,23 @@ impl DevRuntimeCore {
                 self.inspector.teardown_generation(&old_g);
                 self.debugger.teardown_generation(&old_g);
                 self.permissions.teardown_generation(&old_g);
+                let ctx = sess_snapshot.execution_context(Some(op_id.to_string()));
+                let reason = p.get("reason").and_then(Value::as_str).unwrap_or("reliable_full_reload");
+                let receipt = self
+                    .update_manager
+                    .record_full_reload(
+                        &ctx,
+                        &old_g,
+                        &new_g,
+                        manifest,
+                        None,
+                        vec![format!("inspector:{old_g}"), format!("debugger:{old_g}"), format!("permissions:{old_g}")],
+                        reason,
+                    )
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
                 Ok((
                     format!("app reload {old_g} -> {new_g} (scene rev {new_rev})"),
-                    json!({ "old_generation": old_g, "new_generation": new_g, "scene_revision": new_rev }),
+                    json!({ "old_generation": old_g, "new_generation": new_g, "scene_revision": new_rev, "receipt": receipt }),
                     vec![],
                 ))
             }
@@ -366,6 +418,26 @@ impl DevRuntimeCore {
                 let receipt = tracker
                     .finish(true, json!({"node_id": node_id, "scene_revision": rev, "frame_id": frame_id}))
                     .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+                if self.recording.is_recording() {
+                    let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
+                    let _ = self.recording.append_entry(
+                        &rctx,
+                        InputFamily::HostInput,
+                        ReplayPolicy::Deterministic,
+                        "agent",
+                        None,
+                        json!({
+                            "targetId": target_id,
+                            "point": point,
+                            "action": action,
+                            "value": value,
+                            "node_id": node_id,
+                            "scene_revision": rev,
+                        }),
+                        None,
+                        Some(rev),
+                    );
+                }
 
                 Ok((
                     format!("dispatched '{action}' -> node {node_id} rev {rev} frame {frame_id}"),
@@ -607,6 +679,23 @@ impl DevRuntimeCore {
                     .capability_backend
                     .invoke(&ctx, cap_id, action, &args)
                     .map_err(|e| ("CAPABILITY_DENIED_OR_UNSUPPORTED", e, false))?;
+                if self.recording.is_recording() {
+                    let family = if cap_id.starts_with("storage") || cap_id.contains("storage") {
+                        InputFamily::Storage
+                    } else {
+                        InputFamily::NativeCapability
+                    };
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        family,
+                        ReplayPolicy::CaptureResult,
+                        "agent",
+                        None,
+                        json!({ "capabilityId": cap_id, "action": action, "args": args, "result": out }),
+                        None,
+                        None,
+                    );
+                }
                 Ok((format!("invoked '{cap_id}'"), out, vec![]))
             }
             "capability.network.request" => {
@@ -616,9 +705,22 @@ impl DevRuntimeCore {
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let resp = self
                     .network
-                    .execute(&ctx, spec)
+                    .execute(&ctx, spec.clone())
                     .map_err(|e| ("NETWORK_GATEWAY_ERROR", e, false))?;
-                Ok((format!("HTTP {}", resp.status), serde_json::to_value(resp).unwrap(), vec![]))
+                let resp_val = serde_json::to_value(resp).unwrap();
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::NetworkGateway,
+                        ReplayPolicy::ReplayStub,
+                        "agent",
+                        None,
+                        json!({ "request": spec, "response": resp_val }),
+                        None,
+                        None,
+                    );
+                }
+                Ok((format!("HTTP {}", resp_val["status"]), resp_val, vec![]))
             }
             "lifecycle.phase.set" => {
                 let phase: AppLifecyclePhase = serde_json::from_value(p.get("phase").cloned().unwrap_or(json!("active")))
@@ -732,6 +834,18 @@ impl DevRuntimeCore {
                     .record_clock_intervention(&ctx, "test_control.clock.set_mode", Some(mode), &p)
                     .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
                 let out = self.host.motion_clock_set_mode(mode).map_err(|e| ("CLOCK_ERROR", e, false))?;
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::LogicalClock,
+                        ReplayPolicy::Virtualized,
+                        "agent",
+                        None,
+                        json!({ "op": "set_mode", "mode": mode, "out": out }),
+                        None,
+                        None,
+                    );
+                }
                 Ok((format!("clock mode set to '{mode}'"), out, vec![]))
             }
             "test_control.clock.reset" => {
@@ -748,6 +862,18 @@ impl DevRuntimeCore {
                     .record_clock_intervention(&ctx, "test_control.clock.reset", if mode.is_empty() { None } else { Some(mode) }, &p)
                     .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
                 let out = self.host.motion_clock_reset(start_us, mode).map_err(|e| ("CLOCK_ERROR", e, false))?;
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::LogicalClock,
+                        ReplayPolicy::Virtualized,
+                        "agent",
+                        None,
+                        json!({ "op": "reset", "startUs": start_us, "mode": mode, "out": out }),
+                        None,
+                        None,
+                    );
+                }
                 Ok((format!("clock reset to {start_us}us"), out, vec![]))
             }
             "test_control.clock.advance" => {
@@ -763,6 +889,18 @@ impl DevRuntimeCore {
                     .record_clock_intervention(&ctx, "test_control.clock.advance", None, &p)
                     .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
                 let out = self.host.motion_clock_advance(delta_ms).map_err(|e| ("CLOCK_ERROR", e, false))?;
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::LogicalClock,
+                        ReplayPolicy::Virtualized,
+                        "agent",
+                        None,
+                        json!({ "op": "advance", "deltaMs": delta_ms, "out": out }),
+                        None,
+                        None,
+                    );
+                }
                 Ok((format!("clock advanced by {delta_ms}ms"), out, vec![]))
             }
             "test_control.clock.step_frame" => {
@@ -778,6 +916,18 @@ impl DevRuntimeCore {
                     .record_clock_intervention(&ctx, "test_control.clock.step_frame", None, &p)
                     .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
                 let out = self.host.motion_clock_step_frame(dt_ms).map_err(|e| ("CLOCK_ERROR", e, false))?;
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::LogicalClock,
+                        ReplayPolicy::Virtualized,
+                        "agent",
+                        None,
+                        json!({ "op": "step_frame", "dtMs": dt_ms, "out": out }),
+                        None,
+                        None,
+                    );
+                }
                 Ok(("clock stepped 1 frame".into(), out, vec![]))
             }
             "ui.trajectory" | "motion.replay" => {
@@ -819,6 +969,955 @@ impl DevRuntimeCore {
                     .run_matched_benchmark(steps)
                     .map_err(|e| ("BENCHMARK_ERROR", e, false))?;
                 Ok((format!("completed {steps} matched benchmark steps"), report, vec![]))
+            }
+
+            // ── Live Development & Runtime Intervention (L0–L3, FTR-DEV-009) ──
+            "session.capabilities" => {
+                let target_desc = self.host.target_descriptor();
+                let inv = TargetCapabilityInventory::build(
+                    std::env::consts::OS,
+                    &target_desc.framework,
+                    &target_desc.build_profile,
+                    target_desc.scope_debug_supported,
+                    self.host.hmr_supported(),
+                    true,
+                );
+                Ok(("target capability inventory".into(), serde_json::to_value(&inv).unwrap(), vec![]))
+            }
+            "state.register_provider" => {
+                {
+                    let s = self.session.lock();
+                    s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let pid = p.get("providerId").or_else(|| p.get("provider_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing providerId".into(), false))?;
+                let owner_kind = p.get("ownerKind").or_else(|| p.get("owner_kind")).and_then(Value::as_str).unwrap_or("application_provider");
+                let schemas: Vec<ProviderFieldSchema> = serde_json::from_value(p.get("fields").cloned().unwrap_or_else(|| json!([])))
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid fields schema: {e}"), false))?;
+                let values: std::collections::BTreeMap<String, Value> = serde_json::from_value(p.get("values").cloned().unwrap_or_else(|| json!({})))
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid values map: {e}"), false))?;
+                let reg = self.intervention.register_provider(pid, owner_kind, schemas, values);
+                Ok((format!("registered provider '{pid}'"), serde_json::to_value(&reg).unwrap(), vec![]))
+            }
+            "state.list" => {
+                let mut providers = self.intervention.list_providers();
+                if let Ok(host_providers) = self.host.read_provider_fields(None) {
+                    if let Some(arr) = host_providers.as_array() {
+                        providers.extend(arr.iter().cloned());
+                    }
+                }
+                Ok((format!("{} editable/inspectable providers", providers.len()), json!({ "providers": providers }), vec![]))
+            }
+            "state.read" => {
+                let pid = p.get("providerId").or_else(|| p.get("provider_id")).and_then(Value::as_str);
+                if let Some(pid_s) = pid {
+                    if let Ok(v) = self.intervention.read_provider(pid_s) {
+                        return Ok((format!("read provider '{pid_s}'"), v, vec![]));
+                    }
+                    let hv = self.host.read_provider_fields(Some(pid_s)).map_err(|e| ("NOT_FOUND", e, false))?;
+                    Ok((format!("read host provider '{pid_s}'"), hv, vec![]))
+                } else {
+                    let providers = self.intervention.list_providers();
+                    Ok((format!("{} providers", providers.len()), json!({ "providers": providers }), vec![]))
+                }
+            }
+            "state.edit" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let pid = p.get("providerId").or_else(|| p.get("provider_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing providerId".into(), false))?;
+                let field = p.get("field").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing field".into(), false))?;
+                let val = p.get("value").cloned().ok_or(("INVALID_ARGUMENT", "missing value".into(), false))?;
+                let expected_rev = p.get("expectedRevision").or_else(|| p.get("expected_revision")).and_then(Value::as_u64);
+                let scope_s = p.get("scope").and_then(Value::as_str).unwrap_or("session");
+                let scope = InterventionScope::parse(scope_s).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let reason = p.get("reason").and_then(Value::as_str).unwrap_or("live diagnostic provider field edit");
+                let code_rev = p.get("codeRevision").and_then(Value::as_str);
+                let test_run_id = p.get("testRunId").and_then(Value::as_str);
+                let step_id = p.get("stepId").and_then(Value::as_str);
+                let ttl = p.get("ttlSeconds").and_then(Value::as_u64);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rec = self
+                    .intervention
+                    .edit_provider_field(
+                        &ctx,
+                        pid,
+                        field,
+                        val,
+                        expected_rev,
+                        scope,
+                        OriginActor::Agent,
+                        OriginChannel::Cli,
+                        reason,
+                        code_rev,
+                        test_run_id,
+                        step_id,
+                        ttl,
+                        |v| self.host.dispatch_state_edit(pid, field, v),
+                    )
+                    .map_err(|e| {
+                        let code = if e.contains("CAS_CONFLICT") { "CAS_CONFLICT" } else { "STATE_EDIT_ERROR" };
+                        (code, e, false)
+                    })?;
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::StateCheckpoint,
+                        ReplayPolicy::NonReplayable,
+                        "agent",
+                        Some(json!({ "interventionId": rec.intervention_id })),
+                        json!({ "op": "state.edit", "providerId": pid, "field": field, "intervention": rec }),
+                        None,
+                        None,
+                    );
+                }
+                Ok((format!("edited {pid}.{field}"), json!({ "intervention": rec }), vec![]))
+            }
+            "state.dispatch" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let store_id = p.get("storeId").or_else(|| p.get("store_id")).and_then(Value::as_str).unwrap_or("default");
+                let action = p.get("action").cloned().ok_or(("INVALID_ARGUMENT", "missing action payload".into(), false))?;
+                if !action.is_object() || action.get("type").and_then(Value::as_str).is_none_or(|t| t.is_empty()) {
+                    return Err(("INVALID_ARGUMENT", "store action must be an object with non-empty 'type'".into(), false));
+                }
+                let reason = p.get("reason").and_then(Value::as_str).unwrap_or("live store action dispatch");
+                let scope_s = p.get("scope").and_then(Value::as_str).unwrap_or("session");
+                let scope = InterventionScope::parse(scope_s).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let readback = self
+                    .host
+                    .dispatch_store_action(store_id, &action)
+                    .map_err(|e| ("STORE_DISPATCH_ERROR", e, false))?;
+                let action_type = action.get("type").and_then(Value::as_str).map(str::to_string);
+                let rec = self
+                    .intervention
+                    .record_scoped_intervention(
+                        &ctx,
+                        InterventionKind::StoreActionDispatch,
+                        "store_action_dispatch",
+                        scope,
+                        store_id,
+                        action_type.as_deref(),
+                        OriginActor::Agent,
+                        OriginChannel::Cli,
+                        reason,
+                        p.get("expectedEffect").and_then(Value::as_str),
+                        None,
+                        Some(action.clone()),
+                        Some(readback.clone()),
+                        p.get("codeRevision").and_then(Value::as_str),
+                        p.get("testRunId").and_then(Value::as_str),
+                        p.get("stepId").and_then(Value::as_str),
+                        p.get("ttlSeconds").and_then(Value::as_u64),
+                    )
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::TestControl,
+                        ReplayPolicy::Deterministic,
+                        "agent",
+                        Some(json!({ "interventionId": rec.intervention_id })),
+                        json!({ "op": "state.dispatch", "storeId": store_id, "action": action, "readback": readback }),
+                        None,
+                        None,
+                    );
+                }
+                Ok((format!("dispatched store action on '{store_id}'"), json!({ "intervention": rec, "readback": readback }), vec![]))
+            }
+            "fixture.list" => {
+                let fixtures = self.test_control.fixtures();
+                Ok((format!("{} active fixtures", fixtures.len()), json!({ "fixtures": fixtures }), vec![]))
+            }
+            "fixture.apply" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let fid = p.get("fixtureId").or_else(|| p.get("fixture_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing fixtureId".into(), false))?;
+                let scope_s = p.get("scope").and_then(Value::as_str).unwrap_or("session");
+                let scope = InterventionScope::parse(scope_s).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let data = p.get("data").cloned().unwrap_or_else(|| json!({}));
+                let reason = p.get("reason").and_then(Value::as_str).unwrap_or("live session fixture");
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rec = self
+                    .intervention
+                    .record_scoped_intervention(
+                        &ctx,
+                        InterventionKind::Fixture,
+                        "fixture",
+                        scope,
+                        fid,
+                        None,
+                        OriginActor::Agent,
+                        OriginChannel::Cli,
+                        reason,
+                        None,
+                        None,
+                        Some(data.clone()),
+                        None,
+                        None,
+                        p.get("testRunId").and_then(Value::as_str),
+                        p.get("stepId").and_then(Value::as_str),
+                        p.get("ttlSeconds").and_then(Value::as_u64),
+                    )
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                self.test_control.load_fixture(&ctx, fid, scope_s, data.clone()).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                let _ = self.host.install_host_override("fixture", &json!({ "fixtureId": fid, "data": data }));
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::TestControl,
+                        ReplayPolicy::Deterministic,
+                        "agent",
+                        Some(json!({ "interventionId": rec.intervention_id })),
+                        json!({ "op": "fixture.apply", "fixtureId": fid, "data": data }),
+                        None,
+                        None,
+                    );
+                }
+                Ok((format!("applied fixture '{fid}'"), json!({ "fixtureId": fid, "intervention": rec }), vec![]))
+            }
+            "fixture.remove" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let fid = p.get("fixtureId").or_else(|| p.get("fixture_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing fixtureId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let removed = self.test_control.remove_fixture(&ctx, fid).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                let _ = self.host.remove_host_override(fid);
+                if let Some(iv_id) = p.get("interventionId").and_then(Value::as_str) {
+                    let _ = self.intervention.mark_revoked(&ctx, iv_id, "fixture removed");
+                }
+                Ok((format!("removed fixture '{fid}'"), json!({ "removed": removed, "fixtureId": fid }), vec![]))
+            }
+            "mock.list" => {
+                let overrides = self.test_control.overrides();
+                let history = self.test_control.call_history(p.get("portId").and_then(Value::as_str));
+                Ok((format!("{} active dependency overrides", overrides.len()), json!({ "overrides": overrides, "callHistory": history }), vec![]))
+            }
+            "mock.install" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let spec: DependencyOverride = serde_json::from_value(p.clone())
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid mock spec: {e}"), false))?;
+                let scope = InterventionScope::parse(&spec.scope).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let (kind_enum, kind_str) = match spec.provider_kind {
+                    ProviderKind::Stub => (InterventionKind::DependencyStub, "dependency_stub"),
+                    ProviderKind::Fake => (InterventionKind::DependencyFake, "dependency_fake"),
+                    ProviderKind::Mock => (InterventionKind::DependencyMock, "dependency_mock"),
+                    ProviderKind::Real => (InterventionKind::DependencyOverride, "dependency_override"),
+                };
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rec = self
+                    .intervention
+                    .record_scoped_intervention(
+                        &ctx,
+                        kind_enum,
+                        kind_str,
+                        scope,
+                        &spec.override_id,
+                        Some(&spec.port_id),
+                        OriginActor::Agent,
+                        OriginChannel::Cli,
+                        p.get("reason").and_then(Value::as_str).unwrap_or("live dependency intervention"),
+                        None,
+                        None,
+                        Some(p.clone()),
+                        None,
+                        None,
+                        p.get("testRunId").and_then(Value::as_str),
+                        p.get("stepId").and_then(Value::as_str),
+                        p.get("ttlSeconds").and_then(Value::as_u64),
+                    )
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                let host_ack = self.host.install_host_override(kind_str, p).map_err(|e| ("HOST_OVERRIDE_ERROR", e, false))?;
+                self.test_control.install_override(&ctx, spec.clone()).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                if self.recording.is_recording() {
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::TestControl,
+                        ReplayPolicy::Deterministic,
+                        "agent",
+                        Some(json!({ "interventionId": rec.intervention_id })),
+                        json!({ "op": "mock.install", "override": spec, "kind": kind_str }),
+                        None,
+                        None,
+                    );
+                }
+                Ok((format!("installed {kind_str} on port '{}'", spec.port_id), json!({ "override": spec, "intervention": rec, "host": host_ack }), vec![]))
+            }
+            "mock.remove" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let target = p.get("portId").or_else(|| p.get("overrideId")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing portId or overrideId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let removed = self.test_control.remove_override(&ctx, target).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                let _ = self.host.remove_host_override(target);
+                if let Some(iv_id) = p.get("interventionId").and_then(Value::as_str) {
+                    let _ = self.intervention.mark_revoked(&ctx, iv_id, "mock removed");
+                }
+                Ok((format!("removed override '{target}'"), json!({ "removed": removed, "target": target }), vec![]))
+            }
+            "intervention.list" => {
+                let s = self.session.lock().clone();
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let _ = self.intervention.expire_stale(&ctx);
+                let sid = p.get("sessionId").and_then(Value::as_str).or(Some(&s.session_id));
+                let status = p.get("status").and_then(Value::as_str);
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+                let items = self.evidence.list_interventions(sid, status, limit).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((format!("{} interventions", items.len()), json!({ "interventions": items }), vec![]))
+            }
+            "intervention.inspect" => {
+                let iv_id = p.get("interventionId").or_else(|| p.get("id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing interventionId".into(), false))?;
+                let item = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?
+                    .ok_or(("NOT_FOUND", format!("unknown intervention '{iv_id}'"), false))?;
+                Ok((format!("inspected intervention '{iv_id}'"), json!({ "intervention": item }), vec![]))
+            }
+            "intervention.revoke" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let iv_id = p.get("interventionId").or_else(|| p.get("id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing interventionId".into(), false))?;
+                let reason = p.get("reason").and_then(Value::as_str).unwrap_or("revoked by controller");
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?
+                    .ok_or(("NOT_FOUND", format!("unknown intervention '{iv_id}'"), false))?;
+                if existing.kind == "fixture" {
+                    let _ = self.test_control.remove_fixture(&ctx, &existing.target_id);
+                    let _ = self.host.remove_host_override(&existing.target_id);
+                } else if existing.kind.starts_with("dependency_") {
+                    let _ = self.test_control.remove_override(&ctx, &existing.target_id);
+                    let _ = self.host.remove_host_override(&existing.target_id);
+                }
+                let updated = self.intervention.mark_revoked(&ctx, iv_id, reason).map_err(|e| ("INTERVENTION_ERROR", e, false))?;
+                Ok((format!("revoked intervention '{iv_id}'"), json!({ "intervention": updated }), vec![]))
+            }
+            "intervention.rollback" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let iv_id = p.get("interventionId").or_else(|| p.get("id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing interventionId".into(), false))?;
+                let reason = p.get("reason").and_then(Value::as_str).unwrap_or("rolled back by controller");
+                let force = p.get("force").and_then(Value::as_bool).unwrap_or(false);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?;
+                if let Some(ref ex) = existing {
+                    if ex.kind == "fixture" {
+                        let _ = self.test_control.remove_fixture(&ctx, &ex.target_id);
+                        let _ = self.host.remove_host_override(&ex.target_id);
+                    } else if ex.kind.starts_with("dependency_") {
+                        let _ = self.test_control.remove_override(&ctx, &ex.target_id);
+                        let _ = self.host.remove_host_override(&ex.target_id);
+                    }
+                }
+                let updated = self
+                    .intervention
+                    .rollback_provider_edit(&ctx, iv_id, reason, force, |pid, field, val| {
+                        self.host.dispatch_state_edit(pid, field, val)
+                    })
+                    .map_err(|e| {
+                        let code = if e.contains("ROLLBACK_CONFLICT") {
+                            "ROLLBACK_CONFLICT"
+                        } else if e.contains("UNSUPPORTED_ROLLBACK") {
+                            "UNSUPPORTED_ROLLBACK"
+                        } else {
+                            "INTERVENTION_ERROR"
+                        };
+                        (code, e, false)
+                    })?;
+                Ok((format!("rolled back intervention '{iv_id}'"), json!({ "intervention": updated }), vec![]))
+            }
+
+            // ── Debug-First Test Run / Attempt / Step (FTR-TST-008) ──────
+            "test.start" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let suite_id = p.get("suiteId").or_else(|| p.get("suite_id")).and_then(Value::as_str).unwrap_or("default-suite");
+                let test_name = p.get("testName").or_else(|| p.get("test_name")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing testName".into(), false))?;
+                let profile = p.get("targetProfile").cloned().unwrap_or_else(|| json!({ "os": std::env::consts::OS }));
+                let code_rev = p.get("codeRevision").and_then(Value::as_str);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let (run, attempt) = self.test_run.start_run(&ctx, suite_id, test_name, profile, code_rev)
+                    .map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                Ok((format!("started test run '{}'", run.run_id), json!({ "run": run, "attempt": attempt }), vec![]))
+            }
+            "test.attempt" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let code_rev = p.get("codeRevision").and_then(Value::as_str);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let attempt = self.test_run.start_retry_attempt(&ctx, run_id, code_rev)
+                    .map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                Ok((format!("started retry attempt #{}", attempt.attempt_index), json!({ "attempt": attempt }), vec![]))
+            }
+            "test.step_begin" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let label = p.get("label").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing step label".into(), false))?;
+                let active_ivs = self.intervention.active_intervention_ids(&s.session_id);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let step = self.test_run.begin_step(
+                    &ctx,
+                    run_id,
+                    label,
+                    p.get("sourceFile").and_then(Value::as_str),
+                    p.get("sourceLine").and_then(Value::as_u64).map(|l| l as u32),
+                    p.get("barrierKind").and_then(Value::as_str),
+                    active_ivs,
+                ).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                Ok((format!("started step '{}'", step.step_id), json!({ "step": step }), vec![]))
+            }
+            "test.step_end" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let step_id = p.get("stepId").or_else(|| p.get("step_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing stepId".into(), false))?;
+                let passed = p.get("passed").and_then(Value::as_bool).unwrap_or(true);
+                let class = if let Some(cs) = p.get("failureClassification").and_then(Value::as_str) {
+                    Some(FailureClassification::parse(cs).map_err(|e| ("INVALID_ARGUMENT", e, false))?)
+                } else {
+                    None
+                };
+                let receipt = p.get("receipt").cloned().unwrap_or_else(|| json!({}));
+                let fail_ev = if !passed {
+                    let scene = self.host.snapshot_scene();
+                    let events = self.evidence.query_events(Some(&s.session_id), None, None, 25).unwrap_or_default();
+                    let active_ivs = self.intervention.active_intervention_ids(&s.session_id);
+                    Some(json!({
+                        "sceneRevision": scene.revision(),
+                        "nodeCount": scene.node_count(),
+                        "recentTraceCount": events.len(),
+                        "activeInterventions": active_ivs,
+                        "diagnostics": p.get("diagnostics").cloned().unwrap_or(Value::Null),
+                    }))
+                } else {
+                    None
+                };
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let step = self.test_run.end_step(&ctx, run_id, step_id, passed, class, receipt, fail_ev)
+                    .map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                Ok((format!("completed step '{}' ({})", step.step_id, step.status), json!({ "step": step }), vec![]))
+            }
+            "test.finish" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let passed = p.get("passed").and_then(Value::as_bool).unwrap_or(true);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let run = self.test_run.finish_run(&ctx, run_id, passed).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                Ok((format!("finished test run '{}' ({})", run.run_id, run.status), json!({ "run": run }), vec![]))
+            }
+            "test.pause" | "test.resume" | "test.abort" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let action = req.method.strip_prefix("test.").unwrap_or("pause");
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let run = self.test_run.set_run_control(&ctx, run_id, action).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                Ok((format!("test run '{}' -> {}", run.run_id, run.status), json!({ "run": run }), vec![]))
+            }
+            "test.list" => {
+                let s = self.session.lock().clone();
+                let sid = p.get("sessionId").and_then(Value::as_str).or(Some(&s.session_id));
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let runs = self.test_run.list_runs(sid, limit).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((format!("{} test runs", runs.len()), json!({ "runs": runs }), vec![]))
+            }
+            "test.inspect" => {
+                let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let detail = self.test_run.inspect_run(run_id).map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((format!("inspected test run '{run_id}'"), serde_json::to_value(&detail).unwrap(), vec![]))
+            }
+
+            // ── Hermes L4 Paused-Frame Variable Write / Eval ─────────────
+            "debug.eval_frame" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let pause_id = p.get("pauseId").or_else(|| p.get("pause_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
+                let frame_index = p.get("frameIndex").or_else(|| p.get("frame_index")).and_then(Value::as_u64).unwrap_or(0) as u32;
+                let expr = p.get("expression").or_else(|| p.get("expr")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing expression".into(), false))?;
+                if expr.is_empty() || expr.len() > 4096 {
+                    return Err(("INVALID_ARGUMENT", "expression must be 1..=4096 bytes".into(), false));
+                }
+                if let Some(exp_rev) = p.get("expectedCodeRevision").and_then(Value::as_str) {
+                    let active_rev = self.update_manager.active_code_revision();
+                    if exp_rev != active_rev {
+                        return Err((
+                            "REVISION_MISMATCH",
+                            format!("expectedCodeRevision '{exp_rev}' != active '{active_rev}'"),
+                            false,
+                        ));
+                    }
+                }
+                let snap = self.debugger.validate_active_pause(pause_id, &s.generation_id)
+                    .map_err(|e| ("STALE_PAUSE", e, false))?;
+                if (frame_index as usize) >= snap.frames.len() {
+                    return Err(("INVALID_ARGUMENT", format!("frameIndex {frame_index} out of bounds"), false));
+                }
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let res = self.host.debugger_eval_in_frame(frame_index, expr)
+                    .map_err(|e| ("DEBUG_EVAL_UNSUPPORTED", e, false))?;
+                let updated_frames = res.get("snapshot").and_then(|sn| sn.get("frames")).and_then(Value::as_array).cloned();
+                self.debugger.update_pause_frames_after_eval(&ctx, pause_id, frame_index, updated_frames);
+                let iv = self.intervention.record_scoped_intervention(
+                    &ctx,
+                    InterventionKind::DebuggerEdit,
+                    "debugger_edit",
+                    InterventionScope::Operation,
+                    pause_id,
+                    Some(&format!("frame:{frame_index}")),
+                    OriginActor::Agent,
+                    OriginChannel::Cli,
+                    p.get("reason").and_then(Value::as_str).unwrap_or("L4 paused-frame debugger eval"),
+                    None,
+                    None,
+                    Some(json!({ "frameIndex": frame_index, "expression": expr })),
+                    Some(res.clone()),
+                    Some(&self.update_manager.active_code_revision()),
+                    p.get("testRunId").and_then(Value::as_str),
+                    p.get("stepId").and_then(Value::as_str),
+                    None,
+                ).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((
+                    format!("evaluated in frame {frame_index} (snapshot refreshed)"),
+                    json!({ "eval": res, "snapshotInvalidated": true, "intervention": iv }),
+                    vec![],
+                ))
+            }
+
+            // ── Application Update Protocol (U0–U5, FTR-DEV-010) ─────────
+            "app.update.status" => {
+                let st = self.update_manager.status(self.host.hmr_supported());
+                Ok(("app update status".into(), serde_json::to_value(&st).unwrap(), vec![]))
+            }
+            "app.update.validate" => {
+                {
+                    let s = self.session.lock();
+                    s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let manifest: ArtifactManifest = serde_json::from_value(p.get("manifest").cloned().unwrap_or_else(|| p.clone()))
+                    .map_err(|e| ("ARTIFACT_INVALID", format!("invalid artifact manifest: {e}"), false))?;
+                let validated = self.update_manager.validate_and_register(manifest)
+                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                Ok((format!("validated artifact '{}'", validated.artifact_id), json!({ "valid": true, "manifest": validated }), vec![]))
+            }
+            "app.update.module" => {
+                let (old_gen, sess_snapshot) = {
+                    let s = self.session.lock();
+                    s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    (s.generation_id.clone(), s.clone())
+                };
+                let module_id = p.get("moduleId").or_else(|| p.get("module_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing moduleId".into(), false))?;
+                let new_code_rev = p.get("codeRevision").or_else(|| p.get("code_revision")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing codeRevision".into(), false))?;
+                let art_digest = p.get("artifactDigest").or_else(|| p.get("artifact_digest")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing artifactDigest".into(), false))?;
+                let source = p.get("source").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing module source".into(), false))?;
+                let hmr_accepted = p.get("hmrAccepted").or_else(|| p.get("hmr_accepted")).and_then(Value::as_bool).unwrap_or(true);
+                let state_policy = p.get("statePolicy").or_else(|| p.get("state_policy")).and_then(Value::as_str).unwrap_or("preserve");
+                let vm_paused = self.debugger.has_active_pause();
+                let ctx = sess_snapshot.execution_context(Some(op_id.to_string()));
+                let receipt = self.update_manager.apply_module_hmr(
+                    &ctx,
+                    module_id,
+                    new_code_rev,
+                    art_digest,
+                    source,
+                    hmr_accepted,
+                    state_policy,
+                    vm_paused,
+                    self.host.hmr_supported(),
+                    |src, url| self.host.eval_source_in_scene(src, url),
+                    || {
+                        self.host.trigger_hot_reload()?;
+                        let (og, ng) = {
+                            let mut s = self.session.lock();
+                            s.advance_generation()
+                        };
+                        debug_assert_eq!(og, old_gen);
+                        self.inspector.teardown_generation(&og);
+                        self.debugger.teardown_generation(&og);
+                        self.permissions.teardown_generation(&og);
+                        Ok((og, ng))
+                    },
+                ).map_err(|e| ("UPDATE_ERROR", e, false))?;
+                Ok((format!("module update '{}' -> {}", module_id, receipt.status), json!({ "receipt": receipt }), vec![]))
+            }
+            "app.update.receipts" => {
+                let s = self.session.lock().clone();
+                let sid = p.get("sessionId").and_then(Value::as_str).or(Some(&s.session_id));
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let receipts = self.evidence.list_app_update_receipts(sid, limit).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((format!("{} update receipts", receipts.len()), json!({ "receipts": receipts }), vec![]))
+            }
+            "app.update.eval_bench" => {
+                {
+                    let s = self.session.lock();
+                    s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let t0 = std::time::Instant::now();
+                let probe_res = self.host.eval_source_in_scene("JSON.stringify({ ok: true, u4: 'live_function_edit_probe' })", "cavetto-u4-probe.js");
+                let elapsed_us = t0.elapsed().as_micros() as u64;
+                match probe_res {
+                    Ok(raw) => Ok((
+                        format!("U4 eval_source probe ok in {elapsed_us}us"),
+                        json!({ "supported": true, "elapsed_us": elapsed_us, "result": raw, "note": "Live function replacement stays experimental/scoped; full HMR uses __cavettoHmr boundaries" }),
+                        vec![],
+                    )),
+                    Err(e) => Ok((
+                        "U4 eval_source probe unsupported on host".into(),
+                        json!({ "supported": false, "elapsed_us": elapsed_us, "reason": e }),
+                        vec![],
+                    )),
+                }
+            }
+
+            // ── Deterministic Recording & Time-Travel Replay (FTR-DEV-007) ──
+            "record.start" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                use base64::Engine as _;
+                let app_id = p.get("appId").or_else(|| p.get("app_id")).and_then(Value::as_str).unwrap_or("cavetto-app");
+                let bundle_bytes = if let Some(b64) = p.get("bundleBase64").and_then(Value::as_str) {
+                    Some(base64::engine::general_purpose::STANDARD.decode(b64)
+                        .map_err(|e| ("INVALID_ARGUMENT", format!("invalid bundleBase64: {e}"), false))?)
+                } else {
+                    None
+                };
+                let art_digest = p.get("artifactDigest").or_else(|| p.get("artifact_digest")).and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        if let Some(ref b) = bundle_bytes {
+                            ArtifactManifest::compute_digest(b)
+                        } else {
+                            self.update_manager.active_code_revision()
+                        }
+                    });
+                let seg_max = p.get("segmentMaxEntries").and_then(Value::as_u64).unwrap_or(64) as usize;
+                let td = self.host.target_descriptor();
+                let mut meta = p.get("manifest").cloned().unwrap_or_else(|| json!({}));
+                if let Some(obj) = meta.as_object_mut() {
+                    obj.entry("framework").or_insert(json!(td.framework));
+                    obj.entry("build_profile").or_insert(json!(td.build_profile));
+                    obj.entry("bytecode_version").or_insert(json!(td.bytecode_version));
+                    obj.entry("active_interventions").or_insert(json!(self.intervention.active_intervention_ids(&s.session_id)));
+                }
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rec = self.recording.start_recording(
+                    &ctx,
+                    app_id,
+                    &art_digest,
+                    meta,
+                    bundle_bytes.as_deref(),
+                    seg_max,
+                ).map_err(|e| ("RECORDING_ERROR", e, false))?;
+                Ok((format!("started recording '{}'", rec.recording_id), json!({ "recording": rec }), vec![]))
+            }
+            "record.ingest" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let family: InputFamily = serde_json::from_value(
+                    p.get("family").cloned().unwrap_or_else(|| json!("state_checkpoint"))
+                ).map_err(|e| ("INVALID_ARGUMENT", format!("invalid family: {e}"), false))?;
+                let policy: ReplayPolicy = serde_json::from_value(
+                    p.get("replayPolicy").or_else(|| p.get("replay_policy")).cloned().unwrap_or_else(|| json!("capture_result"))
+                ).map_err(|e| ("INVALID_ARGUMENT", format!("invalid replayPolicy: {e}"), false))?;
+                let actor = p.get("originActor").or_else(|| p.get("origin_actor")).and_then(Value::as_str).unwrap_or("application");
+                let payload = p.get("payload").cloned().unwrap_or_else(|| json!({}));
+                let iv_ref = p.get("interventionRef").cloned();
+                let exp_hash = p.get("expectedStateHash").or_else(|| p.get("expected_state_hash")).and_then(Value::as_str).map(str::to_string);
+                let exp_rev = p.get("expectedSceneRev").or_else(|| p.get("expected_scene_rev")).and_then(Value::as_u64);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let seq = self.recording.append_entry(&ctx, family, policy, actor, iv_ref, payload, exp_hash, exp_rev)
+                    .map_err(|e| ("RECORDING_ERROR", e, false))?;
+                Ok((format!("ingested recording entry {:?}", seq), json!({ "rec_seq": seq }), vec![]))
+            }
+            "record.stop" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                for host_ev in self.host.poll_recording_events() {
+                    let family: InputFamily = serde_json::from_value(
+                        host_ev.get("family").cloned().unwrap_or_else(|| json!("host_input"))
+                    ).unwrap_or(InputFamily::HostInput);
+                    let policy: ReplayPolicy = serde_json::from_value(
+                        host_ev.get("replay_policy").cloned().unwrap_or_else(|| json!("capture_result"))
+                    ).unwrap_or(ReplayPolicy::CaptureResult);
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        family,
+                        policy,
+                        host_ev.get("origin_actor").and_then(Value::as_str).unwrap_or("host"),
+                        host_ev.get("intervention_ref").cloned(),
+                        host_ev.get("payload").cloned().unwrap_or_else(|| json!({})),
+                        host_ev.get("expected_state_hash").and_then(Value::as_str).map(str::to_string),
+                        host_ev.get("expected_scene_rev").and_then(Value::as_u64),
+                    );
+                }
+                let rec = self.recording.stop_recording(&ctx).map_err(|e| ("RECORDING_ERROR", e, false))?;
+                Ok((format!("stopped recording '{}' ({})", rec.recording_id, rec.completeness), json!({ "recording": rec }), vec![]))
+            }
+            "record.list" => {
+                let s = self.session.lock().clone();
+                let sid = p.get("sessionId").and_then(Value::as_str).or(Some(&s.session_id));
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let list = self.evidence.list_recordings(sid, limit).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((format!("{} recordings", list.len()), json!({ "recordings": list }), vec![]))
+            }
+            "record.inspect" => {
+                let rec_id = p.get("recordingId").or_else(|| p.get("recording_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing recordingId".into(), false))?;
+                let (manifest, entries, _) = self.recording.load_recording_entries(rec_id)
+                    .map_err(|e| ("RECORDING_ERROR", e, false))?;
+                let segments = self.evidence.list_recording_segments(rec_id).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((
+                    format!("inspected recording '{rec_id}' ({} entries)", entries.len()),
+                    json!({ "recording": manifest, "segments": segments, "entries": entries }),
+                    vec![],
+                ))
+            }
+            "replay.open" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let rec_id = p.get("recordingId").or_else(|| p.get("recording_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing recordingId".into(), false))?;
+                let overrides = p.get("overrides").cloned();
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rep = self.recording.open_replay(&ctx, rec_id, None, overrides, |manifest, art| {
+                    self.host.open_replay_target(manifest, art)
+                }).map_err(|e| ("REPLAY_ERROR", e, false))?;
+                Ok((format!("opened replay '{}'", rep.replay_id), json!({ "replay": rep }), vec![]))
+            }
+            "replay.seek" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let replay_id = p.get("replayId").or_else(|| p.get("replay_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing replayId".into(), false))?;
+                let seq = p.get("seq").or_else(|| p.get("recSeq")).and_then(Value::as_u64)
+                    .ok_or(("INVALID_ARGUMENT", "missing seq".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rep = self.recording.seek_replay(&ctx, replay_id, seq, |manifest, art| {
+                    self.host.open_replay_target(manifest, art)
+                }).map_err(|e| ("REPLAY_ERROR", e, false))?;
+                Ok((format!("replay '{}' at seq {}", replay_id, rep.current_seq), json!({ "replay": rep }), vec![]))
+            }
+            "replay.step" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let replay_id = p.get("replayId").or_else(|| p.get("replay_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing replayId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rep = self.recording.step_replay(&ctx, replay_id, |manifest, art| {
+                    self.host.open_replay_target(manifest, art)
+                }).map_err(|e| ("REPLAY_ERROR", e, false))?;
+                Ok((format!("stepped replay '{}' -> seq {}", replay_id, rep.current_seq), json!({ "replay": rep }), vec![]))
+            }
+            "replay.inspect" => {
+                let replay_id = p.get("replayId").or_else(|| p.get("replay_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing replayId".into(), false))?;
+                let query = p.get("query").and_then(Value::as_str);
+                let res = self.recording.inspect_replay(replay_id, query).map_err(|e| ("REPLAY_ERROR", e, false))?;
+                Ok((format!("inspected replay '{replay_id}'"), res, vec![]))
+            }
+            "replay.diff" => {
+                let replay_id = p.get("replayId").or_else(|| p.get("replay_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing replayId".into(), false))?;
+                let res = self.recording.diff_replay(replay_id).map_err(|e| ("REPLAY_ERROR", e, false))?;
+                Ok((format!("diffed replay '{replay_id}'"), res, vec![]))
+            }
+            "replay.fork" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let replay_id = p.get("replayId").or_else(|| p.get("replay_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing replayId".into(), false))?;
+                let overrides = p.get("overrides").cloned().unwrap_or_else(|| json!([]));
+                let seek_seq = p.get("seekSeq").or_else(|| p.get("seq")).and_then(Value::as_u64);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rep = self.recording.fork_replay(&ctx, replay_id, overrides, seek_seq, |manifest, art| {
+                    self.host.open_replay_target(manifest, art)
+                }).map_err(|e| ("REPLAY_ERROR", e, false))?;
+                Ok((format!("forked replay '{}' -> '{}'", replay_id, rep.replay_id), json!({ "replay": rep }), vec![]))
+            }
+            "replay.close" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let replay_id = p.get("replayId").or_else(|| p.get("replay_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing replayId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let res = self.recording.close_replay(&ctx, replay_id).map_err(|e| ("REPLAY_ERROR", e, false))?;
+                Ok((format!("closed replay '{replay_id}'"), res, vec![]))
+            }
+
+            // ── Coverage Ledger & Generative Reports (FTR-TST-007) ───────
+            "coverage.record" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let project_id = p.get("projectId").and_then(Value::as_str).unwrap_or("cavetto");
+                let app_id = p.get("appId").and_then(Value::as_str).unwrap_or("default-app");
+                let feature_id = p.get("featureId").or_else(|| p.get("feature_id")).and_then(Value::as_str);
+                let behavior_id = p.get("behaviorId").or_else(|| p.get("behavior_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing behaviorId".into(), false))?;
+                let dimension = p.get("dimension").and_then(Value::as_str).unwrap_or("behavior");
+                let profile = p.get("targetProfile").or_else(|| p.get("target_profile")).and_then(Value::as_str).unwrap_or("linux-solid");
+                let state_s = p.get("state").and_then(Value::as_str).unwrap_or("executed");
+                let state = CoverageState::parse(state_s).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let run_ref = p.get("runRef").or_else(|| p.get("run_ref")).and_then(Value::as_str);
+                let ev_refs: Vec<String> = p.get("evidenceRefs").or_else(|| p.get("evidence_refs"))
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                let meta = p.get("metadata").cloned();
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let rec = self.coverage.record_entry(
+                    &ctx,
+                    project_id,
+                    app_id,
+                    feature_id,
+                    behavior_id,
+                    dimension,
+                    profile,
+                    state,
+                    run_ref,
+                    ev_refs,
+                    meta,
+                ).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((format!("recorded coverage '{}' ({})", rec.behavior_id, rec.state), json!({ "coverage": rec }), vec![]))
+            }
+            "coverage.report" => {
+                let feature_id = p.get("featureId").or_else(|| p.get("feature_id")).and_then(Value::as_str);
+                let rep = self.coverage.report(feature_id).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok(("coverage report".into(), rep, vec![]))
+            }
+            "coverage.gaps" => {
+                let feature_id = p.get("featureId").or_else(|| p.get("feature_id")).and_then(Value::as_str);
+                let gaps = self.coverage.gaps(feature_id).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok(("coverage gaps".into(), gaps, vec![]))
+            }
+            "coverage.explain" => {
+                let target = p.get("target").or_else(|| p.get("featureId")).or_else(|| p.get("behaviorId")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing target feature or behavior".into(), false))?;
+                let exp = self.coverage.explain(target).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((format!("coverage explanation for '{target}'"), exp, vec![]))
             }
 
             other => Err(("METHOD_NOT_FOUND", format!("unknown runtime method '{other}'"), false)),
@@ -1175,6 +2274,30 @@ mod tests {
         fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
             Ok(())
         }
+        fn hmr_supported(&self) -> bool {
+            true
+        }
+        fn eval_source_in_scene(&self, source: &str, _source_url: &str) -> Result<String, String> {
+            if source.contains("SYNTAX_ERROR") {
+                return Ok(json!({ "ok": false, "error": "SyntaxError in HMR module" }).to_string());
+            }
+            Ok(json!({ "ok": true, "preserved": true }).to_string())
+        }
+        fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
+            if !self.supports_debug {
+                return Err("scope-debug disabled on DummyHost".into());
+            }
+            if expression.contains("constFail") {
+                return Ok(json!({ "ok": false, "error": "Assignment to constant variable" }));
+            }
+            Ok(json!({
+                "ok": true,
+                "value": { "kind": "number", "value": 99.0 },
+                "snapshot": {
+                    "frames": [{ "frameIndex": frame_index, "functionName": "saveHandler", "locals": { "x": 99 } }]
+                }
+            }))
+        }
         fn motion_snapshot(&self) -> Result<Value, String> {
             let m = self.motion.lock();
             Ok(json!({ "snapshot": m.snapshot(), "presentation": m.presentation_snapshot() }))
@@ -1218,6 +2341,9 @@ mod tests {
             let m = self.motion.lock();
             let report = cavetto_motion::MotionEvaluator::evaluate(&spec, &m.snapshot(), &m.presentation_snapshot(), &m.trace_events(None));
             Ok(json!({ "report": report }))
+        }
+        fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
+            Ok(json!({ "storeId": store_id, "dispatched": action, "rev": 2 }))
         }
     }
 
@@ -1486,6 +2612,573 @@ mod tests {
         assert_eq!(rep["ok"], true);
         assert_eq!(rep["data"]["report"]["evaluation"]["passed"], true);
         assert_eq!(rep["data"]["report"]["virtualClockActive"], true);
+    }
+
+    #[test]
+    fn live_intervention_cas_rollback_and_debug_first_test_run() {
+        let (_dir, rt) = make_runtime(true);
+        let caps = rt.handle_request(RuntimeRequest {
+            request_id: "l0-caps".into(),
+            principal_id: "observer".into(),
+            lease_epoch: None,
+            method: "session.capabilities".into(),
+            params: json!({}),
+        });
+        assert_eq!(caps["ok"], true);
+        assert!(caps["data"]["capabilities"].as_array().unwrap().len() >= 10);
+
+        let acq = rt.handle_request(RuntimeRequest {
+            request_id: "l1-acq".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = acq["data"]["lease_epoch"].as_u64().unwrap();
+
+        // Register editable provider with one public writable field and one redacted read-only field
+        let reg = rt.handle_request(RuntimeRequest {
+            request_id: "l2-reg".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.register_provider".into(),
+            params: json!({
+                "providerId": "settings.provider",
+                "ownerKind": "application_provider",
+                "fields": [
+                    { "field_name": "retries", "field_type": "number", "writable": true, "redacted": false },
+                    { "field_name": "apiToken", "field_type": "string", "writable": false, "redacted": true }
+                ],
+                "values": { "retries": 1, "apiToken": "secret-xyz" }
+            }),
+        });
+        assert_eq!(reg["ok"], true);
+
+        let rd = rt.handle_request(RuntimeRequest {
+            request_id: "l2-read".into(),
+            principal_id: "observer".into(),
+            lease_epoch: None,
+            method: "state.read".into(),
+            params: json!({ "providerId": "settings.provider" }),
+        });
+        assert_eq!(rd["data"]["values"]["apiToken"], "[REDACTED]");
+
+        // Optimistic CAS edit succeeds on rev=1 -> rev=2, stale rev=1 fails
+        let edit1 = rt.handle_request(RuntimeRequest {
+            request_id: "l2-ed1".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.edit".into(),
+            params: json!({
+                "providerId": "settings.provider",
+                "field": "retries",
+                "value": 3,
+                "expectedRevision": 1,
+                "reason": "test retry limit"
+            }),
+        });
+        assert_eq!(edit1["ok"], true);
+        let iv1_id = edit1["data"]["intervention"]["intervention_id"].as_str().unwrap().to_string();
+        assert_eq!(edit1["data"]["intervention"]["readback_value"], 3);
+
+        let stale = rt.handle_request(RuntimeRequest {
+            request_id: "l2-stale".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.edit".into(),
+            params: json!({
+                "providerId": "settings.provider",
+                "field": "retries",
+                "value": 5,
+                "expectedRevision": 1
+            }),
+        });
+        assert_eq!(stale["ok"], false);
+        assert_eq!(stale["error"]["code"], "CAS_CONFLICT");
+
+        // Second edit bumps revision to 3, causing unforced rollback of edit1 to reject with ROLLBACK_CONFLICT
+        let edit2 = rt.handle_request(RuntimeRequest {
+            request_id: "l2-ed2".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.edit".into(),
+            params: json!({
+                "providerId": "settings.provider",
+                "field": "retries",
+                "value": 4,
+                "expectedRevision": 2
+            }),
+        });
+        assert_eq!(edit2["ok"], true);
+        let iv2_id = edit2["data"]["intervention"]["intervention_id"].as_str().unwrap().to_string();
+
+        let rb_conflict = rt.handle_request(RuntimeRequest {
+            request_id: "l2-rb-conf".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.rollback".into(),
+            params: json!({ "interventionId": iv1_id }),
+        });
+        assert_eq!(rb_conflict["ok"], false);
+        assert_eq!(rb_conflict["error"]["code"], "ROLLBACK_CONFLICT");
+
+        // Rolling back latest edit2 cleanly restores value 3
+        let rb2 = rt.handle_request(RuntimeRequest {
+            request_id: "l2-rb2".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.rollback".into(),
+            params: json!({ "interventionId": iv2_id }),
+        });
+        assert_eq!(rb2["ok"], true);
+        assert_eq!(rb2["data"]["intervention"]["status"], "rolled_back");
+
+        // Debug-First TestRun -> Attempt 1 fails -> Attempt 2 succeeds without erasing Attempt 1 failure
+        let tr_start = rt.handle_request(RuntimeRequest {
+            request_id: "t-start".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.start".into(),
+            params: json!({ "suiteId": "settings-suite", "testName": "retry_saves_data" }),
+        });
+        assert_eq!(tr_start["ok"], true);
+        let run_id = tr_start["data"]["run"]["run_id"].as_str().unwrap().to_string();
+
+        let st1 = rt.handle_request(RuntimeRequest {
+            request_id: "t-s1".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.step_begin".into(),
+            params: json!({ "runId": run_id, "label": "click save", "sourceFile": "tests/settings.ts", "sourceLine": 42 }),
+        });
+        let step1_id = st1["data"]["step"]["step_id"].as_str().unwrap().to_string();
+        let st1_end = rt.handle_request(RuntimeRequest {
+            request_id: "t-s1-end".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.step_end".into(),
+            params: json!({
+                "runId": run_id,
+                "stepId": step1_id,
+                "passed": false,
+                "failureClassification": "synchronization",
+                "receipt": { "reason": "barrier_timeout" }
+            }),
+        });
+        assert_eq!(st1_end["data"]["step"]["status"], "failed");
+        assert_eq!(st1_end["data"]["step"]["failure_classification"], "synchronization");
+
+        let att2 = rt.handle_request(RuntimeRequest {
+            request_id: "t-att2".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.attempt".into(),
+            params: json!({ "runId": run_id }),
+        });
+        assert_eq!(att2["data"]["attempt"]["attempt_index"], 2);
+
+        let st2 = rt.handle_request(RuntimeRequest {
+            request_id: "t-s2".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.step_begin".into(),
+            params: json!({ "runId": run_id, "label": "click save retry" }),
+        });
+        let step2_id = st2["data"]["step"]["step_id"].as_str().unwrap().to_string();
+        let _ = rt.handle_request(RuntimeRequest {
+            request_id: "t-s2-end".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.step_end".into(),
+            params: json!({ "runId": run_id, "stepId": step2_id, "passed": true }),
+        });
+        let _ = rt.handle_request(RuntimeRequest {
+            request_id: "t-fin".into(),
+            principal_id: "dev-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.finish".into(),
+            params: json!({ "runId": run_id, "passed": true }),
+        });
+
+        let insp = rt.handle_request(RuntimeRequest {
+            request_id: "t-insp".into(),
+            principal_id: "observer".into(),
+            lease_epoch: None,
+            method: "test.inspect".into(),
+            params: json!({ "runId": run_id }),
+        });
+        assert_eq!(insp["data"]["attempts"].as_array().unwrap().len(), 2);
+        assert_eq!(insp["data"]["attempts"][0]["status"], "failed");
+        assert_eq!(insp["data"]["attempts"][1]["status"], "passed");
+        assert_eq!(insp["data"]["steps"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn app_update_hmr_escalation_and_l4_debugger_eval_locking() {
+        let (_dir, rt) = make_runtime(true);
+        let acq = rt.handle_request(RuntimeRequest {
+            request_id: "u-acq".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = acq["data"]["lease_epoch"].as_u64().unwrap();
+
+        // U0: invalid HBC bytecode version manifest must be rejected before activation
+        let bad_val = rt.handle_request(RuntimeRequest {
+            request_id: "u-bad".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.validate".into(),
+            params: json!({
+                "artifact_id": "settings-redux:debug",
+                "artifact_digest": "abcdef123456",
+                "code_revision": "rev-1",
+                "framework": "redux",
+                "hermes_bytecode_version": 95
+            }),
+        });
+        assert_eq!(bad_val["ok"], false);
+        assert_eq!(bad_val["error"]["code"], "ARTIFACT_INVALID");
+
+        let ok_val = rt.handle_request(RuntimeRequest {
+            request_id: "u-ok".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.validate".into(),
+            params: json!({
+                "artifact_id": "settings-redux:debug",
+                "artifact_digest": "abcdef123456",
+                "code_revision": "rev-1",
+                "framework": "redux",
+                "hermes_bytecode_version": 99,
+                "modules": [{ "module_id": "apps/settings-redux/App.jsx", "digest": "m1", "hmr_accepted": true, "state_policy": "preserve" }]
+            }),
+        });
+        assert_eq!(ok_val["ok"], true);
+
+        // U3 Module HMR commits without advancing App Generation (gen-1 stays gen-1, code_revision -> rev-2)
+        let hmr_ok = rt.handle_request(RuntimeRequest {
+            request_id: "u-hmr-1".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.module".into(),
+            params: json!({
+                "moduleId": "apps/settings-redux/App.jsx",
+                "codeRevision": "rev-2",
+                "artifactDigest": "deadbeef9999",
+                "source": "/* hmr delta */",
+                "hmrAccepted": true
+            }),
+        });
+        assert_eq!(hmr_ok["ok"], true);
+        assert_eq!(hmr_ok["data"]["receipt"]["status"], "committed");
+        assert_eq!(hmr_ok["data"]["receipt"]["previous_generation_id"], "gen-1");
+        assert!(hmr_ok["data"]["receipt"]["new_generation_id"].is_null());
+
+        // U5: Syntax/runtime error during HMR escalates safely to Full Reload (gen-1 -> gen-2)
+        let hmr_err = rt.handle_request(RuntimeRequest {
+            request_id: "u-hmr-err".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.module".into(),
+            params: json!({
+                "moduleId": "apps/settings-redux/App.jsx",
+                "codeRevision": "rev-3",
+                "artifactDigest": "deadbeef8888",
+                "source": "SYNTAX_ERROR",
+                "hmrAccepted": true
+            }),
+        });
+        assert_eq!(hmr_err["ok"], true);
+        assert_eq!(hmr_err["data"]["receipt"]["status"], "escalated_to_full_reload");
+        assert_eq!(hmr_err["data"]["receipt"]["new_generation_id"], "gen-2");
+
+        // L4 Pause -> Revision mismatch rejected -> valid eval_in_frame updates snapshot
+        let pause = rt.handle_request(RuntimeRequest {
+            request_id: "l4-pause".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "debug.pause".into(),
+            params: json!({}),
+        });
+        let pause_id = pause["data"]["pause"]["pause_id"].as_str().unwrap().to_string();
+
+        let rev_mismatch = rt.handle_request(RuntimeRequest {
+            request_id: "l4-rev-bad".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "debug.eval_frame".into(),
+            params: json!({
+                "pauseId": pause_id,
+                "frameIndex": 0,
+                "expression": "x = 99",
+                "expectedCodeRevision": "stale-rev"
+            }),
+        });
+        assert_eq!(rev_mismatch["ok"], false);
+        assert_eq!(rev_mismatch["error"]["code"], "REVISION_MISMATCH");
+
+        let l4_ok = rt.handle_request(RuntimeRequest {
+            request_id: "l4-ok".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "debug.eval_frame".into(),
+            params: json!({
+                "pauseId": pause_id,
+                "frameIndex": 0,
+                "expression": "x = 99"
+            }),
+        });
+        assert_eq!(l4_ok["ok"], true);
+        assert_eq!(l4_ok["data"]["snapshotInvalidated"], true);
+
+        // HMR while paused MUST NOT mutate half-paused module graph; escalates to Full Reload (gen-2 -> gen-3)
+        let hmr_paused = rt.handle_request(RuntimeRequest {
+            request_id: "u-hmr-paused".into(),
+            principal_id: "upd-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.module".into(),
+            params: json!({
+                "moduleId": "apps/settings-redux/App.jsx",
+                "codeRevision": "rev-4",
+                "artifactDigest": "deadbeef7777",
+                "source": "/* valid */",
+                "hmrAccepted": true
+            }),
+        });
+        assert_eq!(hmr_paused["data"]["receipt"]["status"], "escalated_to_full_reload");
+        assert_eq!(hmr_paused["data"]["receipt"]["new_generation_id"], "gen-3");
+    }
+
+    #[test]
+    fn recording_segments_fresh_vm_replay_divergence_branch_and_coverage_ledger() {
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "l1".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        assert_eq!(lease["ok"], true);
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        let started = rt.handle_request(RuntimeRequest {
+            request_id: "rec-start".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "record.start".into(),
+            params: json!({ "appId": "settings-redux", "artifactDigest": "rev-rec-1" }),
+        });
+        assert_eq!(started["ok"], true);
+        let rec_id = started["data"]["recording"]["recording_id"].as_str().unwrap().to_string();
+
+        // Capture multiple boundary families: HostInput, LogicalClock, TestControl, AsyncCompletion
+        let tap = rt.handle_request(RuntimeRequest {
+            request_id: "rec-tap".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "ui.act".into(),
+            params: json!({ "targetId": "save-btn", "action": "click" }),
+        });
+        assert_eq!(tap["ok"], true);
+
+        let clk = rt.handle_request(RuntimeRequest {
+            request_id: "rec-clk".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test_control.clock.set_mode".into(),
+            params: json!({ "mode": "deterministic_test" }),
+        });
+        assert_eq!(clk["ok"], true);
+
+        let disp = rt.handle_request(RuntimeRequest {
+            request_id: "rec-disp".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.dispatch".into(),
+            params: json!({ "storeId": "settingsStore", "action": { "type": "settings/retryRequested" } }),
+        });
+        assert_eq!(disp["ok"], true);
+
+        // Explicit ingest with expected state hash so diff/divergence works deterministically
+        let ing = rt.handle_request(RuntimeRequest {
+            request_id: "rec-ing".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "record.ingest".into(),
+            params: json!({
+                "family": "async_completion",
+                "replayPolicy": "capture_result",
+                "payload": { "task": "syncPrefs", "status": "ok", "state_hash": "actual_hash_v2" },
+                "expectedStateHash": "deadbeef"
+            }),
+        });
+        assert_eq!(ing["ok"], true);
+
+        let stopped = rt.handle_request(RuntimeRequest {
+            request_id: "rec-stop".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "record.stop".into(),
+            params: json!({}),
+        });
+        assert_eq!(stopped["ok"], true);
+
+        let inspected = rt.handle_request(RuntimeRequest {
+            request_id: "rec-insp".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "record.inspect".into(),
+            params: json!({ "recordingId": rec_id }),
+        });
+        assert_eq!(inspected["ok"], true);
+        assert!(inspected["data"]["entries"].as_array().unwrap().len() >= 4);
+        assert!(!inspected["data"]["segments"].as_array().unwrap().is_empty());
+
+        // Open Fresh-VM Replay, seek to seq 4, diff divergence, rewind back to seq 1, fork branch
+        let rep_open = rt.handle_request(RuntimeRequest {
+            request_id: "rep-open".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.open".into(),
+            params: json!({ "recordingId": rec_id }),
+        });
+        assert_eq!(rep_open["ok"], true);
+        let replay_id = rep_open["data"]["replay"]["replay_id"].as_str().unwrap().to_string();
+
+        let rep_seek = rt.handle_request(RuntimeRequest {
+            request_id: "rep-seek".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.seek".into(),
+            params: json!({ "replayId": replay_id, "seq": 4 }),
+        });
+        assert_eq!(rep_seek["ok"], true);
+        assert_eq!(rep_seek["data"]["replay"]["current_seq"], 4);
+
+        let rep_diff = rt.handle_request(RuntimeRequest {
+            request_id: "rep-diff".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.diff".into(),
+            params: json!({ "replayId": replay_id }),
+        });
+        assert_eq!(rep_diff["ok"], true);
+        assert_eq!(rep_diff["data"]["diverged"], true);
+
+        // Rewind from seq 4 back to seq 1
+        let rep_rewind = rt.handle_request(RuntimeRequest {
+            request_id: "rep-rewind".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.seek".into(),
+            params: json!({ "replayId": replay_id, "seq": 1 }),
+        });
+        assert_eq!(rep_rewind["ok"], true);
+        assert_eq!(rep_rewind["data"]["replay"]["current_seq"], 1);
+
+        // Fork an immutable What-If replay branch without touching original recording
+        let forked = rt.handle_request(RuntimeRequest {
+            request_id: "rep-fork".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.fork".into(),
+            params: json!({
+                "replayId": replay_id,
+                "seekSeq": 3,
+                "overrides": { "retries": 5 }
+            }),
+        });
+        assert_eq!(forked["ok"], true);
+        let fork_id = forked["data"]["replay"]["replay_id"].as_str().unwrap().to_string();
+        assert_ne!(fork_id, replay_id);
+        assert_eq!(forked["data"]["replay"]["current_seq"], 3);
+
+        let rep_insp = rt.handle_request(RuntimeRequest {
+            request_id: "rep-insp".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.inspect".into(),
+            params: json!({ "replayId": fork_id }),
+        });
+        assert_eq!(rep_insp["ok"], true);
+        assert_eq!(rep_insp["data"]["replay"]["branch_overrides"]["retries"], 5);
+
+        let rep_close = rt.handle_request(RuntimeRequest {
+            request_id: "rep-close".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.close".into(),
+            params: json!({ "replayId": replay_id }),
+        });
+        assert_eq!(rep_close["ok"], true);
+
+        // Coverage ledger: evidenced requires non-empty evidence_refs
+        let bad_cov = rt.handle_request(RuntimeRequest {
+            request_id: "cov-bad".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-DEV-008",
+                "behaviorId": "settings.retry.save",
+                "state": "evidenced",
+                "evidenceRefs": []
+            }),
+        });
+        assert_eq!(bad_cov["ok"], true);
+        assert_eq!(bad_cov["data"]["coverage"]["state"], "inconclusive");
+
+        let ok_cov = rt.handle_request(RuntimeRequest {
+            request_id: "cov-ok".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-DEV-008",
+                "behaviorId": "settings.retry.save",
+                "state": "evidenced",
+                "evidenceRefs": [format!("rec://{rec_id}")],
+                "metadata": { "mutationKilled": 8, "mutationSurvived": 1, "mutationTotal": 9 }
+            }),
+        });
+        assert_eq!(ok_cov["ok"], true);
+
+        let gap_cov = rt.handle_request(RuntimeRequest {
+            request_id: "cov-gap".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-DEV-009",
+                "behaviorId": "settings.offline.fallback",
+                "state": "uncovered"
+            }),
+        });
+        assert_eq!(gap_cov["ok"], true);
+
+        let gaps = rt.handle_request(RuntimeRequest {
+            request_id: "cov-gaps".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "coverage.gaps".into(),
+            params: json!({}),
+        });
+        assert_eq!(gaps["ok"], true);
+        assert_eq!(gaps["data"]["gaps"][0]["behavior_id"], "settings.offline.fallback");
+
+        let explain = rt.handle_request(RuntimeRequest {
+            request_id: "cov-exp".into(),
+            principal_id: "rec-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "coverage.explain".into(),
+            params: json!({ "target": "settings.retry.save" }),
+        });
+        assert_eq!(explain["ok"], true);
+        assert_eq!(explain["data"]["items"][0]["state"], "evidenced");
     }
 }
 

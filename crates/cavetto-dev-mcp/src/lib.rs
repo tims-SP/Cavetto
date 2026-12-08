@@ -54,7 +54,7 @@ impl RemoteEndpointConfig {
             ],
             bearer_tokens: tokens,
             default_remote_role: LeaseRole::Observer,
-            max_body_bytes: 1024 * 1024,
+            max_body_bytes: 16 * 1024 * 1024,
         }
     }
 }
@@ -107,6 +107,55 @@ pub fn mcp_tools_manifest() -> Value {
         ("capability.invoke", "Invoke registered host capability (subject to default-deny permissions)"),
         ("capability.network.request", "Execute HTTP/HTTPS request through Cavetto Network Gateway"),
         ("lifecycle.phase.set", "Transition unified AppLifecyclePhase (active/inactive/background/suspended/terminating)"),
+        ("session.capabilities", "Inspect TargetCapabilityInventory (L0–L4 live debug/intervention capabilities)"),
+        ("state.register_provider", "Register typed editable Debug Provider schema & initial values"),
+        ("state.list", "List registered Debug Providers and schema fields"),
+        ("state.read", "Read redacted Debug Provider field values and revision"),
+        ("state.edit", "Apply CAS-guarded live Debug Provider field edit with intervention provenance"),
+        ("state.dispatch", "Dispatch typed Store Action (e.g. Redux) with readback & intervention provenance"),
+        ("fixture.list", "List active session/test-run fixtures"),
+        ("fixture.apply", "Apply scoped live Fixture with intervention provenance"),
+        ("fixture.remove", "Remove active Fixture cleanly"),
+        ("mock.list", "List active dependency overrides (Stub/Fake/Mock) and call history"),
+        ("mock.install", "Install scoped DependencyOverride (Stub/Fake/Mock/Fault) with provenance"),
+        ("mock.remove", "Remove active DependencyOverride cleanly"),
+        ("intervention.list", "List recorded runtime interventions"),
+        ("intervention.inspect", "Inspect single intervention record and target readback"),
+        ("intervention.revoke", "Revoke active intervention without CAS rollback"),
+        ("intervention.rollback", "CAS-guarded rollback of reversible state intervention"),
+        ("test.start", "Begin Debug-First TestRun with durable suite identity"),
+        ("test.attempt", "Start explicit retry/initial TestAttempt preserving previous attempt evidence"),
+        ("test.step_begin", "Mark explicit TestStep start in Evidence Store"),
+        ("test.step_end", "Finish TestStep capturing receipts and diagnostics on failure"),
+        ("test.finish", "Finalize TestRun status and retain failure evidence"),
+        ("test.pause", "Pause running TestRun at step boundary"),
+        ("test.resume", "Resume paused TestRun"),
+        ("test.abort", "Abort running TestRun retaining all captured steps"),
+        ("test.list", "List recorded TestRuns"),
+        ("test.inspect", "Inspect full TestRun attempts, steps, and captured diagnostics"),
+        ("debug.eval_frame", "Evaluate expression locked to active pause_id, generation_id, code_revision, and frameIndex"),
+        ("app.update.status", "Inspect AppUpdateManager revision, generation, and HMR readiness"),
+        ("app.update.validate", "Validate build ArtifactManifest digest and compatibility"),
+        ("app.update.reload", "Execute reliable Full Reload advancing App Generation with receipt"),
+        ("app.update.module", "Apply __cavettoHmr eval_source module patch or safely escalate to Full Reload"),
+        ("app.update.receipts", "List persisted AppUpdateReceipts"),
+        ("app.update.eval_bench", "Measure eval_source micro-latency on current host"),
+        ("record.start", "Start Determinism Boundary segment recording"),
+        ("record.stop", "Stop active recording, flush segments & SHA-256 digests"),
+        ("record.list", "List recorded Determinism Boundary sessions"),
+        ("record.inspect", "Inspect recording manifest, segments, and entries"),
+        ("record.ingest", "Ingest deterministic boundary entry from app/worker"),
+        ("replay.open", "Open isolated Fresh-VM Time-Travel Replay session"),
+        ("replay.seek", "Seek or rewind Fresh-VM Replay cursor to target sequence"),
+        ("replay.step", "Step Fresh-VM Replay forward by one boundary entry"),
+        ("replay.inspect", "Inspect current Fresh-VM Replay state summary and cursor"),
+        ("replay.diff", "Inspect deterministic state/scene divergence detected during Replay"),
+        ("replay.fork", "Fork immutable What-If Replay branch with override overrides"),
+        ("replay.close", "Close active Fresh-VM Replay session"),
+        ("coverage.record", "Record evidence-backed coverage entry into CoverageLedger"),
+        ("coverage.report", "Generate project/feature coverage report"),
+        ("coverage.gaps", "List prioritized uncovered/partially verified coverage gaps"),
+        ("coverage.explain", "Explain verification provenance and evidence_refs for target feature/behavior"),
     ];
     let defs: Vec<Value> = tools
         .into_iter()
@@ -157,12 +206,34 @@ pub fn handle_mcp_jsonrpc(
                 "ui.act"
                     | "ui.trajectory"
                     | "app.reload"
+                    | "app.update.validate"
+                    | "app.update.reload"
+                    | "app.update.module"
+                    | "app.update.eval_bench"
                     | "debug.pause"
                     | "debug.continue"
                     | "debug.step_over"
                     | "debug.step_into"
                     | "debug.step_out"
                     | "debug.breakpoints.set"
+                    | "debug.eval_frame"
+                    | "state.register_provider"
+                    | "state.edit"
+                    | "state.dispatch"
+                    | "fixture.apply"
+                    | "fixture.remove"
+                    | "mock.install"
+                    | "mock.remove"
+                    | "intervention.revoke"
+                    | "intervention.rollback"
+                    | "test.start"
+                    | "test.attempt"
+                    | "test.step_begin"
+                    | "test.step_end"
+                    | "test.finish"
+                    | "test.pause"
+                    | "test.resume"
+                    | "test.abort"
                     | "test_control.fixture.load"
                     | "test_control.override.install"
                     | "test_control.route.navigate"
@@ -176,6 +247,15 @@ pub fn handle_mcp_jsonrpc(
                     | "scenario.run"
                     | "capability.grant"
                     | "capability.revoke"
+                    | "record.start"
+                    | "record.stop"
+                    | "record.ingest"
+                    | "replay.open"
+                    | "replay.seek"
+                    | "replay.step"
+                    | "replay.fork"
+                    | "replay.close"
+                    | "coverage.record"
             );
             if requires_controller && principal.max_role < LeaseRole::Controller {
                 return json!({
@@ -623,5 +703,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r_denied["result"]["isError"], true);
+
+        // Observer CAN inspect read-only capabilities and state.list, but CANNOT mutate state.edit / record.start / coverage.record
+        for ro_tool in ["session.capabilities", "state.list", "coverage.gaps"] {
+            let r_ro = client
+                .post(&url)
+                .header("Authorization", "Bearer obs-tok")
+                .json(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":ro_tool,"arguments":{}}}))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            assert_ne!(r_ro["result"]["isError"], true, "expected read-only {ro_tool} allowed for observer");
+        }
+        for mut_tool in ["state.edit", "record.start", "coverage.record"] {
+            let r_mut = client
+                .post(&url)
+                .header("Authorization", "Bearer obs-tok")
+                .json(&json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":mut_tool,"arguments":{}}}))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            assert_eq!(r_mut["result"]["isError"], true, "expected mutating {mut_tool} denied for observer");
+        }
     }
 }

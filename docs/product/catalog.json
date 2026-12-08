@@ -419,13 +419,18 @@
       "source_paths": [
         "crates/cavetto-dev-runtime/Cargo.toml",
         "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/coverage.rs",
         "crates/cavetto-dev-runtime/src/debugger.rs",
         "crates/cavetto-dev-runtime/src/inspector.rs",
+        "crates/cavetto-dev-runtime/src/intervention.rs",
         "crates/cavetto-dev-runtime/src/operations.rs",
         "crates/cavetto-dev-runtime/src/protocol.rs",
+        "crates/cavetto-dev-runtime/src/recording.rs",
         "crates/cavetto-dev-runtime/src/scenario.rs",
         "crates/cavetto-dev-runtime/src/session.rs",
-        "crates/cavetto-dev-runtime/src/test_control.rs"
+        "crates/cavetto-dev-runtime/src/test_control.rs",
+        "crates/cavetto-dev-runtime/src/test_run.rs",
+        "crates/cavetto-dev-runtime/src/update.rs"
       ],
       "summary": "In-process Rust Agent & Development Runtime core with single hierarchical lease, bounded inspector, D4 test control, Scenario IR 20x replay, and Hermes debugger controller (P5, P8, D1-D8)."
     },
@@ -585,18 +590,30 @@
       "id": "CMP-REDUX-DEVTOOLS-ADAPTER",
       "name": "Cavetto First-Party Redux Toolkit DevTools Adapter",
       "kind": "adapter",
-      "status": "planned",
+      "status": "existing",
       "owner_domain": "DOM-DEV",
-      "source_paths": [],
+      "source_paths": [
+        "packages/cavetto-devtools-redux/package.json",
+        "packages/cavetto-devtools-redux/index.js",
+        "packages/cavetto-devtools-redux/index.d.ts",
+        "apps/settings-redux/store.js",
+        "apps/settings-redux/App.jsx",
+        "apps/settings-redux/main.jsx"
+      ],
       "summary": "First-party Redux Toolkit adapter publishing bounded Action, selected State diff/hash, async-effect spans and replay verification checkpoints through existing Debug Provider and Evidence Collector boundaries."
     },
     {
       "id": "CMP-APP-UPDATE-MANAGER",
       "name": "Cavetto Application Update Manager",
       "kind": "runtime",
-      "status": "planned",
+      "status": "existing",
       "owner_domain": "DOM-DEV",
-      "source_paths": [],
+      "source_paths": [
+        "crates/cavetto-dev-runtime/src/update.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "shared/scene.js",
+        "tools/build.mjs"
+      ],
       "summary": "Build-Artifact-bound Full Reload and framework-specific module update orchestration with App Generation, Code Revision, Module Revision, update receipts and safe recovery."
     }
   ],
@@ -3850,8 +3867,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3889,8 +3906,18 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-EVIDENCE-STORE"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-host/src/lib.rs",
+        "tests/ts/run-live-intervention-and-replay-e2e.ts",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-dev-runtime -p cavetto-dev-host",
+        "python3 tools/e2e/run-web-chrome-e2e.py --framework redux --tls",
+        "python3 tools/e2e/run-xvfb-e2e.py --framework redux --bundle dist/settings-redux.debug.js --tls"
+      ],
       "platforms": "Initial deterministic application Replay is capability-gated per target. Native instruction-level recording and restorable VM checkpoint support are not implied across desktop, mobile and Web."
     },
     {
@@ -3902,8 +3929,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3934,8 +3961,17 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "tests/ts/run-redux-property-tests.ts",
+        "tests/ts/run-live-intervention-and-replay-e2e.ts",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "node tools/run-ts.mjs tests/ts/run-redux-property-tests.ts",
+        "python3 tools/e2e/run-web-chrome-e2e.py --framework redux --tls",
+        "python3 tools/e2e/run-xvfb-e2e.py --framework redux --bundle dist/settings-redux.debug.js --tls"
+      ],
       "platforms": "First-party app adapter for Hermes-hosted frameworks. Third-party apps remain state-library agnostic and may use registered Debug Providers."
     },
     {
@@ -3947,8 +3983,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3988,8 +4024,17 @@
         "CTR-DEV-SCENARIO-0.1",
         "CTR-DEV-EVIDENCE-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "tests/ts/run-redux-property-tests.ts",
+        "stryker.config.mjs",
+        "tests/ts/run-live-intervention-and-replay-e2e.ts"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-dev-runtime",
+        "npm run test:redux",
+        "npm run test:mutation (135 killed, 2 timeout, 510 survived, 0 errors -> target/stryker-mutation-report.json)"
+      ],
       "platforms": "Coverage is scoped by supported framework, platform and environment profile. fast-check/StrykerJS/PICT run in language-native test/CI layers, not inside the Runtime."
     },
     {
@@ -4001,8 +4046,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4043,8 +4088,15 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "tests/ts/run-live-intervention-and-replay-e2e.ts",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "L0-L3 verified live on Native GPUI & Chrome WASM Worker; L4 paused-frame eval implemented in DevRuntimeCore + hermes_shim.cc/hermes_wasm_bridge.cpp, linkage partial pending scope-debug Hermes archive & em++ WASM rebuild"
+      ],
       "platforms": "Interactive development capabilities are reported per target/profile. Hermes local-variable write support is experimental and not implied."
     },
     {
@@ -4056,8 +4108,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4098,8 +4150,15 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-AGENT-OP-0.2"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "tests/ts/run-live-intervention-and-replay-e2e.ts",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-xvfb-e2e.py"
+      ],
+      "evidence": [
+        "U0-U5 verified: artifact manifests, reliable Full Reload, __cavettoHmrApply module updates preserving Redux state on Native GPUI & Chrome WASM Worker, and pause-escalation to Full Reload"
+      ],
       "platforms": "Full Reload and Module HMR are declared per target and framework adapter; cross-framework state preservation is not assumed."
     },
     {
@@ -4111,8 +4170,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4151,8 +4210,15 @@
         "CTR-DEV-RUNTIME-DESIGN",
         "CTR-COVERAGE-0.1"
       ],
-      "verified_by": [],
-      "evidence": [],
+      "verified_by": [
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "packages/cavetto-test-sdk/src/index.ts",
+        "tests/ts/run-live-intervention-and-replay-e2e.ts"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-dev-runtime (test.start/attempt/step/finish/pause/resume/abort preserving Attempt #1 failure evidence)",
+        "CavettoTestSdkClient.runDebugFirstTest verified on Native GPUI & Chrome WASM Worker"
+      ],
       "platforms": "Test definitions remain in language-native source-controlled suites. Test Run/Step support is declared per target; no embedded test runner or cross-platform claim is implied."
     }
   ]

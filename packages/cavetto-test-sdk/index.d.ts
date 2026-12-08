@@ -100,4 +100,44 @@ export declare class CavettoTestSdkClient {
   inspectExpand(handleId: string): Promise<RuntimeResponse>;
   grantCapability(capabilityId: string, scope?: Record<string, unknown>): Promise<RuntimeResponse>;
   runMatchedBenchmark(steps?: number): Promise<RuntimeResponse<MatchedBenchResult>>;
+  sessionCapabilities(): Promise<RuntimeResponse>;
+  stateList(): Promise<RuntimeResponse>;
+  stateRead(providerId: string): Promise<RuntimeResponse>;
+  stateEdit(params: Record<string, unknown>): Promise<RuntimeResponse>;
+  stateDispatch(storeId: string, action: Record<string, unknown>, extra?: Record<string, unknown>): Promise<RuntimeResponse>;
+  fixtureList(): Promise<RuntimeResponse>;
+  fixtureApply(fixtureId: string, data?: Record<string, unknown>, scope?: string): Promise<RuntimeResponse>;
+  fixtureRemove(fixtureId: string): Promise<RuntimeResponse>;
+  mockList(portId?: string): Promise<RuntimeResponse>;
+  mockInstall(spec: Record<string, unknown>): Promise<RuntimeResponse>;
+  mockRemove(overrideId: string): Promise<RuntimeResponse>;
+  interventionList(): Promise<RuntimeResponse>;
+  interventionRollback(interventionId: string, expectedRevision?: number): Promise<RuntimeResponse>;
+  appUpdateStatus(): Promise<RuntimeResponse>;
+  appUpdateReload(params?: Record<string, unknown>): Promise<RuntimeResponse>;
+  appUpdateModule(params: Record<string, unknown>): Promise<RuntimeResponse>;
+  debugEvalFrame(pauseId: string, frameIndex: number, expression: string, expectedCodeRevision?: string): Promise<RuntimeResponse>;
+  recordStart(params?: Record<string, unknown>): Promise<RuntimeResponse>;
+  recordStop(): Promise<RuntimeResponse>;
+  recordList(): Promise<RuntimeResponse>;
+  recordInspect(recordingId: string): Promise<RuntimeResponse>;
+  replayOpen(recordingId: string, overrides?: unknown): Promise<RuntimeResponse>;
+  replaySeek(replayId: string, seq: number): Promise<RuntimeResponse>;
+  replayStep(replayId: string): Promise<RuntimeResponse>;
+  replayInspect(replayId: string, query?: string): Promise<RuntimeResponse>;
+  replayDiff(replayId: string): Promise<RuntimeResponse>;
+  replayFork(replayId: string, overrides: unknown, seekSeq?: number): Promise<RuntimeResponse>;
+  replayClose(replayId: string): Promise<RuntimeResponse>;
+  coverageRecord(params: Record<string, unknown>): Promise<RuntimeResponse>;
+  coverageReport(featureId?: string): Promise<RuntimeResponse>;
+  coverageGaps(featureId?: string): Promise<RuntimeResponse>;
+  coverageExplain(target: string): Promise<RuntimeResponse>;
+  runDebugFirstTest(
+    opts: { suiteName: string; testName: string },
+    fn: (ctx: {
+      runId: string;
+      attemptId: string;
+      step: <T>(name: string, body: () => Promise<T>) => Promise<T>;
+    }) => Promise<void>
+  ): Promise<RuntimeResponse>;
 }

@@ -68,6 +68,13 @@ unsafe extern "C" {
         action: *const c_char,
         out_error: *mut *mut c_char,
     ) -> i32;
+    fn cavetto_hermes_debugger_eval_in_frame(
+        handle: *mut c_void,
+        frame_index: u32,
+        expr: *const c_char,
+        out_json: *mut *mut c_char,
+        out_error: *mut *mut c_char,
+    ) -> i32;
     fn cavetto_hermes_call_global(
         handle: *mut c_void,
         fn_name: *const c_char,
@@ -370,6 +377,27 @@ impl DebugControlHandle {
         };
         if rc == 0 {
             Ok(())
+        } else {
+            Err(unsafe { take_string(err) })
+        }
+    }
+
+    pub fn eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
+        let cexpr = CString::new(expression).map_err(|e| e.to_string())?;
+        let mut out = ptr::null_mut();
+        let mut err = ptr::null_mut();
+        let rc = unsafe {
+            cavetto_hermes_debugger_eval_in_frame(
+                self.raw as *mut c_void,
+                frame_index,
+                cexpr.as_ptr(),
+                &mut out,
+                &mut err,
+            )
+        };
+        if rc == 0 {
+            let s = unsafe { take_string(out) };
+            serde_json::from_str(&s).map_err(|e| format!("invalid eval_in_frame JSON: {e}"))
         } else {
             Err(unsafe { take_string(err) })
         }
@@ -1135,5 +1163,44 @@ mod tests {
         let out = rt.eval_source(js.as_bytes(), "d8-worker.js").unwrap();
         coord.join().unwrap();
         assert_eq!(out, "15");
+    }
+
+    #[cfg(feature = "scope-debug")]
+    #[test]
+    fn l4_paused_frame_eval_mutates_mutable_and_rejects_invalid() {
+        let js = r#"
+          function compute() {
+            var factor = 2;
+            const fixedVal = 10;
+            debugger;
+            return factor * fixedVal;
+          }
+          compute();
+        "#;
+        let mut rt = SceneRuntime::new().unwrap();
+        rt.bridge().set_debugger_hold_mode(true);
+        let ctrl = rt.debug_control_handle();
+
+        let coord = std::thread::spawn(move || {
+            for _ in 0..100 {
+                if ctrl.is_paused() {
+                    let ok_res = ctrl.eval_in_frame(0, "factor = 7").unwrap();
+                    assert_eq!(ok_res["ok"], true, "mutable local edit failed: {ok_res}");
+                    assert_eq!(ok_res["value"]["value"], 7.0);
+
+                    let bad_res = ctrl.eval_in_frame(0, "fixedVal = 99").unwrap();
+                    assert_eq!(bad_res["ok"], false, "const reassignment must report exception");
+                    assert!(bad_res["error"].as_str().is_some_and(|s| !s.is_empty()));
+
+                    ctrl.resume("continue").unwrap();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+
+        let out = rt.eval_source(js.as_bytes(), "l4-eval.js").unwrap();
+        coord.join().unwrap();
+        assert_eq!(out, "70");
     }
 }

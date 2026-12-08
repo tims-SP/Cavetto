@@ -37,14 +37,22 @@ pub struct FaultRule {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DependencyOverride {
     pub port_id: String,
+    #[serde(default)]
     pub provider_id: String,
     pub provider_kind: ProviderKind,
     pub override_id: String,
+    #[serde(default)]
     pub spied: bool,
+    #[serde(default = "default_override_scope")]
     pub scope: String, // "session" | "scenario"
     pub stub_response: Option<Value>,
     pub fault: Option<FaultRule>,
+    #[serde(default)]
     pub call_count: u64,
+}
+
+fn default_override_scope() -> String {
+    "session".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,6 +299,61 @@ impl TestControlEngine {
         let mut g = self.inner.lock();
         g.fixtures.retain(|_, f| f.scope != scope);
         g.overrides.retain(|_, o| o.scope != scope);
+    }
+
+    pub fn remove_fixture(&self, ctx: &ExecutionContext, fixture_id: &str) -> Result<bool, String> {
+        let (removed, seq) = {
+            let mut g = self.inner.lock();
+            g.seq += 1;
+            (g.fixtures.remove(fixture_id), g.seq)
+        };
+        if let Some(f) = removed {
+            self.emit_intervention_event(
+                ctx,
+                "test_control.intervention.deactivated",
+                InterventionKind::Fixture,
+                fixture_id,
+                None,
+                &f.scope,
+                &json!({ "fixture_id": fixture_id }),
+                "deactivated",
+                seq,
+            )?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub fn remove_override(&self, ctx: &ExecutionContext, port_or_id: &str) -> Result<bool, String> {
+        let (removed, seq) = {
+            let mut g = self.inner.lock();
+            g.seq += 1;
+            let direct = g.overrides.remove(port_or_id);
+            let matched = direct.or_else(|| {
+                let key = g
+                    .overrides
+                    .iter()
+                    .find(|(_, v)| v.override_id == port_or_id)
+                    .map(|(k, _)| k.clone());
+                key.and_then(|k| g.overrides.remove(&k))
+            });
+            (matched, g.seq)
+        };
+        if let Some(ov) = removed {
+            self.emit_intervention_event(
+                ctx,
+                "test_control.intervention.deactivated",
+                InterventionKind::DependencyOverride,
+                &ov.override_id,
+                ov.fault.as_ref().map(|f| f.profile_id.as_str()),
+                &ov.scope,
+                &json!({ "port_id": ov.port_id, "override_id": ov.override_id }),
+                "deactivated",
+                seq,
+            )?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub fn register_hook(
@@ -638,6 +701,10 @@ impl TestControlEngine {
 
     pub fn fixtures(&self) -> Vec<FixtureEntry> {
         self.inner.lock().fixtures.values().cloned().collect()
+    }
+
+    pub fn overrides(&self) -> Vec<DependencyOverride> {
+        self.inner.lock().overrides.values().cloned().collect()
     }
 
     pub fn route(&self) -> RouteState {

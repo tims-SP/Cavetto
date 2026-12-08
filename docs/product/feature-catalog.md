@@ -8,9 +8,9 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 ## Summary
 
 - **Domains:** 11
-- **Components:** 26 (24 existing, 2 planned)
+- **Components:** 26 (26 existing, 0 planned)
 - **Contracts:** 37
-- **Features:** 63 total — Development: `57` implemented, `0` in_progress, `6` not_started, `0` blocked | Verification: `56` verified, `1` partial, `6` not_verified, `0` regressed
+- **Features:** 63 total — Development: `63` implemented, `0` in_progress, `0` not_started, `0` blocked | Verification: `61` verified, `2` partial, `0` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -63,10 +63,10 @@ Development sessions, generation leases, bounded object inspection, framework in
 | `FTR-DEV-004` | Application Debug Providers & Watch/Diff | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002` | `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-005` | Hermes Scope Debugger | Execution Scope Debugging | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-HERMES-SPIKE`, `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-006` | Motion Graph Inspection & MotionSpec Evaluator (M3/M5) | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME`, `CMP-MOTION-ENGINE` |
-| `FTR-DEV-007` | Deterministic Recording & Time-Travel Replay | Deterministic Recording & Time Travel | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-FRM-001`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-TST-002` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
-| `FTR-DEV-008` | First-Party Redux Toolkit State Adapter | First-Party Application State Adapter | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-004`, `FTR-OBS-001`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-REDUX-DEVTOOLS-ADAPTER`, `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-009` | Live Development & Runtime Intervention | Live Development & Runtime Intervention | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-DEV-002`, `FTR-DEV-004`, `FTR-TST-001`, `FTR-TST-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
-| `FTR-DEV-010` | Application Update Protocol | Application Update Protocol | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-FRM-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-APP-UPDATE-MANAGER`, `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
+| `FTR-DEV-007` | Deterministic Recording & Time-Travel Replay | Deterministic Recording & Time Travel | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-FRM-001`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-TST-002` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-DEV-008` | First-Party Redux Toolkit State Adapter | First-Party Application State Adapter | `accepted` | `implemented` | `verified` | — | `FTR-DEV-004`, `FTR-OBS-001`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-REDUX-DEVTOOLS-ADAPTER`, `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-009` | Live Development & Runtime Intervention | Live Development & Runtime Intervention | `accepted` | `implemented` | `partial` | — | `FTR-DEV-001`, `FTR-DEV-002`, `FTR-DEV-004`, `FTR-TST-001`, `FTR-TST-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
+| `FTR-DEV-010` | Application Update Protocol | Application Update Protocol | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-FRM-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-APP-UPDATE-MANAGER`, `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
 
 ### DOM-TST — [Test Control & Scenario](domains/test-control.md)
 
@@ -80,8 +80,8 @@ Typed fixtures, dependency overrides (Stub/Fake/Spy/Fault Injection), registered
 | `FTR-TST-004` | Application Route Provider | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
 | `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |
-| `FTR-TST-007` | Coverage Ledger & Generative Testing | Behavior Coverage & Generative Testing | `accepted` | `not_started` | `not_verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE`, `CMP-CI-TOOLS`, `CMP-CLI-MCP-SDK` |
-| `FTR-TST-008` | Debug-First Test Run & Durable Test Suites | Debug-First Test Run & Durable Test Suite | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-009`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-IFC-004` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK`, `CMP-CI-TOOLS` |
+| `FTR-TST-007` | Coverage Ledger & Generative Testing | Behavior Coverage & Generative Testing | `accepted` | `implemented` | `verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE`, `CMP-CI-TOOLS`, `CMP-CLI-MCP-SDK` |
+| `FTR-TST-008` | Debug-First Test Run & Durable Test Suites | Debug-First Test Run & Durable Test Suite | `accepted` | `implemented` | `verified` | — | `FTR-DEV-009`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-IFC-004` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK`, `CMP-CI-TOOLS` |
 
 ### DOM-OBS — [Observability & Evidence](domains/observability-evidence.md)
 
@@ -171,7 +171,7 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CMP-REACT-ADAPTER` | React Reconciler Adapter | `adapter` | `existing` | `DOM-FRM` | `renderers/react.js`, `apps/settings-react/main.jsx`, `apps/react/App.jsx`, `apps/react/main.jsx` |
 | `CMP-HOST-RENDERER` | cavetto-gpui-host-renderer Renderer Crate | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-gpui-host-renderer/Cargo.toml`, `crates/cavetto-gpui-host-renderer/src/lib.rs`, `crates/cavetto-gpui-host-renderer/src/host_state.rs`, `crates/cavetto-gpui-host-renderer/src/renderer.rs`, `crates/cavetto-dev-host/Cargo.toml`, `crates/cavetto-dev-host/src/main.rs`, `crates/cavetto-dev-host/src/lib.rs`, `crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs`, `crates/cavetto-dev-host-android/src/lib.rs` |
 | `CMP-EVENT-BRIDGE` | Bidirectional GPUI-to-Hermes Event Bridge | `runtime` | `existing` | `DOM-INP` | `crates/cavetto-scene-mutation/src/contract.rs`, `crates/cavetto-gpui-host-renderer/src/host_state.rs`, `crates/cavetto-gpui-host-renderer/src/renderer.rs`, `crates/cavetto-hermes-bridge/src/lib.rs`, `crates/cavetto-hermes-bridge/src/hermes_shim.cc`, `shared/scene.js` |
-| `CMP-AGENT-RUNTIME` | cavetto-dev-runtime Core Library | `crate` | `existing` | `DOM-DEV` | `crates/cavetto-dev-runtime/Cargo.toml`, `crates/cavetto-dev-runtime/src/lib.rs`, `crates/cavetto-dev-runtime/src/debugger.rs`, `crates/cavetto-dev-runtime/src/inspector.rs`, `crates/cavetto-dev-runtime/src/operations.rs`, `crates/cavetto-dev-runtime/src/protocol.rs`, `crates/cavetto-dev-runtime/src/scenario.rs`, `crates/cavetto-dev-runtime/src/session.rs`, `crates/cavetto-dev-runtime/src/test_control.rs` |
+| `CMP-AGENT-RUNTIME` | cavetto-dev-runtime Core Library | `crate` | `existing` | `DOM-DEV` | `crates/cavetto-dev-runtime/Cargo.toml`, `crates/cavetto-dev-runtime/src/lib.rs`, `crates/cavetto-dev-runtime/src/coverage.rs`, `crates/cavetto-dev-runtime/src/debugger.rs`, `crates/cavetto-dev-runtime/src/inspector.rs`, `crates/cavetto-dev-runtime/src/intervention.rs`, `crates/cavetto-dev-runtime/src/operations.rs`, `crates/cavetto-dev-runtime/src/protocol.rs`, `crates/cavetto-dev-runtime/src/recording.rs`, `crates/cavetto-dev-runtime/src/scenario.rs`, `crates/cavetto-dev-runtime/src/session.rs`, `crates/cavetto-dev-runtime/src/test_control.rs`, `crates/cavetto-dev-runtime/src/test_run.rs`, `crates/cavetto-dev-runtime/src/update.rs` |
 | `CMP-EVIDENCE-STORE` | SQLite Persistent Evidence Store | `crate` | `existing` | `DOM-OBS` | `crates/cavetto-evidence-store/Cargo.toml`, `crates/cavetto-evidence-store/src/lib.rs`, `crates/cavetto-evidence-store/src/envelope.rs`, `crates/cavetto-evidence-store/src/store.rs` |
 | `CMP-CLI-MCP-SDK` | cavetto-dev CLI, MCP Server & Test SDK | `tooling` | `existing` | `DOM-IFC` | `crates/cavetto-dev-cli/Cargo.toml`, `crates/cavetto-dev-cli/src/main.rs`, `crates/cavetto-dev-mcp/Cargo.toml`, `crates/cavetto-dev-mcp/src/lib.rs`, `crates/cavetto-test-sdk/Cargo.toml`, `crates/cavetto-test-sdk/src/lib.rs`, `packages/cavetto-test-sdk/index.mjs`, `packages/cavetto-test-sdk/src/index.ts`, `packages/cavetto-test-sdk/index.d.ts` |
 | `CMP-UIK-UPSTREAM` | shadcn/ui Upstream Reference | `tooling` | `existing` | `DOM-UIK` | `docs/ui-kit/UPSTREAM_BASELINE.md`, `docs/ui-kit/baseline-pin.json` |
@@ -182,8 +182,8 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CMP-UIK-CONFORMANCE` | Cavetto UI Kit Conformance Suite | `tooling` | `existing` | `DOM-UIK` | `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs` |
 | `CMP-CAPABILITY-GATEWAY` | cavetto-capability-gateway crate | `crate` | `existing` | `DOM-CAP` | `crates/cavetto-capability-gateway/Cargo.toml`, `crates/cavetto-capability-gateway/src/lib.rs`, `crates/cavetto-capability-gateway/src/linux_host.rs`, `crates/cavetto-capability-gateway/src/network.rs`, `crates/cavetto-capability-gateway/src/permission.rs`, `crates/cavetto-capability-gateway/src/native_hosts.rs` |
 | `CMP-MOTION-ENGINE` | cavetto-motion Engine crate (M1) | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-motion/Cargo.toml`, `crates/cavetto-motion/src/lib.rs`, `crates/cavetto-motion/src/tokens.rs`, `crates/cavetto-motion/src/value.rs`, `crates/cavetto-motion/src/solver.rs`, `crates/cavetto-motion/src/graph.rs`, `crates/cavetto-motion/src/clock.rs`, `crates/cavetto-motion/src/mixer.rs`, `crates/cavetto-motion/src/domain.rs`, `crates/cavetto-motion/src/inspector.rs` |
-| `CMP-REDUX-DEVTOOLS-ADAPTER` | Cavetto First-Party Redux Toolkit DevTools Adapter | `adapter` | `planned` | `DOM-DEV` | — |
-| `CMP-APP-UPDATE-MANAGER` | Cavetto Application Update Manager | `runtime` | `planned` | `DOM-DEV` | — |
+| `CMP-REDUX-DEVTOOLS-ADAPTER` | Cavetto First-Party Redux Toolkit DevTools Adapter | `adapter` | `existing` | `DOM-DEV` | `packages/cavetto-devtools-redux/package.json`, `packages/cavetto-devtools-redux/index.js`, `packages/cavetto-devtools-redux/index.d.ts`, `apps/settings-redux/store.js`, `apps/settings-redux/App.jsx`, `apps/settings-redux/main.jsx` |
+| `CMP-APP-UPDATE-MANAGER` | Cavetto Application Update Manager | `runtime` | `existing` | `DOM-DEV` | `crates/cavetto-dev-runtime/src/update.rs`, `crates/cavetto-dev-runtime/src/lib.rs`, `shared/scene.js`, `tools/build.mjs` |
 
 ## Contracts & Schemas
 

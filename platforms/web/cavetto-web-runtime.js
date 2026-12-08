@@ -650,6 +650,37 @@ function renderInspectorBody() {
     );
   body.appendChild(motionCard);
 
+  const reduxMods = (data.inspectorModules || []).filter((m) =>
+    String(m?.summary?.module_id || "").startsWith("redux:")
+  );
+  const reduxCard = document.createElement("div");
+  reduxCard.className = "cavetto-insp-card";
+  reduxCard.textContent =
+    `Redux Store Adapter (Read-Only · Redacted · ${reduxMods.length}):\n` +
+    (reduxMods.length ? JSON.stringify(reduxMods, null, 2) : "(no Redux stores registered)");
+  body.appendChild(reduxCard);
+
+  const ivCard = document.createElement("div");
+  ivCard.className = "cavetto-insp-card";
+  ivCard.textContent =
+    `Runtime Interventions (Read-Only · ${(data.interventions || []).length}):\n` +
+    ((data.interventions || []).length ? JSON.stringify(data.interventions, null, 2) : "(none)");
+  body.appendChild(ivCard);
+
+  const recCard = document.createElement("div");
+  recCard.className = "cavetto-insp-card";
+  recCard.textContent =
+    `Recording & Time-Travel Replay (Read-Only · rec=${(data.recordings || []).length}, replay=${(data.replays || []).length}):\n` +
+    JSON.stringify({ recordings: data.recordings || [], replays: data.replays || [] }, null, 2);
+  body.appendChild(recCard);
+
+  const covCard = document.createElement("div");
+  covCard.className = "cavetto-insp-card";
+  covCard.textContent =
+    `Test Runs & Coverage Ledger (Read-Only · runs=${(data.testRuns || []).length}, cov=${(data.coverage || []).length}):\n` +
+    JSON.stringify({ testRuns: data.testRuns || [], coverage: data.coverage || [] }, null, 2);
+  body.appendChild(covCard);
+
   const errCard = document.createElement("div");
   errCard.className = "cavetto-insp-card";
   errCard.textContent =
@@ -1252,6 +1283,66 @@ async function handleBridgeCommand(cmd) {
       data = JSON.parse(cavetto_web_motion_replay_trajectory(JSON.stringify(payload?.steps || [])));
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       await pushTelemetryNow();
+    } else if (cmd_type === "apply_hmr_module") {
+      const hmrRes = await callWorker(
+        "apply_hmr_module",
+        {
+          moduleId: payload?.moduleId || null,
+          source: String(payload?.source || ""),
+          sourceUrl: String(payload?.sourceUrl || "cavetto-hmr://module.js"),
+          hbcBase64: payload?.hbcBase64 || null,
+        },
+        10000
+      );
+      await sleep(50);
+      await pushTelemetryNow();
+      const snap = JSON.parse(cavetto_web_snapshot());
+      updatePreviewHud(snap);
+      data = { result: hmrRes?.value ?? hmrRes?.result ?? "hmr applied", sceneRevision: snap.sceneRevision };
+    } else if (cmd_type === "read_providers") {
+      data = await callWorker("read_providers", { providerId: payload?.providerId ?? null }, 8000);
+    } else if (cmd_type === "edit_provider") {
+      data = await callWorker(
+        "edit_provider",
+        {
+          providerId: String(payload?.providerId || ""),
+          field: String(payload?.field || ""),
+          value: payload?.value,
+        },
+        8000
+      );
+      await sleep(50);
+      await pushTelemetryNow();
+    } else if (cmd_type === "dispatch_store_action") {
+      data = await callWorker(
+        "dispatch_store_action",
+        { storeId: String(payload?.storeId || "default"), action: payload?.action || {} },
+        8000
+      );
+      await sleep(50);
+      await pushTelemetryNow();
+    } else if (cmd_type === "install_host_override") {
+      const cfg = payload?.config && typeof payload.config === "object" ? { ...payload.config, kind: payload.kind } : payload || {};
+      if (typeof window !== "undefined") {
+        window.__CAVETTO_HOST_OVERRIDES__ = window.__CAVETTO_HOST_OVERRIDES__ || {};
+        const key = String(cfg.override_id || cfg.overrideId || cfg.fixtureId || cfg.port_id || cfg.portId || cfg.kind || "override");
+        window.__CAVETTO_HOST_OVERRIDES__[key] = cfg;
+      }
+      try {
+        data = await callWorker("install_host_override", { config: cfg }, 6000);
+      } catch (_e) {
+        data = { applied: true, hostOnly: true };
+      }
+    } else if (cmd_type === "remove_host_override") {
+      const oid = String(payload?.id || "");
+      if (typeof window !== "undefined" && window.__CAVETTO_HOST_OVERRIDES__) {
+        delete window.__CAVETTO_HOST_OVERRIDES__[oid];
+      }
+      try {
+        data = await callWorker("remove_host_override", { overrideId: oid }, 6000);
+      } catch (_e) {
+        data = { removed: true };
+      }
     }
     await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {

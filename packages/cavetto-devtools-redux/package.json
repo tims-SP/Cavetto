@@ -1,0 +1,17 @@
+{
+  "name": "@cavetto/devtools-redux",
+  "version": "0.1.0",
+  "description": "First-party Redux Toolkit & Listener DevTools Adapter for Cavetto Runtime (FTR-DEV-008)",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./index.js",
+      "types": "./index.d.ts"
+    }
+  },
+  "dependencies": {
+    "@reduxjs/toolkit": "^2.11.2"
+  }
+}

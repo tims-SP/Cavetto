@@ -141,9 +141,10 @@ async function main() {
       }
     }
 
-    // 2. Settings Save -> Fault -> Retry -> Toast + Theme Toggle + Dialog
-    const a1 = await sdk.actTimed("save-settings-btn", "click");
-    assert.equal(a1.response.ok, true, "save-settings-btn click failed");
+    // 2. Settings Save -> Fault -> Retry -> Toast + Theme Toggle + Dialog/Race
+    const saveBtnId = framework === "redux" ? "save-btn" : "save-settings-btn";
+    const a1 = await sdk.actTimed(saveBtnId, "click");
+    assert.equal(a1.response.ok, true, `${saveBtnId} click failed`);
     actionRttsUs.push(a1.rttUs);
     await sdk.waitForId("retry-save-btn", 8000);
 
@@ -156,10 +157,16 @@ async function main() {
     assert.equal(a3.response.ok, true, "theme-toggle-btn click failed");
     actionRttsUs.push(a3.rttUs);
 
-    const a4 = await sdk.actTimed("open-dialog-btn", "click");
-    assert.equal(a4.response.ok, true, "open-dialog-btn click failed");
-    actionRttsUs.push(a4.rttUs);
-    await sdk.waitForId("confirm-dialog", 8000);
+    if (framework === "redux") {
+      const aRace = await sdk.actTimed("trigger-race-btn", "click");
+      assert.equal(aRace.response.ok, true, "trigger-race-btn click failed");
+      actionRttsUs.push(aRace.rttUs);
+    } else {
+      const a4 = await sdk.actTimed("open-dialog-btn", "click");
+      assert.equal(a4.response.ok, true, "open-dialog-btn click failed");
+      actionRttsUs.push(a4.rttUs);
+      await sdk.waitForId("confirm-dialog", 8000);
+    }
 
     // 3. Capability registry + honest unsupported camera check
     const caps = await sdk.capList();
@@ -214,7 +221,7 @@ async function main() {
       description: `Standard 20x replay verification for ${framework}`,
       lifecycle_policy: "reset_fixture",
       steps: [
-        { action: "click", target_id: "save-settings-btn" },
+        { action: "click", target_id: saveBtnId },
         { action: "click", target_id: "retry-save-btn" },
       ],
       assertions: [

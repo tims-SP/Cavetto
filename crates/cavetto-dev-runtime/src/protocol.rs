@@ -81,4 +81,42 @@ pub trait HostDriver: Send + Sync {
     fn motion_replay_trajectory(&self, _steps: &Value) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: ui.trajectory is not implemented by this host".into())
     }
+    fn read_provider_fields(&self, _provider_id: Option<&str>) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: provider readback is not bridged on this host".into())
+    }
+    fn dispatch_state_edit(&self, _provider_id: &str, _field: &str, value: &Value) -> Result<Value, String> {
+        Ok(value.clone())
+    }
+    fn dispatch_store_action(&self, _store_id: &str, _action: &Value) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: state.dispatch is not implemented by this host".into())
+    }
+    fn install_host_override(&self, _kind: &str, _config: &Value) -> Result<Value, String> {
+        Ok(json_ack())
+    }
+    fn remove_host_override(&self, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn hmr_supported(&self) -> bool {
+        false
+    }
+    fn eval_source_in_scene(&self, _source: &str, _source_url: &str) -> Result<String, String> {
+        Err("UNSUPPORTED_CAPABILITY: eval_source_in_scene is not implemented by this host".into())
+    }
+    fn debugger_eval_in_frame(&self, _frame_index: u32, _expression: &str) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: debugger_eval_in_frame requires scope-debug host".into())
+    }
+    fn poll_recording_events(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    fn open_replay_target(
+        &self,
+        manifest: &Value,
+        _artifact_bytes: Option<&[u8]>,
+    ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
+        Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
+    }
+}
+
+fn json_ack() -> Value {
+    serde_json::json!({ "applied": true })
 }

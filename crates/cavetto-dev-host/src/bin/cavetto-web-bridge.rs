@@ -85,6 +85,8 @@ struct SharedWebState {
     active_pause: Option<Value>,
     pending_pause_for_runtime: Option<(String, Vec<Value>)>,
     host_errors: VecDeque<Value>,
+    host_overrides: BTreeMap<String, Value>,
+    recording_events: VecDeque<Value>,
     hbc_cache: Option<(PathBuf, Option<SystemTime>, Vec<u8>)>,
 }
 
@@ -104,6 +106,8 @@ impl Default for SharedWebState {
             active_pause: None,
             pending_pause_for_runtime: None,
             host_errors: VecDeque::new(),
+            host_overrides: BTreeMap::new(),
+            recording_events: VecDeque::new(),
             hbc_cache: None,
         }
     }
@@ -438,6 +442,112 @@ impl HostDriver for WebProxyHostDriver {
     fn motion_replay_trajectory(&self, steps: &Value) -> Result<Value, String> {
         self.queue_and_wait("motion_replay_trajectory", json!({ "steps": steps }), Duration::from_secs(6))
     }
+
+    fn read_provider_fields(&self, provider_id: Option<&str>) -> Result<Value, String> {
+        self.queue_and_wait("read_providers", json!({ "providerId": provider_id }), Duration::from_secs(6))
+    }
+
+    fn dispatch_state_edit(&self, provider_id: &str, field: &str, value: &Value) -> Result<Value, String> {
+        let val = self.queue_and_wait(
+            "edit_provider",
+            json!({ "providerId": provider_id, "field": field, "value": value }),
+            Duration::from_secs(6),
+        )?;
+        Ok(val.get("readback").cloned().unwrap_or(val))
+    }
+
+    fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
+        self.queue_and_wait(
+            "dispatch_store_action",
+            json!({ "storeId": store_id, "action": action }),
+            Duration::from_secs(6),
+        )
+    }
+
+    fn install_host_override(&self, kind: &str, config: &Value) -> Result<Value, String> {
+        let oid = config
+            .get("override_id")
+            .or_else(|| config.get("overrideId"))
+            .or_else(|| config.get("fixtureId"))
+            .or_else(|| config.get("port_id"))
+            .or_else(|| config.get("portId"))
+            .and_then(Value::as_str)
+            .unwrap_or(kind)
+            .to_string();
+        self.shared.0.lock().host_overrides.insert(oid.clone(), config.clone());
+        let _ = self.queue_and_wait(
+            "install_host_override",
+            json!({ "kind": kind, "config": config }),
+            Duration::from_secs(5),
+        );
+        Ok(json!({ "applied": true, "kind": kind, "id": oid }))
+    }
+
+    fn remove_host_override(&self, id: &str) -> Result<(), String> {
+        self.shared.0.lock().host_overrides.remove(id);
+        let _ = self.queue_and_wait("remove_host_override", json!({ "id": id }), Duration::from_secs(5));
+        Ok(())
+    }
+
+    fn hmr_supported(&self) -> bool {
+        true
+    }
+
+    fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
+        use base64::Engine as _;
+        let tmp_dir = std::env::temp_dir();
+        let uid = uuid::Uuid::new_v4();
+        let js_tmp = tmp_dir.join(format!("cavetto-hmr-{uid}.js"));
+        let hbc_tmp = tmp_dir.join(format!("cavetto-hmr-{uid}.hbc"));
+        let hbc_b64 = if fs::write(&js_tmp, source.as_bytes()).is_ok() {
+            let status = Command::new(HERMESC_PATH)
+                .args(["-Xes6-block-scoping", "-Og", "-Xg3", "-emit-binary", "-out"])
+                .arg(&hbc_tmp)
+                .arg(&js_tmp)
+                .output();
+            let _ = fs::remove_file(&js_tmp);
+            let encoded = match status {
+                Ok(out) if out.status.success() => fs::read(&hbc_tmp)
+                    .ok()
+                    .map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
+                _ => None,
+            };
+            let _ = fs::remove_file(&hbc_tmp);
+            encoded
+        } else {
+            None
+        };
+        let res = self.queue_and_wait(
+            "apply_hmr_module",
+            json!({ "source": source, "sourceUrl": source_url, "hbcBase64": hbc_b64 }),
+            Duration::from_secs(8),
+        )?;
+        Ok(res
+            .get("result")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| res.to_string()))
+    }
+
+    fn debugger_eval_in_frame(&self, _frame_index: u32, _expression: &str) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: paused-frame debugger eval on Web Hermes Worker requires rebuilding hermes.wasm with em++ (hermes_wasm_bridge.cpp L4 ready)".into())
+    }
+
+    fn poll_recording_events(&self) -> Vec<Value> {
+        let mut g = self.shared.0.lock();
+        g.recording_events.drain(..).collect()
+    }
+
+    fn open_replay_target(
+        &self,
+        manifest: &Value,
+        artifact_bytes: Option<&[u8]>,
+    ) -> Result<Box<dyn cavetto_dev_runtime::recording::ReplayTargetSession>, String> {
+        Ok(Box::new(cavetto_dev_host::replay_target::HermesReplayTarget::new(
+            manifest,
+            artifact_bytes,
+        )?))
+    }
 }
 
 fn content_type_for(path: &Path) -> &'static str {
@@ -708,10 +818,11 @@ async fn handle_web_conn(
             let key = |s: &str| match s {
                 "uikit-showcase.debug.js" => (0, s.to_string()),
                 "settings-solid.debug.js" => (1, s.to_string()),
-                "settings-svelte.debug.js" => (2, s.to_string()),
-                "settings-vue.debug.js" => (3, s.to_string()),
-                "settings-react.debug.js" => (4, s.to_string()),
-                _ => (5, s.to_string()),
+                "settings-redux.debug.js" => (2, s.to_string()),
+                "settings-svelte.debug.js" => (3, s.to_string()),
+                "settings-vue.debug.js" => (4, s.to_string()),
+                "settings-react.debug.js" => (5, s.to_string()),
+                _ => (6, s.to_string()),
             };
             key(a).cmp(&key(b))
         });
@@ -839,6 +950,14 @@ async fn handle_web_conn(
                     g.host_errors.push_back(ev.clone());
                     while g.host_errors.len() > 50 {
                         g.host_errors.pop_front();
+                    }
+                }
+            }
+            if let Some(recs) = parsed.get("recordingEvents").and_then(Value::as_array) {
+                for rev_ev in recs {
+                    g.recording_events.push_back(rev_ev.clone());
+                    while g.recording_events.len() > 2000 {
+                        g.recording_events.pop_front();
                     }
                 }
             }
@@ -987,6 +1106,26 @@ async fn handle_web_conn(
                 json!({ "summary": m, "value": val })
             })
             .collect();
+        let interventions = rt_core
+            .evidence_store()
+            .list_interventions(Some(&s.session_id), None, 25)
+            .unwrap_or_default();
+        let recordings = rt_core
+            .evidence_store()
+            .list_recordings(Some(&s.session_id), 20)
+            .unwrap_or_default();
+        let replays = rt_core
+            .evidence_store()
+            .list_replay_runs(None, 20)
+            .unwrap_or_default();
+        let coverage = rt_core
+            .evidence_store()
+            .query_coverage_records(None, None, 30)
+            .unwrap_or_default();
+        let test_runs = rt_core
+            .evidence_store()
+            .list_test_runs(Some(&s.session_id), 20)
+            .unwrap_or_default();
         let payload = serde_json::to_vec(&json!({
             "ok": true,
             "readOnly": true,
@@ -1007,6 +1146,11 @@ async fn handle_web_conn(
             "inspectorModules": insp_modules,
             "activePause": active_pause,
             "hostErrors": host_errors,
+            "interventions": interventions,
+            "recordings": recordings,
+            "replays": replays,
+            "coverage": coverage,
+            "testRuns": test_runs,
         }))
         .unwrap();
         send_response(&mut stream, "200 OK", "application/json", &payload, coop_coep, "").await;

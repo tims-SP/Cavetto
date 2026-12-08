@@ -71,10 +71,15 @@ pub enum OriginChannel {
 pub enum InterventionKind {
     Fixture,
     DependencyOverride,
+    DependencyStub,
+    DependencyFake,
+    DependencyMock,
     FaultProfile,
     Hook,
     RouteTestEntry,
     DebuggerEdit,
+    ProviderFieldEdit,
+    StoreActionDispatch,
     ClockControl,
     TrajectoryReplay,
 }
@@ -318,5 +323,41 @@ pub fn is_known_event_name(name: &str) -> bool {
             | "debugger.step.completed"
             | "debugger.breakpoint.set"
             | "debugger.breakpoint.removed"
+            | "debugger.frame.evaluated"
+            | "intervention.proposed"
+            | "intervention.validated"
+            | "intervention.active"
+            | "intervention.observed"
+            | "intervention.expired"
+            | "intervention.revoked"
+            | "intervention.rolled_back"
+            | "intervention.failed"
+            | "test_run.started"
+            | "test_run.attempt.started"
+            | "test_run.step.started"
+            | "test_run.step.completed"
+            | "test_run.step.failed"
+            | "test_run.paused"
+            | "test_run.resumed"
+            | "test_run.aborted"
+            | "test_run.completed"
+            | "recording.started"
+            | "recording.segment.flushed"
+            | "recording.finalized"
+            | "recording.incomplete"
+            | "replay.opened"
+            | "replay.seeked"
+            | "replay.diverged"
+            | "replay.branched"
+            | "replay.closed"
+            | "app.update.requested"
+            | "app.update.validated"
+            | "app.update.applying"
+            | "app.update.committed"
+            | "app.update.escalated_to_full_reload"
+            | "app.update.failed"
+            | "app.update.rolled_back"
+            | "redux.action.dispatched"
+            | "coverage.ledger.updated"
     )
 }

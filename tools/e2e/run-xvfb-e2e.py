@@ -73,7 +73,7 @@ def run_single(
     )
     time.sleep(0.8)
 
-    app_fw = "solid" if framework == "uikit" else framework
+    app_fw = "solid" if framework in ("uikit", "redux") else framework
     app_cmd = [
         app_bin,
         "--bundle", bundle,
@@ -198,6 +198,18 @@ def run_single(
                 "mcp_verified": True,
                 "scope_debug_verified": expect_scope_debug and framework != "uikit",
             }
+            if framework == "redux":
+                subprocess.check_call([
+                    "node",
+                    "tools/run-ts.mjs",
+                    "tests/ts/run-live-intervention-and-replay-e2e.ts",
+                    "--endpoint", endpoint,
+                    "--token", token,
+                    "--bundle", bundle,
+                ], env=env)
+                acq_post = run_cli(cli_bin, endpoint, token, None, "acquire", "--role", "controller")
+                epoch = acq_post["data"]["lease_epoch"]
+
             # Reload cleanly so TS runtime suite executes from a pristine gen-2/reset UI state
             run_cli(cli_bin, endpoint, token, epoch, "reload")
         else:
@@ -248,7 +260,7 @@ def main() -> int:
     parser.add_argument("--app-bin", default="target/debug/cavetto-dev-host")
     parser.add_argument("--cli-bin", default="target/debug/cavetto-dev")
     parser.add_argument("--bundle", default="dist/settings-solid.debug.js")
-    parser.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
+    parser.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit", "redux"])
     parser.add_argument("--all", action="store_true", help="Run full 4-framework + UIKit + 4-framework reactive host bench")
     parser.add_argument("--mode", default="full", choices=["full", "bench"])
     parser.add_argument("--profile", default="debug")

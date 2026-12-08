@@ -271,4 +271,95 @@ export class CavettoTestSdkClient {
   uiTrajectory(steps: unknown[]) {
     return this.call("ui.trajectory", { steps });
   }
+  sessionCapabilities() { return this.call("session.capabilities", {}); }
+  stateList() { return this.call("state.list", {}); }
+  stateRead(providerId: string) { return this.call("state.read", { providerId }); }
+  stateEdit(params: Record<string, unknown>) { return this.call("state.edit", params); }
+  stateDispatch(storeId: string, action: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+    return this.call("state.dispatch", { storeId, action, ...extra });
+  }
+  fixtureList() { return this.call("fixture.list", {}); }
+  fixtureApply(fixtureId: string, data: Record<string, unknown> = {}, scope = "session") {
+    return this.call("fixture.apply", { fixtureId, data, scope });
+  }
+  fixtureRemove(fixtureId: string) { return this.call("fixture.remove", { fixtureId }); }
+  mockList(portId?: string) { return this.call("mock.list", portId ? { portId } : {}); }
+  mockInstall(spec: Record<string, unknown>) { return this.call("mock.install", spec); }
+  mockRemove(overrideId: string) { return this.call("mock.remove", { overrideId }); }
+  interventionList() { return this.call("intervention.list", {}); }
+  interventionRollback(interventionId: string, expectedRevision?: number) {
+    return this.call("intervention.rollback", { interventionId, expectedRevision });
+  }
+  appUpdateStatus() { return this.call("app.update.status", {}); }
+  appUpdateReload(params: Record<string, unknown> = {}) { return this.call("app.update.reload", params); }
+  appUpdateModule(params: Record<string, unknown>) { return this.call("app.update.module", params); }
+  debugEvalFrame(pauseId: string, frameIndex: number, expression: string, expectedCodeRevision?: string) {
+    return this.call("debug.eval_frame", { pauseId, frameIndex, expression, expectedCodeRevision });
+  }
+  recordStart(params: Record<string, unknown> = {}) { return this.call("record.start", params); }
+  recordStop() { return this.call("record.stop", {}); }
+  recordList() { return this.call("record.list", {}); }
+  recordInspect(recordingId: string) { return this.call("record.inspect", { recordingId }); }
+  replayOpen(recordingId: string, overrides?: unknown) { return this.call("replay.open", { recordingId, overrides }); }
+  replaySeek(replayId: string, seq: number) { return this.call("replay.seek", { replayId, seq }); }
+  replayStep(replayId: string) { return this.call("replay.step", { replayId }); }
+  replayInspect(replayId: string, query?: string) { return this.call("replay.inspect", { replayId, query }); }
+  replayDiff(replayId: string) { return this.call("replay.diff", { replayId }); }
+  replayFork(replayId: string, overrides: unknown, seekSeq?: number) {
+    return this.call("replay.fork", { replayId, overrides, seekSeq });
+  }
+  replayClose(replayId: string) { return this.call("replay.close", { replayId }); }
+  coverageRecord(params: Record<string, unknown>) { return this.call("coverage.record", params); }
+  coverageReport(featureId?: string) { return this.call("coverage.report", featureId ? { featureId } : {}); }
+  coverageGaps(featureId?: string) { return this.call("coverage.gaps", featureId ? { featureId } : {}); }
+  coverageExplain(target: string) { return this.call("coverage.explain", { target }); }
+
+  async runDebugFirstTest(
+    opts: { suiteName: string; testName: string },
+    fn: (ctx: {
+      runId: string;
+      attemptId: string;
+      step: <T>(name: string, body: () => Promise<T>) => Promise<T>;
+    }) => Promise<void>
+  ) {
+    const startRes = await this.call("test.start", { suiteName: opts.suiteName, testName: opts.testName });
+    if (!startRes.ok) throw new Error(`test.start failed: ${startRes.error?.message}`);
+    const runId = startRes.data.run.run_id as string;
+    const attRes = await this.call("test.attempt", { runId });
+    if (!attRes.ok) throw new Error(`test.attempt failed: ${attRes.error?.message}`);
+    const attemptId = attRes.data.attempt.attempt_id as string;
+
+    let failed = false;
+    try {
+      await fn({
+        runId,
+        attemptId,
+        step: async (name, body) => {
+          const sb = await this.call("test.step_begin", { runId, attemptId, name });
+          const stepId = sb.data?.step?.step_id as string | undefined;
+          try {
+            const out = await body();
+            if (stepId) await this.call("test.step_end", { stepId, status: "passed" });
+            return out;
+          } catch (err: any) {
+            failed = true;
+            if (stepId) {
+              await this.call("test.step_end", {
+                stepId,
+                status: "failed",
+                diagnostics: { message: String(err?.message || err) },
+              });
+            }
+            throw err;
+          }
+        },
+      });
+    } catch (err) {
+      failed = true;
+      await this.call("test.finish", { runId, status: "failed" });
+      throw err;
+    }
+    await this.call("test.finish", { runId, status: failed ? "failed" : "passed" });
+    return this.call("test.inspect", { runId });
+  }
 }

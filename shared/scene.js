@@ -386,3 +386,166 @@ export function assertReorder(){
   if(rows[0].attrs.id!=="order-0" || rows[999].attrs.id!=="order-999")
     throw Error("Incorrect keyed reorder endpoints");
 }
+
+const _hmrBoundaries = new Map();
+const _debugProviders = new Map();
+const _debugStores = new Map();
+
+export function registerHmrBoundary(moduleId, opts = {}) {
+  const entry = {
+    moduleId: String(moduleId),
+    accept: typeof opts.accept === "function" ? opts.accept : null,
+    dispose: typeof opts.dispose === "function" ? opts.dispose : null,
+    statePolicy: String(opts.statePolicy ?? "preserve"),
+    revision: Number(opts.revision ?? 1),
+  };
+  _hmrBoundaries.set(entry.moduleId, entry);
+  return entry;
+}
+
+globalThis.__cavettoHmr = {
+  boundaries: _hmrBoundaries,
+  register: registerHmrBoundary,
+};
+
+globalThis.__cavettoHmrApply = function (moduleId, codeRevision) {
+  const b = _hmrBoundaries.get(String(moduleId));
+  if (!b || !b.accept) {
+    return {
+      ok: false,
+      moduleId: String(moduleId),
+      error: "module has no accepted HMR boundary",
+    };
+  }
+  let cleanupData = null;
+  if (b.dispose) {
+    cleanupData = b.dispose();
+  }
+  b.revision += 1;
+  const res = b.accept({ codeRevision, moduleRevision: b.revision, cleanupData });
+  flush();
+  return {
+    ok: true,
+    moduleId: b.moduleId,
+    moduleRevision: b.revision,
+    codeRevision,
+    statePolicy: b.statePolicy,
+    preserved: b.statePolicy === "preserve",
+    detail: res ?? null,
+  };
+};
+
+export function registerDebugProvider(providerId, handlers) {
+  _debugProviders.set(String(providerId), handlers);
+}
+
+globalThis.__cavettoReadProviders = function (providerId = null) {
+  if (providerId != null && providerId !== "") {
+    const p = _debugProviders.get(String(providerId));
+    if (!p) throw Error("unknown debug provider: " + providerId);
+    return JSON.stringify({
+      provider_id: String(providerId),
+      fields: typeof p.fields === "function" ? p.fields() : (p.fields ?? []),
+      values: p.read ? p.read() : {},
+    });
+  }
+  const out = [];
+  for (const [pid, p] of _debugProviders.entries()) {
+    out.push({
+      provider_id: pid,
+      fields: typeof p.fields === "function" ? p.fields() : (p.fields ?? []),
+      values: p.read ? p.read() : {},
+    });
+  }
+  return JSON.stringify(out);
+};
+
+globalThis.__cavettoEditProvider = function (providerIdOrJson, field, valueJson) {
+  let pid = providerIdOrJson;
+  let fld = field;
+  let val = valueJson;
+  if (field === undefined && providerIdOrJson && typeof providerIdOrJson === "object") {
+    pid = providerIdOrJson.providerId;
+    fld = providerIdOrJson.field;
+    val = providerIdOrJson.value;
+  } else if (field === undefined && typeof providerIdOrJson === "string" && providerIdOrJson.trim().startsWith("{")) {
+    const parsed = JSON.parse(providerIdOrJson);
+    pid = parsed.providerId;
+    fld = parsed.field;
+    val = parsed.value;
+  }
+  const p = _debugProviders.get(String(pid));
+  if (!p || !p.write) throw Error("provider not writable: " + pid);
+  const decoded = typeof val === "string" ? (() => { try { return JSON.parse(val); } catch { return val; } })() : val;
+  const readback = p.write(String(fld), decoded);
+  flush();
+  return JSON.stringify({ provider_id: String(pid), field: String(fld), readback });
+};
+
+export function registerDebugStore(storeId, handlers) {
+  _debugStores.set(String(storeId), handlers);
+}
+
+globalThis.__cavettoDispatchStoreAction = function (storeIdOrJson, actionJson) {
+  let sid = storeIdOrJson;
+  let act = actionJson;
+  if (actionJson === undefined && storeIdOrJson && typeof storeIdOrJson === "object") {
+    sid = storeIdOrJson.storeId ?? "default";
+    act = storeIdOrJson.action;
+  } else if (actionJson === undefined && typeof storeIdOrJson === "string" && storeIdOrJson.trim().startsWith("{")) {
+    const parsed = JSON.parse(storeIdOrJson);
+    sid = parsed.storeId ?? "default";
+    act = parsed.action;
+  }
+  const st = _debugStores.get(String(sid));
+  if (!st || !st.dispatch) throw Error("unknown debug store: " + sid);
+  const action = typeof act === "string" ? JSON.parse(act) : act;
+  const dispatched = st.dispatch(action);
+  flush();
+  const state = st.getState ? st.getState() : null;
+  return JSON.stringify({ store_id: String(sid), dispatched, state });
+};
+
+const _hostOverrides = new Map();
+globalThis.__cavettoHostOverrides = _hostOverrides;
+
+globalThis.__cavettoInstallHostOverride = function (argJson) {
+  const parsed = typeof argJson === "string" ? JSON.parse(argJson) : (argJson || {});
+  const id = String(
+    parsed.override_id ||
+      parsed.overrideId ||
+      parsed.fixtureId ||
+      parsed.port_id ||
+      parsed.portId ||
+      `ov-${_hostOverrides.size + 1}`
+  );
+  _hostOverrides.set(id, parsed);
+  return JSON.stringify({ installed: true, id, count: _hostOverrides.size });
+};
+
+globalThis.__cavettoRemoveHostOverride = function (idOrJson) {
+  let id = "";
+  if (idOrJson && typeof idOrJson === "object") {
+    id = String(idOrJson.id || idOrJson.override_id || idOrJson.overrideId || idOrJson.fixtureId || "");
+  } else {
+    id = String(idOrJson || "");
+    if (id.trim().startsWith("{")) {
+      const p = JSON.parse(id);
+      id = String(p.id || p.override_id || p.overrideId || p.fixtureId || "");
+    }
+  }
+  const removed = _hostOverrides.delete(id);
+  return JSON.stringify({ removed, id, count: _hostOverrides.size });
+};
+
+export function getActiveHostOverride(portOrFixtureId) {
+  const key = String(portOrFixtureId || "");
+  if (_hostOverrides.has(key)) return _hostOverrides.get(key);
+  for (const ov of _hostOverrides.values()) {
+    if (ov && (ov.port_id === key || ov.portId === key || ov.fixtureId === key)) {
+      return ov;
+    }
+  }
+  return null;
+}
+

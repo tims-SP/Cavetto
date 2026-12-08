@@ -393,6 +393,133 @@ self.onmessage = async (ev) => {
       self.postMessage({ type: "turn_idle" });
       return;
     }
+
+    if (msg.type === "apply_hmr_module") {
+      let raw = "{}";
+      if (typeof hermesMod["_cavetto_hermes_wasm_eval_source"] === "function") {
+        const sourceStr = String(msg.source || "");
+        const sourceUrl = String(msg.sourceUrl || `cavetto-hmr://${msg.moduleId || "mod"}`);
+        const bytes = textEncoder.encode(sourceStr);
+        const ptr = hermesMod._malloc(bytes.length);
+        hermesMod.HEAPU8.set(bytes, ptr);
+        try {
+          raw = hermesMod.ccall(
+            "cavetto_hermes_wasm_eval_source",
+            "string",
+            ["number", "number", "number", "string"],
+            [vmHandle, ptr, bytes.length, sourceUrl]
+          );
+        } finally {
+          hermesMod._free(ptr);
+        }
+      } else if (msg.hbcBase64) {
+        const binStr = atob(String(msg.hbcBase64));
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        const ptr = hermesMod._malloc(bytes.length);
+        hermesMod.HEAPU8.set(bytes, ptr);
+        try {
+          raw = hermesMod.ccall(
+            "cavetto_hermes_wasm_eval_hbc",
+            "string",
+            ["number", "number", "number"],
+            [vmHandle, ptr, bytes.length]
+          );
+        } finally {
+          hermesMod._free(ptr);
+        }
+      } else {
+        raw = JSON.stringify({
+          ok: false,
+          error: "UNSUPPORTED_CAPABILITY: hermes.wasm lacks eval_source and no hbcBase64 patch supplied",
+        });
+      }
+      const res = parseJsonResult(raw, { ok: false, error: raw });
+      self.postMessage({
+        type: "cmd_result",
+        id: msg.id,
+        ok: !!res.ok,
+        data: res,
+        error: res.ok ? null : res.error || "eval_source HMR failed",
+      });
+      self.postMessage({ type: "turn_idle" });
+      return;
+    }
+
+    if (msg.type === "read_providers") {
+      const arg = msg.providerId != null ? JSON.stringify(String(msg.providerId)) : "";
+      const raw = hermesMod.ccall(
+        "cavetto_hermes_wasm_call_global",
+        "string",
+        ["number", "string", "string"],
+        [vmHandle, "__cavettoReadProviders", arg]
+      );
+      const res = parseJsonResult(raw, { ok: false, error: raw });
+      const rawStr = res.result ?? res.value;
+      const val = res.ok && typeof rawStr === "string" ? parseJsonResult(rawStr, []) : rawStr;
+      self.postMessage({ type: "cmd_result", id: msg.id, ok: !!res.ok, data: val, error: res.error || null });
+      return;
+    }
+
+    if (msg.type === "edit_provider") {
+      const arg = JSON.stringify({ providerId: msg.providerId, field: msg.field, value: msg.value });
+      const raw = hermesMod.ccall(
+        "cavetto_hermes_wasm_call_global",
+        "string",
+        ["number", "string", "string"],
+        [vmHandle, "__cavettoEditProvider", arg]
+      );
+      const res = parseJsonResult(raw, { ok: false, error: raw });
+      const rawStr = res.result ?? res.value;
+      const val = res.ok && typeof rawStr === "string" ? parseJsonResult(rawStr, rawStr) : rawStr;
+      self.postMessage({ type: "cmd_result", id: msg.id, ok: !!res.ok, data: val, error: res.error || null });
+      self.postMessage({ type: "turn_idle" });
+      return;
+    }
+
+    if (msg.type === "dispatch_store_action") {
+      const arg = JSON.stringify({ storeId: msg.storeId || "default", action: msg.action });
+      const raw = hermesMod.ccall(
+        "cavetto_hermes_wasm_call_global",
+        "string",
+        ["number", "string", "string"],
+        [vmHandle, "__cavettoDispatchStoreAction", arg]
+      );
+      const res = parseJsonResult(raw, { ok: false, error: raw });
+      const rawStr = res.result ?? res.value;
+      const val = res.ok && typeof rawStr === "string" ? parseJsonResult(rawStr, rawStr) : rawStr;
+      self.postMessage({ type: "cmd_result", id: msg.id, ok: !!res.ok, data: val, error: res.error || null });
+      self.postMessage({ type: "turn_idle" });
+      return;
+    }
+
+    if (msg.type === "install_host_override") {
+      const arg = JSON.stringify(msg.config || {});
+      const raw = hermesMod.ccall(
+        "cavetto_hermes_wasm_call_global",
+        "string",
+        ["number", "string", "string"],
+        [vmHandle, "__cavettoInstallHostOverride", arg]
+      );
+      const res = parseJsonResult(raw, { ok: false, error: raw });
+      const rawStr = res.result ?? res.value;
+      const val = res.ok && typeof rawStr === "string" ? parseJsonResult(rawStr, rawStr) : rawStr;
+      self.postMessage({ type: "cmd_result", id: msg.id, ok: !!res.ok, data: val || { applied: true }, error: res.error || null });
+      return;
+    }
+
+    if (msg.type === "remove_host_override") {
+      const arg = JSON.stringify({ id: String(msg.overrideId || "") });
+      const raw = hermesMod.ccall(
+        "cavetto_hermes_wasm_call_global",
+        "string",
+        ["number", "string", "string"],
+        [vmHandle, "__cavettoRemoveHostOverride", arg]
+      );
+      const res = parseJsonResult(raw, { ok: false, error: raw });
+      self.postMessage({ type: "cmd_result", id: msg.id, ok: !!res.ok, data: { removed: true }, error: res.error || null });
+      return;
+    }
   } catch (err) {
     postHostError("hermes-worker", err?.message || String(err), err?.stack || null);
     if (msg.id) {

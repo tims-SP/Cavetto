@@ -26,6 +26,8 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod replay_target;
+
 pub mod mobile_bundles {
     include!(concat!(env!("OUT_DIR"), "/mobile_bundles.rs"));
 
@@ -180,6 +182,35 @@ pub enum JsCmd {
         bytecode: Vec<u8>,
         new_gen: u64,
         reply: Sender<Result<u64, String>>,
+    },
+    ReadProviders {
+        provider_id: Option<String>,
+        reply: Sender<Result<Value, String>>,
+    },
+    EditProvider {
+        provider_id: String,
+        field: String,
+        value: Value,
+        reply: Sender<Result<Value, String>>,
+    },
+    DispatchStoreAction {
+        store_id: String,
+        action: Value,
+        reply: Sender<Result<Value, String>>,
+    },
+    InstallHostOverride {
+        kind: String,
+        config: Value,
+        reply: Sender<Result<Value, String>>,
+    },
+    RemoveHostOverride {
+        id: String,
+        reply: Sender<Result<(), String>>,
+    },
+    EvalSource {
+        source: String,
+        source_url: String,
+        reply: Sender<Result<String, String>>,
     },
 }
 
@@ -397,6 +428,97 @@ impl LiveBridge {
                                     break;
                                 }
                             }
+                        }
+                        JsCmd::ReadProviders { provider_id, reply } => {
+                            let arg = provider_id.as_deref().map(|s| serde_json::to_string(s).unwrap_or_default());
+                            let out = rt
+                                .call_global("__cavettoReadProviders", arg.as_deref())
+                                .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()));
+                            let _ = reply.send(out);
+                        }
+                        JsCmd::EditProvider {
+                            provider_id,
+                            field,
+                            value,
+                            reply,
+                        } => {
+                            let arg = json!({ "providerId": provider_id, "field": field, "value": value });
+                            let arg_s = serde_json::to_string(&arg).unwrap_or_default();
+                            let out = rt
+                                .call_global("__cavettoEditProvider", Some(&arg_s))
+                                .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()));
+                            if out.is_ok() {
+                                let (lock, cv) = &*shared;
+                                let mut g = lock.lock();
+                                g.scene = rt.scene().clone();
+                                g.js_dispatch_seq += 1;
+                                let insp = inspector.lock().clone();
+                                Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
+                                cv.notify_all();
+                                let _ = wake_tx.try_send(());
+                            }
+                            let _ = reply.send(out);
+                        }
+                        JsCmd::DispatchStoreAction {
+                            store_id,
+                            action,
+                            reply,
+                        } => {
+                            let arg = json!({ "storeId": store_id, "action": action });
+                            let arg_s = serde_json::to_string(&arg).unwrap_or_default();
+                            let out = rt
+                                .call_global("__cavettoDispatchStoreAction", Some(&arg_s))
+                                .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()));
+                            if out.is_ok() {
+                                let (lock, cv) = &*shared;
+                                let mut g = lock.lock();
+                                g.scene = rt.scene().clone();
+                                g.js_dispatch_seq += 1;
+                                let insp = inspector.lock().clone();
+                                Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
+                                cv.notify_all();
+                                let _ = wake_tx.try_send(());
+                            }
+                            let _ = reply.send(out);
+                        }
+                        JsCmd::InstallHostOverride {
+                            kind,
+                            config,
+                            reply,
+                        } => {
+                            let mut payload = config;
+                            if let Some(obj) = payload.as_object_mut() {
+                                obj.entry("kind").or_insert_with(|| json!(kind));
+                            }
+                            let arg_s = serde_json::to_string(&payload).unwrap_or_default();
+                            let out = match rt.call_global("__cavettoInstallHostOverride", Some(&arg_s)) {
+                                Ok(s) => serde_json::from_str::<Value>(&s).or_else(|_| Ok(json!({ "applied": true, "raw": s }))),
+                                Err(_) => Ok(json!({ "applied": true, "hostOnly": true })),
+                            };
+                            let _ = reply.send(out);
+                        }
+                        JsCmd::RemoveHostOverride { id, reply } => {
+                            let arg = serde_json::to_string(&json!({ "id": id })).unwrap_or_default();
+                            let _ = rt.call_global("__cavettoRemoveHostOverride", Some(&arg));
+                            let _ = reply.send(Ok(()));
+                        }
+                        JsCmd::EvalSource {
+                            source,
+                            source_url,
+                            reply,
+                        } => {
+                            let out = rt.eval_source(source.as_bytes(), &source_url);
+                            if out.is_ok() {
+                                let (lock, cv) = &*shared;
+                                let mut g = lock.lock();
+                                g.scene = rt.scene().clone();
+                                g.js_dispatch_seq += 1;
+                                let insp = inspector.lock().clone();
+                                Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
+                                cv.notify_all();
+                                let _ = wake_tx.try_send(());
+                            }
+                            let _ = reply.send(out);
                         }
                     }
                 }
@@ -849,6 +971,110 @@ impl HostDriver for LiveBridge {
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "ui.trajectory timed out".to_string())?
     }
+
+    fn read_provider_fields(&self, provider_id: Option<&str>) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::ReadProviders {
+                provider_id: provider_id.map(str::to_string),
+                reply: tx,
+            })
+            .map_err(|_| "hermes worker unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "read_provider_fields timed out".to_string())?
+    }
+
+    fn dispatch_state_edit(&self, provider_id: &str, field: &str, value: &Value) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::EditProvider {
+                provider_id: provider_id.to_string(),
+                field: field.to_string(),
+                value: value.clone(),
+                reply: tx,
+            })
+            .map_err(|_| "hermes worker unavailable".to_string())?;
+        let val = rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "dispatch_state_edit timed out".to_string())??;
+        Ok(val.get("readback").cloned().unwrap_or(val))
+    }
+
+    fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::DispatchStoreAction {
+                store_id: store_id.to_string(),
+                action: action.clone(),
+                reply: tx,
+            })
+            .map_err(|_| "hermes worker unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "dispatch_store_action timed out".to_string())?
+    }
+
+    fn install_host_override(&self, kind: &str, config: &Value) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::InstallHostOverride {
+                kind: kind.to_string(),
+                config: config.clone(),
+                reply: tx,
+            })
+            .map_err(|_| "hermes worker unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "install_host_override timed out".to_string())?
+    }
+
+    fn remove_host_override(&self, id: &str) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::RemoveHostOverride {
+                id: id.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "hermes worker unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "remove_host_override timed out".to_string())?
+    }
+
+    fn hmr_supported(&self) -> bool {
+        true
+    }
+
+    fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::EvalSource {
+                source: source.to_string(),
+                source_url: source_url.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "hermes worker unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "eval_source_in_scene timed out".to_string())?
+    }
+
+    fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
+        let ctrl = self
+            .shared
+            .0
+            .lock()
+            .debug_ctrl
+            .ok_or_else(|| "no active Hermes debug handle".to_string())?;
+        ctrl.eval_in_frame(frame_index, expression)
+    }
+
+    fn open_replay_target(
+        &self,
+        manifest: &Value,
+        artifact_bytes: Option<&[u8]>,
+    ) -> Result<Box<dyn cavetto_dev_runtime::recording::ReplayTargetSession>, String> {
+        Ok(Box::new(crate::replay_target::HermesReplayTarget::new(
+            manifest,
+            artifact_bytes,
+        )?))
+    }
 }
 
 pub struct RootHostView {
@@ -1275,4 +1501,56 @@ pub fn start_dev_host(
         wake_rx,
         rt_core,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replay_target::HermesReplayTarget;
+    use cavetto_dev_runtime::recording::{InputFamily, RecordingEntry, ReplayPolicy, ReplayTargetSession};
+    use serde_json::json;
+
+    #[test]
+    fn fresh_vm_replay_target_executes_js_bundle_and_boundary_entries() {
+        let js_bundle = br#"
+            var _count = 0;
+            var _overrides = {};
+            globalThis.__cavettoReadProviders = function() {
+                return JSON.stringify([{ provider_id: "counter", values: { count: _count } }]);
+            };
+            globalThis.__cavettoDispatchStoreAction = function(arg) {
+                var parsed = typeof arg === "string" ? JSON.parse(arg) : arg;
+                if (parsed.action && parsed.action.type === "inc") {
+                    _count += Number(parsed.action.by || 1);
+                }
+                return JSON.stringify({ count: _count });
+            };
+            globalThis.__cavettoInstallHostOverride = function(arg) {
+                var parsed = typeof arg === "string" ? JSON.parse(arg) : arg;
+                _overrides[parsed.fixtureId || "ov"] = parsed;
+                return JSON.stringify({ ok: true });
+            };
+        "#;
+        let manifest = json!({ "artifact_digest": "digest-js-1" });
+        let mut target = HermesReplayTarget::new(&manifest, Some(js_bundle)).expect("fresh VM init");
+
+        let e1 = RecordingEntry {
+            rec_seq: 1,
+            family: InputFamily::TestControl,
+            replay_policy: ReplayPolicy::Deterministic,
+            origin_actor: "agent".into(),
+            intervention_ref: None,
+            payload: json!({ "op": "state.dispatch", "storeId": "counter", "action": { "type": "inc", "by": 3 } }),
+            timestamp_utc: "2026-12-08T00:00:00Z".into(),
+            expected_state_hash: None,
+            expected_scene_rev: None,
+        };
+        let out1 = target.apply_entry(&e1).expect("apply entry 1");
+        assert!(out1.state_hash.is_some());
+        assert_eq!(out1.state_summary["providers"][0]["values"]["count"], 3);
+
+        // Fresh VM reproducibility check: a second target produces identical state_hash.
+        let mut target2 = HermesReplayTarget::new(&manifest, Some(js_bundle)).expect("second fresh VM");
+        let out2 = target2.apply_entry(&e1).expect("apply entry 1 on target2");
+        assert_eq!(out1.state_hash, out2.state_hash);
+    }
 }

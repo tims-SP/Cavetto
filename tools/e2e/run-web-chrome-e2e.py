@@ -190,7 +190,11 @@ def verify_single_target(
             )
 
             # Wait for real gpui_web WASM paint & Hermes Worker bounds telemetry via cavetto-dev CLI
-            target_probe_id = "uikit-showcase-root" if framework == "uikit" else "save-settings-btn"
+            target_probe_id = (
+                "uikit-showcase-root"
+                if framework == "uikit"
+                else ("save-btn" if framework == "redux" else "save-settings-btn")
+            )
             ready_frame = False
             for _ in range(160):
                 try:
@@ -360,6 +364,36 @@ def verify_single_target(
                 time.sleep(0.25)
                 mot_snap = run_cli(cli_bin, rpc_endpoint, token, epoch, "motion", "snapshot")
                 assert mot_snap["ok"] and mot_snap["data"]["snapshot"]["clock_mode"] == "live_debug"
+            elif framework == "redux":
+                clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "save-btn", env))
+                w_fault = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "fault-alert")
+                assert w_fault["ok"], f"redux: wait fault-alert failed: {w_fault}"
+                clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "retry-save-btn", env))
+                w_toast = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "saved-toast")
+                assert w_toast["ok"], f"redux: wait saved-toast failed: {w_toast}"
+                clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "reset-btn", env))
+                time.sleep(0.25)
+
+                subprocess.check_call([
+                    "node",
+                    "tools/run-ts.mjs",
+                    "tests/ts/run-live-intervention-and-replay-e2e.ts",
+                    "--endpoint", rpc_endpoint,
+                    "--token", token,
+                    "--bundle", str(bundle_path),
+                ])
+                # Re-acquire CLI controller lease after SDK run and inspect Web Preview Inspector summary
+                acq_post = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
+                epoch = acq_post["data"]["lease_epoch"]
+                insp_redux = http_json(f"{web_url}bridge/preview-inspector")
+                assert any(
+                    str(m.get("summary", {}).get("module_id", "")).startswith("redux:")
+                    for m in insp_redux.get("inspectorModules", [])
+                ), f"Expected redux inspector module in /bridge/preview-inspector: {insp_redux}"
+                assert len(insp_redux.get("interventions", [])) >= 1
+                assert len(insp_redux.get("recordings", [])) >= 1
+                assert len(insp_redux.get("coverage", [])) >= 1
+                assert len(insp_redux.get("testRuns", [])) >= 1
 
             gateway_res = None
             reload_persisted = False
@@ -474,8 +508,8 @@ def verify_single_target(
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
-    ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across all 4 frameworks, 79-component UIKit, DB5 reload & Hermes Worker Debugger")
+    ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit", "redux"])
+    ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across all 4 frameworks, settings-redux, 81-component UIKit, DB5 reload & Hermes Worker Debugger")
     ap.add_argument("--bundle", default=None)
     ap.add_argument("--hermes-wasm-dir", default="target/hermes-wasm-debug")
     ap.add_argument("--tls", action="store_true")
@@ -500,12 +534,17 @@ def main() -> int:
         results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, suite_dir, hermes_wasm_dir))
         for fw in ("svelte", "vue", "react"):
             results.append(verify_single_target(fw, Path(f"dist/settings-{fw}.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
+        results.append(verify_single_target("redux", Path("dist/settings-redux.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
         results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
         for r in results:
             print("WEB_CHROME_E2E_PASS:" + json.dumps(r))
         return 0
 
-    default_bundle = "dist/uikit-showcase.debug.js" if args.framework == "uikit" else f"dist/settings-{args.framework}.debug.js"
+    default_bundle = (
+        "dist/uikit-showcase.debug.js"
+        if args.framework == "uikit"
+        else ("dist/settings-redux.debug.js" if args.framework == "redux" else f"dist/settings-{args.framework}.debug.js")
+    )
     res = verify_single_target(
         args.framework,
         Path(args.bundle or default_bundle),

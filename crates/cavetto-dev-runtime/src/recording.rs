@@ -1,0 +1,743 @@
+//! R0–R5: Deterministic Recording Manifest, Bounded Segment Journal, Fresh-VM Replay
+//! Target, Logical Time-Travel Cursors, First-Divergence Reporting, and Branch Replay (`FTR-DEV-007`).
+
+use chrono::Utc;
+use cavetto_evidence_store::{
+    EvidenceStoreBackend, ExecutionContext, OriginActor, OriginChannel, PersistenceClass,
+    ProducerKind, RecordingManifestRecord, RecordingSegmentRecord, ReplayRunRecord, make_event,
+};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayPolicy {
+    Deterministic,
+    CaptureResult,
+    Virtualized,
+    ReplayStub,
+    NonReplayable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputFamily {
+    HostInput,
+    LogicalClock,
+    Randomness,
+    TimerFired,
+    AsyncCompletion,
+    NetworkGateway,
+    Storage,
+    NativeCapability,
+    TestControl,
+    StateCheckpoint,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordingEntry {
+    pub rec_seq: u64,
+    pub family: InputFamily,
+    pub replay_policy: ReplayPolicy,
+    pub origin_actor: String,
+    #[serde(default)]
+    pub intervention_ref: Option<Value>,
+    pub payload: Value,
+    #[serde(default)]
+    pub expected_state_hash: Option<String>,
+    #[serde(default)]
+    pub expected_scene_rev: Option<u64>,
+    pub timestamp_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayStepOutcome {
+    pub rec_seq: u64,
+    pub state_hash: Option<String>,
+    pub scene_revision: Option<u64>,
+    pub state_summary: Value,
+}
+
+pub trait ReplayTargetSession: Send + Sync {
+    fn apply_entry(&mut self, entry: &RecordingEntry) -> Result<ReplayStepOutcome, String>;
+    fn state_summary(&self) -> Value;
+    fn inspect_cursor(&self, query: Option<&str>) -> Value;
+}
+
+/// Deterministic fallback replay target used when a headless unit test HostDriver
+/// does not instantiate a full Hermes VM.
+pub struct InMemoryReplayTarget {
+    bundle_digest: String,
+    last_seq: u64,
+    state: Value,
+    applied: Vec<Value>,
+}
+
+impl InMemoryReplayTarget {
+    pub fn new(manifest: &Value) -> Self {
+        Self {
+            bundle_digest: manifest
+                .get("artifact_digest")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string(),
+            last_seq: 0,
+            state: json!({ "artifact_digest": manifest.get("artifact_digest"), "events": 0 }),
+            applied: Vec::new(),
+        }
+    }
+}
+
+impl ReplayTargetSession for InMemoryReplayTarget {
+    fn apply_entry(&mut self, entry: &RecordingEntry) -> Result<ReplayStepOutcome, String> {
+        self.last_seq = entry.rec_seq;
+        self.applied.push(json!({
+            "rec_seq": entry.rec_seq,
+            "family": entry.family,
+            "payload": entry.payload,
+        }));
+        let state_hash = entry
+            .payload
+            .get("state_hash")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| entry.expected_state_hash.clone());
+        let scene_revision = entry
+            .payload
+            .get("scene_revision")
+            .and_then(Value::as_u64)
+            .or(entry.expected_scene_rev);
+        self.state = json!({
+            "bundle_digest": self.bundle_digest,
+            "last_seq": self.last_seq,
+            "applied_count": self.applied.len(),
+            "last_payload": entry.payload,
+            "state_hash": state_hash,
+            "scene_revision": scene_revision,
+        });
+        Ok(ReplayStepOutcome {
+            rec_seq: entry.rec_seq,
+            state_hash,
+            scene_revision,
+            state_summary: self.state.clone(),
+        })
+    }
+
+    fn state_summary(&self) -> Value {
+        self.state.clone()
+    }
+
+    fn inspect_cursor(&self, _query: Option<&str>) -> Value {
+        json!({
+            "cursor_seq": self.last_seq,
+            "state": self.state,
+            "recent_applied": self.applied.iter().rev().take(10).cloned().collect::<Vec<_>>(),
+        })
+    }
+}
+
+struct ActiveRecordingBuffer {
+    manifest: RecordingManifestRecord,
+    pending_entries: Vec<RecordingEntry>,
+    next_seq: u64,
+    segment_max_entries: usize,
+    max_pending_entries: usize,
+    partial_reason: Option<String>,
+}
+
+struct ActiveReplayState {
+    record: ReplayRunRecord,
+    manifest: RecordingManifestRecord,
+    entries: Vec<RecordingEntry>,
+    target: Box<dyn ReplayTargetSession>,
+}
+
+struct RecordingInner {
+    active_recording: Option<ActiveRecordingBuffer>,
+    replays: BTreeMap<String, ActiveReplayState>,
+    seq: u64,
+}
+
+pub struct RecordingReplayEngine {
+    inner: Mutex<RecordingInner>,
+    evidence: Arc<dyn EvidenceStoreBackend>,
+}
+
+impl RecordingReplayEngine {
+    pub fn new(evidence: Arc<dyn EvidenceStoreBackend>) -> Self {
+        Self {
+            inner: Mutex::new(RecordingInner {
+                active_recording: None,
+                replays: BTreeMap::new(),
+                seq: 0,
+            }),
+            evidence,
+        }
+    }
+
+    fn emit_event(&self, ctx: &ExecutionContext, event_name: &str, payload: Value) {
+        let seq = {
+            let mut g = self.inner.lock();
+            g.seq += 1;
+            g.seq
+        };
+        let rec = make_event(
+            event_name,
+            payload,
+            "runtime.recording",
+            ProducerKind::Runtime,
+            OriginActor::Runtime,
+            OriginChannel::RuntimeInternal,
+            ctx,
+            PersistenceClass::Critical,
+            seq,
+        );
+        let _ = self.evidence.submit(rec);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_recording(
+        &self,
+        ctx: &ExecutionContext,
+        app_id: &str,
+        artifact_digest: &str,
+        manifest_meta: Value,
+        bundle_bytes: Option<&[u8]>,
+        segment_max_entries: usize,
+    ) -> Result<RecordingManifestRecord, String> {
+        {
+            let g = self.inner.lock();
+            if g.active_recording.is_some() {
+                return Err("RECORDING_ALREADY_ACTIVE: stop current recording before starting a new one".into());
+            }
+        }
+        let rec_id = format!("rec-{}", Uuid::new_v4());
+        let bundle_artifact_id = if let Some(bytes) = bundle_bytes {
+            let art = self.evidence.write_artifact(
+                "recording_bundle",
+                "application/octet-stream",
+                bytes,
+                Some(&ctx.session_id),
+                Some(&ctx.generation_id),
+                ctx.operation_id.as_deref(),
+            )?;
+            Some(art.relative_key)
+        } else {
+            None
+        };
+
+        let mut full_manifest = if manifest_meta.is_object() {
+            manifest_meta
+        } else {
+            json!({})
+        };
+        if let Some(obj) = full_manifest.as_object_mut() {
+            obj.insert("recording_id".into(), json!(rec_id));
+            obj.insert("app_id".into(), json!(app_id));
+            obj.insert("generation_id".into(), json!(ctx.generation_id));
+            obj.insert("artifact_digest".into(), json!(artifact_digest));
+        }
+
+        let rec = RecordingManifestRecord {
+            recording_id: rec_id.clone(),
+            format_version: 1,
+            session_id: ctx.session_id.clone(),
+            app_id: app_id.to_string(),
+            generation_id: ctx.generation_id.clone(),
+            artifact_digest: artifact_digest.to_string(),
+            bundle_artifact_id,
+            manifest: full_manifest,
+            completeness: "recording".into(),
+            entry_count: 0,
+            last_rec_seq: 0,
+            created_utc: Utc::now().to_rfc3339(),
+            finalized_utc: None,
+        };
+        self.evidence.upsert_recording_manifest(&rec)?;
+        self.inner.lock().active_recording = Some(ActiveRecordingBuffer {
+            manifest: rec.clone(),
+            pending_entries: Vec::new(),
+            next_seq: 1,
+            segment_max_entries: segment_max_entries.max(4),
+            max_pending_entries: 4096,
+            partial_reason: None,
+        });
+        self.emit_event(
+            ctx,
+            "recording.started",
+            json!({
+                "recording_id": rec_id,
+                "artifact_digest": artifact_digest,
+                "generation_id": ctx.generation_id,
+            }),
+        );
+        Ok(rec)
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.inner.lock().active_recording.is_some()
+    }
+
+    pub fn append_entry(
+        &self,
+        ctx: &ExecutionContext,
+        family: InputFamily,
+        replay_policy: ReplayPolicy,
+        origin_actor: &str,
+        intervention_ref: Option<Value>,
+        payload: Value,
+        expected_state_hash: Option<String>,
+        expected_scene_rev: Option<u64>,
+    ) -> Result<Option<u64>, String> {
+        let flush_segment: Option<(RecordingManifestRecord, Vec<RecordingEntry>)> = {
+            let mut g = self.inner.lock();
+            let Some(buf) = g.active_recording.as_mut() else {
+                return Ok(None);
+            };
+            if buf.pending_entries.len() >= buf.max_pending_entries {
+                buf.manifest.completeness = "incomplete".into();
+                buf.partial_reason = Some("recording_buffer_overflow".into());
+                return Err("RECORDING_BUFFER_FULL: recording marked incomplete due to backpressure".into());
+            }
+            if replay_policy == ReplayPolicy::NonReplayable {
+                buf.manifest.completeness = "partial".into();
+                buf.partial_reason.get_or_insert_with(|| "non_replayable_input_observed".into());
+            }
+            let seq = buf.next_seq;
+            buf.next_seq += 1;
+            buf.manifest.last_rec_seq = seq;
+            buf.manifest.entry_count += 1;
+            buf.pending_entries.push(RecordingEntry {
+                rec_seq: seq,
+                family,
+                replay_policy,
+                origin_actor: origin_actor.to_string(),
+                intervention_ref,
+                payload,
+                expected_state_hash,
+                expected_scene_rev,
+                timestamp_utc: Utc::now().to_rfc3339(),
+            });
+            if buf.pending_entries.len() >= buf.segment_max_entries {
+                let drained = std::mem::take(&mut buf.pending_entries);
+                Some((buf.manifest.clone(), drained))
+            } else {
+                return Ok(Some(seq));
+            }
+        };
+
+        if let Some((manifest, entries)) = flush_segment {
+            let last = entries.last().map(|e| e.rec_seq).unwrap_or(0);
+            self.write_segment(ctx, &manifest, entries)?;
+            self.evidence.upsert_recording_manifest(&manifest)?;
+            return Ok(Some(last));
+        }
+        Ok(None)
+    }
+
+    fn write_segment(
+        &self,
+        ctx: &ExecutionContext,
+        manifest: &RecordingManifestRecord,
+        entries: Vec<RecordingEntry>,
+    ) -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let start_seq = entries.first().unwrap().rec_seq;
+        let end_seq = entries.last().unwrap().rec_seq;
+        let bytes = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        hasher.update(&bytes);
+        let sha = format!("{:x}", hasher.finalize());
+
+        let art = self.evidence.write_artifact(
+            "recording_segment",
+            "application/json",
+            &bytes,
+            Some(&ctx.session_id),
+            Some(&manifest.generation_id),
+            ctx.operation_id.as_deref(),
+        )?;
+        let seg = RecordingSegmentRecord {
+            segment_id: format!("rseg-{}", Uuid::new_v4()),
+            recording_id: manifest.recording_id.clone(),
+            start_seq,
+            end_seq,
+            event_count: entries.len() as u64,
+            payload_sha256: sha,
+            artifact_id: art.relative_key,
+            created_utc: Utc::now().to_rfc3339(),
+        };
+        self.evidence.insert_recording_segment(&seg)?;
+        self.emit_event(
+            ctx,
+            "recording.segment.flushed",
+            json!({
+                "recording_id": manifest.recording_id,
+                "segment_id": seg.segment_id,
+                "start_seq": start_seq,
+                "end_seq": end_seq,
+            }),
+        );
+        Ok(())
+    }
+
+    pub fn stop_recording(&self, ctx: &ExecutionContext) -> Result<RecordingManifestRecord, String> {
+        let mut buf = {
+            let mut g = self.inner.lock();
+            g.active_recording
+                .take()
+                .ok_or_else(|| "NO_ACTIVE_RECORDING: no recording is currently active".to_string())?
+        };
+        if !buf.pending_entries.is_empty() {
+            let drained = std::mem::take(&mut buf.pending_entries);
+            self.write_segment(ctx, &buf.manifest, drained)?;
+        }
+        if buf.manifest.completeness == "recording" {
+            buf.manifest.completeness = if buf.partial_reason.is_some() {
+                "partial".into()
+            } else {
+                "complete".into()
+            };
+        }
+        buf.manifest.finalized_utc = Some(Utc::now().to_rfc3339());
+        if let Some(ref reason) = buf.partial_reason {
+            if let Some(obj) = buf.manifest.manifest.as_object_mut() {
+                obj.insert("partial_reason".into(), json!(reason));
+            }
+        }
+        self.evidence.upsert_recording_manifest(&buf.manifest)?;
+        self.emit_event(
+            ctx,
+            if buf.manifest.completeness == "incomplete" {
+                "recording.incomplete"
+            } else {
+                "recording.finalized"
+            },
+            json!({
+                "recording_id": buf.manifest.recording_id,
+                "completeness": buf.manifest.completeness,
+                "entry_count": buf.manifest.entry_count,
+                "last_rec_seq": buf.manifest.last_rec_seq,
+            }),
+        );
+        Ok(buf.manifest)
+    }
+
+    pub fn load_recording_entries(&self, recording_id: &str) -> Result<(RecordingManifestRecord, Vec<RecordingEntry>, Option<Vec<u8>>), String> {
+        let manifest = self
+            .evidence
+            .get_recording(recording_id)?
+            .ok_or_else(|| format!("unknown recording '{recording_id}'"))?;
+        let segments = self.evidence.list_recording_segments(recording_id)?;
+        let mut all_entries = Vec::new();
+        let mut expected_next = 1u64;
+        for seg in segments {
+            let bytes = self.evidence.read_artifact(&seg.artifact_id)?;
+            let mut hasher = Sha256::new();
+            hasher.update(&bytes);
+            let actual_sha = format!("{:x}", hasher.finalize());
+            if actual_sha != seg.payload_sha256 {
+                return Err(format!(
+                    "SEGMENT_CORRUPTED: checksum mismatch in segment '{}'",
+                    seg.segment_id
+                ));
+            }
+            let chunk: Vec<RecordingEntry> =
+                serde_json::from_slice(&bytes).map_err(|e| format!("corrupted segment JSON: {e}"))?;
+            for entry in chunk {
+                if entry.rec_seq != expected_next {
+                    return Err(format!(
+                        "RECORDING_SEQUENCE_GAP: expected rec_seq {expected_next}, found {}",
+                        entry.rec_seq
+                    ));
+                }
+                expected_next += 1;
+                all_entries.push(entry);
+            }
+        }
+        let bundle_bytes = match manifest.bundle_artifact_id.as_deref() {
+            Some(key) => Some(self.evidence.read_artifact(key)?),
+            None => None,
+        };
+        Ok((manifest, all_entries, bundle_bytes))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_replay(
+        &self,
+        ctx: &ExecutionContext,
+        recording_id: &str,
+        parent_replay_id: Option<&str>,
+        branch_overrides: Option<Value>,
+        spawn_target: impl Fn(&Value, Option<&[u8]>) -> Result<Box<dyn ReplayTargetSession>, String>,
+    ) -> Result<ReplayRunRecord, String> {
+        let (manifest, entries, bundle_bytes) = self.load_recording_entries(recording_id)?;
+        let target = spawn_target(&manifest.manifest, bundle_bytes.as_deref())?;
+        let replay_id = format!("rpl-{}", Uuid::new_v4());
+        let now = Utc::now().to_rfc3339();
+        let rec = ReplayRunRecord {
+            replay_id: replay_id.clone(),
+            recording_id: recording_id.to_string(),
+            parent_replay_id: parent_replay_id.map(str::to_string),
+            branch_overrides,
+            current_seq: 0,
+            status: "ready".into(),
+            first_divergence: None,
+            state_summary: Some(target.state_summary()),
+            created_utc: now.clone(),
+            updated_utc: now,
+        };
+        self.evidence.upsert_replay_run(&rec)?;
+        self.inner.lock().replays.insert(
+            replay_id.clone(),
+            ActiveReplayState {
+                record: rec.clone(),
+                manifest,
+                entries,
+                target,
+            },
+        );
+        self.emit_event(
+            ctx,
+            if parent_replay_id.is_some() { "replay.branched" } else { "replay.opened" },
+            json!({
+                "replay_id": replay_id,
+                "recording_id": recording_id,
+                "parent_replay_id": parent_replay_id,
+            }),
+        );
+        Ok(rec)
+    }
+
+    fn apply_branch_override(entry: &RecordingEntry, overrides: Option<&Value>) -> RecordingEntry {
+        let Some(ov) = overrides else {
+            return entry.clone();
+        };
+        let mut cloned = entry.clone();
+        if let Some(arr) = ov.as_array() {
+            for rule in arr {
+                if rule.get("rec_seq").and_then(Value::as_u64) == Some(entry.rec_seq) {
+                    if let Some(new_payload) = rule.get("payload") {
+                        cloned.payload = new_payload.clone();
+                    }
+                    cloned.replay_policy = ReplayPolicy::ReplayStub;
+                }
+            }
+        } else if let Some(obj) = ov.as_object() {
+            let key = entry.rec_seq.to_string();
+            if let Some(new_payload) = obj.get(&key) {
+                cloned.payload = new_payload.clone();
+                cloned.replay_policy = ReplayPolicy::ReplayStub;
+            }
+        }
+        cloned
+    }
+
+    pub fn seek_replay(
+        &self,
+        ctx: &ExecutionContext,
+        replay_id: &str,
+        target_seq: u64,
+        spawn_target: impl Fn(&Value, Option<&[u8]>) -> Result<Box<dyn ReplayTargetSession>, String>,
+    ) -> Result<ReplayRunRecord, String> {
+        let (needs_rewind, manifest_json, bundle_key) = {
+            let g = self.inner.lock();
+            let st = g
+                .replays
+                .get(replay_id)
+                .ok_or_else(|| format!("unknown replay_id '{replay_id}'"))?;
+            let clamped = target_seq.min(st.entries.len() as u64);
+            (
+                clamped < st.record.current_seq,
+                st.manifest.manifest.clone(),
+                st.manifest.bundle_artifact_id.clone(),
+            )
+        };
+
+        let fresh_target = if needs_rewind {
+            let bundle_bytes = match bundle_key.as_deref() {
+                Some(k) => Some(self.evidence.read_artifact(k)?),
+                None => None,
+            };
+            Some(spawn_target(&manifest_json, bundle_bytes.as_deref())?)
+        } else {
+            None
+        };
+
+        let updated = {
+            let mut g = self.inner.lock();
+            let st = g
+                .replays
+                .get_mut(replay_id)
+                .ok_or_else(|| format!("unknown replay_id '{replay_id}'"))?;
+            let clamped = target_seq.min(st.entries.len() as u64);
+            if let Some(ft) = fresh_target {
+                st.target = ft;
+                st.record.current_seq = 0;
+                st.record.first_divergence = None;
+            }
+            let start_idx = st.record.current_seq as usize;
+            let end_idx = clamped as usize;
+            let overrides = st.record.branch_overrides.clone();
+            for entry in &st.entries[start_idx..end_idx] {
+                let effective = Self::apply_branch_override(entry, overrides.as_ref());
+                let outcome = st.target.apply_entry(&effective)?;
+                st.record.current_seq = entry.rec_seq;
+                if st.record.first_divergence.is_none() {
+                    let hash_div = match (&entry.expected_state_hash, &outcome.state_hash) {
+                        (Some(exp), Some(act)) if exp != act => Some(json!({
+                            "rec_seq": entry.rec_seq,
+                            "kind": "state_hash_mismatch",
+                            "expected": exp,
+                            "actual": act,
+                        })),
+                        _ => None,
+                    };
+                    let rev_div = match (entry.expected_scene_rev, outcome.scene_revision) {
+                        (Some(exp), Some(act)) if exp != act => Some(json!({
+                            "rec_seq": entry.rec_seq,
+                            "kind": "scene_revision_mismatch",
+                            "expected": exp,
+                            "actual": act,
+                        })),
+                        _ => None,
+                    };
+                    if let Some(div) = hash_div.or(rev_div) {
+                        st.record.first_divergence = Some(div);
+                    }
+                }
+            }
+            st.record.status = if st.record.first_divergence.is_some() {
+                "diverged".into()
+            } else if st.record.current_seq == st.entries.len() as u64 {
+                "completed".into()
+            } else {
+                "paused_at_cursor".into()
+            };
+            st.record.state_summary = Some(st.target.state_summary());
+            st.record.updated_utc = Utc::now().to_rfc3339();
+            st.record.clone()
+        };
+
+        self.evidence.upsert_replay_run(&updated)?;
+        if let Some(ref div) = updated.first_divergence {
+            self.emit_event(
+                ctx,
+                "replay.diverged",
+                json!({ "replay_id": replay_id, "divergence": div }),
+            );
+        }
+        self.emit_event(
+            ctx,
+            "replay.seeked",
+            json!({
+                "replay_id": replay_id,
+                "current_seq": updated.current_seq,
+                "status": updated.status,
+            }),
+        );
+        Ok(updated)
+    }
+
+    pub fn step_replay(
+        &self,
+        ctx: &ExecutionContext,
+        replay_id: &str,
+        spawn_target: impl Fn(&Value, Option<&[u8]>) -> Result<Box<dyn ReplayTargetSession>, String>,
+    ) -> Result<ReplayRunRecord, String> {
+        let next_seq = {
+            let g = self.inner.lock();
+            let st = g
+                .replays
+                .get(replay_id)
+                .ok_or_else(|| format!("unknown replay_id '{replay_id}'"))?;
+            (st.record.current_seq + 1).min(st.entries.len() as u64)
+        };
+        self.seek_replay(ctx, replay_id, next_seq, spawn_target)
+    }
+
+    pub fn inspect_replay(&self, replay_id: &str, query: Option<&str>) -> Result<Value, String> {
+        let g = self.inner.lock();
+        let st = g
+            .replays
+            .get(replay_id)
+            .ok_or_else(|| format!("unknown replay_id '{replay_id}'"))?;
+        let current_entry = if st.record.current_seq > 0 {
+            st.entries.get((st.record.current_seq - 1) as usize).cloned()
+        } else {
+            None
+        };
+        Ok(json!({
+            "replay": st.record,
+            "total_entries": st.entries.len(),
+            "current_entry": current_entry,
+            "target_cursor": st.target.inspect_cursor(query),
+        }))
+    }
+
+    pub fn diff_replay(&self, replay_id: &str) -> Result<Value, String> {
+        let g = self.inner.lock();
+        let st = g
+            .replays
+            .get(replay_id)
+            .ok_or_else(|| format!("unknown replay_id '{replay_id}'"))?;
+        Ok(json!({
+            "replay_id": st.record.replay_id,
+            "recording_id": st.record.recording_id,
+            "current_seq": st.record.current_seq,
+            "diverged": st.record.first_divergence.is_some(),
+            "first_divergence": st.record.first_divergence,
+            "state_summary": st.record.state_summary,
+        }))
+    }
+
+    pub fn fork_replay(
+        &self,
+        ctx: &ExecutionContext,
+        replay_id: &str,
+        overrides: Value,
+        seek_seq: Option<u64>,
+        spawn_target: impl Fn(&Value, Option<&[u8]>) -> Result<Box<dyn ReplayTargetSession>, String>,
+    ) -> Result<ReplayRunRecord, String> {
+        let (rec_id, target_seq) = {
+            let g = self.inner.lock();
+            let st = g
+                .replays
+                .get(replay_id)
+                .ok_or_else(|| format!("unknown replay_id '{replay_id}'"))?;
+            (
+                st.record.recording_id.clone(),
+                seek_seq.unwrap_or(st.record.current_seq),
+            )
+        };
+        let forked = self.open_replay(ctx, &rec_id, Some(replay_id), Some(overrides), &spawn_target)?;
+        if target_seq > 0 {
+            self.seek_replay(ctx, &forked.replay_id, target_seq, spawn_target)
+        } else {
+            Ok(forked)
+        }
+    }
+
+    pub fn close_replay(&self, ctx: &ExecutionContext, replay_id: &str) -> Result<Value, String> {
+        let removed = self.inner.lock().replays.remove(replay_id);
+        let Some(mut st) = removed else {
+            return Err(format!("unknown replay_id '{replay_id}'"));
+        };
+        st.record.status = "closed".into();
+        st.record.updated_utc = Utc::now().to_rfc3339();
+        self.evidence.upsert_replay_run(&st.record)?;
+        self.emit_event(
+            ctx,
+            "replay.closed",
+            json!({ "replay_id": replay_id, "recording_id": st.record.recording_id }),
+        );
+        Ok(json!({ "closed": true, "replay": st.record }))
+    }
+}

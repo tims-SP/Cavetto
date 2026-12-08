@@ -129,6 +129,21 @@ class GpuiDebugObserver final : public facebook::hermes::debugger::EventObserver
 
     std::unique_lock<std::mutex> lk(mu_);
     last_pause_json_ = snapshot;
+    if (eval_pending_ &&
+        state.getPauseReason() == facebook::hermes::debugger::PauseReason::EvalComplete) {
+      const auto &er = state.getEvalResult();
+      std::ostringstream eos;
+      eos << "{\"ok\":" << (er.isException ? "false" : "true");
+      if (er.isException) {
+        eos << ",\"error\":" << json_escape(er.exceptionDetails.text);
+      } else {
+        eos << ",\"value\":" << jsi_value_to_json(*runtime_, er.value);
+      }
+      eos << ",\"snapshot\":" << snapshot << "}";
+      eval_result_json_ = eos.str();
+      eval_pending_ = false;
+      eval_cv_.notify_all();
+    }
     if (!hold_on_pause_) {
       return facebook::hermes::debugger::Command::continueExecution();
     }
@@ -138,6 +153,10 @@ class GpuiDebugObserver final : public facebook::hermes::debugger::EventObserver
     paused_ = false;
     if (shutdown_ || pending_action_ == "continue") {
       return facebook::hermes::debugger::Command::continueExecution();
+    }
+    if (pending_action_ == "__eval__") {
+      eval_pending_ = true;
+      return facebook::hermes::debugger::Command::eval(pending_eval_expr_, pending_eval_frame_);
     }
     if (pending_action_ == "step_over") {
       return facebook::hermes::debugger::Command::step(
@@ -177,10 +196,38 @@ class GpuiDebugObserver final : public facebook::hermes::debugger::EventObserver
     return true;
   }
 
+  bool eval_in_frame(uint32_t frame_index, const std::string &expr, std::string &out_json,
+                     std::string &out_err) {
+    std::unique_lock<std::mutex> lk(mu_);
+    if (!paused_) {
+      out_err = "runtime is not currently paused";
+      return false;
+    }
+    if (eval_pending_) {
+      out_err = "another paused-frame evaluation is already in progress";
+      return false;
+    }
+    pending_eval_frame_ = frame_index;
+    pending_eval_expr_ = expr;
+    eval_result_json_.clear();
+    pending_action_ = "__eval__";
+    cv_.notify_all();
+    const bool completed = eval_cv_.wait_for(
+        lk, std::chrono::seconds(5), [&] { return (!eval_pending_ && !eval_result_json_.empty()) || shutdown_; });
+    if (!completed || shutdown_) {
+      eval_pending_ = false;
+      out_err = "paused-frame evaluation timed out or aborted";
+      return false;
+    }
+    out_json = eval_result_json_;
+    return true;
+  }
+
   void shutdown() {
     std::lock_guard<std::mutex> lk(mu_);
     shutdown_ = true;
     cv_.notify_all();
+    eval_cv_.notify_all();
   }
 
  private:
@@ -231,9 +278,14 @@ class GpuiDebugObserver final : public facebook::hermes::debugger::EventObserver
   facebook::hermes::HermesRuntime *runtime_;
   std::mutex mu_;
   std::condition_variable cv_;
+  std::condition_variable eval_cv_;
   bool hold_on_pause_ = false;
   bool paused_ = false;
   bool shutdown_ = false;
+  bool eval_pending_ = false;
+  uint32_t pending_eval_frame_ = 0;
+  std::string pending_eval_expr_;
+  std::string eval_result_json_;
   std::string pending_action_;
   std::string last_pause_json_;
 };
@@ -722,6 +774,29 @@ int cavetto_hermes_debugger_resume(void *raw, const char *action, char **out_err
   return 0;
 #else
   (void)raw; (void)action;
+  set_error(out_err, "Hermes debugger disabled in this build profile");
+  return 1;
+#endif
+}
+
+int cavetto_hermes_debugger_eval_in_frame(void *raw, uint32_t frame_index, const char *expr,
+                                          char **out_json, char **out_err) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle || !handle->debug_observer || !expr || !out_json) {
+    set_error(out_err, "invalid debugger eval_in_frame args");
+    return 1;
+  }
+  std::string res_json;
+  std::string err;
+  if (!handle->debug_observer->eval_in_frame(frame_index, expr, res_json, err)) {
+    set_error(out_err, err);
+    return 1;
+  }
+  *out_json = copy_string(res_json);
+  return 0;
+#else
+  (void)raw; (void)frame_index; (void)expr; (void)out_json;
   set_error(out_err, "Hermes debugger disabled in this build profile");
   return 1;
 #endif

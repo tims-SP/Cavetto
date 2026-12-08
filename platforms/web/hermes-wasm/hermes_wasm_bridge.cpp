@@ -210,11 +210,28 @@ class WasmDebugObserver final : public facebook::hermes::debugger::EventObserver
       facebook::hermes::debugger::Debugger &debugger) override {
     const auto &state = debugger.getProgramState();
     last_pause_json_ = serialize_state(state);
+    if (eval_pending_ &&
+        state.getPauseReason() == facebook::hermes::debugger::PauseReason::EvalComplete) {
+      eval_pending_ = false;
+      const auto &er = state.getEvalResult();
+      std::ostringstream eos;
+      eos << "{\"ok\":" << (er.isException ? "false" : "true");
+      if (er.isException) {
+        eos << ",\"error\":" << json_escape(er.exceptionDetails.text);
+      } else {
+        eos << ",\"value\":" << jsi_value_to_json(*runtime_, er.value);
+      }
+      eos << ",\"snapshot\":" << last_pause_json_ << "}";
+      if (!last_pause_json_.empty() && last_pause_json_.back() == '}') {
+        last_pause_json_.pop_back();
+        last_pause_json_ += ",\"evalResult\":" + eos.str() + "}";
+      }
+    }
     if (!hold_on_pause_) {
       return facebook::hermes::debugger::Command::continueExecution();
     }
     paused_ = true;
-    char action_buf[64] = {0};
+    char action_buf[4096] = {0};
     js_wait_for_debug_command(
         handle_,
         last_pause_json_.data(),
@@ -223,6 +240,18 @@ class WasmDebugObserver final : public facebook::hermes::debugger::EventObserver
         sizeof(action_buf));
     paused_ = false;
     std::string act(action_buf);
+    if (act.rfind("eval:", 0) == 0) {
+      auto rest = act.substr(5);
+      auto colon = rest.find(':');
+      uint32_t frame_idx = 0;
+      std::string expr = rest;
+      if (colon != std::string::npos) {
+        frame_idx = static_cast<uint32_t>(std::strtoul(rest.substr(0, colon).c_str(), nullptr, 10));
+        expr = rest.substr(colon + 1);
+      }
+      eval_pending_ = true;
+      return facebook::hermes::debugger::Command::eval(expr, frame_idx);
+    }
     if (act == "step_over") {
       return facebook::hermes::debugger::Command::step(facebook::hermes::debugger::StepMode::Over);
     }
@@ -288,6 +317,7 @@ class WasmDebugObserver final : public facebook::hermes::debugger::EventObserver
   facebook::hermes::HermesRuntime *runtime_;
   bool hold_on_pause_ = false;
   bool paused_ = false;
+  bool eval_pending_ = false;
   std::string last_pause_json_;
 };
 #endif
