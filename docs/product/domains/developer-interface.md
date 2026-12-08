@@ -41,3 +41,9 @@ Owns the single versioned Cavetto Dev Runtime control protocol and all external 
 - [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)
 - [`schemas/dev-runtime/0.2/operation-result.schema.json`](../../../schemas/dev-runtime/0.2/operation-result.schema.json)
 - [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P6`, `P7`, `D7`, `RD2–RD3`)
+
+## Live Debugging and Debug-First Tests
+
+CLI and MCP expose live Development Session inspection and approved Runtime Interventions independently of Test Run. Planned `state`, `fixture`, `mock`, `intervention`, `app update` and `test` command families remain clients of the shared typed Runtime protocol, not separate engines. Test SDK is used by source-controlled native test suites and maps Test Run/Step operations to the same Runtime.
+
+See [Live Development & Runtime Intervention](../../LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md) and [Debug-First Testing Standard](../../DEBUG_FIRST_TESTING_STANDARD.md).
