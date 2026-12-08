@@ -1,6 +1,6 @@
 {
   "schema": "cavetto-docs-catalog/0.1",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "domains": [
     {
       "id": "DOM-FRM",
@@ -41,27 +41,30 @@
       "id": "DOM-DEV",
       "slug": "development-runtime",
       "name": "Development Runtime",
-      "summary": "Development sessions, generation leases, bounded inspection, framework/application state adapters, Hermes scope debugging, deterministic recording/replay, and first-party Redux observation.",
+      "summary": "Live Development Sessions, App Generation/Code Revision identity, bounded inspection, framework/application state adapters, Hermes debugging, typed Runtime Intervention, application Artifact updates, deterministic Recording/Replay and first-party Redux observation.",
       "doc_path": "docs/product/domains/development-runtime.md",
       "capabilities": [
         "Session & Lease Management",
         "State & Object Inspection",
         "Execution Scope Debugging",
         "Deterministic Recording & Time Travel",
-        "First-Party Application State Adapter"
+        "First-Party Application State Adapter",
+        "Live Development & Runtime Intervention",
+        "Application Update Protocol"
       ]
     },
     {
       "id": "DOM-TST",
       "slug": "test-control",
       "name": "Test Control & Scenario",
-      "summary": "Typed fixtures, dependency overrides, hooks, route providers, independent Scenario replay, Coverage Ledger, and generative testing integration.",
+      "summary": "Typed Fixtures and dependency overrides usable in live Sessions and Test Runs, hooks, route providers, independent Scenario replay, debug-first durable Test Run/Step execution, Coverage Ledger and generative testing.",
       "doc_path": "docs/product/domains/test-control.md",
       "capabilities": [
         "Fixtures & Dependency Overrides",
         "Hooks & Navigation Control",
         "Scenario Authoring & Replay",
-        "Behavior Coverage & Generative Testing"
+        "Behavior Coverage & Generative Testing",
+        "Debug-First Test Run & Durable Test Suite"
       ]
     },
     {
@@ -80,7 +83,7 @@
       "id": "DOM-IFC",
       "slug": "developer-interface",
       "name": "Developer Interface",
-      "summary": "Versioned Dev Runtime protocol, cavetto-dev CLI, MCP and Test SDK clients, and cloud runner diagnostics, including planned Recording/Replay/Coverage command groups.",
+      "summary": "Versioned Dev Runtime protocol, cavetto-dev CLI, MCP and Test SDK clients, planned live debugging/intervention/update and Test Run/Step command groups, plus CI diagnostics.",
       "doc_path": "docs/product/domains/developer-interface.md",
       "capabilities": [
         "Shared Control Protocol",
@@ -564,6 +567,15 @@
       "owner_domain": "DOM-DEV",
       "source_paths": [],
       "summary": "First-party Redux Toolkit adapter publishing bounded Action, selected State diff/hash, async-effect spans and replay verification checkpoints through existing Debug Provider and Evidence Collector boundaries."
+    },
+    {
+      "id": "CMP-APP-UPDATE-MANAGER",
+      "name": "Cavetto Application Update Manager",
+      "kind": "runtime",
+      "status": "planned",
+      "owner_domain": "DOM-DEV",
+      "source_paths": [],
+      "summary": "Build-Artifact-bound Full Reload and framework-specific module update orchestration with App Generation, Code Revision, Module Revision, update receipts and safe recovery."
     }
   ],
   "contracts": [
@@ -827,6 +839,51 @@
       "path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
       "version": "0.1",
       "summary": "Evidence-derived Coverage Ledger, first-party Redux Toolkit state adapter, property/model testing, mutation testing, combinatorial testing and Agent-guided gap closure."
+    },
+    {
+      "id": "CTR-LIVE-DEV-0.1",
+      "name": "Live Development Session Contract",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "version": "0.1",
+      "summary": "Live Dev Session ownership and identity, interactive Agent debugging, shared Test Run context, and typed live-development operations."
+    },
+    {
+      "id": "CTR-INTERVENTION-0.1",
+      "name": "Runtime Intervention Contract",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "version": "0.1",
+      "summary": "Provider/Store state edits, scoped Fixture/Stub/Fake/Mock/Spy/Fault interventions, provenance, authorization, readback, expiry and guarded rollback."
+    },
+    {
+      "id": "CTR-APP-UPDATE-0.1",
+      "name": "Application Update Protocol",
+      "kind": "protocol",
+      "status": "accepted",
+      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "version": "0.1",
+      "summary": "Immutable Artifact activation, Full Reload, framework Refresh/Module HMR transactions, Code/Module Revisions, source-map identity and update recovery."
+    },
+    {
+      "id": "CTR-DEBUG-FIRST-TEST-0.1",
+      "name": "Debug-First Testing Standard",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
+      "version": "0.1",
+      "summary": "Repository-wide standard for source-controlled, inspectable and reproducible tests that preserve first-failure evidence and promote regressions."
+    },
+    {
+      "id": "CTR-TEST-RUN-0.1",
+      "name": "Test Run and Step Execution Contract",
+      "kind": "protocol",
+      "status": "accepted",
+      "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
+      "version": "0.1",
+      "summary": "Test Run/Attempt/Step identities, source mapping, explicit barriers, receipts, pause/inspect/resume, failure evidence and retry semantics."
     }
   ],
   "features": [
@@ -903,7 +960,8 @@
         "enables": [
           "FTR-FRM-003",
           "FTR-FRM-004",
-          "FTR-PLT-001"
+          "FTR-PLT-001",
+          "FTR-DEV-009"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1616,7 +1674,9 @@
           "FTR-IFC-001",
           "FTR-OBS-005",
           "FTR-CAP-001",
-          "FTR-DEV-006"
+          "FTR-DEV-006",
+          "FTR-DEV-008",
+          "FTR-DEV-009"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1661,7 +1721,8 @@
         ],
         "enables": [
           "FTR-DEV-003",
-          "FTR-DEV-004"
+          "FTR-DEV-004",
+          "FTR-DEV-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1750,7 +1811,8 @@
           "FTR-DEV-002"
         ],
         "enables": [
-          "FTR-DEV-007"
+          "FTR-DEV-007",
+          "FTR-DEV-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1846,7 +1908,8 @@
         ],
         "enables": [
           "FTR-TST-005",
-          "FTR-TST-006"
+          "FTR-TST-006",
+          "FTR-DEV-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1895,7 +1958,8 @@
         "enables": [
           "FTR-TST-005",
           "FTR-DEV-006",
-          "FTR-TST-006"
+          "FTR-TST-006",
+          "FTR-DEV-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2034,7 +2098,8 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-TST-006"
+          "FTR-TST-006",
+          "FTR-TST-007"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2194,7 +2259,10 @@
           "FTR-TST-005",
           "FTR-DEV-006",
           "FTR-DEV-007",
-          "FTR-TST-006"
+          "FTR-TST-006",
+          "FTR-DEV-008",
+          "FTR-DEV-009",
+          "FTR-TST-007"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2313,7 +2381,10 @@
           "FTR-CAP-001",
           "FTR-DEV-006",
           "FTR-DEV-007",
-          "FTR-TST-006"
+          "FTR-TST-006",
+          "FTR-DEV-008",
+          "FTR-DEV-009",
+          "FTR-TST-007"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2512,7 +2583,9 @@
         "depends_on": [
           "FTR-IFC-001"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-TST-007"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -3591,6 +3664,169 @@
       "verified_by": [],
       "evidence": [],
       "platforms": "Coverage is scoped by supported framework, platform and environment profile. fast-check/StrykerJS/PICT run in language-native test/CI layers, not inside the Runtime."
+    },
+    {
+      "id": "FTR-DEV-008",
+      "title": "Live Development & Runtime Intervention",
+      "domain": "DOM-DEV",
+      "capability": "Live Development & Runtime Intervention",
+      "summary": "Interactive debugging of normally running applications plus typed, scoped and evidence-backed Provider/Store edits, Session/Test Run Fixtures and dependency interventions. Local-variable writes remain gated on pinned-Hermes proof; no generic state setter or arbitrary code evaluation is introduced.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "L0",
+        "L1",
+        "L2",
+        "L3",
+        "L4"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-DEV-002",
+          "FTR-DEV-004",
+          "FTR-TST-001",
+          "FTR-TST-002",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
+        "enables": [
+          "FTR-TST-007"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-005",
+          "FTR-DEV-006",
+          "FTR-DEV-007"
+        ]
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-LIVE-DEV-0.1",
+        "CTR-INTERVENTION-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Interactive development capabilities are reported per target/profile. Hermes local-variable write support is experimental and not implied."
+    },
+    {
+      "id": "FTR-DEV-009",
+      "title": "Application Update Protocol",
+      "domain": "DOM-DEV",
+      "capability": "Application Update Protocol",
+      "summary": "Apply immutable Build Artifacts through verified Full Reload and framework-specific Refresh/Module HMR transactions, tracking App Generation separately from Code/Module Revisions and reporting state preservation, update failure and recovery.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "U0",
+        "U1",
+        "U2",
+        "U3",
+        "U4",
+        "U5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-FRM-002",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-005",
+          "FTR-DEV-008",
+          "FTR-FRM-003",
+          "FTR-FRM-004",
+          "FTR-FRM-005",
+          "FTR-FRM-006",
+          "FTR-TST-007"
+        ]
+      },
+      "implemented_by": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-AGENT-RUNTIME",
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-APP-UPDATE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-AGENT-OP-0.2"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Full Reload and Module HMR are declared per target and framework adapter; cross-framework state preservation is not assumed."
+    },
+    {
+      "id": "FTR-TST-007",
+      "title": "Debug-First Test Run & Durable Test Suites",
+      "domain": "DOM-TST",
+      "capability": "Debug-First Test Run & Durable Test Suite",
+      "summary": "Make repository-owned tests source-controlled, inspectable executions with stable Test Run/Attempt/Step identity, source mapping, barriers, receipts, first-failure evidence, Agent pause/inspect/resume and explicit retry semantics. Test SDK remains a client of the shared Rust Runtime.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "T0",
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-008",
+          "FTR-TST-005",
+          "FTR-OBS-003",
+          "FTR-OBS-005",
+          "FTR-IFC-004"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-006",
+          "FTR-DEV-009",
+          "FTR-TST-006"
+        ]
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CLI-MCP-SDK",
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-TEST-RUN-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-COVERAGE-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Test definitions remain in language-native source-controlled suites. Test Run/Step support is declared per target; no embedded test runner or cross-platform claim is implied."
     }
   ]
 }
