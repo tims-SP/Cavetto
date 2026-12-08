@@ -77,16 +77,6 @@ Cancellation means the local operation is asked to stop; it does not imply that 
 
 ### 3.4 Diagnostics and support claims
 
-
-### 3.5 Provider modularity and platform evolution
-
-- One platform may assemble multiple Providers for different API families or host services; a domain may have multiple Providers or partial implementations.
-- OS release differences belong inside the Provider that owns the affected external API. Do not create complete per-release platform adapters.
-- New hardware domains receive their own typed domain contracts. Do not add unrelated hardware-specific fields to existing Window, Display, or Environment structures.
-- Provider support, current availability, authorization and observation freshness remain separate facts.
-- Provider composition and fallback must be explicit and source-attributed. Do not use silent last-writer-wins merging.
-- Provider callbacks use bounded handoff and never mutate GPUI or application state from arbitrary OS callback threads.
-
 A target support matrix is evidence documentation, not an application-facing capability registry. It should identify:
 
 - the exact host API/library and version where relevant;
@@ -97,6 +87,15 @@ A target support matrix is evidence documentation, not an application-facing cap
 - evidence date and test environment.
 
 Do not report support from compile-time presence alone.
+
+### 3.5 Provider modularity and platform evolution
+
+- One platform may assemble multiple Providers for different API families or host services; a domain may have multiple Providers or partial implementations.
+- OS release differences belong inside the Provider that owns the affected external API. Do not create complete per-release platform adapters.
+- New hardware domains receive their own typed domain contracts. Do not add unrelated hardware-specific fields to existing Window, Display, or Environment structures.
+- Provider support, current availability, authorization and observation freshness remain separate facts.
+- Provider composition and fallback must be explicit and source-attributed. Do not use silent last-writer-wins merging.
+- Provider callbacks use bounded handoff and never mutate GPUI or application state from arbitrary OS callback threads.
 
 ## 4. Promotion and registration
 
