@@ -7,6 +7,8 @@
 - **CLI implementation:** [crates/cavetto-dev-cli/src/main.rs](../crates/cavetto-dev-cli/src/main.rs)
 - **Recording/Replay:** [DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
 - **Coverage:** [TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
+- **Live development/intervention:** [LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- **Debug-first testing:** [DEBUG_FIRST_TESTING_STANDARD.md](./DEBUG_FIRST_TESTING_STANDARD.md)
 - **Testing workflow:** [GUI_TESTING_DEBUGGING_ITERATION_PLAN.md](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - **Evidence Store:** [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 
@@ -154,13 +156,13 @@ These tools run in native project test/CI layers. They are not embedded into Her
 
 ## 8. Cross-workstream dependency order
 
-1. Existing Session, Host, Input, Inspector, Debugger, Test Control, Trace and Evidence foundation is reused.
-2. R0 determinism feasibility starts first.
-3. C0/C1 Coverage keys/projection and Redux adapter design can proceed in parallel with R0/R1 because they use existing evidence boundaries.
-4. R1/R2 prove deterministic capture and fresh-VM replay before historical seek/branch UI.
-5. R3/R4 integrate actual Host replay and Hermes inspection.
-6. C2–C4 expand coverage generation using the now-verified Recording/Replay capability where useful.
-7. R5/R6 remain after strict replay works; no checkpoint/native feature is added without a measured need and executable proof.
+1. Reuse and verify the existing Session, Host, Input, Inspector, Debugger, Test Control, Trace and Evidence foundation.
+2. Establish **Live Development Session + Runtime Intervention** first, so a developer/Agent can debug a normally running application without creating a Test Run.
+3. Establish **Debug-First Test Run/Step and the repository test standard** on top of that same Session/Runtime; no separate test engine is introduced.
+4. Establish reliable Artifact identity and Full Reload, then prove Framework Refresh/Module HMR per framework adapter. Do not block live debugging on full HMR.
+5. Continue deterministic feasibility/recording/replay (R0–R4) using the now-explicit intervention and step evidence boundaries.
+6. C0/C1 Coverage and Redux observation can proceed alongside the Runtime foundations; C2–C4 generated tests follow once tests are debuggable and reproducible.
+7. Branch Replay, restorable VM checkpoints, Live Function Edit and native instruction-level debugging remain later, evidence-gated research.
 
 ## 9. First end-to-end acceptance scenario
 
@@ -226,3 +228,64 @@ For Coverage, acceptance must include evidence-derived state transitions, target
 For CLI, acceptance must include command-to-RPC mapping, MCP/Test SDK parity, Lease enforcement, typed failures and committed evidence. A documented command is not an implemented command.
 
 Current implementation and verification statuses are kept only in docs/product/catalog.json and the generated docs/product/feature-catalog.md.
+
+## 12. Workstream D — Live Development & Runtime Intervention
+
+The detailed contract is [LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md). This workstream makes Cavetto useful while an application is running normally, without requiring a Test Run.
+
+| Phase | Work | Exit evidence |
+|---|---|---|
+| L0 — Capability inventory | Compare actual Runtime/RPC/CLI/Host/Hermes source with advertised capabilities | One target capability report; no planned operation appears as implemented |
+| L1 — Intervention contract | Typed intervention identity, scope, permission, lifecycle, provenance and receipts | Validation, lease denial, write-before-apply, expiry and conflict tests |
+| L2 — Provider/Store edits | Registered editable Provider fields and normal Store Action dispatch | Schema/CAS/readback/redaction tests; no generic heap setter |
+| L3 — Interactive Test Control | Use existing Fixture/Stub/Fake/Spy/Fault mechanisms from a live Dev Session and a Test Run | CLI, MCP and Test SDK parity; Session/Test Run scope teardown |
+| L4 — Hermes variable write feasibility | Prove pinned Hermes local/closure write safety before exposing it | Executable exact-engine proof or an explicit unsupported result; not a blocker for L0–L3 |
+
+The first vertical slice is a running Settings/Retry application: attach with CLI, inspect a stuck Save operation, install a Session-scoped storage Fake/Fault, observe the real UI response, inspect Trace/State, remove the intervention and confirm clean behavior.
+
+## 13. Workstream E — Application Update Protocol
+
+The detailed contract is in [LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
+
+| Phase | Work | Exit evidence |
+|---|---|---|
+| U0 — Artifact identity | Immutable Build Artifact, source/HBC/Hermes/compiler/module/source-map manifest | Artifact mismatch rejected before activation |
+| U1 — Full Reload transaction | Apply an exact Artifact, advance App Generation, invalidate stale handles and record an update receipt | Reload identity and stale-reference tests pass |
+| U2 — Framework update contract | Per-framework module accept/dispose and state outcome contract | Svelte/Solid first, then Vue/React; unsupported cases explicit |
+| U3 — Module HMR | Apply verified changed modules and dependency updates within a Code Revision | New code runs in same App Generation only where proven; otherwise safe reload |
+| U4 — Recovery | Fail update at each transaction stage and recover from complete Artifact | No partial update reported committed; prior/new Artifact identity retained |
+| U5 — Live Function Edit research | Investigate paused-function replacement against exact pinned Hermes | Documented capability matrix and proof; never a general `eval` endpoint |
+
+Do not treat the current `session.hot_reload` operation as proof of module HMR. It must be audited against exact Artifact, generation and update receipt semantics.
+
+## 14. Workstream F — Debug-First Test Run and Durable Test Suites
+
+The normative rule is [DEBUG_FIRST_TESTING_STANDARD.md](./DEBUG_FIRST_TESTING_STANDARD.md). Tests remain source-controlled language-native test code; Test SDK uses the shared Runtime rather than owning another test engine.
+
+| Phase | Work | Exit evidence |
+|---|---|---|
+| T0 — Test Run/Step identities | Bind test source/run/attempt/step/source location to Development Session and operation IDs | A long GUI test can be inspected at every named step |
+| T1 — Step-aware Test SDK | Typed step scopes, barriers, checkpoints, assertions and failure hooks | SDK maps to shared Runtime receipts; MCP/CLI can inspect the same Run |
+| T2 — Failure preservation | Capture first failure before retry: state, Trace, operation stages, source, interventions and frames/scopes where supported | Injected mid-flow defect yields a useful failure bundle without rerunning the prefix |
+| T3 — Pause/inspect/resume | Attach Agent to a running Test Run and inspect both test source context and application state | Agent can identify and inspect the failing step and safely continue/abort |
+| T4 — Durable regression promotion | Reduce a discovered issue into a minimal committed test and sanitized fixture | Test is independently runnable and linked to the defect evidence |
+| T5 — CI enforcement | Require debug metadata and durable reports for critical GUI suites | CI preserves each attempt and never hides flakes behind silent retries |
+
+A Test Run is an execution record attached to a Development Session. It is not a new application Runtime or autonomous Agent.
+
+## 15. First debug-first acceptance scenario
+
+Use the asynchronous search race already defined in Workstream A, but first validate the Live Debug/Test Run integration:
+
+1. Start the application normally and attach through `cavetto-dev`; do not create a Test Run yet.
+2. Inspect the search UI and registered application state.
+3. Install a Session-scoped typed network Fake that can control response order.
+4. Drive Search A and Search B through real GPUI Host input.
+5. Deliver B then A and inspect dependency spans, state transitions, Scene revision and the final UI.
+6. Remove the intervention and confirm the live Session reflects the cleanup.
+7. Promote the defect into a repository-owned Test SDK test with named steps and independent assertions.
+8. Inject a failure at an intermediate step; verify the Test Run preserves the failure cursor and evidence before any retry.
+9. Fix the source, update/reload the application, and run a new independent test attempt.
+10. Verify committed evidence and the target-scoped Coverage Ledger result.
+
+This sequence proves that normal live debugging, interventions and durable tests are consumers of one Runtime—not disconnected tools.
