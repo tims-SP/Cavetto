@@ -99,7 +99,11 @@ Session   Inspection   Test Control      Scenario
 
 | Service | Responsibility |
 |---|---|
+| Live Development Session | Shared live application context for interactive debugging, exploration, interventions and attached Test Runs |
 | Session and Lease | Session identity, app generation, controller ownership and permissions |
+| Runtime Intervention | Typed Provider/Store edits, scoped Fixture/Mock/Fake/Spy/Fault interventions, provenance and safe rollback |
+| Application Update | Immutable Artifact activation, Full Reload, framework module-update transactions, Code/Module Revision and recovery |
+| Test Run / Step | Test source/run/attempt/step identity, barriers, receipts, pause/inspect/resume and failure preservation |
 | Inspection | Registry, object handles, typed values, expansion and snapshots |
 | Scope Debugging | Paused execution frames, scopes and local-variable access when supported |
 | Change Tracking | Watch, diff, bounded history and change provenance |
