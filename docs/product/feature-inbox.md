@@ -37,7 +37,7 @@ The first task is the evidence-based pinned-GPUI capability audit (merged with M
 
 ### Motion Engine & DevTools Motion
 
-See [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). This is a cross-domain candidate group, not a separate product or test runtime.
+See [Cavetto Motion Architecture — Runtime & DevTools](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md). This is a cross-domain candidate group, not a separate product or test runtime. Motion declarations live beside normal application source; the existing project Build Toolchain validates and compiles them into the same immutable Application Build Artifact as JS/HBC and resources. Runtime activation, App Generation, testing, Trace, Evidence, and source mapping all follow the existing application/DevTools lifecycle. There is no separate Motion workspace, compiler service, package activation lifecycle, or Motion-only test runner.
 
 Ownership boundaries:
 
@@ -48,6 +48,8 @@ Ownership boundaries:
 - **DOM-OBS — Observability & Evidence:** lifecycle events, bounded samples, Presentation Snapshots, frame references, evaluations, and artifacts through the existing Evidence Collector.
 - **DOM-IFC — Developer Interface:** the `cavetto-dev motion` command group and matching MCP/Test SDK protocol operations.
 - **Cavetto Design System:** visual motion principles, reduced-motion behavior, semantic tokens, and component recipes remain in the separate P3 design specification.
+
+Motion's model has four orthogonal axes: **Control**, **Evaluation**, **Target Binding**, and **Composition**. Control has three primary mechanisms—Timeline Controller, State Machine Controller, and Signal Drivers (including Interactive Drivers)—but these are not a complete taxonomy of animation phenomena. Keyframes are track/value data, not a fourth controller. Spring, decay, procedural animation, path/shape morph, FLIP/layout, constraints/IK, particles, skeletal animation, and asset playback belong to evaluator/solver or asset/render capabilities. Targets and typed property channels define what is affected; temporal composition and Property Mixer define how concurrent contributions combine. A Motion State Machine owns only motion/interaction state, not application business state. The normative definitions and extension rules live in section 6.3 of the Motion architecture document.
 
 Architecture is designed against the complete H01–H20 hard-case matrix in the Motion architecture document, including cross-component and cross-page Shared Element, Shared Bounds/Container Transform, iOS interactive edge-back, Android Predictive Back, layout reflow/virtualization, nested scroll handoff, multi-touch arbitration, interrupt/retarget/velocity continuity, multi-object choreography/state machines, path/mask morphs, 2D/3D transforms, compositor effects, text/content transitions, adaptive/system transitions, and reduced motion. These cases are architecture constraints, not an implementation priority list. Do not freeze a simple Tween/Spring model and retrofit the missing capabilities later.
 
