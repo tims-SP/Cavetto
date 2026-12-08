@@ -33,6 +33,16 @@ def run_cli(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: s
     return json.loads(out)
 
 
+def run_cli_allow_fail(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: str) -> dict:
+    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    if epoch is not None:
+        cmd.extend(["--lease-epoch", str(epoch)])
+    cmd.extend(args)
+    proc = subprocess.run(cmd, text=True, capture_output=True, timeout=25)
+    raw = (proc.stdout or proc.stderr or "{}").strip()
+    return json.loads(raw)
+
+
 def check_png_non_blank(png_path: Path) -> dict:
     img = Image.open(png_path).convert("RGB")
     stat = ImageStat.Stat(img)
@@ -170,9 +180,78 @@ def run_single(
                 paused = run_cli(cli_bin, endpoint, token, epoch, "debug", "pause")
                 pause_id = paused["data"]["pause"]["pause_id"]
                 assert len(paused["data"]["pause"]["frames"]) >= 1
+                bp_file = paused["data"]["pause"]["frames"][0].get("fileName") or "<cavetto-hbc>"
                 assert run_cli(cli_bin, endpoint, token, epoch, "debug", "stack", pause_id)["ok"]
                 assert run_cli(cli_bin, endpoint, token, epoch, "debug", "step-over", pause_id)["ok"]
                 assert run_cli(cli_bin, endpoint, token, epoch, "debug", "continue", pause_id)["ok"]
+
+                src_lines = Path(bundle).read_text(encoding="utf-8", errors="ignore").splitlines()
+                bp_fn_line = next(
+                    (idx + 1 for idx, ln in enumerate(src_lines) if "function dispatchHostEvent(" in ln),
+                    None,
+                )
+                assert bp_fn_line is not None, f"Missing dispatchHostEvent in {bundle}"
+                stop_bp_line = next(
+                    (
+                        idx + 1
+                        for idx in range(bp_fn_line - 1, min(len(src_lines), bp_fn_line + 15))
+                        if "if (stopped || !ev)" in src_lines[idx]
+                    ),
+                    bp_fn_line + 4,
+                )
+                bp_res = run_cli(cli_bin, endpoint, token, epoch, "debug", "breakpoint", bp_file, str(stop_bp_line))
+                assert bp_res["ok"], f"native debug breakpoint failed: {bp_res}"
+                rev_pre_bp = run_cli(cli_bin, endpoint, token, epoch, "observe")["data"]["sceneRevision"]
+                subprocess.check_call(
+                    ["xdotool", "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                time.sleep(0.15)
+                bp_pause = None
+                for _ in range(40):
+                    p_try = run_cli(cli_bin, endpoint, token, epoch, "debug", "pause")
+                    frames_try = (p_try.get("data") or {}).get("pause", {}).get("frames") or []
+                    if (
+                        frames_try
+                        and frames_try[0].get("functionName") == "dispatchHostEvent"
+                        and int(frames_try[0].get("line", 0)) >= stop_bp_line
+                    ):
+                        bp_pause = p_try
+                        break
+                    if frames_try:
+                        run_cli(cli_bin, endpoint, token, epoch, "debug", "continue", p_try["data"]["pause"]["pause_id"])
+                    time.sleep(0.05)
+                assert bp_pause is not None, "Timed out waiting for Native dispatchHostEvent breakpoint pause"
+                bp_pause_id = bp_pause["data"]["pause"]["pause_id"]
+
+                eval_read = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped")
+                assert eval_read["ok"] and eval_read["data"]["eval"]["ok"] is True, f"native eval read failed: {eval_read}"
+                assert eval_read["data"]["eval"]["value"].get("value") is False, f"expected stopped===false: {eval_read}"
+
+                eval_mut = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped = true")
+                assert eval_mut["ok"] and eval_mut["data"]["eval"]["ok"] is True, f"native eval mutate failed: {eval_mut}"
+                assert eval_mut["data"]["eval"]["value"].get("value") is True, f"expected stopped=true return: {eval_mut}"
+
+                eval_const_err = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "list = []")
+                assert eval_const_err["ok"] and eval_const_err["data"]["eval"]["ok"] is False, (
+                    f"const reassignment must return eval.ok=false: {eval_const_err}"
+                )
+
+                eval_stale = run_cli_allow_fail(
+                    cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped", "--revision", "rev-stale"
+                )
+                assert eval_stale.get("ok") is False and (eval_stale.get("error") or {}).get("code") == "REVISION_MISMATCH", (
+                    f"expected REVISION_MISMATCH on stale revision: {eval_stale}"
+                )
+
+                assert run_cli(cli_bin, endpoint, token, epoch, "debug", "continue", bp_pause_id)["ok"]
+                time.sleep(0.12)
+                rev_post_bp = run_cli(cli_bin, endpoint, token, epoch, "observe")["data"]["sceneRevision"]
+                assert rev_post_bp == rev_pre_bp, (
+                    f"expected stopped=true L4 mutation to short-circuit click handler (rev {rev_pre_bp} vs {rev_post_bp})"
+                )
 
             # Loopback MCP endpoint check
             ssl_ctx = ssl.create_default_context()

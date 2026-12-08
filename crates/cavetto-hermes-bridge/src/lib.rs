@@ -116,7 +116,10 @@ pub struct HermesBridge {
 
 impl HermesBridge {
     pub fn new() -> Result<Self, String> {
-        Self::new_with_config(HermesRuntimeConfig::default())
+        Self::new_with_config(HermesRuntimeConfig {
+            enable_eval: cfg!(feature = "scope-debug"),
+            ..HermesRuntimeConfig::default()
+        })
     }
 
     pub fn new_with_config(config: HermesRuntimeConfig) -> Result<Self, String> {
@@ -1182,17 +1185,22 @@ mod tests {
         let ctrl = rt.debug_control_handle();
 
         let coord = std::thread::spawn(move || {
+            struct ResumeGuard(DebugControlHandle);
+            impl Drop for ResumeGuard {
+                fn drop(&mut self) {
+                    let _ = self.0.resume("continue");
+                }
+            }
             for _ in 0..100 {
                 if ctrl.is_paused() {
+                    let _guard = ResumeGuard(ctrl);
                     let ok_res = ctrl.eval_in_frame(0, "factor = 7").unwrap();
                     assert_eq!(ok_res["ok"], true, "mutable local edit failed: {ok_res}");
-                    assert_eq!(ok_res["value"]["value"], 7.0);
+                    assert_eq!(ok_res["value"]["value"].as_f64(), Some(7.0));
 
                     let bad_res = ctrl.eval_in_frame(0, "fixedVal = 99").unwrap();
                     assert_eq!(bad_res["ok"], false, "const reassignment must report exception");
                     assert!(bad_res["error"].as_str().is_some_and(|s| !s.is_empty()));
-
-                    ctrl.resume("continue").unwrap();
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));

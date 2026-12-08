@@ -52,6 +52,16 @@ def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *a
     return json.loads(out)
 
 
+def run_cli_allow_fail(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
+    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    if lease_epoch is not None:
+        cmd.extend(["--lease-epoch", str(lease_epoch)])
+    cmd.extend(args)
+    proc = subprocess.run(cmd, text=True, capture_output=True, timeout=25)
+    raw = (proc.stdout or proc.stderr or "{}").strip()
+    return json.loads(raw)
+
+
 def find_free_display() -> str:
     for d in range(85, 130):
         if not Path(f"/tmp/.X{d}-lock").exists():
@@ -306,17 +316,26 @@ def verify_single_target(
                         cont_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "continue", next_pause["pause_id"])
                         assert cont_res["ok"], f"debug continue failed: {cont_res}"
 
-                    # Also verify source breakpoint set -> dispatch trigger -> pause at breakpoint -> stack -> continue
+                    # Also verify source breakpoint set -> dispatch trigger -> pause at breakpoint -> L4 eval-frame -> continue
                     src_lines = bundle_path.read_text(encoding="utf-8", errors="ignore").splitlines()
                     bp_line = next(
                         (idx + 1 for idx, ln in enumerate(src_lines) if "function dispatchHostEvent(" in ln),
                         None,
                     )
                     assert bp_line is not None, f"Missing dispatchHostEvent in {bundle_path}"
+                    stop_bp_line = next(
+                        (
+                            idx + 1
+                            for idx in range(bp_line - 1, min(len(src_lines), bp_line + 15))
+                            if "if (stopped || !ev)" in src_lines[idx]
+                        ),
+                        bp_line + 1,
+                    )
                     rel_bp_file = str(bundle_path)
-                    bp_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "breakpoint", rel_bp_file, str(bp_line + 1))
+                    bp_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "breakpoint", rel_bp_file, str(stop_bp_line))
                     assert bp_res["ok"], f"debug breakpoint failed: {bp_res}"
                     bp_id = bp_res["data"]["breakpoint"]["breakpoint_id"]
+                    rev_pre_bp = run_cli(cli_bin, rpc_endpoint, token, epoch, "observe")["data"]["sceneRevision"]
                     act_bp = run_cli(cli_bin, rpc_endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "click")
                     assert act_bp["ok"], f"ui act before breakpoint pause failed: {act_bp}"
                     bp_pause = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "pause")
@@ -327,14 +346,41 @@ def verify_single_target(
                     bp_pause_id = bp_pause["data"]["pause"]["pause_id"]
                     bp_stack = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "stack", bp_pause_id)
                     assert len(bp_stack["data"]["pause"]["frames"]) >= 1
+
+                    # L4 paused-frame debugger eval (read -> in-place mutate -> const reject -> stale revision reject)
+                    eval_read = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped")
+                    assert eval_read["ok"] and eval_read["data"]["eval"]["ok"] is True, f"eval read failed: {eval_read}"
+                    assert eval_read["data"]["eval"]["value"].get("value") is False, f"expected stopped===false: {eval_read}"
+
+                    eval_mut = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped = true")
+                    assert eval_mut["ok"] and eval_mut["data"]["eval"]["ok"] is True, f"eval mutate failed: {eval_mut}"
+                    assert eval_mut["data"]["eval"]["value"].get("value") is True, f"expected stopped=true return: {eval_mut}"
+
+                    eval_const_err = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "list = []")
+                    assert eval_const_err["ok"] and eval_const_err["data"]["eval"]["ok"] is False, (
+                        f"const reassignment must return eval.ok=false: {eval_const_err}"
+                    )
+
+                    eval_stale = run_cli_allow_fail(
+                        cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped", "--revision", "rev-stale"
+                    )
+                    assert eval_stale.get("ok") is False and (eval_stale.get("error") or {}).get("code") == "REVISION_MISMATCH", (
+                        f"expected REVISION_MISMATCH on stale revision: {eval_stale}"
+                    )
+
                     bp_cont = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "continue", bp_pause_id)
                     assert bp_cont["ok"]
+                    time.sleep(0.12)
+                    rev_post_bp = run_cli(cli_bin, rpc_endpoint, token, epoch, "observe")["data"]["sceneRevision"]
+                    assert rev_post_bp == rev_pre_bp, (
+                        f"expected stopped=true L4 mutation to short-circuit click handler (rev {rev_pre_bp} vs {rev_post_bp})"
+                    )
 
                     debug_report = {
                         "target": tgt,
                         "pauseFrames": len(frames),
                         "stepPausedAgain": bool(next_pause),
-                        "breakpointLine": bp_line + 1,
+                        "breakpointLine": stop_bp_line,
                         "breakpointId": bp_id,
                         "breakpointFrames": len(bp_stack["data"]["pause"]["frames"]),
                         "breakpointTopFrame": {
@@ -343,6 +389,8 @@ def verify_single_target(
                             "line": bp_stack["data"]["pause"]["frames"][0].get("line"),
                             "scopeCount": len(bp_stack["data"]["pause"]["frames"][0].get("scopes", [])),
                         },
+                        "evalFrameVerified": True,
+                        "shortCircuitedByStopped": rev_post_bp == rev_pre_bp,
                     }
 
                 # 7. Capability registry + trace checks

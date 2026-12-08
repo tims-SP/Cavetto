@@ -212,6 +212,11 @@ pub enum JsCmd {
         source_url: String,
         reply: Sender<Result<String, String>>,
     },
+    SetBreakpoint {
+        file: String,
+        line: u32,
+        reply: Sender<Result<(), String>>,
+    },
 }
 
 pub struct LiveBridge {
@@ -520,6 +525,10 @@ impl LiveBridge {
                             }
                             let _ = reply.send(out);
                         }
+                        JsCmd::SetBreakpoint { file, line, reply } => {
+                            let res = rt.bridge().set_breakpoint(&file, line).map(|_| ());
+                            let _ = reply.send(res);
+                        }
                     }
                 }
             })
@@ -744,6 +753,22 @@ impl HostDriver for LiveBridge {
             }
         }
         Ok(None)
+    }
+
+    fn set_breakpoint(&self, file: &str, line: u32) -> Result<(), String> {
+        if !HermesBridge::debugger_is_supported() {
+            return Err("UNSUPPORTED_CAPABILITY: scope-debug feature not enabled".into());
+        }
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::SetBreakpoint {
+                file: file.to_string(),
+                line,
+                reply: tx,
+            })
+            .map_err(|_| "hermes worker unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "set_breakpoint timed out".to_string())?
     }
 
     fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {

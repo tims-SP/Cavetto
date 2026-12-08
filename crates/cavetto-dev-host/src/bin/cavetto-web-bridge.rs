@@ -529,8 +529,22 @@ impl HostDriver for WebProxyHostDriver {
             .unwrap_or_else(|| res.to_string()))
     }
 
-    fn debugger_eval_in_frame(&self, _frame_index: u32, _expression: &str) -> Result<Value, String> {
-        Err("UNSUPPORTED_CAPABILITY: paused-frame debugger eval on Web Hermes Worker requires rebuilding hermes.wasm with em++ (hermes_wasm_bridge.cpp L4 ready)".into())
+    fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
+        if !self.hermes_debug_available {
+            return Err("UNSUPPORTED_CAPABILITY: Hermes WASM debugger artifacts missing".into());
+        }
+        let data = self.queue_and_wait(
+            "debug_eval_frame",
+            json!({ "frameIndex": frame_index, "expression": expression }),
+            Duration::from_secs(10),
+        )?;
+        if let Some(paused) = data.get("paused").filter(|v| !v.is_null()) {
+            let (lock, cv) = &*self.shared;
+            let mut g = lock.lock();
+            g.active_pause = Some(paused.clone());
+            cv.notify_all();
+        }
+        Ok(data.get("evalResult").cloned().unwrap_or(data))
     }
 
     fn poll_recording_events(&self) -> Vec<Value> {
@@ -782,11 +796,79 @@ async fn handle_web_conn(
 
     if method == "GET" && path_only == "/bundle.hbc" {
         let req_bundle = query_param(&raw_path, "bundle");
-        match resolve_bundle_source(&web_root, &bundle_path, req_bundle.as_deref())
-            .and_then(|src| compile_bundle_to_hbc(&web_root, &src, &shared))
-        {
-            Ok(bytes) => send_response(&mut stream, "200 OK", "application/octet-stream", &bytes, coop_coep, "").await,
-            Err(e) => send_response(&mut stream, "500 Internal Server Error", "text/plain", e.as_bytes(), coop_coep, "").await,
+        match resolve_bundle_source(&web_root, &bundle_path, req_bundle.as_deref()) {
+            Ok(src) => {
+                let web_root_abs = fs::canonicalize(&web_root).unwrap_or_else(|_| web_root.clone());
+                let canon_src = fs::canonicalize(&src).unwrap_or_else(|_| src.clone());
+                let rel_url = canon_src
+                    .strip_prefix(&web_root_abs)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| src.to_string_lossy().replace('\\', "/"));
+                let is_hbc = src.extension().is_some_and(|e| e.eq_ignore_ascii_case("hbc"));
+                if hermes_debug_available && !is_hbc {
+                    match fs::read(&src) {
+                        Ok(bytes) => {
+                            let hdr = format!("X-Cavetto-Source-Url: {rel_url}\r\n");
+                            send_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/javascript; charset=utf-8",
+                                &bytes,
+                                coop_coep,
+                                &hdr,
+                            )
+                            .await;
+                        }
+                        Err(e) => {
+                            send_response(
+                                &mut stream,
+                                "500 Internal Server Error",
+                                "text/plain",
+                                e.to_string().as_bytes(),
+                                coop_coep,
+                                "",
+                            )
+                            .await;
+                        }
+                    }
+                } else {
+                    match compile_bundle_to_hbc(&web_root, &src, &shared) {
+                        Ok(bytes) => {
+                            send_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/octet-stream",
+                                &bytes,
+                                coop_coep,
+                                "",
+                            )
+                            .await
+                        }
+                        Err(e) => {
+                            send_response(
+                                &mut stream,
+                                "500 Internal Server Error",
+                                "text/plain",
+                                e.as_bytes(),
+                                coop_coep,
+                                "",
+                            )
+                            .await
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                send_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    "text/plain",
+                    e.as_bytes(),
+                    coop_coep,
+                    "",
+                )
+                .await
+            }
         }
         return;
     }

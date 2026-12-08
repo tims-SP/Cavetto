@@ -10,7 +10,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 - **Domains:** 11
 - **Components:** 26 (26 existing, 0 planned)
 - **Contracts:** 37
-- **Features:** 63 total — Development: `63` implemented, `0` in_progress, `0` not_started, `0` blocked | Verification: `61` verified, `2` partial, `0` not_verified, `0` regressed
+- **Features:** 63 total — Development: `63` implemented, `0` in_progress, `0` not_started, `0` blocked | Verification: `62` verified, `1` partial, `0` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -65,7 +65,7 @@ Development sessions, generation leases, bounded object inspection, framework in
 | `FTR-DEV-006` | Motion Graph Inspection & MotionSpec Evaluator (M3/M5) | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME`, `CMP-MOTION-ENGINE` |
 | `FTR-DEV-007` | Deterministic Recording & Time-Travel Replay | Deterministic Recording & Time Travel | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-FRM-001`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-TST-002` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
 | `FTR-DEV-008` | First-Party Redux Toolkit State Adapter | First-Party Application State Adapter | `accepted` | `implemented` | `verified` | — | `FTR-DEV-004`, `FTR-OBS-001`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-REDUX-DEVTOOLS-ADAPTER`, `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-009` | Live Development & Runtime Intervention | Live Development & Runtime Intervention | `accepted` | `implemented` | `partial` | — | `FTR-DEV-001`, `FTR-DEV-002`, `FTR-DEV-004`, `FTR-TST-001`, `FTR-TST-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
+| `FTR-DEV-009` | Live Development & Runtime Intervention | Live Development & Runtime Intervention | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-DEV-002`, `FTR-DEV-004`, `FTR-TST-001`, `FTR-TST-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
 | `FTR-DEV-010` | Application Update Protocol | Application Update Protocol | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-FRM-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-APP-UPDATE-MANAGER`, `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
 
 ### DOM-TST — [Test Control & Scenario](domains/test-control.md)

@@ -32,7 +32,7 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: Live Development 
 - `FTR-DEV-005`: Pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` scope inspection, pause/step control, and source mapping (`D0`, `D8`, `RD0–RD5`).
 
 ### Live Development & Runtime Intervention
-- `FTR-DEV-009`: Live Session debugging and typed Runtime Intervention, including Provider-declared edits, Store Action dispatch and live Session-scoped Fixture/Dependency overrides. Hermes local-variable writes remain engine-gated.
+- `FTR-DEV-009`: Live Session debugging and typed Runtime Intervention, including Provider-declared edits, Store Action dispatch, live Session-scoped Fixture/Dependency overrides, and L4 paused-frame local-variable inspection/mutation under pause, generation, and code-revision locks (verified on `scope-debug` Native and Hermes WASM Worker builds).
 
 ### Application Update Protocol
 - `FTR-DEV-010`: Immutable Artifact identity, reliable Full Reload, framework-specific Refresh/Module HMR transactions, Code/Module Revision tracking and safe recovery.

@@ -38,16 +38,31 @@ function clearAllTimers() {
   activeTimers.clear();
 }
 
-function evalHbcInVm(handle, hbcBytes) {
-  const ptr = hermesMod._malloc(hbcBytes.length);
-  hermesMod.HEAPU8.set(hbcBytes, ptr);
+function evalHbcInVm(handle, payload) {
+  const bytes = payload && payload.bytes ? payload.bytes : payload;
+  const sourceUrl = (payload && payload.sourceUrl) || "<cavetto-wasm-js>";
+  const isHbc =
+    bytes.length >= 4 &&
+    bytes[0] === 0xc6 &&
+    bytes[1] === 0x1f &&
+    bytes[2] === 0xbc &&
+    bytes[3] === 0x03;
+  const ptr = hermesMod._malloc(bytes.length);
+  hermesMod.HEAPU8.set(bytes, ptr);
   try {
-    const raw = hermesMod.ccall(
-      "cavetto_hermes_wasm_eval_hbc",
-      "string",
-      ["number", "number", "number"],
-      [handle, ptr, hbcBytes.length]
-    );
+    const raw = isHbc
+      ? hermesMod.ccall(
+          "cavetto_hermes_wasm_eval_hbc",
+          "string",
+          ["number", "number", "number"],
+          [handle, ptr, bytes.length]
+        )
+      : hermesMod.ccall(
+          "cavetto_hermes_wasm_eval_source",
+          "string",
+          ["number", "number", "number", "string"],
+          [handle, ptr, bytes.length, sourceUrl]
+        );
     return JSON.parse(raw);
   } finally {
     hermesMod._free(ptr);
@@ -214,7 +229,11 @@ async function fetchHbcBytes(url) {
     const body = await resp.text().catch(() => "");
     throw new Error(`HTTP ${resp.status} loading ${url}: ${body}`);
   }
-  return new Uint8Array(await resp.arrayBuffer());
+  const sourceUrl = resp.headers.get("X-Cavetto-Source-Url") || "";
+  return {
+    bytes: new Uint8Array(await resp.arrayBuffer()),
+    sourceUrl,
+  };
 }
 
 async function createAndBootVm(bundleUrl) {
@@ -228,7 +247,7 @@ async function createAndBootVm(bundleUrl) {
     "cavetto_hermes_wasm_create",
     "number",
     ["number", "number", "number", "number"],
-    [0, 0, 0, 0]
+    [0, 0, 1, 0]
   );
   hermesMod.ccall("cavetto_hermes_wasm_debugger_set_mode", null, ["number", "number"], [vmHandle, 1]);
 

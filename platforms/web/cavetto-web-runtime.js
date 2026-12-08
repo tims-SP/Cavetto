@@ -1238,6 +1238,42 @@ async function handleBridgeCommand(cmd) {
       Atomics.store(ctrlI32, 0, 1);
       Atomics.notify(ctrlI32, 0, 1);
       data = await settlement;
+    } else if (cmd_type === "debug_eval_frame") {
+      if (!latestActivePause) {
+        throw new Error("runtime is not currently paused");
+      }
+      const frameIndex = Number(payload?.frameIndex ?? 0);
+      const expression = String(payload?.expression || "");
+      const action = `eval:${frameIndex}:${expression}`;
+      lastResumeAction = action;
+      const settlement = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (activeResumeWaiter?.resolve === resolve) activeResumeWaiter = null;
+          reject(new Error(`Timed out waiting for debug_eval_frame (${frameIndex})`));
+        }, 10000);
+        activeResumeWaiter = { resolve, reject, timer };
+      });
+      const encoded = textEncoder.encode(action);
+      if (encoded.length > 4032) {
+        clearTimeout(activeResumeWaiter?.timer);
+        activeResumeWaiter = null;
+        throw new Error("eval expression exceeds 4032-byte Atomics buffer");
+      }
+      sharedU8.set(encoded, 64);
+      Atomics.store(ctrlI32, 1, encoded.length);
+      Atomics.store(ctrlI32, 0, 1);
+      Atomics.notify(ctrlI32, 0, 1);
+      const settled = await settlement;
+      const pausedSnap = settled?.paused || latestActivePause;
+      const evalResult = pausedSnap?.evalResult || {
+        ok: false,
+        error: "Hermes WASM didPause did not attach evalResult",
+        snapshot: pausedSnap || { reason: "eval_complete", frames: [] },
+      };
+      data = {
+        evalResult,
+        paused: pausedSnap,
+      };
     } else if (cmd_type === "capture_canvas") {
       const pngBase64 = await captureCanvasPngBase64();
       data = { pngBase64, frameSeq: latestFrameSeq };

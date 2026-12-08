@@ -4042,12 +4042,12 @@
       "title": "Live Development & Runtime Intervention",
       "domain": "DOM-DEV",
       "capability": "Live Development & Runtime Intervention",
-      "summary": "Interactive debugging of normally running applications plus typed, scoped and evidence-backed Provider/Store edits, Session/Test Run Fixtures and dependency interventions. Local-variable writes remain gated on pinned-Hermes proof; no generic state setter or arbitrary code evaluation is introduced.",
+      "summary": "Interactive debugging of normally running applications plus typed, scoped and evidence-backed Provider/Store edits, Session/Test Run Fixtures, dependency interventions, and L4 paused-frame local-variable inspection/mutation under pause, generation, and code-revision locks; no generic state setter or arbitrary unpaused evaluation is introduced.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "implemented",
-        "verification": "partial"
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4089,15 +4089,16 @@
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
       "verified_by": [
+        "crates/cavetto-hermes-bridge/src/lib.rs",
         "crates/cavetto-dev-runtime/src/lib.rs",
         "tests/ts/run-live-intervention-and-replay-e2e.ts",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "L0-L3 verified live on Native GPUI & Chrome WASM Worker; L4 paused-frame eval implemented in DevRuntimeCore + hermes_shim.cc/hermes_wasm_bridge.cpp, linkage partial pending scope-debug Hermes archive & em++ WASM rebuild"
+        "L0-L4 verified end-to-end on BOTH Native Linux GPUI (--features scope-debug with pinned Hermes v99 HERMES_ENABLE_DEBUGGER=true archive + Xvfb E2E) AND Chrome WebGL2 WASM Worker (em++ hermes.wasm sha256:e9ae17e9 + BCProviderFromSrc eval_source + WebProxyHostDriver::debugger_eval_in_frame): paused-frame debug.eval_frame mutates local variables in-place, rejects const reassignment and stale expectedCodeRevision (REVISION_MISMATCH), and passes cargo test -p cavetto-hermes-bridge --features scope-debug (7/7), run-xvfb-e2e.py --expect-scope-debug, and run-web-chrome-e2e.py."
       ],
-      "platforms": "Interactive development capabilities are reported per target/profile. Hermes local-variable write support is experimental and not implied."
+      "platforms": "Interactive development capabilities are reported honestly per target/profile via session.capabilities (L4 debug.eval_frame active on scope-debug Native & debugger-enabled Web WASM Worker builds; UNSUPPORTED_CAPABILITY on vanilla builds)."
     },
     {
       "id": "FTR-DEV-010",
