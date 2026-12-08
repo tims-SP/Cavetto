@@ -20,6 +20,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | Document | Authority & Role | Implementation Status |
 |---|---|---|
 | [`DEVTOOLS_ARCHITECTURE.md`](DEVTOOLS_ARCHITECTURE.md) | Top-level architecture for the four-framework runtime and Agent-driven GUI development | Accepted design direction; implementation tracked separately |
+| [`CAVETTO_APP_TYPESCRIPT_TOOLING_DESIGN.md`](CAVETTO_APP_TYPESCRIPT_TOOLING_DESIGN.md) | Optional first-party TypeScript 6 analysis module inside Cavetto App, precompiled to HBC and executed by Hermes Lean | Current approved direction; implementation not started |
 | [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md) | Unified Agent control plane integrating source/build artifact activation, UI, inspection, debugging, Motion, Test Control, Scenario, Trace, and Evidence | Proposed integration architecture; implementation remains tracked by existing features and subsystem plans |
 | [`BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md`](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) | Product direction for first-party foundation applications, reusable implementations, provider-exposed capabilities, and internal application composition | Planning and architecture; implementation tracked separately |
 | [`APPLICATION_ECOSYSTEM_ARCHITECTURE.md`](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) | In-program application identity, dependencies, Feature/Model contracts, provider-owned Operations and Surfaces, resources, and composition | Architecture proposal; implementation not implied |

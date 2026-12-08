@@ -18,6 +18,14 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 3. **Design System P1/P2 Clean-Break Alignment (Implemented & Verified):** Authored [`VISUAL_LANGUAGE.md`](../design-system/VISUAL_LANGUAGE.md), [`TOKENS.md`](../design-system/TOKENS.md), and [`INTERACTION_MODEL.md`](../design-system/INTERACTION_MODEL.md); clean-break replaced Slate/Blue defaults in [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) and [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs); wired minimal `FocusScope`/`Focusable`/`Tab`/`Esc` restoration in [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) and [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) with reserved directional-focus attribute slots.
 4. **Frozen / Deferred Workstreams:** `DOM-ECO` (narrowed to first-party shared capabilities + bounded `Surface`/`Operation` contracts; third-party package manager/untrusted hot-loading removed/deferred to separate VM/process isolation; gated on freezing `DOM-CAP` filesystem/credential/background-task contracts) and `TV` (Android TV / tvOS).
 
+### Cavetto App — Optional TypeScript Analysis Module (Current Direction)
+
+See [Cavetto App — TypeScript Analysis Module Design](../CAVETTO_APP_TYPESCRIPT_TOOLING_DESIGN.md).
+
+The TypeScript checker is an optional internal tool module of the Cavetto App foundation application, not a third-party plugin or a new application-installation system. The pinned TypeScript 6 Compiler API is bundled into HBC v99 and executed by a dedicated Hermes Lean worker. Multi-file project checks use an in-memory CompilerHost; source files are compiler input data, not JavaScript passed to Hermes source evaluation. The existing Hermes bridge `eval_hbc()` and `call_global()` interfaces are the planned execution boundary. Hermes upstream changes, Full VM, Node.js on device, and TypeScript semantics in Rust are explicitly out of scope.
+
+This is the current scoped plan for this module. Do not apply unrelated package-manager or third-party hot-loading restrictions from the broader application-ecosystem proposal to this first-party Cavetto App resource.
+
 ### GPUI Rendering & Visual Effects (DOM-SCN)
 
 See [Cavetto Rendering Capability & Visual Effects Roadmap](../RENDERING_CAPABILITY_ROADMAP.md).
