@@ -54,6 +54,8 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md`](MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) | Motion Engine/DevTools implementation phases, architecture stress tests, and acceptance gates |
 | [`HOST_CAPABILITY_AND_MOTION_AUDIT.md`](HOST_CAPABILITY_AND_MOTION_AUDIT.md) | Unified pinned Zed `v1.30.2` capability matrix (`Rendering P0.1/P0.6` + `Motion M0`) |
 | [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) | Source/API feasibility report for Hermes scope debugging |
+| [`HERMES_RUNTIME_MAINTENANCE_PLAN.md`](HERMES_RUNTIME_MAINTENANCE_PLAN.md) | Cavetto-owned Hermes Engine Sys, minimal Runtime, six-platform build/host boundaries, and staged migration plan | Accepted plan; P0 complete, P1–P5 not implemented |
+| [`HERMES_RUNTIME_P0_BASELINE.md`](HERMES_RUNTIME_P0_BASELINE.md) | Source-pinned P0 audit of Hermes commits, Native/Web builds, artifacts, targets, Runtime behavior, and CI evidence | Audit complete; Native full-matrix verification remains unverified |
 | [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for Hermes scope-capture proof |
 
 | [BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md](BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md) | Browser-native JS vs Hermes WASM differential tests and T5 extreme/limit testing, extending FTR-PLT-004 |
