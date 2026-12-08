@@ -3,6 +3,7 @@
 - **Status:** Accepted architectural design (amended for unified Capability Registry & Dynamic Permission Framework)
 - **Authority:** Normative constraint for application-facing platform, host, and network capability access
 - **Scope:** TS/JS access to operating-system, device, browser-host, and network capabilities
+- **Parent architecture:** [Cavetto Platform Integration Architecture](./PLATFORM_INTEGRATION_ARCHITECTURE.md)
 - **Related architecture:** [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md)
 
 ## 1. Decision
@@ -26,6 +27,10 @@ It works alongside—without replacing—the runtime's other bounded shared cont
 - The Cavetto GPUI Host Renderer and the UI-level abstractions GPUI needs for windows, layout, focus, input, and rendering.
 - The minimum Rust/JS bridge transport, typed message envelopes, thread-affinity rules, handle ownership, cancellation, and resource-release mechanics.
 - Internal Agent Runtime, Test Control, inspection, trace, and evidence protocols that serve their own bounded responsibilities.
+
+### 2.1 Relationship to Platform Integration Architecture
+
+[PLATFORM_INTEGRATION_ARCHITECTURE.md](./PLATFORM_INTEGRATION_ARCHITECTURE.md) defines the cross-platform Provider composition, runtime feature resolution, Environment observation and bounded-delivery architecture. This document remains the authoritative contract for **application-facing capability admission and authorization**. The Environment Service must not create a second permission registry or expose an application bypass around the Capability Registry. Platform Providers supply native facts and OS authorization observations; this document's existing Dynamic Permission Engine remains the sole owner of Cavetto application grants.
 
 ## 3. Host API & Capability Registry model
 
@@ -122,6 +127,21 @@ The native host/OS/browser remains responsible for OS-level prompting, one-time/
 ### 7.5 Network Gateway integration
 
 HTTP/HTTPS application egress is governed by [Network Gateway Design](./NETWORK_GATEWAY_DESIGN.md) and is registered as a first-class capability in the `Capability Registry`, enforcing default-deny URL scopes, redirect re-authorization, loopback/private-network isolation (protecting the local Agent control port), and body-stream handle limits through the Permission Engine.
+
+### 7.6 OS Permission Provider boundary
+
+Platform-specific OS permission operations are implemented by typed OS Permission Providers behind the existing capability backends. They may query native status, request permission, observe revocation/scope changes, or direct the user to system settings only where the host supports those operations. They do not own a second grant store or permission state machine.
+
+Keep these facts separate:
+
+- Cavetto application authorization, evaluated and persisted by the Dynamic Permission Engine.
+- Native OS/browser authorization, observed and requested through the relevant host Provider.
+- Deployment readiness, including entitlements, manifest declarations, signing requirements and browser policy.
+- Resource availability, reported by the resource-owning Provider.
+
+Do not force native states such as limited, selected-resource, one-time, foreground-only, restricted, permanently denied, or unqueryable into a lossy application-level Boolean. Preserve these details as a typed OS authorization observation and retain native diagnostics. If status cannot be queried, report Unknown rather than Granted. Static deployment requirements that cannot be satisfied by a runtime prompt must be reported as deployment diagnostics.
+
+The existing application permission states remain authoritative for Cavetto grants. OS changes are delivered to the Dynamic Permission Engine through the owner-thread/lifecycle-safe path; revocation or scope reduction invalidates associated resource handles according to the domain contract. Test overrides carry explicit intervention provenance and do not change real OS authorization or bypass OS security.
 
 ## 8. Implementation and verification requirements
 
