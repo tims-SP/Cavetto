@@ -4,11 +4,12 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session lifecycle, App Generation and Observer/Controller/Owner lease governance, bounded Object Inspection, framework inspection adapters, Application Debug Providers with watch/diff, Hermes scope debugging where feasible, and the planned Deterministic Recording/Replay and Coverage query services. First-party Redux state observation is an adapter into these services. The Motion Engine itself belongs to Cavetto Runtime, not Dev Runtime.
+Owns the Cavetto Dev Runtime service used by Cavetto DevTools: Live Development Sessions, App Generation/Code Revision identity, Observer/Controller/Owner lease governance, bounded inspection, framework/application Debug Providers, Hermes scope debugging where supported, typed Runtime Interventions, application Artifact updates, deterministic Recording/Replay and Coverage queries. First-party Redux state observation/edit dispatch is an adapter into these services. Test Runs attach to a Development Session rather than owning another Runtime. The Motion Engine itself belongs to Cavetto Runtime, not Dev Runtime.
 
 ## 2. Explicit Non-Goals
 
-- Does **not** expose arbitrary JS/Rust code evaluation, arbitrary heap serialization, or generic state setters.
+- Does **not** expose arbitrary JS/Rust code evaluation, arbitrary heap serialization, arbitrary heap mutation, or generic state setters.
+- Does **not** promise writable Hermes locals or arbitrary live function replacement; those require exact pinned-engine feasibility proof.
 - Does **not** integrate third-party DevTools (Svelte/Solid/Vue/React DevTools, CDP, browser inspector servers).
 - Does **not** claim active local-variable visibility for a VM/HBC build or target whose debugger capability has not been verified.
 
@@ -30,6 +31,12 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session life
 ### Execution Scope Debugging
 - `FTR-DEV-005`: Pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` scope inspection, pause/step control, and source mapping (`D0`, `D8`, `RD0–RD5`).
 
+### Live Development & Runtime Intervention
+- `FTR-DEV-008`: Live Session debugging and typed Runtime Intervention, including Provider-declared edits, Store Action dispatch and live Session-scoped Fixture/Dependency overrides. Hermes local-variable writes remain engine-gated.
+
+### Application Update Protocol
+- `FTR-DEV-009`: Immutable Artifact identity, reliable Full Reload, framework-specific Refresh/Module HMR transactions, Code/Module Revision tracking and safe recovery.
+
 ### Deterministic Recording & Time Travel
 - `FTR-DEV-006`: Deterministic Recording, Replay Target orchestration, logical historical cursors, first-divergence reporting and Branch Replay (planned; see the Recording/Replay design).
 
@@ -39,6 +46,8 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: live session life
 ## 4. Authoritative Contracts & References
 
 - [`DEV_RUNTIME_DESIGN.md`](../../DEV_RUNTIME_DESIGN.md)
+- [`LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md`](../../LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- [`DEBUG_FIRST_TESTING_STANDARD.md`](../../DEBUG_FIRST_TESTING_STANDARD.md)
 - [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](../../DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
 - [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
 - [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](../../DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)
