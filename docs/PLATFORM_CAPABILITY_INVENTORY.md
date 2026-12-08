@@ -2,6 +2,7 @@
 
 - **Status:** Accepted capability inventory for unified Capability Registry integration
 - **Authority:** Scope/navigation aid for host capability implementations behind the Rust Capability Registry
+- **Provider architecture:** [Cavetto Platform Integration Architecture](./PLATFORM_INTEGRATION_ARCHITECTURE.md)
 - **Related decision:** [Host-First Platform API & Capability Authorization Design](./PLATFORM_NATIVE_API_DESIGN.md)
 
 ## 1. Purpose and interpretation
@@ -9,6 +10,8 @@
 This document records platform capability areas integrated into or evaluated for the GPUI Runtime `Capability Registry` and `Dynamic Permission Framework`.
 
 Under the Linux-first full-stack execution plan, capabilities available on the active host (such as the `Cavetto Network Gateway`, application/file storage, secure credentials, clipboard, notifications, OS/shell integration, and environment/platform health) are registered in the `Capability Registry`, governed by the dynamic permission engine, and backed by genuine Linux host APIs. Capabilities requiring hardware or OS services absent on a target (such as camera, microphone, BLE, NFC, or biometrics on a headless Linux VM) MUST still be modeled cleanly in the registry and explicitly report `unsupported` with factual diagnostics—never mocked as fake successes.
+
+This inventory describes **capability areas and target support**, not the Provider interface or platform composition mechanism. Provider registration, OS/API resolution, domain isolation, Environment observation, permission-provider coordination, and bounded data delivery are governed by [PLATFORM_INTEGRATION_ARCHITECTURE.md](./PLATFORM_INTEGRATION_ARCHITECTURE.md). A target matrix entry is not proof that a concrete Provider or device path is implemented and verified.
 
 ## 2. Decision status
 
@@ -73,6 +76,16 @@ Do not assume a camera session, audio stream, file descriptor, browser stream, B
 Cancellation means the local operation is asked to stop; it does not imply that an external side effect was rolled back.
 
 ### 3.4 Diagnostics and support claims
+
+
+### 3.5 Provider modularity and platform evolution
+
+- One platform may assemble multiple Providers for different API families or host services; a domain may have multiple Providers or partial implementations.
+- OS release differences belong inside the Provider that owns the affected external API. Do not create complete per-release platform adapters.
+- New hardware domains receive their own typed domain contracts. Do not add unrelated hardware-specific fields to existing Window, Display, or Environment structures.
+- Provider support, current availability, authorization and observation freshness remain separate facts.
+- Provider composition and fallback must be explicit and source-attributed. Do not use silent last-writer-wins merging.
+- Provider callbacks use bounded handoff and never mutate GPUI or application state from arbitrary OS callback threads.
 
 A target support matrix is evidence documentation, not an application-facing capability registry. It should identify:
 
