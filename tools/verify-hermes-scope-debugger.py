@@ -52,10 +52,11 @@ def main() -> int:
 
     hermes_lib = None
     for preferred in (
+        sys_dir / "lib" / "libhermesvm_a.a",
+        sys_dir / "linux-static" / "libhermesvm_a.a",
         sys_dir / "lib" / "libhermesvmlean_a.a",
         sys_dir / "linux-static" / "libhermesvmlean_a.a",
         sys_dir / "lib" / "libhermesvm_lean.a",
-        sys_dir / "lib" / "libhermesvm_a.a",
     ):
         if preferred.exists():
             hermes_lib = preferred

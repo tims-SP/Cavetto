@@ -8,22 +8,10 @@ fn main() {
     let hermesc = env::var("DEP_HERMES_LEAN_HERMESC_PATH")
         .expect("hermes-lean-sys must export the matching hermesc path");
     let scope_debug = env::var_os("CARGO_FEATURE_SCOPE_DEBUG").is_some();
-    let (vm_archive_path, engine_digest) = if scope_debug {
-        (
-            env::var("DEP_HERMES_LEAN_ARCHIVE")
-                .expect("hermes-lean-sys must export full archive path"),
-            env::var("DEP_HERMES_LEAN_ENGINE_DIGEST")
-                .expect("hermes-lean-sys must export full engine digest"),
-        )
-    } else {
-        let arch = env::var("DEP_HERMES_LEAN_LEAN_ARCHIVE")
-            .or_else(|_| env::var("DEP_HERMES_LEAN_ARCHIVE"))
-            .expect("hermes-lean-sys must export lean archive path");
-        let dig = env::var("DEP_HERMES_LEAN_LEAN_ENGINE_DIGEST")
-            .or_else(|_| env::var("DEP_HERMES_LEAN_ENGINE_DIGEST"))
-            .expect("hermes-lean-sys must export lean engine digest");
-        (arch, dig)
-    };
+    let vm_archive_path = env::var("DEP_HERMES_LEAN_ARCHIVE")
+        .expect("hermes-lean-sys must export full archive path");
+    let engine_digest = env::var("DEP_HERMES_LEAN_ENGINE_DIGEST")
+        .expect("hermes-lean-sys must export full engine digest");
     let vm_stem_raw = PathBuf::from(&vm_archive_path)
         .file_stem()
         .and_then(|s| s.to_str())

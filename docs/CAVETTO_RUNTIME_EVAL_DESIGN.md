@@ -1,0 +1,92 @@
+# Cavetto Runtime — Dynamic Eval & Execution Boundary Design
+
+- **Status:** Frozen Runtime Boundary; Native (`cavetto-hermes-bridge`) and Web (`hermes_wasm_bridge.cpp` / `build_hermes_wasm.py` / `cavetto-hermes-eval-worker.js`) interfaces updated; CI Full-VM re-baselining & WASM rebuild pending verification in target environments.
+- **Product owner:** Cavetto Runtime (`DOM-FRM`).
+- **Runtime:** Full Hermes VM (`expo/ibex` v5 / upstream `d412d3bd`, `HBC v99` + on-device JS compiler across all 6 targets).
+- **Scope authority:** This document freezes the authoritative **Cavetto Runtime** `eval` boundary. Upper-layer products, TypeScript compiler tooling, resource download/caching, and UI presentation are explicitly out of scope and frozen out of this deliverable.
+
+## 1. Purpose and Frozen Boundary
+
+Cavetto Runtime provides a unified, deterministic Hermes execution substrate across all six targets (`Linux`, `macOS`, `Windows`, `iOS`, `Android`, and `Web`). While precompiled `HBC v99` remains the standard production UI bundle format, Cavetto Runtime also exposes a bounded, host-controlled `eval_source` capability for dynamic JavaScript evaluation (for example, to support future upper-layer developer tools, scripting, or optional TypeScript analysis modules without building a second JS runtime).
+
+**What this design covers (Cavetto Runtime core only):**
+
+1. **Full Hermes VM across all 6 targets**: Native links `DEP_HERMES_LEAN_ARCHIVE` unconditionally (`crates/cavetto-hermes-bridge/build.rs`), and Web builds `hermesvm_a` (`tools/bench/build_hermes_wasm.py`) with `_cavetto_hermes_wasm_eval_source` exported (`platforms/web/hermes-wasm/hermes_wasm_bridge.cpp`).
+2. **Explicit separation between host `eval_source()` and JS `eval()`**: `eval_source()` is always available to the Rust/WASM host via Full Hermes VM, whereas JS-internal `eval()` / `new Function()` (`RuntimeConfig::withEnableEval`) remains **`false` by default** and is only configurable on isolated eval instances.
+3. **Two-tier host-binding isolation**: `SceneRuntime` (UI/Scene thread) retains UI/Scene mutation and Capability bindings; isolated `EvalRuntime` / `EvalWorker` (Native) and `cavetto-hermes-eval-worker.js` (`isolated = true` on Web) receive **only** base runtime shims (`console`, `performance.now`, `queueMicrotask`, bounded `setTimeout`/`clearTimeout`, `cavettoVmProof`) and **zero** UI, Scene, Inspector, or Capability Gateway globals.
+4. **Explicit resource and timeout bounds**: Configurable GC heap limits (`init_heap_mb`, `max_heap_mb`), source byte caps (`max_source_bytes`), and honest platform-specific timeout semantics.
+
+**What is explicitly frozen out (upper layer / non-goals):**
+
+- Any user-facing application shell (`Cavetto App` is retired/prohibited by `PROJECT_NAMING_AND_REBRANDING_PLAN.md`; the main user-facing product is `Cavetto`).
+- Any TypeScript compiler bundling (`@typescript/typescript6`), `CompilerHost`, `lib.*.d.ts` packaging, or TypeScript analysis dispatcher.
+- Any remote download, optional-resource cache lifecycle, manifest distribution server, or file-picker UI.
+- Any `DOM-ECO` package manager, plugin system, or DevTools / Dev Runtime RPC endpoint (`cavetto-dev-runtime` / `cavetto-dev-mcp`).
+- Any upstream modification to `facebook/hermes`.
+
+## 2. Runtime Topology & Two-Tier Isolation
+
+Cavetto Runtime separates **UI/Scene execution** from **isolated dynamic eval execution**:
+
+| Dimension | `SceneRuntime` (UI / Scene Host) | Isolated Eval (`EvalRuntime` / `EvalWorker` / Web Eval Worker) |
+|---|---|---|
+| **Native Entry** | [`SceneRuntime`](../crates/cavetto-hermes-bridge/src/lib.rs) | [`EvalRuntime`](../crates/cavetto-hermes-bridge/src/lib.rs) / [`EvalWorker`](../crates/cavetto-hermes-bridge/src/lib.rs) |
+| **Web WASM Entry** | [`cavetto-hermes-worker.js`](../platforms/web/cavetto-hermes-worker.js) (`isolated = 0`) | [`cavetto-hermes-eval-worker.js`](../platforms/web/cavetto-hermes-eval-worker.js) (`isolated = 1`) |
+| **Thread / Worker** | UI / Scene owner thread (`!Send + !Sync`) | Dedicated worker thread (`cavetto-eval-worker`) or dedicated Web Worker |
+| **VM Engine** | Full Hermes VM (`HBC v99` + `eval_source`) | Full Hermes VM (`HBC v99` + `eval_source`) |
+| **`withEnableEval`** | Always `false` | `false` by default; configurable per instance by host (`enable_eval`) |
+| **UI / Capability Globals** | `cavettoEmit`, `cavettoEmitBinary`, `requestAnimationFrame`, `__cavettoInspectorPublish`, `__cavettoCapabilityCall`, `cavettoResetHostScene` | **None** (strictly omitted at C++/WASM binding time) |
+| **Base Runtime Shims** | `console`, `performance.now`, `queueMicrotask`, `setTimeout`/`clearTimeout`, `cavettoVmProof` | `console`, `performance.now`, `queueMicrotask`, `setTimeout`/`clearTimeout`, `cavettoVmProof` |
+
+### 2.1 Why base shims are decoupled from `install_mutation_sink`
+
+Previously, [`hermes_shim.cc`](../crates/cavetto-hermes-bridge/src/hermes_shim.cc) installed `console`, `performance`, `queueMicrotask`, and `setTimeout` only inside `cavetto_hermes_install_mutation_sink`, and [`hermes_wasm_bridge.cpp`](../platforms/web/hermes-wasm/hermes_wasm_bridge.cpp) installed `cavettoEmit` and `__cavettoCapabilityCall` unconditionally in `cavetto_hermes_wasm_create`.
+
+Both bridges now separate base runtime shims from UI/Scene/Capability bindings:
+
+- **Native:** `cavetto_hermes_install_runtime_shims` installs only base shims (`console`, `performance.now`, `queueMicrotask`, `setTimeout`/`clearTimeout`, `cavettoVmProof`), while `cavetto_hermes_install_mutation_sink` adds `cavettoEmit`, `cavettoEmitBinary`, `requestAnimationFrame`, and calls the shared base-shim helper.
+- **Web WASM:** `cavetto_hermes_wasm_create(init_heap_mb, max_heap_mb, enable_eval, isolated)` skips `self`/`window`, `cavettoEmit`, `cavettoEmitBinary`, `__cavettoInspectorPublish`, `__cavettoCapabilityCall`, `requestAnimationFrame`, `__cavettoAsyncDone`, and `cavettoResetHostScene` whenever `isolated != 0`.
+
+## 3. Native and Web Interface Contracts
+
+### 3.1 Native (`crates/cavetto-hermes-bridge`)
+
+- **`HermesRuntimeConfig`**: `{ init_heap_mb: u32, max_heap_mb: u32, enable_eval: bool }`.
+- **`HermesBridge::new_with_config(config)`**: creates a Full Hermes VM via `cavetto_hermes_create_with_config`, configuring `GCConfig::Builder()` (`withInitHeapSize` / `withMaxHeapSize`) when non-zero and `RuntimeConfig::Builder().withEnableEval(config.enable_eval)`.
+- **`HermesBridge::install_runtime_shims()`**: installs non-UI base globals only.
+- **`EvalLimits`**: `{ init_heap_mb, max_heap_mb, max_source_bytes, enable_eval, timeout }` (defaults: `8 MiB` init, `64 MiB` max heap, `2 MiB` source cap, `enable_eval: false`, `5s` timeout).
+- **`EvalRuntime`**: thread-affine isolated VM enforcing empty-source and `max_source_bytes` rejection before crossing FFI.
+- **`EvalWorker`**: dedicated worker thread (`cavetto-eval-worker`) exposing `eval_source`, `eval_hbc`, `call_global`, `heap_stats_json`, and `reset`.
+
+### 3.2 Web WASM (`hermes_wasm_bridge.cpp` & `build_hermes_wasm.py`)
+
+- **Build target:** [`tools/bench/build_hermes_wasm.py`](../tools/bench/build_hermes_wasm.py) compiles upstream Hermes target `hermesvm_a` (`libhermesvm_a.a`, Full VM with JS compiler) instead of `hermesvmlean_a`, exports `_cavetto_hermes_wasm_eval_source`, and records `"vm_mode": "full"` and `"eval_source_supported": true` in `manifest.json`.
+- **C exports:**
+  - `cavetto_hermes_wasm_create(init_heap_mb, max_heap_mb, enable_eval, isolated)`
+  - `cavetto_hermes_wasm_eval_source(handle, bytes, len, source_url)` -> JSON `{ ok, eval_us, result, proof }` or `{ ok: false, failure_kind, error }`.
+- **Worker boundary:** [`platforms/web/cavetto-hermes-eval-worker.js`](../platforms/web/cavetto-hermes-eval-worker.js) runs an isolated Full Hermes WASM VM (`isolated = 1`) completely separate from [`platforms/web/cavetto-hermes-worker.js`](../platforms/web/cavetto-hermes-worker.js) (`isolated = 0` UI preview worker).
+
+### 3.3 `call_global` and `eval_source` serialization contract
+
+Both Native [`cavetto_hermes_call_global`](../crates/cavetto-hermes-bridge/src/hermes_shim.cc) and Web [`cavetto_hermes_wasm_call_global`](../platforms/web/hermes-wasm/hermes_wasm_bridge.cpp) parse `arg_json` via `JSON.parse()` and stringify the return value via `ret.toString(rt)`. Any JS function invoked through `call_global` that returns structured data **must** explicitly return a `JSON.stringify(...)` string (returning a plain JS object yields `"[object Object]"`).
+
+## 4. Security, Resource Bounds, and Honest Timeout Semantics
+
+1. **Heap & Input Caps:** Both Native and Web enforce `init_heap_mb`, `max_heap_mb` (`JSOutOfMemoryError` caught cleanly across FFI/WASM), and `max_source_bytes` (rejected before allocating in C++/WASM).
+2. **Honest Timeout Semantics:**
+   - **Web (`cavetto-hermes-eval-worker.js`):** The browser host enforces **hard termination** via `worker.terminate()` on timeout and respawns a fresh isolated worker.
+   - **Native (`EvalWorker`):** Synchronous C++ Hermes execution (`evaluateJavaScript`) cannot be safely interrupted across arbitrary release builds without an explicit Hermes timeout/async-break hook (`trigger_async_pause` is compiled only under `HERMES_ENABLE_DEBUGGER`). Native `EvalWorker` therefore enforces a **soft wall-clock deadline**: on timeout, it returns `eval_timeout` immediately, detaches the stuck worker without blocking `.join()`, and spawns a fresh isolated worker on the next request. Do not claim Native preemptive hard-kill unless a pinned Hermes timeout interrupt hook is implemented and verified.
+3. **In-Process Isolation Disclaimer:** `EvalRuntime` and `cavetto-hermes-eval-worker.js` provide logical VM/binding isolation (no UI/Capability access), not an OS-process security sandbox against hostile native exploits or unbounded synchronous CPU loops on Native.
+
+## 5. Relationship to Historical Baselines & `FTR-FRM-001`
+
+Switching Cavetto Runtime globally from Lean VM (`hermesvmlean_a` / `DEP_HERMES_LEAN_LEAN_ARCHIVE`) to Full Hermes VM (`hermesvm_a` / `DEP_HERMES_LEAN_ARCHIVE`) intentionally increases binary/WASM footprint to provide on-device `eval_source` across all 6 targets. Existing `P11` standalone package-size and cold-start baselines ([`EXECUTION_STATUS.md`](./EXECUTION_STATUS.md)) and [`FTR-FRM-001`](./product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md) must be re-baselined in CI against Full Hermes VM artifacts.
+
+## 6. Acceptance Criteria (Runtime Boundary)
+
+1. Native `cavetto-hermes-bridge` links Full Hermes VM (`DEP_HERMES_LEAN_ARCHIVE`) across all profiles (`scope-debug` remains solely for `HERMES_ENABLE_DEBUGGER=1`).
+2. `EvalRuntime` evaluates JS source strings via `eval_source` with `console`, `performance.now`, `queueMicrotask`, `setTimeout`, and `cavettoVmProof` (`vmMode: "full"`, `evalSourceSupported: true`), and verifies `cavettoEmit`, `cavettoEmitBinary`, `requestAnimationFrame`, `__cavettoInspectorPublish`, and `__cavettoCapabilityCall` are all `undefined`.
+3. `withEnableEval(false)` rejects JS-internal `eval()`/`new Function()` while permitting host `eval_source()`, and `enable_eval: true` permits it only on configured isolated instances.
+4. `max_source_bytes` and `max_heap_mb` bounds reject oversized inputs / OOM cleanly without crashing the host process.
+5. `EvalWorker` returns `eval_timeout` on runaway synchronous JS without hanging the caller and executes subsequent requests cleanly on a recreated worker.
+6. Web `build_hermes_wasm.py` builds `hermesvm_a` (`vm_mode: "full"`), exports `_cavetto_hermes_wasm_eval_source`, and `cavetto-hermes-eval-worker.js` runs isolated (`isolated = 1`) from the UI worker.

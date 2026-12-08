@@ -8,8 +8,16 @@ use std::{
 pub type MutationCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> i32;
 
 unsafe extern "C" {
-    fn cavetto_hermes_create() -> *mut c_void;
+    fn cavetto_hermes_create_with_config(
+        init_heap_mb: u32,
+        max_heap_mb: u32,
+        enable_eval: i32,
+    ) -> *mut c_void;
     fn cavetto_hermes_destroy(handle: *mut c_void);
+    fn cavetto_hermes_install_runtime_shims(
+        handle: *mut c_void,
+        out_error: *mut *mut c_char,
+    ) -> i32;
     fn cavetto_hermes_install_mutation_sink(
         handle: *mut c_void,
         callback: MutationCallback,
@@ -80,6 +88,18 @@ unsafe extern "C" {
     fn cavetto_hermes_free_string(value: *mut c_char);
 }
 
+/// Configuration for creating a Cavetto Full Hermes VM instance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HermesRuntimeConfig {
+    /// Initial Hermes GC heap size in MiB (`0` leaves Hermes default).
+    pub init_heap_mb: u32,
+    /// Maximum Hermes GC heap size in MiB (`0` leaves Hermes default).
+    pub max_heap_mb: u32,
+    /// Controls JS-internal `eval()` and `new Function()` (`withEnableEval`).
+    /// Host-side `eval_source()` remains available via Full Hermes VM regardless of this flag.
+    pub enable_eval: bool,
+}
+
 /// A thread-affine Hermes runtime with real JSI (`cavettoEmit`, `cavettoEmitBinary`,
 /// `__cavettoInspectorPublish`), bidirectional event delivery, and optional `DebuggerAPI`.
 pub struct HermesBridge {
@@ -89,8 +109,18 @@ pub struct HermesBridge {
 
 impl HermesBridge {
     pub fn new() -> Result<Self, String> {
+        Self::new_with_config(HermesRuntimeConfig::default())
+    }
+
+    pub fn new_with_config(config: HermesRuntimeConfig) -> Result<Self, String> {
         hermes_lean_sys::ensure_linked();
-        let handle = unsafe { cavetto_hermes_create() };
+        let handle = unsafe {
+            cavetto_hermes_create_with_config(
+                config.init_heap_mb,
+                config.max_heap_mb,
+                i32::from(config.enable_eval),
+            )
+        };
         if handle.is_null() {
             return Err("could not create the pinned Hermes runtime".into());
         }
@@ -102,6 +132,18 @@ impl HermesBridge {
 
     pub fn raw_handle(&self) -> *mut c_void {
         self.handle
+    }
+
+    /// Installs only base non-UI runtime globals (`console`, `setTimeout`, `clearTimeout`,
+    /// `queueMicrotask`, `performance`, `cavettoVmProof`) without Scene or Capability bindings.
+    pub fn install_runtime_shims(&mut self) -> Result<(), String> {
+        let mut error = ptr::null_mut();
+        let status = unsafe { cavetto_hermes_install_runtime_shims(self.handle, &mut error) };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(unsafe { take_string(error) })
+        }
     }
 
     pub fn install_mutation_sink(
@@ -581,6 +623,295 @@ impl Drop for SceneRuntime {
     }
 }
 
+/// Resource and security bounds for an isolated Cavetto Runtime eval environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EvalLimits {
+    pub init_heap_mb: u32,
+    pub max_heap_mb: u32,
+    pub max_source_bytes: usize,
+    /// Controls JS-internal `eval()` and `new Function()`; defaults to `false`.
+    pub enable_eval: bool,
+    /// Wall-clock soft deadline for synchronous `EvalWorker` requests.
+    pub timeout: std::time::Duration,
+}
+
+impl Default for EvalLimits {
+    fn default() -> Self {
+        Self {
+            init_heap_mb: 8,
+            max_heap_mb: 64,
+            max_source_bytes: 2 * 1024 * 1024,
+            enable_eval: false,
+            timeout: std::time::Duration::from_secs(5),
+        }
+    }
+}
+
+/// A thread-affine Full Hermes VM instance isolated from UI/Scene mutation sinks,
+/// Inspector publishing, and Host Capability bindings.
+pub struct EvalRuntime {
+    runtime: HermesBridge,
+    limits: EvalLimits,
+}
+
+impl EvalRuntime {
+    pub fn new(limits: EvalLimits) -> Result<Self, String> {
+        let mut runtime = HermesBridge::new_with_config(HermesRuntimeConfig {
+            init_heap_mb: limits.init_heap_mb,
+            max_heap_mb: limits.max_heap_mb,
+            enable_eval: limits.enable_eval,
+        })?;
+        runtime.install_runtime_shims()?;
+        Ok(Self { runtime, limits })
+    }
+
+    pub fn limits(&self) -> EvalLimits {
+        self.limits
+    }
+
+    pub fn bridge(&self) -> &HermesBridge {
+        &self.runtime
+    }
+
+    pub fn eval_source(&mut self, source: &[u8], source_url: &str) -> Result<String, String> {
+        if source.is_empty() {
+            return Err("eval_invalid_args: source cannot be empty".into());
+        }
+        if source.len() > self.limits.max_source_bytes {
+            return Err(format!(
+                "eval_limit_exceeded: source length {} exceeds max_source_bytes {}",
+                source.len(),
+                self.limits.max_source_bytes
+            ));
+        }
+        self.runtime.eval_source(source, source_url)
+    }
+
+    pub fn eval_hbc(&mut self, bytecode: &[u8]) -> Result<String, String> {
+        self.runtime.eval_hbc(bytecode)
+    }
+
+    pub fn call_global(&mut self, fn_name: &str, arg_json: Option<&str>) -> Result<String, String> {
+        self.runtime.call_global(fn_name, arg_json)
+    }
+
+    pub fn heap_stats_json(&self) -> Result<Value, String> {
+        let raw = self.runtime.heap_stats()?;
+        serde_json::from_str(&raw).map_err(|e| e.to_string())
+    }
+
+    pub fn collect_garbage_json(&mut self) -> Result<Value, String> {
+        let raw = self.runtime.collect_garbage()?;
+        serde_json::from_str(&raw).map_err(|e| e.to_string())
+    }
+}
+
+enum EvalCmd {
+    EvalSource {
+        source: Vec<u8>,
+        source_url: String,
+        reply: std::sync::mpsc::Sender<Result<String, String>>,
+    },
+    EvalHbc {
+        bytecode: Vec<u8>,
+        reply: std::sync::mpsc::Sender<Result<String, String>>,
+    },
+    CallGlobal {
+        fn_name: String,
+        arg_json: Option<String>,
+        reply: std::sync::mpsc::Sender<Result<String, String>>,
+    },
+    HeapStats {
+        reply: std::sync::mpsc::Sender<Result<Value, String>>,
+    },
+}
+
+struct WorkerConn {
+    tx: std::sync::mpsc::Sender<EvalCmd>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Dedicated worker-thread host for [`EvalRuntime`].
+///
+/// Enforces a wall-clock soft timeout per call: if synchronous JS exceeds `limits.timeout`,
+/// the caller receives an explicit `eval_timeout` error immediately and the stuck worker is
+/// detached and replaced on the next request.
+pub struct EvalWorker {
+    limits: EvalLimits,
+    conn: Option<WorkerConn>,
+}
+
+impl EvalWorker {
+    pub fn new(limits: EvalLimits) -> Result<Self, String> {
+        let mut worker = Self { limits, conn: None };
+        worker.ensure_worker()?;
+        Ok(worker)
+    }
+
+    pub fn limits(&self) -> EvalLimits {
+        self.limits
+    }
+
+    fn ensure_worker(&mut self) -> Result<&WorkerConn, String> {
+        if self.conn.is_none() {
+            let limits = self.limits;
+            let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<EvalCmd>();
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+            let handle = std::thread::Builder::new()
+                .name("cavetto-eval-worker".into())
+                .spawn(move || {
+                    let mut rt = match EvalRuntime::new(limits) {
+                        Ok(rt) => {
+                            let _ = ready_tx.send(Ok(()));
+                            rt
+                        }
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e));
+                            return;
+                        }
+                    };
+                    while let Ok(cmd) = cmd_rx.recv() {
+                        match cmd {
+                            EvalCmd::EvalSource {
+                                source,
+                                source_url,
+                                reply,
+                            } => {
+                                let _ = reply.send(rt.eval_source(&source, &source_url));
+                            }
+                            EvalCmd::EvalHbc { bytecode, reply } => {
+                                let _ = reply.send(rt.eval_hbc(&bytecode));
+                            }
+                            EvalCmd::CallGlobal {
+                                fn_name,
+                                arg_json,
+                                reply,
+                            } => {
+                                let _ = reply.send(rt.call_global(&fn_name, arg_json.as_deref()));
+                            }
+                            EvalCmd::HeapStats { reply } => {
+                                let _ = reply.send(rt.heap_stats_json());
+                            }
+                        }
+                    }
+                })
+                .map_err(|e| format!("failed to spawn cavetto-eval-worker: {e}"))?;
+
+            match ready_rx.recv_timeout(limits.timeout) {
+                Ok(Ok(())) => {
+                    self.conn = Some(WorkerConn {
+                        tx: cmd_tx,
+                        handle: Some(handle),
+                    });
+                }
+                Ok(Err(e)) => {
+                    let _ = handle.join();
+                    return Err(e);
+                }
+                Err(_) => {
+                    return Err("eval_worker_init_timeout: EvalRuntime initialization exceeded timeout".into());
+                }
+            }
+        }
+        Ok(self.conn.as_ref().expect("worker initialized"))
+    }
+
+    fn send_with_timeout<T>(
+        &mut self,
+        build: impl FnOnce(std::sync::mpsc::Sender<Result<T, String>>) -> EvalCmd,
+    ) -> Result<T, String> {
+        let timeout = self.limits.timeout;
+        let conn = self.ensure_worker()?;
+        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+        if conn.tx.send(build(reply_tx)).is_err() {
+            self.conn = None;
+            return Err("eval_worker_disconnected: worker channel closed before dispatch".into());
+        }
+        match reply_rx.recv_timeout(timeout) {
+            Ok(res) => res,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // Abandon the stuck synchronous worker without joining so callers never hang;
+                // the next request lazily spawns a fresh isolated VM.
+                if let Some(mut old) = self.conn.take() {
+                    drop(old.tx);
+                    let _ = old.handle.take();
+                }
+                Err(format!(
+                    "eval_timeout: execution exceeded {} ms soft deadline; worker detached",
+                    timeout.as_millis()
+                ))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.conn = None;
+                Err("eval_worker_disconnected: worker exited during execution".into())
+            }
+        }
+    }
+
+    pub fn eval_source(&mut self, source: &[u8], source_url: &str) -> Result<String, String> {
+        if source.is_empty() {
+            return Err("eval_invalid_args: source cannot be empty".into());
+        }
+        if source.len() > self.limits.max_source_bytes {
+            return Err(format!(
+                "eval_limit_exceeded: source length {} exceeds max_source_bytes {}",
+                source.len(),
+                self.limits.max_source_bytes
+            ));
+        }
+        let owned = source.to_vec();
+        let url = source_url.to_string();
+        self.send_with_timeout(|reply| EvalCmd::EvalSource {
+            source: owned,
+            source_url: url,
+            reply,
+        })
+    }
+
+    pub fn eval_hbc(&mut self, bytecode: &[u8]) -> Result<String, String> {
+        let owned = bytecode.to_vec();
+        self.send_with_timeout(|reply| EvalCmd::EvalHbc {
+            bytecode: owned,
+            reply,
+        })
+    }
+
+    pub fn call_global(&mut self, fn_name: &str, arg_json: Option<&str>) -> Result<String, String> {
+        let name = fn_name.to_string();
+        let arg = arg_json.map(str::to_string);
+        self.send_with_timeout(|reply| EvalCmd::CallGlobal {
+            fn_name: name,
+            arg_json: arg,
+            reply,
+        })
+    }
+
+    pub fn heap_stats_json(&mut self) -> Result<Value, String> {
+        self.send_with_timeout(|reply| EvalCmd::HeapStats { reply })
+    }
+
+    pub fn reset(&mut self) -> Result<(), String> {
+        if let Some(mut old) = self.conn.take() {
+            drop(old.tx);
+            if let Some(h) = old.handle.take() {
+                let _ = h.join();
+            }
+        }
+        self.ensure_worker().map(|_| ())
+    }
+}
+
+impl Drop for EvalWorker {
+    fn drop(&mut self) {
+        if let Some(mut conn) = self.conn.take() {
+            drop(conn.tx);
+            if let Some(h) = conn.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,6 +971,88 @@ mod tests {
         rt.dispatch_host_events(br#"[{"publicId":"btn-1","eventType":"click"}]"#)
             .unwrap();
         assert_eq!(rt.scene().text_content(2), "Clicks: 1");
+    }
+
+    #[test]
+    fn isolated_eval_runtime_supports_eval_source_without_ui_or_capability_bindings() {
+        let mut rt = EvalRuntime::new(EvalLimits::default()).unwrap();
+        let out = rt
+            .eval_source(
+                br#"
+                JSON.stringify({
+                  proof: cavettoVmProof(),
+                  hasConsole: typeof console === "object" && typeof console.log === "function",
+                  hasPerf: typeof performance === "object" && typeof performance.now === "function",
+                  hasQueueMicrotask: typeof queueMicrotask === "function",
+                  hasEmit: typeof cavettoEmit !== "undefined",
+                  hasEmitBinary: typeof cavettoEmitBinary !== "undefined",
+                  hasRaf: typeof requestAnimationFrame !== "undefined",
+                  hasInspector: typeof __cavettoInspectorPublish !== "undefined",
+                  hasCapCall: typeof __cavettoCapabilityCall !== "undefined"
+                });
+                "#,
+                "isolated-eval-check.js",
+            )
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["proof"]["engine"], "native-hermes");
+        assert_eq!(parsed["proof"]["vmMode"], "full");
+        assert_eq!(parsed["proof"]["bytecodeVersion"], 99);
+        assert_eq!(parsed["proof"]["evalSourceSupported"], true);
+        assert_eq!(parsed["hasConsole"], true);
+        assert_eq!(parsed["hasPerf"], true);
+        assert_eq!(parsed["hasQueueMicrotask"], true);
+        assert_eq!(parsed["hasEmit"], false);
+        assert_eq!(parsed["hasEmitBinary"], false);
+        assert_eq!(parsed["hasRaf"], false);
+        assert_eq!(parsed["hasInspector"], false);
+        assert_eq!(parsed["hasCapCall"], false);
+    }
+
+    #[test]
+    fn eval_runtime_enforces_with_enable_eval_policy_and_source_limit() {
+        let mut default_rt = EvalRuntime::new(EvalLimits {
+            max_source_bytes: 128,
+            enable_eval: false,
+            ..EvalLimits::default()
+        })
+        .unwrap();
+        // Host eval_source works, but JS-internal eval() is rejected by withEnableEval(false).
+        let err = default_rt.eval_source(b"eval('1 + 1')", "blocked-eval.js").unwrap_err();
+        assert!(!err.is_empty());
+
+        let too_big = vec![b'a'; 256];
+        let limit_err = default_rt.eval_source(&too_big, "oversized.js").unwrap_err();
+        assert!(limit_err.contains("eval_limit_exceeded"));
+
+        let mut opt_in_rt = EvalRuntime::new(EvalLimits {
+            enable_eval: true,
+            ..EvalLimits::default()
+        })
+        .unwrap();
+        assert_eq!(
+            opt_in_rt.eval_source(b"String(eval('2 + 3'))", "allowed-eval.js").unwrap(),
+            "5"
+        );
+    }
+
+    #[test]
+    fn eval_worker_soft_timeout_detaches_and_recreates_worker() {
+        let mut worker = EvalWorker::new(EvalLimits {
+            timeout: std::time::Duration::from_millis(80),
+            ..EvalLimits::default()
+        })
+        .unwrap();
+        assert_eq!(worker.eval_source(b"String(21 * 2)", "ok.js").unwrap(), "42");
+        let err = worker
+            .eval_source(b"while (true) {}", "infinite-loop.js")
+            .unwrap_err();
+        assert!(err.contains("eval_timeout"), "unexpected error: {err}");
+        // Next request runs cleanly on a newly spawned isolated worker.
+        assert_eq!(
+            worker.eval_source(b"String(7 * 6)", "recovered.js").unwrap(),
+            "42"
+        );
     }
 
     #[cfg(feature = "scope-debug")]

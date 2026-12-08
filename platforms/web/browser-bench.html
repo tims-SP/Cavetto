@@ -303,7 +303,7 @@ async function runB1Suite(isSmoke) {
     const coldCount = isSmoke ? 3 : 10;
     for (let i = 0; i < coldCount; i++) {
       const tVm0 = performance.now();
-      const h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+      const h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number", "number", "number"], [0, 0, 0, 0]);
       vmInitSamples.push(performance.now() - tVm0);
       const tLoad0 = performance.now();
       const ev = evalHbcInVm(h, hbcBytes);
@@ -311,7 +311,7 @@ async function runB1Suite(isSmoke) {
       if (!ev.ok) throw new Error("Hermes eval_hbc failed: " + ev.error);
       hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [h]);
     }
-    const h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+    const h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number", "number", "number"], [0, 0, 0, 0]);
     const ev = evalHbcInVm(h, hbcBytes);
     if (!ev.ok) throw new Error("Hermes eval_hbc failed: " + ev.error);
     const syncRaw = hermesMod.ccall("cavetto_hermes_wasm_call_global", "string", ["number", "string", "string"], [h, "__cavettoB1RunSync", JSON.stringify(cfg)]);
@@ -366,7 +366,7 @@ async function runB2B3Suite(isSmoke) {
   } else {
     await ensureHermesWasmLoaded();
     const tVm0 = performance.now();
-    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number", "number", "number"], [0, 0, 0, 0]);
     vmInitMs = Math.round((performance.now() - tVm0) * 100) / 100;
     const hbcBytes = await fetchBytes("./" + fwArt.hbc_file);
     const tLoad0 = performance.now();
@@ -478,7 +478,7 @@ async function runB2B3Suite(isSmoke) {
   // Also load B2/B3 Matched Equal-Operation Control & 1000-row Reorder in a fresh VM/scope
   if (h !== null) {
     hermesMod.ccall("cavetto_hermes_wasm_destroy", null, ["number"], [h]);
-    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number", "number", "number"], [0, 0, 0, 0]);
     const extHbc = await fetchBytes("./" + extArt.hbc_file);
     const evExt = evalHbcInVm(h, extHbc);
     if (!evExt.ok) throw new Error("Hermes ext HBC failed: " + evExt.error);
@@ -564,7 +564,7 @@ async function runB4Suite(isSmoke) {
       proof = b4Json.proof;
     } else {
       await ensureHermesWasmLoaded();
-      h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+      h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number", "number", "number"], [0, 0, 0, 0]);
       const hbcBytes = await fetchBytes("./" + art.hbc_file);
       const ev = evalHbcInVm(h, hbcBytes);
       if (!ev.ok) throw new Error("Hermes B4 HBC failed: " + ev.error);
@@ -613,7 +613,7 @@ async function runT5Suite() {
   } else {
     await ensureHermesWasmLoaded();
     const maxHeapMb = Number(cfg.max_hermes_heap_mb || 0);
-    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, maxHeapMb]);
+    h = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number", "number", "number"], [0, maxHeapMb, 0, 0]);
     const hbcBytes = await fetchBytes("./" + art.hbc_file);
     const ev = evalHbcInVm(h, hbcBytes);
     if (!ev.ok) throw new Error("Hermes T5 HBC failed: " + ev.error);
@@ -678,7 +678,7 @@ async function runT5Suite() {
   if ((runFam === "all_ramp" || runFam === "t5_3") && MODE === "hermes-wasm-hbc") {
     const ladderRuns = [];
     for (const item of MANIFEST.t5_ladder || []) {
-      const th = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+      const th = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number", "number", "number"], [0, 0, 0, 0]);
       const bytes = await fetchBytes("./" + item.hbc_file);
       const t0 = performance.now();
       const ev = evalHbcInVm(th, bytes);

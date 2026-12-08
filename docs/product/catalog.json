@@ -167,7 +167,7 @@
         "crates/cavetto-hermes-bridge/src/lib.rs",
         "crates/cavetto-hermes-bridge/src/hermes_shim.cc"
       ],
-      "summary": "Thread-affine Hermes Lean VM bridge with JSI cavettoEmit sink and HBC compiler."
+      "summary": "Thread-affine Full Hermes VM bridge with JSI cavettoEmit sink, isolated EvalRuntime/EvalWorker, and HBC compiler."
     },
     {
       "id": "CMP-SHARED-SCENE",
@@ -242,6 +242,7 @@
         "platforms/web/hermes-wasm/hermes_wasm_bridge.cpp",
         "platforms/web/bootstrap-web.js",
         "platforms/web/cavetto-hermes-worker.js",
+        "platforms/web/cavetto-hermes-eval-worker.js",
         "platforms/web/cavetto-web-runtime.html",
         "platforms/web/cavetto-web-runtime.js",
         "platforms/web/index.html",
@@ -836,20 +837,29 @@
       "path": "docs/design-system/MOTION.md",
       "version": "0.1",
       "summary": "Apple-grounded fluid spring dynamics ((duration, bounce) analytic model), smooth/snappy/bouncy/interactive presets, inertial decay, interruption continuity, and reduced-motion rules."
+    },
+    {
+      "id": "CTR-RUNTIME-EVAL",
+      "name": "Cavetto Runtime Dynamic Eval & Execution Boundary",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/CAVETTO_RUNTIME_EVAL_DESIGN.md",
+      "version": "0.1",
+      "summary": "Frozen Cavetto Runtime boundary for Full Hermes VM across all 6 targets, host eval_source vs default-off withEnableEval, two-tier SceneRuntime/EvalRuntime isolation, heap bounds, and honest timeout semantics."
     }
   ],
   "features": [
     {
       "id": "FTR-FRM-001",
-      "title": "Lean Hermes VM Lifecycle",
+      "title": "Full Hermes VM Lifecycle & Eval Boundary",
       "domain": "DOM-FRM",
       "capability": "VM & Bytecode Execution",
-      "summary": "Thread-affine Hermes Lean VM (expo/ibex link-lean) and Web WASM runtime instantiation and bytecode evaluation.",
+      "summary": "Thread-affine Full Hermes VM (expo/ibex DEP_HERMES_LEAN_ARCHIVE) and Full Web WASM runtime instantiation, HBC v99 evaluation, and isolated eval_source execution.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "implemented",
-        "verification": "verified"
+        "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md",
       "phase_refs": [
@@ -877,17 +887,18 @@
         "CMP-PLATFORM-MOBILE"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V1",
+        "CTR-RUNTIME-EVAL"
       ],
       "verified_by": [
         "tools/verify-hermes.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
-        "Run 46936065076 (18/18 live cells)",
+        "Run 46936065076 (18/18 live cells — historical Lean VM baseline prior to Full VM eval_source alignment)",
         "benchmarks/results/live-hermes.json"
       ],
-      "platforms": "Supported natively on Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), iOS, Android (arm64-v8a, x86_64), and Emscripten WASM on Web. windows-arm64 & android-armeabi-v7a unsupported."
+      "platforms": "Supported natively on Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), iOS, Android (arm64-v8a, x86_64), and Emscripten Full WASM on Web. windows-arm64 & android-armeabi-v7a unsupported."
     },
     {
       "id": "FTR-FRM-002",

@@ -66,7 +66,8 @@ class TestDocsCatalog(unittest.TestCase):
 
     def test_rejects_verified_without_evidence(self):
         cat = self._load_repo_catalog()
-        cat["features"][0]["evidence"] = []
+        verified_ftr = next(f for f in cat["features"] if f["status"]["verification"] == "verified")
+        verified_ftr["evidence"] = []
         with self.assertRaisesRegex(ValueError, "non-empty verified_by and evidence"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)
 

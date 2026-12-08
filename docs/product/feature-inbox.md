@@ -18,13 +18,14 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 3. **Design System P1/P2 Clean-Break Alignment (Implemented & Verified):** Authored [`VISUAL_LANGUAGE.md`](../design-system/VISUAL_LANGUAGE.md), [`TOKENS.md`](../design-system/TOKENS.md), and [`INTERACTION_MODEL.md`](../design-system/INTERACTION_MODEL.md); clean-break replaced Slate/Blue defaults in [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js) and [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs); wired minimal `FocusScope`/`Focusable`/`Tab`/`Esc` restoration in [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs) and [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) with reserved directional-focus attribute slots.
 4. **Frozen / Deferred Workstreams:** `DOM-ECO` (narrowed to first-party shared capabilities + bounded `Surface`/`Operation` contracts; third-party package manager/untrusted hot-loading removed/deferred to separate VM/process isolation; gated on freezing `DOM-CAP` filesystem/credential/background-task contracts) and `TV` (Android TV / tvOS).
 
-### Cavetto App — Optional TypeScript Analysis Module (Current Direction)
+### Cavetto Runtime — Dynamic Eval & Full Hermes VM Boundary (Frozen Runtime Scope)
 
-See [Cavetto App — TypeScript Analysis Module Design](../CAVETTO_APP_TYPESCRIPT_TOOLING_DESIGN.md).
+See [Cavetto Runtime — Dynamic Eval & Execution Boundary Design](../CAVETTO_RUNTIME_EVAL_DESIGN.md).
 
-The TypeScript checker is an optional internal tool module of the Cavetto App foundation application, not a third-party plugin or a new application-installation system. The pinned TypeScript 6 Compiler API is bundled into HBC v99 and executed by a dedicated Hermes Lean worker. Multi-file project checks use an in-memory CompilerHost; source files are compiler input data, not JavaScript passed to Hermes source evaluation. The existing Hermes bridge `eval_hbc()` and `call_global()` interfaces are the planned execution boundary. Hermes upstream changes, Full VM, Node.js on device, and TypeScript semantics in Rust are explicitly out of scope.
+This entry freezes **only the Cavetto Runtime (`DOM-FRM`) `eval` execution boundary** across Native (`crates/cavetto-hermes-bridge`) and Web (`platforms/web/hermes-wasm/hermes_wasm_bridge.cpp`, `tools/bench/build_hermes_wasm.py`, `platforms/web/cavetto-hermes-eval-worker.js`), using **Full Hermes VM** (`eval_hbc` + `eval_source`) across all six platforms.
 
-This is the current scoped plan for this module. Do not apply unrelated package-manager or third-party hot-loading restrictions from the broader application-ecosystem proposal to this first-party Cavetto App resource.
+- **Included in Runtime boundary:** `HermesRuntimeConfig` (`init_heap_mb`, `max_heap_mb`, `enable_eval` defaulting to `false`), decoupled non-UI base shims (`install_runtime_shims` / `isolated = 1`), `EvalRuntime` + `EvalWorker` (soft wall-clock timeout + worker detachment/replacement on Native; `worker.terminate()` on Web), and `max_source_bytes` enforcement.
+- **Explicitly frozen out (upper layer / non-goals):** `Cavetto App` naming/shell, TypeScript 6 compiler bundling (`@typescript/typescript6`), in-memory `CompilerHost` / `lib.*.d.ts` packaging, optional-resource download/cache lifecycle, file-picker UI, `DOM-ECO` packages, and DevTools RPC exposure. Upper-layer TypeScript or scripting tools remain future consumers of this Runtime boundary and are not implemented here.
 
 ### GPUI Rendering & Visual Effects (DOM-SCN)
 

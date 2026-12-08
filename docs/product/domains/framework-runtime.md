@@ -15,7 +15,7 @@ Owns JavaScript VM lifecycle, bytecode compilation (`HBC v99`), framework-specif
 ## 3. Capabilities
 
 ### VM & Bytecode Execution
-- `FTR-FRM-001`: Thread-affine Hermes Lean VM (`hermes-lean-sys`) and Emscripten WASM runtime lifecycle.
+- `FTR-FRM-001`: Thread-affine Full Hermes VM (`hermes-lean-sys` full archive) and Emscripten Full WASM runtime lifecycle (`eval_hbc` + isolated `eval_source`).
 - `FTR-FRM-002`: Deterministic HBC `v99` bundle compilation from `HEAD` via `hermesc` and Node/esbuild build pipeline.
 
 ### Framework Adapters
@@ -30,6 +30,7 @@ Owns JavaScript VM lifecycle, bytecode compilation (`HBC v99`), framework-specif
 ## 4. Authoritative Contracts & References
 
 - [`ARCHITECTURE_DECISION.md`](../../ARCHITECTURE_DECISION.md)
+- [`CAVETTO_RUNTIME_EVAL_DESIGN.md`](../../CAVETTO_RUNTIME_EVAL_DESIGN.md)
 - [`FRAMEWORK_HOST_CONTRACT.md`](../../FRAMEWORK_HOST_CONTRACT.md)
 - [`DEVTOOLS_ARCHITECTURE.md`](../../DEVTOOLS_ARCHITECTURE.md)
 - [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P0`, `P4`)

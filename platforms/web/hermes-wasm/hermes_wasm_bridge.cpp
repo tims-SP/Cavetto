@@ -312,102 +312,107 @@ const char *set_scratch(const std::string &s) {
   return g_result_scratch.c_str();
 }
 
-void install_host_bindings(WasmVmSlot *slot) {
+void install_host_bindings(WasmVmSlot *slot, bool isolated) {
   jsi::Runtime &rt = *slot->runtime;
   int32_t handle = slot->handle;
 
-  // Ensure common global self/window aliases exist inside Hermes Worker
-  rt.global().setProperty(rt, "self", rt.global());
-  rt.global().setProperty(rt, "window", rt.global());
+  if (!isolated) {
+    // Ensure common global self/window aliases exist inside UI Hermes Worker
+    rt.global().setProperty(rt, "self", rt.global());
+    rt.global().setProperty(rt, "window", rt.global());
 
-  // 1. Real JSI mutation bridge (`cavettoEmit` & `cavettoEmitBinary`)
-  auto emit_name = jsi::PropNameID::forUtf8(rt, "cavettoEmit");
-  auto emit_fn = jsi::Function::createFromHostFunction(
-      rt, emit_name, 1,
-      [slot](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-        if (count != 1 || !args[0].isString()) {
-          throw jsi::JSError(r, "cavettoEmit expects one JSON string");
-        }
-        const std::string payload = args[0].asString(r).utf8(r);
-        slot->emit_calls += 1;
-        int rc = js_forward_emit_json(slot->handle, payload.data(), static_cast<int>(payload.size()));
-        if (rc != 0) {
-          throw jsi::JSError(r, "Host __cavettoHermesWasmOnEmit rejected batch");
-        }
-        return jsi::Value::undefined();
-      });
-  rt.global().setProperty(rt, emit_name, std::move(emit_fn));
+    // 1. Real JSI mutation bridge (`cavettoEmit` & `cavettoEmitBinary`)
+    auto emit_name = jsi::PropNameID::forUtf8(rt, "cavettoEmit");
+    auto emit_fn = jsi::Function::createFromHostFunction(
+        rt, emit_name, 1,
+        [slot](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          if (count != 1 || !args[0].isString()) {
+            throw jsi::JSError(r, "cavettoEmit expects one JSON string");
+          }
+          const std::string payload = args[0].asString(r).utf8(r);
+          slot->emit_calls += 1;
+          int rc = js_forward_emit_json(slot->handle, payload.data(), static_cast<int>(payload.size()));
+          if (rc != 0) {
+            throw jsi::JSError(r, "Host __cavettoHermesWasmOnEmit rejected batch");
+          }
+          return jsi::Value::undefined();
+        });
+    rt.global().setProperty(rt, emit_name, std::move(emit_fn));
 
-  auto bin_name = jsi::PropNameID::forUtf8(rt, "cavettoEmitBinary");
-  auto bin_fn = jsi::Function::createFromHostFunction(
-      rt, bin_name, 1,
-      [slot](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-        if (count != 1 || !args[0].isObject() || !args[0].asObject(r).isArrayBuffer(r)) {
-          throw jsi::JSError(r, "cavettoEmitBinary expects one ArrayBuffer");
-        }
-        auto ab = args[0].asObject(r).getArrayBuffer(r);
-        slot->emit_calls += 1;
-        int rc = js_forward_emit_binary(slot->handle, ab.data(r), static_cast<int>(ab.size(r)));
-        if (rc != 0) {
-          throw jsi::JSError(r, "Host __cavettoHermesWasmOnEmitBinary rejected batch");
-        }
-        return jsi::Value::undefined();
-      });
-  rt.global().setProperty(rt, bin_name, std::move(bin_fn));
+    auto bin_name = jsi::PropNameID::forUtf8(rt, "cavettoEmitBinary");
+    auto bin_fn = jsi::Function::createFromHostFunction(
+        rt, bin_name, 1,
+        [slot](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          if (count != 1 || !args[0].isObject() || !args[0].asObject(r).isArrayBuffer(r)) {
+            throw jsi::JSError(r, "cavettoEmitBinary expects one ArrayBuffer");
+          }
+          auto ab = args[0].asObject(r).getArrayBuffer(r);
+          slot->emit_calls += 1;
+          int rc = js_forward_emit_binary(slot->handle, ab.data(r), static_cast<int>(ab.size(r)));
+          if (rc != 0) {
+            throw jsi::JSError(r, "Host __cavettoHermesWasmOnEmitBinary rejected batch");
+          }
+          return jsi::Value::undefined();
+        });
+    rt.global().setProperty(rt, bin_name, std::move(bin_fn));
 
-  // 1b. Application Inspector snapshot bridge (`__cavettoInspectorPublish`)
-  auto insp_name = jsi::PropNameID::forUtf8(rt, "__cavettoInspectorPublish");
-  auto insp_fn = jsi::Function::createFromHostFunction(
-      rt, insp_name, 2,
-      [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-        if (count < 2) return jsi::Value::undefined();
-        std::string mod_id = args[0].toString(r).utf8(r);
-        auto json_obj = r.global().getPropertyAsObject(r, "JSON");
-        auto str_fn = json_obj.getPropertyAsFunction(r, "stringify");
-        auto s_val = str_fn.call(r, args[1]);
-        std::string val_json = s_val.isString() ? s_val.asString(r).utf8(r) : "null";
-        std::string envelope = std::string("{\"moduleId\":") + json_escape(mod_id) + ",\"value\":" + val_json + "}";
-        js_forward_inspector_json(handle, envelope.data(), static_cast<int>(envelope.size()));
-        return jsi::Value::undefined();
-      });
-  rt.global().setProperty(rt, insp_name, std::move(insp_fn));
-
-  // 1c. Synchronous Host Capability call bridge (`__cavettoCapabilityCall`)
-  auto cap_name = jsi::PropNameID::forUtf8(rt, "__cavettoCapabilityCall");
-  auto cap_fn = jsi::Function::createFromHostFunction(
-      rt, cap_name, 3,
-      [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-        std::string cap_id = count >= 1 ? args[0].toString(r).utf8(r) : "";
-        std::string action = (count >= 2 && !args[1].isUndefined() && !args[1].isNull()) ? args[1].toString(r).utf8(r) : "invoke";
-        std::string args_json = "{}";
-        if (count >= 3 && !args[2].isUndefined()) {
+    // 1b. Application Inspector snapshot bridge (`__cavettoInspectorPublish`)
+    auto insp_name = jsi::PropNameID::forUtf8(rt, "__cavettoInspectorPublish");
+    auto insp_fn = jsi::Function::createFromHostFunction(
+        rt, insp_name, 2,
+        [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          if (count < 2) return jsi::Value::undefined();
+          std::string mod_id = args[0].toString(r).utf8(r);
           auto json_obj = r.global().getPropertyAsObject(r, "JSON");
           auto str_fn = json_obj.getPropertyAsFunction(r, "stringify");
-          auto s_val = str_fn.call(r, args[2]);
-          if (s_val.isString()) args_json = s_val.asString(r).utf8(r);
-        }
-        std::string req = std::string("{\"capId\":") + json_escape(cap_id) +
-                          ",\"action\":" + json_escape(action) +
-                          ",\"args\":" + args_json + "}";
-        char out_buf[8192] = {0};
-        js_capability_call_sync(handle, req.data(), static_cast<int>(req.size()), out_buf, sizeof(out_buf));
-        auto json_obj = r.global().getPropertyAsObject(r, "JSON");
-        auto parse_fn = json_obj.getPropertyAsFunction(r, "parse");
-        return parse_fn.call(r, jsi::String::createFromUtf8(r, out_buf));
-      });
-  rt.global().setProperty(rt, cap_name, std::move(cap_fn));
+          auto s_val = str_fn.call(r, args[1]);
+          std::string val_json = s_val.isString() ? s_val.asString(r).utf8(r) : "null";
+          std::string envelope = std::string("{\"moduleId\":") + json_escape(mod_id) + ",\"value\":" + val_json + "}";
+          js_forward_inspector_json(handle, envelope.data(), static_cast<int>(envelope.size()));
+          return jsi::Value::undefined();
+        });
+    rt.global().setProperty(rt, insp_name, std::move(insp_fn));
+
+    // 1c. Synchronous Host Capability call bridge (`__cavettoCapabilityCall`)
+    auto cap_name = jsi::PropNameID::forUtf8(rt, "__cavettoCapabilityCall");
+    auto cap_fn = jsi::Function::createFromHostFunction(
+        rt, cap_name, 3,
+        [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          std::string cap_id = count >= 1 ? args[0].toString(r).utf8(r) : "";
+          std::string action = (count >= 2 && !args[1].isUndefined() && !args[1].isNull()) ? args[1].toString(r).utf8(r) : "invoke";
+          std::string args_json = "{}";
+          if (count >= 3 && !args[2].isUndefined()) {
+            auto json_obj = r.global().getPropertyAsObject(r, "JSON");
+            auto str_fn = json_obj.getPropertyAsFunction(r, "stringify");
+            auto s_val = str_fn.call(r, args[2]);
+            if (s_val.isString()) args_json = s_val.asString(r).utf8(r);
+          }
+          std::string req = std::string("{\"capId\":") + json_escape(cap_id) +
+                            ",\"action\":" + json_escape(action) +
+                            ",\"args\":" + args_json + "}";
+          char out_buf[8192] = {0};
+          js_capability_call_sync(handle, req.data(), static_cast<int>(req.size()), out_buf, sizeof(out_buf));
+          auto json_obj = r.global().getPropertyAsObject(r, "JSON");
+          auto parse_fn = json_obj.getPropertyAsFunction(r, "parse");
+          return parse_fn.call(r, jsi::String::createFromUtf8(r, out_buf));
+        });
+    rt.global().setProperty(rt, cap_name, std::move(cap_fn));
+  }
 
   // 2. Cryptographic/structural in-VM execution proof JSI function
   auto proof_name = jsi::PropNameID::forUtf8(rt, "cavettoVmProof");
   auto proof_fn = jsi::Function::createFromHostFunction(
       rt, proof_name, 0,
-      [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+      [handle, isolated](jsi::Runtime &r, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
         auto obj = jsi::Object(r);
         obj.setProperty(r, "engine", jsi::String::createFromUtf8(r, "hermes-wasm"));
+        obj.setProperty(r, "vmMode", jsi::String::createFromUtf8(r, "full"));
         obj.setProperty(r, "hermesCommit", jsi::String::createFromUtf8(r, CAVETTO_HERMES_COMMIT));
         obj.setProperty(r, "bytecodeVersion", jsi::Value(99));
         obj.setProperty(r, "vmHandle", jsi::Value(static_cast<int>(handle)));
         obj.setProperty(r, "inHermesRuntime", jsi::Value(true));
+        obj.setProperty(r, "evalSourceSupported", jsi::Value(true));
+        obj.setProperty(r, "isolated", jsi::Value(isolated));
 #ifdef HERMES_ENABLE_DEBUGGER
         obj.setProperty(r, "debuggerEnabled", jsi::Value(true));
 #else
@@ -452,7 +457,7 @@ void install_host_bindings(WasmVmSlot *slot) {
   }
   rt.global().setProperty(rt, "console", std::move(console_obj));
 
-  // 5. Timers & requestAnimationFrame forwarded to Worker scheduler
+  // 5. Timers forwarded to Worker scheduler
   auto timer_seq = std::make_shared<int32_t>(1);
   auto st_name = jsi::PropNameID::forUtf8(rt, "setTimeout");
   auto st_fn = jsi::Function::createFromHostFunction(
@@ -491,27 +496,6 @@ void install_host_bindings(WasmVmSlot *slot) {
       });
   rt.global().setProperty(rt, ct_name, std::move(ct_fn));
 
-  auto raf_seq = std::make_shared<int32_t>(1);
-  auto raf_name = jsi::PropNameID::forUtf8(rt, "requestAnimationFrame");
-  auto raf_fn = jsi::Function::createFromHostFunction(
-      rt, raf_name, 1,
-      [handle, raf_seq](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-        if (count < 1 || !args[0].isObject() || !args[0].asObject(r).isFunction(r)) {
-          return jsi::Value(0);
-        }
-        int32_t id = (*raf_seq)++;
-        auto registry = r.global().getProperty(r, "__cavettoRafCallbacks");
-        if (!registry.isObject()) {
-          auto obj = jsi::Object(r);
-          r.global().setProperty(r, "__cavettoRafCallbacks", obj);
-          registry = r.global().getProperty(r, "__cavettoRafCallbacks");
-        }
-        registry.asObject(r).setProperty(r, std::to_string(id).c_str(), args[0]);
-        js_schedule_raf(handle, id);
-        return jsi::Value(id);
-      });
-  rt.global().setProperty(rt, raf_name, std::move(raf_fn));
-
   auto qm_name = jsi::PropNameID::forUtf8(rt, "queueMicrotask");
   auto qm_fn = jsi::Function::createFromHostFunction(
       rt, qm_name, 1,
@@ -527,25 +511,48 @@ void install_host_bindings(WasmVmSlot *slot) {
       });
   rt.global().setProperty(rt, qm_name, std::move(qm_fn));
 
-  auto done_name = jsi::PropNameID::forUtf8(rt, "__cavettoAsyncDone");
-  auto done_fn = jsi::Function::createFromHostFunction(
-      rt, done_name, 2,
-      [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-        std::string tag = (count >= 1) ? args[0].toString(r).utf8(r) : "async";
-        std::string payload = (count >= 2) ? args[1].toString(r).utf8(r) : "{}";
-        js_notify_async_done(handle, tag.c_str(), payload.c_str());
-        return jsi::Value::undefined();
-      });
-  rt.global().setProperty(rt, done_name, std::move(done_fn));
+  if (!isolated) {
+    auto raf_seq = std::make_shared<int32_t>(1);
+    auto raf_name = jsi::PropNameID::forUtf8(rt, "requestAnimationFrame");
+    auto raf_fn = jsi::Function::createFromHostFunction(
+        rt, raf_name, 1,
+        [handle, raf_seq](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          if (count < 1 || !args[0].isObject() || !args[0].asObject(r).isFunction(r)) {
+            return jsi::Value(0);
+          }
+          int32_t id = (*raf_seq)++;
+          auto registry = r.global().getProperty(r, "__cavettoRafCallbacks");
+          if (!registry.isObject()) {
+            auto obj = jsi::Object(r);
+            r.global().setProperty(r, "__cavettoRafCallbacks", obj);
+            registry = r.global().getProperty(r, "__cavettoRafCallbacks");
+          }
+          registry.asObject(r).setProperty(r, std::to_string(id).c_str(), args[0]);
+          js_schedule_raf(handle, id);
+          return jsi::Value(id);
+        });
+    rt.global().setProperty(rt, raf_name, std::move(raf_fn));
 
-  auto reset_name = jsi::PropNameID::forUtf8(rt, "cavettoResetHostScene");
-  auto reset_fn = jsi::Function::createFromHostFunction(
-      rt, reset_name, 0,
-      [handle](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
-        js_reset_host_scene(handle);
-        return jsi::Value::undefined();
-      });
-  rt.global().setProperty(rt, reset_name, std::move(reset_fn));
+    auto done_name = jsi::PropNameID::forUtf8(rt, "__cavettoAsyncDone");
+    auto done_fn = jsi::Function::createFromHostFunction(
+        rt, done_name, 2,
+        [handle](jsi::Runtime &r, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          std::string tag = (count >= 1) ? args[0].toString(r).utf8(r) : "async";
+          std::string payload = (count >= 2) ? args[1].toString(r).utf8(r) : "{}";
+          js_notify_async_done(handle, tag.c_str(), payload.c_str());
+          return jsi::Value::undefined();
+        });
+    rt.global().setProperty(rt, done_name, std::move(done_fn));
+
+    auto reset_name = jsi::PropNameID::forUtf8(rt, "cavettoResetHostScene");
+    auto reset_fn = jsi::Function::createFromHostFunction(
+        rt, reset_name, 0,
+        [handle](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+          js_reset_host_scene(handle);
+          return jsi::Value::undefined();
+        });
+    rt.global().setProperty(rt, reset_name, std::move(reset_fn));
+  }
 }
 
 WasmVmSlot *get_slot(int32_t handle) {
@@ -577,6 +584,8 @@ EMSCRIPTEN_KEEPALIVE
 const char *cavetto_hermes_wasm_build_info() {
   std::ostringstream os;
   os << "{\"engine\":\"hermes-wasm\""
+     << ",\"vm_mode\":\"full\""
+     << ",\"eval_source_supported\":true"
      << ",\"hermes_commit\":" << json_escape(CAVETTO_HERMES_COMMIT)
      << ",\"bytecode_version\":99"
 #ifdef HERMES_ENABLE_DEBUGGER
@@ -590,9 +599,13 @@ const char *cavetto_hermes_wasm_build_info() {
 }
 
 EMSCRIPTEN_KEEPALIVE
-int32_t cavetto_hermes_wasm_create(uint32_t init_heap_mb, uint32_t max_heap_mb) {
+int32_t cavetto_hermes_wasm_create(
+    uint32_t init_heap_mb,
+    uint32_t max_heap_mb,
+    int32_t enable_eval,
+    int32_t isolated) {
   auto builder = ::hermes::vm::RuntimeConfig::Builder()
-                     .withEnableEval(false)
+                     .withEnableEval(enable_eval != 0)
                      .withMicrotaskQueue(true)
                      .withAsyncBreakCheckInEval(true)
                      .withES6BlockScoping(true);
@@ -618,7 +631,7 @@ int32_t cavetto_hermes_wasm_create(uint32_t init_heap_mb, uint32_t max_heap_mb) 
   slot->runtime->getDebugger().setIsDebuggerAttached(true);
   slot->runtime->getDebugger().setEventObserver(slot->debug_observer.get());
 #endif
-  install_host_bindings(slot.get());
+  install_host_bindings(slot.get(), isolated != 0);
   int32_t handle = slot->handle;
   g_vms.emplace(handle, std::move(slot));
   return handle;
@@ -672,8 +685,51 @@ const char *cavetto_hermes_wasm_eval_hbc(int32_t handle, const uint8_t *bytes, i
        << ",\"eval_us\":" << eval_us
        << ",\"emit_calls\":" << slot->emit_calls
        << ",\"result\":" << json_escape(out_str)
-       << ",\"proof\":{\"engine\":\"hermes-wasm\",\"hermes_commit\":" << json_escape(CAVETTO_HERMES_COMMIT)
-       << ",\"bytecode_version\":99,\"inHermesRuntime\":true,\"vm_handle\":" << handle << ",\"eval_count\":" << slot->eval_count << "}"
+       << ",\"proof\":{\"engine\":\"hermes-wasm\",\"vm_mode\":\"full\",\"hermes_commit\":" << json_escape(CAVETTO_HERMES_COMMIT)
+       << ",\"bytecode_version\":99,\"inHermesRuntime\":true,\"eval_source_supported\":true,\"vm_handle\":" << handle << ",\"eval_count\":" << slot->eval_count << "}"
+       << "}";
+    return set_scratch(os.str());
+  } catch (const ::hermes::vm::JSOutOfMemoryError &) {
+    return set_scratch(R"({"ok":false,"failure_kind":"oom","error":"Hermes JSOutOfMemoryError"})");
+  } catch (const jsi::JSError &err) {
+    std::ostringstream os;
+    os << "{\"ok\":false,\"failure_kind\":\"js_error\",\"error\":" << json_escape(err.getMessage()) << "}";
+    return set_scratch(os.str());
+  } catch (const std::exception &err) {
+    std::ostringstream os;
+    os << "{\"ok\":false,\"failure_kind\":\"cpp_exception\",\"error\":" << json_escape(err.what()) << "}";
+    return set_scratch(os.str());
+  }
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *cavetto_hermes_wasm_eval_source(
+    int32_t handle,
+    const uint8_t *bytes,
+    int len,
+    const char *source_url) {
+  WasmVmSlot *slot = get_slot(handle);
+  if (!slot || !slot->runtime || !bytes || len <= 0) {
+    return set_scratch(R"({"ok":false,"failure_kind":"invalid_args","error":"invalid vm handle or empty JS source"})");
+  }
+  const std::string url = (source_url && source_url[0] != '\0')
+      ? std::string(source_url)
+      : std::string("<cavetto-wasm-js>");
+  double t0 = now_us();
+  try {
+    std::vector<uint8_t> copy(bytes, bytes + len);
+    auto buf = std::make_shared<OwnedBytes>(std::move(copy));
+    jsi::Value val = slot->runtime->evaluateJavaScript(buf, url);
+    slot->runtime->drainMicrotasks();
+    double eval_us = now_us() - t0;
+    slot->eval_count += 1;
+    std::string out_str = val.isUndefined() ? "undefined" : val.toString(*slot->runtime).utf8(*slot->runtime);
+    std::ostringstream os;
+    os << "{\"ok\":true"
+       << ",\"eval_us\":" << eval_us
+       << ",\"result\":" << json_escape(out_str)
+       << ",\"proof\":{\"engine\":\"hermes-wasm\",\"vm_mode\":\"full\",\"hermes_commit\":" << json_escape(CAVETTO_HERMES_COMMIT)
+       << ",\"bytecode_version\":99,\"inHermesRuntime\":true,\"eval_source_supported\":true,\"vm_handle\":" << handle << ",\"eval_count\":" << slot->eval_count << "}"
        << "}";
     return set_scratch(os.str());
   } catch (const ::hermes::vm::JSOutOfMemoryError &) {

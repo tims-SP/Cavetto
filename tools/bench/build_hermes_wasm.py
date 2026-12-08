@@ -141,6 +141,7 @@ def build_hermes_wasm(
             prev = json.loads(manifest_path.read_text(encoding="utf-8"))
             if (
                 prev.get("hermes_source_commit") == PINNED_HERMES_COMMIT
+                and prev.get("vm_mode") == "full"
                 and prev.get("enable_debugger", False) == enable_debugger
                 and prev.get("bridge_cpp_sha256") == bridge_sha
                 and prev.get("hermes_js_sha256") == sha256_file(out_dir / "hermes.js")
@@ -184,8 +185,8 @@ def build_hermes_wasm(
             subprocess.check_call(host_cmake, env=env)
         subprocess.check_call(["cmake", "--build", str(host_build), "--target", "hermesc", "-j", str(jobs)], env=env)
 
-    # 2. Emscripten static Hermes VM + JSI libraries
-    wasm_build = build_root / ("emscripten-wasm-debug" if enable_debugger else "emscripten-wasm")
+    # 2. Emscripten static Full Hermes VM (JS compiler + HBC) + JSI libraries
+    wasm_build = build_root / ("emscripten-wasm-full-debug" if enable_debugger else "emscripten-wasm-full")
     cmake_flags = [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DHERMESVM_ALLOW_CONCURRENT_GC=OFF",
@@ -205,7 +206,7 @@ def build_hermes_wasm(
         env=env,
     )
     subprocess.check_call(
-        ["cmake", "--build", str(wasm_build), "--target", "hermesvmlean_a", "jsi", "-j", str(jobs)],
+        ["cmake", "--build", str(wasm_build), "--target", "hermesvm_a", "jsi", "-j", str(jobs)],
         env=env,
     )
 
@@ -215,14 +216,15 @@ def build_hermes_wasm(
         assert hits, f"Could not find {name} under {wasm_build}"
         return hits[0]
 
-    hermes_a = find_archive("libhermesvmlean_a.a")
+    hermes_a = find_archive("libhermesvm_a.a")
     jsi_a = find_archive("libjsi.a")
     # Collect transitive Hermes static archives produced in wasm_build
     extra_archives = []
     for cand in sorted(wasm_build.rglob("lib*.a")):
         if cand in (hermes_a, jsi_a):
             continue
-        if "test" in cand.name.lower() or "gtest" in cand.name.lower():
+        lower = cand.name.lower()
+        if "test" in lower or "gtest" in lower or "hermesvmlean" in lower:
             continue
         extra_archives.append(str(cand))
 
@@ -232,6 +234,7 @@ def build_hermes_wasm(
         "_cavetto_hermes_wasm_create",
         "_cavetto_hermes_wasm_destroy",
         "_cavetto_hermes_wasm_eval_hbc",
+        "_cavetto_hermes_wasm_eval_source",
         "_cavetto_hermes_wasm_call_global",
         "_cavetto_hermes_wasm_dispatch_events",
         "_cavetto_hermes_wasm_call_step",
@@ -293,6 +296,8 @@ def build_hermes_wasm(
         "hermes_repo": HERMES_REPO,
         "hermes_source_commit": PINNED_HERMES_COMMIT,
         "hermes_version": HERMES_VERSION,
+        "vm_mode": "full",
+        "eval_source_supported": True,
         "bytecode_version": BYTECODE_VERSION,
         "enable_debugger": enable_debugger,
         "emcc_version": emcc_ver,

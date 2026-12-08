@@ -1,5 +1,6 @@
 #include <hermes/hermes.h>
 #include <hermes/Public/JSOutOfMemoryError.h>
+#include <hermes/Public/RuntimeConfig.h>
 #include <jsi/instrumentation.h>
 #include <jsi/jsi.h>
 
@@ -254,18 +255,124 @@ class OwnedBytes final : public jsi::Buffer {
   std::vector<uint8_t> bytes_;
 };
 
+void install_base_runtime_shims(jsi::Runtime &runtime) {
+  if (runtime.global().getProperty(runtime, "console").isUndefined()) {
+    auto console_obj = jsi::Object(runtime);
+    for (const char *m : {"log", "info", "warn", "error", "debug"}) {
+      bool is_err = (std::strcmp(m, "error") == 0 || std::strcmp(m, "warn") == 0);
+      auto mid = jsi::PropNameID::forUtf8(runtime, std::string(m));
+      auto mfn = jsi::Function::createFromHostFunction(
+          runtime, mid, 0,
+          [is_err, m](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+            if (is_err) {
+              std::fprintf(stderr, "[hermes:%s]", m);
+              for (size_t i = 0; i < count; ++i) {
+                try {
+                  std::fprintf(stderr, " %s", args[i].toString(rt).utf8(rt).c_str());
+                } catch (...) {
+                  std::fprintf(stderr, " [unprintable]");
+                }
+              }
+              std::fprintf(stderr, "\n");
+            }
+            return jsi::Value::undefined();
+          });
+      console_obj.setProperty(runtime, mid, std::move(mfn));
+    }
+    runtime.global().setProperty(runtime, "console", std::move(console_obj));
+  }
+  if (runtime.global().getProperty(runtime, "setTimeout").isUndefined()) {
+    auto st_name = jsi::PropNameID::forUtf8(runtime, std::string("setTimeout"));
+    auto st_fn = jsi::Function::createFromHostFunction(
+        runtime, st_name, 1,
+        [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          if (count >= 1 && args[0].isObject() && args[0].asObject(rt).isFunction(rt)) {
+            auto promise_ctor = rt.global().getPropertyAsObject(rt, "Promise");
+            auto resolve = promise_ctor.getPropertyAsFunction(rt, "resolve");
+            auto p = resolve.callWithThis(rt, promise_ctor).asObject(rt);
+            auto then_fn = p.getPropertyAsFunction(rt, "then");
+            then_fn.callWithThis(rt, p, args[0]);
+          }
+          return jsi::Value(1);
+        });
+    runtime.global().setProperty(runtime, st_name, std::move(st_fn));
+    auto ct_name = jsi::PropNameID::forUtf8(runtime, std::string("clearTimeout"));
+    auto ct_fn = jsi::Function::createFromHostFunction(
+        runtime, ct_name, 1,
+        [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+          return jsi::Value::undefined();
+        });
+    runtime.global().setProperty(runtime, ct_name, std::move(ct_fn));
+  }
+  if (runtime.global().getProperty(runtime, "queueMicrotask").isUndefined()) {
+    auto qm_name = jsi::PropNameID::forUtf8(runtime, std::string("queueMicrotask"));
+    auto qm_fn = jsi::Function::createFromHostFunction(
+        runtime, qm_name, 1,
+        [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          if (count >= 1 && args[0].isObject() && args[0].asObject(rt).isFunction(rt)) {
+            auto promise_ctor = rt.global().getPropertyAsObject(rt, "Promise");
+            auto resolve = promise_ctor.getPropertyAsFunction(rt, "resolve");
+            auto p = resolve.callWithThis(rt, promise_ctor).asObject(rt);
+            auto then_fn = p.getPropertyAsFunction(rt, "then");
+            then_fn.callWithThis(rt, p, args[0]);
+          }
+          return jsi::Value::undefined();
+        });
+    runtime.global().setProperty(runtime, qm_name, std::move(qm_fn));
+  }
+  if (runtime.global().getProperty(runtime, "performance").isUndefined()) {
+    static const auto kPerfOrigin = std::chrono::steady_clock::now();
+    auto perf = jsi::Object(runtime);
+    auto now_name = jsi::PropNameID::forUtf8(runtime, std::string("now"));
+    auto now_fn = jsi::Function::createFromHostFunction(
+        runtime, now_name, 0,
+        [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+          auto us = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - kPerfOrigin)
+                        .count();
+          return jsi::Value(static_cast<double>(us) / 1e6);
+        });
+    perf.setProperty(runtime, now_name, std::move(now_fn));
+    runtime.global().setProperty(runtime, "performance", std::move(perf));
+  }
+  if (runtime.global().getProperty(runtime, "cavettoVmProof").isUndefined()) {
+    auto proof_name = jsi::PropNameID::forUtf8(runtime, std::string("cavettoVmProof"));
+    auto proof_fn = jsi::Function::createFromHostFunction(
+        runtime, proof_name, 0,
+        [](jsi::Runtime &r, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+          auto obj = jsi::Object(r);
+          obj.setProperty(r, "engine", jsi::String::createFromUtf8(r, "native-hermes"));
+          obj.setProperty(r, "vmMode", jsi::String::createFromUtf8(r, "full"));
+          obj.setProperty(r, "bytecodeVersion", jsi::Value(99));
+          obj.setProperty(r, "inHermesRuntime", jsi::Value(true));
+          obj.setProperty(r, "evalSourceSupported", jsi::Value(true));
+          return obj;
+        });
+    runtime.global().setProperty(runtime, proof_name, std::move(proof_fn));
+  }
+}
+
 } // namespace
 
 extern "C" {
 
-void *cavetto_hermes_create() {
-  auto config = ::hermes::vm::RuntimeConfig::Builder()
-                    .withEnableEval(false)
-                    .withMicrotaskQueue(true)
-                    .withAsyncBreakCheckInEval(true)
-                    .withES6BlockScoping(true)
-                    .build();
-  auto runtime = facebook::hermes::makeHermesRuntimeNoThrow(config);
+void *cavetto_hermes_create_with_config(uint32_t init_heap_mb, uint32_t max_heap_mb, int enable_eval) {
+  auto builder = ::hermes::vm::RuntimeConfig::Builder()
+                     .withEnableEval(enable_eval != 0)
+                     .withMicrotaskQueue(true)
+                     .withAsyncBreakCheckInEval(true)
+                     .withES6BlockScoping(true);
+  if (init_heap_mb > 0 || max_heap_mb > 0) {
+    auto gc_builder = ::hermes::vm::GCConfig::Builder();
+    if (init_heap_mb > 0) {
+      gc_builder.withInitHeapSize(static_cast<::hermes::vm::gcheapsize_t>(init_heap_mb) * 1024u * 1024u);
+    }
+    if (max_heap_mb > 0) {
+      gc_builder.withMaxHeapSize(static_cast<::hermes::vm::gcheapsize_t>(max_heap_mb) * 1024u * 1024u);
+    }
+    builder.withGCConfig(gc_builder.build());
+  }
+  auto runtime = facebook::hermes::makeHermesRuntimeNoThrow(builder.build());
   if (!runtime) return nullptr;
   auto *handle = new RuntimeHandle();
   handle->runtime = std::move(runtime);
@@ -289,6 +396,24 @@ void cavetto_hermes_destroy(void *raw) {
   }
 #endif
   delete handle;
+}
+
+int cavetto_hermes_install_runtime_shims(void *raw, char **out_error) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (handle == nullptr || handle->runtime == nullptr) {
+    set_error(out_error, "invalid Hermes runtime shim arguments");
+    return 1;
+  }
+  try {
+    install_base_runtime_shims(*handle->runtime);
+    return 0;
+  } catch (const ::hermes::vm::JSOutOfMemoryError &) {
+    set_error(out_error, "Hermes out of memory while installing runtime shims");
+    return 2;
+  } catch (const std::exception &error) {
+    set_error(out_error, error.what());
+    return 1;
+  }
 }
 
 int cavetto_hermes_install_mutation_sink(void *raw, MutationCallback callback,
@@ -343,71 +468,7 @@ int cavetto_hermes_install_mutation_sink(void *raw, MutationCallback callback,
         });
     runtime.global().setProperty(runtime, bin_name, std::move(bin_fn));
 
-    // 3. Minimal host shims (only installed if caller has not provided them)
-    if (runtime.global().getProperty(runtime, "console").isUndefined()) {
-      auto console_obj = jsi::Object(runtime);
-      for (const char *m : {"log", "info", "warn", "error", "debug"}) {
-        bool is_err = (std::strcmp(m, "error") == 0 || std::strcmp(m, "warn") == 0);
-        auto mid = jsi::PropNameID::forUtf8(runtime, std::string(m));
-        auto mfn = jsi::Function::createFromHostFunction(
-            runtime, mid, 0,
-            [is_err, m](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-              if (is_err) {
-                std::fprintf(stderr, "[hermes:%s]", m);
-                for (size_t i = 0; i < count; ++i) {
-                  try {
-                    std::fprintf(stderr, " %s", args[i].toString(rt).utf8(rt).c_str());
-                  } catch (...) {
-                    std::fprintf(stderr, " [unprintable]");
-                  }
-                }
-                std::fprintf(stderr, "\n");
-              }
-              return jsi::Value::undefined();
-            });
-        console_obj.setProperty(runtime, mid, std::move(mfn));
-      }
-      runtime.global().setProperty(runtime, "console", std::move(console_obj));
-    }
-    if (runtime.global().getProperty(runtime, "setTimeout").isUndefined()) {
-      auto st_name = jsi::PropNameID::forUtf8(runtime, std::string("setTimeout"));
-      auto st_fn = jsi::Function::createFromHostFunction(
-          runtime, st_name, 1,
-          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            if (count >= 1 && args[0].isObject() && args[0].asObject(rt).isFunction(rt)) {
-              auto promise_ctor = rt.global().getPropertyAsObject(rt, "Promise");
-              auto resolve = promise_ctor.getPropertyAsFunction(rt, "resolve");
-              auto p = resolve.callWithThis(rt, promise_ctor).asObject(rt);
-              auto then_fn = p.getPropertyAsFunction(rt, "then");
-              then_fn.callWithThis(rt, p, args[0]);
-            }
-            return jsi::Value(1);
-          });
-      runtime.global().setProperty(runtime, st_name, std::move(st_fn));
-      auto ct_name = jsi::PropNameID::forUtf8(runtime, std::string("clearTimeout"));
-      auto ct_fn = jsi::Function::createFromHostFunction(
-          runtime, ct_name, 1,
-          [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
-            return jsi::Value::undefined();
-          });
-      runtime.global().setProperty(runtime, ct_name, std::move(ct_fn));
-    }
-    if (runtime.global().getProperty(runtime, "queueMicrotask").isUndefined()) {
-      auto qm_name = jsi::PropNameID::forUtf8(runtime, std::string("queueMicrotask"));
-      auto qm_fn = jsi::Function::createFromHostFunction(
-          runtime, qm_name, 1,
-          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-            if (count >= 1 && args[0].isObject() && args[0].asObject(rt).isFunction(rt)) {
-              auto promise_ctor = rt.global().getPropertyAsObject(rt, "Promise");
-              auto resolve = promise_ctor.getPropertyAsFunction(rt, "resolve");
-              auto p = resolve.callWithThis(rt, promise_ctor).asObject(rt);
-              auto then_fn = p.getPropertyAsFunction(rt, "then");
-              then_fn.callWithThis(rt, p, args[0]);
-            }
-            return jsi::Value::undefined();
-          });
-      runtime.global().setProperty(runtime, qm_name, std::move(qm_fn));
-    }
+    // 3. UI frame scheduling shim + shared base runtime shims
     if (runtime.global().getProperty(runtime, "requestAnimationFrame").isUndefined()) {
       auto raf_name = jsi::PropNameID::forUtf8(runtime, std::string("requestAnimationFrame"));
       auto raf_fn = jsi::Function::createFromHostFunction(
@@ -424,34 +485,7 @@ int cavetto_hermes_install_mutation_sink(void *raw, MutationCallback callback,
           });
       runtime.global().setProperty(runtime, raf_name, std::move(raf_fn));
     }
-    if (runtime.global().getProperty(runtime, "performance").isUndefined()) {
-      static const auto kPerfOrigin = std::chrono::steady_clock::now();
-      auto perf = jsi::Object(runtime);
-      auto now_name = jsi::PropNameID::forUtf8(runtime, std::string("now"));
-      auto now_fn = jsi::Function::createFromHostFunction(
-          runtime, now_name, 0,
-          [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
-            auto us = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                          std::chrono::steady_clock::now() - kPerfOrigin)
-                          .count();
-            return jsi::Value(static_cast<double>(us) / 1e6);
-          });
-      perf.setProperty(runtime, now_name, std::move(now_fn));
-      runtime.global().setProperty(runtime, "performance", std::move(perf));
-    }
-    if (runtime.global().getProperty(runtime, "cavettoVmProof").isUndefined()) {
-      auto proof_name = jsi::PropNameID::forUtf8(runtime, std::string("cavettoVmProof"));
-      auto proof_fn = jsi::Function::createFromHostFunction(
-          runtime, proof_name, 0,
-          [](jsi::Runtime &r, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
-            auto obj = jsi::Object(r);
-            obj.setProperty(r, "engine", jsi::String::createFromUtf8(r, "native-hermes"));
-            obj.setProperty(r, "bytecodeVersion", jsi::Value(99));
-            obj.setProperty(r, "inHermesRuntime", jsi::Value(true));
-            return obj;
-          });
-      runtime.global().setProperty(runtime, proof_name, std::move(proof_fn));
-    }
+    install_base_runtime_shims(runtime);
 
     return 0;
   } catch (const ::hermes::vm::JSOutOfMemoryError &) {

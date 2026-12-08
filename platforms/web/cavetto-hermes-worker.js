@@ -224,7 +224,12 @@ async function createAndBootVm(bundleUrl) {
     vmHandle = 0;
   }
   currentBundleUrl = bundleUrl || currentBundleUrl || "/bundle.hbc";
-  vmHandle = hermesMod.ccall("cavetto_hermes_wasm_create", "number", ["number", "number"], [0, 0]);
+  vmHandle = hermesMod.ccall(
+    "cavetto_hermes_wasm_create",
+    "number",
+    ["number", "number", "number", "number"],
+    [0, 0, 0, 0]
+  );
   hermesMod.ccall("cavetto_hermes_wasm_debugger_set_mode", null, ["number", "number"], [vmHandle, 1]);
 
   for (const bp of savedBreakpoints) {
