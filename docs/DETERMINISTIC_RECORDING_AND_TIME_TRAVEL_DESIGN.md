@@ -8,6 +8,8 @@
 - **Persistence:** [Persistent Evidence Store](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Evidence semantics:** [Runtime Evidence Event Catalog](./RUNTIME_EVIDENCE_EVENT_CATALOG.md)
 - **Test semantics:** [GUI Testing, Debugging and Iteration](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
+- **Live Development & Intervention:** [Live Development & Runtime Intervention](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- **Debug-first test source:** [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md)
 - **Product tracking:** FTR-DEV-006 in docs/product/catalog.json
 
 ## 1. Goal
@@ -375,3 +377,10 @@ R0–R4 remain unimplemented until executable acceptance evidence exists. Docume
 - Making rr/TTD available as a common dependency on every platform.
 - Replacing Scenario IR, Test Control, Trace, or the Persistent Evidence Store.
 
+## Runtime Intervention Provenance
+
+A Recording/Replay input stream must preserve the origin of each controlled intervention. Provider field edits, Store Action dispatches, Fixture activation, Stub/Fake/Mock responses, Spy observations and Fault Injection are not ordinary user actions or real external service responses.
+
+Where an intervention affects replay, record its typed identity, scope, target boundary, configuration digest, actor, activation/expiry and the captured result/order. Replay must reapply only declared interventions at their registered boundaries. A strict Replay must not silently inherit an interactive Session's still-active Mock or Fixture. The Replay Manifest pins the intervention profile, and the Replay Run reports which interventions were applied, rejected or unsupported.
+
+A debugger variable write or an experimental live function edit is not automatically replayable. If the relevant state mutation cannot be reconstructed at a declared boundary, the Recording is partial/unsupported for that replay claim.
