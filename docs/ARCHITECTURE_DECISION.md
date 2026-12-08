@@ -45,3 +45,23 @@ Evidence Baseline:
 ### 2.4 Non-Negotiable Measurement & Acceptance Rules
 1. Every future benchmark regression run must continue enforcing [`tools/collect_matrix.py`](../tools/collect_matrix.py) gates: same-SHA pairing, Svelte/Solid (or explicit target) Live Hermes+JSI proof, `>= 120` updates/renders, Release profile check, unmasked `outliers_gt_50ms`, and explicit `t4_gpu_present_latency_ms: null` unless physical display scanout hardware instrumentation is attached.
 2. Interactive cloud debugging ([`.github/workflows/ssh-debug.yml`](../.github/workflows/ssh-debug.yml)) uses ephemeral single-use Tailscale authkeys (`TS_API_KEY`) + public-key-only native `sshd`, never weakens acceptance gates, and keeps ad-hoc device/simulator experiments out of production runtime artifacts unless promoted into verified tools and unit tests.
+
+## 3. Application State Management Standard (2026-12-08)
+
+**Decision:** Use **Redux Toolkit** as the default business/application state-management standard for Cavetto first-party applications and templates.
+
+This is an application-development convention, not a Cavetto Runtime dependency:
+
+1. Each logical Application Instance owns an independent Redux Store. Do not create a process-global Store shared by separate applications.
+2. Business state, cross-component application state, domain transitions and workflows that benefit from explicit Action/Reducer semantics use Redux Toolkit by default.
+3. Transient component state, high-frequency input, animation, gesture, scroll and presentation state remain in the selected UI framework's native reactive system or the appropriate Runtime subsystem.
+4. Solid, Svelte, Vue and React retain their framework-native reactivity, component lifecycle and renderer semantics. The Redux adapter is a state observation/integration layer, not a synthetic cross-framework reactive engine.
+5. Third-party applications are not required to use Redux. The Development Runtime remains state-library agnostic and observes other stores through registered Debug Providers and inspection adapters.
+6. First-party RTK Query networking uses a custom baseQuery that routes through the Cavetto Network Gateway. Unrestricted application Fetch is not a supported egress path.
+7. The planned @cavetto/devtools-redux adapter publishes bounded Action metadata, selected State diffs/checkpoints and async-effect correlation through existing Debug Provider, Trace, Recording and Evidence boundaries. It must not create a separate DevTools timeline/database or serialize the whole Store on every dispatch.
+
+**Rationale:** Explicit Action/Reducer transitions provide a consistent business-state observation boundary for dev-cli, independent model assertions, deterministic recording checkpoints and cross-framework application debugging. The benefit comes from integrating those signals with the existing Dev Runtime, not from forcing every UI update into Redux.
+
+**Verification gate:** The pinned Redux Toolkit version and adapter must be tested against the exact Hermes/HBC build used by Cavetto. Verify Store isolation, subscription semantics across each claimed framework, async Listener Middleware correlation, Gateway routing, bounded capture overhead, redaction and deterministic replay comparison before marking the adapter implemented or verified.
+
+This decision does not change the accepted primary UI framework decision (Solid) and does not require changes to the Framework Host Contract.

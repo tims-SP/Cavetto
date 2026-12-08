@@ -8,9 +8,9 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 ## Summary
 
 - **Domains:** 11
-- **Components:** 24 (24 existing, 0 planned)
-- **Contracts:** 30
-- **Features:** 57 total — Development: `57` implemented, `0` in_progress, `0` not_started, `0` blocked | Verification: `56` verified, `1` partial, `0` not_verified, `0` regressed
+- **Components:** 26 (24 existing, 2 planned)
+- **Contracts:** 37
+- **Features:** 63 total — Development: `57` implemented, `0` in_progress, `6` not_started, `0` blocked | Verification: `56` verified, `1` partial, `6` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -63,6 +63,10 @@ Development sessions, generation leases, bounded object inspection, framework in
 | `FTR-DEV-004` | Application Debug Providers & Watch/Diff | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002` | `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-005` | Hermes Scope Debugger | Execution Scope Debugging | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-HERMES-SPIKE`, `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-006` | Motion Graph Inspection & MotionSpec Evaluator (M3/M5) | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME`, `CMP-MOTION-ENGINE` |
+| `FTR-DEV-007` | Deterministic Recording & Time-Travel Replay | Deterministic Recording & Time Travel | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-FRM-001`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-TST-002` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-DEV-008` | First-Party Redux Toolkit State Adapter | First-Party Application State Adapter | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-004`, `FTR-OBS-001`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-REDUX-DEVTOOLS-ADAPTER`, `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-009` | Live Development & Runtime Intervention | Live Development & Runtime Intervention | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-DEV-002`, `FTR-DEV-004`, `FTR-TST-001`, `FTR-TST-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
+| `FTR-DEV-010` | Application Update Protocol | Application Update Protocol | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-001`, `FTR-FRM-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-APP-UPDATE-MANAGER`, `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
 
 ### DOM-TST — [Test Control & Scenario](domains/test-control.md)
 
@@ -76,6 +80,8 @@ Typed fixtures, dependency overrides (Stub/Fake/Spy/Fault Injection), registered
 | `FTR-TST-004` | Application Route Provider | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
 | `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-007` | Coverage Ledger & Generative Testing | Behavior Coverage & Generative Testing | `accepted` | `not_started` | `not_verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE`, `CMP-CI-TOOLS`, `CMP-CLI-MCP-SDK` |
+| `FTR-TST-008` | Debug-First Test Run & Durable Test Suites | Debug-First Test Run & Durable Test Suite | `accepted` | `not_started` | `not_verified` | — | `FTR-DEV-009`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-IFC-004` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK`, `CMP-CI-TOOLS` |
 
 ### DOM-OBS — [Observability & Evidence](domains/observability-evidence.md)
 
@@ -176,6 +182,8 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CMP-UIK-CONFORMANCE` | Cavetto UI Kit Conformance Suite | `tooling` | `existing` | `DOM-UIK` | `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs` |
 | `CMP-CAPABILITY-GATEWAY` | cavetto-capability-gateway crate | `crate` | `existing` | `DOM-CAP` | `crates/cavetto-capability-gateway/Cargo.toml`, `crates/cavetto-capability-gateway/src/lib.rs`, `crates/cavetto-capability-gateway/src/linux_host.rs`, `crates/cavetto-capability-gateway/src/network.rs`, `crates/cavetto-capability-gateway/src/permission.rs`, `crates/cavetto-capability-gateway/src/native_hosts.rs` |
 | `CMP-MOTION-ENGINE` | cavetto-motion Engine crate (M1) | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-motion/Cargo.toml`, `crates/cavetto-motion/src/lib.rs`, `crates/cavetto-motion/src/tokens.rs`, `crates/cavetto-motion/src/value.rs`, `crates/cavetto-motion/src/solver.rs`, `crates/cavetto-motion/src/graph.rs`, `crates/cavetto-motion/src/clock.rs`, `crates/cavetto-motion/src/mixer.rs`, `crates/cavetto-motion/src/domain.rs`, `crates/cavetto-motion/src/inspector.rs` |
+| `CMP-REDUX-DEVTOOLS-ADAPTER` | Cavetto First-Party Redux Toolkit DevTools Adapter | `adapter` | `planned` | `DOM-DEV` | — |
+| `CMP-APP-UPDATE-MANAGER` | Cavetto Application Update Manager | `runtime` | `planned` | `DOM-DEV` | — |
 
 ## Contracts & Schemas
 
@@ -211,3 +219,10 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CTR-MOTION-ARCH` | Cavetto Motion Runtime & DevTools Architecture | `spec` | `accepted` | `0.2` | `docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md` |
 | `CTR-DS-MOTION-P3` | Cavetto Design System P3 Motion Specification | `spec` | `accepted` | `0.1` | `docs/design-system/MOTION.md` |
 | `CTR-RUNTIME-EVAL` | Cavetto Runtime Dynamic Eval & Execution Boundary | `spec` | `accepted` | `0.1` | `docs/CAVETTO_RUNTIME_EVAL_DESIGN.md` |
+| `CTR-REPLAY-0.1` | Deterministic Recording & Time-Travel Debugging | `spec` | `accepted` | `0.1` | `docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md` |
+| `CTR-COVERAGE-0.1` | Test Coverage & Generative Testing | `spec` | `accepted` | `0.1` | `docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md` |
+| `CTR-LIVE-DEV-0.1` | Live Development Session Contract | `spec` | `accepted` | `0.1` | `docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md` |
+| `CTR-INTERVENTION-0.1` | Runtime Intervention Contract | `spec` | `accepted` | `0.1` | `docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md` |
+| `CTR-APP-UPDATE-0.1` | Application Update Protocol | `protocol` | `accepted` | `0.1` | `docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md` |
+| `CTR-DEBUG-FIRST-TEST-0.1` | Debug-First Testing Standard | `spec` | `accepted` | `0.1` | `docs/DEBUG_FIRST_TESTING_STANDARD.md` |
+| `CTR-TEST-RUN-0.1` | Test Run and Step Execution Contract | `protocol` | `accepted` | `0.1` | `docs/DEBUG_FIRST_TESTING_STANDARD.md` |

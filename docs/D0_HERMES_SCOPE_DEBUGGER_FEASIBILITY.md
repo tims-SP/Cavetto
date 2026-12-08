@@ -1,6 +1,6 @@
 # D0 — Hermes Scope Debugger Feasibility Report
 
-- **Status:** Source/API feasibility confirmed; executable proof pending
+- **Status:** Historical source/API feasibility report; current implementation status is tracked by FTR-DEV-005 in docs/product/catalog.json
 - **Version:** 0.1
 - **Date:** 2026-12-03
 - **Scope:** The exact Hermes source and build path pinned by this repository
@@ -15,7 +15,7 @@ The project should build a **debugger-enabled variant of the same pinned Hermes 
 
 This is not an integration with a third-party DevTools product. Do not instantiate Hermes' CDP agent, run an inspector server, depend on `hdb`, or expose a browser debugging protocol. The Hermes APIs are used only as native VM primitives.
 
-### Current D0 status
+### Original D0 feasibility status (2026-12-03)
 
 | Question | Result |
 |---|---|
@@ -28,7 +28,7 @@ This is not an integration with a third-party DevTools product. Do not instantia
 | Have local and closure values been retrieved from a running pinned VM? | **Not yet demonstrated** |
 | Is D0 implementation gate passed? | **No — executable proof remains required** |
 
-The source/API feasibility question has a positive answer. The runtime acceptance gate remains open until the minimal experiment is actually compiled and run.
+This report records the source/API and binary-selection questions at the time of the original audit. The repository subsequently added the feature-gated native observer, Rust bridge, scope-debug tests and interactive control checks. Consult FTR-DEV-005 in docs/product/catalog.json for the current implementation and verification status; this dated report is not the live status registry.
 
 ## 2. Exact source and dependency chain
 

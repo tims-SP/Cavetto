@@ -111,6 +111,25 @@ Do **not** read every markdown file in `docs/` up front. Follow this trace chain
 - **Workspace & cross-platform baseline**: Keep `cavetto-gpui-host-renderer`, `cavetto-dev-runtime`, and `Capability/Gateway` cores platform-independent on a unified Zed `v1.30.2` Cargo workspace; do not add compatibility shims for legacy Android `gpui-pre 0.3.6` (cross-platform Android support targets `crates/cavetto-gpui-android-backend` on `v1.30.2`).
 - **Authoritative conflict precedence**: `AGENTS.md` and `DEVTOOLS_ARCHITECTURE.md` / `GUI_TESTING_DEBUGGING_ITERATION_PLAN.md` take precedence over older draft specs or legacy `schemas/gcp/0.1/event.schema.json` `probe`/`driver` enums.
 
+## 2.1 Debug-first testing and live-development rules (normative)
+
+Before creating or modifying tests, read [`docs/DEBUG_FIRST_TESTING_STANDARD.md`](docs/DEBUG_FIRST_TESTING_STANDARD.md). Before changing live inspection, debugging, state editing, dependency intervention, or application update behavior, read [`docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md`](docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
+
+The following rules apply to every Coding Agent and every repository-owned test:
+
+1. **Debug first.** A test must expose meaningful execution boundaries and enough run/step evidence to diagnose its first failure. A long GUI script must not be an opaque sequence that reports only a final PASS/FAIL.
+2. **Tests are durable repository code.** Store meaningful tests and regression reproductions in the owning source-controlled test suite. Do not leave the only copy in a chat, temporary script, local-only fixture, or generated artifact directory.
+3. **Use the shared Runtime.** Test SDK, CLI and MCP are clients of the same Rust Development Runtime. Never introduce a test-only GUI driver, duplicate locator/debugger/mock engine, or second Evidence Store.
+4. **Preserve failure evidence before retry.** On failure, retain the attempt ID, failing step, receipts, Trace, active interventions and available application state. Do not automatically rerun a long or non-idempotent flow before capturing its failure evidence.
+5. **No guessed synchronization.** Use explicit Runtime barriers, events, predicates and operation receipts. Fixed sleeps are allowed only when timing itself is what the test measures.
+6. **Distinguish real input from intervention.** GUI E2E claims must use the real GPUI Host input path. Fixtures, Store Action dispatch, Provider edits, Mock/Fake and fault injection must carry intervention provenance and must not be reported as ordinary user behavior.
+7. **Make retry explicit.** Every retry is a separate attempt with its own evidence. Never hide a failing first attempt behind a passing retry or blindly retry an operation whose completion is uncertain.
+8. **Promote regressions.** When an exploratory run discovers a reproducible product defect, add a minimal, independently asserted, source-controlled regression test unless a concrete technical reason prevents it.
+9. **Do not overclaim runtime capabilities.** Test Run/Step controls, state editing, variable writes, module HMR and replay are implemented only when their source paths and executable tests exist. A documented API or sample snippet is not implementation evidence.
+10. **Keep Runtime execution bounded.** No arbitrary JavaScript evaluation, arbitrary JSI execution, shell/filesystem access, or generic application heap mutation is added to the Agent control protocol. Use typed Provider/Store/Fixture/Dependency operations.
+
+The full acceptance standard is [Debug-First Testing Standard](docs/DEBUG_FIRST_TESTING_STANDARD.md); implementation ownership and status remain in `docs/product/catalog.json`.
+
 ## 3. Definition of done for feature & documentation updates
 
 Whenever you add, implement, modify, or verify a feature:

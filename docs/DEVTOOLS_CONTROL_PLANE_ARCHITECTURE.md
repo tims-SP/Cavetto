@@ -1,8 +1,8 @@
 # Cavetto DevTools Control Plane Architecture
 
-- **Status:** Proposed integrated architecture; implementation is tracked by the existing Feature Catalog and subsystem plans
-- **Version:** 0.1
-- **Scope:** Unified Agent/developer control plane over Cavetto Runtime, including application lifecycle, UI, inspection, debugging, Motion, Test Control, Scenario, Trace, and Evidence
+- **Status:** Accepted integration architecture; implementation and verification status are tracked by docs/product/catalog.json
+- **Version:** 0.3
+- **Scope:** Unified Agent/developer control plane over Cavetto Runtime, including live development, UI, inspection, debugging, Runtime Intervention, application update, Test Run/Step, Motion, Test Control, Scenario, Recording/Replay, Trace, Coverage and Evidence
 - **Authority:** Subordinate to [DEVTOOLS_ARCHITECTURE.md](./DEVTOOLS_ARCHITECTURE.md) and [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md); Motion semantics remain governed by [MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md](./MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - **Product boundary:** [Cavetto Project Naming](./PROJECT_NAMING_AND_REBRANDING_PLAN.md)
 
@@ -18,6 +18,9 @@ Cavetto DevTools needs one coherent control plane through which a developer or e
 6. Prepare controlled test conditions and replay declarative Scenarios.
 7. Correlate all of the above through one causal Trace and persistent Evidence Store.
 8. Apply a new built application Artifact to the same logical development Session and verify the new App Generation.
+9. Record supported application executions and reproduce them in an isolated Replay Target.
+10. Inspect historical execution cursors and branch from immutable Recordings.
+11. Query behavior coverage gaps and use the external Agent plus shared Test SDK/Runtime to verify them.
 
 This is an integration architecture for existing Cavetto DevTools capabilities. It does not introduce another application runtime, Agent runtime, session manager, GUI automation engine, debugger daemon, motion engine, Scenario Runner, Trace bus, or evidence database.
 
@@ -165,6 +168,9 @@ The Dev Runtime has the following logical modules:
 | Test Control | Fixtures, dependency overrides, hooks, clock control and input replay |
 | Scenario | Declarative setup, execution, assertions, replay and promotion |
 | Trace & Evidence Integration | Common execution context, causal records, observations, artifact references and persistence |
+| Recording & Replay | Determinism boundary, ordered Recording journal, Replay Target, cursor, divergence and branch operations | Existing Runtime/Host/Hermes boundaries |
+| Coverage Projection | Behavior coverage queries derived from Features, Scenarios, Recordings and committed evidence | Existing Evidence Store and Test SDK |
+| Application State Adapter | First-party Redux observations and state checkpoints through Debug Providers | Application-owned Store and registered adapter |
 | Protocol Adapters | CLI, MCP, and Test SDK clients over the same operation contract |
 
 These are logical responsibilities inside the existing Cavetto Dev Runtime boundary. They do not require one new daemon or one new crate per row. The Motion execution engine itself remains the separate, platform-independent Cavetto Runtime component proposed as cavetto-motion.
@@ -850,3 +856,77 @@ Do not use Workspace/Temporary Workspace terminology for this product boundary. 
 - [Persistent Evidence Store design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - [Feature Catalog](./product/feature-catalog.md)
 - [Feature Inbox](./product/feature-inbox.md)
+
+
+## 18. Deterministic Recording and Runtime Replay
+
+Recording and Replay extend this Control Plane; they are not a second debugger server, Trace bus, Scenario Runner, or application Runtime.
+
+The detailed contract is [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md). The essential distinctions are:
+
+| Artifact | Purpose | Authority |
+|---|---|---|
+| Trace | Causal evidence of what happened | Runtime Evidence Collector |
+| Recording | Immutable ordered external inputs and selected observations needed to reproduce an execution | Recording Collector and segment journal |
+| Replay Run | Fresh execution of the exact recorded Build Artifact with captured inputs | Dev Runtime Replay Coordinator |
+| Replay Cursor | Logical sequence position in a Recording/Replay Run | Replay Coordinator |
+| Scenario | Independently initialized test with explicit expected outcomes | Existing Scenario Engine |
+| Branch | New execution from an immutable parent Recording with explicit input overrides | Replay Coordinator |
+
+Strict Replay creates a fresh isolated execution target, loads the exact recorded HBC and matching Hermes Runtime, activates declared Replay Policies before application initialization, and supplies captured inputs at their original boundaries. It must suppress real external side effects. Replaying saved Redux Actions or directly invoking framework callbacks is not a valid substitute for replaying the original Host/application path.
+
+Replay's first version uses logical event cursors and re-execution from the origin or a proven checkpoint. It does not claim CPU instruction-level reverse execution or arbitrary VM restore. Heap Snapshot, Logical Checkpoint and restorable VM Checkpoint are separate concepts.
+
+Recording completeness and Replay Outcome are independent from Operation Status and Scenario Outcome. Missing inputs, sequence gaps, redaction of required values, unsupported native capabilities, artifact mismatch and failed segment integrity must prevent an identical/complete claim.
+
+The Replay Coordinator, Recorder adapters, Timeline queries and Branch Replay remain logical services within the existing Dev Runtime. They use the existing Session/Controller lease, shared Operation/Trace context, Persistent Evidence Store and CLI/MCP/Test SDK protocol.
+
+## 19. Coverage Ledger and Generative Testing
+
+The detailed contract is [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md).
+
+The Coverage Ledger is a query projection over Product Feature/Behavior declarations, Scenario assertions, Trace/Evidence, Recording/Replay results and external test-tool reports. It is not a separate test engine or authoritative manual status list.
+
+Coverage dimensions remain separate: source, behavior, state transition, interaction, fault, concurrency, lifecycle, environment, accessibility, mutation and replay. An execution-only result is not verified coverage. Only passing independent assertions with committed required evidence count as evidenced for their declared target profile.
+
+Property/model-based testing, Mutation Testing, pairwise/N-wise combinations and differential testing run in the appropriate language-native test/CI layer. They consume the Test SDK and Runtime where a live application target is necessary. The Dev Runtime does not embed fast-check, StrykerJS or PICT.
+
+External Agents can query concrete uncovered behaviors and choose tests. They do not submit arbitrary code to the Runtime or delegate uncontrolled planning to an embedded autonomous Agent.
+
+## 20. CLI Command Families
+
+The current implemented CLI command surface is defined by [crates/cavetto-dev-cli/src/main.rs](../crates/cavetto-dev-cli/src/main.rs). It includes session status/lease, reload, observe/query/act/wait, frame capture, inspect, debug, trace, capability operations, Scenario execution, MCP stdio and doctor.
+
+The following are planned command families, not currently implemented CLI commands:
+
+| Command family | Purpose | Shared Runtime responsibility |
+|---|---|---|
+| cavetto-dev record | Start/stop/list/show/export deterministic Recordings | Recording lifecycle, policy, journal and integrity |
+| cavetto-dev replay | Open/seek/inspect/diff/fork/close Replay Runs | Replay Target, cursor, divergence and branch |
+| cavetto-dev coverage | Report/gaps/explain behavior coverage | Coverage projection and evidence links |
+
+CLI, MCP and Test SDK must map these commands to the same typed Runtime operations and receipts. No client may implement its own Recording format, Replay execution, Coverage aggregation or permission model. Exact RPC methods and schemas are introduced only after their contracts are frozen and the corresponding backend capability has passed its acceptance gate.
+
+- [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
+- [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
+
+## 21. Live Development and Runtime Intervention
+
+Live Development Session is the common context for an application whether a developer is exploring manually, an Agent is debugging interactively, or a Test SDK is running a repository test. Test Run is attached to a Development Session; it does not own another application runtime.
+
+Runtime Intervention reuses the existing Inspector, Debug Providers, Test Control, state-library adapters, Capability Registry, Network Gateway, Trace and Evidence Store. It adds no generic state setter. Provider field editing and Store Action dispatch are explicit typed operations; Hermes local/closure writes remain capability-gated until the pinned engine proves safe write semantics. Fixture, Stub, Fake, Mock, Spy and Fault Injection can be applied to an interactive Session or a Test Run with explicit scope and provenance.
+
+See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md) for identity, intervention lifecycle, field-edit semantics, rollback, permission and evidence contracts.
+
+## 22. Application Update and Debug-First Test Execution
+
+Application updates operate on immutable Build Artifact references. Full Reload creates a new App Generation. A verified Module HMR update advances Code/Module Revision inside the current App Generation only where the framework adapter proves a safe update boundary. Live Function Edit is experimental and is not a general Agent code-execution endpoint.
+
+Repository tests are durable source-controlled code. Their execution is represented by Test Run/Step records with source location, preconditions, actions, synchronization barriers, assertions, receipts and failure evidence. Test SDK, CLI and MCP invoke the same Runtime protocol. Test Run may pause for Agent inspection and intervention, but injected state/dependencies are never misclassified as normal user behavior.
+
+Normative references:
+- [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md)
+- [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- [GUI Testing, Debugging and Iteration](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
+
+These are accepted designs. Their implementation status remains exclusively in the Product Feature Catalog.

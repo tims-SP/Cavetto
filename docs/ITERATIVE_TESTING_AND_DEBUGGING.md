@@ -1,6 +1,6 @@
 # Iterative Testing and Debugging Guide
 
-- **Status:** Design/operating guide; target Development Runtime is not implemented yet
+- **Status:** Accepted operating guide; implementation status is tracked by docs/product/catalog.json
 - **Version:** 0.3
 - **Branch baseline:** `design/agent-gui-development-v0.1`
 - **Authority:** Explains how to apply the accepted architecture; it does not replace the runtime or protocol specifications.
@@ -10,6 +10,8 @@
 - **Implementation sequence:** [Agent GUI Runtime Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Accepted execution and acceptance plan:** [GUI Testing / Debugging Iteration Plan](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - **D0 scope-debugger experiment:** [Feasibility](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) · [Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
+- **Live debugging/intervention:** [Live Development & Runtime Intervention](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- **Repository test standard:** [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md)
 
 ## 1. Purpose and product boundary
 
@@ -172,7 +174,7 @@ The pause callback must not re-enter Rust, call back into `SceneRuntime`, or ret
 
 The D0 snapshot is an **internal experiment artifact**, not the public `DebugValue` or Development Runtime wire schema. A later D8 implementation may map proven Hermes values into the shared inspection model, but it must keep capability and source provenance. A named variable with actual value `undefined` is different from unavailable scope metadata. Do not infer `OptimizedOut` from an empty or missing value.
 
-Current D0 status on this branch: source/API feasibility audit and execution plan are documented; debugger-enabled engine build, lean-symbol preflight, fixture execution, C++ capture, Rust assertions and reproducible CI evidence are still pending. The D0 work order and exact commands live in the dedicated [execution plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md). Do not mark D0 passed from documentation or source inspection alone.
+The repository now contains the feature-gated Hermes DebuggerAPI adapter, Rust snapshot/control boundary, scope-debug tests and CLI/E2E debugger checks. The current development/verification status is `FTR-DEV-005` in docs/product/catalog.json. The original D0 feasibility report and execution plan remain useful for pinned-engine/build provenance and must not override the current Feature Catalog status.
 
 ### 6.2 Debug evidence
 
@@ -250,7 +252,7 @@ All entry points are clients of one versioned Rust Development Runtime protocol.
 
 Equivalent logical requests must share validation, permission decisions, session lease behavior, operation semantics, provenance, receipts and evidence. Interface-specific ergonomics may differ.
 
-The planned `cavetto-dev` CLI and shared protocol are not implemented at this branch baseline. Do not document proposed command names as executable commands until the CLI contract and implementation exist.
+The current `cavetto-dev` command surface is implemented and lives in `crates/cavetto-dev-cli/src/main.rs`; its feature status is tracked by `FTR-IFC-002` in docs/product/catalog.json. Future command groups must be explicitly marked planned until the corresponding Runtime protocol and CLI handlers exist.
 
 ### 9.1 Remote debugging from an Agent
 
@@ -260,7 +262,7 @@ A real remote debug session needs an interactive paused state, not just a copied
 
 The Agent has an Observer role by default. Pause/step/breakpoint control requires an explicit Debug Controller lease; Session Owner can grant/revoke it. One controller owns execution control at a time. Pause-scoped handles expire on resume or app-generation change. A target-owned pause lease/watchdog resumes safely after the permitted disconnect grace period, so network loss cannot freeze the app indefinitely. Remote requests never call runtime-thread-only Hermes APIs directly; the C++ adapter and Hermes owner thread process typed commands.
 
-The initial remote scope excludes arbitrary expression evaluation, local-variable writes, shell access, filesystem access, unrestricted heap dumps and public relay infrastructure. The full topology, MCP authentication and authorization mapping, request/error semantics and acceptance plan are in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). The design is not implemented yet.
+The remote debugging contract excludes arbitrary expression evaluation, local-variable writes, shell access, filesystem access, unrestricted heap dumps and public relay infrastructure. Its current implementation/verification status is tracked by `FTR-IFC-003` in docs/product/catalog.json; consult that record and its source/tests rather than inferring status from this operating guide.
 
 ## 10. Current repository capabilities and honest limits
 
@@ -340,3 +342,55 @@ D0 CI remains a separate manually dispatched Linux x86_64 workflow. It must not 
 - An unsupported capability remains unsupported; never fill missing evidence with inferred values.
 
 When a claim is not backed by the corresponding stage or artifact, narrow the claim rather than promoting a lower-level pass into a higher-level acceptance result.
+
+## 13. Current CLI baseline and extended workflows
+
+The implemented `cavetto-dev` command surface is defined in [crates/cavetto-dev-cli/src/main.rs](../crates/cavetto-dev-cli/src/main.rs) and tracked by `FTR-IFC-002` in the Product Catalog. Current command families include session status/lease, reload, UI observe/query/act/wait, frame capture, inspect, debug, trace, capability operations, Scenario execution, MCP stdio and doctor.
+
+Do not use this guide as a substitute for the CLI source or Runtime operation schema. CLI, MCP and Test SDK are clients of the same versioned Rust Development Runtime protocol.
+
+The following extension command groups are planned and are not yet executable:
+
+- `cavetto-dev record`: Recording lifecycle and metadata.
+- `cavetto-dev replay`: Replay Target, logical cursor, inspect, divergence, branch and close.
+- `cavetto-dev coverage`: evidence-derived behavior coverage report, gaps and explanation.
+
+Their operations, payload schemas, permission checks and receipts must be implemented in the shared Runtime before the CLI/MCP/Test SDK expose them.
+
+## 14. Reproduction workflow
+
+When a user reports a defect, preserve the original run before attempting repairs:
+
+1. Attach to the exact target and record source/build/HBC/Hermes/platform identities.
+2. Start an opt-in Recording with a declared capture and redaction policy.
+3. Reproduce the issue through normal application interactions and registered Runtime boundaries.
+4. Stop the Recording and verify segment integrity and completeness.
+5. Open a fresh Replay Target using the exact recorded artifact and runtime.
+6. Replay captured external results and async delivery order without repeating real side effects.
+7. Seek to the earliest known faulty state or first divergence and inspect the real supported call stack, locals, application providers, Redux state and Scene.
+8. Create a Branch Replay only for explicitly declared input overrides; never modify the parent Recording.
+9. Turn the defect into a Scenario with independent expected outcomes and a declared initial lifecycle.
+10. Replay that Scenario independently and link its committed evidence to the relevant Coverage Ledger behavior.
+
+An incomplete Recording may still provide diagnostic value, but it must never be described as a complete reproduction.
+
+## 15. Coverage-guided testing workflow
+
+1. Query `coverage gaps` (planned command surface) or inspect the corresponding coverage projection through the shared Runtime API when implemented.
+2. Choose one high-risk behavior and the specific missing dimension/target profile.
+3. Select the cheapest method that can prove it: unit/property/model test, environment combination, fault injection, live Host Scenario, or cross-framework differential Scenario.
+4. Use an independent oracle or business invariant; do not copy production reducer logic as the expected model.
+5. Execute through existing framework-native tests or the shared Test SDK/Runtime.
+6. Preserve the seed, minimized counterexample, Recording/Trace and assertion evidence.
+7. Promote a discovered defect to a Scenario from an independent initial state.
+8. Mark coverage evidenced only after required assertions pass and evidence commits.
+
+The external Agent chooses the next behavior to test. The CLI and Runtime provide deterministic queries and operations; no autonomous Agent or arbitrary code execution is embedded in the Dev Runtime.
+
+## 11. Debug-First Tests and Live Development
+
+Live debugging does not require a Scenario or Test Run. Attach to the current Development Session, inspect the actual running application, use Hermes Debugger/Inspector/Trace, and apply only typed, scoped Runtime Interventions with provenance. Fixture/Mock/Fake/Fault operations are available to both interactive debugging and Test Runs; their results must remain distinguishable from real user input and external service behavior.
+
+When an exploratory session discovers a regression, preserve its Trace/Recording and reduce it into a source-controlled test under the owning native test suite. A long GUI test must be split into named, inspectable steps with explicit preconditions, barriers, independent assertions and cleanup. The first failure is captured before a retry; each retry is a distinct attempt. Use the [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md) as the normative checklist.
+
+For code updates, distinguish Full Reload (new App Generation) from Framework Refresh/Module HMR (new Code/Module Revision only when adapter semantics are proven). Do not use arbitrary source evaluation or assume application state survives a module update. See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).

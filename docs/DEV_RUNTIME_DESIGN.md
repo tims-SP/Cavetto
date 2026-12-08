@@ -1,11 +1,15 @@
 # Cavetto Dev Runtime — Design
 
-- **Status:** Proposed architecture; implementation not started
-- **Version:** 0.5
+- **Status:** Accepted Runtime design boundary; current implementation and verification status are tracked in docs/product/catalog.json
+- **Version:** 0.7
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Iteration workflow:** [Iterative Testing and Debugging Guide](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
+- **Recording/Replay:** [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
+- **Coverage:** [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
+- **Live Development & Intervention:** [Live Development & Runtime Intervention](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- **Debug-first Tests:** [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md)
 - **Authority:** Subordinate to [DEVTOOLS_ARCHITECTURE.md](./DEVTOOLS_ARCHITECTURE.md); implementation sequencing is defined in [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md).
 - **Scope:** Self-owned development inspection, debugging, test control, exploration trace and regression scenario capabilities for Hermes-hosted frameworks rendered by GPUI.
 
@@ -15,7 +19,9 @@ Build one development runtime for inspecting and controlling a live GPUI applica
 
 1. **Development and debugging:** inspect framework state, application objects, execution state, diagnostics and state changes.
 2. **Exploration and testing:** interact with the actual GPUI host, prepare fixtures, replace dependencies, inject controlled failures and verify multiple outcomes.
-3. **Learning and regression:** capture exploration traces, turn selected behavior into independent scenarios, replay them and promote stable scenarios into repository tests.
+3. **Learning and regression:** capture exploration traces, promote selected behavior into independent Scenarios, replay them and promote stable Scenarios into repository tests.
+4. **Deterministic reproduction:** capture supported non-deterministic inputs, replay the exact application artifact in a fresh target, inspect a historical cursor and branch with explicit input overrides.
+5. **Coverage feedback:** derive behavior coverage from declared expectations and committed evidence, then expose concrete gaps to the external developer/Agent.
 
 The runtime is deterministic infrastructure, not an LLM, planner or autonomous Agent. An external person or Agent chooses the next action.
 
@@ -30,6 +36,7 @@ The runtime is deterministic infrastructure, not an LLM, planner or autonomous A
 7. Debug and test features are opt-in development capabilities. Release builds do not expose their control surface.
 8. Unsupported or unavailable information is represented explicitly. The runtime must not invent values, infer missing execution stages or silently downgrade assertions.
 9. Keep the implementation bounded. No arbitrary code execution, arbitrary JSI calls, arbitrary Rust closures, shell access or unrestricted heap serialization through the development protocol.
+10. Deterministic Replay is capability- and evidence-gated. Missing inputs, capture loss, incompatible artifact identity or unsupported native boundaries must prevent a complete-replay claim.
 
 ### Explicit exclusions
 
@@ -92,7 +99,11 @@ Session   Inspection   Test Control      Scenario
 
 | Service | Responsibility |
 |---|---|
+| Live Development Session | Shared live application context for interactive debugging, exploration, interventions and attached Test Runs |
 | Session and Lease | Session identity, app generation, controller ownership and permissions |
+| Runtime Intervention | Typed Provider/Store edits, scoped Fixture/Mock/Fake/Spy/Fault interventions, provenance and safe rollback |
+| Application Update | Immutable Artifact activation, Full Reload, framework module-update transactions, Code/Module Revision and recovery |
+| Test Run / Step | Test source/run/attempt/step identity, barriers, receipts, pause/inspect/resume and failure preservation |
 | Inspection | Registry, object handles, typed values, expansion and snapshots |
 | Scope Debugging | Paused execution frames, scopes and local-variable access when supported |
 | Change Tracking | Watch, diff, bounded history and change provenance |
@@ -102,6 +113,9 @@ Session   Inspection   Test Control      Scenario
 | Synchronization | Stage-aware barriers, deadlines, cancellation and operation receipts |
 | Scenario Engine | Scenario IR validation, setup, execution, assertions, replay and promotion |
 | Protocol Adapters | CLI, MCP and Test SDK access to the same core capabilities |
+| Recording & Replay | Recording lifecycle, Replay Target orchestration, cursor, divergence, branch and integrity | Existing Runtime adapters and Evidence Store |
+| Coverage Projection | Derive/query behavior coverage from Features, Scenarios, external reports and committed evidence | Evidence Store and Test SDK |
+| Application State Adapters | Publish selected app-owned State/Action evidence (first-party Redux Toolkit adapter) | Registered Debug Providers and Evidence Collector |
 
 These are logical service boundaries. They do not require one crate per row. Crate and module boundaries should follow the existing workspace after code-level inspection.
 
@@ -115,6 +129,9 @@ The runtime distinguishes state by ownership and acquisition method. A single un
 | UI State | Scene nodes, committed revision, host layout, focus | Scene and GPUI Host Renderer |
 | Framework State | Components, reactive values, framework scheduling state | Framework Inspection Adapter |
 | Application State | Controllers, services, domain objects and app-defined diagnostics | Application Debug Provider |
+| Intervention State | Provider/Store edits, Fixtures, dependency overrides and fault profiles | Runtime Intervention + Test Control |
+| Code State | Artifact, Code Revision, Module Revision and source-map identity | Build Artifact / Application Update Protocol |
+| Test State | Test Run, Test Step, attempt, pause and failure cursor | Test SDK + Dev Runtime |
 | Execution State | Operation, callback delivery, queue stages, frame completion | Execution Trace / Runtime |
 | Route State | Current route, parameters, stack and navigation history | Application Route Provider |
 | Mock State | Active overrides, call history and fault profiles | Test Control |
@@ -245,7 +262,7 @@ Two independent build conditions remain mandatory:
 1. The selected VM archive must be built with `HERMES_ENABLE_DEBUGGER=true`. The expo/ibex Linux builder has a debugger-enabled build path for the exact pinned source; vanilla release builds may disable it. Verify the actual selected archive and its receipt rather than inferring this from the source pin.
 2. HBC must contain full lexical-scope metadata. For the pinned compiler, use a dedicated `-Og -Xg3` debug HBC. The deprecated `-g3` behaves like `-g2`, and `-Xg3` is incompatible with full `-O` optimization. Keep the benchmark/release HBC build unchanged.
 
-D0 still requires a minimal executable experiment against the exact linked VM/compiler pair to prove:
+The original D0 plan defined a minimal executable experiment against the exact linked VM/compiler pair. Its verification requirements were:
 
 1. the receipt authenticates the debugger-enabled lean archive and matching compiler;
 2. the debug HBC contains the required lexical-scope information;
@@ -255,7 +272,7 @@ D0 still requires a minimal executable experiment against the exact linked VM/co
 6. resume continues normal execution, and async/optimized/missing-metadata cases have honest capability results;
 7. runtime and build-size overhead are measured.
 
-The source/API audit is recorded in [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md). It confirms source-level capability, not a passing runtime test. D0 remains open until the executable proof is complete. The repository-specific build staging, opt-in Cargo feature, C++ observer boundary, Rust snapshot retrieval, test fixture and CI sequence are specified in [D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md).
+The repository now includes the feature-gated native observer and Rust bridge, scope capture tests, and interactive debugger controls. The current implementation/verification status is authoritative in `FTR-DEV-005` in docs/product/catalog.json and its referenced source/tests. The dated D0 feasibility and execution-plan documents preserve the original pinned-source/build rationale; they are not current implementation status reports.
 
 ### 5.3 Instrumentation policy
 
@@ -271,7 +288,7 @@ The first remote topology uses a target-side MCP adapter exposed through MCP Str
 
 Pause, step, breakpoint and resume requests must be dispatched on the Hermes owner thread. Only explicitly thread-safe AsyncDebuggerAPI methods may be called from a foreign thread. A pause lease and target-owned watchdog prevent a lost network connection from leaving the VM paused indefinitely. Pause-scoped frame/scope selectors are opaque IDs and are invalidated on resume, detach, target exit or app-generation change. The Agent receives bounded copies of values, never `ProgramState`, frame pointers or JSI handles. Arbitrary evaluation, local-variable writes, shell/filesystem access and unrestricted heap serialization are excluded from the first remote debugger.
 
-The exact command model, MCP Streamable HTTP topology, authentication/role mapping, disconnect policy and RD0–RD5 acceptance gates are defined in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). This work starts only after D0's synchronous proof and is separated from the remote transport milestone: prove interactive local pause control first, then expose the same protocol through the remote MCP adapter.
+The exact command model, MCP Streamable HTTP topology, authentication/role mapping, disconnect policy and RD0–RD5 gates are defined in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). Current implementation/verification status is tracked in `FTR-IFC-003` and `FTR-DEV-005` in docs/product/catalog.json; the historical phase names in that design document are not independent status sources.
 
 ## 6. Change provenance and execution trace
 
@@ -652,33 +669,19 @@ Use the unified **Settings / Retry / Capability Demo** (`apps/settings-svelte` a
 
 This acceptance scenario is not a substitute for the individual service gates. It is the final integration proof.
 
-## 15. Current repository baseline
+## 15. Current repository baseline and status authority
 
-At the time this design was written, the repository contains:
+The Development Runtime design is not an implementation status registry. The current source paths, tests, feature decisions and 3D status (decision/development/verification) are maintained only in [docs/product/catalog.json](./product/catalog.json) and its generated read-only [Feature Catalog](./product/feature-catalog.md).
 
-- a pinned Hermes integration in crates/cavetto-hermes-bridge;
-- a JSI mutation sink and HBC evaluation path;
-- typed Rust Mutation and transactional Scene support in crates/cavetto-scene-mutation;
-- Svelte and Solid renderer adapters;
-- a shared non-DOM Scene model;
-- a native GPUI benchmark/summary view and Web/WASM scene path;
-- architecture, implementation-plan and host-contract documents.
+The repository already contains implementation records for the Runtime core, CLI/MCP/Test SDK, Inspector, Debug Providers, Test Control, Scenario, Trace and Persistent Evidence Store. The existence and verification state of each capability must be read from the Feature Catalog and its referenced source/tests. This document does not restate those statuses.
 
-The inspected Hermes bridge exposes runtime creation/destruction, mutation-sink installation and HBC evaluation. That is not yet a general frame/scope debugger.
+The following are new accepted design capabilities and remain not started until the relevant Feature Catalog status changes on executable evidence:
 
-Not implemented or not demonstrated by the inspected baseline:
+- Deterministic Recording and Time-Travel Replay (FTR-DEV-007).
+- First-party Redux Toolkit state-observation adapter (FTR-DEV-008).
+- Coverage Ledger and generative testing integration (FTR-TST-007).
 
-- module-root Debug Registry and generic object Inspector;
-- framework component/reactive-state inspection;
-- application Debug Providers;
-- local-variable frame inspection;
-- watch/diff/history and causality-aware Trace;
-- shared Fixture/Mock/Hook/Route Test Control;
-- Scenario IR and independent promotion;
-- one shared CLI/MCP/Test SDK control protocol.
-
-This document specifies a target design. It does not claim any of these capabilities are already implemented or tested.
-
+The current CLI command implementation is in crates/cavetto-dev-cli/src/main.rs. New record/replay/coverage command groups are proposed surfaces only; do not describe them as runnable before the corresponding Runtime operations and CLI handlers exist.
 
 ## 16. Compatibility with existing repository contracts
 
@@ -752,3 +755,54 @@ The following rules apply to all Development Runtime services:
 - Unbounded object serialization, Getter/Proxy execution and implicit `toJSON()` calls are prohibited.
 
 The Event Catalog does not promise automatic tracing of all arbitrary Hermes/JavaScript execution. First-version coverage is limited to explicit Runtime-managed and registered instrumentation boundaries. Unsupported or uncaptured paths must be reported honestly.
+
+
+## 19. Deterministic Recording and Replay boundary
+
+The detailed recording/replay contract is [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md). The Dev Runtime owns orchestration, authorization, Recording identity, Replay Target lifecycle, cursor queries, divergence reporting and evidence references. Runtime adapters capture inputs only at registered boundaries.
+
+The Runtime must not claim deterministic replay for arbitrary JavaScript behavior or unregistered native/OS capabilities. Each capability declares a Replay Policy. A Recording with missing inputs, sequence gaps, invalid segments or required redaction is explicitly incomplete/partial.
+
+Trace remains causal observability. Recording is an ordered replay-input journal. Scenario remains an independently initialized test with explicit expected outcomes. Replay re-executes the original app and must not replay a stored Redux Action list to force state.
+
+Historical navigation initially re-executes from the Recording origin (or a proven checkpoint) to a logical event cursor. It is not CPU reverse execution. Existing Hermes DebuggerAPI/AsyncDebuggerAPI inspects the real state at a supported pause; a Heap Snapshot is not a restorable VM Checkpoint.
+
+## 20. Application State and Coverage adapters
+
+The detailed coverage contract is [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md).
+
+Cavetto first-party applications adopt Redux Toolkit as the default business/application state-management standard. This is an application convention and adapter integration, not a Dev Runtime dependency. Third-party apps may register another state provider. Each logical Application Instance owns its own Store.
+
+The first-party Redux adapter publishes bounded Action metadata, selected before/after State diffs, stable checkpoint hashes and async dependency spans through the existing Debug Provider and Evidence boundaries. It does not serialize the full Store on every dispatch, track animation frames as Redux state, or replace the native reactivity of the selected UI framework.
+
+Coverage is derived from declared Feature/Behavior keys, Scenario assertions and committed evidence. Source coverage, behavior coverage, mutation coverage and Replay completeness are separate dimensions. Only independently asserted behavior with committed required evidence is marked evidenced.
+
+## 21. Live Session, Runtime Intervention and Application Update
+
+The Development Runtime is the live debugging core independently of whether a Test Run exists. A developer or Agent can attach to a running Development Session, inspect UI/framework/application/VM state, pause Hermes, query Trace, apply an approved Runtime Intervention, update the application Artifact and continue the same logical development activity. A Test Run is an attached workload with its own run/step/attempt identities.
+
+### 21.1 Runtime Intervention
+
+Runtime Intervention is an auditable typed write boundary. It reuses Fixture and dependency-port Test Control, and extends registered Debug Providers/state adapters with explicitly editable fields and normal Store Action dispatch. The Runtime does not add a generic `state.set` or arbitrary heap write.
+
+A field edit must validate provider schema, authorization, generation/revision and expected prior value; persist the intervention request before a critical apply; write through the owning Provider; read the value back; and return an Intervention Receipt containing requested versus actual result. A revision conflict is rejected, not silently overwritten. Revoke/rollback is conditional on the current value still matching the value written by the intervention.
+
+Hermes local/closure variable writes are an experimental capability. Existing scope snapshots and pause/step code do not prove write support. The pinned Hermes DebuggerAPI, frame mutability, closure bindings, optimized-out values, type conversion and owner-thread behavior require a focused executable feasibility proof before a public RPC or CLI command is added.
+
+Fixture, Stub, Fake, Mock, Spy and Fault Injection are available both to an interactive Development Session and to a Test Run. Every activation and use records actor, origin, target port, scope, configuration digest, expiry and result. These interventions never count as ordinary user actions or real external service responses.
+
+### 21.2 Application Update
+
+A Build Artifact is immutable and identified by its source/build/HBC/Hermes/compiler/module/source-map digests. The Dev Runtime receives an Artifact reference; it does not accept arbitrary source text, paths, shell commands or general JavaScript evaluation.
+
+A Full Reload creates a new App Generation. A verified Module HMR update advances Code Revision and affected Module Revisions without changing App Generation only when the framework adapter demonstrates safe module boundaries, dispose/accept behavior, state preservation/reset semantics and recovery. A debugger pause or active stale frame blocks code update until safely resumed. Any update invalidates affected pause/scope and inspection handles. Live Function Edit remains experimental and is not part of the general Agent protocol.
+
+Update outcomes distinguish prepared, applying, committed, rejected, escalated-to-reload and failed. Do not claim rollback of irreversible side effects; do not report a partially applied module graph as committed.
+
+### 21.3 Debug-First Test Run
+
+Repository-owned tests are maintained in their native source-controlled test suites. Their live execution binds to the same Development Session and produces Test Run / Test Step records. Long-running GUI tests expose named steps, source location, preconditions, actions, barriers, assertions, receipts, intervention provenance and failure cursor.
+
+On first failure, preserve the failing attempt and current application state where safe before any retry. Every retry is a separate attempt. After a source rebuild or full reload invalidates process-bound handles, create a new branch/attempt rather than claiming the old paused frame survived.
+
+The normative coding and execution policy is [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md). The full live update/intervention contract is [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).

@@ -46,7 +46,11 @@
       "capabilities": [
         "Session & Lease Management",
         "State & Object Inspection",
-        "Execution Scope Debugging"
+        "Execution Scope Debugging",
+        "Deterministic Recording & Time Travel",
+        "First-Party Application State Adapter",
+        "Live Development & Runtime Intervention",
+        "Application Update Protocol"
       ]
     },
     {
@@ -58,7 +62,9 @@
       "capabilities": [
         "Fixtures & Dependency Overrides",
         "Hooks & Navigation Control",
-        "Scenario Authoring & Replay"
+        "Scenario Authoring & Replay",
+        "Behavior Coverage & Generative Testing",
+        "Debug-First Test Run & Durable Test Suite"
       ]
     },
     {
@@ -574,6 +580,24 @@
         "crates/cavetto-motion/src/inspector.rs"
       ],
       "summary": "Platform-independent Rust Motion Engine crate (no GPUI/Hermes deps): typed MotionValue channels, Apple (duration, bounce) spring physics, inertial decay/rubber-band, drivers, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, and PresentationScene assembly."
+    },
+    {
+      "id": "CMP-REDUX-DEVTOOLS-ADAPTER",
+      "name": "Cavetto First-Party Redux Toolkit DevTools Adapter",
+      "kind": "adapter",
+      "status": "planned",
+      "owner_domain": "DOM-DEV",
+      "source_paths": [],
+      "summary": "First-party Redux Toolkit adapter publishing bounded Action, selected State diff/hash, async-effect spans and replay verification checkpoints through existing Debug Provider and Evidence Collector boundaries."
+    },
+    {
+      "id": "CMP-APP-UPDATE-MANAGER",
+      "name": "Cavetto Application Update Manager",
+      "kind": "runtime",
+      "status": "planned",
+      "owner_domain": "DOM-DEV",
+      "source_paths": [],
+      "summary": "Build-Artifact-bound Full Reload and framework-specific module update orchestration with App Generation, Code Revision, Module Revision, update receipts and safe recovery."
     }
   ],
   "contracts": [
@@ -846,6 +870,69 @@
       "path": "docs/CAVETTO_RUNTIME_EVAL_DESIGN.md",
       "version": "0.1",
       "summary": "Frozen Cavetto Runtime boundary for Full Hermes VM across all 6 targets, host eval_source vs default-off withEnableEval, two-tier SceneRuntime/EvalRuntime isolation, heap bounds, and honest timeout semantics."
+    },
+    {
+      "id": "CTR-REPLAY-0.1",
+      "name": "Deterministic Recording & Time-Travel Debugging",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md",
+      "version": "0.1",
+      "summary": "Recording manifest and deterministic input boundary, ordered segment journal, fresh-target replay, logical cursor, divergence and immutable branch semantics."
+    },
+    {
+      "id": "CTR-COVERAGE-0.1",
+      "name": "Test Coverage & Generative Testing",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
+      "version": "0.1",
+      "summary": "Evidence-derived Coverage Ledger, first-party Redux Toolkit state adapter, property/model testing, mutation testing, combinatorial testing and Agent-guided gap closure."
+    },
+    {
+      "id": "CTR-LIVE-DEV-0.1",
+      "name": "Live Development Session Contract",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "version": "0.1",
+      "summary": "Live Dev Session ownership and identity, interactive Agent debugging, shared Test Run context, and typed live-development operations."
+    },
+    {
+      "id": "CTR-INTERVENTION-0.1",
+      "name": "Runtime Intervention Contract",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "version": "0.1",
+      "summary": "Provider/Store state edits, scoped Fixture/Stub/Fake/Mock/Spy/Fault interventions, provenance, authorization, readback, expiry and guarded rollback."
+    },
+    {
+      "id": "CTR-APP-UPDATE-0.1",
+      "name": "Application Update Protocol",
+      "kind": "protocol",
+      "status": "accepted",
+      "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
+      "version": "0.1",
+      "summary": "Immutable Artifact activation, Full Reload, framework Refresh/Module HMR transactions, Code/Module Revisions, source-map identity and update recovery."
+    },
+    {
+      "id": "CTR-DEBUG-FIRST-TEST-0.1",
+      "name": "Debug-First Testing Standard",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
+      "version": "0.1",
+      "summary": "Repository-wide standard for source-controlled, inspectable and reproducible tests that preserve first-failure evidence and promote regressions."
+    },
+    {
+      "id": "CTR-TEST-RUN-0.1",
+      "name": "Test Run and Step Execution Contract",
+      "kind": "protocol",
+      "status": "accepted",
+      "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
+      "version": "0.1",
+      "summary": "Test Run/Attempt/Step identities, source mapping, explicit barriers, receipts, pause/inspect/resume, failure evidence and retry semantics."
     }
   ],
   "features": [
@@ -873,7 +960,8 @@
           "FTR-FRM-007",
           "FTR-INP-002",
           "FTR-DEV-005",
-          "FTR-PLT-004"
+          "FTR-PLT-004",
+          "FTR-DEV-007"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -895,7 +983,7 @@
         ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
-        "Run 46936065076 (18/18 live cells — historical Lean VM baseline prior to Full VM eval_source alignment)",
+        "Run 46936065076 (18/18 live cells \u2014 historical Lean VM baseline prior to Full VM eval_source alignment)",
         "benchmarks/results/live-hermes.json"
       ],
       "platforms": "Supported natively on Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), iOS, Android (arm64-v8a, x86_64), and Emscripten Full WASM on Web. windows-arm64 & android-armeabi-v7a unsupported."
@@ -922,7 +1010,8 @@
         "enables": [
           "FTR-FRM-003",
           "FTR-FRM-004",
-          "FTR-PLT-001"
+          "FTR-PLT-001",
+          "FTR-DEV-010"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1639,7 +1728,10 @@
           "FTR-IFC-001",
           "FTR-OBS-005",
           "FTR-CAP-001",
-          "FTR-DEV-006"
+          "FTR-DEV-006",
+          "FTR-DEV-007",
+          "FTR-DEV-009",
+          "FTR-DEV-010"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1684,7 +1776,8 @@
         ],
         "enables": [
           "FTR-DEV-003",
-          "FTR-DEV-004"
+          "FTR-DEV-004",
+          "FTR-DEV-009"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1772,7 +1865,10 @@
         "depends_on": [
           "FTR-DEV-002"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-DEV-008",
+          "FTR-DEV-009"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
@@ -1868,7 +1964,9 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-TST-005"
+          "FTR-TST-005",
+          "FTR-TST-007",
+          "FTR-DEV-009"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1915,7 +2013,10 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-TST-005"
+          "FTR-TST-005",
+          "FTR-DEV-007",
+          "FTR-TST-007",
+          "FTR-DEV-009"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2054,7 +2155,9 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-TST-006"
+          "FTR-TST-006",
+          "FTR-TST-007",
+          "FTR-TST-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2106,7 +2209,8 @@
         ],
         "enables": [
           "FTR-OBS-003",
-          "FTR-OBS-006"
+          "FTR-OBS-006",
+          "FTR-DEV-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2211,7 +2315,13 @@
           "FTR-OBS-005"
         ],
         "enables": [
-          "FTR-TST-005"
+          "FTR-TST-005",
+          "FTR-DEV-007",
+          "FTR-DEV-008",
+          "FTR-TST-007",
+          "FTR-DEV-009",
+          "FTR-DEV-010",
+          "FTR-TST-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2327,7 +2437,13 @@
           "FTR-TST-002",
           "FTR-TST-003",
           "FTR-TST-005",
-          "FTR-CAP-001"
+          "FTR-CAP-001",
+          "FTR-DEV-007",
+          "FTR-DEV-008",
+          "FTR-TST-007",
+          "FTR-DEV-009",
+          "FTR-DEV-010",
+          "FTR-TST-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2528,7 +2644,9 @@
         "depends_on": [
           "FTR-IFC-001"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-TST-008"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -3722,6 +3840,320 @@
         "UIKIT_CLI_ACCEPTANCE_PASS (cavetto-dev clock & motion CLI E2E)"
       ],
       "platforms": "Shared CLI, MCP, and Rust/TS Test SDK."
+    },
+    {
+      "id": "FTR-DEV-007",
+      "title": "Deterministic Recording & Time-Travel Replay",
+      "domain": "DOM-DEV",
+      "capability": "Deterministic Recording & Time Travel",
+      "summary": "Capture supported non-deterministic inputs in an immutable artifact-pinned Recording, replay them in a fresh isolated Runtime target, detect first divergence, inspect logical historical cursors and create immutable input-override branches.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "R0",
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-FRM-001",
+          "FTR-OBS-003",
+          "FTR-OBS-005",
+          "FTR-TST-002"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-005",
+          "FTR-DEV-008",
+          "FTR-TST-005"
+        ]
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-EVIDENCE-STORE"
+      ],
+      "contracts": [
+        "CTR-REPLAY-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-EVIDENCE-STORE"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Initial deterministic application Replay is capability-gated per target. Native instruction-level recording and restorable VM checkpoint support are not implied across desktop, mobile and Web."
+    },
+    {
+      "id": "FTR-DEV-008",
+      "title": "First-Party Redux Toolkit State Adapter",
+      "domain": "DOM-DEV",
+      "capability": "First-Party Application State Adapter",
+      "summary": "First-party adapter publishes bounded Redux Action metadata, selected before/after State diffs and hashes, Listener Middleware async spans, redacted Debug Provider snapshots and Recording verification checkpoints; Redux Toolkit is not a Runtime dependency.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "Redux-A0",
+        "Redux-A1"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-004",
+          "FTR-OBS-001",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-007",
+          "FTR-TST-007"
+        ]
+      },
+      "implemented_by": [
+        "CMP-REDUX-DEVTOOLS-ADAPTER",
+        "CMP-AGENT-RUNTIME"
+      ],
+      "contracts": [
+        "CTR-COVERAGE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "First-party app adapter for Hermes-hosted frameworks. Third-party apps remain state-library agnostic and may use registered Debug Providers."
+    },
+    {
+      "id": "FTR-TST-007",
+      "title": "Coverage Ledger & Generative Testing",
+      "domain": "DOM-TST",
+      "capability": "Behavior Coverage & Generative Testing",
+      "summary": "Derive per-behavior and per-target coverage from independent Scenario assertions and committed evidence; integrate property/model-based generation, async scheduling, mutation testing, combinatorial profiles, differential tests and Agent-guided gap closure.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "C0",
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-TST-001",
+          "FTR-TST-002",
+          "FTR-TST-005",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-007",
+          "FTR-DEV-008"
+        ]
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-EVIDENCE-STORE",
+        "CMP-CI-TOOLS",
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-COVERAGE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG",
+        "CTR-DEV-SCENARIO-0.1",
+        "CTR-DEV-EVIDENCE-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Coverage is scoped by supported framework, platform and environment profile. fast-check/StrykerJS/PICT run in language-native test/CI layers, not inside the Runtime."
+    },
+    {
+      "id": "FTR-DEV-009",
+      "title": "Live Development & Runtime Intervention",
+      "domain": "DOM-DEV",
+      "capability": "Live Development & Runtime Intervention",
+      "summary": "Interactive debugging of normally running applications plus typed, scoped and evidence-backed Provider/Store edits, Session/Test Run Fixtures and dependency interventions. Local-variable writes remain gated on pinned-Hermes proof; no generic state setter or arbitrary code evaluation is introduced.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "L0",
+        "L1",
+        "L2",
+        "L3",
+        "L4"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-DEV-002",
+          "FTR-DEV-004",
+          "FTR-TST-001",
+          "FTR-TST-002",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
+        "enables": [
+          "FTR-TST-008"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-005",
+          "FTR-DEV-007",
+          "FTR-DEV-008"
+        ]
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-LIVE-DEV-0.1",
+        "CTR-INTERVENTION-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Interactive development capabilities are reported per target/profile. Hermes local-variable write support is experimental and not implied."
+    },
+    {
+      "id": "FTR-DEV-010",
+      "title": "Application Update Protocol",
+      "domain": "DOM-DEV",
+      "capability": "Application Update Protocol",
+      "summary": "Apply immutable Build Artifacts through verified Full Reload and framework-specific Refresh/Module HMR transactions, tracking App Generation separately from Code/Module Revisions and reporting state preservation, update failure and recovery.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "U0",
+        "U1",
+        "U2",
+        "U3",
+        "U4",
+        "U5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-001",
+          "FTR-FRM-002",
+          "FTR-OBS-003",
+          "FTR-OBS-005"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-005",
+          "FTR-DEV-009",
+          "FTR-FRM-003",
+          "FTR-FRM-004",
+          "FTR-FRM-005",
+          "FTR-FRM-006",
+          "FTR-TST-008"
+        ]
+      },
+      "implemented_by": [
+        "CMP-APP-UPDATE-MANAGER",
+        "CMP-AGENT-RUNTIME",
+        "CMP-CLI-MCP-SDK"
+      ],
+      "contracts": [
+        "CTR-APP-UPDATE-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-AGENT-OP-0.2"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Full Reload and Module HMR are declared per target and framework adapter; cross-framework state preservation is not assumed."
+    },
+    {
+      "id": "FTR-TST-008",
+      "title": "Debug-First Test Run & Durable Test Suites",
+      "domain": "DOM-TST",
+      "capability": "Debug-First Test Run & Durable Test Suite",
+      "summary": "Make repository-owned tests source-controlled, inspectable executions with stable Test Run/Attempt/Step identity, source mapping, barriers, receipts, first-failure evidence, Agent pause/inspect/resume and explicit retry semantics. Test SDK remains a client of the shared Rust Runtime.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "T0",
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-DEV-009",
+          "FTR-TST-005",
+          "FTR-OBS-003",
+          "FTR-OBS-005",
+          "FTR-IFC-004"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-DEV-007",
+          "FTR-DEV-010",
+          "FTR-TST-007"
+        ]
+      },
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-CLI-MCP-SDK",
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-TEST-RUN-0.1",
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-COVERAGE-0.1"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Test definitions remain in language-native source-controlled suites. Test Run/Step support is declared per target; no embedded test runner or cross-platform claim is implied."
     }
   ]
 }

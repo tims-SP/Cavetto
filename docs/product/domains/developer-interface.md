@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the single versioned Cavetto Dev Runtime control protocol and all external entrypoints (`cavetto-dev` CLI, MCP local & Streamable HTTP remote transport, and Cavetto Test SDK client), plus existing cloud CI interactive runner SSH diagnostic tooling.
+Owns the single versioned Cavetto Dev Runtime control protocol and all external entrypoints (`cavetto-dev` CLI, MCP local & Streamable HTTP remote transport, and Cavetto Test SDK client), plus existing cloud CI interactive runner SSH diagnostic tooling. The current CLI command baseline is implemented; planned `record`, `replay`, and `coverage` groups will expose the new Runtime services only after their shared operations and schemas are implemented.
 
 ## 2. Explicit Non-Goals
 
@@ -17,7 +17,7 @@ Owns the single versioned Cavetto Dev Runtime control protocol and all external 
 - `FTR-IFC-001`: Authenticated loopback and versioned typed request/receipt protocol (`schemas/dev-runtime/0.2/operation-result.schema.json`).
 
 ### Agent & Developer Entrypoints
-- `FTR-IFC-002`: `cavetto-dev` CLI for session discovery, attach, observe, inspect, act, wait, trace, test control, and the planned `cavetto-dev motion` command group (`P6`).
+- `FTR-IFC-002`: `cavetto-dev` CLI for session discovery, attach, observe, inspect, act, wait, trace, test control and doctor. Future `record`, `replay` and `coverage` command groups are planned extensions over the same protocol, not current executable commands.
 - `FTR-IFC-003`: MCP adapter and authenticated Streamable HTTP remote endpoint (`P7`, `RD3`).
 - `FTR-IFC-004`: Test SDK client sharing identical validation, leases, and receipts (`P6`, `D7`).
 
@@ -41,3 +41,9 @@ Owns the single versioned Cavetto Dev Runtime control protocol and all external 
 - [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)
 - [`schemas/dev-runtime/0.2/operation-result.schema.json`](../../../schemas/dev-runtime/0.2/operation-result.schema.json)
 - [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../DEVTOOLS_IMPLEMENTATION_PLAN.md) (`P6`, `P7`, `D7`, `RD2–RD3`)
+
+## Live Debugging and Debug-First Tests
+
+CLI and MCP expose live Development Session inspection and approved Runtime Interventions independently of Test Run. Planned `state`, `fixture`, `mock`, `intervention`, `app update` and `test` command families remain clients of the shared typed Runtime protocol, not separate engines. Test SDK is used by source-controlled native test suites and maps Test Run/Step operations to the same Runtime.
+
+See [Live Development & Runtime Intervention](../../LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md) and [Debug-First Testing Standard](../../DEBUG_FIRST_TESTING_STANDARD.md).
