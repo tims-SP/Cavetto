@@ -10,6 +10,8 @@
 - **Implementation sequence:** [Agent GUI Runtime Plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md)
 - **Accepted execution and acceptance plan:** [GUI Testing / Debugging Iteration Plan](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 - **D0 scope-debugger experiment:** [Feasibility](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) · [Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
+- **Live debugging/intervention:** [Live Development & Runtime Intervention](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- **Repository test standard:** [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md)
 
 ## 1. Purpose and product boundary
 
@@ -384,3 +386,11 @@ An incomplete Recording may still provide diagnostic value, but it must never be
 8. Mark coverage evidenced only after required assertions pass and evidence commits.
 
 The external Agent chooses the next behavior to test. The CLI and Runtime provide deterministic queries and operations; no autonomous Agent or arbitrary code execution is embedded in the Dev Runtime.
+
+## 11. Debug-First Tests and Live Development
+
+Live debugging does not require a Scenario or Test Run. Attach to the current Development Session, inspect the actual running application, use Hermes Debugger/Inspector/Trace, and apply only typed, scoped Runtime Interventions with provenance. Fixture/Mock/Fake/Fault operations are available to both interactive debugging and Test Runs; their results must remain distinguishable from real user input and external service behavior.
+
+When an exploratory session discovers a regression, preserve its Trace/Recording and reduce it into a source-controlled test under the owning native test suite. A long GUI test must be split into named, inspectable steps with explicit preconditions, barriers, independent assertions and cleanup. The first failure is captured before a retry; each retry is a distinct attempt. Use the [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md) as the normative checklist.
+
+For code updates, distinguish Full Reload (new App Generation) from Framework Refresh/Module HMR (new Code/Module Revision only when adapter semantics are proven). Do not use arbitrary source evaluation or assume application state survives a module update. See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
