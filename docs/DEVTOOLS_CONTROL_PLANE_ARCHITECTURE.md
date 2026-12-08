@@ -1,8 +1,8 @@
 # Cavetto DevTools Control Plane Architecture
 
 - **Status:** Accepted integration architecture; implementation and verification status are tracked by docs/product/catalog.json
-- **Version:** 0.2
-- **Scope:** Unified Agent/developer control plane over Cavetto Runtime, including application lifecycle, UI, inspection, debugging, Motion, Test Control, Scenario, Trace, and Evidence
+- **Version:** 0.3
+- **Scope:** Unified Agent/developer control plane over Cavetto Runtime, including live development, UI, inspection, debugging, Runtime Intervention, application update, Test Run/Step, Motion, Test Control, Scenario, Recording/Replay, Trace, Coverage and Evidence
 - **Authority:** Subordinate to [DEVTOOLS_ARCHITECTURE.md](./DEVTOOLS_ARCHITECTURE.md) and [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md); Motion semantics remain governed by [MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md](./MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md)
 - **Product boundary:** [Cavetto Project Naming](./PROJECT_NAMING_AND_REBRANDING_PLAN.md)
 
@@ -909,3 +909,24 @@ CLI, MCP and Test SDK must map these commands to the same typed Runtime operatio
 
 - [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
 - [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
+
+## 21. Live Development and Runtime Intervention
+
+Live Development Session is the common context for an application whether a developer is exploring manually, an Agent is debugging interactively, or a Test SDK is running a repository test. Test Run is attached to a Development Session; it does not own another application runtime.
+
+Runtime Intervention reuses the existing Inspector, Debug Providers, Test Control, state-library adapters, Capability Registry, Network Gateway, Trace and Evidence Store. It adds no generic state setter. Provider field editing and Store Action dispatch are explicit typed operations; Hermes local/closure writes remain capability-gated until the pinned engine proves safe write semantics. Fixture, Stub, Fake, Mock, Spy and Fault Injection can be applied to an interactive Session or a Test Run with explicit scope and provenance.
+
+See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md) for identity, intervention lifecycle, field-edit semantics, rollback, permission and evidence contracts.
+
+## 22. Application Update and Debug-First Test Execution
+
+Application updates operate on immutable Build Artifact references. Full Reload creates a new App Generation. A verified Module HMR update advances Code/Module Revision inside the current App Generation only where the framework adapter proves a safe update boundary. Live Function Edit is experimental and is not a general Agent code-execution endpoint.
+
+Repository tests are durable source-controlled code. Their execution is represented by Test Run/Step records with source location, preconditions, actions, synchronization barriers, assertions, receipts and failure evidence. Test SDK, CLI and MCP invoke the same Runtime protocol. Test Run may pause for Agent inspection and intervention, but injected state/dependencies are never misclassified as normal user behavior.
+
+Normative references:
+- [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md)
+- [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- [GUI Testing, Debugging and Iteration](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
+
+These are accepted designs. Their implementation status remains exclusively in the Product Feature Catalog.
