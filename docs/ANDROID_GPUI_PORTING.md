@@ -1,12 +1,14 @@
-# Android GPUI Backend Evaluation (`gpui_android` vs `gpui-mobile`)
+# Android GPUI Backend Evaluation & Zed v1.30.2 Port Record
 
-Updated: 2026-12-02 UTC (Baseline: `zed-industries/zed` `v1.30.2` vs `itsbalamurali/gpui-mobile` `5fd54f455426`).
+Updated: 2026-12-09 UTC. Historical comparison baseline: Zed `v1.30.2` vs `gpui-mobile` commit `5fd54f455426`.
+
+**Current status:** The historical convergence-phase recommendation below was superseded by the completed Zed `v1.30.2` Android backend port. The current product/runtime path is `crates/cavetto-gpui-android-backend`; CI builds the Android packages and runs the Android 35 KVM AVD E2E suite. Physical ARM64 OEM-device QA remains open. The earlier `gpui-mobile` analysis is retained as historical rationale, not as the current backend decision.
 
 ## 1. Executive Decision
 
-**Decision for current convergence phase**: **Continue using the bounded community backend (`gpui-mobile` / `gpui-pre 0.3.6` + vendored `gpui-pre-wgpu-0.3.6`) with strict architectural boundary isolation — do NOT maintain a long-term `gpui-mobile` fork and do NOT start a large `gpui_android` port prematurely during runtime/framework benchmarking.**
+**Historical decision (2026-12-02):** Continue using the bounded community backend during the early runtime/framework convergence phase, while deferring a full Zed `gpui_android` port until productization needs were established.
 
-**Target production unification decision (post-framework selection)**: **Port an official-shaped `gpui_android` backend directly onto Zed `v1.30.2` (`crates/gpui` + `crates/gpui_wgpu`), modeled on Zed's in-tree `crates/gpui_ios` (`3,504` LOC) rather than carrying a forked `gpui-pre` stack.**
+**Current decision (superseding the historical recommendation):** Use the official-shaped `crates/cavetto-gpui-android-backend` directly on Zed `v1.30.2` (`crates/gpui` + `crates/gpui_wgpu`). This port is present in the workspace and CI; it does not introduce `gpui-pre 0.3.6` compatibility shims.
 
 | Platform | GPUI Backend Crate Line | Renderer / Surface | Status |
 |---|---|---|---|
@@ -15,11 +17,11 @@ Updated: 2026-12-02 UTC (Baseline: `zed-industries/zed` `v1.30.2` vs `itsbalamur
 | macOS | Zed `v1.30.2` (`gpui_macos` + `gpui_apple`) | Cocoa + Metal | Official Zed `v1.30.2` |
 | Web | Zed `v1.30.2` (`gpui_web` + `gpui_wgpu`) | Canvas + WebGL2 | Official Zed `v1.30.2` |
 | iOS | Zed `v1.30.2` (`gpui_ios` + `gpui_apple`) | UIKit + Metal (`CADisplayLink`) | Official Zed `v1.30.2` |
-| Android | `gpui-mobile` (`gpui-pre 0.3.6` + `gpui-pre-wgpu 0.3.6`) | `android-activity` (`NativeActivity`) + `android-gles-only` (`wgpu`) | **Bounded independent backend** (no `gpui_android` in Zed `v1.30.2`) |
+| Android | Zed `v1.30.2` + `crates/cavetto-gpui-android-backend` | `android-activity` (`NativeActivity`) + upstream `gpui_wgpu` (Vulkan-first / GLES fallback) | **Current product/runtime baseline; KVM AVD CI verified, physical-device QA pending** |
 
 ---
 
-## 2. Observed Defects & Constraints in the Current `gpui-mobile` Backend
+## 2. Historical Defects & Constraints in the Former `gpui-mobile` Backend
 
 Direct inspection and CI verification across [`platforms/mobile/vendor/gpui-pre-wgpu-0.3.6`](../platforms/mobile/vendor/gpui-pre-wgpu-0.3.6/Cargo.toml) and the retired `platforms/mobile/live_hermes.rs` harness establish five concrete technical constraints/defects:
 
@@ -42,7 +44,7 @@ Direct inspection and CI verification across [`platforms/mobile/vendor/gpui-pre-
 
 ---
 
-## 3. Primary-Source Option Comparison (Continue vs Fork vs Official Port)
+## 3. Historical Primary-Source Option Comparison (Continue vs Fork vs Official Port)
 
 Zed `v1.30.2` inspection (`crates/gpui_platform/src/gpui_platform.rs`, `crates/gpui_wgpu/Cargo.toml`, and `crates/gpui_ios/src/ios/*.rs`):
 - `gpui_platform::current_platform` dispatches `ios`, `macos`, `windows`, `linux/freebsd`, and `wasm` via a single `cfg_select!` block (no `target_os = "android"` arm yet).
@@ -59,7 +61,7 @@ Zed `v1.30.2` inspection (`crates/gpui_platform/src/gpui_platform.rs`, `crates/g
 
 ---
 
-## 4. Required Surface for Future `crates/cavetto-gpui-android-backend` (`Zed v1.30.2`)
+## 4. Original Required Surface and Current Zed `v1.30.2` Implementation
 
 When moving to Option 3, [`crates/gpui_ios`](https://github.com/zed-industries/zed/tree/v1.30.2/crates/gpui_ios) provides the direct structural blueprint:
 
@@ -74,17 +76,14 @@ When moving to Option 3, [`crates/gpui_ios`](https://github.com/zed-industries/z
 
 ---
 
-## 5. Actionable Recommendation & Exit Criteria
+## 5. Current Decision and Remaining Exit Criteria
 
-1. **Now (Architecture & Framework Convergence Phase)**:
-   - Keep Android on the current **bounded `gpui-mobile` (`gpui-pre 0.3.6` + `android-gles-only`)** pipeline.
-   - Keep [`docs/EXECUTION_STATUS.md`](EXECUTION_STATUS.md) and [`tools/collect_matrix.py`](../tools/collect_matrix.py) strictly marking `gpui_backend: "gpui-mobile-gpui-pre-0.3.6-android-gles-only"` and rejecting `debug` APKs or missing ABI parity.
-2. **Do NOT Choose Option 2**:
-   - Maintaining a half-forked `gpui-mobile` upgraded piecemeal to `v1.30.2` incurs ongoing merge tax without reaching Zed upstream parity.
-3. **Trigger Conditions to Start Option 3 (`gpui_android`)**:
-   - Begin the `gpui_android` port only after:
-     1. Framework selection (`Svelte` vs `Solid`) and core JSI `Mutation` / `Scene` runtime architecture are locked down; **and**
-     2. Physical ARM64 Android test hardware (Vulkan + OEM GLES drivers + soft keyboard IME + background/foreground lifecycle QA) is available in the verification loop.
+1. **Selected product/runtime path:** Option 3 is the current implementation: `crates/cavetto-gpui-android-backend` on Zed `v1.30.2`. Continue to use the same pinned Zed source line as the other platforms.
+2. **No second Android GPUI line:** Do not reintroduce `gpui-mobile` / `gpui-pre 0.3.6` into the current product Host workspace, and do not maintain an intermediate fork or compatibility shim. Historical benchmark records may remain as evidence but are not the current product backend.
+3. **Existing CI acceptance:** The cross-platform workflow checks out Zed `v1.30.2`, applies `tools/patch_zed_android.py`, builds `arm64-v8a` and `x86_64` Android packages, and runs the Android 35 KVM AVD E2E suites. Run `47558965029` records the five-suite Android E2E pass.
+4. **Remaining physical-device QA:** Before claiming production hardware support, validate physical ARM64 devices across Vulkan and OEM GLES drivers, Activity/native-window lifecycle, soft-keyboard IME composition, rotation/resizing, memory pressure, and suspend/resume behavior. Emulator acceptance does not close these hardware-specific checks.
+5. **No premature backend rewrite:** The Android port already follows the Zed `gpui_ios`-shaped platform boundary. Further work should address measured gaps in the current backend, not restart the port or revive the community fork.
+
 
 ## Zed v1.30.2 `crates/cavetto-gpui-android-backend` Live KVM AVD Alignment (CI Run `47558965029`)
 
