@@ -370,3 +370,13 @@ Coverage is scoped by behavior, dimension and target profile. A behavior that ex
 Property-based/model-based tests, async scheduling permutations, Mutation Testing and pairwise environment combinations run through language-native test/CI tooling and the Test SDK where a live Runtime is necessary. They do not create an in-Hermes test runner.
 
 The first-party Redux Toolkit adapter contributes bounded Action/State/effect observations and replay checkpoints through the existing Debug Provider and Evidence Collector. Redux is the first-party application-state convention, not a replacement for each UI framework's native reactivity and not a Dev Runtime dependency.
+
+## Debug-First Repository Test Standard
+
+This plan's Runtime execution and acceptance rules are complemented by the normative [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md). Every long GUI workflow is represented as a durable repository-owned test with inspectable Test Run/Step identities, source locations, preconditions, explicit barriers, independent assertions, operation receipts and committed evidence.
+
+The same live Development Session remains available when no Test Run exists. Developers/Agents can attach through CLI/MCP, inspect the running application and apply typed Runtime Interventions. When a Test Run is active, the Agent may inspect and pause/resume that Run through the same Dev Runtime; it must not create a parallel Test Runner.
+
+Failure handling is evidence-first: retain the first failing attempt and live state where safe before retry, treat unknown action completion as unknown rather than "not executed", and record each retry independently. Regression tests discovered during exploration must be reduced and committed to the owning source-controlled test suite. Fixtures, dependency overrides, Store Action dispatch and Provider edits must carry intervention provenance and cannot be misreported as real user actions.
+
+Application updates are distinguished as Full Reload (new App Generation) and verified module update (Code/Module Revision within the current generation). Live Function Edit and Hermes local-variable writes remain experiments until proven against the pinned engine and exact debug HBC.
