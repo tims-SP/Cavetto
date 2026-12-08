@@ -1,7 +1,7 @@
 # Agent-Native GPUI Framework Runtime — Architecture
 
 - **Status:** Accepted top-level architecture; implementation and verification status are tracked in docs/product/catalog.json
-- **Version:** 0.5
+- **Version:** 0.6
 - **Authority:** Canonical architecture for four-framework GPUI runtime and Agent-driven GUI development
 - **Scope:** Hermes-hosted Svelte, Vue, React and Solid UI rendered and interacted with through GPUI
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
@@ -406,3 +406,11 @@ The detailed contracts are:
 Trace, Recording, Replay Run, Scenario and Coverage Ledger are separate concepts with one shared Runtime operation model and Evidence Store. No second recorder, Scenario runner, DevTools server, or test database is introduced.
 
 The first-party application convention is Redux Toolkit for business/application state. A project-owned adapter publishes bounded Action/State observations through Debug Providers and the Evidence Collector. This does not replace the native reactivity of Solid, Svelte, Vue or React, and it is not a dependency of the Cavetto Runtime.
+
+## 11. Live Development, Intervention and Durable Test Code
+
+The Agent-facing runtime is a **Live Development** environment first. A developer or Agent may attach to a normally running application and inspect UI, Framework, application Provider, Hermes execution, Trace and Evidence without starting an automated test. Runtime Intervention provides typed Provider/Store edits and scoped Fixture/Mock/Fake/Fault operations with provenance. Application source remains edited and built by normal coding tools; the Runtime applies immutable Artifacts through Full Reload or verified framework module-update boundaries.
+
+Tests are durable source-controlled code in native language test suites. The Test SDK is a client of the same Development Runtime and represents execution as Test Run/Step records. A failure must preserve its failing step and evidence before retry. These capabilities are normative in [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md) and specified in [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
+
+This does not permit arbitrary JavaScript evaluation or generic heap mutation. Module HMR is adapter-specific; Live Function Edit and Hermes local-variable writes are gated experiments, not baseline capabilities.
