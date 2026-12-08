@@ -1,13 +1,15 @@
 # Cavetto Dev Runtime — Design
 
 - **Status:** Accepted Runtime design boundary; current implementation and verification status are tracked in docs/product/catalog.json
-- **Version:** 0.6
+- **Version:** 0.7
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
 - **D0 evidence:** [Hermes Scope Debugger Feasibility Report](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 - **Iteration workflow:** [Iterative Testing and Debugging Guide](./ITERATIVE_TESTING_AND_DEBUGGING.md)
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Recording/Replay:** [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
 - **Coverage:** [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
+- **Live Development & Intervention:** [Live Development & Runtime Intervention](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md)
+- **Debug-first Tests:** [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md)
 - **Authority:** Subordinate to [DEVTOOLS_ARCHITECTURE.md](./DEVTOOLS_ARCHITECTURE.md); implementation sequencing is defined in [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md).
 - **Scope:** Self-owned development inspection, debugging, test control, exploration trace and regression scenario capabilities for Hermes-hosted frameworks rendered by GPUI.
 
@@ -123,6 +125,9 @@ The runtime distinguishes state by ownership and acquisition method. A single un
 | UI State | Scene nodes, committed revision, host layout, focus | Scene and GPUI Host Renderer |
 | Framework State | Components, reactive values, framework scheduling state | Framework Inspection Adapter |
 | Application State | Controllers, services, domain objects and app-defined diagnostics | Application Debug Provider |
+| Intervention State | Provider/Store edits, Fixtures, dependency overrides and fault profiles | Runtime Intervention + Test Control |
+| Code State | Artifact, Code Revision, Module Revision and source-map identity | Build Artifact / Application Update Protocol |
+| Test State | Test Run, Test Step, attempt, pause and failure cursor | Test SDK + Dev Runtime |
 | Execution State | Operation, callback delivery, queue stages, frame completion | Execution Trace / Runtime |
 | Route State | Current route, parameters, stack and navigation history | Application Route Provider |
 | Mock State | Active overrides, call history and fault profiles | Test Control |
@@ -767,3 +772,33 @@ Cavetto first-party applications adopt Redux Toolkit as the default business/app
 The first-party Redux adapter publishes bounded Action metadata, selected before/after State diffs, stable checkpoint hashes and async dependency spans through the existing Debug Provider and Evidence boundaries. It does not serialize the full Store on every dispatch, track animation frames as Redux state, or replace the native reactivity of the selected UI framework.
 
 Coverage is derived from declared Feature/Behavior keys, Scenario assertions and committed evidence. Source coverage, behavior coverage, mutation coverage and Replay completeness are separate dimensions. Only independently asserted behavior with committed required evidence is marked evidenced.
+
+## 21. Live Session, Runtime Intervention and Application Update
+
+The Development Runtime is the live debugging core independently of whether a Test Run exists. A developer or Agent can attach to a running Development Session, inspect UI/framework/application/VM state, pause Hermes, query Trace, apply an approved Runtime Intervention, update the application Artifact and continue the same logical development activity. A Test Run is an attached workload with its own run/step/attempt identities.
+
+### 21.1 Runtime Intervention
+
+Runtime Intervention is an auditable typed write boundary. It reuses Fixture and dependency-port Test Control, and extends registered Debug Providers/state adapters with explicitly editable fields and normal Store Action dispatch. The Runtime does not add a generic `state.set` or arbitrary heap write.
+
+A field edit must validate provider schema, authorization, generation/revision and expected prior value; persist the intervention request before a critical apply; write through the owning Provider; read the value back; and return an Intervention Receipt containing requested versus actual result. A revision conflict is rejected, not silently overwritten. Revoke/rollback is conditional on the current value still matching the value written by the intervention.
+
+Hermes local/closure variable writes are an experimental capability. Existing scope snapshots and pause/step code do not prove write support. The pinned Hermes DebuggerAPI, frame mutability, closure bindings, optimized-out values, type conversion and owner-thread behavior require a focused executable feasibility proof before a public RPC or CLI command is added.
+
+Fixture, Stub, Fake, Mock, Spy and Fault Injection are available both to an interactive Development Session and to a Test Run. Every activation and use records actor, origin, target port, scope, configuration digest, expiry and result. These interventions never count as ordinary user actions or real external service responses.
+
+### 21.2 Application Update
+
+A Build Artifact is immutable and identified by its source/build/HBC/Hermes/compiler/module/source-map digests. The Dev Runtime receives an Artifact reference; it does not accept arbitrary source text, paths, shell commands or general JavaScript evaluation.
+
+A Full Reload creates a new App Generation. A verified Module HMR update advances Code Revision and affected Module Revisions without changing App Generation only when the framework adapter demonstrates safe module boundaries, dispose/accept behavior, state preservation/reset semantics and recovery. A debugger pause or active stale frame blocks code update until safely resumed. Any update invalidates affected pause/scope and inspection handles. Live Function Edit remains experimental and is not part of the general Agent protocol.
+
+Update outcomes distinguish prepared, applying, committed, rejected, escalated-to-reload and failed. Do not claim rollback of irreversible side effects; do not report a partially applied module graph as committed.
+
+### 21.3 Debug-First Test Run
+
+Repository-owned tests are maintained in their native source-controlled test suites. Their live execution binds to the same Development Session and produces Test Run / Test Step records. Long-running GUI tests expose named steps, source location, preconditions, actions, barriers, assertions, receipts, intervention provenance and failure cursor.
+
+On first failure, preserve the failing attempt and current application state where safe before any retry. Every retry is a separate attempt. After a source rebuild or full reload invalidates process-bound handles, create a new branch/attempt rather than claiming the old paused frame survived.
+
+The normative coding and execution policy is [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md). The full live update/intervention contract is [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
