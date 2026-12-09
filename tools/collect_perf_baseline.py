@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect, validate, gate, and report the 6-platform x 4-framework (24 standalone Release package) benchmark baseline."""
+"""Collect, validate, gate, and report the 6-platform Solid 2.0 standalone Release package benchmark baseline."""
 
 import argparse
 import datetime
@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 EXPECTED_PLATFORMS = ("linux", "web", "macos", "ios", "windows", "android")
-EXPECTED_FRAMEWORKS = ("solid", "svelte", "vue", "react")
+EXPECTED_FRAMEWORKS = ("solid",)
 REQUIRED_CASE_IDS = (
     "create_1k",
     "replace_1k",
@@ -152,13 +152,13 @@ def compare_against_baseline(cells: list[dict], baseline_path: Path) -> tuple[li
 
 def render_markdown(doc: dict) -> str:
     lines = [
-        "# Cavetto — Dedicated 24-Package 6-Platform × 4-Framework Performance Report",
+        "# Cavetto — Dedicated 6-Platform Solid 2.0 Performance Report",
         "",
         f"- **Schema**: `{doc['schema']}`",
         f"- **Commit SHA**: `{doc['commit_sha']}`",
         f"- **CI Run ID**: `{doc['ci_run_id']}`",
         f"- **Generated (UTC)**: `{doc['generated_at_utc']}`",
-        "- **Packaging**: `4` independent Release packages per platform (`solid`, `svelte`, `vue`, `react`; stripped of dev RPC/Inspector/debugger; minified `NODE_ENV=production` HBC/WASM)",
+        "- **Packaging**: standalone Release `solid` package per platform (stripped of dev RPC/Inspector/debugger; minified `NODE_ENV=production` HBC/WASM)",
         "- **T4 Hardware Present Metric**: `null` (honest boundary; never fabricated)",
         "",
         "## 1. Footprint, Cold Start, Memory & UIKit Symmetry",

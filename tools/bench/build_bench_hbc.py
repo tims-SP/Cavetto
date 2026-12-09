@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-FRAMEWORKS = ("solid", "svelte", "vue", "react")
+FRAMEWORKS = ("solid",)
 
 
 def compile_all(out_dir: Path, compiler_bin: str | None = None) -> dict[str, Path]:

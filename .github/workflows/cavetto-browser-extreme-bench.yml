@@ -135,17 +135,17 @@ jobs:
           if [[ "$selected_profile" == "pr-smoke" ]]; then
             ladder="1,10"
             bench_profile="pr-smoke"
-            fws="solid,svelte"
+            fws="solid"
             t5_repeats="1"
           elif [[ "$selected_profile" == "nightly-stress" ]]; then
             ladder="1,10,50"
             bench_profile="nightly-stress"
-            fws="solid,svelte,vue,react"
+            fws="solid"
             t5_repeats="3"
           else
             ladder="1,10,50"
             bench_profile="full-matrix"
-            fws="solid,svelte,vue,react"
+            fws="solid"
             t5_repeats="3"
           fi
 
@@ -217,7 +217,7 @@ jobs:
           python3 tools/bench/run_browser_matrix.py \
             --browsers chrome,firefox,safari \
             --modes native-js,hermes-wasm-hbc \
-            --frameworks solid,svelte,vue,react \
+            --frameworks solid \
             --suites b1,b2,b4 \
             --profile "$bench_profile" \
             --native-hermes \

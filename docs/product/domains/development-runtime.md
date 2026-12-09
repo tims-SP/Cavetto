@@ -10,7 +10,7 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: Live Development 
 
 - Does **not** expose arbitrary JS/Rust code evaluation, arbitrary heap serialization, arbitrary heap mutation, or generic state setters.
 - Does **not** promise writable Hermes locals or arbitrary live function replacement; those require exact pinned-engine feasibility proof.
-- Does **not** integrate third-party DevTools (Svelte/Solid/Vue/React DevTools, CDP, browser inspector servers).
+- Does **not** integrate third-party DevTools (browser DevTools, CDP, browser inspector servers).
 - Does **not** claim active local-variable visibility for a VM/HBC build or target whose debugger capability has not been verified.
 
 ## 3. Capabilities
@@ -20,7 +20,7 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: Live Development 
 
 ### State & Object Inspection
 - `FTR-DEV-002`: Bounded `DebugValue` object inspector with lazy expansion, pagination, cycle handling, and redaction (`D1`).
-- `FTR-DEV-003`: Svelte, Solid, and future Vue/React Inspection Adapters normalizing component/reactive state (`D2`).
+- `FTR-DEV-003`: Solid 2.0 Inspection Adapter normalizing component/reactive state (`D2`).
 - `FTR-DEV-004`: Registered JS/Rust Application Debug Providers with snapshots, watch, diff, and bounded history (`D3`).
 
 ### Motion Inspection & Evaluation (candidate capability)

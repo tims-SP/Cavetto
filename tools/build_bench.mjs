@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * Build ONLY the 4 dedicated Production benchmark bundles (`bench-{solid,svelte,vue,react}.prod.js`).
+ * Build ONLY the dedicated Production benchmark bundle (`bench-solid.prod.js`).
  * Uses NODE_ENV=production + minification, completely isolated from dev runtime bundles.
  */
 import fs from "node:fs";
 import path from "node:path";
 import * as esbuild from "esbuild";
 import * as babel from "@babel/core";
-import * as svelteCompiler from "svelte/compiler";
 
 const OUT_DIR = "dist";
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -19,26 +18,9 @@ const solidBabelPlugin = {
       const code = await fs.promises.readFile(args.path, "utf8");
       const out = await babel.transformAsync(code, {
         filename: args.path,
-        presets: [["babel-preset-solid", { moduleName: path.resolve("renderers/solid.js"), generate: "universal" }]],
+        plugins: [["@solidjs/babel-plugin", { moduleName: path.resolve("renderers/solid.js"), generate: "universal", builtIns: ["For", "Show"] }]],
       });
       return { contents: out.code, loader: "js" };
-    });
-  },
-};
-
-const sveltePlugin = {
-  name: "svelte-custom-bench",
-  setup(build) {
-    build.onLoad({ filter: /\.svelte$/ }, async (args) => {
-      const code = await fs.promises.readFile(args.path, "utf8");
-      const { js } = svelteCompiler.compile(code, {
-        filename: args.path,
-        generate: "client",
-        dev: false,
-        customElement: false,
-        experimental: { customRenderer: true },
-      });
-      return { contents: js.code, loader: "js" };
     });
   },
 };
@@ -49,31 +31,6 @@ const TARGETS = [
     entry: "benchmarks/apps/solid/main.jsx",
     plugins: [solidBabelPlugin],
     conditions: ["browser", "default"],
-    extra: {},
-  },
-  {
-    fw: "svelte",
-    entry: "benchmarks/apps/svelte/main.js",
-    plugins: [sveltePlugin],
-    conditions: ["browser", "default"],
-    extra: {},
-  },
-  {
-    fw: "vue",
-    entry: "benchmarks/apps/vue/main.js",
-    plugins: [],
-    conditions: ["production", "browser", "default"],
-    extra: {
-      __VUE_OPTIONS_API__: "false",
-      __VUE_PROD_DEVTOOLS__: "false",
-      __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
-    },
-  },
-  {
-    fw: "react",
-    entry: "benchmarks/apps/react/main.jsx",
-    plugins: [],
-    conditions: ["production", "browser", "default"],
     extra: {},
   },
 ];

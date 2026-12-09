@@ -18,7 +18,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-FRAMEWORKS = ("solid", "svelte", "vue", "react")
+FRAMEWORKS = ("solid",)
 
 
 def find_free_display() -> str:

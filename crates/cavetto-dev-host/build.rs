@@ -8,9 +8,6 @@ fn main() {
 
     let keys = [
         ("SOLID_HBC", "CAVETTO_DEV_SOLID_HBC"),
-        ("SVELTE_HBC", "CAVETTO_DEV_SVELTE_HBC"),
-        ("VUE_HBC", "CAVETTO_DEV_VUE_HBC"),
-        ("REACT_HBC", "CAVETTO_DEV_REACT_HBC"),
         ("UIKIT_HBC", "CAVETTO_DEV_UIKIT_HBC"),
     ];
 

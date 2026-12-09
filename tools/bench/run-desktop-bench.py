@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from PIL import Image, ImageStat
 
-FRAMEWORKS = ("solid", "svelte", "vue", "react")
+FRAMEWORKS = ("solid",)
 
 
 def find_free_display() -> str:

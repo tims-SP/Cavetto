@@ -339,8 +339,8 @@ def main() -> int:
     parser.add_argument("--app-bin", default="target/debug/cavetto-dev-host")
     parser.add_argument("--cli-bin", default="target/debug/cavetto-dev")
     parser.add_argument("--bundle", default="dist/settings-solid.debug.js")
-    parser.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit", "redux"])
-    parser.add_argument("--all", action="store_true", help="Run full 4-framework + UIKit + 4-framework reactive host bench")
+    parser.add_argument("--framework", default="solid", choices=["solid", "uikit", "redux"])
+    parser.add_argument("--all", action="store_true", help="Run full Solid 2.0 + Redux + UIKit + Solid reactive host bench")
     parser.add_argument("--mode", default="full", choices=["full", "bench"])
     parser.add_argument("--profile", default="debug")
     parser.add_argument("--tls", action="store_true")
@@ -354,7 +354,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if args.all:
-        for fw in ("solid", "svelte", "vue", "react"):
+        for fw in ("solid",):
             run_single(
                 args.app_bin,
                 args.cli_bin,

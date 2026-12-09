@@ -25,21 +25,6 @@ android {
             applicationIdSuffix = ".solid"
             manifestPlaceholders["appLabel"] = "Cavetto Bench Solid"
         }
-        create("svelte") {
-            dimension = "framework"
-            applicationIdSuffix = ".svelte"
-            manifestPlaceholders["appLabel"] = "Cavetto Bench Svelte"
-        }
-        create("vue") {
-            dimension = "framework"
-            applicationIdSuffix = ".vue"
-            manifestPlaceholders["appLabel"] = "Cavetto Bench Vue"
-        }
-        create("react") {
-            dimension = "framework"
-            applicationIdSuffix = ".react"
-            manifestPlaceholders["appLabel"] = "Cavetto Bench React"
-        }
     }
 
     buildTypes {

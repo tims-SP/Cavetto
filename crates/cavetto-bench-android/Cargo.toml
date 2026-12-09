@@ -12,9 +12,6 @@ doctest = false
 [features]
 default = []
 fw-solid = ["cavetto-bench-core/fw-solid"]
-fw-svelte = ["cavetto-bench-core/fw-svelte"]
-fw-vue = ["cavetto-bench-core/fw-vue"]
-fw-react = ["cavetto-bench-core/fw-react"]
 
 [dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }

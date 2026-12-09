@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified 6-Platform x 4-Framework + UIKit Standard Baseline Collector & Gate."""
+"""Unified 6-Platform Solid 2.0 + UIKit Standard Baseline Collector & Gate."""
 
 from __future__ import annotations
 
@@ -56,8 +56,8 @@ def validate_parity_doc(doc: dict, path: Path) -> None:
         raise ValueError(f"{path}: parity t4_gpu_present_latency_ms must stay null")
     if doc.get("uikit_components") != 81:
         raise ValueError(f"{path}: expected 81 UIKit components, got {doc.get('uikit_components')!r}")
-    if set(doc.get("frameworks") or []) != {"solid", "svelte", "vue", "react"}:
-        raise ValueError(f"{path}: parity must cover all 4 frameworks")
+    if "solid" not in set(doc.get("frameworks") or []):
+        raise ValueError(f"{path}: parity must cover solid")
 
 
 def compare_against_baseline(
@@ -115,7 +115,7 @@ def compare_against_baseline(
 
 def render_markdown(report: dict) -> str:
     lines = [
-        "# Cavetto — Unified 6-Platform x 4-Framework Standard Baseline",
+        "# Cavetto — Unified 6-Platform Solid 2.0 Standard Baseline",
         "",
         f"- **Schema**: `{report['schema']}`",
         f"- **Commit SHA**: `{report['commit_sha']}`",
@@ -130,12 +130,12 @@ def render_markdown(report: dict) -> str:
     parity = report.get("parity")
     if isinstance(parity, dict):
         lines += [
-            "## L3 TypeScript Contract & 4-Framework Reactive Microbench (Node VM)",
+            "## L3 TypeScript Contract & Solid 2.0 Reactive Microbench (Node VM)",
             "",
             "| Framework | UIKit Exports | Demo Flow (ms) | Natural Mutations | Matched Step P50 (µs) | T4 |",
             "|---|---:|---:|---:|---:|---|",
         ]
-        for fw in ("solid", "svelte", "vue", "react"):
+        for fw in (parity.get("frameworks") or ["solid"]):
             demo_ms = (parity.get("demo_conformance", {}).get(fw) or {}).get("flow_ms", "-")
             rw = parity.get("reactive_workload", {}).get(fw) or {}
             muts = rw.get("mutations", "-")
@@ -218,7 +218,7 @@ def collect(
         by_plat: dict[str, set[str]] = {}
         for c in cells:
             by_plat.setdefault(c["platform"], set()).add(c["framework"])
-        required_fws = {"solid", "svelte", "vue", "react", "uikit"}
+        required_fws = {"solid", "uikit"}
         for plat in expected_platforms:
             got = by_plat.get(plat, set())
             missing = sorted(required_fws - got)

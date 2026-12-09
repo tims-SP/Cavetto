@@ -1,9 +1,31 @@
-import { batch, createSelector, createSignal, For } from "solid-js";
+import { createEffect, createSignal, flush as solidFlush, For } from "solid-js";
 import { render } from "../../../renderers/solid.js";
 import { themes } from "../../../packages/ui-kit/tokens.js";
 import { Badge, Button, Card, Typography } from "../../../packages/ui-kit/solid/index.jsx";
 import { flush, resetScene } from "../../../shared/scene.js";
 import { installBenchDriver } from "../../shared/bench_driver.js";
+
+function createSelector(source) {
+  const subs = new Map();
+  let prev;
+  createEffect(source, (next) => {
+    if (prev !== next) {
+      subs.get(prev)?.(false);
+      subs.get(next)?.(true);
+      prev = next;
+    }
+  });
+  return (key) => {
+    let entry = subs.get(key);
+    if (!entry) {
+      const [sig, setSig] = createSignal(source() === key);
+      entry = setSig;
+      entry.read = sig;
+      subs.set(key, entry);
+    }
+    return entry.read();
+  };
+}
 
 function BenchApp() {
   const [theme, setTheme] = createSignal("dark");
@@ -21,24 +43,18 @@ function BenchApp() {
 
   installBenchDriver({
     create1k(raw) {
-      batch(() => {
-        setSelectedId(0);
-        setRows(toReactiveRows(raw));
-      });
+      setSelectedId(0);
+      setRows(toReactiveRows(raw));
     },
     replace1k(raw) {
-      batch(() => {
-        setSelectedId(0);
-        setRows(toReactiveRows(raw));
-      });
+      setSelectedId(0);
+      setRows(toReactiveRows(raw));
     },
     update10th() {
       const cur = rows();
-      batch(() => {
-        for (let i = 0; i < cur.length; i += 10) {
-          cur[i].setLabel(cur[i].label() + " !");
-        }
-      });
+      for (let i = 0; i < cur.length; i += 10) {
+        cur[i].setLabel(cur[i].label() + " !");
+      }
     },
     selectRow(seq) {
       const cur = rows();
@@ -59,10 +75,8 @@ function BenchApp() {
       setRows((cur) => cur.concat(toReactiveRows(raw)));
     },
     clearRows() {
-      batch(() => {
-        setSelectedId(0);
-        setRows([]);
-      });
+      setSelectedId(0);
+      setRows([]);
     },
     toggleTheme(nextTheme) {
       setTheme(nextTheme);
@@ -70,7 +84,9 @@ function BenchApp() {
     burstTick(seq) {
       setBurst(seq);
     },
-    flushSync() {},
+    flushSync() {
+      solidFlush();
+    },
   });
 
   return (
@@ -115,4 +131,7 @@ function BenchApp() {
 const root = resetScene();
 render(() => <BenchApp />, root);
 flush();
-globalThis.__cavettoTick = () => flush();
+globalThis.__cavettoTick = () => {
+  solidFlush();
+  return flush();
+};

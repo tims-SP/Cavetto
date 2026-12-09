@@ -562,8 +562,8 @@ def verify_single_target(
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit", "redux"])
-    ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across all 4 frameworks, settings-redux, 81-component UIKit, DB5 reload & Hermes Worker Debugger")
+    ap.add_argument("--framework", default="solid", choices=["solid", "uikit", "redux"])
+    ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across Solid 2.0, settings-redux, 81-component UIKit, DB5 reload & Hermes Worker Debugger")
     ap.add_argument("--bundle", default=None)
     ap.add_argument("--hermes-wasm-dir", default="target/hermes-wasm-debug")
     ap.add_argument("--tls", action="store_true")
@@ -586,8 +586,6 @@ def main() -> int:
     if args.all:
         results = []
         results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, suite_dir, hermes_wasm_dir))
-        for fw in ("svelte", "vue", "react"):
-            results.append(verify_single_target(fw, Path(f"dist/settings-{fw}.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
         results.append(verify_single_target("redux", Path("dist/settings-redux.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
         results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
         for r in results:

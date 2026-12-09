@@ -34,9 +34,6 @@ pub mod mobile_bundles {
     pub fn load_for_framework(framework: &str) -> Result<Vec<u8>, String> {
         let bytes = match framework {
             "solid" => SOLID_HBC,
-            "svelte" => SVELTE_HBC,
-            "vue" => VUE_HBC,
-            "react" => REACT_HBC,
             "uikit" => UIKIT_HBC,
             other => return Err(format!("unknown mobile framework '{other}'")),
         };

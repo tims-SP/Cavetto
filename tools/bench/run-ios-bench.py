@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from PIL import Image, ImageStat
 
-FRAMEWORKS = ("solid", "svelte", "vue", "react")
+FRAMEWORKS = ("solid",)
 
 
 def dir_size_bytes(path: Path) -> int:

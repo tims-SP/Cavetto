@@ -191,7 +191,7 @@ def run_framework(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
+    ap.add_argument("--framework", default="solid", choices=["solid", "uikit"])
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--profile", default="release", choices=["debug", "release"])
     ap.add_argument("--build-device-ipa", default=None, help="Also build aarch64-apple-ios TrollStore .ipa at this path")
@@ -263,7 +263,7 @@ def main() -> int:
     udid = find_booted_or_available_iphone()
     subprocess.check_call(["xcrun", "simctl", "install", udid, str(app_dir)])
 
-    frameworks = ("solid", "svelte", "vue", "react", "uikit") if args.all else (args.framework,)
+    frameworks = ("solid", "uikit") if args.all else (args.framework,)
     for fw in frameworks:
         rep = args.replays if fw == "solid" else 3
         res = run_framework(udid, bundle_id, cli_bin, fw, args.tls, rep, args.steps, out_dir, suite_dir)

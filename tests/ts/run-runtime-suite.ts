@@ -33,7 +33,7 @@ async function main() {
   const argv = process.argv.slice(2);
   const endpoint = getArg(argv, "--endpoint");
   if (!endpoint) {
-    throw new Error("Usage: run-ts.mjs tests/ts/run-runtime-suite.ts --endpoint <url> --framework <solid|svelte|vue|react|uikit> [options]");
+    throw new Error("Usage: run-ts.mjs tests/ts/run-runtime-suite.ts --endpoint <url> --framework <solid|uikit> [options]");
   }
   const token = getArg(argv, "--token", "local-dev-token")!;
   const framework = getArg(argv, "--framework", "solid")!;

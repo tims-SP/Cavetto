@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 class Nodes(HTMLParser):
-    KEYS = ("result-svelte","result-solid","interactive-svelte","interactive-solid")
+    KEYS = ("result-solid","interactive-solid")
     def __init__(self):
         super().__init__()
         self.nodes={}
@@ -24,21 +24,21 @@ class Nodes(HTMLParser):
 def valid(html):
     p=Nodes();p.feed(html)
     expected={}
-    for framework in ("svelte","solid"):
+    for framework in ("solid",):
         expected["result-"+framework]="PASS_HERMES_HBC_"+framework.upper()
         expected["interactive-"+framework]="PASS_HERMES_INTERACTIVE_"+framework.upper()
     return all(p.nodes.get(key,{}).get("attrs",{}).get("data-status")=="pass"
       and p.nodes[key]["text"].strip()==text for key,text in expected.items())
 
-assert not valid('<script>PASS_HERMES_INTERACTIVE_SVELTE</script>')
+assert not valid('<script>PASS_HERMES_INTERACTIVE_SOLID</script>')
 assert not valid(''.join(
    f'<p id="result-{f}" data-status="pass">PASS_HERMES_HBC_{f.upper()}</p>'
-   for f in ("svelte","solid")))
+   for f in ("solid",)))
 assert valid(''.join(
     f'<p id="{kind}-{f}" data-status="pass">PASS_HERMES_{label}_{f.upper()}</p>'
-    for f in ("svelte","solid")
+    for f in ("solid",)
     for kind,label in (("result","HBC"),("interactive","INTERACTIVE"))))
 if not valid(Path(sys.argv[1]).read_text()):
-    raise SystemExit("Real Chromium did not verify BOTH HBC + interactive JSI events")
-print("CHROMIUM_HERMES_WASM_SVELTE_AND_SOLID_PASS")
+    raise SystemExit("Real Chromium did not verify HBC + interactive JSI events")
+print("CHROMIUM_HERMES_WASM_SOLID_PASS")
 print("CHROMIUM_HERMES_WASM_INTERACTIVE_EVENT_PASS")

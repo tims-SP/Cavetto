@@ -50,8 +50,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
 
     def test_rejects_missing_framework_on_expected_platform(self):
         with tempfile.TemporaryDirectory() as td:
-            for fw in ("solid", "svelte", "vue", "react"):
-                (Path(td) / f"{fw}.json").write_text(json.dumps(make_cell(framework=fw)))
+            (Path(td) / "solid.json").write_text(json.dumps(make_cell(framework="solid")))
             with self.assertRaises(ValueError):
                 MOD.collect(Path(td), None, None, ["linux"], "sha1", "run1")
 
@@ -64,7 +63,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
                 "schema": "cavetto-standard-baseline/v1",
                 "cells": [
                     make_cell(framework="solid", p50=25_000, ops=100),
-                    make_cell(framework="svelte", p50=25_000, ops=100),
+                    make_cell(framework="uikit", p50=25_000, ops=100),
                 ],
             }
             base_file = base_dir / "standard-baseline.json"
@@ -74,7 +73,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
             cur_dir = td_path / "cur_warn"
             cur_dir.mkdir()
             (cur_dir / "solid.json").write_text(json.dumps(make_cell(framework="solid", p50=35_000, ops=100)))
-            (cur_dir / "svelte.json").write_text(json.dumps(make_cell(framework="svelte", p50=25_500, ops=100)))
+            (cur_dir / "uikit.json").write_text(json.dumps(make_cell(framework="uikit", p50=25_500, ops=100)))
             rep_warn = MOD.collect(cur_dir, None, base_file, [], "sha2", "run2")
             self.assertEqual(len(rep_warn["violations"]), 0)
             self.assertGreaterEqual(len(rep_warn["warnings"]), 1)
