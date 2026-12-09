@@ -88,7 +88,16 @@ The migration guide documents behavior changes beyond package names. The current
 | `Suspense` / `ErrorBoundary` | `Loading` / `Errored` | Audit imports and component behavior if present |
 | `mergeProps` / `splitProps` | `merge` / `omit` | Audit imports and utilities if present |
 
-Existing use of `createSignal`, `createMemo`, `Show`, `For` and camel-case event handlers is a promising starting point, not proof of compatibility. The full source audit and executable migration tests remain required.
+A targeted inventory of the 14 JavaScript/JSX files under `apps/solid/`, `apps/settings-solid/` and `packages/ui-kit/solid/` found:
+
+- `createSignal`, `createMemo`, `Show` and `For` are the main application/reactivity APIs in use.
+- The one callback-style `createEffect` call and both `Context.Provider` tags are in `packages/ui-kit/solid/motion.jsx`.
+- No `onMount`, `Index`, `Suspense`, `ErrorBoundary`, `mergeProps` or `splitProps` use was found in those 14 files. This is a scoped inventory, not a claim about every source/test/tool file in the repository.
+- Ref callbacks in the inspected Solid UI Kit capture nodes and schedule registration work; no `onCleanup` was found inside those callbacks. Their ownership and teardown behavior still need executable tests.
+
+One concrete flush-boundary hazard is already visible in `apps/settings-solid/App.jsx`: the save/retry path calls `setRetryCount` before publishing an Inspector snapshot, and the capability paths call `setCapStatus` before publishing. The snapshot currently rereads those signals immediately. Under Solid 2.0 that can publish the previous value. Prefer passing the just-computed value into the snapshot payload; use explicit `flush()` only where a synchronous read-after-write contract is genuinely required.
+
+This inventory narrows the expected migration surface, but it is not proof of compatibility. The full source audit and executable migration tests remain required.
 
 ### 2.5 The critical unknown: Hermes
 
