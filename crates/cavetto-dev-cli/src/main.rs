@@ -199,6 +199,10 @@ enum Cmd {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    Render {
+        sub: String, // stats | blur-algorithm
+        arg1: Option<String>,
+    },
     McpStdio,
     Doctor,
 }
@@ -837,6 +841,15 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 rpc(&cli, "motion.compare", json!({ "baseline": baseline }))
             }
             other => Err(format!("unknown motion subcommand '{other}'")),
+        },
+        Cmd::Render { sub, arg1 } => match sub.as_str() {
+            "stats" => rpc(&cli, "render.stats", json!({})),
+            "blur-algorithm" | "blur_algorithm" | "blur" => rpc(
+                &cli,
+                "render.set_blur_override",
+                json!({ "algorithm": arg1.as_deref().unwrap_or("auto") }),
+            ),
+            other => Err(format!("unknown render subcommand '{other}' (expected stats | blur-algorithm)")),
         },
         Cmd::McpStdio => {
             let endpoint = resolve_endpoint(cli)?;

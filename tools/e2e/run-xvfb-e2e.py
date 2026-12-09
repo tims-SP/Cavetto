@@ -283,6 +283,61 @@ def run_single(
                 "mcp_verified": True,
                 "scope_debug_verified": expect_scope_debug and framework != "uikit",
             }
+            if framework == "uikit":
+                q_tab = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "tab-compositor-btn")
+                tb = q_tab["data"]["matches"][0]["bounds"]
+                subprocess.check_call(
+                    ["xdotool", "mousemove", "--sync", str(int(win_x + tb["x"] + tb["width"] / 2)), str(int(win_y + tb["y"] + tb["height"] / 2)), "click", "1"],
+                    env=env,
+                )
+                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn")["ok"]
+                time.sleep(0.15)
+                q_stage = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")
+                sb = q_stage["data"]["matches"][0]["bounds"]
+                # Click un-transformed decoy rect (left=20..96, top=10..40 relative to stage): must miss rotated button
+                subprocess.check_call(
+                    ["xdotool", "mousemove", "--sync", str(int(win_x + sb["x"] + 45)), str(int(win_y + sb["y"] + 22)), "click", "1"],
+                    env=env,
+                )
+                time.sleep(0.15)
+                q_rot = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-rotated-btn")
+                rb = q_rot["data"]["matches"][0]["bounds"]
+                subprocess.check_call(
+                    ["xdotool", "mousemove", "--sync", str(int(win_x + rb["x"] + rb["width"] / 2)), str(int(win_y + rb["y"] + rb["height"] / 2)), "click", "1"],
+                    env=env,
+                )
+                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1")["ok"]
+                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-stage-miss-label", "--text", "Stage misses: 1")["ok"]
+
+                rs_auto = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                assert rs_auto["compositor_layers_drawn"] > 0 and rs_auto["blur_passes_executed"] > 0 and rs_auto["backdrop_captures_executed"] > 0, (
+                    f"expected live GPU compositor/blur telemetry, got {rs_auto}"
+                )
+                assert rs_auto["active_pool_bytes"] > 0, f"expected pooled GPU targets: {rs_auto}"
+
+                rs_gauss = run_cli(cli_bin, endpoint, token, epoch, "render", "blur-algorithm", "gaussian")["data"]
+                assert rs_gauss["active_blur_override"] == "gaussian" and rs_gauss["last_resolved_blur_algorithm"] == "gaussian", rs_gauss
+                gauss_png = work_dir / "xvfb-compositor-gaussian.png"
+                subprocess.check_call(["import", "-window", "root", str(gauss_png)], env=env)
+                gauss_stats = check_png_non_blank(gauss_png)
+
+                rs_kawase = run_cli(cli_bin, endpoint, token, epoch, "render", "blur-algorithm", "dual_kawase")["data"]
+                assert rs_kawase["active_blur_override"] == "dual_kawase" and rs_kawase["last_resolved_blur_algorithm"] == "dual_kawase", rs_kawase
+                kawase_png = work_dir / "xvfb-compositor-kawase.png"
+                subprocess.check_call(["import", "-window", "root", str(kawase_png)], env=env)
+                kawase_stats = check_png_non_blank(kawase_png)
+
+                rs_restored = run_cli(cli_bin, endpoint, token, epoch, "render", "blur-algorithm", "auto")["data"]
+                assert rs_restored["active_blur_override"] == "auto", rs_restored
+                smoke_info["compositor_e2e"] = {
+                    "rotated_hit_verified": True,
+                    "untransformed_decoy_missed": True,
+                    "render_stats_auto": rs_auto,
+                    "render_stats_gaussian": rs_gauss,
+                    "render_stats_dual_kawase": rs_kawase,
+                    "screenshot_gaussian": gauss_stats,
+                    "screenshot_kawase": kawase_stats,
+                }
             if framework == "redux":
                 subprocess.check_call([
                     "node",

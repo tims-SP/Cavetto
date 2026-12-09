@@ -137,6 +137,8 @@ pub enum MotionHostCmd {
     StepFrame { dt_ms: Option<f64>, reply: Sender<Result<Value, String>> },
     Evaluate { spec: Value, reply: Sender<Result<Value, String>> },
     ReplayTrajectory { steps: Value, reply: Sender<Result<Value, String>> },
+    RenderStats { reply: Sender<Result<Value, String>> },
+    SetBlurOverride { algorithm: String, reply: Sender<Result<Value, String>> },
 }
 
 fn current_process_rss_kib() -> Option<u64> {
@@ -597,6 +599,9 @@ impl HostDriver for LiveBridge {
             "type" | "input" => "input",
             "toggle" | "change" => "change",
             "dismiss" => "dismiss",
+            "pointer_down" | "pointerdown" => "pointerdown",
+            "pointer_move" | "pointermove" => "pointermove",
+            "pointer_up" | "pointerup" => "pointerup",
             _ => "click",
         };
 
@@ -1104,6 +1109,37 @@ impl HostDriver for LiveBridge {
             artifact_bytes,
         )?))
     }
+
+    fn render_stats(&self) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::RenderStats { reply: tx })
+            .map_err(|_| "GPUI render host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "render.stats timed out".to_string())?
+    }
+
+    fn set_render_blur_override(&self, algorithm: &str) -> Result<Value, String> {
+        let frame_before = self.shared.0.lock().frame_seq;
+        let (tx, rx) = mpsc::channel();
+        self.motion_tx
+            .send_blocking(MotionHostCmd::SetBlurOverride {
+                algorithm: algorithm.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "GPUI render host unavailable".to_string())?;
+        let _ = rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "render.set_blur_override timed out".to_string())??;
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while g.frame_seq == frame_before && Instant::now() < deadline {
+            cv.wait_until(&mut g, deadline);
+        }
+        drop(g);
+        self.render_stats()
+    }
 }
 
 pub struct RootHostView {
@@ -1294,6 +1330,23 @@ impl RootHostView {
                                     })));
                                 } else {
                                     let _ = reply.send(Err("trajectory requires array of steps".into()));
+                                }
+                            }
+                            MotionHostCmd::RenderStats { reply } => {
+                                let _ = reply.send(Ok(hs.compositor_telemetry_snapshot()));
+                            }
+                            MotionHostCmd::SetBlurOverride { algorithm, reply } => {
+                                match hs.set_blur_algorithm_override(&algorithm) {
+                                    Ok(active) => {
+                                        cx.notify();
+                                        let _ = reply.send(Ok(json!({
+                                            "active_blur_override": active,
+                                            "telemetry": hs.compositor_telemetry_snapshot(),
+                                        })));
+                                    }
+                                    Err(e) => {
+                                        let _ = reply.send(Err(e));
+                                    }
                                 }
                             }
                         }

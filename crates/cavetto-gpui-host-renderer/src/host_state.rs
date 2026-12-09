@@ -10,10 +10,11 @@ use cavetto_platform_core::{
     ObservationProvenance, WindowDisplaySnapshot,
 };
 use cavetto_scene_mutation::contract::{
-    extract_public_id, BoundsRect, EventPhase, HostEvent, MotionOp, TextRenderingModeProp,
+    extract_public_id, BlurAlgorithmProp, BoundsRect, EventPhase, HostEvent, MotionOp,
+    TextRenderingModeProp,
 };
 use cavetto_scene_mutation::Scene;
-use gpui::{Bounds, FocusHandle, Pixels, ScrollHandle};
+use gpui::{Bounds, CompositorBlurAlgorithm, FocusHandle, Pixels, ScrollHandle};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::sync::Arc;
@@ -58,6 +59,7 @@ pub struct HostStateTable {
     pub focused_node: Option<u64>,
     pub restore_focus_stack: Vec<(u64, Option<u64>)>,
     pub last_text_rendering_mode: Option<TextRenderingModeProp>,
+    pub blur_algorithm_override: Option<BlurAlgorithmProp>,
     pub reduce_motion: bool,
     pub reduce_motion_override: Option<bool>,
     pub epoch_start: Instant,
@@ -86,6 +88,7 @@ impl HostStateTable {
             focused_node: None,
             restore_focus_stack: Vec::new(),
             last_text_rendering_mode: None,
+            blur_algorithm_override: None,
             reduce_motion: false,
             reduce_motion_override: None,
             epoch_start: Instant::now(),
@@ -94,6 +97,66 @@ impl HostStateTable {
             event_seq: 0,
             last_scene_revision: 0,
         }
+    }
+
+    pub fn set_blur_algorithm_override(&mut self, mode: &str) -> Result<String, String> {
+        let normalized = mode.trim().to_ascii_lowercase();
+        let (prop_ov, gpui_ov, label) = match normalized.as_str() {
+            "auto" | "default" | "" => (None, None, "auto"),
+            "gaussian" | "gaussian_separable" => (
+                Some(BlurAlgorithmProp::Gaussian),
+                Some(CompositorBlurAlgorithm::GaussianSeparable),
+                "gaussian",
+            ),
+            "dual_kawase" | "dualkawase" | "kawase" => (
+                Some(BlurAlgorithmProp::DualKawase),
+                Some(CompositorBlurAlgorithm::DualKawase),
+                "dual_kawase",
+            ),
+            other => {
+                return Err(format!(
+                    "unknown blur algorithm '{other}' (expected auto | gaussian | dual_kawase)"
+                ));
+            }
+        };
+        self.blur_algorithm_override = prop_ov;
+        gpui::set_compositor_blur_algorithm_override(gpui_ov);
+        Ok(label.to_string())
+    }
+
+    pub fn compositor_telemetry_snapshot(&self) -> serde_json::Value {
+        let t = gpui::latest_compositor_telemetry();
+        let backend_name = match t.backend {
+            1 => "wgpu",
+            2 => "metal",
+            3 => "directx",
+            _ => "none",
+        };
+        let resolved_blur = match t.last_resolved_blur_algorithm {
+            CompositorBlurAlgorithm::Auto => "auto",
+            CompositorBlurAlgorithm::GaussianSeparable => "gaussian",
+            CompositorBlurAlgorithm::DualKawase => "dual_kawase",
+        };
+        let active_override = match self.blur_algorithm_override {
+            Some(BlurAlgorithmProp::Gaussian) => "gaussian",
+            Some(BlurAlgorithmProp::DualKawase) => "dual_kawase",
+            None => "auto",
+        };
+        serde_json::json!({
+            "backend": backend_name,
+            "frame_index": t.frame_index,
+            "targets_created": t.targets_created,
+            "targets_reused": t.targets_reused,
+            "targets_evicted": t.targets_evicted,
+            "active_pool_bytes": t.active_pool_bytes,
+            "compositor_layers_drawn": t.compositor_layers_drawn,
+            "blur_passes_executed": t.blur_passes_executed,
+            "backdrop_captures_executed": t.backdrop_captures_executed,
+            "last_resolved_blur_algorithm": resolved_blur,
+            "active_blur_override": active_override,
+            "frame_encode_ms": t.frame_encode_ms,
+            "capabilities": self.motion_domain.capabilities,
+        })
     }
 
     pub fn publish_window_environment(

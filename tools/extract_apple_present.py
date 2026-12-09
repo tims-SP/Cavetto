@@ -112,7 +112,7 @@ def build_present_probe_report(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--log", required=True, type=Path)
-    parser.add_argument("--framework", required=True, choices=("svelte", "solid"))
+    parser.add_argument("--framework", required=True, choices=("solid",))
     parser.add_argument("--platform", required=True, choices=("macos", "ios"))
     parser.add_argument("--target-triple", required=True)
     parser.add_argument("--commit-sha", default="")

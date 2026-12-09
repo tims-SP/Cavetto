@@ -295,17 +295,10 @@
         "tools/verify_package.py",
         "tools/collect_matrix.py",
         "tools/docs_catalog.py",
-        "tools/emit-mutations.mjs",
-        "tools/export-mutations.mjs",
         "tools/extract_apple_present.py",
-        "tools/hermes-mutation-trace.sh",
-        "tools/hermes-perf-report.py",
-        "tools/hermes-seven-trials.sh",
-        "tools/parse-hermes-mutations.py",
         "tools/patch_zed_macos.py",
         "tools/patch_zed_apple_present.py",
         "tools/test-protocol.mjs",
-        "tools/verify-hermes.py",
         "tools/verify-mobile-live-image.py",
         "tools/verify-node.mjs",
         "tools/bench/build_bench_hbc.py",
@@ -620,7 +613,7 @@
       "id": "CTR-HOST-CONTRACT-0.1",
       "name": "Cavetto GPUI Host Contract",
       "kind": "spec",
-      "status": "draft",
+      "status": "accepted",
       "path": "docs/FRAMEWORK_HOST_CONTRACT.md",
       "version": "0.1",
       "summary": "Host primitives, typed properties, layout/geometry coordinates, and event contract."
@@ -629,7 +622,7 @@
       "id": "CTR-GCP-0.1",
       "name": "GUI Contract Protocol (GCP) 0.1",
       "kind": "spec",
-      "status": "draft",
+      "status": "accepted",
       "path": "docs/GUI_CONTRACT_SPEC.md",
       "version": "0.1",
       "summary": "Semantic UI projection and observation model."
@@ -638,7 +631,7 @@
       "id": "CTR-GCP-ELEMENT-0.1",
       "name": "GCP Element Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/gcp/0.1/element.schema.json",
       "version": "0.1",
       "summary": "JSON Schema for semantic UI elements."
@@ -647,7 +640,7 @@
       "id": "CTR-GCP-EVENT-0.1",
       "name": "GCP Event Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/gcp/0.1/event.schema.json",
       "version": "0.1",
       "summary": "JSON Schema for normalized GCP UI events."
@@ -656,7 +649,7 @@
       "id": "CTR-GCP-SNAPSHOT-0.1",
       "name": "GCP Snapshot Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/gcp/0.1/snapshot.schema.json",
       "version": "0.1",
       "summary": "JSON Schema for semantic observation snapshots."
@@ -665,7 +658,7 @@
       "id": "CTR-AGENT-OP-0.2",
       "name": "Dev Runtime Operation Result Schema 0.2",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/dev-runtime/0.2/operation-result.schema.json",
       "version": "0.2",
       "summary": "Stage-aware Agent operation receipt envelope with provenance."
@@ -683,7 +676,7 @@
       "id": "CTR-DEV-SCENARIO-0.1",
       "name": "Scenario Result Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/dev-runtime/0.1/scenario-result.schema.json",
       "version": "0.1",
       "summary": "Declarative Scenario execution result and independent outcome assertions."
@@ -692,7 +685,7 @@
       "id": "CTR-DEV-EVIDENCE-0.1",
       "name": "Evidence Status Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/dev-runtime/0.1/evidence-status.schema.json",
       "version": "0.1",
       "summary": "Evidence commit integrity and completeness schema."
@@ -710,7 +703,7 @@
       "id": "CTR-EVIDENCE-RECORD-0.1",
       "name": "Evidence Record Envelope Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/evidence/0.1/record.schema.json",
       "version": "0.1",
       "summary": "Common record envelope binding record_kind, event_name, and payload_version."
@@ -719,7 +712,7 @@
       "id": "CTR-EVIDENCE-SPAN-0.1",
       "name": "Evidence Span Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/evidence/0.1/span.schema.json",
       "version": "0.1",
       "summary": "Span lifecycle and invocation payload schema."
@@ -728,7 +721,7 @@
       "id": "CTR-EVIDENCE-EVENT-0.1",
       "name": "Evidence Event Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/evidence/0.1/event.schema.json",
       "version": "0.1",
       "summary": "Closed evidence event payload variants."
@@ -737,7 +730,7 @@
       "id": "CTR-EVIDENCE-LOG-0.1",
       "name": "Evidence Log Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/evidence/0.1/log.schema.json",
       "version": "0.1",
       "summary": "Structured diagnostic log schema."
@@ -746,7 +739,7 @@
       "id": "CTR-EVIDENCE-OBS-0.1",
       "name": "Evidence Observation Schema 0.1",
       "kind": "schema",
-      "status": "draft",
+      "status": "accepted",
       "path": "schemas/evidence/0.1/observation.schema.json",
       "version": "0.1",
       "summary": "Bounded point-in-time observation schema."
@@ -764,7 +757,7 @@
       "id": "CTR-REMOTE-DEBUG",
       "name": "Remote Debugging Design",
       "kind": "spec",
-      "status": "draft",
+      "status": "accepted",
       "path": "docs/REMOTE_DEBUGGING_DESIGN.md",
       "version": "0.1",
       "summary": "Interactive pause controller, remote leases, and MCP Streamable HTTP endpoint."
@@ -800,7 +793,7 @@
       "id": "CTR-UIK-ARCH-0.1",
       "name": "Cavetto UI Kit Architecture",
       "kind": "spec",
-      "status": "draft",
+      "status": "accepted",
       "path": "docs/ui-kit/README.md",
       "version": "0.1",
       "summary": "Product boundary, source separation, ownership and overall architecture for the GPUI-native shadcn adaptation."
@@ -809,7 +802,7 @@
       "id": "CTR-UIK-ADAPT-0.1",
       "name": "Cavetto UI Kit Component Adaptation Contract",
       "kind": "spec",
-      "status": "draft",
+      "status": "accepted",
       "path": "docs/ui-kit/ADAPTATION_CONTRACT.md",
       "version": "0.1",
       "summary": "Rules for preserving useful shadcn component API concepts while replacing DOM, CSS and browser behavior."
@@ -818,7 +811,7 @@
       "id": "CTR-UIK-PRIM-0.1",
       "name": "Cavetto UI Kit Native Primitive Requirements",
       "kind": "spec",
-      "status": "draft",
+      "status": "accepted",
       "path": "docs/ui-kit/NATIVE_PRIMITIVES.md",
       "version": "0.1",
       "summary": "Host ownership and requirements for layout, overlays, focus, input, collections, animation and presentation."
@@ -827,7 +820,7 @@
       "id": "CTR-UIK-UPSTREAM-0.1",
       "name": "shadcn/ui Upstream Baseline",
       "kind": "spec",
-      "status": "draft",
+      "status": "accepted",
       "path": "docs/ui-kit/UPSTREAM_BASELINE.md",
       "version": "0.1",
       "summary": "Reproducible upstream selection, pinning, source provenance, licensing and update policy."
@@ -965,7 +958,7 @@
       "status": "accepted",
       "path": "docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md",
       "version": "0.1",
-      "summary": "Canonical Zed GPUI v1.30.2 source pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan."
+      "summary": "Canonical Zed GPUI v1.30.2 commit pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan."
     },
     {
       "id": "CTR-GPUI-DONOR-AUDIT-G1",
@@ -980,7 +973,7 @@
       "id": "CTR-PLATFORM-INTEGRATION-ARCH",
       "name": "Extensible Platform Integration Architecture",
       "kind": "spec",
-      "status": "draft",
+      "status": "accepted",
       "path": "docs/PLATFORM_INTEGRATION_ARCHITECTURE.md",
       "version": "0.1",
       "summary": "Typed domain Providers, Environment Service snapshots/bounded delivery, and OS Permission Provider integration with Capability Registry."
@@ -1031,7 +1024,7 @@
         "CTR-RUNTIME-EVAL"
       ],
       "verified_by": [
-        "tools/verify-hermes.py",
+        "crates/cavetto-hermes-bridge/tests/conformance.rs",
         ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
@@ -4259,7 +4252,7 @@
         "development": "in_progress",
         "verification": "partial"
       },
-      "spec_path": null,
+      "spec_path": "docs/product/features/FTR-FRM-009-hermes-six-platform-conformance.md",
       "phase_refs": [
         "P2",
         "P3",
@@ -4284,7 +4277,8 @@
       ],
       "verified_by": [
         "crates/cavetto-hermes-bridge/tests/conformance.rs",
-        "tools/tests/test_hermes_release_matrix.py"
+        "tools/tests/test_hermes_release_matrix.py",
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "cargo test -p cavetto-hermes-bridge --test conformance (5/5 pass)",
@@ -4339,14 +4333,14 @@
       "title": "GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6)",
       "domain": "DOM-SCN",
       "capability": "GPUI Compositor & Visual Effects",
-      "summary": "Selective GPUI-CE/Sonora donor audit (G1) and reproducible Zed v1.30.2 WGPU compositor layer foundation with 64 MiB bucketed TexturePool (G2), synchronized 2D subtree transforms + inverse Hitbox/HostStateTable hit testing (G3), separable Gaussian & Dual-Kawase content blur (G4), non-feedback backdrop blur + tint (G5), and honest cross-platform capability reporting (G6).",
+      "summary": "Selective GPUI-CE/Sonora donor audit (G1) and reproducible Zed v1.30.2 compositor layer foundation with 64 MiB bucketed TexturePool + dual-source Multiply/Screen t_backdrop capture (G2), synchronized 2D subtree transforms + inverse Hitbox/HostStateTable hit testing (G3), Auto/GaussianSeparable/DualKawase content blur + DevTools override (G4), non-feedback backdrop blur + tint (G5), and cross-platform capability reporting (G6).",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
         "development": "implemented",
         "verification": "partial"
       },
-      "spec_path": null,
+      "spec_path": "docs/product/features/FTR-SCN-006-gpui-compositor-transform-blur.md",
       "phase_refs": [
         "G1",
         "G2",
@@ -4369,6 +4363,7 @@
         "CMP-HOST-RENDERER",
         "CMP-UI-MUTATION",
         "CMP-MOTION-ENGINE",
+        "CMP-AGENT-RUNTIME",
         "CMP-CI-TOOLS"
       ],
       "contracts": [
@@ -4381,14 +4376,17 @@
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
         "crates/cavetto-scene-mutation/src/lib.rs",
         "crates/cavetto-motion/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-android-e2e.py",
         "tools/tests/test_prepare_gpui_source.py"
       ],
       "evidence": [
-        "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (4/4 G2-G5 GPU pixel & GPUI TestAppContext hit-test pass)",
-        "cargo test -p cavetto-motion -p cavetto-scene-mutation -p cavetto-gpui-host-renderer -p cavetto-dev-host",
-        "python3 -m unittest discover -s tools/tests -v (32/32 pass)"
+        "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (8/8 G2-G5 GPU pixel, dual-source Multiply/Screen, Auto/override blur, scroll backdrop, and Motion Transform2D interruption pass)",
+        "cargo test --workspace (all crates passing locally)",
+        "python3 -m unittest discover -s tools/tests -v"
       ],
-      "platforms": "Verified via Vulkan Lavapipe and GPUI TestAppContext on Linux x86_64; gpui_wgpu shader/pool path shared across Android & Web (WebGL2 uniform compatible, pending dedicated runner proof); macOS Metal and Windows DirectX11 remain compile-safe and honestly report unsupported blur/2D-transform compositor capabilities."
+      "platforms": "Verified via Vulkan Lavapipe and GPUI TestAppContext on Linux x86_64; gpui_wgpu shader/pool path shared across Android & Web (WebGL2 uniform compatible); macOS Metal and Windows DirectX11 remain compile-safe and honestly report unsupported blur/2D-transform compositor capabilities until native Metal/DX11 verification completes."
     },
     {
       "id": "FTR-CAP-004",
@@ -4432,7 +4430,7 @@
       ],
       "evidence": [
         "cargo test -p cavetto-platform-core (3/3 pass)",
-        "cargo test -p cavetto-capability-gateway (4/4 pass)"
+        "cargo test -p cavetto-capability-gateway (5/5 unit pass)"
       ],
       "platforms": "Core crates platform-independent; first-wave composed domain providers verified on Linux."
     },
@@ -4448,7 +4446,7 @@
         "development": "implemented",
         "verification": "partial"
       },
-      "spec_path": null,
+      "spec_path": "docs/product/features/FTR-CAP-005-cross-platform-domain-providers.md",
       "phase_refs": [
         "PLT-CORE-2"
       ],
@@ -4473,16 +4471,17 @@
         "CTR-PLATFORM-NATIVE-API"
       ],
       "verified_by": [
+        "crates/cavetto-capability-gateway/tests/platform_providers.rs",
         "crates/cavetto-capability-gateway/src/lib.rs",
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
         "crates/cavetto-dev-runtime/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p cavetto-capability-gateway (6/6 pass)",
-        "cargo test -p cavetto-gpui-host-renderer (3/3 pass)",
-        "cargo test -p cavetto-dev-runtime (7/7 pass)"
+        "cargo test -p cavetto-capability-gateway (5/5 unit + 1/1 six-target platform_providers pass)",
+        "cargo test -p cavetto-gpui-host-renderer (4/4 unit + 8/8 compositor_gpu pass)",
+        "cargo test -p cavetto-dev-runtime"
       ],
-      "platforms": "macOS, Windows, iOS, Android, and Web DomainCapabilityProvider + OsPermissionProvider decomposition and EnvironmentService consumers verified in Rust contract suite; live device hardware runs target-dependent."
+      "platforms": "macOS, Windows, iOS, Android, Linux, and Web DomainCapabilityProvider + OsPermissionProvider decomposition and EnvironmentService consumers verified in Rust contract suite; physical-device interactive OS permission sheets stay explicitly scoped outside automated VM runners."
     }
   ]
 }

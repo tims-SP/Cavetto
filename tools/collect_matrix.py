@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 REQUIRED_LIVE_UPDATES = 120
-ALLOWED_FRAMEWORKS = ("svelte", "solid")
+ALLOWED_FRAMEWORKS = ("solid",)
 
 
 def _validate_positive_num(doc: dict, field: str, path: Path) -> None:
@@ -125,19 +125,11 @@ def build_report(
         by_target.setdefault(target["id"], {})[doc["framework"]] = doc
         cells.append(doc)
 
-    # Every present runnable target must have an exact paired Svelte + Solid submission.
-    for target_id, fws in sorted(by_target.items()):
-        missing = [fw for fw in ALLOWED_FRAMEWORKS if fw not in fws]
-        if missing:
-            raise ValueError(
-                f"Incomplete framework pair for target={target_id}: missing {missing}"
-            )
-
     packages = []
     for path in sorted(package_files):
         packages.append(json.loads(path.read_text(encoding="utf-8")))
 
-    # Group paired Svelte vs Solid results by (platform, rust_target_triple, package_variant)
+    # Group Solid 2.0 results by (platform, rust_target_triple, package_variant)
     grouped: dict[tuple[str, str, str], dict[str, dict]] = {}
     for c in cells:
         prov = c.get("provenance") or {}
@@ -150,26 +142,20 @@ def build_report(
 
     paired_comparisons = []
     for (plat, target_triple, pkg_var), fws in sorted(grouped.items()):
-        sv = fws.get("svelte")
         so = fws.get("solid")
-        if sv is None or so is None:
+        if so is None:
             raise ValueError(
-                f"Unpaired framework group ({plat}, {target_triple}, {pkg_var}): "
+                f"Missing Solid 2.0 cell ({plat}, {target_triple}, {pkg_var}): "
                 f"present={sorted(fws.keys())}"
             )
         entry = {
             "platform": plat,
             "rust_target": target_triple,
             "package_variant": pkg_var,
-            "svelte_raw_p50_us": sv["p50_us"],
             "solid_raw_p50_us": so["p50_us"],
-            "svelte_matched_fw_p50_us": (sv.get("matched_framework_control") or {}).get("p50_us"),
             "solid_matched_fw_p50_us": (so.get("matched_framework_control") or {}).get("p50_us"),
-            "svelte_rust_ctrl_p50_us": (sv.get("matched_mutation_control") or {}).get("p50_us"),
             "solid_rust_ctrl_p50_us": (so.get("matched_mutation_control") or {}).get("p50_us"),
-            "svelte_p99_us": sv["p99_us"],
             "solid_p99_us": so["p99_us"],
-            "svelte_outliers_gt_50ms": len(sv.get("outliers_gt_50ms") or []),
             "solid_outliers_gt_50ms": len(so.get("outliers_gt_50ms") or []),
         }
         paired_comparisons.append(entry)
@@ -275,19 +261,19 @@ def render_markdown(report: dict) -> str:
         )
     lines.extend([
         "",
-        "## G4 Paired Framework Comparison (T0 -> T2 Entry, µs)",
+        "## G4 Solid 2.0 Baseline (T0 -> T2 Entry, µs)",
         "",
-        "| Platform | Target | Svelte/Solid Raw P50 | Svelte/Solid Matched-Renderer P50 | Svelte/Solid Rust-Control P50 | Svelte/Solid P99 | Outliers >50ms |",
+        "| Platform | Target | Solid Raw P50 | Solid Matched-Renderer P50 | Solid Rust-Control P50 | Solid P99 | Outliers >50ms |",
         "|---|---|---:|---:|---:|---:|---:|",
     ])
     for p in report["paired_comparisons"]:
         lines.append(
             f"| {p['platform']} | `{p['rust_target']}` | "
-            f"{p['svelte_raw_p50_us']} / {p['solid_raw_p50_us']} | "
-            f"{p['svelte_matched_fw_p50_us']} / {p['solid_matched_fw_p50_us']} | "
-            f"{p['svelte_rust_ctrl_p50_us']} / {p['solid_rust_ctrl_p50_us']} | "
-            f"{p['svelte_p99_us']} / {p['solid_p99_us']} | "
-            f"{p['svelte_outliers_gt_50ms']} / {p['solid_outliers_gt_50ms']} |"
+            f"{p['solid_raw_p50_us']} | "
+            f"{p['solid_matched_fw_p50_us']} | "
+            f"{p['solid_rust_ctrl_p50_us']} | "
+            f"{p['solid_p99_us']} | "
+            f"{p['solid_outliers_gt_50ms']} |"
         )
     lines.append("")
     return "\n".join(lines)

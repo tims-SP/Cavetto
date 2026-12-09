@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 /**
  * L3 Unified TypeScript Suite:
- * 1. Verifies 66-component UI Kit export parity across Solid, Svelte, Vue, React.
- * 2. Verifies Settings Demo semantic & interactive flow equivalence across all 4 frameworks.
- * 3. Verifies reactive benchmark workload (`dist/{solid,svelte,vue,react}.js`) semantic tree
- *    equivalence, matched-step 3-op parity, and high-res JS evaluation timings.
+ * 1. Verifies 81-component UI Kit export & Settings/Redux scene contract parity.
+ * 2. Verifies reactive benchmark workload (`dist/solid.debug.js`) semantic tree & timing gates.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
