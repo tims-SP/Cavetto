@@ -60,6 +60,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`HERMES_RUNTIME_MAINTENANCE_PLAN.md`](HERMES_RUNTIME_MAINTENANCE_PLAN.md) | Cavetto-owned Hermes Engine Sys, minimal Runtime, six-platform build/host boundaries, and staged migration plan | Accepted plan; P0 complete, P1–P5 not implemented |
 | [`HERMES_RUNTIME_P0_BASELINE.md`](HERMES_RUNTIME_P0_BASELINE.md) | Source-pinned P0 audit of Hermes commits, Native/Web builds, artifacts, targets, and CI evidence | Audit complete; Native full-matrix verification remains unverified |
 | [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for Hermes scope-debugger proof |
+
 | [`BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md`](BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md) | Browser-native JS vs Hermes WASM differential tests and T5 extreme/limit testing, extending FTR-PLT-004 |
 
 ## 4. Platform Decisions, Runbooks & Benchmark Evidence Reports
