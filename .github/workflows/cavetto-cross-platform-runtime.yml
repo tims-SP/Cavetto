@@ -64,6 +64,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.74'
+          actions-cache-folder: 'emsdk-cache'
       - name: Install Linux Xvfb, Mesa Vulkan Lavapipe & Chrome deps
         run: |
           sudo apt-get update -qq
@@ -73,6 +77,19 @@ jobs:
             libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool \
             imagemagick python3-pil curl
+      - uses: actions/cache@v4
+        id: hermes-wasm-debug-cache
+        with:
+          path: target/hermes-wasm-debug
+          key: cavetto-hermes-wasm-debug-d412d3bd-${{ hashFiles('platforms/web/hermes-wasm/**', 'tools/bench/build_hermes_wasm.py', 'tools/matrix_spec.json') }}
+      - name: Build pinned debugger-enabled Hermes Emscripten WASM
+        if: steps.hermes-wasm-debug-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python3 tools/bench/build_hermes_wasm.py \
+            --enable-debugger \
+            --build-root target/hermes-wasm-debug-build \
+            --out-dir target/hermes-wasm-debug
       - name: L1-L3 Build 4 frameworks, run TS/Rust/Python contracts & 4-fw Hermes spike
         run: |
           set -euo pipefail
