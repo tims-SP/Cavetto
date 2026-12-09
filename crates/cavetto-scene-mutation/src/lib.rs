@@ -10,7 +10,7 @@ use contract::{
     NodeCategory,
 };
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -292,8 +292,9 @@ pub struct Scene {
     operations: usize,
     revision: u64,
     next_motion_seq: u64,
-    motion_log: Vec<(u64, Option<u64>, MotionOp)>,
+    motion_log: Vec<(u64, Option<u64>, Arc<MotionOp>)>,
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
+    motion_elements: BTreeSet<String>,
     diagnostics: Vec<HostDiagnostic>,
 }
 
@@ -316,7 +317,7 @@ impl Scene {
         let mut needs_diag_recompute = false;
         for mutation in batch {
             match mutation {
-                Mutation::Create { .. } | Mutation::Remove { .. } => {
+                Mutation::Create { .. } => {
                     needs_diag_recompute = true;
                 }
                 Mutation::Attribute { key, .. }
@@ -340,6 +341,7 @@ impl Scene {
                 .get(&id)
                 .is_some_and(|n| n.parent.is_none() && Some(n.id) != candidate.root)
             {
+                needs_diag_recompute = true;
                 candidate.prune_detached_subtree(id);
             }
         }
@@ -351,6 +353,17 @@ impl Scene {
         Ok(())
     }
 
+    fn push_motion_log(&mut self, node_id: Option<u64>, op: MotionOp) -> u64 {
+        self.next_motion_seq += 1;
+        let seq = self.next_motion_seq;
+        self.motion_log.push((seq, node_id, Arc::new(op)));
+        if self.motion_log.len() > 4096 {
+            let excess = self.motion_log.len() - 2048;
+            self.motion_log.drain(0..excess);
+        }
+        seq
+    }
+
     fn prune_detached_subtree(&mut self, root_id: u64) {
         let mut stack = vec![root_id];
         while let Some(id) = stack.pop() {
@@ -360,26 +373,29 @@ impl Scene {
                         stack.push(child);
                     }
                 }
-                let track_keys: Vec<String> = self
-                    .motion_tracks
-                    .iter()
-                    .filter(|(_, (nid, _))| *nid == Some(id))
-                    .map(|(k, _)| k.clone())
-                    .collect();
-                for k in track_keys {
-                    self.motion_tracks.remove(&k);
+                if !self.motion_tracks.is_empty() {
+                    let track_keys: Vec<String> = self
+                        .motion_tracks
+                        .iter()
+                        .filter(|(_, (nid, _))| *nid == Some(id))
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for k in track_keys {
+                        self.motion_tracks.remove(&k);
+                    }
                 }
-                if let Some(pid) = extract_public_id(&node.attrs) {
-                    self.next_motion_seq += 1;
-                    let seq = self.next_motion_seq;
-                    self.motion_log.push((
-                        seq,
-                        Some(id),
-                        MotionOp::EvictElement {
-                            element_id: pid,
-                            reason: "node detached from scene".into(),
-                        },
-                    ));
+                if !self.motion_elements.is_empty() {
+                    if let Some(pid) = extract_public_id(&node.attrs) {
+                        if self.motion_elements.remove(&pid) {
+                            self.push_motion_log(
+                                Some(id),
+                                MotionOp::EvictElement {
+                                    element_id: pid,
+                                    reason: "node detached from scene".into(),
+                                },
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -560,12 +576,22 @@ impl Scene {
                         return Err(format!("motion target missing {nid}"));
                     }
                 }
-                self.next_motion_seq += 1;
-                let seq = self.next_motion_seq;
                 match command {
+                    MotionOp::RegisterIdentity { identity, .. } => {
+                        self.motion_elements.insert(identity.element_id.clone());
+                    }
                     MotionOp::SubmitTrack { track } => {
+                        self.motion_elements.insert(track.identity.element_id.clone());
                         self.motion_tracks
                             .insert(track.track_id.clone(), (*id, track.clone()));
+                    }
+                    MotionOp::SharedTransition {
+                        source_element_id,
+                        target_element_id,
+                        ..
+                    } => {
+                        self.motion_elements.insert(source_element_id.clone());
+                        self.motion_elements.insert(target_element_id.clone());
                     }
                     MotionOp::ControlTrack {
                         track_id,
@@ -575,11 +601,7 @@ impl Scene {
                     }
                     _ => {}
                 }
-                self.motion_log.push((seq, *id, command.clone()));
-                if self.motion_log.len() > 4096 {
-                    let excess = self.motion_log.len() - 2048;
-                    self.motion_log.drain(0..excess);
-                }
+                self.push_motion_log(*id, command.clone());
             }
         }
         self.operations += 1;
@@ -668,7 +690,7 @@ impl Scene {
         self.motion_log
             .iter()
             .filter(|(seq, _, _)| *seq > since_seq)
-            .map(|(seq, nid, op)| (*seq, *nid, op))
+            .map(|(seq, nid, op)| (*seq, *nid, op.as_ref()))
             .collect()
     }
 
@@ -1429,6 +1451,48 @@ mod tests {
                 .iter()
                 .any(|d| d.code == DiagnosticCode::UnsupportedProperty && d.target == "radialGradient")
         );
+    }
+
+    #[test]
+    fn detaching_non_motion_nodes_skips_evict_log_while_motion_nodes_emit_and_cap() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(
+                json!([
+                    ["create", 1, "fragment", "", ""],
+                    ["create", 2, "element", "row", ""],
+                    ["attr", 2, "id", "plain-row-1"],
+                    ["insert", 1, 2, null],
+                    ["create", 3, "element", "panel", ""],
+                    ["attr", 3, "id", "motion-card-1"],
+                    ["insert", 1, 3, null],
+                    ["motion", 3, {
+                        "op": "register_identity",
+                        "identity": {"scene_id": "main", "element_id": "motion-card-1"}
+                    }]
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(scene.motion_events_since(0).len(), 1);
+
+        // Detaching plain row must not emit EvictElement
+        scene
+            .apply_batch(json!([["remove", 1, 2]]).as_array().unwrap())
+            .unwrap();
+        assert_eq!(scene.motion_events_since(0).len(), 1);
+
+        // Detaching motion-registered card must emit EvictElement
+        scene
+            .apply_batch(json!([["remove", 1, 3]]).as_array().unwrap())
+            .unwrap();
+        let events = scene.motion_events_since(0);
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[1].2,
+            MotionOp::EvictElement { ref element_id, .. } if element_id == "motion-card-1"
+        ));
     }
 }
 
