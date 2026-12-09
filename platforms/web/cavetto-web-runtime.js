@@ -238,6 +238,7 @@ let pendingDebuggerCleared = false;
 let latestActivePause = null;
 let allHostErrors = [];
 let needSceneReset = false;
+let dirtyBrowserReports = false;
 let latestFrameSeq = 0;
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
@@ -290,6 +291,7 @@ function hasPendingTelemetry() {
     pendingHostErrors.length > 0 ||
     Boolean(pendingDebuggerPause) ||
     pendingDebuggerCleared ||
+    dirtyBrowserReports ||
     (needSceneReset && bridgeBatchQueue.length > 0) ||
     latestFrameSeq !== lastSentFrameSeq
   );
@@ -307,6 +309,7 @@ async function doPushTelemetryOnce() {
   const batches = bridgeBatchQueue.splice(0, bridgeBatchQueue.length);
   const hostEvents = pendingHostEvents.splice(0, pendingHostEvents.length);
   const hostErrors = pendingHostErrors.splice(0, pendingHostErrors.length);
+  dirtyBrowserReports = false;
   const resetScene = needSceneReset && batches.length > 0;
   if (resetScene) {
     needSceneReset = false;
@@ -1404,6 +1407,7 @@ async function main() {
 
   await sleep(150);
   latestBrowserReports.workerBooted = true;
+  dirtyBrowserReports = true;
   updatePreviewHud();
   await pushTelemetryNow();
 

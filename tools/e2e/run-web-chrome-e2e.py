@@ -484,7 +484,8 @@ def verify_single_target(
                 rel_pg = http_json(f"{web_url}bridge/queue-cmd", {"cmd_type": "reload_page", "payload": {}})
                 assert rel_pg.get("ok"), f"reload_page failed: {rel_pg}"
 
-                for _ in range(100):
+                st_after = None
+                for _ in range(140):
                     st_after = http_json(f"{web_url}bridge/state")
                     reports_after = st_after.get("browserReports") or {}
                     probe_after = reports_after.get("db5Probe") or {}
@@ -502,7 +503,7 @@ def verify_single_target(
                         reload_persisted = True
                         break
                     time.sleep(0.15)
-                assert reload_persisted, "DB5 OPFS + IndexedDB marker did not survive Chrome page reload!"
+                assert reload_persisted, f"DB5 OPFS + IndexedDB marker did not survive Chrome page reload! last_state={st_after}"
 
             out_tag = f"web-wasm32-{framework}-full.json"
             out_json = suite_dir / out_tag
