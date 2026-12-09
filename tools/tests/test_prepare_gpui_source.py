@@ -158,8 +158,12 @@ class TestPrepareGpuiSource(unittest.TestCase):
             manifest["commit"], "610ea4b8de1c6e887f03563f067278002f41256e"
         )
         self.assertEqual(
+            pgs.resolve_patch_ids(manifest, ["base"]),
+            ["compositor"],
+        )
+        self.assertEqual(
             pgs.resolve_patch_ids(manifest, ["all-runtime"]),
-            ["android", "macos-ci"],
+            ["compositor", "android", "macos-ci"],
         )
 
     def test_rejects_wrong_commit_sha(self):
@@ -230,6 +234,86 @@ class TestPrepareGpuiSource(unittest.TestCase):
                 repo_root=REPO_ROOT,
             )
             self.assertTrue(res3["verify_only"])
+
+    def test_compositor_postcondition_and_marker_idempotence(self):
+        import patch_zed_compositor as pzc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src = t / "zed"
+            files = {
+                "crates/gpui/src/scene.rs": "// unpatched\n",
+                "crates/gpui/src/window.rs": "// unpatched\n",
+                "crates/gpui_wgpu/src/shaders.wgsl": "// unpatched\n",
+                "crates/gpui_wgpu/src/wgpu_renderer.rs": "// unpatched\n",
+                "crates/gpui_apple/src/metal_renderer.rs": "// unpatched\n",
+                "crates/gpui_windows/src/directx_renderer.rs": "// unpatched\n",
+            }
+            sha = _init_git_tree(src, files)
+            manifest = t / "gpui.toml"
+            manifest.write_text(
+                f'''schema = "cavetto-upstream-gpui-manifest/v1"
+repository = "https://github.com/zed-industries/zed"
+tag = "v1.30.2"
+commit = "{sha}"
+checkout_dir = ".zed-source"
+
+[profiles]
+base = ["compositor"]
+
+[[patches]]
+id = "compositor"
+role = "compositor-effects"
+target_sha = "{sha}"
+script = "tools/patch_zed_compositor.py"
+target_arg = "."
+postconditions = [
+  {{ path = "crates/gpui/src/scene.rs", contains = "pub struct CompositorLayer" }},
+  {{ path = "crates/gpui/src/window.rs", contains = "pub fn paint_compositor_layer" }},
+  {{ path = "crates/gpui/src/window.rs", contains = "pub fn with_element_transform" }},
+  {{ path = "crates/gpui_wgpu/src/shaders.wgsl", contains = "fn vs_compositor" }},
+  {{ path = "crates/gpui_wgpu/src/wgpu_renderer.rs", contains = "pub struct WgpuCompositorStats" }},
+]
+''',
+                encoding="utf-8",
+            )
+
+            # Fail closed on missing anchors or missing postconditions
+            with self.assertRaises(ValueError):
+                pzc.patch_zed_compositor(src)
+            with self.assertRaisesRegex(RuntimeError, "postcondition failed"):
+                pgs.apply_and_verify(
+                    manifest_path=manifest,
+                    source_dir_override=src,
+                    profiles=["base"],
+                    fetch=False,
+                    verify_only=True,
+                    repo_root=REPO_ROOT,
+                )
+
+            # Mark all 6 target files with compositor marker + postconditions -> idempotent & verify passes
+            marked_files = {
+                "crates/gpui/src/scene.rs": f"// {pzc.MARKER}\npub struct CompositorLayer {{}}\n",
+                "crates/gpui/src/window.rs": f"// {pzc.MARKER}\npub fn paint_compositor_layer() {{}}\npub fn with_element_transform() {{}}\n",
+                "crates/gpui_wgpu/src/shaders.wgsl": f"// {pzc.MARKER}\nfn vs_compositor() {{}}\n",
+                "crates/gpui_wgpu/src/wgpu_renderer.rs": f"// {pzc.MARKER}\npub struct WgpuCompositorStats {{}}\n",
+                "crates/gpui_apple/src/metal_renderer.rs": f"// {pzc.MARKER}\n",
+                "crates/gpui_windows/src/directx_renderer.rs": f"// {pzc.MARKER}\n",
+            }
+            for rel, body in marked_files.items():
+                (src / rel).write_text(body, encoding="utf-8")
+
+            self.assertFalse(pzc.patch_zed_compositor(src))
+            res = pgs.apply_and_verify(
+                manifest_path=manifest,
+                source_dir_override=src,
+                profiles=["base"],
+                fetch=False,
+                verify_only=False,
+                repo_root=REPO_ROOT,
+            )
+            self.assertEqual(res["patches_verified"], ["compositor"])
+            self.assertEqual(res["patches_executed"], ["compositor"])
 
 
 if __name__ == "__main__":

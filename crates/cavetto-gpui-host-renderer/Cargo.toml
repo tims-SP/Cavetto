@@ -21,3 +21,9 @@ gpui = { path = "../../.zed-source/crates/gpui", default-features = false, featu
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["x11", "wayland"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", features = ["test-support"] }
+gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu", features = ["test-support"] }
+anyhow = "1"
+image = "0.25"

@@ -7,16 +7,18 @@ use base64::Engine as _;
 use gpui::{
     anchored, canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, point,
     prelude::*, px, size, uniform_list, AnyElement, App, Background, Bounds, BoxShadow,
-    DefiniteLength, ElementId, FocusHandle, FontWeight, Image, ImageFormat, ImageSource, Length,
-    MouseButton, ObjectFit, PathBuilder, Pixels, Position, Rgba, SharedString, SharedUri,
-    TextAlign, TextRenderingMode, TextRun, Window,
+    CompositorBlendMode, CompositorBlurAlgorithm, CompositorLayerSpec, Corners, DefiniteLength,
+    Element, ElementId, FocusHandle, FontWeight, GlobalElementId, Image, ImageFormat, ImageSource,
+    InspectorElementId, LayoutId, Length, MouseButton, ObjectFit, PathBuilder, Pixels, Position,
+    Radians, Rgba, SharedString, SharedUri, TextAlign, TextRenderingMode, TextRun,
+    TransformationMatrix, Window,
 };
 use cavetto_motion::{MotionPropertyChannel, MotionValue};
 use cavetto_scene_mutation::contract::{
-    parse_focus_props, parse_layout_and_visual, AlignProp, BoxShadowSpec, DirectionProp,
-    HostEvent, JustifyProp, LengthValue, LinearGradientSpec, LinearGradientStopSpec, NodeCategory,
-    OverflowProp, OverlayIntent, OverlaySpec, PaintCommand, PathOp, PositionProp, RgbaColor,
-    TextRenderingModeProp, VisualProps,
+    parse_focus_props, parse_layout_and_visual, AlignProp, BlendModeProp, BlurAlgorithmProp,
+    BoxShadowSpec, DirectionProp, HostEvent, JustifyProp, LengthValue, LinearGradientSpec,
+    LinearGradientStopSpec, NodeCategory, OverflowProp, OverlayIntent, OverlaySpec, PaintCommand,
+    PathOp, PositionProp, RgbaColor, TextRenderingModeProp, Transform2DSpec, VisualProps,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use serde_json::Value;
@@ -263,15 +265,179 @@ fn bounds_probe(
 ) -> AnyElement {
     canvas(
         move |bounds: Bounds<Pixels>, window: &mut Window, _cx: &mut App| {
+            let tf = window.element_transform();
             host_state
                 .borrow_mut()
-                .record_bounds(node_id, bounds, window.scale_factor());
+                .record_bounds_with_transform(node_id, bounds, tf, window.scale_factor());
         },
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
     .size_full()
+    .into_any_element()
+}
+
+fn compute_gpui_transform(
+    bounds: Bounds<Pixels>,
+    spec_opt: Option<Transform2DSpec>,
+) -> TransformationMatrix {
+    let Some(spec) = spec_opt else {
+        return TransformationMatrix::unit();
+    };
+    let bx = f32::from(bounds.origin.x);
+    let by = f32::from(bounds.origin.y);
+    let bw = f32::from(bounds.size.width);
+    let bh = f32::from(bounds.size.height);
+    let px_origin = if spec.origin_is_pixels {
+        bx + spec.origin_x
+    } else {
+        bx + bw * spec.origin_x
+    };
+    let py_origin = if spec.origin_is_pixels {
+        by + spec.origin_y
+    } else {
+        by + bh * spec.origin_y
+    };
+
+    let mut m = TransformationMatrix::unit().translate(
+        point(
+            px(px_origin + spec.translate_x),
+            px(py_origin + spec.translate_y),
+        )
+        .map(|p| p.scale(1.0)),
+    );
+    if spec.rotate_deg.abs() > 1e-6 {
+        m = m.rotate(Radians(spec.rotate_deg.to_radians()));
+    }
+    if spec.skew_x_deg.abs() > 1e-6 || spec.skew_y_deg.abs() > 1e-6 {
+        m = m.skew(
+            Radians(spec.skew_x_deg.to_radians()),
+            Radians(spec.skew_y_deg.to_radians()),
+        );
+    }
+    if (spec.scale_x - 1.0).abs() > 1e-6 || (spec.scale_y - 1.0).abs() > 1e-6 {
+        m = m.scale(size(spec.scale_x, spec.scale_y));
+    }
+    m.translate(point(px(-px_origin), px(-py_origin)).map(|p| p.scale(1.0)))
+}
+
+struct CompositorWrapperElement {
+    inner: AnyElement,
+    visual: VisualProps,
+    clip_to_bounds: bool,
+}
+
+impl Element for CompositorWrapperElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let lid = self.inner.request_layout(window, cx);
+        (lid, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let local_tf = compute_gpui_transform(bounds, self.visual.transform_2d);
+        window.with_element_transform(local_tf, |window| {
+            self.inner.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let local_tf = compute_gpui_transform(bounds, self.visual.transform_2d);
+        let rad = px(self.visual.radius.unwrap_or(0.0).max(0.0));
+        let corner_radii = Corners {
+            top_left: rad,
+            top_right: rad,
+            bottom_right: rad,
+            bottom_left: rad,
+        };
+        let spec = CompositorLayerSpec {
+            bounds,
+            corner_radii,
+            opacity: self.visual.group_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
+            transform: local_tf,
+            content_blur_radius: px(self.visual.content_blur.unwrap_or(0.0).max(0.0)),
+            content_blur_algorithm: match self.visual.blur_algorithm {
+                Some(BlurAlgorithmProp::DualKawase) => CompositorBlurAlgorithm::DualKawase,
+                _ => CompositorBlurAlgorithm::GaussianSeparable,
+            },
+            backdrop_blur_radius: px(self.visual.backdrop_blur.unwrap_or(0.0).max(0.0)),
+            backdrop_tint: self
+                .visual
+                .backdrop_tint
+                .map(|c| gpui::Hsla::from(to_gpui_rgba(c)))
+                .unwrap_or_else(gpui::Hsla::transparent_black),
+            blend_mode: match self.visual.blend_mode {
+                Some(BlendModeProp::Multiply) => CompositorBlendMode::Multiply,
+                Some(BlendModeProp::Screen) => CompositorBlendMode::Screen,
+                _ => CompositorBlendMode::Normal,
+            },
+            clip_to_bounds: self.clip_to_bounds,
+        };
+        window.paint_compositor_layer(spec, |window| {
+            self.inner.paint(window, cx);
+        });
+    }
+}
+
+fn maybe_wrap_compositor(
+    el: AnyElement,
+    visual: &VisualProps,
+    clip_to_bounds: bool,
+    host_state: &Rc<RefCell<HostStateTable>>,
+) -> AnyElement {
+    let needs_compositor = visual.group_opacity.is_some_and(|o| (o - 1.0).abs() > 1e-4)
+        || visual.transform_2d.is_some()
+        || visual.content_blur.is_some_and(|r| r > 0.0)
+        || visual.backdrop_blur.is_some_and(|r| r > 0.0)
+        || matches!(
+            visual.blend_mode,
+            Some(BlendModeProp::Multiply | BlendModeProp::Screen)
+        );
+    if !needs_compositor {
+        return el;
+    }
+    if !host_state.borrow().motion_domain.capabilities.supports_compositor_layers {
+        return el;
+    }
+    CompositorWrapperElement {
+        inner: el,
+        visual: visual.clone(),
+        clip_to_bounds,
+    }
     .into_any_element()
 }
 
@@ -655,6 +821,26 @@ fn render_node(
                         percentage: b.percentage,
                     },
                 });
+            }
+            (MotionPropertyChannel::Transform2D, MotionValue::Transform2D(t)) => {
+                visual.transform_2d = Some(Transform2DSpec {
+                    translate_x: t.translate[0],
+                    translate_y: t.translate[1],
+                    rotate_deg: t.rotate_deg,
+                    scale_x: t.scale[0],
+                    scale_y: t.scale[1],
+                    skew_x_deg: t.skew_deg[0],
+                    skew_y_deg: t.skew_deg[1],
+                    origin_x: t.origin[0],
+                    origin_y: t.origin[1],
+                    origin_is_pixels: false,
+                });
+            }
+            (MotionPropertyChannel::ContentBlur, MotionValue::Scalar { value }) => {
+                visual.content_blur = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::BackdropBlur, MotionValue::Scalar { value }) => {
+                visual.backdrop_blur = Some(value.max(0.0));
             }
             _ => {}
         }
@@ -1143,8 +1329,9 @@ fn render_node(
         }
     }
 
-    box_el = box_el.child(bounds_probe(node_id, host_state));
-    box_el.into_any_element()
+    let clip_to_bounds = matches!(layout.overflow, Some(OverflowProp::Hidden)) || layout.clip == Some(true);
+    box_el = box_el.child(bounds_probe(node_id, host_state.clone()));
+    maybe_wrap_compositor(box_el.into_any_element(), &visual, clip_to_bounds, &host_state)
 }
 
 fn render_virtual_list(
@@ -1542,7 +1729,27 @@ fn render_overlay_scope(
             cx,
         ));
     }
+    let mut overlay_diags = Vec::new();
+    let (ov_layout, ov_visual, _, _) =
+        parse_layout_and_visual(node.id, None, &node.attrs, &mut overlay_diags);
     content = content.child(bounds_probe(node.id, host_state.clone()));
+    if let Some(bg) = ov_visual.background {
+        content = content.bg(to_gpui_rgba(bg));
+    }
+    if let Some(rad) = ov_visual.radius {
+        content = content.rounded(px(rad));
+    }
+    if let Some(op) = ov_visual.opacity {
+        content = content.opacity(op.clamp(0.0, 1.0));
+    }
+    let clip_overlay =
+        matches!(ov_layout.overflow, Some(OverflowProp::Hidden)) || ov_layout.clip == Some(true);
+    let content_el = maybe_wrap_compositor(
+        content.into_any_element(),
+        &ov_visual,
+        clip_overlay,
+        &host_state,
+    );
 
     let anchor_bounds = spec
         .anchor_ref
@@ -1557,7 +1764,7 @@ fn render_overlay_scope(
         };
         anchored()
             .attach(gpui_b, gpui::Anchor::BottomLeft)
-            .child(content)
+            .child(content_el)
             .into_any_element()
     } else if spec.modal {
         let sc_bd = scene.clone();
@@ -1594,10 +1801,10 @@ fn render_overlay_scope(
                     }
                 }
             })
-            .child(content)
+            .child(content_el)
             .into_any_element()
     } else {
-        content.into_any_element()
+        content_el
     };
 
     deferred(presented).with_priority(priority).into_any_element()
