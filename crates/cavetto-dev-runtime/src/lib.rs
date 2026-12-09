@@ -728,6 +728,61 @@ impl DevRuntimeCore {
                 let dropped = self.permissions.set_lifecycle_phase(phase);
                 Ok((format!("lifecycle={phase:?}, deactivated={dropped}"), json!({ "deactivated": dropped }), vec![]))
             }
+            "platform.providers" => {
+                let platform = self.capability_backend.platform_name();
+                let reports = self.capability_backend.runtime_reports();
+                Ok((
+                    format!("{} platform domain providers on '{platform}'", reports.len()),
+                    json!({ "platform": platform, "providers": reports }),
+                    vec![],
+                ))
+            }
+            "platform.environment" => {
+                let platform = self.capability_backend.platform_name();
+                let env = self.capability_backend.environment().ok_or((
+                    "UNSUPPORTED",
+                    format!("platform '{platform}' backend does not expose EnvironmentService"),
+                    false,
+                ))?;
+                let domain = p.get("domain").and_then(Value::as_str);
+                let after_seq = p.get("afterSeq").and_then(Value::as_u64).unwrap_or(0);
+                let host_revision = env.host_revision();
+                let snapshot = domain.and_then(|d| env.snapshot(d));
+                let events = env.read_events_since(after_seq, 64);
+                Ok((
+                    format!("environment host_revision={host_revision} on '{platform}'"),
+                    json!({
+                        "platform": platform,
+                        "host_revision": host_revision,
+                        "domain": domain,
+                        "snapshot": snapshot,
+                        "events": events,
+                    }),
+                    vec![],
+                ))
+            }
+            "platform.permission.sync" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let cap_id = p
+                    .get("capabilityId")
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let obs = self
+                    .capability_backend
+                    .sync_os_permissions(&ctx, cap_id)
+                    .map_err(|e| ("CAPABILITY_ERROR", e, false))?;
+                Ok((
+                    format!("synced OS authorization for '{cap_id}': {:?}", obs.os_state),
+                    json!({ "observation": obs }),
+                    vec![],
+                ))
+            }
             // ── Motion Inspection, Virtual Clock, Trajectory & Evaluation (M3–M5) ──
             "motion.list" | "motion.inspect" | "motion.snapshot" => {
                 let raw = self.host.motion_snapshot().map_err(|e| ("MOTION_ERROR", e, false))?;
@@ -3179,6 +3234,60 @@ mod tests {
         });
         assert_eq!(explain["ok"], true);
         assert_eq!(explain["data"]["items"][0]["state"], "evidenced");
+    }
+
+    #[test]
+    fn platform_providers_environment_and_permission_sync_rpc() {
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "plat-lease".into(),
+            principal_id: "plat-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        let provs = rt.handle_request(RuntimeRequest {
+            request_id: "plat-provs".into(),
+            principal_id: "plat-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "platform.providers".into(),
+            params: json!({}),
+        });
+        assert_eq!(provs["ok"], true);
+        assert_eq!(provs["data"]["platform"], "linux");
+        assert!(provs["data"]["providers"].as_array().unwrap().len() >= 10);
+
+        let inv = rt.handle_request(RuntimeRequest {
+            request_id: "plat-health".into(),
+            principal_id: "plat-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "capability.invoke".into(),
+            params: json!({ "capabilityId": "os.health", "action": "probe" }),
+        });
+        assert_eq!(inv["ok"], true);
+
+        let env_res = rt.handle_request(RuntimeRequest {
+            request_id: "plat-env".into(),
+            principal_id: "plat-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "platform.environment".into(),
+            params: json!({ "domain": "os.health" }),
+        });
+        assert_eq!(env_res["ok"], true);
+        assert!(env_res["data"]["host_revision"].as_u64().unwrap() >= 1);
+        assert_eq!(env_res["data"]["snapshot"]["domain_id"], "os.health");
+
+        let perm_sync = rt.handle_request(RuntimeRequest {
+            request_id: "plat-sync".into(),
+            principal_id: "plat-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "platform.permission.sync".into(),
+            params: json!({ "capabilityId": "clipboard" }),
+        });
+        assert_eq!(perm_sync["ok"], true);
+        assert_eq!(perm_sync["data"]["observation"]["capability_id"], "clipboard");
     }
 }
 

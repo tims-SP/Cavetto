@@ -134,7 +134,9 @@ def build_hermes_wasm(
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "manifest.json"
     bridge_cpp = Path("platforms/web/hermes-wasm/hermes_wasm_bridge.cpp").resolve()
+    common_hpp = (REPO_ROOT / "crates" / "cavetto-hermes-bridge" / "include" / "cavetto_hermes_common.hpp").resolve()
     bridge_sha = sha256_file(bridge_cpp)
+    common_sha = sha256_file(common_hpp)
 
     if (
         not force
@@ -149,6 +151,7 @@ def build_hermes_wasm(
                 and prev.get("vm_mode") == "full"
                 and prev.get("enable_debugger", False) == enable_debugger
                 and prev.get("bridge_cpp_sha256") == bridge_sha
+                and prev.get("common_hpp_sha256") == common_sha
                 and prev.get("hermes_js_sha256") == sha256_file(out_dir / "hermes.js")
                 and prev.get("hermes_wasm_sha256") == sha256_file(out_dir / "hermes.wasm")
             ):
@@ -263,6 +266,7 @@ def build_hermes_wasm(
         "-fexceptions",
         f'-DCAVETTO_HERMES_COMMIT="{PINNED_HERMES_COMMIT}"',
         *(["-DHERMES_ENABLE_DEBUGGER=1"] if enable_debugger else []),
+        "-I", str((REPO_ROOT / "crates" / "cavetto-hermes-bridge" / "include").resolve()),
         "-I", str((src_dir / "API").resolve()),
         "-I", str((src_dir / "API" / "jsi").resolve()),
         "-I", str((src_dir / "public").resolve()),
@@ -311,6 +315,8 @@ def build_hermes_wasm(
         "emcc_flags": emcc_flags,
         "bridge_cpp": "platforms/web/hermes-wasm/hermes_wasm_bridge.cpp",
         "bridge_cpp_sha256": bridge_sha,
+        "common_hpp": "crates/cavetto-hermes-bridge/include/cavetto_hermes_common.hpp",
+        "common_hpp_sha256": common_sha,
         "hermes_js": str(out_js),
         "hermes_js_bytes": out_js.stat().st_size,
         "hermes_js_sha256": sha256_file(out_js),

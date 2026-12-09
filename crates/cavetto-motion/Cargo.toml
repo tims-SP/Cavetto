@@ -6,4 +6,5 @@ license = "MIT OR Apache-2.0"
 description = "Platform-independent Cavetto Motion Engine (P3 Apple fluid physics, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, VirtualClock, and MotionEvaluator)."
 
 [dependencies]
+cavetto-platform-core = { path = "../cavetto-platform-core" }
 serde = { version = "1", features = ["derive"] }

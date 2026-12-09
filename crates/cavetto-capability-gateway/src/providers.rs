@@ -171,4 +171,24 @@ impl CapabilityBackend for ComposedHostBackend {
         };
         provider.invoke(ctx, action, args, picked)
     }
+
+    fn registry(&self) -> Option<&Arc<ProviderRegistry>> {
+        Some(&self.registry)
+    }
+
+    fn environment(&self) -> Option<&Arc<EnvironmentService>> {
+        Some(&self.environment)
+    }
+
+    fn runtime_reports(&self) -> Vec<ProviderRuntimeReport> {
+        ComposedHostBackend::runtime_reports(self)
+    }
+
+    fn sync_os_permissions(
+        &self,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+    ) -> Result<OsAuthorizationObservation, String> {
+        ComposedHostBackend::sync_os_permissions(self, ctx, capability_id)
+    }
 }

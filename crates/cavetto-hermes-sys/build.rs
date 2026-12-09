@@ -105,8 +105,16 @@ fn ensure_prebuilt_install(
 
     let target_spec = resolve_target_spec(spec, rust_target)?;
     let release = &spec.hermes_engine.prebuilt_release;
-    let base_url = env::var("CAVETTO_HERMES_RELEASE_BASE_URL")
-        .unwrap_or_else(|_| release.release_base_url.clone());
+    let use_cavetto_release = env::var("CAVETTO_HERMES_USE_CAVETTO_RELEASE").as_deref() == Ok("1");
+    println!("cargo:rerun-if-env-changed=CAVETTO_HERMES_RELEASE_BASE_URL");
+    println!("cargo:rerun-if-env-changed=CAVETTO_HERMES_USE_CAVETTO_RELEASE");
+    let base_url = env::var("CAVETTO_HERMES_RELEASE_BASE_URL").unwrap_or_else(|_| {
+        if use_cavetto_release {
+            release.cavetto_release_base_url.clone()
+        } else {
+            release.release_base_url.clone()
+        }
+    });
 
     let install_dir = cache_root_dir()
         .join(&release.release_tag)

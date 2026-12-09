@@ -16,10 +16,12 @@ fn main() {
     println!("cargo:rustc-env=HERMES_BYTECODE_VERSION={bytecode_version}");
 
     println!("cargo:rerun-if-changed=src/hermes_shim.cc");
+    println!("cargo:rerun-if-changed=include/cavetto_hermes_common.hpp");
     let mut build = cc::Build::new();
     build
         .cpp(true)
         .file("src/hermes_shim.cc")
+        .include("include")
         .include(PathBuf::from(include_dir));
     if scope_debug {
         build.define("HERMES_ENABLE_DEBUGGER", "1");

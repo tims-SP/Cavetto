@@ -10,7 +10,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
 - **Contracts:** 40
-- **Features:** 69 total — Development: `63` implemented, `0` in_progress, `6` not_started, `0` blocked | Verification: `62` verified, `1` partial, `6` not_verified, `0` regressed
+- **Features:** 69 total — Development: `64` implemented, `1` in_progress, `4` not_started, `0` blocked | Verification: `62` verified, `3` partial, `4` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -28,7 +28,7 @@ Hermes VM lifecycle, HBC v99 compilation, framework adapters (Svelte, Solid, pla
 | `FTR-FRM-006` | React Reconciler Adapter (Deprecated) | Framework Adapters | `deprecated` | `not_started` | `not_verified` | — | — | — |
 | `FTR-FRM-007` | JSI Mutation Sink Bridge | JS-to-Rust Bridge | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-SCN-001` | `CMP-HERMES-SPIKE`, `CMP-PLATFORM-WEB` |
 | `FTR-FRM-008` | Cavetto Hermes Engine Sys & Ibex Exit (P1) | Hermes Engine Sys & Artifact Verification | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE`, `CMP-CI-TOOLS` |
-| `FTR-FRM-009` | Hermes Six-Platform Runtime Convergence & Conformance (P2-P5) | Six-Platform Hermes Runtime Conformance | `accepted` | `not_started` | `not_verified` | — | `FTR-FRM-008` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE` |
+| `FTR-FRM-009` | Hermes Six-Platform Runtime Convergence & Conformance (P2-P5) | Six-Platform Hermes Runtime Conformance | `accepted` | `in_progress` | `partial` | — | `FTR-FRM-008` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE` |
 
 ### DOM-SCN — [Scene & Rendering](domains/scene-rendering.md)
 
@@ -151,7 +151,7 @@ Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native O
 | `FTR-CAP-002` | Cavetto Network Gateway & Scope Enforcement | Network Gateway & URL Scope Enforcement | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 | `FTR-CAP-003` | Host-First Linux Native Capabilities & Honest Support Probing | Host-First OS & Device Capabilities | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 | `FTR-CAP-004` | Platform Integration Core: Provider Registry, Environment Service & OS Permission Boundary | Extensible Platform Integration Core | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-CAP-003` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY` |
-| `FTR-CAP-005` | Cross-Platform Domain Providers & Multi-Platform Hardware/OS Verification | Multi-Platform Domain Providers & Verification | `accepted` | `not_started` | `not_verified` | — | `FTR-CAP-004` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY` |
+| `FTR-CAP-005` | Cross-Platform Domain Providers & Multi-Platform Hardware/OS Verification | Multi-Platform Domain Providers & Verification | `accepted` | `implemented` | `partial` | — | `FTR-CAP-004` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY`, `CMP-HOST-RENDERER`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME` |
 
 ### DOM-ECO — [In-Program Application Ecosystem](domains/application-ecosystem.md)
 
@@ -165,7 +165,7 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | Component ID | Name | Kind | Status | Owner | Source Paths |
 |---|---|---|---|---|---|
 | `CMP-UI-MUTATION` | cavetto-scene-mutation crate | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-scene-mutation/Cargo.toml`, `crates/cavetto-scene-mutation/src/lib.rs`, `crates/cavetto-scene-mutation/src/contract.rs`, `crates/cavetto-scene-mutation/src/bin/verify-trace.rs` |
-| `CMP-HERMES-SPIKE` | cavetto-hermes-bridge crate & C++ shim | `runtime` | `existing` | `DOM-FRM` | `crates/cavetto-hermes-bridge/Cargo.toml`, `crates/cavetto-hermes-bridge/build.rs`, `crates/cavetto-hermes-bridge/src/lib.rs`, `crates/cavetto-hermes-bridge/src/hermes_shim.cc` |
+| `CMP-HERMES-SPIKE` | cavetto-hermes-bridge crate & C++ shim | `runtime` | `existing` | `DOM-FRM` | `crates/cavetto-hermes-bridge/Cargo.toml`, `crates/cavetto-hermes-bridge/build.rs`, `crates/cavetto-hermes-bridge/include/cavetto_hermes_common.hpp`, `crates/cavetto-hermes-bridge/src/lib.rs`, `crates/cavetto-hermes-bridge/src/hermes_shim.cc`, `platforms/web/hermes-wasm/hermes_wasm_bridge.cpp`, `tools/bench/build_hermes_wasm.py` |
 | `CMP-SHARED-SCENE` | Shared JS Scene & Workload | `runtime` | `existing` | `DOM-FRM` | `shared/scene.js`, `shared/workload.js` |
 | `CMP-SOLID-ADAPTER` | SolidJS 2.0 Universal Renderer & App | `adapter` | `existing` | `DOM-FRM` | `renderers/solid.js`, `apps/solid/solid-renderer.js`, `apps/solid/App.jsx`, `apps/solid/main.jsx` |
 | `CMP-PLATFORM-NATIVE` | Native Cavetto Benchmark Runner | `platform` | `existing` | `DOM-PLT` | `platforms/native/verify-image.py`, `platforms/native/verify-macos-image.py`, `crates/cavetto-bench-core/Cargo.toml`, `crates/cavetto-bench-core/build.rs`, `crates/cavetto-bench-core/src/lib.rs`, `crates/cavetto-bench-runner/Cargo.toml`, `crates/cavetto-bench-runner/src/main.rs` |

@@ -31,6 +31,25 @@ pub trait CapabilityBackend: Send + Sync {
         action: &str,
         args: &Value,
     ) -> Result<Value, String>;
+    fn registry(&self) -> Option<&Arc<ProviderRegistry>> {
+        None
+    }
+    fn environment(&self) -> Option<&Arc<EnvironmentService>> {
+        None
+    }
+    fn runtime_reports(&self) -> Vec<ProviderRuntimeReport> {
+        Vec::new()
+    }
+    fn sync_os_permissions(
+        &self,
+        _ctx: &ExecutionContext,
+        _capability_id: &str,
+    ) -> Result<OsAuthorizationObservation, String> {
+        Err(format!(
+            "OS permission sync unavailable on '{}'",
+            self.platform_name()
+        ))
+    }
 }
 
 fn has_dev_nodes(prefix: &str) -> bool {
@@ -773,5 +792,25 @@ impl CapabilityBackend for LinuxHostBackend {
         args: &Value,
     ) -> Result<Value, String> {
         self.composed.invoke(ctx, capability_id, action, args)
+    }
+
+    fn registry(&self) -> Option<&Arc<ProviderRegistry>> {
+        Some(self.composed.registry())
+    }
+
+    fn environment(&self) -> Option<&Arc<EnvironmentService>> {
+        Some(self.composed.environment())
+    }
+
+    fn runtime_reports(&self) -> Vec<ProviderRuntimeReport> {
+        self.composed.runtime_reports()
+    }
+
+    fn sync_os_permissions(
+        &self,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+    ) -> Result<OsAuthorizationObservation, String> {
+        self.composed.sync_os_permissions(ctx, capability_id)
     }
 }

@@ -1,3 +1,4 @@
+#include "cavetto_hermes_common.hpp"
 #include <hermes/hermes.h>
 #include <hermes/Public/JSOutOfMemoryError.h>
 #include <hermes/Public/RuntimeConfig.h>
@@ -24,6 +25,7 @@ using namespace facebook;
 
 namespace {
 using MutationCallback = int (*)(void *, const uint8_t *, size_t);
+using cavetto_hermes::OwnedBytes;
 
 char *copy_string(const std::string &value) {
   auto *result = static_cast<char *>(std::malloc(value.size() + 1));
@@ -38,32 +40,7 @@ void set_error(char **out, const std::string &message) {
 }
 
 #ifdef HERMES_ENABLE_DEBUGGER
-std::string json_escape(const std::string &s) {
-  std::string out;
-  out.reserve(s.size() + 8);
-  out.push_back('"');
-  for (unsigned char c : s) {
-    switch (c) {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\b': out += "\\b"; break;
-      case '\f': out += "\\f"; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
-      default:
-        if (c < 0x20) {
-          char buf[8];
-          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-          out += buf;
-        } else {
-          out.push_back(static_cast<char>(c));
-        }
-    }
-  }
-  out.push_back('"');
-  return out;
-}
+using cavetto_hermes::json_escape;
 
 std::string pause_reason_str(facebook::hermes::debugger::PauseReason r) {
   using PR = facebook::hermes::debugger::PauseReason;
@@ -298,15 +275,6 @@ struct RuntimeHandle {
 #endif
 };
 
-class OwnedBytes final : public jsi::Buffer {
- public:
-  explicit OwnedBytes(std::vector<uint8_t> bytes) : bytes_(std::move(bytes)) {}
-  size_t size() const override { return bytes_.size(); }
-  const uint8_t *data() const override { return bytes_.data(); }
- private:
-  std::vector<uint8_t> bytes_;
-};
-
 void install_base_runtime_shims(jsi::Runtime &runtime) {
   if (runtime.global().getProperty(runtime, "console").isUndefined()) {
     auto console_obj = jsi::Object(runtime);
@@ -387,21 +355,7 @@ void install_base_runtime_shims(jsi::Runtime &runtime) {
     perf.setProperty(runtime, now_name, std::move(now_fn));
     runtime.global().setProperty(runtime, "performance", std::move(perf));
   }
-  if (runtime.global().getProperty(runtime, "cavettoVmProof").isUndefined()) {
-    auto proof_name = jsi::PropNameID::forUtf8(runtime, std::string("cavettoVmProof"));
-    auto proof_fn = jsi::Function::createFromHostFunction(
-        runtime, proof_name, 0,
-        [](jsi::Runtime &r, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
-          auto obj = jsi::Object(r);
-          obj.setProperty(r, "engine", jsi::String::createFromUtf8(r, "native-hermes"));
-          obj.setProperty(r, "vmMode", jsi::String::createFromUtf8(r, "full"));
-          obj.setProperty(r, "bytecodeVersion", jsi::Value(99));
-          obj.setProperty(r, "inHermesRuntime", jsi::Value(true));
-          obj.setProperty(r, "evalSourceSupported", jsi::Value(true));
-          return obj;
-        });
-    runtime.global().setProperty(runtime, proof_name, std::move(proof_fn));
-  }
+  cavetto_hermes::install_shared_vm_proof(runtime, "native-hermes", true);
 }
 
 } // namespace
@@ -409,22 +363,8 @@ void install_base_runtime_shims(jsi::Runtime &runtime) {
 extern "C" {
 
 void *cavetto_hermes_create_with_config(uint32_t init_heap_mb, uint32_t max_heap_mb, int enable_eval) {
-  auto builder = ::hermes::vm::RuntimeConfig::Builder()
-                     .withEnableEval(enable_eval != 0)
-                     .withMicrotaskQueue(true)
-                     .withAsyncBreakCheckInEval(true)
-                     .withES6BlockScoping(true);
-  if (init_heap_mb > 0 || max_heap_mb > 0) {
-    auto gc_builder = ::hermes::vm::GCConfig::Builder();
-    if (init_heap_mb > 0) {
-      gc_builder.withInitHeapSize(static_cast<::hermes::vm::gcheapsize_t>(init_heap_mb) * 1024u * 1024u);
-    }
-    if (max_heap_mb > 0) {
-      gc_builder.withMaxHeapSize(static_cast<::hermes::vm::gcheapsize_t>(max_heap_mb) * 1024u * 1024u);
-    }
-    builder.withGCConfig(gc_builder.build());
-  }
-  auto runtime = facebook::hermes::makeHermesRuntimeNoThrow(builder.build());
+  auto runtime = facebook::hermes::makeHermesRuntimeNoThrow(
+      cavetto_hermes::build_runtime_config(init_heap_mb, max_heap_mb, enable_eval != 0));
   if (!runtime) return nullptr;
   auto *handle = new RuntimeHandle();
   handle->runtime = std::move(runtime);
@@ -589,6 +529,12 @@ int cavetto_hermes_eval_hbc(void *raw, const uint8_t *data, size_t length,
   auto *handle = static_cast<RuntimeHandle *>(raw);
   if (handle == nullptr || handle->runtime == nullptr || data == nullptr || length == 0) {
     set_error(out_error, "invalid Hermes HBC evaluation arguments");
+    return 1;
+  }
+  uint32_t hbc_ver = 0;
+  std::string hbc_err;
+  if (!cavetto_hermes::validate_hbc_v99(data, length, &hbc_ver, &hbc_err)) {
+    set_error(out_error, hbc_err + " (got bytecode version " + std::to_string(hbc_ver) + ")");
     return 1;
   }
   try {

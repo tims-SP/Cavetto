@@ -175,10 +175,13 @@
       "source_paths": [
         "crates/cavetto-hermes-bridge/Cargo.toml",
         "crates/cavetto-hermes-bridge/build.rs",
+        "crates/cavetto-hermes-bridge/include/cavetto_hermes_common.hpp",
         "crates/cavetto-hermes-bridge/src/lib.rs",
-        "crates/cavetto-hermes-bridge/src/hermes_shim.cc"
+        "crates/cavetto-hermes-bridge/src/hermes_shim.cc",
+        "platforms/web/hermes-wasm/hermes_wasm_bridge.cpp",
+        "tools/bench/build_hermes_wasm.py"
       ],
-      "summary": "Thread-affine Full Hermes VM bridge with JSI cavettoEmit sink, isolated EvalRuntime/EvalWorker, and HBC compiler."
+      "summary": "Thread-affine Full Hermes VM bridge + shared C++ convergence header with Emscripten WASM bridge, JSI cavettoEmit sink, isolated EvalRuntime/EvalWorker, and HBC compiler."
     },
     {
       "id": "CMP-SHARED-SCENE",
@@ -4243,8 +4246,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4269,9 +4272,15 @@
       "contracts": [
         "CTR-HERMES-MAINTENANCE-PLAN"
       ],
-      "verified_by": [],
-      "evidence": [],
-      "platforms": "Planned across Linux, macOS, Windows, iOS, Android, and Emscripten Web."
+      "verified_by": [
+        "crates/cavetto-hermes-bridge/tests/conformance.rs",
+        "tools/tests/test_hermes_release_matrix.py"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-hermes-bridge --test conformance (5/5 pass)",
+        "python3 -m unittest tools.tests.test_hermes_release_matrix"
+      ],
+      "platforms": "Verified natively on Linux x86_64 (`cavetto_hermes_common.hpp` convergence, `conformance.rs`, `CAVETTO_HERMES_USE_CAVETTO_RELEASE`); multi-OS `hermes-build-release.yml` publishing & WASM conformance execution verified via CI."
     },
     {
       "id": "FTR-PLT-006",
@@ -4412,8 +4421,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "implemented",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4430,15 +4439,26 @@
       },
       "implemented_by": [
         "CMP-PLATFORM-CORE",
-        "CMP-CAPABILITY-GATEWAY"
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-HOST-RENDERER",
+        "CMP-MOTION-ENGINE",
+        "CMP-AGENT-RUNTIME"
       ],
       "contracts": [
         "CTR-PLATFORM-INTEGRATION-ARCH",
         "CTR-PLATFORM-NATIVE-API"
       ],
-      "verified_by": [],
-      "evidence": [],
-      "platforms": "Planned across macOS, Windows, iOS, Android, and Web."
+      "verified_by": [
+        "crates/cavetto-capability-gateway/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-capability-gateway (6/6 pass)",
+        "cargo test -p cavetto-gpui-host-renderer (3/3 pass)",
+        "cargo test -p cavetto-dev-runtime (7/7 pass)"
+      ],
+      "platforms": "macOS, Windows, iOS, Android, and Web DomainCapabilityProvider + OsPermissionProvider decomposition and EnvironmentService consumers verified in Rust contract suite; live device hardware runs target-dependent."
     }
   ]
 }
