@@ -1,16 +1,24 @@
-//! CAP2: Host-First Linux Native Capabilities & Honest Support Probing.
+//! CAP2: Host-First Linux Native Capabilities & Honest Support Probing,
+//! composed as typed DomainCapabilityProviders through `cavetto-platform-core`.
 //! Never fabricates fake hardware/sensor data in production backends; absent hardware
 //! on headless Linux VMs returns honest `Unsupported` (test simulation only via D4).
 
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
+use crate::providers::{ComposedHostBackend, DomainCapabilityProvider};
 use cavetto_evidence_store::ExecutionContext;
+use cavetto_platform_core::{
+    AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
+    HostPolicyOsPermissionProvider, ObservationFreshness, ObservationProvenance,
+    OsAuthorizationObservation, ProviderDescriptor, ProviderRegistry, ProviderRuntimeReport,
+};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Platform-independent Capability Backend interface (`P9` portability boundary).
 pub trait CapabilityBackend: Send + Sync {
@@ -25,11 +33,470 @@ pub trait CapabilityBackend: Send + Sync {
     ) -> Result<Value, String>;
 }
 
-pub struct LinuxHostBackend {
+fn has_dev_nodes(prefix: &str) -> bool {
+    fs::read_dir("/dev")
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with(prefix))
+}
+
+fn dir_has_entries(path: &str) -> bool {
+    fs::read_dir(path)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .next()
+        .is_some()
+}
+
+fn cmd_exists(bin: &str) -> bool {
+    Command::new("which")
+        .arg(bin)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn monotonic_ns_approx() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+struct LinuxStorageAppProvider {
     app_storage_root: PathBuf,
+}
+
+impl DomainCapabilityProvider for LinuxStorageAppProvider {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            provider_id: "linux.storage.app".into(),
+            domain_id: "storage.app".into(),
+            implementation: "linux-app-data-fs".into(),
+            supported_features: BTreeSet::from(["storage.app".into()]),
+            priority: 100,
+        }
+    }
+
+    fn capability_id(&self) -> &str {
+        "storage.app"
+    }
+
+    fn probe(
+        &self,
+    ) -> (
+        CapabilityDescriptor,
+        CapabilitySupport,
+        AvailabilityState,
+        DeploymentReadiness,
+    ) {
+        (
+            CapabilityDescriptor {
+                id: "storage.app".into(),
+                category: "storage".into(),
+                requires_permission: false,
+                description: "Application-sandboxed key-value and file storage".into(),
+            },
+            CapabilitySupport::Supported {
+                backend: "linux-app-data-fs".into(),
+            },
+            AvailabilityState::Available,
+            DeploymentReadiness::Ready,
+        )
+    }
+
+    fn invoke(
+        &self,
+        _ctx: &ExecutionContext,
+        action: &str,
+        args: &Value,
+        _picked_path: Option<&str>,
+    ) -> Result<Value, String> {
+        let store_path = self.app_storage_root.join("kv.json");
+        let mut map: BTreeMap<String, Value> = fs::read_to_string(&store_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        match action {
+            "get" => {
+                let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
+                Ok(json!({ "key": key, "value": map.get(key).cloned().unwrap_or(Value::Null) }))
+            }
+            "set" => {
+                let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
+                let val = args.get("value").cloned().unwrap_or(Value::Null);
+                map.insert(key.to_string(), val);
+                fs::write(&store_path, serde_json::to_string_pretty(&map).unwrap())
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "ok": true, "key": key }))
+            }
+            _ => Err(format!("unknown storage.app action '{action}'")),
+        }
+    }
+}
+
+struct LinuxFilePickerProvider;
+
+impl DomainCapabilityProvider for LinuxFilePickerProvider {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            provider_id: "linux.storage.file_picker".into(),
+            domain_id: "file.picker".into(),
+            implementation: if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+                "xdg-desktop-portal"
+            } else {
+                "linux-portal-or-explicit-path"
+            }
+            .into(),
+            supported_features: BTreeSet::from(["file.picker".into()]),
+            priority: 100,
+        }
+    }
+
+    fn capability_id(&self) -> &str {
+        "file.picker"
+    }
+
+    fn probe(
+        &self,
+    ) -> (
+        CapabilityDescriptor,
+        CapabilitySupport,
+        AvailabilityState,
+        DeploymentReadiness,
+    ) {
+        let backend = if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+            "xdg-desktop-portal"
+        } else {
+            "linux-portal-or-explicit-path"
+        };
+        (
+            CapabilityDescriptor {
+                id: "file.picker".into(),
+                category: "storage".into(),
+                requires_permission: true,
+                description: "User-mediated file selection via XDG Desktop Portal".into(),
+            },
+            CapabilitySupport::Supported {
+                backend: backend.into(),
+            },
+            AvailabilityState::Available,
+            DeploymentReadiness::Ready,
+        )
+    }
+
+    fn invoke(
+        &self,
+        _ctx: &ExecutionContext,
+        _action: &str,
+        _args: &Value,
+        picked_path: Option<&str>,
+    ) -> Result<Value, String> {
+        let path = picked_path.ok_or("file.picker requires picked_path from OS portal/picker")?;
+        Ok(json!({ "selected": path }))
+    }
+}
+
+struct LinuxCredentialsProvider {
     secrets_file: PathBuf,
-    clipboard_fallback: Mutex<String>,
-    permissions: Arc<DynamicPermissionEngine>,
+}
+
+impl DomainCapabilityProvider for LinuxCredentialsProvider {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            provider_id: "linux.security.credentials".into(),
+            domain_id: "credentials.secure".into(),
+            implementation: if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+                "secret-service-dbus"
+            } else {
+                "app-scoped-keyring-file"
+            }
+            .into(),
+            supported_features: BTreeSet::from(["credentials.secure".into()]),
+            priority: 100,
+        }
+    }
+
+    fn capability_id(&self) -> &str {
+        "credentials.secure"
+    }
+
+    fn probe(
+        &self,
+    ) -> (
+        CapabilityDescriptor,
+        CapabilitySupport,
+        AvailabilityState,
+        DeploymentReadiness,
+    ) {
+        let backend = if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+            "secret-service-dbus"
+        } else {
+            "app-scoped-keyring-file"
+        };
+        (
+            CapabilityDescriptor {
+                id: "credentials.secure".into(),
+                category: "security".into(),
+                requires_permission: true,
+                description: "Host-backed credential storage".into(),
+            },
+            CapabilitySupport::Supported {
+                backend: backend.into(),
+            },
+            AvailabilityState::Available,
+            DeploymentReadiness::Ready,
+        )
+    }
+
+    fn invoke(
+        &self,
+        _ctx: &ExecutionContext,
+        action: &str,
+        args: &Value,
+        _picked_path: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut map: BTreeMap<String, String> = fs::read_to_string(&self.secrets_file)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        match action {
+            "get" => {
+                let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
+                Ok(json!({ "key": key, "present": map.contains_key(key), "value": map.get(key).cloned() }))
+            }
+            "set" => {
+                let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
+                let val = args.get("value").and_then(Value::as_str).ok_or("missing value")?;
+                map.insert(key.to_string(), val.to_string());
+                fs::write(&self.secrets_file, serde_json::to_string_pretty(&map).unwrap())
+                    .map_err(|e| format!("persist secure credentials: {e}"))?;
+                Ok(json!({ "ok": true, "key": key }))
+            }
+            _ => Err(format!("unknown credentials action '{action}'")),
+        }
+    }
+}
+
+struct LinuxClipboardProvider {
+    fallback: Mutex<String>,
+}
+
+impl DomainCapabilityProvider for LinuxClipboardProvider {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            provider_id: "linux.ui.clipboard".into(),
+            domain_id: "clipboard".into(),
+            implementation: if cmd_exists("xclip") || cmd_exists("xsel") || cmd_exists("wl-paste")
+            {
+                "x11-wayland-clipboard"
+            } else {
+                "cavetto-host-clipboard"
+            }
+            .into(),
+            supported_features: BTreeSet::from(["clipboard".into()]),
+            priority: 100,
+        }
+    }
+
+    fn capability_id(&self) -> &str {
+        "clipboard"
+    }
+
+    fn probe(
+        &self,
+    ) -> (
+        CapabilityDescriptor,
+        CapabilitySupport,
+        AvailabilityState,
+        DeploymentReadiness,
+    ) {
+        let backend = if cmd_exists("xclip") || cmd_exists("xsel") || cmd_exists("wl-paste") {
+            "x11-wayland-clipboard"
+        } else {
+            "cavetto-host-clipboard"
+        };
+        (
+            CapabilityDescriptor {
+                id: "clipboard".into(),
+                category: "ui".into(),
+                requires_permission: true,
+                description: "System clipboard read/write".into(),
+            },
+            CapabilitySupport::Supported {
+                backend: backend.into(),
+            },
+            AvailabilityState::Available,
+            DeploymentReadiness::Ready,
+        )
+    }
+
+    fn invoke(
+        &self,
+        _ctx: &ExecutionContext,
+        action: &str,
+        args: &Value,
+        _picked_path: Option<&str>,
+    ) -> Result<Value, String> {
+        match action {
+            "write" => {
+                let text = args.get("text").and_then(Value::as_str).ok_or("missing text")?;
+                *self.fallback.lock() = text.to_string();
+                Ok(json!({ "ok": true, "bytes": text.len() }))
+            }
+            "read" => {
+                let text = self.fallback.lock().clone();
+                Ok(json!({ "text": text }))
+            }
+            _ => Err(format!("unknown clipboard action '{action}'")),
+        }
+    }
+}
+
+struct LinuxOsHealthProvider {
+    environment: Arc<EnvironmentService>,
+}
+
+impl DomainCapabilityProvider for LinuxOsHealthProvider {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            provider_id: "linux.os.health".into(),
+            domain_id: "os.health".into(),
+            implementation: "linux-proc-sys".into(),
+            supported_features: BTreeSet::from(["os.health".into()]),
+            priority: 100,
+        }
+    }
+
+    fn capability_id(&self) -> &str {
+        "os.health"
+    }
+
+    fn probe(
+        &self,
+    ) -> (
+        CapabilityDescriptor,
+        CapabilitySupport,
+        AvailabilityState,
+        DeploymentReadiness,
+    ) {
+        (
+            CapabilityDescriptor {
+                id: "os.health".into(),
+                category: "os".into(),
+                requires_permission: false,
+                description: "OS release, uptime, and display environment diagnostics".into(),
+            },
+            CapabilitySupport::Supported {
+                backend: "linux-proc-sys".into(),
+            },
+            AvailabilityState::Available,
+            DeploymentReadiness::Ready,
+        )
+    }
+
+    fn invoke(
+        &self,
+        _ctx: &ExecutionContext,
+        _action: &str,
+        _args: &Value,
+        _picked_path: Option<&str>,
+    ) -> Result<Value, String> {
+        let display = std::env::var("DISPLAY").ok();
+        let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+        let uptime = fs::read_to_string("/proc/uptime")
+            .ok()
+            .map(|s| s.trim().to_string());
+        let payload = json!({
+            "platform": "linux",
+            "display": display,
+            "wayland_display": wayland,
+            "uptime_proc": uptime
+        });
+        let prov = ObservationProvenance {
+            provider_id: "linux.os.health".into(),
+            source_api: "/proc/uptime+env".into(),
+            scope: "host".into(),
+            observed_monotonic_ns: Some(monotonic_ns_approx()),
+            clock_domain: ClockDomain::MonotonicHost,
+            revision: 0,
+            freshness: ObservationFreshness::Current,
+            api_version: None,
+            detail: None,
+        };
+        self.environment
+            .commit_snapshot("os.health", prov, payload.clone());
+        Ok(payload)
+    }
+}
+
+struct ProbeOnlyLinuxProvider {
+    provider_id: &'static str,
+    domain_id: &'static str,
+    capability_id: &'static str,
+    category: &'static str,
+    requires_permission: bool,
+    description: &'static str,
+    probe_fn: fn() -> (CapabilitySupport, AvailabilityState),
+}
+
+impl DomainCapabilityProvider for ProbeOnlyLinuxProvider {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            provider_id: self.provider_id.into(),
+            domain_id: self.domain_id.into(),
+            implementation: self.provider_id.into(),
+            supported_features: BTreeSet::from([self.capability_id.into()]),
+            priority: 100,
+        }
+    }
+
+    fn capability_id(&self) -> &str {
+        self.capability_id
+    }
+
+    fn probe(
+        &self,
+    ) -> (
+        CapabilityDescriptor,
+        CapabilitySupport,
+        AvailabilityState,
+        DeploymentReadiness,
+    ) {
+        let (sup, avail) = (self.probe_fn)();
+        (
+            CapabilityDescriptor {
+                id: self.capability_id.into(),
+                category: self.category.into(),
+                requires_permission: self.requires_permission,
+                description: self.description.into(),
+            },
+            sup,
+            avail,
+            DeploymentReadiness::Ready,
+        )
+    }
+
+    fn invoke(
+        &self,
+        _ctx: &ExecutionContext,
+        _action: &str,
+        _args: &Value,
+        _picked_path: Option<&str>,
+    ) -> Result<Value, String> {
+        Err(format!(
+            "capability '{}' execution unsupported on this host",
+            self.capability_id
+        ))
+    }
+}
+
+pub struct LinuxHostBackend {
+    composed: ComposedHostBackend,
 }
 
 impl LinuxHostBackend {
@@ -40,276 +507,262 @@ impl LinuxHostBackend {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create app storage root: {e}"))?;
         let secrets_file = app_storage_root.join(".secure_credentials.json");
-        let backend = Self {
-            app_storage_root,
-            secrets_file,
-            clipboard_fallback: Mutex::new(String::new()),
-            permissions,
-        };
-        backend.register_all();
-        Ok(backend)
+        let environment = Arc::new(EnvironmentService::default());
+        let os_permissions = Arc::new(HostPolicyOsPermissionProvider::new(
+            "linux.permission.host_policy",
+            "xdg-portal-and-host-policy",
+        ));
+
+        let providers: Vec<Arc<dyn DomainCapabilityProvider>> = vec![
+            Arc::new(LinuxStorageAppProvider { app_storage_root }),
+            Arc::new(LinuxFilePickerProvider),
+            Arc::new(LinuxCredentialsProvider { secrets_file }),
+            Arc::new(LinuxClipboardProvider {
+                fallback: Mutex::new(String::new()),
+            }),
+            Arc::new(LinuxOsHealthProvider {
+                environment: environment.clone(),
+            }),
+            Arc::new(ProbeOnlyLinuxProvider {
+                provider_id: "linux.notifications.freedesktop",
+                domain_id: "notifications",
+                capability_id: "notifications",
+                category: "os",
+                requires_permission: true,
+                description: "Desktop notification delivery",
+                probe_fn: || {
+                    if cmd_exists("notify-send")
+                        || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
+                    {
+                        (
+                            CapabilitySupport::Supported {
+                                backend: "freedesktop-notifications".into(),
+                            },
+                            AvailabilityState::Available,
+                        )
+                    } else {
+                        (
+                            CapabilitySupport::Unsupported {
+                                reason:
+                                    "no D-Bus notification daemon or notify-send on headless host"
+                                        .into(),
+                            },
+                            AvailabilityState::Unavailable {
+                                reason: "D-Bus notification daemon absent".into(),
+                            },
+                        )
+                    }
+                },
+            }),
+            Arc::new(ProbeOnlyLinuxProvider {
+                provider_id: "linux.media.v4l2",
+                domain_id: "media.camera",
+                capability_id: "media.camera",
+                category: "hardware",
+                requires_permission: true,
+                description: "Real V4L2/PipeWire camera stream",
+                probe_fn: || {
+                    if has_dev_nodes("video") {
+                        (
+                            CapabilitySupport::Supported {
+                                backend: "v4l2-dev-video".into(),
+                            },
+                            AvailabilityState::Available,
+                        )
+                    } else {
+                        (
+                            CapabilitySupport::Unsupported {
+                                reason: "no V4L2 /dev/video* capture device present on host".into(),
+                            },
+                            AvailabilityState::Unavailable {
+                                reason: "/dev/video* absent".into(),
+                            },
+                        )
+                    }
+                },
+            }),
+            Arc::new(ProbeOnlyLinuxProvider {
+                provider_id: "linux.media.alsa_pipewire",
+                domain_id: "media.audio",
+                capability_id: "media.audio",
+                category: "hardware",
+                requires_permission: true,
+                description: "Real ALSA/PipeWire audio capture/playback",
+                probe_fn: || {
+                    if PathBuf::from("/dev/snd").exists() && dir_has_entries("/dev/snd") {
+                        (
+                            CapabilitySupport::Supported {
+                                backend: "alsa-pipewire".into(),
+                            },
+                            AvailabilityState::Available,
+                        )
+                    } else {
+                        (
+                            CapabilitySupport::Unsupported {
+                                reason:
+                                    "no ALSA/PipeWire /dev/snd audio devices present on host"
+                                        .into(),
+                            },
+                            AvailabilityState::Unavailable {
+                                reason: "/dev/snd absent".into(),
+                            },
+                        )
+                    }
+                },
+            }),
+            Arc::new(ProbeOnlyLinuxProvider {
+                provider_id: "linux.device.bluez",
+                domain_id: "device.bluetooth",
+                capability_id: "device.bluetooth",
+                category: "hardware",
+                requires_permission: true,
+                description: "BlueZ D-Bus Bluetooth adapter",
+                probe_fn: || {
+                    if dir_has_entries("/sys/class/bluetooth") {
+                        (
+                            CapabilitySupport::Supported {
+                                backend: "bluez-dbus".into(),
+                            },
+                            AvailabilityState::Available,
+                        )
+                    } else {
+                        (
+                            CapabilitySupport::Unsupported {
+                                reason: "no Bluetooth adapter in /sys/class/bluetooth".into(),
+                            },
+                            AvailabilityState::Unavailable {
+                                reason: "Bluetooth sysfs empty".into(),
+                            },
+                        )
+                    }
+                },
+            }),
+            Arc::new(ProbeOnlyLinuxProvider {
+                provider_id: "linux.device.nfc",
+                domain_id: "device.nfc",
+                capability_id: "device.nfc",
+                category: "hardware",
+                requires_permission: true,
+                description: "Linux NFC controller",
+                probe_fn: || {
+                    if dir_has_entries("/sys/class/nfc") {
+                        (
+                            CapabilitySupport::Supported {
+                                backend: "linux-sysfs-nfc".into(),
+                            },
+                            AvailabilityState::Available,
+                        )
+                    } else {
+                        (
+                            CapabilitySupport::Unsupported {
+                                reason: "no NFC controller in /sys/class/nfc".into(),
+                            },
+                            AvailabilityState::Unavailable {
+                                reason: "NFC sysfs empty".into(),
+                            },
+                        )
+                    }
+                },
+            }),
+            Arc::new(ProbeOnlyLinuxProvider {
+                provider_id: "linux.device.iio_sensors",
+                domain_id: "device.sensors",
+                capability_id: "device.sensors",
+                category: "hardware",
+                requires_permission: true,
+                description: "Linux IIO hardware sensors",
+                probe_fn: || {
+                    if dir_has_entries("/sys/bus/iio/devices") {
+                        (
+                            CapabilitySupport::Supported {
+                                backend: "linux-sysfs-iio".into(),
+                            },
+                            AvailabilityState::Available,
+                        )
+                    } else {
+                        (
+                            CapabilitySupport::Unsupported {
+                                reason: "no hardware sensors in /sys/bus/iio/devices".into(),
+                            },
+                            AvailabilityState::Unavailable {
+                                reason: "IIO sysfs empty".into(),
+                            },
+                        )
+                    }
+                },
+            }),
+            Arc::new(ProbeOnlyLinuxProvider {
+                provider_id: "linux.device.geoclue2",
+                domain_id: "device.location",
+                capability_id: "device.location",
+                category: "hardware",
+                requires_permission: true,
+                description: "GeoClue2 D-Bus geolocation",
+                probe_fn: || {
+                    if std::env::var_os("GEOCLUE_ENABLED").is_some() {
+                        (
+                            CapabilitySupport::Supported {
+                                backend: "geoclue2-dbus".into(),
+                            },
+                            AvailabilityState::Available,
+                        )
+                    } else {
+                        (
+                            CapabilitySupport::Unsupported {
+                                reason: "GeoClue2 location service unavailable on host".into(),
+                            },
+                            AvailabilityState::Unavailable {
+                                reason: "GeoClue2 unavailable".into(),
+                            },
+                        )
+                    }
+                },
+            }),
+        ];
+
+        Ok(Self {
+            composed: ComposedHostBackend::new(
+                "linux",
+                environment,
+                os_permissions,
+                permissions,
+                providers,
+            ),
+        })
     }
 
     pub fn register_all(&self) {
-        for (desc, sup) in self.probe_all() {
-            self.permissions.register_capability(desc, sup);
-        }
+        self.composed.register_all();
     }
 
-    fn has_dev_nodes(prefix: &str) -> bool {
-        fs::read_dir("/dev")
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with(prefix))
+    pub fn registry(&self) -> &Arc<ProviderRegistry> {
+        self.composed.registry()
     }
 
-    fn dir_has_entries(path: &str) -> bool {
-        fs::read_dir(path)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .next()
-            .is_some()
+    pub fn environment(&self) -> &Arc<EnvironmentService> {
+        self.composed.environment()
     }
 
-    fn cmd_exists(bin: &str) -> bool {
-        Command::new("which")
-            .arg(bin)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+    pub fn runtime_reports(&self) -> Vec<ProviderRuntimeReport> {
+        self.composed.runtime_reports()
     }
 
-    fn read_secrets(&self) -> BTreeMap<String, String> {
-        fs::read_to_string(&self.secrets_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-
-    fn write_secrets(&self, map: &BTreeMap<String, String>) -> Result<(), String> {
-        fs::write(&self.secrets_file, serde_json::to_string_pretty(map).unwrap())
-            .map_err(|e| format!("persist secure credentials: {e}"))
+    pub fn sync_os_permissions(
+        &self,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+    ) -> Result<OsAuthorizationObservation, String> {
+        self.composed.sync_os_permissions(ctx, capability_id)
     }
 }
 
 impl CapabilityBackend for LinuxHostBackend {
     fn platform_name(&self) -> &'static str {
-        "linux"
+        self.composed.platform_name()
     }
 
     fn probe_all(&self) -> Vec<(CapabilityDescriptor, CapabilitySupport)> {
-        let mut list = vec![
-            (
-                CapabilityDescriptor {
-                    id: "storage.app".into(),
-                    category: "storage".into(),
-                    requires_permission: false,
-                    description: "Application-sandboxed key-value and file storage".into(),
-                },
-                CapabilitySupport::Supported {
-                    backend: "linux-app-data-fs".into(),
-                },
-            ),
-            (
-                CapabilityDescriptor {
-                    id: "file.picker".into(),
-                    category: "storage".into(),
-                    requires_permission: true,
-                    description: "User-mediated file selection via XDG Desktop Portal".into(),
-                },
-                if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-                    CapabilitySupport::Supported {
-                        backend: "xdg-desktop-portal".into(),
-                    }
-                } else {
-                    CapabilitySupport::Supported {
-                        backend: "linux-portal-or-explicit-path".into(),
-                    }
-                },
-            ),
-            (
-                CapabilityDescriptor {
-                    id: "credentials.secure".into(),
-                    category: "security".into(),
-                    requires_permission: true,
-                    description: "Host-backed credential storage".into(),
-                },
-                CapabilitySupport::Supported {
-                    backend: if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-                        "secret-service-dbus"
-                    } else {
-                        "app-scoped-keyring-file"
-                    }
-                    .into(),
-                },
-            ),
-            (
-                CapabilityDescriptor {
-                    id: "clipboard".into(),
-                    category: "ui".into(),
-                    requires_permission: true,
-                    description: "System clipboard read/write".into(),
-                },
-                if Self::cmd_exists("xclip") || Self::cmd_exists("xsel") || Self::cmd_exists("wl-paste") {
-                    CapabilitySupport::Supported {
-                        backend: "x11-wayland-clipboard".into(),
-                    }
-                } else {
-                    CapabilitySupport::Supported {
-                        backend: "cavetto-host-clipboard".into(),
-                    }
-                },
-            ),
-            (
-                CapabilityDescriptor {
-                    id: "notifications".into(),
-                    category: "os".into(),
-                    requires_permission: true,
-                    description: "Desktop notification delivery".into(),
-                },
-                if Self::cmd_exists("notify-send") || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-                    CapabilitySupport::Supported {
-                        backend: "freedesktop-notifications".into(),
-                    }
-                } else {
-                    CapabilitySupport::Unsupported {
-                        reason: "no D-Bus notification daemon or notify-send on headless host".into(),
-                    }
-                },
-            ),
-            (
-                CapabilityDescriptor {
-                    id: "os.health".into(),
-                    category: "os".into(),
-                    requires_permission: false,
-                    description: "OS release, uptime, and display environment diagnostics".into(),
-                },
-                CapabilitySupport::Supported {
-                    backend: "linux-proc-sys".into(),
-                },
-            ),
-        ];
-
-        // Honest hardware probes (never fake sensor/camera/BLE/NFC/GPS readings!)
-        let camera_sup = if Self::has_dev_nodes("video") {
-            CapabilitySupport::Supported {
-                backend: "v4l2-dev-video".into(),
-            }
-        } else {
-            CapabilitySupport::Unsupported {
-                reason: "no V4L2 /dev/video* capture device present on host".into(),
-            }
-        };
-        list.push((
-            CapabilityDescriptor {
-                id: "media.camera".into(),
-                category: "hardware".into(),
-                requires_permission: true,
-                description: "Real V4L2/PipeWire camera stream".into(),
-            },
-            camera_sup,
-        ));
-
-        let audio_sup = if PathBuf::from("/dev/snd").exists() && Self::dir_has_entries("/dev/snd") {
-            CapabilitySupport::Supported {
-                backend: "alsa-pipewire".into(),
-            }
-        } else {
-            CapabilitySupport::Unsupported {
-                reason: "no ALSA/PipeWire /dev/snd audio devices present on host".into(),
-            }
-        };
-        list.push((
-            CapabilityDescriptor {
-                id: "media.audio".into(),
-                category: "hardware".into(),
-                requires_permission: true,
-                description: "Real ALSA/PipeWire audio capture/playback".into(),
-            },
-            audio_sup,
-        ));
-
-        let ble_sup = if Self::dir_has_entries("/sys/class/bluetooth") {
-            CapabilitySupport::Supported {
-                backend: "bluez-dbus".into(),
-            }
-        } else {
-            CapabilitySupport::Unsupported {
-                reason: "no Bluetooth adapter in /sys/class/bluetooth".into(),
-            }
-        };
-        list.push((
-            CapabilityDescriptor {
-                id: "device.bluetooth".into(),
-                category: "hardware".into(),
-                requires_permission: true,
-                description: "BlueZ D-Bus Bluetooth adapter".into(),
-            },
-            ble_sup,
-        ));
-
-        let nfc_sup = if Self::dir_has_entries("/sys/class/nfc") {
-            CapabilitySupport::Supported {
-                backend: "linux-sysfs-nfc".into(),
-            }
-        } else {
-            CapabilitySupport::Unsupported {
-                reason: "no NFC controller in /sys/class/nfc".into(),
-            }
-        };
-        list.push((
-            CapabilityDescriptor {
-                id: "device.nfc".into(),
-                category: "hardware".into(),
-                requires_permission: true,
-                description: "Linux NFC controller".into(),
-            },
-            nfc_sup,
-        ));
-
-        let sensors_sup = if Self::dir_has_entries("/sys/bus/iio/devices") {
-            CapabilitySupport::Supported {
-                backend: "linux-sysfs-iio".into(),
-            }
-        } else {
-            CapabilitySupport::Unsupported {
-                reason: "no hardware sensors in /sys/bus/iio/devices".into(),
-            }
-        };
-        list.push((
-            CapabilityDescriptor {
-                id: "device.sensors".into(),
-                category: "hardware".into(),
-                requires_permission: true,
-                description: "Linux IIO hardware sensors".into(),
-            },
-            sensors_sup,
-        ));
-
-        let geo_sup = if std::env::var_os("GEOCLUE_ENABLED").is_some() {
-            CapabilitySupport::Supported {
-                backend: "geoclue2-dbus".into(),
-            }
-        } else {
-            CapabilitySupport::Unsupported {
-                reason: "GeoClue2 location service unavailable on host".into(),
-            }
-        };
-        list.push((
-            CapabilityDescriptor {
-                id: "device.location".into(),
-                category: "hardware".into(),
-                requires_permission: true,
-                description: "GeoClue2 D-Bus geolocation".into(),
-            },
-            geo_sup,
-        ));
-
-        list
+        self.composed.probe_all()
     }
 
     fn invoke(
@@ -319,85 +772,6 @@ impl CapabilityBackend for LinuxHostBackend {
         action: &str,
         args: &Value,
     ) -> Result<Value, String> {
-        let picked = args.get("picked_path").and_then(Value::as_str);
-        let perm = self
-            .permissions
-            .evaluate(ctx, capability_id, None, picked, true);
-        if !perm.allowed {
-            return Err(format!(
-                "capability '{capability_id}' blocked ({:?}): {}",
-                perm.state, perm.reason
-            ));
-        }
-
-        match capability_id {
-            "storage.app" => {
-                let store_path = self.app_storage_root.join("kv.json");
-                let mut map: BTreeMap<String, Value> = fs::read_to_string(&store_path)
-                    .ok()
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_default();
-                match action {
-                    "get" => {
-                        let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-                        Ok(json!({ "key": key, "value": map.get(key).cloned().unwrap_or(Value::Null) }))
-                    }
-                    "set" => {
-                        let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-                        let val = args.get("value").cloned().unwrap_or(Value::Null);
-                        map.insert(key.to_string(), val.clone());
-                        fs::write(&store_path, serde_json::to_string_pretty(&map).unwrap())
-                            .map_err(|e| e.to_string())?;
-                        Ok(json!({ "ok": true, "key": key }))
-                    }
-                    _ => Err(format!("unknown storage.app action '{action}'")),
-                }
-            }
-            "file.picker" => {
-                let path = picked.ok_or("file.picker requires picked_path from OS portal/picker")?;
-                Ok(json!({ "selected": path }))
-            }
-            "credentials.secure" => {
-                let mut map = self.read_secrets();
-                match action {
-                    "get" => {
-                        let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-                        Ok(json!({ "key": key, "present": map.contains_key(key), "value": map.get(key).cloned() }))
-                    }
-                    "set" => {
-                        let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-                        let val = args.get("value").and_then(Value::as_str).ok_or("missing value")?;
-                        map.insert(key.to_string(), val.to_string());
-                        self.write_secrets(&map)?;
-                        Ok(json!({ "ok": true, "key": key }))
-                    }
-                    _ => Err(format!("unknown credentials action '{action}'")),
-                }
-            }
-            "clipboard" => match action {
-                "write" => {
-                    let text = args.get("text").and_then(Value::as_str).ok_or("missing text")?;
-                    *self.clipboard_fallback.lock() = text.to_string();
-                    Ok(json!({ "ok": true, "bytes": text.len() }))
-                }
-                "read" => {
-                    let text = self.clipboard_fallback.lock().clone();
-                    Ok(json!({ "text": text }))
-                }
-                _ => Err(format!("unknown clipboard action '{action}'")),
-            },
-            "os.health" => {
-                let display = std::env::var("DISPLAY").ok();
-                let wayland = std::env::var("WAYLAND_DISPLAY").ok();
-                let uptime = fs::read_to_string("/proc/uptime").ok();
-                Ok(json!({
-                    "platform": "linux",
-                    "display": display,
-                    "wayland_display": wayland,
-                    "uptime_proc": uptime.map(|s| s.trim().to_string())
-                }))
-            }
-            other => Err(format!("capability '{other}' execution unsupported on this host")),
-        }
+        self.composed.invoke(ctx, capability_id, action, args)
     }
 }

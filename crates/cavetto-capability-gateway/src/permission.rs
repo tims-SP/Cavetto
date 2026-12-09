@@ -596,4 +596,29 @@ impl DynamicPermissionEngine {
         g.pending_prompts.retain(|p| p.generation_id != generation_id);
         before - g.active_handles.len()
     }
+
+    /// Synchronizes an OS/browser authorization observation from `OsPermissionProvider`
+    /// into the single authoritative `DynamicPermissionEngine`.
+    pub fn sync_os_observation(
+        &self,
+        ctx: &ExecutionContext,
+        obs: &cavetto_platform_core::OsAuthorizationObservation,
+    ) -> Result<(), String> {
+        use cavetto_platform_core::AuthorizationState;
+        match obs.os_state {
+            AuthorizationState::Revoked => self.deny_or_revoke(
+                ctx,
+                &obs.capability_id,
+                true,
+                "OS permission revoked via OsPermissionProvider",
+            ),
+            AuthorizationState::Denied | AuthorizationState::Restricted => self.deny_or_revoke(
+                ctx,
+                &obs.capability_id,
+                false,
+                "OS/policy authorization denied or restricted",
+            ),
+            _ => Ok(()),
+        }
+    }
 }

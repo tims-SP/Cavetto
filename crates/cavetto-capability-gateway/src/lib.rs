@@ -2,11 +2,13 @@ pub mod linux_host;
 pub mod native_hosts;
 pub mod network;
 pub mod permission;
+pub mod providers;
 
 pub use linux_host::*;
 pub use native_hosts::*;
 pub use network::*;
 pub use permission::*;
+pub use providers::*;
 
 #[cfg(test)]
 mod tests {
@@ -163,5 +165,56 @@ mod tests {
         let def_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
         let def = default_host_backend(dir.path().join("default"), def_perms).unwrap();
         assert_eq!(def.platform_name(), std::env::consts::OS);
+    }
+
+    #[test]
+    fn platform_core_composition_environment_and_os_revocation_sync() {
+        use cavetto_platform_core::{
+            AuthorizationState, DeploymentReadiness, DomainResolution, ObservationFreshness,
+            ObservationProvenance, OsAuthorizationObservation,
+        };
+
+        let dir = TempDir::new().unwrap();
+        let c = ctx();
+        let perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let linux = LinuxHostBackend::new(dir.path().join("linux"), perms.clone()).unwrap();
+
+        assert_eq!(
+            linux.registry().resolve_feature("os.health", "os.health"),
+            DomainResolution::Selected {
+                provider_id: "linux.os.health".into(),
+                implementation: "linux-proc-sys".into(),
+            }
+        );
+        assert!(linux.runtime_reports().len() >= 10);
+
+        // Invoking os.health commits an EnvironmentService snapshot atomically
+        assert!(linux.environment().snapshot("os.health").is_none());
+        let health = linux.invoke(&c, "os.health", "probe", &json!({})).unwrap();
+        assert_eq!(health["platform"], "linux");
+        let snap = linux.environment().snapshot("os.health").unwrap();
+        assert_eq!(snap.domain_revision, 1);
+        assert_eq!(snap.provenance.freshness, ObservationFreshness::Current);
+
+        // Grant capability, open handle, then propagate OS-level revocation observation
+        perms.grant(&c, "clipboard", GrantScope::Session).unwrap();
+        let handle = perms.register_handle("clipboard", "gen-1", "stream").unwrap();
+        assert!(perms.is_handle_active(&handle));
+
+        perms
+            .sync_os_observation(
+                &c,
+                &OsAuthorizationObservation {
+                    capability_id: "clipboard".into(),
+                    os_state: AuthorizationState::Revoked,
+                    deployment: DeploymentReadiness::Ready,
+                    provenance: ObservationProvenance::never_observed(
+                        "linux.permission.host_policy",
+                        "portal",
+                    ),
+                },
+            )
+            .unwrap();
+        assert!(!perms.is_handle_active(&handle));
     }
 }

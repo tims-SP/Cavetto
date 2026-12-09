@@ -88,12 +88,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: zed-industries/zed
-          ref: v1.30.2
-          path: .zed-source
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -134,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/patch_zed_android.py
+          python3 tools/prepare_gpui_source.py --fetch --profile android
           python3 -m unittest discover -s tools/tests -v
 
           selected_profile="${{ inputs.profile || (contains(github.event.pull_request.labels.*.name, 'full-bench') && 'full-and-stress') || (github.event_name == 'pull_request' && 'pr-smoke') || (github.event_name == 'schedule' && 'nightly-stress') || 'full-matrix' }}"
@@ -181,12 +175,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: zed-industries/zed
-          ref: v1.30.2
-          path: .zed-source
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -217,7 +205,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/patch_zed_macos.py
+          python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
           selected_profile="${{ inputs.profile || (contains(github.event.pull_request.labels.*.name, 'full-bench') && 'full-and-stress') || (github.event_name == 'schedule' && 'nightly-stress') || 'full-matrix' }}"
           bench_profile="full-matrix"
           t5_args=""

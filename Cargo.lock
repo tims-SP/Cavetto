@@ -829,6 +829,7 @@ name = "cavetto-capability-gateway"
 version = "0.1.0"
 dependencies = [
  "cavetto-evidence-store",
+ "cavetto-platform-core",
  "chrono",
  "parking_lot",
  "reqwest",
@@ -996,10 +997,22 @@ dependencies = [
 name = "cavetto-hermes-bridge"
 version = "0.1.0"
 dependencies = [
+ "cavetto-hermes-sys",
  "cavetto-scene-mutation",
  "cc",
- "hermes-lean-sys",
  "serde_json",
+]
+
+[[package]]
+name = "cavetto-hermes-sys"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
 ]
 
 [[package]]
@@ -1007,6 +1020,15 @@ name = "cavetto-motion"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "cavetto-platform-core"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2604,21 +2626,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "hermes-lean-sys"
-version = "0.1.0"
-source = "git+https://github.com/expo/ibex?rev=24cd0ae8cdd20106bed04cd3a4a2378d1dd81995#24cd0ae8cdd20106bed04cd3a4a2378d1dd81995"
-dependencies = [
- "flate2",
- "libc",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "ureq",
-]
 
 [[package]]
 name = "hermit-abi"
@@ -6073,34 +6080,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
-name = "ureq"
-version = "3.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "972d7902c8735f2695410b8aed7df6ed12a47394aa1c8d7af49f0497b731a94d"
-dependencies = [
- "base64 0.23.1",
- "log",
- "percent-encoding",
- "rustls",
- "rustls-pki-types",
- "ureq-proto",
- "utf8-zero",
- "webpki-roots",
-]
-
-[[package]]
-name = "ureq-proto"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "841583fc36089d7d59419568ae157f43a5a03a2e5a81ba87c77d1596ef46e922"
-dependencies = [
- "base64 0.23.1",
- "http",
- "httparse",
- "log",
-]
-
-[[package]]
 name = "url"
 version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6139,12 +6118,6 @@ dependencies = [
  "unicode-vo",
  "xmlwriter",
 ]
-
-[[package]]
-name = "utf8-zero"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
 
 [[package]]
 name = "utf8_iter"
@@ -6446,15 +6419,6 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "webpki-roots"
-version = "1.0.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
-dependencies = [
- "rustls-pki-types",
 ]
 
 [[package]]

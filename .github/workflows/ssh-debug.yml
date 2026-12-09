@@ -56,14 +56,10 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Pre-stage Zed v1.30.2 & Rust toolchain (prep_mode != none)
+      - name: Pre-stage pinned Zed GPUI source (prep_mode != none)
         if: ${{ inputs.prep_mode != 'none' }}
-        uses: actions/checkout@v4
-        with:
-          repository: zed-industries/zed
-          ref: v1.30.2
-          path: .zed-source
-          persist-credentials: false
+        shell: bash
+        run: python3 tools/prepare_gpui_source.py --fetch --profile base
 
       - name: Setup Rust 1.98.1 & patches (prep_mode != none)
         if: ${{ inputs.prep_mode != 'none' }}
@@ -92,8 +88,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ runner.os }}" == "macOS" ]]; then
-            python3 tools/patch_zed_macos.py .zed-source/crates/gpui_macos/src/window.rs
-            python3 tools/patch_zed_apple_present.py .zed-source/crates/gpui_apple/src/metal_renderer.rs
+            python3 tools/prepare_gpui_source.py --profile macos-ci,apple-present
             if [[ "${{ inputs.prep_mode }}" == "target_ready" ]]; then
               rustup target add aarch64-apple-ios-sim aarch64-apple-darwin || true
               udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((x["udid"] for g in d["devices"].values() for x in g if x["isAvailable"] and x["name"].startswith("iPhone")), ""))')"
