@@ -50,6 +50,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`EXECUTION_STATUS.md`](EXECUTION_STATUS.md) | Verified six-platform benchmark and packaging baseline |
 | [`ACCEPTANCE.md`](ACCEPTANCE.md) | G1–G5 acceptance gates and verification boundaries |
 | [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](DEVTOOLS_IMPLEMENTATION_PLAN.md) | Master implementation and acceptance plan |
+| [`SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md`](SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md) | Ordered plan for one first-party Solid framework, Solid 2.0 / Universal compatibility proof, UI Kit and DevTools migration, framework removal, and six-platform acceptance |
 | [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](GUI_TESTING_DEBUGGING_ITERATION_PLAN.md) | Accepted testing, debugging, and iteration sequence |
 | [`ITERATIVE_TESTING_AND_DEBUGGING.md`](ITERATIVE_TESTING_AND_DEBUGGING.md) | Developer/Agent CLI workflow for exploration, debugging, recording, replay, coverage gaps and regression |
 | [`DEVTOOLS_CLI_ERGONOMICS_LOG.md`](DEVTOOLS_CLI_ERGONOMICS_LOG.md) | `cavetto-dev` CLI usability findings and resolved/open friction log |
