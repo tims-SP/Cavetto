@@ -69,7 +69,10 @@ The current build script uses `babel-preset-solid` as a Babel preset with `gener
 - preserve `generate: "universal"`;
 - set `moduleName` to the Cavetto Solid renderer entry;
 - verify that emitted helper imports resolve to the new Renderer exports;
-- preserve the existing esbuild output, HBC v99 compilation, source maps and artifact manifest behavior.
+- set `builtIns` explicitly to the control-flow exports that Cavetto actually forwards (currently `For` and `Show`), or add the required exports deliberately. Do not inherit the full plugin default list when the custom renderer does not export every built-in;
+- validate the generated event path. The custom renderer uses its own Scene listener table, so the Universal output must not silently assume DOM delegated-event helpers;
+- preserve the existing esbuild output, HBC v99 compilation, source maps and artifact manifest behavior;
+- evaluate dev-only `sourceNames` (component names, binding names and source locations) as an optional improvement to Agent attribution, without enabling extra metadata in production builds.
 
 Do not add the experimental/native compiler path to this migration unless the Babel path fails a required compile or runtime case.
 
