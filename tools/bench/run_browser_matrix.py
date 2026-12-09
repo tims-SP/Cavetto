@@ -504,7 +504,7 @@ def main() -> int:
     ap.add_argument("--out-dir", default="results/browser-bench")
     ap.add_argument("--browsers", default="chrome,firefox,safari")
     ap.add_argument("--modes", default="native-js,hermes-wasm-hbc")
-    ap.add_argument("--frameworks", default="solid,svelte,vue,react")
+    ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--suites", default="b1,b2,b4")
     ap.add_argument("--profile", default="full-matrix", choices=["normal", "pr-smoke", "full-matrix", "nightly-stress", "endurance"])
     ap.add_argument("--t5", action="store_true", help="Run T5 extreme stress ramp/burst/recovery matrix")

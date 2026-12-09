@@ -123,7 +123,7 @@ def run_native_desktop(bin_path: Path, fw: str, out_json: Path) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--frameworks", default="solid,svelte,vue,react")
+    ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--profile", default="bench-release")
     ap.add_argument("--out-dir", default="results/perf-suite")
     ap.add_argument("--skip-hbc", action="store_true")

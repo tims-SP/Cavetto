@@ -170,7 +170,7 @@ def run_ios_package(udid: str, app_dir: Path, bundle_id: str, fw: str, out_dir: 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--frameworks", default="solid,svelte,vue,react")
+    ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--profile", default="bench-release")
     ap.add_argument("--out-dir", default="results/perf-suite")
     ap.add_argument("--skip-hbc", action="store_true")

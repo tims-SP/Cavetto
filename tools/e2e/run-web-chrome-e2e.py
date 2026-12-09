@@ -21,6 +21,7 @@ Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -323,13 +324,18 @@ def verify_single_target(
                         None,
                     )
                     assert bp_line is not None, f"Missing dispatchHostEvent in {bundle_path}"
+                    fn_snippet = "\n".join(src_lines[bp_line - 1 : min(len(src_lines), bp_line + 15)])
+                    list_m = re.search(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*Array\.isArray\(", fn_snippet)
+                    stop_m = re.search(r"\blet\s+([A-Za-z_$][\w$]*)\s*=\s*false\b", fn_snippet)
+                    list_var = list_m.group(1) if list_m else "list"
+                    stop_var = stop_m.group(1) if stop_m else "stopped"
                     stop_bp_line = next(
                         (
                             idx + 1
                             for idx in range(bp_line - 1, min(len(src_lines), bp_line + 15))
-                            if "if (stopped || !ev)" in src_lines[idx]
+                            if f"if ({stop_var} || !ev)" in src_lines[idx]
                         ),
-                        bp_line + 1,
+                        bp_line + 3,
                     )
                     rel_bp_file = str(bundle_path)
                     bp_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "breakpoint", rel_bp_file, str(stop_bp_line))
@@ -348,21 +354,21 @@ def verify_single_target(
                     assert len(bp_stack["data"]["pause"]["frames"]) >= 1
 
                     # L4 paused-frame debugger eval (read -> in-place mutate -> const reject -> stale revision reject)
-                    eval_read = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped")
+                    eval_read = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", stop_var)
                     assert eval_read["ok"] and eval_read["data"]["eval"]["ok"] is True, f"eval read failed: {eval_read}"
-                    assert eval_read["data"]["eval"]["value"].get("value") is False, f"expected stopped===false: {eval_read}"
+                    assert eval_read["data"]["eval"]["value"].get("value") is False, f"expected {stop_var}===false: {eval_read}"
 
-                    eval_mut = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped = true")
+                    eval_mut = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", f"{stop_var} = true")
                     assert eval_mut["ok"] and eval_mut["data"]["eval"]["ok"] is True, f"eval mutate failed: {eval_mut}"
-                    assert eval_mut["data"]["eval"]["value"].get("value") is True, f"expected stopped=true return: {eval_mut}"
+                    assert eval_mut["data"]["eval"]["value"].get("value") is True, f"expected {stop_var}=true return: {eval_mut}"
 
-                    eval_const_err = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "list = []")
+                    eval_const_err = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", f"{list_var} = []")
                     assert eval_const_err["ok"] and eval_const_err["data"]["eval"]["ok"] is False, (
                         f"const reassignment must return eval.ok=false: {eval_const_err}"
                     )
 
                     eval_stale = run_cli_allow_fail(
-                        cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped", "--revision", "rev-stale"
+                        cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", stop_var, "--revision", "rev-stale"
                     )
                     assert eval_stale.get("ok") is False and (eval_stale.get("error") or {}).get("code") == "REVISION_MISMATCH", (
                         f"expected REVISION_MISMATCH on stale revision: {eval_stale}"

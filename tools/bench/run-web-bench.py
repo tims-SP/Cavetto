@@ -165,7 +165,7 @@ def run_single_web(fw: str, pkg_dir: Path, chrome_bin: str, out_dir: Path, shot_
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--frameworks", default="solid,svelte,vue,react")
+    ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--out-dir", default="results/perf-suite")
     ap.add_argument("--pkg-root", default="dist")
     ap.add_argument("--build-only", action="store_true")
