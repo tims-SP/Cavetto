@@ -1,4 +1,4 @@
-name: 6-Platform x 4-Framework Standalone Release Performance Suite
+name: 6-Platform Solid 2.0 Standalone Release Performance Suite
 
 on:
   pull_request:
@@ -47,7 +47,7 @@ on:
   workflow_dispatch:
     inputs:
       full_matrix:
-        description: "Run all 6 platforms x 4 frameworks (24 Release packages)"
+        description: "Run all 6 platforms Solid 2.0 Release packages"
         type: boolean
         required: false
         default: true
@@ -58,7 +58,7 @@ permissions:
 
 jobs:
   linux-and-web-perf:
-    name: perf-linux-xvfb-and-web-chrome (8 pkgs)
+    name: perf-linux-xvfb-and-web-chrome (2 pkgs)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -101,7 +101,7 @@ jobs:
           python3 tools/bench/run-web-bench.py --out-dir results/perf-suite
           mkdir -p deliverables
           tar -czf deliverables/perf-linux-x86_64.tar.gz -C target/bench-packages linux-x86_64
-          tar -czf deliverables/perf-web-wasm32.tar.gz -C dist bench-web-solid bench-web-svelte bench-web-vue bench-web-react
+          tar -czf deliverables/perf-web-wasm32.tar.gz -C dist bench-web-solid
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -118,7 +118,7 @@ jobs:
           retention-days: 30
 
   macos-and-ios-perf:
-    name: perf-macos-15-and-ios-sim (8 pkgs)
+    name: perf-macos-15-and-ios-sim (2 pkgs)
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
     runs-on: macos-15
     timeout-minutes: 75
@@ -170,7 +170,7 @@ jobs:
           retention-days: 30
 
   windows-perf:
-    name: perf-windows-dx11 (4 pkgs)
+    name: perf-windows-dx11 (1 pkg)
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -216,7 +216,7 @@ jobs:
           retention-days: 30
 
   android-perf:
-    name: perf-android-kvm-avd-apks (4 pkgs)
+    name: perf-android-kvm-avd-apks (1 pkg)
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -311,7 +311,7 @@ jobs:
           adb shell input keyevent 82 || true
 
           "$CAVETTO_ANDROID_PYTHON" tools/bench/run-android-bench.py --abi x86_64 --package-abis arm64-v8a,x86_64 --out-dir results/perf-suite --skip-hbc
-          for fw in solid svelte vue react; do
+          for fw in solid; do
             cp "platforms/mobile/cavetto-bench/app/build/outputs/apk/$fw/release/app-$fw-release.apk" \
               "deliverables/android-perf-apks/cavetto-bench-$fw-arm64-x86_64-release.apk"
           done
@@ -331,7 +331,7 @@ jobs:
           retention-days: 30
 
   collect-24pkg-perf-baseline:
-    name: collect-24pkg-perf-baseline-and-gate
+    name: collect-perf-baseline-and-gate
     needs:
       - linux-and-web-perf
       - macos-and-ios-perf
@@ -351,7 +351,7 @@ jobs:
           pattern: cavetto-perf-suite-*
           path: downloaded-perf-suite
           merge-multiple: true
-      - name: Collect 24-package baseline report & enforce regression gate
+      - name: Collect 6-platform Solid 2.0 baseline report & enforce regression gate
         run: |
           set -euo pipefail
           python3 tools/collect_perf_baseline.py \

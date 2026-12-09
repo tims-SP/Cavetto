@@ -1,4 +1,4 @@
-# FTR-UIK-008 — Cross-Framework UI Kit Conformance
+# FTR-UIK-008 — Solid 2.0 UI Kit Conformance
 
 - **Catalog Record (SSOT):** [`catalog.json`](../catalog.json) (`FTR-UIK-008`)
 - **Domain:** [`Cavetto UI Kit & Components`](../domains/ui-kit.md)
@@ -7,20 +7,11 @@
 
 ## 1. Purpose
 
-Ensure the same UI Kit component contract behaves consistently across Solid, Svelte, React and Vue while preserving each framework's native composition, reactivity and lifecycle conventions.
+Ensure the 81-component UI Kit contract behaves consistently on Solid 2.0 (`@solidjs/universal` + `@solidjs/babel-plugin`) while preserving native fine-grained reactivity and lifecycle conventions across all 6 host platforms.
 
-## 2. Framework Order
+## 2. Conformance Model
 
-1. Solid — primary production framework and first implementation.
-2. Svelte — compatibility/comparison framework and second conformance target.
-3. React — after the React Host Adapter exists.
-4. Vue — after the Vue Host Adapter exists.
-
-No React/Vue UI Kit package is required before its underlying framework adapter is implemented.
-
-## 3. Conformance Model
-
-For each component, define framework-neutral test vectors for:
+Define host-level and TypeScript contract test vectors for:
 
 - initial/default state;
 - controlled and uncontrolled state;
@@ -32,16 +23,9 @@ For each component, define framework-neutral test vectors for:
 - visual variants and theme;
 - error and unsupported-host behavior.
 
-Each framework implements the contract using its own idioms. Do not create a shared synthetic reactive runtime and do not add framework-specific branches inside Rust Scene or Host Renderer.
+Do not create a synthetic multi-framework runtime abstraction and do not add framework-specific branches inside Rust Scene or Host Renderer.
 
-## 4. React Commit Boundary
+## 3. Acceptance Criteria
 
-React host integration must respect render/commit separation. Candidate host nodes created during render must not be published as committed Scene mutations until the React commit phase. The UI Kit must not bypass this adapter contract.
-
-## 5. Acceptance Criteria
-
-- Solid passes the first component suite through real GPUI rendering and host input.
-- Svelte passes the same behavior vectors after the shared contract stabilizes.
-- React and Vue are added only after their Host Adapters exist.
-- Cross-framework differences are explicit and limited to syntax/idiom, not user-visible behavior.
-- All claims of host interaction are backed by real GPUI input tests, not JS-only callback dispatch.
+- All 81 components export from `packages/ui-kit/solid/index.js` and pass TS contract validation.
+- Interactive Settings/Retry/Capability and Redux apps pass real GPUI Host input E2E tests, not JS-only callback dispatch.

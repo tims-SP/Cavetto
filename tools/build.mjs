@@ -1,5 +1,4 @@
 import {build} from "esbuild";
-import {compile} from "svelte/compiler";
 import babel from "@babel/core";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -10,20 +9,6 @@ const profileArg = args.find((a) => a.startsWith("--profile="))?.split("=")[1] |
 const targetArg = args.find((a) => a.startsWith("--target="))?.split("=")[1] || null;
 const includeDemos = args.includes("--all");
 const isRelease = profileArg === "release";
-
-const sveltePlugin={
-  name:"svelte-custom-renderer",
-  setup(build){
-    build.onLoad({filter:/\.svelte$/},async({path:file})=>{
-      const source=await fs.readFile(file,"utf8");
-      const result=compile(source,{
-        filename:file,generate:"client",dev:!isRelease,css:"external",
-        experimental:{customRenderer:true}
-      });
-      return {contents:result.js.code,loader:"js",resolveDir:path.dirname(file)};
-    });
-  }
-};
 const solidPlugin={
   name:"solid-universal-jsx",
   setup(build){
@@ -38,7 +23,7 @@ const solidPlugin={
       }
       const compiled=await babel.transformAsync(source,{
         filename:file,babelrc:false,configFile:false,
-        presets:[["babel-preset-solid",{generate:"universal",moduleName}]]
+        plugins:[["@solidjs/babel-plugin",{generate:"universal",moduleName,builtIns:["For","Show"]}]]
       });
       return {contents:compiled.code,loader:"js",resolveDir:path.dirname(file)};
     });
@@ -46,16 +31,10 @@ const solidPlugin={
 };
 
 const baselineTargets = [
-  ["svelte", "apps/svelte/main.js", [sveltePlugin]],
   ["solid", "apps/solid/main.jsx", [solidPlugin]],
-  ["vue", "apps/vue/main.js", []],
-  ["react", "apps/react/main.jsx", []],
 ];
 const demoTargets = [
   ["settings-solid", "apps/settings-solid/main.jsx", [solidPlugin]],
-  ["settings-svelte", "apps/settings-svelte/main.js", [sveltePlugin]],
-  ["settings-vue", "apps/settings-vue/main.js", []],
-  ["settings-react", "apps/settings-react/main.jsx", []],
   ["settings-redux", "apps/settings-redux/main.jsx", [solidPlugin]],
   ["uikit-showcase", "apps/uikit-showcase/main.jsx", [solidPlugin]],
 ];
@@ -77,11 +56,8 @@ for(const [name,entry,plugins] of selected){
    metafile:true,
    define:{
      "process.env.NODE_ENV":JSON.stringify(isRelease ? "production" : "development"),
-     "__VUE_OPTIONS_API__":"true",
-     "__VUE_PROD_DEVTOOLS__":"false",
-     "__VUE_PROD_HYDRATION_MISMATCH_DETAILS__":"false",
    },
-   conditions:["svelte-custom-renderer","browser","module"],
+   conditions:["browser","module","default"],
    plugins,logLevel:"info"});
  const bundleBytes = await fs.readFile(outFile);
  const artifactDigest = createHash("sha256").update(bundleBytes).digest("hex");

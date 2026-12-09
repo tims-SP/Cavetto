@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from PIL import Image, ImageStat
 
-FRAMEWORKS = ("solid", "svelte", "vue", "react")
+FRAMEWORKS = ("solid",)
 CHUNK_RE = re.compile(r"CAVETTO_PERF_CHUNK:([a-z]+):(\d+):(\d+):(.*)$")
 
 
@@ -137,7 +137,7 @@ def run_android_apk(apk_path: Path, fw: str, abi: str, out_dir: Path, shot_dir: 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--frameworks", default="solid,svelte,vue,react")
+    ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
     ap.add_argument("--package-abis", default="arm64-v8a,x86_64", help="Comma-separated ABIs packaged into each flavor APK")
     ap.add_argument("--out-dir", default="results/perf-suite")

@@ -215,7 +215,7 @@ def run_framework(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit"])
+    ap.add_argument("--framework", default="solid", choices=["solid", "uikit"])
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
     ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs packaged into app-release.apk")
@@ -285,7 +285,7 @@ def main() -> int:
     subprocess.run(["adb", "uninstall", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.check_call(["adb", "install", "--abi", args.abi, str(apk_path)])
 
-    frameworks = ("solid", "svelte", "vue", "react", "uikit") if args.all else (args.framework,)
+    frameworks = ("solid", "uikit") if args.all else (args.framework,)
     for fw in frameworks:
         rep = args.replays if fw == "solid" else 3
         res = run_framework(cli_bin, pkg_id, activity, fw, args.abi, args.tls, rep, args.steps, out_dir, suite_dir)

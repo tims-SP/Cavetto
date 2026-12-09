@@ -7,9 +7,6 @@ license = "MIT OR Apache-2.0"
 [features]
 default = []
 fw-solid = ["cavetto-bench-core/fw-solid"]
-fw-svelte = ["cavetto-bench-core/fw-svelte"]
-fw-vue = ["cavetto-bench-core/fw-vue"]
-fw-react = ["cavetto-bench-core/fw-react"]
 
 [dependencies]
 clap = { version = "4.4", features = ["derive", "env"] }

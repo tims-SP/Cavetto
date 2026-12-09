@@ -1,12 +1,9 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Hermes Wasm Svelte/Solid HBC + interactive JSI bridge QA</title></head>
+<head><meta charset="utf-8"><title>Hermes Wasm Solid HBC + interactive JSI bridge QA</title></head>
 <body>
-  <h1>Hermes WebAssembly: Svelte 5 vs Solid</h1>
-  <p id="result-svelte" data-status="pending">PENDING</p>
+  <h1>Hermes WebAssembly: Solid 2.0</h1>
   <p id="result-solid" data-status="pending">PENDING</p>
-  <button id="click-svelte" disabled>Send Svelte event into Hermes</button>
-  <p id="interactive-svelte" data-status="pending">PENDING</p>
   <button id="click-solid" disabled>Send Solid event into Hermes</button>
   <p id="interactive-solid" data-status="pending">PENDING</p>
   <pre id="details"></pre>
@@ -15,7 +12,7 @@
   (async function(){
     const expected={count:256,start:40,theme:"light",renderedRows:48};
     const details=document.getElementById("details");
-    for(const f of ["svelte","solid"]){
+    for(const f of ["solid"]){
       const status=document.getElementById("result-"+f);
       const interactive=document.getElementById("interactive-"+f);
       const button=document.getElementById("click-"+f);

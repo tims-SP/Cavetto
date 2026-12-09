@@ -92,7 +92,7 @@ jobs:
             --enable-debugger \
             --build-root target/hermes-wasm-debug-build \
             --out-dir target/hermes-wasm-debug
-      - name: L1-L3 Build 4 frameworks, run TS/Rust/Python contracts & 4-fw Hermes spike
+      - name: L1-L3 Build Solid 2.0, run TS/Rust/Python contracts & Solid Hermes spike
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -192,7 +192,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-macos-v3
           cache-on-failure: false
-      - name: Run macOS 4-fw/UIKit/bench + live iOS Simulator Standard TS Suite + iOS Device IPA
+      - name: Run Solid 2.0/UIKit/bench + live iOS Simulator Standard TS Suite + iOS Device IPA
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -257,7 +257,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-windows-v3
           cache-on-failure: false
-      - name: Run Windows 4-fw/UIKit/bench Standard TS Suite
+      - name: Run Windows Solid 2.0/UIKit/bench Standard TS Suite
         shell: bash
         run: |
           set -euo pipefail
@@ -439,7 +439,7 @@ jobs:
           pattern: cavetto-standard-suite-*
           path: downloaded-suite
           merge-multiple: true
-      - name: Collect 6-platform x 4-framework report & enforce regression gate
+      - name: Collect 6-platform Solid 2.0 report & enforce regression gate
         run: |
           set -euo pipefail
           python3 tools/collect_standard_baseline.py \

@@ -193,21 +193,8 @@
       "summary": "Non-DOM JS retained Scene graph, listener table, and shared benchmark workloads."
     },
     {
-      "id": "CMP-SVELTE-ADAPTER",
-      "name": "Svelte 5 Custom Renderer & App",
-      "kind": "adapter",
-      "status": "existing",
-      "owner_domain": "DOM-FRM",
-      "source_paths": [
-        "renderers/svelte.js",
-        "apps/svelte/App.svelte",
-        "apps/svelte/main.js"
-      ],
-      "summary": "Svelte 5.59 experimental custom renderer targeting shared Scene."
-    },
-    {
       "id": "CMP-SOLID-ADAPTER",
-      "name": "SolidJS Universal Renderer & App",
+      "name": "SolidJS 2.0 Universal Renderer & App",
       "kind": "adapter",
       "status": "existing",
       "owner_domain": "DOM-FRM",
@@ -217,7 +204,7 @@
         "apps/solid/App.jsx",
         "apps/solid/main.jsx"
       ],
-      "summary": "SolidJS 1.9.15 universal renderer targeting shared Scene."
+      "summary": "SolidJS 2.0.5 (@solidjs/universal + @solidjs/babel-plugin) single-framework universal renderer targeting shared Scene."
     },
     {
       "id": "CMP-PLATFORM-NATIVE",
@@ -353,35 +340,7 @@
         "tools/prepare_gpui_source.py",
         "tools/tests/test_prepare_gpui_source.py"
       ],
-      "summary": "Bundle builder, 24-package Release bench pipeline, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
-    },
-    {
-      "id": "CMP-VUE-ADAPTER",
-      "name": "Vue Custom Renderer Adapter",
-      "kind": "adapter",
-      "status": "existing",
-      "owner_domain": "DOM-FRM",
-      "source_paths": [
-        "renderers/vue.js",
-        "apps/settings-vue/main.js",
-        "apps/vue/App.js",
-        "apps/vue/main.js"
-      ],
-      "summary": "Vue 3 custom renderer targeting the shared Host Contract (P4)."
-    },
-    {
-      "id": "CMP-REACT-ADAPTER",
-      "name": "React Reconciler Adapter",
-      "kind": "adapter",
-      "status": "existing",
-      "owner_domain": "DOM-FRM",
-      "source_paths": [
-        "renderers/react.js",
-        "apps/settings-react/main.jsx",
-        "apps/react/App.jsx",
-        "apps/react/main.jsx"
-      ],
-      "summary": "Pinned react-reconciler host-config adapter targeting the shared Host Contract (P4)."
+      "summary": "Bundle builder, 6-platform Solid 2.0 Release bench pipeline, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
     },
     {
       "id": "CMP-HOST-RENDERER",
@@ -520,17 +479,12 @@
       "owner_domain": "DOM-UIK",
       "source_paths": [
         "packages/ui-kit/solid/index.jsx",
-        "packages/ui-kit/svelte/index.js",
-        "packages/ui-kit/vue/index.js",
-        "packages/ui-kit/react/index.js",
         "apps/settings-solid/App.jsx",
-        "apps/settings-svelte/App.svelte",
-        "apps/settings-vue/main.js",
-        "apps/settings-react/main.jsx",
+        "apps/settings-redux/App.jsx",
         "apps/uikit-showcase/App.jsx",
         "apps/uikit-showcase/main.jsx"
       ],
-      "summary": "66 project-owned shadcn/ui + extended UI Kit components implemented across Solid, Svelte, Vue, and React with unified Settings/Retry/Capability demos and 66-component showcase (U3-U7)."
+      "summary": "81 project-owned shadcn/ui + extended UI Kit components implemented in Solid 2.0 with Settings/Retry/Capability + Redux demos and 81-component showcase (U3-U7)."
     },
     {
       "id": "CMP-UIK-REGISTRY",
@@ -542,7 +496,7 @@
         "packages/ui-kit/registry.json",
         "docs/ui-kit/COMPONENT_CATALOG.md"
       ],
-      "summary": "Machine-readable UI Kit component metadata, categories, and cross-framework export registry (U6)."
+      "summary": "Machine-readable UI Kit component metadata, categories, and Solid 2.0 export registry (U6)."
     },
     {
       "id": "CMP-UIK-CONFORMANCE",
@@ -556,7 +510,7 @@
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-sdk-and-replay.mjs"
       ],
-      "summary": "Automated 66x4 export parity, Settings/Retry/Capability conformance, live Xvfb GPUI E2E, and Chrome WASM 66-component verification suite (U8)."
+      "summary": "Automated 81-component Solid 2.0 export check, Settings/Retry/Capability conformance, live Xvfb GPUI E2E, and Chrome WASM 81-component verification suite (U8)."
     },
     {
       "id": "CMP-CAPABILITY-GATEWAY",
@@ -1093,7 +1047,6 @@
       "relations": {
         "depends_on": [],
         "enables": [
-          "FTR-FRM-003",
           "FTR-FRM-004",
           "FTR-PLT-001",
           "FTR-DEV-010"
@@ -1122,15 +1075,15 @@
     },
     {
       "id": "FTR-FRM-003",
-      "title": "Svelte 5 Custom Renderer",
+      "title": "Svelte 5 Custom Renderer (Deprecated)",
       "domain": "DOM-FRM",
       "capability": "Framework Adapters",
-      "summary": "Svelte 5.59 experimental custom renderer emitting shared Scene mutations (retained as compatibility/comparison adapter per ADR).",
+      "summary": "Retired Svelte 5.59 experimental custom renderer; removed in Solid 2.0 single-framework migration (docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
       "complexity": "simple",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1139,45 +1092,28 @@
         "P3"
       ],
       "relations": {
-        "depends_on": [
-          "FTR-FRM-002",
-          "FTR-FRM-007",
-          "FTR-SCN-001"
-        ],
-        "enables": [
-          "FTR-DEV-003",
-          "FTR-PLT-004"
-        ],
+        "depends_on": [],
+        "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": [
-          "FTR-FRM-004"
-        ]
+        "related_to": []
       },
-      "implemented_by": [
-        "CMP-SVELTE-ADAPTER",
-        "CMP-SHARED-SCENE"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [
-        "tools/test-protocol.mjs",
-        "tools/verify-node.mjs",
-        ".github/workflows/cavetto-cross-platform-runtime.yml"
-      ],
+      "verified_by": [],
       "evidence": [
-        "Run 46936065076 (9/9 Svelte live targets)",
-        "docs/FRAMEWORK_COMPARISON_ANALYSIS.md"
+        "Deprecated by Solid 2.0 single-framework migration; historical benchmark evidence retained in benchmarks/results/"
       ],
-      "platforms": "Verified across all 9 runnable benchmark targets; P3 full Host Renderer conformance pending FTR-SCN-002."
+      "platforms": "Retired (historical evidence retained)."
     },
     {
       "id": "FTR-FRM-004",
-      "title": "SolidJS Universal Renderer",
+      "title": "SolidJS 2.0 Universal Renderer",
       "domain": "DOM-FRM",
       "capability": "Framework Adapters",
-      "summary": "SolidJS 1.9.15 universal renderer emitting shared Scene mutations; selected primary production UI framework per ADR.",
+      "summary": "SolidJS 2.0.5 (@solidjs/universal + @solidjs/babel-plugin) single-framework universal renderer emitting shared Scene mutations.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -1198,13 +1134,16 @@
         ],
         "enables": [
           "FTR-DEV-003",
-          "FTR-PLT-004"
+          "FTR-PLT-004",
+          "FTR-UIK-008"
         ],
         "conflicts_with": [],
-        "supersedes": [],
-        "related_to": [
-          "FTR-FRM-003"
-        ]
+        "supersedes": [
+          "FTR-FRM-003",
+          "FTR-FRM-005",
+          "FTR-FRM-006"
+        ],
+        "related_to": []
       },
       "implemented_by": [
         "CMP-SOLID-ADAPTER",
@@ -1216,107 +1155,80 @@
       "verified_by": [
         "tools/test-protocol.mjs",
         "tools/verify-node.mjs",
+        "tests/ts/run-contract-and-parity.ts",
         ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
-        "Run 46936065076 (9/9 Solid live targets)",
-        "docs/ARCHITECTURE_DECISION.md"
+        "npm run ci (CAVETTO_MUTATION_PROTOCOL_OK, NODE_FRAMEWORK_OK:solid, TS_CONTRACT_AND_PARITY_PASS uikit_components=81)",
+        "docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md"
       ],
-      "platforms": "Verified across all 9 runnable benchmark targets; P3 full Host Renderer conformance pending FTR-SCN-002."
+      "platforms": "Sole authoritative frontend framework across Linux, Web WASM, macOS, iOS, Windows, and Android."
     },
     {
       "id": "FTR-FRM-005",
-      "title": "Vue Custom Renderer Adapter",
+      "title": "Vue Custom Renderer Adapter (Deprecated)",
       "domain": "DOM-FRM",
       "capability": "Framework Adapters",
-      "summary": "Vue custom renderer adapter targeting the frozen Framework Host Contract.",
+      "summary": "Retired Vue custom renderer adapter; removed in Solid 2.0 single-framework migration (docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
       "complexity": "simple",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
         "P4"
       ],
       "relations": {
-        "depends_on": [
-          "FTR-SCN-002",
-          "FTR-INP-001"
-        ],
-        "enables": [
-          "FTR-UIK-008"
-        ],
+        "depends_on": [],
+        "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": [
-          "FTR-FRM-003",
-          "FTR-FRM-004",
-          "FTR-FRM-006"
-        ]
+        "related_to": []
       },
-      "implemented_by": [
-        "CMP-VUE-ADAPTER"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [
-        "tools/tests/test_uikit_parity.mjs",
-        "tools/e2e/run-xvfb-e2e.py"
-      ],
+      "verified_by": [],
       "evidence": [
-        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & DEMO_CONFORMANCE_OK:vue)",
-        "python3 tools/e2e/run-xvfb-e2e.py --framework vue (XVFB_E2E_PASS)"
+        "Deprecated by Solid 2.0 single-framework migration; historical benchmark evidence retained in benchmarks/results/"
       ],
-      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, and Web Chrome WASM WebGL2 via cavetto-gpui-host-renderer; iOS Simulator & Android gpui_android E2E added."
+      "platforms": "Retired (historical evidence retained)."
     },
     {
       "id": "FTR-FRM-006",
-      "title": "React Reconciler Adapter",
+      "title": "React Reconciler Adapter (Deprecated)",
       "domain": "DOM-FRM",
       "capability": "Framework Adapters",
-      "summary": "Pinned, isolated React reconciler host-config adapter targeting the frozen Framework Host Contract.",
+      "summary": "Retired React reconciler host-config adapter; removed in Solid 2.0 single-framework migration (docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).",
       "complexity": "simple",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
         "P4"
       ],
       "relations": {
-        "depends_on": [
-          "FTR-SCN-002",
-          "FTR-INP-001"
-        ],
-        "enables": [
-          "FTR-UIK-008"
-        ],
+        "depends_on": [],
+        "enables": [],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": [
-          "FTR-FRM-005"
-        ]
+        "related_to": []
       },
-      "implemented_by": [
-        "CMP-REACT-ADAPTER"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [
-        "tools/tests/test_uikit_parity.mjs",
-        "tools/e2e/run-xvfb-e2e.py"
-      ],
+      "verified_by": [],
       "evidence": [
-        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_66X4_OK & DEMO_CONFORMANCE_OK:react)",
-        "python3 tools/e2e/run-xvfb-e2e.py --framework react (XVFB_E2E_PASS)"
+        "Deprecated by Solid 2.0 single-framework migration; historical benchmark evidence retained in benchmarks/results/"
       ],
-      "platforms": "Verified live across Linux Xvfb/Lavapipe, macOS Cocoa/Metal, Windows Win32/DX11, and Web Chrome WASM WebGL2 via cavetto-gpui-host-renderer; iOS Simulator & Android gpui_android E2E added."
+      "platforms": "Retired (historical evidence retained)."
     },
     {
       "id": "FTR-FRM-007",
@@ -1340,7 +1252,6 @@
           "FTR-SCN-001"
         ],
         "enables": [
-          "FTR-FRM-003",
           "FTR-FRM-004",
           "FTR-PLT-004"
         ],
@@ -1385,7 +1296,6 @@
       "relations": {
         "depends_on": [],
         "enables": [
-          "FTR-FRM-003",
           "FTR-FRM-004",
           "FTR-FRM-007",
           "FTR-SCN-002",
@@ -1438,8 +1348,6 @@
           "FTR-SCN-003",
           "FTR-SCN-004",
           "FTR-INP-001",
-          "FTR-FRM-005",
-          "FTR-FRM-006",
           "FTR-CAP-001",
           "FTR-UIK-004",
           "FTR-UIK-005",
@@ -1610,8 +1518,6 @@
         ],
         "enables": [
           "FTR-INP-004",
-          "FTR-FRM-005",
-          "FTR-FRM-006",
           "FTR-TST-002",
           "FTR-CAP-001",
           "FTR-UIK-004",
@@ -1887,10 +1793,10 @@
     },
     {
       "id": "FTR-DEV-003",
-      "title": "Framework Inspection Adapters",
+      "title": "Solid 2.0 Framework Inspection Adapter",
       "domain": "DOM-DEV",
       "capability": "State & Object Inspection",
-      "summary": "Svelte, Solid, and future Vue/React inspection adapters projecting native component/reactive state without third-party DevTools.",
+      "summary": "Solid 2.0 inspection adapter projecting native component/reactive state and Redux store snapshots without third-party DevTools.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -1904,7 +1810,6 @@
       "relations": {
         "depends_on": [
           "FTR-DEV-002",
-          "FTR-FRM-003",
           "FTR-FRM-004"
         ],
         "enables": [],
@@ -1914,7 +1819,6 @@
       },
       "implemented_by": [
         "CMP-AGENT-RUNTIME",
-        "CMP-SVELTE-ADAPTER",
         "CMP-SOLID-ADAPTER"
       ],
       "contracts": [
@@ -1922,14 +1826,13 @@
       ],
       "verified_by": [
         "apps/settings-solid/App.jsx",
-        "apps/settings-svelte/App.svelte",
         "crates/cavetto-dev-host/src/main.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (live __cavettoInspectorPublish read & expand)"
       ],
-      "platforms": "Starts with Svelte and Solid; Vue and React follow P4."
+      "platforms": "Solid 2.0 single-framework inspection across all host targets."
     },
     {
       "id": "FTR-DEV-004",
@@ -3022,7 +2925,6 @@
       "relations": {
         "depends_on": [
           "FTR-FRM-001",
-          "FTR-FRM-003",
           "FTR-FRM-004",
           "FTR-FRM-007",
           "FTR-PLT-001",
@@ -3464,10 +3366,10 @@
     },
     {
       "id": "FTR-UIK-008",
-      "title": "Cross-Framework UI Kit Conformance",
+      "title": "Solid 2.0 UI Kit Conformance",
       "domain": "DOM-UIK",
       "capability": "Registry & Framework Conformance",
-      "summary": "Verify consistent component behavior across Solid, Svelte, React and Vue while preserving each framework's native composition and reactivity.",
+      "summary": "Verify consistent 81-component behavior on Solid 2.0 (@solidjs/universal + @solidjs/babel-plugin) across all 6 host platforms.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -3483,8 +3385,7 @@
           "FTR-UIK-004",
           "FTR-UIK-005",
           "FTR-UIK-006",
-          "FTR-FRM-005",
-          "FTR-FRM-006"
+          "FTR-FRM-004"
         ],
         "enables": [],
         "conflicts_with": [],
@@ -3511,15 +3412,10 @@
         "tests/ts/run-runtime-suite.ts"
       ],
       "evidence": [
-        "node tools/tests/test_uikit_parity.mjs (DEMO_CONFORMANCE_OK solid/svelte/vue/react; 79/79 exports)",
-        "python3 tools/e2e/run-uikit-cli-suite.py --tls (UIKIT_CLI_ACCEPTANCE_PASS: 79 components, 10 overlays, 10 desktop/mobile companions, Motion Lab Tween/Spring/Transition/AnimatedPresence, app.reload, 5 PNG captures)",
-        "python3 tools/e2e/run-xvfb-e2e.py (live Xvfb Lavapipe solid & svelte)",
-        "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Chrome gpui_web WASM WebGL2 + xdotool clicks across solid/svelte/vue/react + 79-component uikit-showcase)",
-        "GitHub Actions Run 47558965029 (4 frameworks solid/svelte/vue/react + uikit parity verified live across all 6 platforms: XVFB_E2E_PASS, WEB_CHROME_E2E_PASS, XPLAT_E2E_PASS macOS/Windows, IOS_E2E_PASS, ANDROID_E2E_PASS)",
-        "GitHub Actions Run 47639392930 (5/5 jobs pass, 43/43 standardized cells across 6 platforms x 4 frameworks + UIKit recorded in benchmarks/results/standard-baseline.json)",
-        "GitHub Actions Runs 47661156251 & 47664606635 (Solid UIKit reactive parity 360/360/360/360 settings ops across all 4 frameworks; standalone uikit_theme_toggle 9/10/9/9 ops verified across 24/24 Release packages)"
+        "node tools/tests/test_uikit_parity.mjs (UI_KIT_EXPORTS_81_SOLID_OK & DEMO_CONFORMANCE_OK:solid)",
+        "npm run test:ts (TS_CONTRACT_AND_PARITY_PASS uikit_components=81 frameworks=[solid] + redux-fast-check-properties)"
       ],
-      "platforms": "Framework-neutral UI Kit source; runtime behavior requires the real GPUI Host Renderer and Host Input on the target platform."
+      "platforms": "Solid 2.0 UI Kit source verified across Node/TS contracts and GPUI Host Renderer."
     },
     {
       "id": "FTR-CAP-001",
@@ -4207,10 +4103,7 @@
         "related_to": [
           "FTR-DEV-005",
           "FTR-DEV-009",
-          "FTR-FRM-003",
           "FTR-FRM-004",
-          "FTR-FRM-005",
-          "FTR-FRM-006",
           "FTR-TST-008"
         ]
       },
@@ -4233,7 +4126,7 @@
       "evidence": [
         "U0-U5 verified: artifact manifests, reliable Full Reload, __cavettoHmrApply module updates preserving Redux state on Native GPUI & Chrome WASM Worker, and pause-escalation to Full Reload"
       ],
-      "platforms": "Full Reload and Module HMR are declared per target and framework adapter; cross-framework state preservation is not assumed."
+      "platforms": "Full Reload and Module HMR are declared per target on the Solid 2.0 runtime."
     },
     {
       "id": "FTR-TST-008",

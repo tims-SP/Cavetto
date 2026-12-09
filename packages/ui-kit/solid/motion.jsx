@@ -24,7 +24,7 @@ export function MotionGroup(props) {
   });
 
   return (
-    <MotionGroupContext.Provider value={groupId}>
+    <MotionGroupContext value={groupId}>
       <panel
         id={props.id}
         motionGroup={groupId}
@@ -36,7 +36,7 @@ export function MotionGroup(props) {
       >
         {props.children}
       </panel>
-    </MotionGroupContext.Provider>
+    </MotionGroupContext>
   );
 }
 
@@ -117,14 +117,14 @@ export function Animated(props) {
     lastVal = target;
   };
 
-  createEffect(() => {
-    const _prop = props.channel || props.prop || "opacity";
-    const _target = props.value ?? props.to ?? 1;
-    const _action = props.action;
-    if (nodeRef) {
-      emitForNode(nodeRef, props.from ?? lastVal);
+  createEffect(
+    () => [props.channel || props.prop || "opacity", props.value ?? props.to ?? 1, props.action],
+    () => {
+      if (nodeRef) {
+        emitForNode(nodeRef, props.from ?? lastVal);
+      }
     }
-  });
+  );
 
   return (
     <panel

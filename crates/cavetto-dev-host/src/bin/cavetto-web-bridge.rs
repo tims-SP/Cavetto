@@ -749,9 +749,7 @@ fn bundle_label_for_name(name: &str) -> String {
     match name {
         "uikit-showcase.debug.js" => "UIKit Showcase (81)".to_string(),
         "settings-solid.debug.js" => "Settings Solid".to_string(),
-        "settings-svelte.debug.js" => "Settings Svelte".to_string(),
-        "settings-vue.debug.js" => "Settings Vue".to_string(),
-        "settings-react.debug.js" => "Settings React".to_string(),
+        "settings-redux.debug.js" => "Settings Redux".to_string(),
         other => other.trim_end_matches(".debug.js").trim_end_matches(".js").to_string(),
     }
 }
@@ -901,10 +899,7 @@ async fn handle_web_conn(
                 "uikit-showcase.debug.js" => (0, s.to_string()),
                 "settings-solid.debug.js" => (1, s.to_string()),
                 "settings-redux.debug.js" => (2, s.to_string()),
-                "settings-svelte.debug.js" => (3, s.to_string()),
-                "settings-vue.debug.js" => (4, s.to_string()),
-                "settings-react.debug.js" => (5, s.to_string()),
-                _ => (6, s.to_string()),
+                _ => (3, s.to_string()),
             };
             key(a).cmp(&key(b))
         });

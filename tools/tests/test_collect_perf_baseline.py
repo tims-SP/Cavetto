@@ -57,14 +57,14 @@ def make_cell(os_name: str, fw: str, uikit_ops: int = 9, update_ops: int = 100, 
 
 
 class TestCollectPerfBaseline(unittest.TestCase):
-    def test_validates_all_24_cells_and_renders_markdown(self):
+    def test_validates_all_6_platform_cells_and_renders_markdown(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             for plat in cpb.EXPECTED_PLATFORMS:
                 for fw in cpb.EXPECTED_FRAMEWORKS:
                     (d / f"{plat}-{fw}.json").write_text(json.dumps(make_cell(plat, fw)), encoding="utf-8")
             cells = cpb.load_cells([d], cpb.EXPECTED_PLATFORMS)
-            self.assertEqual(len(cells), 24)
+            self.assertEqual(len(cells), 6)
             md = cpb.render_markdown({
                 "schema": "cavetto-perf-baseline/v1",
                 "commit_sha": "abc",
@@ -74,7 +74,7 @@ class TestCollectPerfBaseline(unittest.TestCase):
                 "warnings": [],
                 "violations": [],
             })
-            self.assertIn("24-Package", md)
+            self.assertIn("Solid 2.0", md)
             self.assertIn("create_1k", md)
 
     def test_rejects_silent_uikit_or_non_null_t4(self):
@@ -92,10 +92,10 @@ class TestCollectPerfBaseline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             base_path = d / "perf-baseline.json"
-            base_cells = [make_cell("linux", fw) for fw in cpb.EXPECTED_FRAMEWORKS]
+            base_cells = [make_cell(plat, "solid") for plat in ("linux", "macos")]
             base_path.write_text(json.dumps({"cells": base_cells}), encoding="utf-8")
 
-            curr = [make_cell("linux", fw) for fw in cpb.EXPECTED_FRAMEWORKS]
+            curr = [make_cell(plat, "solid") for plat in ("linux", "macos")]
             # +35% jitter -> warning only
             curr[0]["cases"][0]["js_scene"]["p50_us"] = 2700
             # +8% package bloat -> hard violation

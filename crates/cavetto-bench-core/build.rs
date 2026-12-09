@@ -5,9 +5,6 @@ use std::path::PathBuf;
 fn selected_framework() -> &'static str {
     let flags = [
         ("CARGO_FEATURE_FW_SOLID", "solid"),
-        ("CARGO_FEATURE_FW_SVELTE", "svelte"),
-        ("CARGO_FEATURE_FW_VUE", "vue"),
-        ("CARGO_FEATURE_FW_REACT", "react"),
     ];
     let active: Vec<&'static str> = flags
         .into_iter()

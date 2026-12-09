@@ -423,7 +423,8 @@ globalThis.__cavettoHmrApply = function (moduleId, codeRevision) {
   }
   b.revision += 1;
   const res = b.accept({ codeRevision, moduleRevision: b.revision, cleanupData });
-  flush();
+  if (typeof globalThis.__cavettoTick === "function") globalThis.__cavettoTick();
+  else flush();
   return {
     ok: true,
     moduleId: b.moduleId,
@@ -478,7 +479,8 @@ globalThis.__cavettoEditProvider = function (providerIdOrJson, field, valueJson)
   if (!p || !p.write) throw Error("provider not writable: " + pid);
   const decoded = typeof val === "string" ? (() => { try { return JSON.parse(val); } catch { return val; } })() : val;
   const readback = p.write(String(fld), decoded);
-  flush();
+  if (typeof globalThis.__cavettoTick === "function") globalThis.__cavettoTick();
+  else flush();
   return JSON.stringify({ provider_id: String(pid), field: String(fld), readback });
 };
 
@@ -501,7 +503,8 @@ globalThis.__cavettoDispatchStoreAction = function (storeIdOrJson, actionJson) {
   if (!st || !st.dispatch) throw Error("unknown debug store: " + sid);
   const action = typeof act === "string" ? JSON.parse(act) : act;
   const dispatched = st.dispatch(action);
-  flush();
+  if (typeof globalThis.__cavettoTick === "function") globalThis.__cavettoTick();
+  else flush();
   const state = st.getState ? st.getState() : null;
   return JSON.stringify({ store_id: String(sid), dispatched, state });
 };

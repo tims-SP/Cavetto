@@ -11,7 +11,7 @@ struct Args {
     /// Path to JS bundle (.js) or precompiled Hermes bytecode (.hbc)
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
-    /// Framework identifier ("solid", "svelte", "vue", "react")
+    /// Framework identifier ("solid")
     #[arg(long, default_value = "solid")]
     framework: String,
     /// Build profile ("debug", "dev", "release")

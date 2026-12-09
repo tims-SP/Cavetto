@@ -7,9 +7,6 @@ license = "MIT OR Apache-2.0"
 [features]
 default = []
 fw-solid = []
-fw-svelte = []
-fw-vue = []
-fw-react = []
 
 [dependencies]
 async-channel = "2"

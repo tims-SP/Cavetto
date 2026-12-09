@@ -14,13 +14,7 @@ const target = args.find((a) => a.startsWith("--target="))?.split("=")[1] || "ui
 const rebuildWasm = args.includes("--rebuild-wasm");
 const noWatch = args.includes("--no-watch");
 const tls = args.includes("--tls");
-const framework = target.includes("svelte")
-  ? "svelte"
-  : target.includes("vue")
-    ? "vue"
-    : target.includes("react")
-      ? "react"
-      : "solid";
+const framework = "solid";
 const bundlePath = `dist/${target}.debug.js`;
 const readyFile = path.resolve(".cavetto/runtime-ready.json");
 

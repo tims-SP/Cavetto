@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js";
+import { createSignal, flush as solidFlush, Show } from "solid-js";
 import { themes } from "../../packages/ui-kit/tokens.js";
 import {
   Alert,
@@ -70,11 +70,13 @@ export default function App() {
     if (injectFirstFault) {
       setSaveState("fault");
       setRetryCount((c) => c + 1);
+      solidFlush();
       syncInspector({ saveState: "fault" });
       return;
     }
     setSaveState("saved");
     if (isRetry) setRetryCount((c) => c + 1);
+    solidFlush();
     syncInspector({ saveState: "saved" });
   }
 
@@ -84,6 +86,7 @@ export default function App() {
       setCapStatus(res?.status || "invoked");
     }
     setAttachmentName("config-backup.json");
+    solidFlush();
     syncInspector({ attachmentName: "config-backup.json" });
   }
 
@@ -94,6 +97,7 @@ export default function App() {
     } else {
       setCapStatus("unsupported");
     }
+    solidFlush();
     syncInspector();
   }
 
@@ -102,6 +106,7 @@ export default function App() {
     else if (cmd === "theme") setTheme(arg);
     else if (cmd === "endpoint") setEndpoint(String(arg));
     else if (cmd === "reset_fault") { setSaveState("idle"); setRetryCount(0); }
+    solidFlush();
     syncInspector();
   };
 

@@ -9,9 +9,6 @@ from pathlib import Path
 
 BUNDLES = [
     ("solid", "dist/settings-solid.debug.js", "CAVETTO_DEV_SOLID_HBC"),
-    ("svelte", "dist/settings-svelte.debug.js", "CAVETTO_DEV_SVELTE_HBC"),
-    ("vue", "dist/settings-vue.debug.js", "CAVETTO_DEV_VUE_HBC"),
-    ("react", "dist/settings-react.debug.js", "CAVETTO_DEV_REACT_HBC"),
     ("uikit", "dist/uikit-showcase.debug.js", "CAVETTO_DEV_UIKIT_HBC"),
 ]
 

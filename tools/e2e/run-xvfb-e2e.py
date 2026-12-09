@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -191,11 +192,16 @@ def run_single(
                     None,
                 )
                 assert bp_fn_line is not None, f"Missing dispatchHostEvent in {bundle}"
+                fn_snippet = "\n".join(src_lines[bp_fn_line - 1 : min(len(src_lines), bp_fn_line + 15)])
+                list_m = re.search(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*Array\.isArray\(", fn_snippet)
+                stop_m = re.search(r"\blet\s+([A-Za-z_$][\w$]*)\s*=\s*false\b", fn_snippet)
+                list_var = list_m.group(1) if list_m else "list"
+                stop_var = stop_m.group(1) if stop_m else "stopped"
                 stop_bp_line = next(
                     (
                         idx + 1
                         for idx in range(bp_fn_line - 1, min(len(src_lines), bp_fn_line + 15))
-                        if "if (stopped || !ev)" in src_lines[idx]
+                        if f"if ({stop_var} || !ev)" in src_lines[idx]
                     ),
                     bp_fn_line + 4,
                 )
@@ -226,21 +232,21 @@ def run_single(
                 assert bp_pause is not None, "Timed out waiting for Native dispatchHostEvent breakpoint pause"
                 bp_pause_id = bp_pause["data"]["pause"]["pause_id"]
 
-                eval_read = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped")
+                eval_read = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", stop_var)
                 assert eval_read["ok"] and eval_read["data"]["eval"]["ok"] is True, f"native eval read failed: {eval_read}"
-                assert eval_read["data"]["eval"]["value"].get("value") is False, f"expected stopped===false: {eval_read}"
+                assert eval_read["data"]["eval"]["value"].get("value") is False, f"expected {stop_var}===false: {eval_read}"
 
-                eval_mut = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped = true")
+                eval_mut = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", f"{stop_var} = true")
                 assert eval_mut["ok"] and eval_mut["data"]["eval"]["ok"] is True, f"native eval mutate failed: {eval_mut}"
-                assert eval_mut["data"]["eval"]["value"].get("value") is True, f"expected stopped=true return: {eval_mut}"
+                assert eval_mut["data"]["eval"]["value"].get("value") is True, f"expected {stop_var}=true return: {eval_mut}"
 
-                eval_const_err = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "list = []")
+                eval_const_err = run_cli(cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", f"{list_var} = []")
                 assert eval_const_err["ok"] and eval_const_err["data"]["eval"]["ok"] is False, (
                     f"const reassignment must return eval.ok=false: {eval_const_err}"
                 )
 
                 eval_stale = run_cli_allow_fail(
-                    cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", "stopped", "--revision", "rev-stale"
+                    cli_bin, endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", stop_var, "--revision", "rev-stale"
                 )
                 assert eval_stale.get("ok") is False and (eval_stale.get("error") or {}).get("code") == "REVISION_MISMATCH", (
                     f"expected REVISION_MISMATCH on stale revision: {eval_stale}"
@@ -339,8 +345,8 @@ def main() -> int:
     parser.add_argument("--app-bin", default="target/debug/cavetto-dev-host")
     parser.add_argument("--cli-bin", default="target/debug/cavetto-dev")
     parser.add_argument("--bundle", default="dist/settings-solid.debug.js")
-    parser.add_argument("--framework", default="solid", choices=["solid", "svelte", "vue", "react", "uikit", "redux"])
-    parser.add_argument("--all", action="store_true", help="Run full 4-framework + UIKit + 4-framework reactive host bench")
+    parser.add_argument("--framework", default="solid", choices=["solid", "uikit", "redux"])
+    parser.add_argument("--all", action="store_true", help="Run full Solid 2.0 + Redux + UIKit + Solid reactive host bench")
     parser.add_argument("--mode", default="full", choices=["full", "bench"])
     parser.add_argument("--profile", default="debug")
     parser.add_argument("--tls", action="store_true")
@@ -354,7 +360,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if args.all:
-        for fw in ("solid", "svelte", "vue", "react"):
+        for fw in ("solid",):
             run_single(
                 args.app_bin,
                 args.cli_bin,

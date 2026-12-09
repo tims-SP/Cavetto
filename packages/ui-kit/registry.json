@@ -3,10 +3,7 @@
   "upstreamBaselinePin": "docs/ui-kit/baseline-pin.json",
   "tokensModule": "packages/ui-kit/tokens.js",
   "frameworks": {
-    "solid": "packages/ui-kit/solid/index.js",
-    "svelte": "packages/ui-kit/svelte/index.js",
-    "vue": "packages/ui-kit/vue/index.js",
-    "react": "packages/ui-kit/react/index.js"
+    "solid": "packages/ui-kit/solid/index.js"
   },
   "componentCount": 81,
   "components": [

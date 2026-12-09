@@ -7,7 +7,7 @@ const create=require(glue);
 const expected={count:256,start:40,theme:"light",renderedRows:48};
 (async()=>{
  fs.mkdirSync("results/hermes-web", {recursive:true});
- for(const f of ["svelte","solid"]){
+ for(const f of ["solid"]){
    const output=[],errors=[];
    const vm=await create({
      locateFile:n=>path.join(base,n),

@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-FRAMEWORKS = ("solid", "svelte", "vue", "react")
+FRAMEWORKS = ("solid",)
 WORKLOAD_MODULES = (
     ("b1_micro", "benchmarks/browser/b1_micro.js"),
     ("b2_matched_and_reorder", "benchmarks/browser/b2_matched_and_reorder.js"),
