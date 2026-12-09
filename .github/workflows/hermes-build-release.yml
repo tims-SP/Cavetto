@@ -13,38 +13,66 @@ on:
         default: hermes-d412d3bd8512-cavetto-v1
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  build-hermes-native-linux:
-    name: hermes-full-vm-linux-x86_64
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+  build-hermes-native-matrix:
+    name: hermes-full-vm-${{ matrix.rust_target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rust_target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            archive: hermes-vanilla-x86_64-unknown-linux-gnu.tar.gz
+          - rust_target: aarch64-apple-darwin
+            os: macos-15
+            archive: hermes-vanilla-aarch64-apple-darwin.tar.gz
+          - rust_target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: hermes-vanilla-x86_64-pc-windows-msvc.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Install CMake & Ninja
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.98.1'
+      - name: Install Linux CMake & Ninja
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 git
-      - name: Build Full Hermes VM from pinned facebook/hermes commit via cavetto-hermes-sys
+      - name: Build Full Hermes VM from pinned facebook/hermes commit & package receipt
         env:
           CAVETTO_HERMES_FROM_SOURCE: '1'
         run: |
-          set -euo pipefail
           python3 -c '
           import json
           s = json.load(open("tools/matrix_spec.json"))["hermes_engine"]
-          print("HERMES_COMMIT=" + s["source_commit"])
-          print("HERMES_HBC=" + str(s["bytecode_version"]))
-          ' >> "$GITHUB_ENV"
-          cargo test -p cavetto-hermes-sys --locked
+          assert s["vm_mode"] == "full" and s["bytecode_version"] == 99
+          '
+          cargo test -p cavetto-hermes-bridge --test conformance --locked
+      - name: Stage verifiable Cavetto Hermes tarball + sha256
+        shell: bash
+        run: |
+          set -euo pipefail
           mkdir -p dist/hermes-release
-          cp target/debug/build/cavetto-hermes-sys/*/out/hermes-source-install/cavetto-hermes-receipt.json dist/hermes-release/ || true
+          inst=$(find target -path "*/out/hermes-source-install/cavetto-hermes-receipt.json" | head -n 1 | xargs dirname)
+          test -n "$inst"
+          tar -czf "dist/hermes-release/${{ matrix.archive }}" -C "$inst" .
+          python3 -c '
+          import hashlib, json, pathlib
+          p = pathlib.Path("dist/hermes-release/${{ matrix.archive }}")
+          h = hashlib.sha256(p.read_bytes()).hexdigest()
+          pathlib.Path(str(p) + ".sha256").write_text(f"{h}  {p.name}\n", encoding="utf-8")
+          print(f"PACKAGED:{p.name}:{h}")
+          '
       - uses: actions/upload-artifact@v4
         with:
-          name: cavetto-hermes-linux-x86_64-receipt
+          name: cavetto-hermes-${{ matrix.rust_target }}
           path: dist/hermes-release/
-          if-no-files-found: ignore
+          retention-days: 30
 
   build-hermes-emscripten-web:
     name: hermes-full-vm-emscripten-web
@@ -62,8 +90,38 @@ jobs:
           test -s target/hermes-wasm/hermes.js
           test -s target/hermes-wasm/hermes.wasm
           test -s target/hermes-wasm/manifest.json
+          mkdir -p dist/hermes-web-release
+          tar -czf dist/hermes-web-release/cavetto-hermes-emscripten-wasm.tar.gz -C target/hermes-wasm .
+          cp target/hermes-wasm/manifest.json dist/hermes-web-release/
       - uses: actions/upload-artifact@v4
         with:
           name: cavetto-hermes-web-wasm
-          path: target/hermes-wasm/
+          path: dist/hermes-web-release/
           retention-days: 30
+
+  publish-hermes-release:
+    name: publish-cavetto-hermes-release
+    needs:
+      - build-hermes-native-matrix
+      - build-hermes-emscripten-web
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cavetto-hermes-*
+          path: dist/all-hermes-release
+          merge-multiple: true
+      - name: Publish verified Hermes archives to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.release_tag }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/all-hermes-release/* --clobber
+          else
+            gh release create "$tag" dist/all-hermes-release/* --title "Cavetto Hermes Full VM ($tag)" --notes "Reproducible pinned facebook/hermes Full VM archives, receipts, and Emscripten WASM."
+          fi

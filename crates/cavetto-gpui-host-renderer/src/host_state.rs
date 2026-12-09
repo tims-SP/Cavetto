@@ -5,6 +5,10 @@ use cavetto_motion::{
     ClockMode, LayoutSnapshot, MotionDomain, MotionPropertyChannel, MotionValue, RectValue,
     ReduceMotionPolicy, RendererCapabilities,
 };
+use cavetto_platform_core::{
+    ClockDomain, EnvironmentService, LocaleConfigSnapshot, ObservationFreshness,
+    ObservationProvenance, WindowDisplaySnapshot,
+};
 use cavetto_scene_mutation::contract::{
     extract_public_id, BoundsRect, EventPhase, HostEvent, MotionOp, TextRenderingModeProp,
 };
@@ -12,6 +16,7 @@ use cavetto_scene_mutation::Scene;
 use gpui::{Bounds, FocusHandle, Pixels, ScrollHandle};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -43,6 +48,7 @@ pub struct NodeHostEntry {
 pub struct HostStateTable {
     pub entries: BTreeMap<u64, NodeHostEntry>,
     pub motion_domain: MotionDomain,
+    pub environment: Arc<EnvironmentService>,
     pub element_id_by_node: BTreeMap<u64, String>,
     pub node_id_by_element: BTreeMap<String, u64>,
     pub pointer_capture_node: Option<u64>,
@@ -61,9 +67,14 @@ pub struct HostStateTable {
 
 impl HostStateTable {
     pub fn new() -> Self {
+        Self::with_environment(Arc::new(EnvironmentService::default()))
+    }
+
+    pub fn with_environment(environment: Arc<EnvironmentService>) -> Self {
         Self {
             entries: BTreeMap::new(),
             motion_domain: MotionDomain::new(RendererCapabilities::zed_v1_30_2()),
+            environment,
             element_id_by_node: BTreeMap::new(),
             node_id_by_element: BTreeMap::new(),
             pointer_capture_node: None,
@@ -79,6 +90,65 @@ impl HostStateTable {
             event_seq: 0,
             last_scene_revision: 0,
         }
+    }
+
+    pub fn publish_window_environment(
+        &mut self,
+        scale_factor: f64,
+        safe_area_insets_px: [f64; 4],
+        refresh_rate_hz: Option<f64>,
+        os_reduced_motion: Option<bool>,
+    ) -> u64 {
+        let now_ns = Instant::now()
+            .saturating_duration_since(self.epoch_start)
+            .as_nanos() as u64;
+        let win_snap = WindowDisplaySnapshot {
+            coordinate_space: "gpui_logical_px".into(),
+            scale_factor,
+            safe_area_insets_px,
+            refresh_rate_hz,
+            hdr_capable: None,
+        };
+        self.environment.commit_snapshot(
+            "window.display",
+            ObservationProvenance {
+                provider_id: format!("gpui.window.{}", std::env::consts::OS),
+                source_api: "gpui_window".into(),
+                scope: "window:primary".into(),
+                observed_monotonic_ns: Some(now_ns),
+                clock_domain: ClockDomain::MonotonicHost,
+                revision: 0,
+                freshness: ObservationFreshness::Current,
+                api_version: Some("zed-v1.30.2".into()),
+                detail: None,
+            },
+            serde_json::to_value(win_snap).unwrap_or(serde_json::Value::Null),
+        );
+        if let Some(rm) = os_reduced_motion {
+            let locale = LocaleConfigSnapshot {
+                locale_tag: "en-US".into(),
+                color_scheme: "system".into(),
+                reduced_motion: Some(rm),
+                time_zone: None,
+            };
+            self.environment.commit_snapshot(
+                "locale.config",
+                ObservationProvenance {
+                    provider_id: format!("gpui.locale.{}", std::env::consts::OS),
+                    source_api: "gpui_app_accessibility".into(),
+                    scope: "host:locale".into(),
+                    observed_monotonic_ns: Some(now_ns),
+                    clock_domain: ClockDomain::MonotonicHost,
+                    revision: 0,
+                    freshness: ObservationFreshness::Current,
+                    api_version: Some("zed-v1.30.2".into()),
+                    detail: None,
+                },
+                serde_json::to_value(locale).unwrap_or(serde_json::Value::Null),
+            );
+        }
+        self.motion_domain
+            .sync_environment_service(&self.environment, self.reduce_motion_override)
     }
 
     pub fn ensure_entry(&mut self, node_id: u64, cx: &mut gpui::App) -> &mut NodeHostEntry {
@@ -144,7 +214,35 @@ impl HostStateTable {
             }
         }
 
-        self.reduce_motion = self.reduce_motion_override.unwrap_or_else(|| cx.reduce_motion());
+        let os_reduce_motion = cx.reduce_motion();
+        let next_rm = self.reduce_motion_override.unwrap_or(os_reduce_motion);
+        if next_rm != self.reduce_motion || self.environment.snapshot("locale.config").is_none() {
+            let now_ns = now.saturating_duration_since(self.epoch_start).as_nanos() as u64;
+            let locale = LocaleConfigSnapshot {
+                locale_tag: "en-US".into(),
+                color_scheme: "system".into(),
+                reduced_motion: Some(os_reduce_motion),
+                time_zone: None,
+            };
+            self.environment.commit_snapshot(
+                "locale.config",
+                ObservationProvenance {
+                    provider_id: format!("gpui.locale.{}", std::env::consts::OS),
+                    source_api: "gpui_app_accessibility".into(),
+                    scope: "host:locale".into(),
+                    observed_monotonic_ns: Some(now_ns),
+                    clock_domain: ClockDomain::MonotonicHost,
+                    revision: 0,
+                    freshness: ObservationFreshness::Current,
+                    api_version: Some("zed-v1.30.2".into()),
+                    detail: None,
+                },
+                serde_json::to_value(locale).unwrap_or(serde_json::Value::Null),
+            );
+        }
+        self.reduce_motion = next_rm;
+        self.motion_domain
+            .sync_environment_service(&self.environment, self.reduce_motion_override);
         self.motion_domain.set_reduce_motion(ReduceMotionPolicy {
             enabled: self.reduce_motion,
             crossfade_max_ms: 140,
@@ -557,5 +655,13 @@ mod tests {
             MotionValue::Scalar { value } => assert!(value > 110.0 && value < 260.0),
             _ => unreachable!(),
         }
+
+        let env_rev = hs.publish_window_environment(2.0, [48.0, 0.0, 34.0, 0.0], Some(120.0), Some(true));
+        assert_eq!(env_rev, 2);
+        assert_eq!(hs.motion_domain.environment_revision, 2);
+        assert_eq!(hs.motion_domain.display_scale_factor, 2.0);
+        assert!(hs.motion_domain.reduce_motion.enabled);
+        assert_eq!(hs.motion_domain.snapshot().environment_revision, 2);
+        assert!(hs.motion_domain.active_count() > 0);
     }
 }

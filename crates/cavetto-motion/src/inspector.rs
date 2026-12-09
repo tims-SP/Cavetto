@@ -57,6 +57,8 @@ pub struct MotionSnapshot {
     pub frame_index: u64,
     pub clock_mode: ClockMode,
     pub reduce_motion_enabled: bool,
+    #[serde(default)]
+    pub environment_revision: u64,
     pub active_track_count: usize,
     pub tracks: Vec<TrackSnapshotView>,
     pub resolved_values: Vec<ResolvedChannelView>,
@@ -121,6 +123,7 @@ pub enum TraceEventKind {
     ScrollUpdated,
     DiagnosticEmitted,
     ClockStepped,
+    EnvironmentSynced,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

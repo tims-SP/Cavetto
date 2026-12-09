@@ -217,4 +217,58 @@ mod tests {
             .unwrap();
         assert!(!perms.is_handle_active(&handle));
     }
+
+    #[test]
+    fn decomposed_non_linux_hosts_expose_providers_environment_and_os_readiness() {
+        use cavetto_platform_core::{AuthorizationState, DeploymentReadiness, DomainResolution};
+
+        let dir = TempDir::new().unwrap();
+        let c = ctx();
+
+        let mac_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let mac = MacosHostBackend::new(dir.path().join("mac2"), mac_perms).unwrap();
+        assert_eq!(mac.runtime_reports().len(), 12);
+        assert_eq!(
+            mac.registry().resolve_feature("os.health", "os.health"),
+            DomainResolution::Selected {
+                provider_id: "macos.os.health".into(),
+                implementation: "macos-darwin-sysctl".into(),
+            }
+        );
+        mac.invoke(&c, "os.health", "probe", &json!({})).unwrap();
+        assert_eq!(mac.environment().snapshot("os.health").unwrap().domain_revision, 1);
+
+        let win_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let win = WindowsHostBackend::new(dir.path().join("win2"), win_perms).unwrap();
+        assert_eq!(win.runtime_reports().len(), 12);
+        win.invoke(&c, "os.health", "probe", &json!({})).unwrap();
+        assert_eq!(win.environment().snapshot("os.health").unwrap().domain_revision, 1);
+
+        let ios_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let ios = TargetProfileHostBackend::for_target("ios", dir.path().join("ios2"), ios_perms).unwrap();
+        let ios_obs = ios.sync_os_permissions(&c, "device.nfc").unwrap();
+        assert_eq!(ios_obs.os_state, AuthorizationState::Restricted);
+        assert!(matches!(
+            ios_obs.deployment,
+            DeploymentReadiness::MissingDeclaration { .. }
+        ));
+
+        let android_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let android =
+            TargetProfileHostBackend::for_target("android", dir.path().join("and2"), android_perms).unwrap();
+        let and_obs = android.sync_os_permissions(&c, "media.camera").unwrap();
+        assert_eq!(and_obs.os_state, AuthorizationState::PromptRequired);
+        assert!(matches!(
+            and_obs.deployment,
+            DeploymentReadiness::MissingDeclaration { .. }
+        ));
+
+        let web_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let web = TargetProfileHostBackend::for_target("web", dir.path().join("web2"), web_perms).unwrap();
+        let web_obs = web.sync_os_permissions(&c, "device.nfc").unwrap();
+        assert!(matches!(
+            web_obs.deployment,
+            DeploymentReadiness::RestrictedByPolicy { .. }
+        ));
+    }
 }

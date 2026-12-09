@@ -25,6 +25,7 @@ use crate::value::{
     validate_path_topology, CapabilityStatus, MotionPropertyChannel, MotionValue, RectValue,
     RendererCapabilities,
 };
+use cavetto_platform_core::{EnvironmentService, LocaleConfigSnapshot, WindowDisplaySnapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -543,6 +544,8 @@ pub struct MotionDomain {
     pub capabilities: RendererCapabilities,
     pub clock: MotionClock,
     pub reduce_motion: ReduceMotionPolicy,
+    pub environment_revision: u64,
+    pub display_scale_factor: f64,
     pub identities: BTreeMap<String, MotionIdentity>,
     pub tracks: BTreeMap<String, RuntimeTrack>,
     pub groups: BTreeMap<String, CompositionNode>,
@@ -570,6 +573,8 @@ impl MotionDomain {
             capabilities,
             clock: MotionClock::default(),
             reduce_motion: ReduceMotionPolicy::default(),
+            environment_revision: 0,
+            display_scale_factor: 1.0,
             identities: BTreeMap::new(),
             tracks: BTreeMap::new(),
             groups: BTreeMap::new(),
@@ -588,6 +593,53 @@ impl MotionDomain {
 
     pub fn set_reduce_motion(&mut self, policy: ReduceMotionPolicy) {
         self.reduce_motion = policy;
+    }
+
+    /// Consumes atomic Platform EnvironmentService revisions without interrupting active motion tracks.
+    pub fn sync_environment_service(
+        &mut self,
+        env: &EnvironmentService,
+        reduce_motion_override: Option<bool>,
+    ) -> u64 {
+        let host_rev = env.host_revision();
+        if host_rev <= self.environment_revision {
+            if let Some(ov) = reduce_motion_override {
+                self.reduce_motion.enabled = ov;
+            }
+            return self.environment_revision;
+        }
+        if let Some(locale) = env.snapshot_as::<LocaleConfigSnapshot>("locale.config") {
+            if let Some(rm) = locale.reduced_motion {
+                self.reduce_motion.enabled = reduce_motion_override.unwrap_or(rm);
+            }
+        } else if let Some(ov) = reduce_motion_override {
+            self.reduce_motion.enabled = ov;
+        }
+        if let Some(win) = env.snapshot_as::<WindowDisplaySnapshot>("window.display") {
+            if win.scale_factor.is_finite() && win.scale_factor > 0.0 {
+                self.display_scale_factor = win.scale_factor;
+            }
+        }
+        self.environment_revision = host_rev;
+        self.trace.push(MotionTraceEvent {
+            seq: 0,
+            timestamp_us: self.clock.now_us,
+            frame_index: self.clock.frame_index,
+            kind: TraceEventKind::EnvironmentSynced,
+            track_id: None,
+            element_id: None,
+            channel: None,
+            state: None,
+            value: None,
+            velocity: vec![],
+            interruption_policy: None,
+            capability: None,
+            message: Some(format!(
+                "env_rev={} reduce_motion={} scale_factor={:.2}",
+                host_rev, self.reduce_motion.enabled, self.display_scale_factor
+            )),
+        });
+        host_rev
     }
 
     pub fn register_identity(&mut self, identity: MotionIdentity) {
@@ -1456,6 +1508,7 @@ impl MotionDomain {
             frame_index: self.clock.frame_index,
             clock_mode: self.clock.mode,
             reduce_motion_enabled: self.reduce_motion.enabled,
+            environment_revision: self.environment_revision,
             active_track_count: self.active_count(),
             tracks: self
                 .tracks

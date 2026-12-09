@@ -920,6 +920,7 @@ dependencies = [
  "cavetto-capability-gateway",
  "cavetto-evidence-store",
  "cavetto-motion",
+ "cavetto-platform-core",
  "cavetto-scene-mutation",
  "chrono",
  "parking_lot",
@@ -967,6 +968,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cavetto-motion",
+ "cavetto-platform-core",
  "cavetto-scene-mutation",
  "gpui",
  "parking_lot",
@@ -1019,6 +1021,7 @@ dependencies = [
 name = "cavetto-motion"
 version = "0.1.0"
 dependencies = [
+ "cavetto-platform-core",
  "serde",
 ]
 

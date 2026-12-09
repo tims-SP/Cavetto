@@ -1,3 +1,4 @@
+#include "cavetto_hermes_common.hpp"
 #include <emscripten.h>
 #include <emscripten/heap.h>
 #include <hermes/Public/RuntimeConfig.h>
@@ -29,42 +30,8 @@ using namespace facebook;
 
 namespace {
 
-class OwnedBytes final : public jsi::Buffer {
- public:
-  explicit OwnedBytes(std::vector<uint8_t> bytes) : bytes_(std::move(bytes)) {}
-  size_t size() const override { return bytes_.size(); }
-  const uint8_t *data() const override { return bytes_.data(); }
-
- private:
-  std::vector<uint8_t> bytes_;
-};
-
-std::string json_escape(const std::string &s) {
-  std::string out;
-  out.reserve(s.size() + 8);
-  out.push_back('"');
-  for (unsigned char c : s) {
-    switch (c) {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\b': out += "\\b"; break;
-      case '\f': out += "\\f"; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
-      default:
-        if (c < 0x20) {
-          char buf[8];
-          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-          out += buf;
-        } else {
-          out.push_back(static_cast<char>(c));
-        }
-    }
-  }
-  out.push_back('"');
-  return out;
-}
+using cavetto_hermes::OwnedBytes;
+using cavetto_hermes::json_escape;
 
 double now_us() {
   return emscripten_get_now() * 1000.0;
@@ -634,22 +601,8 @@ int32_t cavetto_hermes_wasm_create(
     uint32_t max_heap_mb,
     int32_t enable_eval,
     int32_t isolated) {
-  auto builder = ::hermes::vm::RuntimeConfig::Builder()
-                     .withEnableEval(enable_eval != 0)
-                     .withMicrotaskQueue(true)
-                     .withAsyncBreakCheckInEval(true)
-                     .withES6BlockScoping(true);
-  if (init_heap_mb > 0 || max_heap_mb > 0) {
-    auto gc_builder = ::hermes::vm::GCConfig::Builder();
-    if (init_heap_mb > 0) {
-      gc_builder.withInitHeapSize(static_cast<::hermes::vm::gcheapsize_t>(init_heap_mb) * 1024u * 1024u);
-    }
-    if (max_heap_mb > 0) {
-      gc_builder.withMaxHeapSize(static_cast<::hermes::vm::gcheapsize_t>(max_heap_mb) * 1024u * 1024u);
-    }
-    builder.withGCConfig(gc_builder.build());
-  }
-  auto runtime = facebook::hermes::makeHermesRuntimeNoThrow(builder.build());
+  auto runtime = facebook::hermes::makeHermesRuntimeNoThrow(
+      cavetto_hermes::build_runtime_config(init_heap_mb, max_heap_mb, enable_eval != 0));
   if (!runtime) {
     return -1;
   }
@@ -685,18 +638,15 @@ const char *cavetto_hermes_wasm_eval_hbc(int32_t handle, const uint8_t *bytes, i
   if (!slot || !slot->runtime || !bytes || len <= 0) {
     return set_scratch(R"({"ok":false,"failure_kind":"invalid_args","error":"invalid vm handle or empty HBC"})");
   }
-  if (len < 12) {
-    return set_scratch(R"({"ok":false,"failure_kind":"invalid_hbc","error":"HBC buffer shorter than header"})");
-  }
-  const uint32_t version = static_cast<uint32_t>(bytes[8]) |
-                           (static_cast<uint32_t>(bytes[9]) << 8) |
-                           (static_cast<uint32_t>(bytes[10]) << 16) |
-                           (static_cast<uint32_t>(bytes[11]) << 24);
-  const bool valid_magic = (bytes[0] == 0xc6 && bytes[1] == 0x1f && bytes[2] == 0xbc && bytes[3] == 0x03);
-  if (!valid_magic || version != 99) {
+  uint32_t version = 0;
+  std::string hbc_err;
+  if (!cavetto_hermes::validate_hbc_v99(bytes, static_cast<size_t>(len), &version, &hbc_err)) {
+    if (static_cast<size_t>(len) < 12) {
+      return set_scratch(R"({"ok":false,"failure_kind":"invalid_hbc","error":"HBC buffer shorter than header"})");
+    }
     std::ostringstream os;
     os << "{\"ok\":false,\"failure_kind\":\"bytecode_version_mismatch\",\"bytecode_version\":" << version
-       << ",\"error\":\"Expected HBC v99 magic c61fbc03\"}";
+       << ",\"error\":" << json_escape(hbc_err) << "}";
     return set_scratch(os.str());
   }
 

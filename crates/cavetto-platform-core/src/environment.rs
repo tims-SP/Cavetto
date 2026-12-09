@@ -255,6 +255,11 @@ impl EnvironmentService {
         self.inner.read().snapshots.get(domain_id).cloned()
     }
 
+    pub fn snapshot_as<T: serde::de::DeserializeOwned>(&self, domain_id: &str) -> Option<T> {
+        self.snapshot(domain_id)
+            .and_then(|snap| serde_json::from_value(snap.payload).ok())
+    }
+
     /// Race-free snapshot + event cursor baseline for subscribers.
     pub fn subscribe_from_snapshot(&self, domain_id: &str) -> (Option<DomainSnapshot>, u64) {
         let g = self.inner.read();
