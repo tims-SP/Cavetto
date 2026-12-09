@@ -290,7 +290,7 @@ function hasPendingTelemetry() {
     pendingHostErrors.length > 0 ||
     Boolean(pendingDebuggerPause) ||
     pendingDebuggerCleared ||
-    needSceneReset ||
+    (needSceneReset && bridgeBatchQueue.length > 0) ||
     latestFrameSeq !== lastSentFrameSeq
   );
 }
@@ -307,8 +307,10 @@ async function doPushTelemetryOnce() {
   const batches = bridgeBatchQueue.splice(0, bridgeBatchQueue.length);
   const hostEvents = pendingHostEvents.splice(0, pendingHostEvents.length);
   const hostErrors = pendingHostErrors.splice(0, pendingHostErrors.length);
-  const resetScene = needSceneReset;
-  needSceneReset = false;
+  const resetScene = needSceneReset && batches.length > 0;
+  if (resetScene) {
+    needSceneReset = false;
+  }
   const debuggerPause = pendingDebuggerPause;
   pendingDebuggerPause = null;
   const debuggerCleared = pendingDebuggerCleared;
@@ -1387,6 +1389,8 @@ async function handleBridgeCommand(cmd) {
 }
 
 async function main() {
+  latestBrowserReports.pageBootId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  latestBrowserReports.workerBooted = false;
   await initWasm();
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800);
 
@@ -1399,6 +1403,7 @@ async function main() {
   latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
 
   await sleep(150);
+  latestBrowserReports.workerBooted = true;
   updatePreviewHud();
   await pushTelemetryNow();
 

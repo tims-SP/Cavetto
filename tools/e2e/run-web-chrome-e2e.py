@@ -478,17 +478,22 @@ def verify_single_target(
                 )
                 assert w_res.get("ok") and w_res["data"]["persisted"] is True, f"write_db5_marker failed: {w_res}"
 
-                prev_tel = http_json(f"{web_url}bridge/state")["telemetryCount"]
+                st_pre_reload = http_json(f"{web_url}bridge/state")
+                prev_tel = st_pre_reload["telemetryCount"]
+                prev_boot_id = (st_pre_reload.get("browserReports") or {}).get("pageBootId")
                 rel_pg = http_json(f"{web_url}bridge/queue-cmd", {"cmd_type": "reload_page", "payload": {}})
                 assert rel_pg.get("ok"), f"reload_page failed: {rel_pg}"
 
                 for _ in range(100):
                     st_after = http_json(f"{web_url}bridge/state")
-                    probe_after = (st_after.get("browserReports") or {}).get("db5Probe") or {}
+                    reports_after = st_after.get("browserReports") or {}
+                    probe_after = reports_after.get("db5Probe") or {}
                     prior_opfs = probe_after.get("priorOpfs") or {}
                     prior_idb = probe_after.get("priorIdb") or {}
                     if (
                         st_after.get("telemetryCount", 0) > prev_tel
+                        and reports_after.get("pageBootId") not in (None, prev_boot_id)
+                        and reports_after.get("workerBooted") is True
                         and prior_opfs.get("marker") == marker_val
                         and prior_idb.get("marker") == marker_val
                         and st_after.get("nodeCount", 0) >= 5
