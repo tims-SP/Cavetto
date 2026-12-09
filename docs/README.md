@@ -91,7 +91,7 @@ Retained in [`archive/`](archive) for historical context only; do not implement 
 | [`brand/color-system.md`](brand/color-system.md) | Retained six-color brand palette |
 | [`brand/brand-usage.md`](brand/brand-usage.md) | Brand use across platform products and independent applications |
 | [`brand/apple-app-icons.md`](brand/apple-app-icons.md) | Apple app icon requirements and current Cavetto artwork handoff |
-| [`../assets/brand/cavetto/`](../assets/brand/cavetto) | Editable SVG masters and preview assets |
+| [`../assets/brand/cavetto/`](../assets/brand/cavetto/) | Editable SVG masters and preview assets |
 
 ## 7. Cavetto Design System
 
@@ -101,13 +101,13 @@ Retained in [`archive/`](archive) for historical context only; do not implement 
 - [Semantic Tokens & Scales (P1)](design-system/TOKENS.md)
 - [Interaction Model & Minimal Focus Contract (P2)](design-system/INTERACTION_MODEL.md)
 
-The Design System defines Cavetto's product design philosophy and, in subsequent phases, its own visual language, platform interaction adaptation, motion rules, component guidelines, and cross-platform validation. It consumes the existing brand assets and governs the visual language implemented by the Cavetto UI Kit; it does not create a second UI runtime.
+The Design System defines Cavetto's product design philosophy and, in subsequent phases, its own visual language, platform interaction adaptation, motion rules, component guidelines, and cross-platform validation. It consumes the existing brand assets and governs the design direction implemented by the Cavetto UI Kit; it does not create a second UI runtime.
 
 ## 8. Cavetto UI Kit & shadcn Adaptation
 
 - [Cavetto UI Kit architecture](ui-kit/README.md)
 - [shadcn/ui upstream baseline and provenance](ui-kit/UPSTREAM_BASELINE.md)
-- [Original-to-Cavetto adaptation contract](ui-kit/ADAPTATION_CONTRACT.md)
+- [Original-to-Cavetto component adaptation contract](ui-kit/ADAPTATION_CONTRACT.md)
 - [Cavetto Native UI Primitive requirements](ui-kit/NATIVE_PRIMITIVES.md)
 - [Component catalog and adaptation queue](ui-kit/COMPONENT_CATALOG.md)
 - [Implementation plan and acceptance gates](ui-kit/IMPLEMENTATION_PLAN.md)
