@@ -1,0 +1,69 @@
+name: Cavetto Hermes Engine Build & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish verified Cavetto Hermes archives as a GitHub Release
+        type: boolean
+        default: false
+      release_tag:
+        description: Release tag when publish_release=true
+        type: string
+        default: hermes-d412d3bd8512-cavetto-v1
+
+permissions:
+  contents: read
+
+jobs:
+  build-hermes-native-linux:
+    name: hermes-full-vm-linux-x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CMake & Ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 git
+      - name: Build Full Hermes VM from pinned facebook/hermes commit via cavetto-hermes-sys
+        env:
+          CAVETTO_HERMES_FROM_SOURCE: '1'
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import json
+          s = json.load(open("tools/matrix_spec.json"))["hermes_engine"]
+          print("HERMES_COMMIT=" + s["source_commit"])
+          print("HERMES_HBC=" + str(s["bytecode_version"]))
+          ' >> "$GITHUB_ENV"
+          cargo test -p cavetto-hermes-sys --locked
+          mkdir -p dist/hermes-release
+          cp target/debug/build/cavetto-hermes-sys/*/out/hermes-source-install/cavetto-hermes-receipt.json dist/hermes-release/ || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cavetto-hermes-linux-x86_64-receipt
+          path: dist/hermes-release/
+          if-no-files-found: ignore
+
+  build-hermes-emscripten-web:
+    name: hermes-full-vm-emscripten-web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.74'
+      - name: Build pinned Full Hermes Emscripten WASM & provenance manifest
+        run: |
+          set -euo pipefail
+          python3 tools/bench/build_hermes_wasm.py --out-dir target/hermes-wasm
+          test -s target/hermes-wasm/hermes.js
+          test -s target/hermes-wasm/hermes.wasm
+          test -s target/hermes-wasm/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cavetto-hermes-web-wasm
+          path: target/hermes-wasm/
+          retention-days: 30

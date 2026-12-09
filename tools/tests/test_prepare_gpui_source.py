@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Tests for tools/prepare_gpui_source.py and tools/upstream/gpui.toml (G0)."""
+from __future__ import annotations
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS_DIR = Path(__file__).resolve().parent.parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import prepare_gpui_source as pgs
+
+REPO_ROOT = TOOLS_DIR.parent
+
+
+def _init_git_tree(root: Path, files: dict[str, str]) -> str:
+    for rel, content in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+    subprocess.check_call(["git", "-C", str(root), "init"], stdout=subprocess.DEVNULL)
+    subprocess.check_call(
+        ["git", "-C", str(root), "config", "user.email", "test@cavetto.local"],
+        stdout=subprocess.DEVNULL,
+    )
+    subprocess.check_call(
+        ["git", "-C", str(root), "config", "user.name", "Cavetto Test"],
+        stdout=subprocess.DEVNULL,
+    )
+    subprocess.check_call(["git", "-C", str(root), "add", "."], stdout=subprocess.DEVNULL)
+    subprocess.check_call(
+        ["git", "-C", str(root), "commit", "-m", "synthetic zed tree"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+
+
+def _synthetic_zed_files() -> dict[str, str]:
+    return {
+        "crates/gpui_wgpu/src/wgpu_context.rs": """    #[cfg(not(target_family = "wasm"))]
+    pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
+        wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+            flags: wgpu::InstanceFlags::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            display,
+        })
+    }
+            if reject_software && info.device_type == wgpu::DeviceType::Cpu {
+                log::info!(
+                    "Skipping software renderer: {} ({:?})",
+                    info.name,
+                    info.backend
+                );
+                continue;
+            }
+        #[cfg(not(target_family = "wasm"))]
+        let required_limits = wgpu::Limits::downlevel_defaults()
+            .using_resolution(adapter.limits())
+            .using_alignment(adapter.limits());
+        #[cfg(target_family = "wasm")]
+        if adapter.get_info().backend == wgpu::Backend::Gl
+    pub fn uses_webgl_instance_data(&self) -> bool {
+        matches!(self.backend, WgpuBackend::Gl) && cfg!(target_family = "wasm")
+    }
+""",
+        "crates/gpui_wgpu/src/wgpu_renderer.rs": """    #[cfg(not(target_family = "wasm"))]
+    pub fn new<W>(
+        gpu_context: GpuContext,
+        window: &W,
+        config: WgpuSurfaceConfig,
+        compositor_gpu: Option<CompositorGpuHint>,
+    ) -> anyhow::Result<Self>
+    where
+        W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
+    {
+        let window_handle = window
+            .window_handle()
+            .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
+
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            // Fall back to the display handle already provided via InstanceDescriptor::display.
+            raw_display_handle: None,
+            raw_window_handle: window_handle.as_raw(),
+        };
+
+        // Use the existing context's instance if available, otherwise create a new one.
+        // The surface must be created with the same instance that will be used for
+        // adapter selection, otherwise wgpu will panic.
+        let instance = gpu_context
+            .borrow()
+            .as_ref()
+            .map(|ctx| ctx.instance.clone())
+            .unwrap_or_else(|| WgpuContext::instance(Some(Box::new(window.clone()))));
+""",
+        "crates/gpui_platform/Cargo.toml": """[target.'cfg(target_os = "ios")'.dependencies]
+gpui_ios = { workspace = true }
+""",
+        "crates/gpui_platform/src/gpui_platform.rs": """        target_os = "ios" => gpui_ios::current_platform(headless),
+""",
+        "crates/gpui_macos/src/window.rs": """let metal_frames = MetalFrameSource::is_available().then(Rc::<MetalFrames>::default);
+""",
+    }
+
+
+def _write_temp_manifest(path: Path, commit: str) -> None:
+    path.write_text(
+        f'''schema = "cavetto-upstream-gpui-manifest/v1"
+repository = "https://github.com/zed-industries/zed"
+tag = "v1.30.2"
+commit = "{commit}"
+checkout_dir = ".zed-source"
+
+[profiles]
+base = []
+android = ["android"]
+macos-ci = ["macos-ci"]
+
+[[patches]]
+id = "android"
+role = "platform-integration"
+target_sha = "{commit}"
+script = "tools/patch_zed_android.py"
+target_arg = "."
+postconditions = [
+  {{ path = "crates/gpui_wgpu/src/wgpu_context.rs", contains = "instance_with_backends" }},
+  {{ path = "crates/gpui_platform/Cargo.toml", contains = "cavetto-gpui-android-backend" }},
+  {{ path = "crates/gpui_platform/src/gpui_platform.rs", contains = "cavetto_gpui_android_backend::current_platform" }},
+]
+
+[[patches]]
+id = "macos-ci"
+role = "ci-environment"
+target_sha = "{commit}"
+script = "tools/patch_zed_macos.py"
+target_arg = "crates/gpui_macos/src/window.rs"
+postconditions = [
+  {{ path = "crates/gpui_macos/src/window.rs", contains = "GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK" }},
+]
+''',
+        encoding="utf-8",
+    )
+
+
+class TestPrepareGpuiSource(unittest.TestCase):
+    def test_canonical_manifest_is_pinned_to_v1_30_2_sha(self):
+        manifest = pgs.load_manifest(REPO_ROOT / "tools" / "upstream" / "gpui.toml")
+        self.assertEqual(manifest["tag"], "v1.30.2")
+        self.assertEqual(
+            manifest["commit"], "610ea4b8de1c6e887f03563f067278002f41256e"
+        )
+        self.assertEqual(
+            pgs.resolve_patch_ids(manifest, ["all-runtime"]),
+            ["android", "macos-ci"],
+        )
+
+    def test_rejects_wrong_commit_sha(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src = t / "zed"
+            _init_git_tree(src, _synthetic_zed_files())
+            manifest = t / "gpui.toml"
+            _write_temp_manifest(manifest, "0" * 40)
+            with self.assertRaisesRegex(RuntimeError, "commit mismatch"):
+                pgs.apply_and_verify(
+                    manifest_path=manifest,
+                    source_dir_override=src,
+                    profiles=["base"],
+                    fetch=False,
+                    verify_only=True,
+                    repo_root=REPO_ROOT,
+                )
+
+    def test_idempotent_patch_profiles_and_verify_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src = t / "zed"
+            sha = _init_git_tree(src, _synthetic_zed_files())
+            manifest = t / "gpui.toml"
+            _write_temp_manifest(manifest, sha)
+
+            # Verify-only fails before patches are applied
+            with self.assertRaisesRegex(RuntimeError, "postcondition failed"):
+                pgs.apply_and_verify(
+                    manifest_path=manifest,
+                    source_dir_override=src,
+                    profiles=["android", "macos-ci"],
+                    fetch=False,
+                    verify_only=True,
+                    repo_root=REPO_ROOT,
+                )
+
+            # First apply succeeds
+            res1 = pgs.apply_and_verify(
+                manifest_path=manifest,
+                source_dir_override=src,
+                profiles=["android", "macos-ci"],
+                fetch=False,
+                verify_only=False,
+                repo_root=REPO_ROOT,
+            )
+            self.assertEqual(res1["patches_verified"], ["android", "macos-ci"])
+
+            # Second apply is idempotent
+            res2 = pgs.apply_and_verify(
+                manifest_path=manifest,
+                source_dir_override=src,
+                profiles=["android", "macos-ci"],
+                fetch=False,
+                verify_only=False,
+                repo_root=REPO_ROOT,
+            )
+            self.assertEqual(res2["patches_verified"], ["android", "macos-ci"])
+
+            # Verify-only passes after patching
+            res3 = pgs.apply_and_verify(
+                manifest_path=manifest,
+                source_dir_override=src,
+                profiles=["android", "macos-ci"],
+                fetch=False,
+                verify_only=True,
+                repo_root=REPO_ROOT,
+            )
+            self.assertTrue(res3["verify_only"])
+
+
+if __name__ == "__main__":
+    unittest.main()

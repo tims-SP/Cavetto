@@ -1,11 +1,11 @@
 /**
  * B4 — Real `requestAnimationFrame` Animation & Interactive Workloads.
- * Uses real browser rAF scheduler (never fake timers) + `shared/scene.js` `emitAnimation`.
+ * Uses real browser rAF scheduler (never fake timers) + `shared/scene.js` `emitMotion`.
  */
 import {
   attach,
   detach,
-  emitAnimation,
+  emitMotion,
   flush,
   makeNode,
   resetScene,
@@ -138,11 +138,32 @@ globalThis.__cavettoB4Run = function (opts = {}) {
       // 3. Timeline & Stagger tracks + Hero shared element transition
       if (frameIdx % 15 === 0) {
         for (let k = 2; k < Math.min(12, animNodes.length); k++) {
-          emitAnimation(animNodes[k], "stagger-" + k, "opacity", 0.4, 1.0, 160 + k * 15, "ease-out");
+          emitMotion(animNodes[k], {
+            trackId: "stagger-" + k,
+            channel: "opacity",
+            from: 0.4,
+            to: 1.0,
+            durationMs: 160 + k * 15,
+            easing: "ease-out",
+          });
         }
         if (heroA && heroB) {
-          emitAnimation(heroA, "hero-shared", "width", 120, 260, 220, "ease-in-out");
-          emitAnimation(heroB, "hero-shared-target", "opacity", 0.5, 1.0, 220, "ease-in-out");
+          emitMotion(heroA, {
+            trackId: "hero-shared",
+            channel: "width",
+            from: 120,
+            to: 260,
+            durationMs: 220,
+            easing: "ease-in-out",
+          });
+          emitMotion(heroB, {
+            trackId: "hero-shared-target",
+            channel: "opacity",
+            from: 0.5,
+            to: 1.0,
+            durationMs: 220,
+            easing: "ease-in-out",
+          });
         }
       }
 
@@ -150,14 +171,30 @@ globalThis.__cavettoB4Run = function (opts = {}) {
       const cancelFrame = Math.floor(framesTarget / 2);
       if (frameIdx === Math.max(1, cancelFrame - 3) && animNodes.length > 8) {
         const soonVictim = animNodes[animNodes.length - 1];
-        emitAnimation(soonVictim, "cancelled-track", "opacity", 1.0, 0.0, 300, "linear", "start");
+        emitMotion(soonVictim, {
+          trackId: "cancelled-track",
+          channel: "opacity",
+          from: 1.0,
+          to: 0.0,
+          durationMs: 300,
+          easing: "linear",
+          actionOp: "start",
+        });
       }
       if (frameIdx === cancelFrame && animNodes.length > 8) {
         const victim = animNodes.pop();
         if (victim === heroB) {
           heroB = null;
         }
-        emitAnimation(victim, "cancelled-track", "opacity", 1.0, 0.0, 300, "linear", "cancel");
+        emitMotion(victim, {
+          trackId: "cancelled-track",
+          channel: "opacity",
+          from: 1.0,
+          to: 0.0,
+          durationMs: 300,
+          easing: "linear",
+          actionOp: "cancel",
+        });
         detach(victim);
         cancelledCount += 1;
       }

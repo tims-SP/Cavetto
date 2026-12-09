@@ -123,7 +123,7 @@ impl HermesBridge {
     }
 
     pub fn new_with_config(config: HermesRuntimeConfig) -> Result<Self, String> {
-        hermes_lean_sys::ensure_linked();
+        cavetto_hermes_sys::ensure_linked();
         let handle = unsafe {
             cavetto_hermes_create_with_config(
                 config.init_heap_mb,

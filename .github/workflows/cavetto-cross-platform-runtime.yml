@@ -13,6 +13,7 @@ on:
       - 'tools/**'
       - 'Cargo.*'
       - 'package*.json'
+      - 'benchmarks/results/standard-baseline.json'
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
   push:
     branches: [main]
@@ -27,6 +28,7 @@ on:
       - 'tools/**'
       - 'Cargo.*'
       - 'package*.json'
+      - 'benchmarks/results/standard-baseline.json'
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
   workflow_dispatch:
     inputs:
@@ -47,12 +49,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: zed-industries/zed
-          ref: v1.30.2
-          path: .zed-source
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -70,6 +66,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.74'
+          actions-cache-folder: 'emsdk-cache'
       - name: Install Linux Xvfb, Mesa Vulkan Lavapipe & Chrome deps
         run: |
           sudo apt-get update -qq
@@ -79,6 +79,19 @@ jobs:
             libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool \
             imagemagick python3-pil curl
+      - uses: actions/cache@v4
+        id: hermes-wasm-debug-cache
+        with:
+          path: target/hermes-wasm-debug
+          key: cavetto-hermes-wasm-debug-d412d3bd-${{ hashFiles('platforms/web/hermes-wasm/**', 'tools/bench/build_hermes_wasm.py', 'tools/matrix_spec.json') }}
+      - name: Build pinned debugger-enabled Hermes Emscripten WASM
+        if: steps.hermes-wasm-debug-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python3 tools/bench/build_hermes_wasm.py \
+            --enable-debugger \
+            --build-root target/hermes-wasm-debug-build \
+            --out-dir target/hermes-wasm-debug
       - name: L1-L3 Build 4 frameworks, run TS/Rust/Python contracts & 4-fw Hermes spike
         run: |
           set -euo pipefail
@@ -89,7 +102,7 @@ jobs:
           npm run test:node
           node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts --out results/standard-suite/ts-parity.json
           python3 tools/docs_catalog.py --check
-          python3 tools/patch_zed_android.py
+          python3 tools/prepare_gpui_source.py --fetch --profile android
           python3 -m unittest discover -s tools/tests -v
           cargo test --workspace
           cargo build --manifest-path crates/cavetto-hermes-bridge/Cargo.toml --bin compile-hbc
@@ -165,12 +178,6 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: zed-industries/zed
-          ref: v1.30.2
-          path: .zed-source
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -191,7 +198,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
           node tools/build.mjs --all --profile=debug
-          python3 tools/patch_zed_macos.py
+          python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
           cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
           cargo test --workspace
           cargo check -p cavetto-scene-mutation --target aarch64-apple-ios-sim
@@ -237,12 +244,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: zed-industries/zed
-          ref: v1.30.2
-          path: .zed-source
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -263,6 +264,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
           node tools/build.mjs --all --profile=debug
+          python3 tools/prepare_gpui_source.py --fetch --profile base
           cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
           cargo test --workspace
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
@@ -300,12 +302,6 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: zed-industries/zed
-          ref: v1.30.2
-          path: .zed-source
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -326,7 +322,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-android-v2
           cache-on-failure: false
-      - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD & Hermes v7 bundle
+      - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD
         run: |
           set -euo pipefail
           rustup target add aarch64-linux-android x86_64-linux-android
@@ -350,28 +346,6 @@ jobs:
           mv "$RUNNER_TEMP/pinned-emulator/emulator" "$ANDROID_HOME/emulator"
           cp "$RUNNER_TEMP/emulator-package.xml" "$ANDROID_HOME/emulator/package.xml"
 
-          hermes_x64_tgz="$RUNNER_TEMP/hermes-vanilla-x86_64-linux-android.tar.gz"
-          hermes_x64_url="https://github.com/expo/ibex/releases/download/hermes-vanilla-d412d3bd8512-v7/hermes-vanilla-x86_64-linux-android.tar.gz"
-          hermes_x64_sha="acb4986fa61307d108dcd229591aa4ef23fd6f936041a8b4abb752c86f5f09f6"
-          curl --fail --location --retry 3 "$hermes_x64_url" --output "$hermes_x64_tgz"
-          echo "$hermes_x64_sha  $hermes_x64_tgz" | sha256sum --check
-          hermes_x64_dir="$RUNNER_TEMP/hermes-x86_64-linux-android"
-          mkdir -p "$hermes_x64_dir"
-          tar -xzf "$hermes_x64_tgz" -C "$hermes_x64_dir"
-          test -s "$hermes_x64_dir/lib/libhermesvmlean_a.a"
-
-          hermes_arm64_tgz="$RUNNER_TEMP/hermes-vanilla-aarch64-linux-android.tar.gz"
-          hermes_arm64_url="https://github.com/expo/ibex/releases/download/hermes-vanilla-d412d3bd8512-v7/hermes-vanilla-aarch64-linux-android.tar.gz"
-          hermes_arm64_sha="7caacc204f4561d36e574e20b97edd6a1c15e0a3444179ce215983972485473c"
-          curl --fail --location --retry 3 "$hermes_arm64_url" --output "$hermes_arm64_tgz"
-          echo "$hermes_arm64_sha  $hermes_arm64_tgz" | sha256sum --check
-          hermes_arm64_dir="$RUNNER_TEMP/hermes-aarch64-linux-android"
-          mkdir -p "$hermes_arm64_dir"
-          tar -xzf "$hermes_arm64_tgz" -C "$hermes_arm64_dir"
-          test -s "$hermes_arm64_dir/lib/libhermesvmlean_a.a"
-
-          echo "HERMES_LEAN_SYS_DIR_x86_64_linux_android=$hermes_x64_dir" >> "$GITHUB_ENV"
-          echo "HERMES_LEAN_SYS_DIR_aarch64_linux_android=$hermes_arm64_dir" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
@@ -388,7 +362,7 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           node tools/build.mjs --all --profile=debug
-          python3 tools/patch_zed_android.py
+          python3 tools/prepare_gpui_source.py --fetch --profile android
           cargo build -p cavetto-dev-cli --release
           python3 tools/build_mobile_hbc.py --out-dir target/dev-hbc --github-env
 

@@ -34,8 +34,8 @@ function runOrFail(cmd, cmdArgs, extraEnv = {}) {
   }
 }
 
-const hermesDir = process.env.HERMES_LEAN_SYS_DIR || "/home/antigravity/.cache/hermes-vanilla";
-const buildEnv = fs.existsSync(hermesDir) ? { HERMES_LEAN_SYS_DIR: hermesDir } : {};
+const hermesDir = process.env.CAVETTO_HERMES_SYS_DIR || "";
+const buildEnv = hermesDir && fs.existsSync(hermesDir) ? { CAVETTO_HERMES_SYS_DIR: hermesDir } : {};
 
 // 1. Ensure gpui_web WASM artifact + Hermes WASM Debug Worker artifact exist
 if (rebuildWasm || !fs.existsSync("pkg/cavetto_gpui_web_host_bg.wasm")) {

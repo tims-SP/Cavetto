@@ -7,7 +7,7 @@
 import {
   attach,
   detach,
-  emitAnimation,
+  emitMotion,
   flush,
   makeNode,
   resetScene,
@@ -254,7 +254,14 @@ function runT56AnimConcurrency(trackCount, frames = 30) {
       }
       prevTs = ts;
       for (let i = 0; i < nodes.length; i++) {
-        emitAnimation(nodes[i], "t56-" + i, "opacity", 0.3, 1.0, 120, "linear");
+        emitMotion(nodes[i], {
+          trackId: "t56-" + i,
+          channel: "opacity",
+          from: 0.3,
+          to: 1.0,
+          durationMs: 120,
+          easing: "linear",
+        });
         setAttr(nodes[i], "width", 80 + ((frameIdx + i) % 80));
       }
       flush();

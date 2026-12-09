@@ -18,10 +18,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-HERMES_REPO = "https://github.com/facebook/hermes.git"
-PINNED_HERMES_COMMIT = "d412d3bd851278712c20cca25d094e32641a0465"
-HERMES_VERSION = "260318099.0.4"
-BYTECODE_VERSION = 99
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+MATRIX_SPEC_PATH = REPO_ROOT / "tools" / "matrix_spec.json"
+_MATRIX_HERMES = json.loads(MATRIX_SPEC_PATH.read_text(encoding="utf-8"))["hermes_engine"]
+
+HERMES_REPO = _MATRIX_HERMES["upstream_repo"]
+PINNED_HERMES_COMMIT = _MATRIX_HERMES["source_commit"]
+HERMES_VERSION = _MATRIX_HERMES["source_version"]
+BYTECODE_VERSION = int(_MATRIX_HERMES["bytecode_version"])
+PINNED_EMSDK_VERSION = _MATRIX_HERMES["emscripten_sdk_version"]
 
 
 def sha256_file(path: Path) -> str:
@@ -300,6 +305,7 @@ def build_hermes_wasm(
         "eval_source_supported": True,
         "bytecode_version": BYTECODE_VERSION,
         "enable_debugger": enable_debugger,
+        "emscripten_sdk_target": PINNED_EMSDK_VERSION,
         "emcc_version": emcc_ver,
         "cmake_flags": cmake_flags,
         "emcc_flags": emcc_flags,

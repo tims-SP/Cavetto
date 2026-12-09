@@ -11,7 +11,9 @@
       "capabilities": [
         "VM & Bytecode Execution",
         "Framework Adapters",
-        "JS-to-Rust Bridge"
+        "JS-to-Rust Bridge",
+        "Hermes Engine Sys & Artifact Verification",
+        "Six-Platform Hermes Runtime Conformance"
       ]
     },
     {
@@ -23,7 +25,8 @@
       "capabilities": [
         "Retained Scene & Mutations",
         "GPUI Host Rendering",
-        "Geometry & Semantics"
+        "Geometry & Semantics",
+        "GPUI Compositor & Visual Effects"
       ]
     },
     {
@@ -100,7 +103,8 @@
       "doc_path": "docs/product/domains/platform-benchmark.md",
       "capabilities": [
         "Cross-Platform Packaging & Backends",
-        "Performance & Acceptance Gates"
+        "Performance & Acceptance Gates",
+        "Canonical GPUI Upstream Source Governance"
       ]
     },
     {
@@ -127,7 +131,9 @@
       "capabilities": [
         "Capability Registry & Dynamic Permission Engine",
         "Network Gateway & URL Scope Enforcement",
-        "Host-First OS & Device Capabilities"
+        "Host-First OS & Device Capabilities",
+        "Extensible Platform Integration Core",
+        "Multi-Platform Domain Providers & Verification"
       ]
     },
     {
@@ -168,7 +174,6 @@
       "owner_domain": "DOM-FRM",
       "source_paths": [
         "crates/cavetto-hermes-bridge/Cargo.toml",
-        "crates/cavetto-hermes-bridge/Cargo.lock",
         "crates/cavetto-hermes-bridge/build.rs",
         "crates/cavetto-hermes-bridge/src/lib.rs",
         "crates/cavetto-hermes-bridge/src/hermes_shim.cc"
@@ -343,7 +348,10 @@
         "tools/tests/test_collect_browser_benchmark.py",
         ".github/workflows/cavetto-browser-extreme-bench.yml",
         "tests/ts/run-contract-and-parity.ts",
-        "tests/ts/run-runtime-suite.ts"
+        "tests/ts/run-runtime-suite.ts",
+        "tools/upstream/gpui.toml",
+        "tools/prepare_gpui_source.py",
+        "tools/tests/test_prepare_gpui_source.py"
       ],
       "summary": "Bundle builder, 24-package Release bench pipeline, binary/archive verifiers, same-SHA matrix collector, Zed patches, and docs catalog validator."
     },
@@ -562,7 +570,8 @@
         "crates/cavetto-capability-gateway/src/linux_host.rs",
         "crates/cavetto-capability-gateway/src/network.rs",
         "crates/cavetto-capability-gateway/src/permission.rs",
-        "crates/cavetto-capability-gateway/src/native_hosts.rs"
+        "crates/cavetto-capability-gateway/src/native_hosts.rs",
+        "crates/cavetto-capability-gateway/src/providers.rs"
       ],
       "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2)."
     },
@@ -615,6 +624,37 @@
         "tools/build.mjs"
       ],
       "summary": "Build-Artifact-bound Full Reload and framework-specific module update orchestration with App Generation, Code Revision, Module Revision, update receipts and safe recovery."
+    },
+    {
+      "id": "CMP-HERMES-SYS",
+      "name": "cavetto-hermes-sys crate & release workflow",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-FRM",
+      "source_paths": [
+        "crates/cavetto-hermes-sys/Cargo.toml",
+        "crates/cavetto-hermes-sys/build.rs",
+        "crates/cavetto-hermes-sys/src/lib.rs",
+        "crates/cavetto-hermes-sys/src/spec.rs",
+        ".github/workflows/hermes-build-release.yml"
+      ],
+      "summary": "Cavetto-owned Full Hermes VM sys crate resolving matrix_spec.json targets, verifying SHA-256 + canonical Receipts, supporting CMake source builds, and emitting platform link closures without Ibex Cargo dependencies."
+    },
+    {
+      "id": "CMP-PLATFORM-CORE",
+      "name": "cavetto-platform-core crate",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-platform-core/Cargo.toml",
+        "crates/cavetto-platform-core/src/lib.rs",
+        "crates/cavetto-platform-core/src/state.rs",
+        "crates/cavetto-platform-core/src/provider.rs",
+        "crates/cavetto-platform-core/src/environment.rs",
+        "crates/cavetto-platform-core/src/permission.rs"
+      ],
+      "summary": "Platform-independent ProviderRegistry, four-dimensional state model (Support/Availability/Authorization/Observation), EnvironmentService atomic snapshots/streams, and OsPermissionProvider trait."
     }
   ],
   "contracts": [
@@ -950,6 +990,33 @@
       "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
       "version": "0.1",
       "summary": "Test Run/Attempt/Step identities, source mapping, explicit barriers, receipts, pause/inspect/resume, failure evidence and retry semantics."
+    },
+    {
+      "id": "CTR-HERMES-MAINTENANCE-PLAN",
+      "name": "Cavetto Hermes Runtime Maintenance Plan",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/HERMES_RUNTIME_MAINTENANCE_PLAN.md",
+      "version": "0.1",
+      "summary": "Self-maintenance architecture, engine sys ownership, six-platform artifact consistency, and P0-P5 migration plan."
+    },
+    {
+      "id": "CTR-GPUI-UPSTREAM-PLAN",
+      "name": "GPUI Upstream Integration & Renderer Extension Plan",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md",
+      "version": "0.1",
+      "summary": "Canonical Zed GPUI v1.30.2 source pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan."
+    },
+    {
+      "id": "CTR-PLATFORM-INTEGRATION-ARCH",
+      "name": "Extensible Platform Integration Architecture",
+      "kind": "spec",
+      "status": "draft",
+      "path": "docs/PLATFORM_INTEGRATION_ARCHITECTURE.md",
+      "version": "0.1",
+      "summary": "Typed domain Providers, Environment Service snapshots/bounded delivery, and OS Permission Provider integration with Capability Registry."
     }
   ],
   "features": [
@@ -978,7 +1045,8 @@
           "FTR-INP-002",
           "FTR-DEV-005",
           "FTR-PLT-004",
-          "FTR-DEV-007"
+          "FTR-DEV-007",
+          "FTR-FRM-008"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1376,7 +1444,8 @@
           "FTR-UIK-004",
           "FTR-UIK-005",
           "FTR-UIK-006",
-          "FTR-SCN-005"
+          "FTR-SCN-005",
+          "FTR-SCN-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2843,7 +2912,8 @@
         "depends_on": [],
         "enables": [
           "FTR-PLT-004",
-          "FTR-PLT-005"
+          "FTR-PLT-005",
+          "FTR-PLT-006"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -3477,7 +3547,8 @@
         ],
         "enables": [
           "FTR-CAP-002",
-          "FTR-CAP-003"
+          "FTR-CAP-003",
+          "FTR-CAP-004"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -3567,7 +3638,9 @@
           "FTR-CAP-001",
           "FTR-OBS-002"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-CAP-004"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -4221,6 +4294,258 @@
         "CavettoTestSdkClient.runDebugFirstTest verified on Native GPUI & Chrome WASM Worker"
       ],
       "platforms": "Test definitions remain in language-native source-controlled suites. Test Run/Step support is declared per target; no embedded test runner or cross-platform claim is implied."
+    },
+    {
+      "id": "FTR-FRM-008",
+      "title": "Cavetto Hermes Engine Sys & Ibex Exit (P1)",
+      "domain": "DOM-FRM",
+      "capability": "Hermes Engine Sys & Artifact Verification",
+      "summary": "Replaces external expo/ibex Cargo dependency with Cavetto-owned cavetto-hermes-sys resolving unified Full VM targets from tools/matrix_spec.json, enforcing SHA-256 and Receipt verification, supporting CMake source builds, and aligning Emscripten WASM metadata.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "P1"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-FRM-001"
+        ],
+        "enables": [
+          "FTR-FRM-009"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-HERMES-SYS",
+        "CMP-HERMES-SPIKE",
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-HERMES-MAINTENANCE-PLAN",
+        "CTR-MATRIX-SPEC-V1"
+      ],
+      "verified_by": [
+        "crates/cavetto-hermes-sys/src/lib.rs",
+        "crates/cavetto-hermes-bridge/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-hermes-sys (4/4 pass)",
+        "cargo test -p cavetto-hermes-bridge (4/4 pass)"
+      ],
+      "platforms": "Verified natively on Linux x86_64; six-platform CI matrix aligned via tools/matrix_spec.json and .github/workflows/hermes-build-release.yml."
+    },
+    {
+      "id": "FTR-FRM-009",
+      "title": "Hermes Six-Platform Runtime Convergence & Conformance (P2-P5)",
+      "domain": "DOM-FRM",
+      "capability": "Six-Platform Hermes Runtime Conformance",
+      "summary": "Converges Native C++ bridge and Emscripten Web Worker runtime semantics, Host Adapters, six-platform behavioral conformance tests, and upstream Meta Hermes upgrade procedures.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "P2",
+        "P3",
+        "P4",
+        "P5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-FRM-008"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-HERMES-SYS",
+        "CMP-HERMES-SPIKE"
+      ],
+      "contracts": [
+        "CTR-HERMES-MAINTENANCE-PLAN"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Planned across Linux, macOS, Windows, iOS, Android, and Emscripten Web."
+    },
+    {
+      "id": "FTR-PLT-006",
+      "title": "Canonical Zed GPUI Upstream Pin & Patch Governance (G0)",
+      "domain": "DOM-PLT",
+      "capability": "Canonical GPUI Upstream Source Governance",
+      "summary": "Centralizes Zed GPUI v1.30.2 commit pin (610ea4b8de1c6e887f03563f067278002f41256e) and ordered patch profiles (base, android, macos-ci, apple-present) in tools/upstream/gpui.toml and tools/prepare_gpui_source.py across local and CI workflows.",
+      "complexity": "simple",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "G0"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-PLT-002"
+        ],
+        "enables": [
+          "FTR-SCN-006"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-CI-TOOLS"
+      ],
+      "contracts": [
+        "CTR-GPUI-UPSTREAM-PLAN"
+      ],
+      "verified_by": [
+        "tools/tests/test_prepare_gpui_source.py"
+      ],
+      "evidence": [
+        "python3 -m unittest discover -s tools/tests -v (test_prepare_gpui_source pass)",
+        "python3 tools/prepare_gpui_source.py --fetch --profile base"
+      ],
+      "platforms": "Shared source governance across Linux, macOS, Windows, iOS, Android, and Web CI runners."
+    },
+    {
+      "id": "FTR-SCN-006",
+      "title": "GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6)",
+      "domain": "DOM-SCN",
+      "capability": "GPUI Compositor & Visual Effects",
+      "summary": "Selective GPUI-CE/Sonora donor audit and phased implementation of minimal layer compositor foundations, synchronized 2D subtree transforms + hit testing, content blur, backdrop blur, and six-platform acceptance.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "G1",
+        "G2",
+        "G3",
+        "G4",
+        "G5",
+        "G6"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-PLT-006",
+          "FTR-SCN-002"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-HOST-RENDERER",
+        "CMP-UI-MUTATION"
+      ],
+      "contracts": [
+        "CTR-GPUI-UPSTREAM-PLAN"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Planned across Linux, Windows, macOS, Web, iOS, and Android."
+    },
+    {
+      "id": "FTR-CAP-004",
+      "title": "Platform Integration Core: Provider Registry, Environment Service & OS Permission Boundary",
+      "domain": "DOM-CAP",
+      "capability": "Extensible Platform Integration Core",
+      "summary": "Shared Rust core introducing ProviderRegistry with explicit resolution policies, independent four-dimensional state (Support/Availability/Authorization/Observation), atomic EnvironmentService snapshots and bounded event/sample streams, OsPermissionProvider sync into DynamicPermissionEngine, and decomposed LinuxHostBackend domain providers.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "implemented",
+        "verification": "verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "PLT-CORE-1"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-CAP-001",
+          "FTR-CAP-003"
+        ],
+        "enables": [
+          "FTR-CAP-005"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-PLATFORM-CORE",
+        "CMP-CAPABILITY-GATEWAY"
+      ],
+      "contracts": [
+        "CTR-PLATFORM-INTEGRATION-ARCH",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "verified_by": [
+        "crates/cavetto-platform-core/src/lib.rs",
+        "crates/cavetto-capability-gateway/src/lib.rs"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-platform-core (3/3 pass)",
+        "cargo test -p cavetto-capability-gateway (4/4 pass)"
+      ],
+      "platforms": "Core crates platform-independent; first-wave composed domain providers verified on Linux."
+    },
+    {
+      "id": "FTR-CAP-005",
+      "title": "Cross-Platform Domain Providers & Multi-Platform Hardware/OS Verification",
+      "domain": "DOM-CAP",
+      "capability": "Multi-Platform Domain Providers & Verification",
+      "summary": "Decomposes macOS, Windows, iOS, Android, and Web native host implementations into typed domain providers and OS Permission Providers with multi-platform runtime verification.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "PLT-CORE-2"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-CAP-004"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-PLATFORM-CORE",
+        "CMP-CAPABILITY-GATEWAY"
+      ],
+      "contracts": [
+        "CTR-PLATFORM-INTEGRATION-ARCH",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Planned across macOS, Windows, iOS, Android, and Web."
     }
   ]
 }

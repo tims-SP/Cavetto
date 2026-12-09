@@ -1,0 +1,62 @@
+schema = "cavetto-upstream-gpui-manifest/v1"
+repository = "https://github.com/zed-industries/zed"
+tag = "v1.30.2"
+commit = "610ea4b8de1c6e887f03563f067278002f41256e"
+checkout_dir = ".zed-source"
+
+[profiles]
+base = []
+android = ["android"]
+macos-ci = ["macos-ci"]
+apple-present = ["apple-present"]
+all-runtime = ["android", "macos-ci"]
+all-measurement = ["android", "macos-ci", "apple-present"]
+
+[[patches]]
+id = "android"
+role = "platform-integration"
+target_sha = "610ea4b8de1c6e887f03563f067278002f41256e"
+script = "tools/patch_zed_android.py"
+target_arg = "."
+purpose = "Wire Cavetto Android platform dispatch and runtime Vulkan/GLES backend support in gpui_platform and gpui_wgpu"
+affected_files = [
+  "crates/gpui_wgpu/src/wgpu_context.rs",
+  "crates/gpui_wgpu/src/wgpu_renderer.rs",
+  "crates/gpui_platform/Cargo.toml",
+  "crates/gpui_platform/src/gpui_platform.rs",
+]
+postconditions = [
+  { path = "crates/gpui_wgpu/src/wgpu_context.rs", contains = "instance_with_backends" },
+  { path = "crates/gpui_platform/Cargo.toml", contains = "cavetto-gpui-android-backend" },
+  { path = "crates/gpui_platform/src/gpui_platform.rs", contains = "cavetto_gpui_android_backend::current_platform" },
+]
+
+[[patches]]
+id = "macos-ci"
+role = "ci-environment"
+target_sha = "610ea4b8de1c6e887f03563f067278002f41256e"
+script = "tools/patch_zed_macos.py"
+target_arg = "crates/gpui_macos/src/window.rs"
+purpose = "Add opt-in GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK CI fallback in gpui_macos without changing physical Mac defaults"
+affected_files = ["crates/gpui_macos/src/window.rs"]
+postconditions = [
+  { path = "crates/gpui_macos/src/window.rs", contains = "GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK" },
+]
+
+[[patches]]
+id = "apple-present"
+role = "measurement-only"
+target_sha = "610ea4b8de1c6e887f03563f067278002f41256e"
+script = "tools/patch_zed_apple_present.py"
+target_arg = "crates/gpui_apple/src"
+purpose = "Add opt-in GPUI_APPLE_PROBE_PRESENT Metal draw/present instrumentation"
+affected_files = [
+  "crates/gpui_apple/src/present_probe.rs",
+  "crates/gpui_apple/src/gpui_apple.rs",
+  "crates/gpui_apple/src/metal_renderer.rs",
+]
+postconditions = [
+  { path = "crates/gpui_apple/src/present_probe.rs", contains = "GPUI_APPLE_PROBE_PRESENT" },
+  { path = "crates/gpui_apple/src/gpui_apple.rs", contains = "mod present_probe;" },
+  { path = "crates/gpui_apple/src/metal_renderer.rs", contains = "crate::present_probe::attach(" },
+]

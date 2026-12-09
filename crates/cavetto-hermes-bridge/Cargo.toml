@@ -7,10 +7,10 @@ build = "build.rs"
 
 [features]
 default = []
-scope-debug = []
+scope-debug = ["cavetto-hermes-sys/scope-debug"]
 
 [dependencies]
-hermes-lean-sys = { git = "https://github.com/expo/ibex", rev = "24cd0ae8cdd20106bed04cd3a4a2378d1dd81995", features = ["icu"] }
+cavetto-hermes-sys = { path = "../cavetto-hermes-sys" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 serde_json = "1"
 
