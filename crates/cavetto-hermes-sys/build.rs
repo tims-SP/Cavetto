@@ -241,6 +241,9 @@ fn build_hermes_from_source(
         cmake_args.push("-DHERMES_UNICODE_LITE=OFF".to_string());
         cmake_args.push("-DHERMES_USE_STATIC_ICU=ON".to_string());
         cmake_args.push(format!("-DICU_ROOT={icu}"));
+    } else if rust_target.contains("windows-msvc") {
+        cmake_args.push("-DHERMES_ENABLE_WIN10_ICU_FALLBACK=ON".to_string());
+        cmake_args.push("-DHERMES_UNICODE_LITE=OFF".to_string());
     } else {
         cmake_args.push("-DHERMES_UNICODE_LITE=ON".to_string());
     }
@@ -474,9 +477,31 @@ fn emit_link_closure(install: &VerifiedHermesInstall, target: &str, host: &str) 
         if link_search_dir.join("boost_context.lib").is_file() {
             println!("cargo:rustc-link-lib=static=boost_context");
         }
+        let mut linked_static_icu = false;
         for icu_lib in ["icui18n", "icuuc", "icudata"] {
             if link_search_dir.join(format!("{icu_lib}.lib")).is_file() {
                 println!("cargo:rustc-link-lib=static={icu_lib}");
+                linked_static_icu = true;
+            }
+        }
+        if !linked_static_icu {
+            for directive in &install.receipt.link_directives {
+                if let Some(lib) = directive.strip_prefix("rustc-link-lib=") {
+                    if !lib.starts_with("static=")
+                        && !matches!(lib, "dbghelp" | "version" | "psapi" | "winmm")
+                    {
+                        println!("cargo:rustc-link-lib={lib}");
+                    }
+                }
+            }
+            let win10_icu = install.receipt.build.as_ref().is_some_and(|b| {
+                b.flags
+                    .iter()
+                    .any(|f| f == "-DHERMES_ENABLE_WIN10_ICU_FALLBACK=ON")
+            });
+            if install.receipt.link_directives.is_empty() && win10_icu {
+                println!("cargo:rustc-link-lib=icuuc");
+                println!("cargo:rustc-link-lib=icuin");
             }
         }
         println!("cargo:rustc-link-lib=dbghelp");
