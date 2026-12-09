@@ -13,6 +13,7 @@ on:
       - 'tools/**'
       - 'Cargo.*'
       - 'package*.json'
+      - 'benchmarks/results/standard-baseline.json'
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
   push:
     branches: [main]
@@ -27,6 +28,7 @@ on:
       - 'tools/**'
       - 'Cargo.*'
       - 'package*.json'
+      - 'benchmarks/results/standard-baseline.json'
       - '.github/workflows/cavetto-cross-platform-runtime.yml'
   workflow_dispatch:
     inputs:
