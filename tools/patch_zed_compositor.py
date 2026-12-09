@@ -3553,13 +3553,81 @@ pub(crate) struct DirectXRenderer {
 
     src = replace_once(
         src,
-        """                depth_scale,
+        """    fn pre_draw(&self, clear_color: &[f32; 4], depth_scale: f32) -> Result<()> {
+        let resources = self.resources.as_ref().expect("resources missing");
+        let device_context = &self
+            .devices
+            .as_ref()
+            .expect("devices missing")
+            .device_context;
+        update_buffer(
+            device_context,
+            self.globals.global_params_buffer.as_ref().unwrap(),
+            &[GlobalParams {
+                gamma_ratios: self.font_info.gamma_ratios,
+                viewport_size: [resources.viewport.Width, resources.viewport.Height],
+                grayscale_enhanced_contrast: self.font_info.grayscale_enhanced_contrast,
+                subpixel_enhanced_contrast: self.font_info.subpixel_enhanced_contrast,
+                is_bgr: self.font_info.is_bgr as u32,
+                depth_scale,
                 _pad: [0; 2],
-            }],""",
-        """                depth_scale,
-                viewport_origin: [0.0, 0.0],
-            }],""",
-        "directx_renderer pre_draw viewport_origin",
+            }],
+        )?;
+        unsafe {
+            device_context.ClearRenderTargetView(
+                resources
+                    .render_target_view
+                    .as_ref()
+                    .context("missing render target view")?,
+                clear_color,
+            );
+            device_context.ClearDepthStencilView(
+                resources
+                    .depth_stencil_view
+                    .as_ref()
+                    .context("missing depth stencil view")?,
+                D3D11_CLEAR_DEPTH.0,
+                0.0,
+                0,
+            );
+            device_context.OMSetRenderTargets(
+                Some(slice::from_ref(&resources.render_target_view)),
+                resources.depth_stencil_view.as_ref(),
+            );
+            device_context.RSSetViewports(Some(slice::from_ref(&resources.viewport)));
+            device_context
+                .VSSetConstantBuffers(0, Some(slice::from_ref(&self.globals.global_params_buffer)));
+            device_context
+                .VSSetConstantBuffers(1, Some(slice::from_ref(&self.globals.batch_params_buffer)));
+            device_context
+                .PSSetConstantBuffers(0, Some(slice::from_ref(&self.globals.global_params_buffer)));
+        }
+        Ok(())
+    }""",
+        "",
+        "directx_renderer remove dead pre_draw",
+    )
+
+    src = replace_once(
+        src,
+        """    fn set_viewport_depth_range(&self, minimum_depth: f32, maximum_depth: f32) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        // Equal endpoints collapse every shader depth to the same value.
+        let viewport = D3D11_VIEWPORT {
+            MinDepth: minimum_depth,
+            MaxDepth: maximum_depth,
+            ..resources.viewport
+        };
+        unsafe {
+            devices
+                .device_context
+                .RSSetViewports(Some(slice::from_ref(&viewport)))
+        };
+        Ok(())
+    }""",
+        "",
+        "directx_renderer remove dead set_viewport_depth_range",
     )
 
     src = replace_once(
@@ -4111,7 +4179,19 @@ pub(crate) struct DirectXRenderer {
         self.bind_scene_draw_state(target_rtv, depth_dsv, viewport_w, viewport_h, viewport_origin, depth_scale)?;
         self.upload_scene_buffers(scene)?;
 
+        let annotation = self
+            .devices
+            .as_ref()
+            .and_then(|devices| devices.annotation.clone())
+            .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
+
         if !scene.quads.is_empty() {
+            let _annotation = annotation.as_ref().map(|annotation| {
+                Annotation::new(
+                    annotation,
+                    HSTRING::from(format!("opaque quads ({})", scene.quads.len())),
+                )
+            });
             self.set_viewport_depth_range_for(viewport_w, viewport_h, 0.0, 1.0)?;
             self.draw_opaque_quads(scene.quads.len())?;
         }
@@ -4119,6 +4199,10 @@ pub(crate) struct DirectXRenderer {
         let mut quad_cursor: u32 = 0;
         let mut path_tile_cursor = 0;
         for batch in scene.batches() {
+            let _annotation = annotation
+                .as_ref()
+                .map(|annotation| Annotation::new(annotation, HSTRING::from(batch.label())));
+
             if matches!(&batch, PrimitiveBatch::Quads(_)) {
                 self.set_viewport_depth_range_for(viewport_w, viewport_h, 0.0, 1.0)?;
             } else {
@@ -5525,6 +5609,19 @@ def patch_metal_renderer(path: Path) -> bool:
         "use gpui::{",
         f"// {MARKER}\nuse gpui::{{CompositorBlendMode, CompositorBlurAlgorithm, CompositorLayer, CompositorTelemetry,",
         "metal_renderer gpui imports",
+    )
+
+    src = replace_once(
+        src,
+        """    MTLTextureUsage, MTLViewport,
+};
+#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
+use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};""",
+        """    MTLBlitCommandEncoder, MTLOrigin, MTLSize, MTLTextureUsage, MTLViewport,
+};
+#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
+use objc2_metal::MTLRegion;""",
+        "metal_renderer objc2_metal imports",
     )
 
     src = replace_once(
