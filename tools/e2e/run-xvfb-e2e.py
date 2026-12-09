@@ -129,7 +129,7 @@ def run_single(
         if mode == "full":
             acq = run_cli(cli_bin, endpoint, token, None, "acquire", "--role", "controller")
             epoch = acq["data"]["lease_epoch"]
-            probe_target = "uk-btn" if framework == "uikit" else "theme-toggle-btn"
+            probe_target = "tab-overlays-btn" if framework == "uikit" else "theme-toggle-btn"
 
             q_target = None
             for _ in range(200):

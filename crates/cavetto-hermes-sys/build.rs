@@ -215,26 +215,53 @@ fn build_hermes_from_source(
 
     let enable_debugger = env::var_os("CARGO_FEATURE_SCOPE_DEBUG").is_some()
         || env::var("CAVETTO_HERMES_DEBUGGER").as_deref() == Ok("1");
-    let cmake_args = [
-        "-S",
-        src_dir.to_str().unwrap(),
-        "-B",
-        build_dir.to_str().unwrap(),
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DHERMESVM_EXCEPTION_ON_OOM=ON",
-        "-DHERMES_ENABLE_RTTI=ON",
+    let icu_root = env::var("CAVETTO_HERMES_ICU_ROOT")
+        .ok()
+        .or_else(|| env::var("ICU_ROOT").ok())
+        .filter(|v| !v.trim().is_empty());
+
+    let mut cmake_args = vec![
+        "-S".to_string(),
+        src_dir.to_str().unwrap().to_string(),
+        "-B".to_string(),
+        build_dir.to_str().unwrap().to_string(),
+        "-DCMAKE_BUILD_TYPE=Release".to_string(),
+        "-DHERMESVM_EXCEPTION_ON_OOM=ON".to_string(),
+        "-DHERMES_ENABLE_RTTI=ON".to_string(),
         if enable_debugger {
-            "-DHERMES_ENABLE_DEBUGGER=ON"
+            "-DHERMES_ENABLE_DEBUGGER=ON".to_string()
         } else {
-            "-DHERMES_ENABLE_DEBUGGER=OFF"
+            "-DHERMES_ENABLE_DEBUGGER=OFF".to_string()
         },
-        "-DHERMES_BUILD_SHARED_JSI=OFF",
-        "-DHERMES_ENABLE_TEST_SUITE=OFF",
-        "-DHERMES_ENABLE_INTL=OFF",
-        "-DHERMES_UNICODE_LITE=OFF",
+        "-DHERMES_BUILD_SHARED_JSI=OFF".to_string(),
+        "-DHERMES_ENABLE_TEST_SUITE=OFF".to_string(),
+        "-DHERMES_ENABLE_INTL=OFF".to_string(),
     ];
+    if let Some(ref icu) = icu_root {
+        cmake_args.push("-DHERMES_UNICODE_LITE=OFF".to_string());
+        cmake_args.push("-DHERMES_USE_STATIC_ICU=ON".to_string());
+        cmake_args.push(format!("-DICU_ROOT={icu}"));
+    } else {
+        cmake_args.push("-DHERMES_UNICODE_LITE=ON".to_string());
+    }
+
+    let has_ninja = Command::new("ninja")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if has_ninja {
+        let cache_file = build_dir.join("CMakeCache.txt");
+        if cache_file.is_file() {
+            let cache_txt = fs::read_to_string(&cache_file).unwrap_or_default();
+            if !cache_txt.contains("CMAKE_GENERATOR:INTERNAL=Ninja") {
+                let _ = fs::remove_dir_all(&build_dir);
+            }
+        }
+        cmake_args.push("-GNinja".to_string());
+    }
+
     let status = Command::new("cmake")
-        .args(cmake_args)
+        .args(&cmake_args)
         .status()
         .map_err(|e| format!("cmake configure failed: {e}"))?;
     if !status.success() {
@@ -264,6 +291,11 @@ fn build_hermes_from_source(
 
     spec::copy_dir_all(&src_dir.join("API/hermes"), &install_dir.join("include/hermes"))
         .map_err(|e| e.to_string())?;
+    spec::copy_dir_all(
+        &src_dir.join("public/hermes/Public"),
+        &install_dir.join("include/hermes/Public"),
+    )
+    .map_err(|e| e.to_string())?;
     spec::copy_dir_all(&src_dir.join("API/jsi/jsi"), &install_dir.join("include/jsi"))
         .map_err(|e| e.to_string())?;
 
@@ -295,6 +327,12 @@ fn build_hermes_from_source(
     let jsi_digest = sha256_prefixed_file(&jsi_dst)?;
     let hermesc_digest = sha256_prefixed_file(&hermesc_dst)?;
 
+    let recorded_flags: Vec<&str> = cmake_args
+        .iter()
+        .filter(|a| a.starts_with("-D"))
+        .map(String::as_str)
+        .collect();
+
     let receipt = serde_json::json!({
         "schema": CAVETTO_RECEIPT_SCHEMA,
         "upstream": {
@@ -315,7 +353,10 @@ fn build_hermes_from_source(
         "archives": [
             { "path": target_spec.vm_archive, "digest": vm_digest },
             { "path": format!("lib/{jsi_name}"), "digest": jsi_digest }
-        ]
+        ],
+        "build": {
+            "flags": recorded_flags
+        }
     });
     fs::write(
         install_dir.join("cavetto-hermes-receipt.json"),
