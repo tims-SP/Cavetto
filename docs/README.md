@@ -50,6 +50,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`EXECUTION_STATUS.md`](EXECUTION_STATUS.md) | Verified six-platform benchmark and packaging baseline |
 | [`ACCEPTANCE.md`](ACCEPTANCE.md) | G1–G5 acceptance gates and verification boundaries |
 | [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](DEVTOOLS_IMPLEMENTATION_PLAN.md) | Master implementation and acceptance plan |
+| [`SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md`](SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md) | Ordered plan for one first-party Solid framework, Solid 2.0 / Universal compatibility proof, UI Kit and DevTools migration, framework removal, and six-platform acceptance |
 | [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](GUI_TESTING_DEBUGGING_ITERATION_PLAN.md) | Accepted testing, debugging, and iteration sequence |
 | [`ITERATIVE_TESTING_AND_DEBUGGING.md`](ITERATIVE_TESTING_AND_DEBUGGING.md) | Developer/Agent CLI workflow for exploration, debugging, recording, replay, coverage gaps and regression |
 | [`DEVTOOLS_CLI_ERGONOMICS_LOG.md`](DEVTOOLS_CLI_ERGONOMICS_LOG.md) | `cavetto-dev` CLI usability findings and resolved/open friction log |
@@ -57,10 +58,9 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`HOST_CAPABILITY_AND_MOTION_AUDIT.md`](HOST_CAPABILITY_AND_MOTION_AUDIT.md) | Unified pinned Zed `v1.30.2` capability matrix (`Rendering P0.1/P0.6` + `Motion M0`) |
 | [`D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md`](D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md) | Source/API feasibility report for Hermes scope debugging |
 | [`HERMES_RUNTIME_MAINTENANCE_PLAN.md`](HERMES_RUNTIME_MAINTENANCE_PLAN.md) | Cavetto-owned Hermes Engine Sys, minimal Runtime, six-platform build/host boundaries, and staged migration plan | Accepted plan; P0 complete, P1–P5 not implemented |
-| [`HERMES_RUNTIME_P0_BASELINE.md`](HERMES_RUNTIME_P0_BASELINE.md) | Source-pinned P0 audit of Hermes commits, Native/Web builds, artifacts, targets, Runtime behavior, and CI evidence | Audit complete; Native full-matrix verification remains unverified |
-| [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for Hermes scope-capture proof |
-
-| [BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md](BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md) | Browser-native JS vs Hermes WASM differential tests and T5 extreme/limit testing, extending FTR-PLT-004 |
+| [`HERMES_RUNTIME_P0_BASELINE.md`](HERMES_RUNTIME_P0_BASELINE.md) | Source-pinned P0 audit of Hermes commits, Native/Web builds, artifacts, targets, and CI evidence | Audit complete; Native full-matrix verification remains unverified |
+| [`D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md`](D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) | Reproducible execution plan for Hermes scope-debugger proof |
+| [`BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md`](BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md) | Browser-native JS vs Hermes WASM differential tests and T5 extreme/limit testing, extending FTR-PLT-004 |
 
 ## 4. Platform Decisions, Runbooks & Benchmark Evidence Reports
 
@@ -91,7 +91,7 @@ Retained in [`archive/`](archive) for historical context only; do not implement 
 | [`brand/color-system.md`](brand/color-system.md) | Retained six-color brand palette |
 | [`brand/brand-usage.md`](brand/brand-usage.md) | Brand use across platform products and independent applications |
 | [`brand/apple-app-icons.md`](brand/apple-app-icons.md) | Apple app icon requirements and current Cavetto artwork handoff |
-| [`../assets/brand/cavetto/`](../assets/brand/cavetto/) | Editable SVG masters and preview assets |
+| [`../assets/brand/cavetto/`](../assets/brand/cavetto) | Editable SVG masters and preview assets |
 
 ## 7. Cavetto Design System
 
@@ -101,13 +101,13 @@ Retained in [`archive/`](archive) for historical context only; do not implement 
 - [Semantic Tokens & Scales (P1)](design-system/TOKENS.md)
 - [Interaction Model & Minimal Focus Contract (P2)](design-system/INTERACTION_MODEL.md)
 
-The Design System defines Cavetto's product design philosophy and, in subsequent phases, its own visual language, platform interaction adaptation, motion rules, component guidelines, and cross-platform validation. It consumes the existing brand assets and governs the design direction implemented by the Cavetto UI Kit; it does not create a second UI runtime.
+The Design System defines Cavetto's product design philosophy and, in subsequent phases, its own visual language, platform interaction adaptation, motion rules, component guidelines, and cross-platform validation. It consumes the existing brand assets and governs the visual language implemented by the Cavetto UI Kit; it does not create a second UI runtime.
 
 ## 8. Cavetto UI Kit & shadcn Adaptation
 
 - [Cavetto UI Kit architecture](ui-kit/README.md)
 - [shadcn/ui upstream baseline and provenance](ui-kit/UPSTREAM_BASELINE.md)
-- [Original-to-Cavetto component adaptation contract](ui-kit/ADAPTATION_CONTRACT.md)
+- [Original-to-Cavetto adaptation contract](ui-kit/ADAPTATION_CONTRACT.md)
 - [Cavetto Native UI Primitive requirements](ui-kit/NATIVE_PRIMITIVES.md)
 - [Component catalog and adaptation queue](ui-kit/COMPONENT_CATALOG.md)
 - [Implementation plan and acceptance gates](ui-kit/IMPLEMENTATION_PLAN.md)
