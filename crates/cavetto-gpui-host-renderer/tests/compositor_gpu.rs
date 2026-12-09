@@ -73,8 +73,14 @@ fn assert_rgba_near(img: &image::RgbaImage, x: u32, y: u32, expected: [u8; 4], t
     );
 }
 
+fn gpu_telemetry_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn g2_group_opacity_porter_duff_isolation_and_pool_reuse() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
     let mut renderer = WgpuHeadlessRenderer::new()?;
 
     let mut child_scene = GpuiScene::default();
@@ -146,6 +152,7 @@ fn g2_group_opacity_porter_duff_isolation_and_pool_reuse() -> anyhow::Result<()>
 
 #[test]
 fn g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
     let mut renderer = WgpuHeadlessRenderer::new()?;
 
     let mut child_scene = GpuiScene::default();
@@ -325,6 +332,7 @@ fn g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test() -> anyhow::Result<
 
 #[test]
 fn g4_content_blur_gaussian_vs_dual_kawase_and_crisp_sibling() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
     let mut renderer = WgpuHeadlessRenderer::new()?;
 
     let build_scene = |algo: CompositorBlurAlgorithm| -> GpuiScene {
@@ -402,6 +410,7 @@ fn g4_content_blur_gaussian_vs_dual_kawase_and_crisp_sibling() -> anyhow::Result
 
 #[test]
 fn g5_backdrop_blur_softens_underlying_boundary_without_feedback() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
     let mut renderer = WgpuHeadlessRenderer::new()?;
 
     let mut overlay_content = GpuiScene::default();
@@ -467,6 +476,7 @@ fn g5_backdrop_blur_softens_underlying_boundary_without_feedback() -> anyhow::Re
 
 #[test]
 fn g2_dual_source_multiply_and_screen_blending() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
     let mut renderer = WgpuHeadlessRenderer::new()?;
 
     let left_bg = gpui::Hsla::from(gpui::Rgba {
@@ -572,6 +582,7 @@ fn g2_dual_source_multiply_and_screen_blending() -> anyhow::Result<()> {
 
 #[test]
 fn g4_auto_blur_selection_and_devtools_override() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
     gpui::set_compositor_blur_algorithm_override(None);
     let mut renderer = WgpuHeadlessRenderer::new()?;
 
@@ -636,6 +647,7 @@ fn g4_auto_blur_selection_and_devtools_override() -> anyhow::Result<()> {
 
 #[test]
 fn g5_backdrop_blur_scroll_offset_updates_output() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
     let mut renderer = WgpuHeadlessRenderer::new()?;
     let make_scrolled_scene = |scroll_y: f32| -> GpuiScene {
         let mut overlay_content = GpuiScene::default();

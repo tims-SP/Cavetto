@@ -3546,6 +3546,13 @@ pub(crate) struct DirectXRenderer {
 
     src = replace_once(
         src,
+        """            composition.set_swap_chain(&resources.swap_chain)?;""",
+        """            composition.set_swap_chain(resources.swap_chain.as_ref().unwrap())?;""",
+        "directx_renderer handle_device_lost set_swap_chain",
+    )
+
+    src = replace_once(
+        src,
         """                depth_scale,
                 _pad: [0; 2],
             }],""",
@@ -4948,23 +4955,60 @@ def patch_metal_shaders(path: Path) -> bool:
     replacements = [
         (
             """float4 to_device_position_impl(float2 position,
+                               constant Size_DevicePixels *viewport_size);
+float4 to_device_position(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                          constant Size_DevicePixels *viewport_size);
+float4 to_device_position_transformed(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                          TransformationMatrix transformation,
+                          constant Size_DevicePixels *input_viewport_size);""",
+            f"""// {MARKER} forward decls
+float4 to_device_position_impl(float2 position,
+                               constant Size_DevicePixels *viewport_size,
+                               constant float2 *viewport_origin);
+float4 to_device_position(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                          constant Size_DevicePixels *viewport_size,
+                          constant float2 *viewport_origin);
+float4 to_device_position_transformed(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                          TransformationMatrix transformation,
+                          constant Size_DevicePixels *input_viewport_size,
+                          constant float2 *viewport_origin);""",
+            "shaders.metal forward decls",
+        ),
+        (
+            """float4 to_device_position_impl(float2 position,
                                constant Size_DevicePixels *input_viewport_size) {
   float2 viewport_size = float2((float)input_viewport_size->width,
                                 (float)input_viewport_size->height);
   float2 device_position =
       position / viewport_size * float2(2., -2.) + float2(-1., 1.);
   return float4(device_position, 0., 1.);
+}
+
+float4 to_device_position(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                          constant Size_DevicePixels *input_viewport_size) {
+  float2 position =
+      unit_vertex * float2(bounds.size.width, bounds.size.height) +
+      float2(bounds.origin.x, bounds.origin.y);
+  return to_device_position_impl(position, input_viewport_size);
 }""",
-            f"""// {MARKER}
-float4 to_device_position_impl(float2 position,
+            """float4 to_device_position_impl(float2 position,
                                constant Size_DevicePixels *input_viewport_size,
-                               constant float2 *viewport_origin) {{
+                               constant float2 *viewport_origin) {
   float2 viewport_size = float2((float)input_viewport_size->width,
                                 (float)input_viewport_size->height);
   float2 device_position =
       (position - *viewport_origin) / viewport_size * float2(2., -2.) + float2(-1., 1.);
   return float4(device_position, 0., 1.);
-}}""",
+}
+
+float4 to_device_position(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                          constant Size_DevicePixels *input_viewport_size,
+                          constant float2 *viewport_origin) {
+  float2 position =
+      unit_vertex * float2(bounds.size.width, bounds.size.height) +
+      float2(bounds.origin.x, bounds.origin.y);
+  return to_device_position_impl(position, input_viewport_size, viewport_origin);
+}""",
             "shaders.metal to_device_position_impl",
         ),
         (
