@@ -1494,5 +1494,76 @@ mod tests {
             MotionOp::EvictElement { ref element_id, .. } if element_id == "motion-card-1"
         ));
     }
+
+    #[test]
+    fn g1_to_g5_compositor_transform_blur_and_diagnostics_parse_cleanly() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(
+                json!([
+                    ["create", 1, "fragment", "", ""],
+                    ["create", 2, "element", "panel", ""],
+                    ["attr", 2, "id", "compositor-card"],
+                    ["attr", 2, "groupOpacity", 0.5],
+                    ["attr", 2, "blendMode", "multiply"],
+                    ["attr", 2, "transform2d", {
+                        "translateX": 12.0,
+                        "translateY": -8.0,
+                        "scaleX": 2.0,
+                        "scaleY": 1.5,
+                        "rotateDeg": 45.0,
+                        "skewXDeg": 5.0
+                    }],
+                    ["attr", 2, "transformOrigin", [0.25, 0.75]],
+                    ["attr", 2, "contentBlur", 6.0],
+                    ["attr", 2, "blurAlgorithm", "dual_kawase"],
+                    ["attr", 2, "backdropBlur", 14.0],
+                    ["attr", 2, "backdropTint", "rgba(39, 41, 38, 0.45)"],
+                    ["insert", 1, 2, null],
+                    ["create", 3, "element", "panel", ""],
+                    ["attr", 3, "id", "unsupported-transforms"],
+                    ["attr", 3, "transform", "rotate(45deg)"],
+                    ["attr", 3, "transform3d", {"rotateX": 30.0, "perspective": 600.0}],
+                    ["insert", 1, 3, null]
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+
+        let n2 = scene.node(2).unwrap();
+        let mut diags2 = Vec::new();
+        let (_layout2, visual2, _overlay2, _recipe2) =
+            parse_layout_and_visual(2, Some("compositor-card"), &n2.attrs, &mut diags2);
+        assert!(diags2.is_empty(), "unexpected diagnostics on node 2: {diags2:?}");
+        assert_eq!(visual2.group_opacity, Some(0.5));
+        assert_eq!(visual2.blend_mode, Some(contract::BlendModeProp::Multiply));
+        assert_eq!(visual2.content_blur, Some(6.0));
+        assert_eq!(
+            visual2.blur_algorithm,
+            Some(contract::BlurAlgorithmProp::DualKawase)
+        );
+        assert_eq!(visual2.backdrop_blur, Some(14.0));
+        assert!(visual2.backdrop_tint.is_some());
+        let tf = visual2.transform_2d.expect("transform_2d parsed");
+        assert!((tf.translate_x - 12.0).abs() < 1e-4);
+        assert!((tf.translate_y + 8.0).abs() < 1e-4);
+        assert!((tf.scale_x - 2.0).abs() < 1e-4);
+        assert!((tf.scale_y - 1.5).abs() < 1e-4);
+        assert!((tf.rotate_deg - 45.0).abs() < 1e-4);
+        assert!((tf.skew_x_deg - 5.0).abs() < 1e-4);
+        assert!((tf.origin_x - 0.25).abs() < 1e-4);
+        assert!((tf.origin_y - 0.75).abs() < 1e-4);
+        assert!(!tf.origin_is_pixels);
+
+        let n3 = scene.node(3).unwrap();
+        let mut diags3 = Vec::new();
+        let _ = parse_layout_and_visual(3, Some("unsupported-transforms"), &n3.attrs, &mut diags3);
+        assert_eq!(diags3.len(), 2, "expected 2 unsupported diagnostics: {diags3:?}");
+        assert!(diags3
+            .iter()
+            .all(|d| d.code == contract::DiagnosticCode::UnsupportedProperty));
+    }
 }
+
 

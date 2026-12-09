@@ -419,6 +419,72 @@ pub struct FocusProps {
     pub focus_right: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendModeProp {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BlurAlgorithmProp {
+    #[default]
+    Gaussian,
+    DualKawase,
+}
+
+fn default_scale_one() -> f32 {
+    1.0
+}
+
+fn default_origin_half() -> f32 {
+    0.5
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Transform2DSpec {
+    #[serde(default)]
+    pub translate_x: f32,
+    #[serde(default)]
+    pub translate_y: f32,
+    #[serde(default)]
+    pub rotate_deg: f32,
+    #[serde(default = "default_scale_one")]
+    pub scale_x: f32,
+    #[serde(default = "default_scale_one")]
+    pub scale_y: f32,
+    #[serde(default)]
+    pub skew_x_deg: f32,
+    #[serde(default)]
+    pub skew_y_deg: f32,
+    #[serde(default = "default_origin_half")]
+    pub origin_x: f32,
+    #[serde(default = "default_origin_half")]
+    pub origin_y: f32,
+    #[serde(default)]
+    pub origin_is_pixels: bool,
+}
+
+impl Default for Transform2DSpec {
+    fn default() -> Self {
+        Self {
+            translate_x: 0.0,
+            translate_y: 0.0,
+            rotate_deg: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            skew_x_deg: 0.0,
+            skew_y_deg: 0.0,
+            origin_x: 0.5,
+            origin_y: 0.5,
+            origin_is_pixels: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct VisualProps {
     pub background: Option<RgbaColor>,
@@ -429,6 +495,13 @@ pub struct VisualProps {
     pub border_width: Option<f32>,
     pub radius: Option<f32>,
     pub opacity: Option<f32>,
+    pub group_opacity: Option<f32>,
+    pub blend_mode: Option<BlendModeProp>,
+    pub transform_2d: Option<Transform2DSpec>,
+    pub content_blur: Option<f32>,
+    pub blur_algorithm: Option<BlurAlgorithmProp>,
+    pub backdrop_blur: Option<f32>,
+    pub backdrop_tint: Option<RgbaColor>,
     pub font_size: Option<f32>,
     pub font_weight: Option<FontWeightProp>,
     pub text_rendering_mode: Option<TextRenderingModeProp>,
@@ -860,6 +933,128 @@ fn parse_box_shadows(val: &Value) -> Result<Vec<BoxShadowSpec>, String> {
     Ok(vec![parse_one_box_shadow(val)?])
 }
 
+fn parse_transform_origin(val: &Value) -> Result<(f32, f32, bool), String> {
+    if let Some(s) = val.as_str() {
+        return match s.trim().to_ascii_lowercase().as_str() {
+            "center" | "50% 50%" => Ok((0.5, 0.5, false)),
+            "top-left" | "top_left" | "left top" | "0 0" => Ok((0.0, 0.0, false)),
+            "top-right" | "top_right" | "right top" => Ok((1.0, 0.0, false)),
+            "bottom-left" | "bottom_left" | "left bottom" => Ok((0.0, 1.0, false)),
+            "bottom-right" | "bottom_right" | "right bottom" => Ok((1.0, 1.0, false)),
+            "top" => Ok((0.5, 0.0, false)),
+            "bottom" => Ok((0.5, 1.0, false)),
+            "left" => Ok((0.0, 0.5, false)),
+            "right" => Ok((1.0, 0.5, false)),
+            other => Err(format!("invalid transformOrigin preset '{other}'")),
+        };
+    }
+    if let Some(arr) = val.as_array() {
+        if arr.len() == 2 {
+            let x = arr[0].as_f64().ok_or("origin[0] must be number")? as f32;
+            let y = arr[1].as_f64().ok_or("origin[1] must be number")? as f32;
+            return Ok((x, y, false));
+        }
+    }
+    if let Some(obj) = val.as_object() {
+        let x = obj.get("x").and_then(Value::as_f64).ok_or("origin.x must be number")? as f32;
+        let y = obj.get("y").and_then(Value::as_f64).ok_or("origin.y must be number")? as f32;
+        let is_px = obj
+            .get("unit")
+            .and_then(Value::as_str)
+            .is_some_and(|u| u.eq_ignore_ascii_case("px"));
+        return Ok((x, y, is_px));
+    }
+    Err("transformOrigin expects preset string, [ox, oy], or {x, y, unit}".into())
+}
+
+fn parse_transform_2d(val: &Value) -> Result<Transform2DSpec, String> {
+    if val.is_string() {
+        return Err("arbitrary CSS transform string is unsupported; pass typed transform2d object".into());
+    }
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "transform2d expects a typed object".to_string())?;
+    for bad in ["perspective", "rotateX", "rotateY", "translateZ", "scaleZ"] {
+        if obj.contains_key(bad) {
+            return Err(format!("3D transform field '{bad}' is unsupported in G2-G5 2D compositor"));
+        }
+    }
+    let mut spec = Transform2DSpec::default();
+    if let Some(tx) = obj.get("translateX").or_else(|| obj.get("translate_x")).and_then(Value::as_f64) {
+        spec.translate_x = tx as f32;
+    }
+    if let Some(ty) = obj.get("translateY").or_else(|| obj.get("translate_y")).and_then(Value::as_f64) {
+        spec.translate_y = ty as f32;
+    }
+    if let Some(tr) = obj.get("translate") {
+        if let Some(arr) = tr.as_array() {
+            if arr.len() >= 2 {
+                if let (Some(x), Some(y)) = (arr[0].as_f64(), arr[1].as_f64()) {
+                    spec.translate_x = x as f32;
+                    spec.translate_y = y as f32;
+                }
+            }
+        } else if let Some(to) = tr.as_object() {
+            if let Some(x) = to.get("x").and_then(Value::as_f64) {
+                spec.translate_x = x as f32;
+            }
+            if let Some(y) = to.get("y").and_then(Value::as_f64) {
+                spec.translate_y = y as f32;
+            }
+        }
+    }
+    if let Some(r) = obj
+        .get("rotateDeg")
+        .or_else(|| obj.get("rotate_deg"))
+        .or_else(|| obj.get("rotate"))
+        .and_then(Value::as_f64)
+    {
+        spec.rotate_deg = r as f32;
+    }
+    if let Some(s) = obj.get("scale") {
+        if let Some(u) = s.as_f64() {
+            spec.scale_x = u as f32;
+            spec.scale_y = u as f32;
+        } else if let Some(arr) = s.as_array() {
+            if arr.len() >= 2 {
+                if let (Some(sx), Some(sy)) = (arr[0].as_f64(), arr[1].as_f64()) {
+                    spec.scale_x = sx as f32;
+                    spec.scale_y = sy as f32;
+                }
+            }
+        }
+    }
+    if let Some(sx) = obj.get("scaleX").or_else(|| obj.get("scale_x")).and_then(Value::as_f64) {
+        spec.scale_x = sx as f32;
+    }
+    if let Some(sy) = obj.get("scaleY").or_else(|| obj.get("scale_y")).and_then(Value::as_f64) {
+        spec.scale_y = sy as f32;
+    }
+    if let Some(kx) = obj
+        .get("skewXDeg")
+        .or_else(|| obj.get("skew_x_deg"))
+        .or_else(|| obj.get("skewX"))
+        .and_then(Value::as_f64)
+    {
+        spec.skew_x_deg = kx as f32;
+    }
+    if let Some(ky) = obj
+        .get("skewYDeg")
+        .or_else(|| obj.get("skew_y_deg"))
+        .or_else(|| obj.get("skewY"))
+        .and_then(Value::as_f64)
+    {
+        spec.skew_y_deg = ky as f32;
+    }
+    if let Some(orig) = obj.get("origin").or_else(|| obj.get("transformOrigin")) {
+        let (ox, oy, is_px) = parse_transform_origin(orig)?;
+        spec.origin_x = ox;
+        spec.origin_y = oy;
+        spec.origin_is_pixels = is_px;
+    }
+    Ok(spec)
+}
+
 pub fn parse_layout_and_visual(
     node_id: u64,
     public_id: Option<&str>,
@@ -1070,6 +1265,128 @@ pub fn parse_layout_and_visual(
             "borderWidth" => visual.border_width = v.as_f64().map(|n| n as f32),
             "radius" | "borderRadius" => visual.radius = v.as_f64().map(|n| n as f32),
             "opacity" => visual.opacity = v.as_f64().map(|n| n as f32),
+            "groupOpacity" | "group_opacity" => match v.as_f64() {
+                Some(n) if n.is_finite() => {
+                    visual.group_opacity = Some((n as f32).clamp(0.0, 1.0));
+                }
+                _ => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::InvalidPropertyType,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: "groupOpacity expects a finite number in 0.0..=1.0".into(),
+                }),
+            },
+            "blendMode" | "blend_mode" => match v.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                Some("normal") => visual.blend_mode = Some(BlendModeProp::Normal),
+                Some("multiply") => visual.blend_mode = Some(BlendModeProp::Multiply),
+                Some("screen") => visual.blend_mode = Some(BlendModeProp::Screen),
+                Some(other) => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::UnsupportedProperty,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: format!("blendMode '{other}' is unsupported (supported: normal, multiply, screen)"),
+                }),
+                None => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::InvalidPropertyType,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: "blendMode expects string".into(),
+                }),
+            },
+            "transform2d" | "transform_2d" | "transform" => match parse_transform_2d(v) {
+                Ok(mut t) => {
+                    if let Some(prev) = visual.transform_2d {
+                        t.origin_x = prev.origin_x;
+                        t.origin_y = prev.origin_y;
+                        t.origin_is_pixels = prev.origin_is_pixels;
+                    }
+                    visual.transform_2d = Some(t);
+                }
+                Err(e) => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::UnsupportedProperty,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: e,
+                }),
+            },
+            "transformOrigin" | "transform_origin" => match parse_transform_origin(v) {
+                Ok((ox, oy, is_px)) => {
+                    let mut t = visual.transform_2d.unwrap_or_default();
+                    t.origin_x = ox;
+                    t.origin_y = oy;
+                    t.origin_is_pixels = is_px;
+                    visual.transform_2d = Some(t);
+                }
+                Err(e) => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::InvalidPropertyType,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: e,
+                }),
+            },
+            "transform3d" | "transform_3d" => diagnostics.push(HostDiagnostic {
+                code: DiagnosticCode::UnsupportedProperty,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node_id),
+                public_id: public_id.map(str::to_string),
+                target: k.clone(),
+                explanation: "3D perspective transforms are unsupported in GPUI G1-G6 2D compositor".into(),
+            }),
+            "contentBlur" | "content_blur" | "blurRadius" | "blur" => match v.as_f64() {
+                Some(n) if n.is_finite() && n >= 0.0 => visual.content_blur = Some(n as f32),
+                _ => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::InvalidLength,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: "contentBlur expects a non-negative finite number".into(),
+                }),
+            },
+            "blurAlgorithm" | "blur_algorithm" => match v.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                Some("gaussian" | "gaussian_separable") => visual.blur_algorithm = Some(BlurAlgorithmProp::Gaussian),
+                Some("dual_kawase" | "kawase") => visual.blur_algorithm = Some(BlurAlgorithmProp::DualKawase),
+                _ => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::UnsupportedProperty,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: "blurAlgorithm expects 'gaussian' or 'dual_kawase'".into(),
+                }),
+            },
+            "backdropBlur" | "backdrop_blur" => match v.as_f64() {
+                Some(n) if n.is_finite() && n >= 0.0 => visual.backdrop_blur = Some(n as f32),
+                _ => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::InvalidLength,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: "backdropBlur expects a non-negative finite number".into(),
+                }),
+            },
+            "backdropTint" | "backdrop_tint" => match parse_color(v) {
+                Ok(c) => visual.backdrop_tint = Some(c),
+                Err(e) => diagnostics.push(HostDiagnostic {
+                    code: DiagnosticCode::InvalidColor,
+                    severity: DiagnosticSeverity::Warning,
+                    scene_node_id: Some(node_id),
+                    public_id: public_id.map(str::to_string),
+                    target: k.clone(),
+                    explanation: e,
+                }),
+            },
             "fontSize" => visual.font_size = v.as_f64().map(|n| n as f32),
             "fontWeight" => match v.as_str() {
                 Some("normal") => visual.font_weight = Some(FontWeightProp::Normal),

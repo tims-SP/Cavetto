@@ -39,7 +39,7 @@ pub use tokens::{
 pub use value::{
     interpolate_path_ops, validate_path_topology, BoxShadowValue, CapabilityStatus, ChannelStage,
     LinearGradientStop, LinearGradientValue, MotionPropertyChannel, MotionValue, PathSegment,
-    RectValue, RendererCapabilities, RgbaValue, Transform3DValue,
+    RectValue, RendererCapabilities, RgbaValue, Transform2DValue, Transform3DValue,
 };
 
 #[cfg(test)]
@@ -560,4 +560,112 @@ mod tests {
         let outer_settled = domain.scroll_coordinator.scrolls.get("outer").unwrap();
         assert!(outer_settled.offset[1].abs() < 1.0 && outer_settled.phase == ScrollPhase::Idle);
     }
+
+    #[test]
+    fn compositor_transform2d_and_blur_capabilities_and_tracks() {
+        let base_zed = RendererCapabilities::zed_v1_30_2();
+        assert!(!base_zed.supports_compositor_layers);
+        assert!(!base_zed.supports_content_blur);
+        assert!(!base_zed.supports_backdrop_blur);
+        assert!(!base_zed.supports_subtree_transform_2d);
+        assert!(!base_zed.supports_transform_3d);
+
+        let wgpu_cap = RendererCapabilities::cavetto_gpui_compositor_wgpu();
+        assert!(wgpu_cap.supports_compositor_layers);
+        assert!(wgpu_cap.supports_content_blur);
+        assert!(wgpu_cap.supports_backdrop_blur);
+        assert!(wgpu_cap.supports_subtree_transform_2d);
+        assert!(!wgpu_cap.supports_transform_3d);
+
+        let a = MotionValue::Transform2D(Transform2DValue {
+            translate: [0.0, 10.0],
+            rotate_deg: 0.0,
+            scale: [1.0, 1.0],
+            skew_deg: [0.0, 0.0],
+            origin: [0.5, 0.5],
+        });
+        let b = MotionValue::Transform2D(Transform2DValue {
+            translate: [40.0, 30.0],
+            rotate_deg: 90.0,
+            scale: [2.0, 0.5],
+            skew_deg: [12.0, 0.0],
+            origin: [0.5, 0.5],
+        });
+        let mid = a.interpolate(&b, 0.5).unwrap();
+        match mid {
+            MotionValue::Transform2D(tf) => {
+                assert!((tf.translate[0] - 20.0).abs() < 1e-4);
+                assert!((tf.translate[1] - 20.0).abs() < 1e-4);
+                assert!((tf.scale[0] - 1.5).abs() < 1e-4);
+                assert!((tf.scale[1] - 0.75).abs() < 1e-4);
+                assert!((tf.rotate_deg - 45.0).abs() < 1e-4);
+                assert!((tf.skew_deg[0] - 6.0).abs() < 1e-4);
+            }
+            other => panic!("expected Transform2D, got {other:?}"),
+        }
+
+        let mut domain = MotionDomain::new(wgpu_cap);
+        domain.clock.set_mode(ClockMode::DeterministicTest);
+        domain
+            .submit_track(MotionTrackDescriptor {
+                track_id: "card-tf".into(),
+                identity: id("card"),
+                channel: MotionPropertyChannel::Transform2D,
+                driver: DriverKind::Tween {
+                    duration_ms: 100,
+                    easing: EasingCurve::Linear,
+                },
+                from: a,
+                to: b,
+                initial_velocity: vec![],
+                interruption: InterruptionPolicy::RetargetPreserveVelocity,
+                composition: CompositionRule::Replace,
+                priority: 0,
+                delay_ms: 0,
+                repeat_count: None,
+                auto_reverse: false,
+                reduce_motion_fallback: None,
+                declared_fallback: None,
+                group_id: None,
+                source: None,
+            })
+            .unwrap();
+        domain
+            .submit_track(MotionTrackDescriptor {
+                track_id: "card-blur".into(),
+                identity: id("card"),
+                channel: MotionPropertyChannel::ContentBlur,
+                driver: DriverKind::Tween {
+                    duration_ms: 100,
+                    easing: EasingCurve::Linear,
+                },
+                from: MotionValue::Scalar { value: 0.0 },
+                to: MotionValue::Scalar { value: 12.0 },
+                initial_velocity: vec![],
+                interruption: InterruptionPolicy::RetargetPreserveVelocity,
+                composition: CompositionRule::Replace,
+                priority: 0,
+                delay_ms: 0,
+                repeat_count: None,
+                auto_reverse: false,
+                reduce_motion_fallback: None,
+                declared_fallback: None,
+                group_id: None,
+                source: None,
+            })
+            .unwrap();
+        domain.advance_ms(50.0);
+        let sampled = domain.presentation_snapshot();
+        assert_eq!(sampled.resolved_channels.len(), 2);
+        assert_eq!(
+            sampled.capability_reports.get("card-tf"),
+            Some(&CapabilityStatus::Supported)
+        );
+        assert_eq!(
+            sampled.capability_reports.get("card-blur"),
+            Some(&CapabilityStatus::Supported)
+        );
+        assert!(domain.diagnostics.is_empty());
+    }
 }
+

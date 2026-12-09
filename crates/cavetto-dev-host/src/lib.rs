@@ -110,6 +110,8 @@ pub fn compile_bundle_to_hbc(bundle_path: &Path, profile: &str) -> Result<Vec<u8
 pub struct SharedHostState {
     pub scene: Scene,
     pub bounds_by_node: BTreeMap<u64, BoundsRect>,
+    pub local_bounds_by_node: BTreeMap<u64, BoundsRect>,
+    pub transforms_by_node: BTreeMap<u64, gpui::TransformationMatrix>,
     pub focused_node: Option<u64>,
     pub frame_seq: u64,
     pub generation: u64,
@@ -566,22 +568,27 @@ impl HostDriver for LiveBridge {
         action: &str,
         value: Option<&Value>,
     ) -> Result<(u64, String, u64), String> {
-        let (scene, bounds, frame_before) = {
+        let (scene, hit_node, frame_before) = {
             let g = self.shared.0.lock();
-            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq)
+            let hit = point.and_then(|pt| {
+                cavetto_gpui_host_renderer::hit_test_nodes_with_transforms(
+                    &g.local_bounds_by_node,
+                    &g.transforms_by_node,
+                    &g.bounds_by_node,
+                    pt,
+                )
+            });
+            (g.scene.clone(), hit, g.frame_seq)
         };
 
         let nid = if let Some(tid) = target_id {
             scene
                 .find_by_public_id(tid)
                 .ok_or_else(|| format!("NODE_NOT_FOUND: id='{tid}'"))?
+        } else if let Some(hit_nid) = hit_node {
+            hit_nid
         } else if let Some([x, y]) = point {
-            bounds
-                .iter()
-                .rev()
-                .find(|(_, b)| x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
-                .map(|(id, _)| *id)
-                .ok_or_else(|| format!("NODE_NOT_FOUND: no layout bounds at [{x}, {y}]"))?
+            return Err(format!("NODE_NOT_FOUND: no layout bounds at [{x}, {y}]"));
         } else {
             return Err("ui.act requires targetId or point".into());
         };
@@ -1337,6 +1344,8 @@ impl gpui::Render for RootHostView {
                 let (lock, cv) = &*shared_paint;
                 let mut g = lock.lock();
                 g.bounds_by_node = hs.bounds_by_node.clone();
+                g.local_bounds_by_node = hs.local_bounds_by_node.clone();
+                g.transforms_by_node = hs.transforms_by_node.clone();
                 g.focused_node = hs.focused_node;
                 g.frame_seq = hs.frame_seq;
                 if g.first_frame_ms.is_none() {

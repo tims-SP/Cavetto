@@ -53,6 +53,8 @@ pub struct HostStateTable {
     pub node_id_by_element: BTreeMap<String, u64>,
     pub pointer_capture_node: Option<u64>,
     pub bounds_by_node: BTreeMap<u64, BoundsRect>,
+    pub local_bounds_by_node: BTreeMap<u64, BoundsRect>,
+    pub transforms_by_node: BTreeMap<u64, gpui::TransformationMatrix>,
     pub focused_node: Option<u64>,
     pub restore_focus_stack: Vec<(u64, Option<u64>)>,
     pub last_text_rendering_mode: Option<TextRenderingModeProp>,
@@ -73,12 +75,14 @@ impl HostStateTable {
     pub fn with_environment(environment: Arc<EnvironmentService>) -> Self {
         Self {
             entries: BTreeMap::new(),
-            motion_domain: MotionDomain::new(RendererCapabilities::zed_v1_30_2()),
+            motion_domain: MotionDomain::new(RendererCapabilities::for_host_platform()),
             environment,
             element_id_by_node: BTreeMap::new(),
             node_id_by_element: BTreeMap::new(),
             pointer_capture_node: None,
             bounds_by_node: BTreeMap::new(),
+            local_bounds_by_node: BTreeMap::new(),
+            transforms_by_node: BTreeMap::new(),
             focused_node: None,
             restore_focus_stack: Vec::new(),
             last_text_rendering_mode: None,
@@ -173,6 +177,8 @@ impl HostStateTable {
 
         for rid in removed_ids {
             self.bounds_by_node.remove(&rid);
+            self.local_bounds_by_node.remove(&rid);
+            self.transforms_by_node.remove(&rid);
             self.entries.remove(&rid);
             if let Some(eid) = self.element_id_by_node.remove(&rid) {
                 self.node_id_by_element.remove(&eid);
@@ -359,10 +365,34 @@ impl HostStateTable {
     }
 
     pub fn record_bounds(&mut self, node_id: u64, bounds: Bounds<Pixels>, scale_factor: f32) {
-        let x = f32::from(bounds.origin.x);
-        let y = f32::from(bounds.origin.y);
-        let width = f32::from(bounds.size.width).max(0.0);
-        let height = f32::from(bounds.size.height).max(0.0);
+        self.record_bounds_with_transform(
+            node_id,
+            bounds,
+            gpui::TransformationMatrix::unit(),
+            scale_factor,
+        );
+    }
+
+    pub fn record_bounds_with_transform(
+        &mut self,
+        node_id: u64,
+        bounds: Bounds<Pixels>,
+        transform: gpui::TransformationMatrix,
+        scale_factor: f32,
+    ) {
+        let local_r = BoundsRect {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width).max(0.0),
+            height: f32::from(bounds.size.height).max(0.0),
+            coordinate_space: "window-logical".to_string(),
+            scale_factor: Some(scale_factor),
+        };
+        let transformed = transform.transform_bounds_pixels(bounds);
+        let x = f32::from(transformed.origin.x);
+        let y = f32::from(transformed.origin.y);
+        let width = f32::from(transformed.size.width).max(0.0);
+        let height = f32::from(transformed.size.height).max(0.0);
         let r = BoundsRect {
             x,
             y,
@@ -371,6 +401,8 @@ impl HostStateTable {
             coordinate_space: "window-logical".to_string(),
             scale_factor: Some(scale_factor),
         };
+        self.local_bounds_by_node.insert(node_id, local_r);
+        self.transforms_by_node.insert(node_id, transform);
         self.bounds_by_node.insert(node_id, r);
         if let Some(eid) = self.element_id_by_node.get(&node_id).cloned() {
             self.motion_domain.update_layout_snapshot(LayoutSnapshot {
@@ -388,6 +420,16 @@ impl HostStateTable {
                 virtualized_index: None,
             });
         }
+    }
+
+    /// Hit-tests recorded node geometry at window-logical coordinates using inverse 2D transforms.
+    pub fn hit_test_node(&self, pt: [f32; 2]) -> Option<u64> {
+        hit_test_nodes_with_transforms(
+            &self.local_bounds_by_node,
+            &self.transforms_by_node,
+            &self.bounds_by_node,
+            pt,
+        )
     }
 
     /// Computes Target + Bubble propagation chain (`HostEvent` list ready for Hermes queue).
@@ -537,6 +579,45 @@ impl FrameCaptureBackend for NativeFrameCapture {
     }
 }
 
+/// Hit-tests node geometry at window-logical coordinates using recorded local bounds and inverse
+/// 2D transforms, falling back to axis-aligned `bounds_by_node` when local bounds are unavailable.
+pub fn hit_test_nodes_with_transforms(
+    local_bounds_by_node: &BTreeMap<u64, BoundsRect>,
+    transforms_by_node: &BTreeMap<u64, gpui::TransformationMatrix>,
+    bounds_by_node: &BTreeMap<u64, BoundsRect>,
+    pt: [f32; 2],
+) -> Option<u64> {
+    let gpui_pt = gpui::point(gpui::Pixels::from(pt[0]), gpui::Pixels::from(pt[1]));
+    for (&nid, local_b) in local_bounds_by_node.iter().rev() {
+        let tf = transforms_by_node.get(&nid).copied().unwrap_or_default();
+        let Some(local_p) = tf.inverse_apply(gpui_pt) else {
+            continue;
+        };
+        let lx = f32::from(local_p.x);
+        let ly = f32::from(local_p.y);
+        if lx >= local_b.x
+            && lx <= local_b.x + local_b.width
+            && ly >= local_b.y
+            && ly <= local_b.y + local_b.height
+        {
+            return Some(nid);
+        }
+    }
+    for (&nid, b) in bounds_by_node.iter().rev() {
+        if local_bounds_by_node.contains_key(&nid) {
+            continue;
+        }
+        if pt[0] >= b.x
+            && pt[0] <= b.x + b.width
+            && pt[1] >= b.y
+            && pt[1] <= b.y + b.height
+        {
+            return Some(nid);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,5 +744,36 @@ mod tests {
         assert!(hs.motion_domain.reduce_motion.enabled);
         assert_eq!(hs.motion_domain.snapshot().environment_revision, 2);
         assert!(hs.motion_domain.active_count() > 0);
+    }
+
+    #[test]
+    fn transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect() {
+        let mut hs = HostStateTable::new();
+        // Local box at [20..60, 10..30] (40x20), translated by (100, 50), rotated +90 deg around origin, scaled 2x.
+        // Local point (30, 20) maps to:
+        // scale 2x -> (60, 40)
+        // rotate 90deg -> (-40, 60)
+        // translate (100, 50) -> (60, 110).
+        let tf = gpui::TransformationMatrix::unit()
+            .translate(gpui::point(
+                gpui::ScaledPixels::from(100.0),
+                gpui::ScaledPixels::from(50.0),
+            ))
+            .rotate(gpui::Radians(std::f32::consts::FRAC_PI_2))
+            .scale(gpui::size(2.0, 2.0));
+        let local = gpui::Bounds {
+            origin: gpui::point(gpui::Pixels::from(20.0), gpui::Pixels::from(10.0)),
+            size: gpui::size(gpui::Pixels::from(40.0), gpui::Pixels::from(20.0)),
+        };
+        hs.record_bounds_with_transform(7, local, tf, 1.0);
+
+        // Transformed point hits node 7 cleanly.
+        assert_eq!(hs.hit_test_node([60.0, 110.0]), Some(7));
+        // Un-transformed local center (40, 20) must NOT hit!
+        assert_eq!(hs.hit_test_node([40.0, 20.0]), None);
+        // Bounds recorded as transformed AABB for inspector telemetry.
+        let aabb = hs.bounds_by_node.get(&7).expect("transformed AABB");
+        assert!((aabb.x - 40.0).abs() < 1e-2 && (aabb.y - 90.0).abs() < 1e-2);
+        assert!((aabb.width - 40.0).abs() < 1e-2 && (aabb.height - 80.0).abs() < 1e-2);
     }
 }

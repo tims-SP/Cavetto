@@ -65,6 +65,40 @@ pub struct LinearGradientValue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Transform2DValue {
+    #[serde(default)]
+    pub translate: [f32; 2],
+    #[serde(default)]
+    pub rotate_deg: f32,
+    #[serde(default = "default_scale_2d")]
+    pub scale: [f32; 2],
+    #[serde(default)]
+    pub skew_deg: [f32; 2],
+    #[serde(default = "default_origin_2d")]
+    pub origin: [f32; 2],
+}
+
+fn default_scale_2d() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
+fn default_origin_2d() -> [f32; 2] {
+    [0.5, 0.5]
+}
+
+impl Default for Transform2DValue {
+    fn default() -> Self {
+        Self {
+            translate: [0.0, 0.0],
+            rotate_deg: 0.0,
+            scale: [1.0, 1.0],
+            skew_deg: [0.0, 0.0],
+            origin: [0.5, 0.5],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Transform3DValue {
     pub translate: [f32; 3],
     pub rotate_deg: [f32; 3],
@@ -103,6 +137,7 @@ pub enum MotionValue {
     CornerRadii { radii: [f32; 4] },
     BoxShadow(BoxShadowValue),
     LinearGradient(LinearGradientValue),
+    Transform2D(Transform2DValue),
     Transform3D(Transform3DValue),
     PathOps { segments: Vec<PathSegment> },
     ClipRect(RectValue),
@@ -120,6 +155,7 @@ impl MotionValue {
             Self::CornerRadii { .. } => "corner_radii",
             Self::BoxShadow(_) => "box_shadow",
             Self::LinearGradient(_) => "linear_gradient",
+            Self::Transform2D(_) => "transform_2d",
             Self::Transform3D(_) => "transform_3d",
             Self::PathOps { .. } => "path_ops",
             Self::ClipRect(_) => "clip_rect",
@@ -144,6 +180,15 @@ impl MotionValue {
                 s.color.g,
                 s.color.b,
                 s.color.a,
+            ]),
+            Self::Transform2D(t) => Ok(vec![
+                t.translate[0],
+                t.translate[1],
+                t.rotate_deg,
+                t.scale[0],
+                t.scale[1],
+                t.skew_deg[0],
+                t.skew_deg[1],
             ]),
             Self::Transform3D(t) => Ok(vec![
                 t.translate[0],
@@ -214,6 +259,15 @@ impl MotionValue {
                     a: scalars[7].clamp(0.0, 1.0),
                 },
             })),
+            Self::Transform2D(template) if scalars.len() == 7 => {
+                Ok(Self::Transform2D(Transform2DValue {
+                    translate: [scalars[0], scalars[1]],
+                    rotate_deg: scalars[2],
+                    scale: [scalars[3], scalars[4]],
+                    skew_deg: [scalars[5], scalars[6]],
+                    origin: template.origin,
+                }))
+            }
             Self::Transform3D(template) if scalars.len() == 9 => {
                 Ok(Self::Transform3D(Transform3DValue {
                     translate: [scalars[0], scalars[1], scalars[2]],
@@ -304,6 +358,25 @@ impl MotionValue {
                     stops,
                 }))
             }
+            (Self::Transform2D(a), Self::Transform2D(b)) => Ok(Self::Transform2D(Transform2DValue {
+                translate: [
+                    a.translate[0] + (b.translate[0] - a.translate[0]) * t,
+                    a.translate[1] + (b.translate[1] - a.translate[1]) * t,
+                ],
+                rotate_deg: a.rotate_deg + (b.rotate_deg - a.rotate_deg) * t,
+                scale: [
+                    a.scale[0] + (b.scale[0] - a.scale[0]) * t,
+                    a.scale[1] + (b.scale[1] - a.scale[1]) * t,
+                ],
+                skew_deg: [
+                    a.skew_deg[0] + (b.skew_deg[0] - a.skew_deg[0]) * t,
+                    a.skew_deg[1] + (b.skew_deg[1] - a.skew_deg[1]) * t,
+                ],
+                origin: [
+                    a.origin[0] + (b.origin[0] - a.origin[0]) * t,
+                    a.origin[1] + (b.origin[1] - a.origin[1]) * t,
+                ],
+            })),
             (Self::Transform3D(a), Self::Transform3D(b)) => Ok(Self::Transform3D(Transform3DValue {
                 translate: [
                     a.translate[0] + (b.translate[0] - a.translate[0]) * t,
@@ -475,6 +548,7 @@ pub enum MotionPropertyChannel {
     Transform2D,
     #[serde(rename = "transform_3d")]
     Transform3D,
+    ContentBlur,
     BackdropBlur,
     ScrollOffset,
     ZIndex,
@@ -507,6 +581,7 @@ impl MotionPropertyChannel {
             "clipRect" | "clip_rect" => Some(Self::ClipRect),
             "transform2d" | "transform_2d" => Some(Self::Transform2D),
             "transform3d" | "transform_3d" => Some(Self::Transform3D),
+            "contentBlur" | "content_blur" | "blurRadius" | "blur" => Some(Self::ContentBlur),
             "backdropBlur" | "backdrop_blur" => Some(Self::BackdropBlur),
             "scrollOffset" | "scroll_offset" => Some(Self::ScrollOffset),
             "zIndex" | "z_index" => Some(Self::ZIndex),
@@ -534,6 +609,7 @@ impl MotionPropertyChannel {
             | Self::BorderColor
             | Self::BorderWidth
             | Self::BoxShadow
+            | Self::ContentBlur
             | Self::BackdropBlur
             | Self::ZIndex => ChannelStage::PaintCompositor,
             Self::CornerRadius | Self::CornerRadii | Self::ClipRect => ChannelStage::GeometryClip,
@@ -576,8 +652,10 @@ pub struct RendererCapabilities {
     pub supports_live_proxy: bool,
     pub supports_resource_proxy: bool,
     pub supports_snapshot_proxy: bool,
+    pub supports_compositor_layers: bool,
     pub supports_subtree_transform_2d: bool,
     pub supports_transform_3d: bool,
+    pub supports_content_blur: bool,
     pub supports_backdrop_blur: bool,
     pub supports_path_morph: bool,
     pub supports_linear_gradient: bool,
@@ -585,7 +663,7 @@ pub struct RendererCapabilities {
 }
 
 impl RendererCapabilities {
-    /// Authoritative verified capabilities of pinned Zed GPUI v1.30.2 (commit 610ea4b8de).
+    /// Unpatched pinned Zed GPUI v1.30.2 (commit 610ea4b8de) baseline capability matrix.
     pub fn zed_v1_30_2() -> Self {
         Self {
             renderer_id: "zed-gpui-v1.30.2".to_string(),
@@ -593,12 +671,42 @@ impl RendererCapabilities {
             supports_live_proxy: true,
             supports_resource_proxy: true,
             supports_snapshot_proxy: false,
+            supports_compositor_layers: false,
             supports_subtree_transform_2d: false,
             supports_transform_3d: false,
+            supports_content_blur: false,
             supports_backdrop_blur: false,
             supports_path_morph: true,
             supports_linear_gradient: true,
             supports_box_shadow: true,
+        }
+    }
+
+    /// Patched Zed GPUI v1.30.2 + Cavetto G2-G5 WGPU compositor (Linux Vulkan, Android Vulkan/GLES, Web WebGL2/WebGPU).
+    pub fn cavetto_gpui_compositor_wgpu() -> Self {
+        Self {
+            renderer_id: "cavetto-gpui-v1.30.2-wgpu-compositor".to_string(),
+            supports_bounds_flip: true,
+            supports_live_proxy: true,
+            supports_resource_proxy: true,
+            supports_snapshot_proxy: false,
+            supports_compositor_layers: true,
+            supports_subtree_transform_2d: true,
+            supports_transform_3d: false,
+            supports_content_blur: true,
+            supports_backdrop_blur: true,
+            supports_path_morph: true,
+            supports_linear_gradient: true,
+            supports_box_shadow: true,
+        }
+    }
+
+    /// Authoritative verified capabilities for the active host compile target (G6 honesty rule).
+    pub fn for_host_platform() -> Self {
+        if cfg!(any(target_os = "linux", target_os = "android", target_family = "wasm")) {
+            Self::cavetto_gpui_compositor_wgpu()
+        } else {
+            Self::zed_v1_30_2()
         }
     }
 
@@ -612,11 +720,11 @@ impl RendererCapabilities {
                 if let Some(fb) = declared_fallback {
                     CapabilityStatus::DeclaredFallback {
                         fallback: fb.to_string(),
-                        reason: "Zed v1.30.2 lacks Div/Quad subtree 2D transform matrix".into(),
+                        reason: "active GPUI backend lacks compositor 2D subtree transform".into(),
                     }
                 } else {
                     CapabilityStatus::Unsupported {
-                        reason: "Zed v1.30.2 TransformationMatrix applies only to Sprite/SVG, not Div/Quad"
+                        reason: "active GPUI backend does not support compositor 2D subtree transform"
                             .into(),
                     }
                 }
@@ -634,15 +742,29 @@ impl RendererCapabilities {
                     }
                 }
             }
+            MotionPropertyChannel::ContentBlur if !self.supports_content_blur => {
+                if let Some(fb) = declared_fallback {
+                    CapabilityStatus::DeclaredFallback {
+                        fallback: fb.to_string(),
+                        reason: "active GPUI backend lacks offscreen content blur".into(),
+                    }
+                } else {
+                    CapabilityStatus::Unsupported {
+                        reason: "active GPUI backend does not expose offscreen content blur filters"
+                            .into(),
+                    }
+                }
+            }
             MotionPropertyChannel::BackdropBlur if !self.supports_backdrop_blur => {
                 if let Some(fb) = declared_fallback {
                     CapabilityStatus::DeclaredFallback {
                         fallback: fb.to_string(),
-                        reason: "Zed v1.30.2 lacks backdrop filter / offscreen blur".into(),
+                        reason: "active GPUI backend lacks backdrop filter / offscreen blur".into(),
                     }
                 } else {
                     CapabilityStatus::Unsupported {
-                        reason: "Zed v1.30.2 does not expose offscreen backdrop blur filters".into(),
+                        reason: "active GPUI backend does not expose offscreen backdrop blur filters"
+                            .into(),
                     }
                 }
             }
