@@ -336,7 +336,7 @@ An Artifact ID or digest is an identity, not permission to execute arbitrary cod
 
 The application project remains the single editable source of truth. Component/page code, application state, navigation, interaction logic, Motion declarations, and references to visual assets live together in the application source tree. An Agent edits those ordinary project files with the project's normal coding tools; there is no separate Motion project, Motion workspace, or Motion-specific application lifecycle.
 
-The existing project build toolchain remains authoritative. The current TypeScript/JavaScript build path includes Svelte compilation, the Solid transform, and esbuild bundling in `tools/build.mjs`, followed by the project's Hermes/HBC and target packaging stages. Motion compilation is a **build pass inside this existing pipeline**, not a Dev Runtime service or a separate build product.
+The existing project build toolchain remains authoritative. The current TypeScript/JavaScript build path uses the Solid 2.0 transform and esbuild bundling in `tools/build.mjs`, followed by the project's Hermes/HBC and target packaging stages. Motion compilation is a **build pass inside this existing pipeline**, not a Dev Runtime service or a separate build product.
 
 The Motion Build Pass is responsible for:
 
@@ -438,10 +438,11 @@ These are shared Dev Runtime capabilities, not separate Agent products.
 
 Retain the existing semantic boundary:
 
-- ui.observe returns a revision-pinned semantic snapshot and available Host geometry.
+- ui.observe returns a coherent rendered observation with actual Window/frame/revision, semantic/layout/presentation evidence, and separately identified latest logical Scene; bounded views and deltas are exposed through the shared Runtime.
 - ui.query resolves elements by stable public identity or semantic criteria.
-- ui.act performs a typed interaction through the actual Cavetto Host.
-- ui.capture_frame captures an actual supported Host frame and associates its artifact with the corresponding Scene/Generation/Frame identities.
+- framework.invoke is a separate direct semantic/callback diagnostic operation, not real Host input.
+- host.input dispatches typed actual in-process GPUI Host events using ID/semantic-to-current-coordinate or explicit window-logical point. Existing ui.act is the implementation to replace, not an additional contract; update all consumers together in DT0/DT2.
+- ui.capture_frame captures the explicitly requested or explicitly allowed capture class and reports actual provenance, Window/Generation/Frame identities where proven. A screen/window artifact cannot silently replace a render-target Golden.
 
 Actions cover actual Host pointer, keyboard, text, scroll, drag and gesture semantics. External automation is permitted; native Host acceptance is independent.
 
@@ -458,7 +459,7 @@ Inspection remains read-only by default:
 - Getters and Proxy traps are not executed by default.
 - Unsupported, unavailable, redacted, out-of-scope, optimized-out, and not-captured values remain distinct.
 
-Authorized development JavaScript evaluation and live diagnostic edits are allowed; raw JSI pointers, arbitrary native object setters and unrestricted heap dumps are not implied.
+Authorized development JavaScript evaluation and live diagnostic edits are allowed, including explicit on-demand heap inspection/export where supported. Ordinary read-only inspection is bounded; raw JSI pointers and arbitrary native object setters are not implied.
 
 ### 8.3 Scope debugging
 
@@ -754,18 +755,9 @@ The repository already contains:
 
 The corresponding verified feature metadata remains in [product/catalog.json](./product/catalog.json). This document does not change those statuses.
 
-### 14.2 Missing integration contracts
+### 14.2 Integration requirements
 
-The following items are architecture/protocol work, not claims about current implementation:
-
-1. A Runtime Ready Descriptor so the CLI and Agent can discover the actual local endpoint, Session, target, and Preview URL rather than rely on mismatched defaults.
-2. A typed immutable Build Artifact manifest and app.update/app.reload lifecycle. The current code's session.hot_reload is an implementation baseline, not the intended application-lifecycle namespace.
-3. Common update lifecycle events and a generation commit boundary tied to the actual application-ready/Scene/Host barriers.
-4. Consistent stage confirmation. An operation must not mark framework flush, Scene commit, layout, or frame complete merely because a Host method returned.
-5. Motion Runtime and Motion DevTools integration according to M0–M7, including the actual sample-to-presentation path and hard-case feasibility.
-6. Shared typed Motion operations in the Runtime protocol before the CLI/MCP/SDK surfaces expose them.
-7. Complete clock and timestamped Host input replay through existing Test Control and Scenario.
-8. Cross-entrypoint conformance proving equivalent permission, operation, result, and evidence semantics.
+Verify existing Runtime Ready/Target Descriptors, actual capabilities and target/window binding, Artifact activation, real stage confirmation, Motion operation parity, clock/trajectory replay, subscriptions/cursors and long-operation lifecycle according to the unified roadmap. Existing implementation and historical evidence are retained for their actual scope; an unsupported or missing behavior is a focused defect/extension, not a mandate to recreate the whole subsystem.
 
 ### 14.3 Existing verified work must be reused
 
@@ -775,18 +767,7 @@ Any discovered discrepancy between a documented capability and the current imple
 
 ## 15. Implementation sequence and acceptance
 
-This document does not create a competing P-phase, D-phase, or Motion phase system. Existing implementation plans remain authoritative.
-
-Recommended integration order:
-
-1. **Protocol/identity integration:** freeze Target Descriptor/Ready Descriptor, Session and lease behavior, Operation Result usage, target binding, and cross-entrypoint conformance. Reuse the existing verified FTR-DEV/FTR-IFC contracts.
-2. **Application Artifact lifecycle:** define the Build Artifact manifest, app.update/app.reload semantics, generation precondition/commit, and update lifecycle evidence. Keep the project build toolchain outside Dev Runtime.
-3. **Operation integrity:** ensure UI, update, debugger, and Motion operations report only independently confirmed stages and distinguish operation, Scenario, and Evidence results.
-4. **Motion M0:** audit declaration-to-frame execution, scheduler, Host property application, frame identity, and the repeated-render track-reset risk. Produce the hard-case feasibility matrix before freezing the Motion core.
-5. **Motion M1–M2:** implement the platform-independent Motion Runtime and actual Host presentation integration.
-6. **Motion M3–M5:** implement Motion Graph/snapshots/events, clock and input replay, MotionSpec, and evaluator through the existing Dev Runtime/Test Control/Evidence boundaries.
-7. **Motion M6–M7:** add CLI/MCP/Test SDK surfaces and validate cross-platform support/performance based on evidence.
-8. **Human Preview UI integration:** render and inspect the same Preview Target and expose operation/Motion status without introducing a second runtime or state store.
+[DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) R0–R7 is the single current implementation sequence. Existing Motion M0–M7 and earlier P/D/RD identifiers describe specialized contracts and historical evidence, not another implementation queue. Reuse verified Motion, Preview, Artifact and protocol paths; improve only actual in-scope gaps. Human preview UI is optional and shares the same target and Runtime.
 
 ### 15.1 Control-plane acceptance gates
 
@@ -930,3 +911,11 @@ Normative references:
 - [GUI Testing, Debugging and Iteration](./GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)
 
 These are accepted designs. Their implementation status remains exclusively in the Product Feature Catalog.
+
+## 23. Coherent UI control, observation and visual verification (DT0–DT7)
+
+This accepted extension refines sections 6 and 8; see the [DT implementation plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md#20-dt0dt7-native-devtools-observation-input-and-visual-verification-convergence). The existing RuntimeRequest JSON envelope and MCP JSON-RPC 2.0 remain; Rust typed payloads, checked JSON Schema/TS bindings and method-specific MCP schemas share the same semantics. Use JSON Scenario IR, JSONL event export, native Rust/TS test code, PNG/binary artifacts referenced by JSON and the existing SQLite index. No parallel YAML protocol or premature binary control protocol. Separate logical control, streaming/paged observation and large artifacts without requiring separate services.
+
+The authoritative operation families distinguish **framework.invoke** (direct semantic/callback diagnostic) from **host.input** (actual Host input). CLI `invoke <id> --action click` exercises the former; `act <id> --action click` resolves current layout into a point and injects actual GPUI events; `act --point x,y --action click` uses explicit window-local logical coordinates. Both Host modes enter the same native dispatcher. Public command spelling is frozen in DT0 and migrated together; no historical shortcut that silently bypasses input. See the public command roadmap in the implementation plan for the full tree/query/inspect/input/wait/capture/Golden/environment/perf/diagnostics/batch/test surface. Real input can test a disabled or occluded element at valid geometry; do not reject based solely on semantic enabled/visibility flags. Query point is read-only and never dispatches a click. Use actual rendered observation identity for location, explicit ambiguity/staleness, actual hit/routing result, and no unknown-action fallback.
+
+Observation, tree/query/inspect, wait, capture, Golden, diagnostics, performance, environment and batches remain projections/operations of the same Runtime, not new engines. A rendered observation ties Scene/geometry/presentation/focus to its actual window/frame; a newer logical Scene and unrelated provider samples have separate versions. Return bounded summary by default, detail/full/paged data and artifact references on demand. Support ordered per-step receipts, configurable budgets, progress and reconnect using existing execution records. See [Runtime observation and synchronization contract](./DEV_RUNTIME_DESIGN.md) and [Visual Regression Testing](./product/features/FTR-TST-009-visual-regression-testing.md). Development eval/intervention, external tools, stress and production authorization retain their existing accepted boundaries.

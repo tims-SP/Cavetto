@@ -21,8 +21,8 @@ Owns the project-owned retained `Scene` graph, transactional `Mutation` decoding
 - `FTR-SCN-002`: Planned `Cavetto GPUI Host Renderer` (`P1`) consuming committed `Scene` revisions to render complete interactive framework UIs.
 
 ### Geometry & Semantics
-- `FTR-SCN-003`: Revision-pinned GPUI prepaint/layout bounds index in window-logical coordinates.
-- `FTR-SCN-004`: Framework-neutral semantic projection (`GCP 0.1`) supporting role, name, label, testId, and control states.
+- `FTR-SCN-003`: Revision-pinned GPUI prepaint/layout bounds in window-logical coordinates, rendered-frame identity, visibility/clipping and effective layout/geometry inspection (DT1/DT4).
+- `FTR-SCN-004`: Framework-neutral semantic projection (GCP) supporting role, name, label, testId, actual supported control states, scoped identity and bounded query (DT1).
 
 ### Motion Engine & Effective Presentation (candidate backlog)
 - [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md): proposed platform-independent `cavetto-motion` engine, typed values/tracks, property mixing, and effective presentation state.

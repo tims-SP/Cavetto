@@ -20,7 +20,7 @@ Owns the single Runtime Evidence Collector boundary, closed typed event/span/log
 
 ### Causal Correlation & Observations
 - `FTR-OBS-003`: Cross-stage causal trace linking GPUI input, Hermes flush, Scene revision, and stage-aware Operation Receipts.
-- `FTR-OBS-004`: Point-in-time semantic observation and real frame/screenshot capture with explicit capability reporting.
+- `FTR-OBS-004`: Revision-coherent rendered observation (Scene/semantic/layout/presentation/focus), bounded/paged queries and deltas, frame-bound capture and explicit render/window/screen provenance (DT1/DT3/DT4).
 
 ### Motion Trace & Presentation Evidence (candidate capability)
 - Record lifecycle and retarget/interruption events with causal links to input, Scene revision, App Generation, and renderer frame.

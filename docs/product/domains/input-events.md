@@ -15,7 +15,7 @@ Owns real GPUI host input normalization (pointer, keyboard, text/IME, focus, scr
 ## 3. Capabilities
 
 ### Host-to-Hermes Event Bridge
-- `FTR-INP-001`: Reverse GPUI host element event normalization and delivery to Hermes listener closures (`P2`).
+- `FTR-INP-001`: Reverse GPUI host event normalization, actual in-process Host input (ID-to-point and explicit point), separate framework invocation, typed pointer/keyboard/text/gesture routing and delivery to Hermes (`P2`, `DT2`, `DT6`).
 - `FTR-INP-002`: Thread-affine Hermes owner-thread command queue preventing runtime re-entry.
 
 ### Listener & Commit Synchronization
