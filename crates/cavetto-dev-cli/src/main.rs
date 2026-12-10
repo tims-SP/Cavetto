@@ -196,6 +196,31 @@ enum Cmd {
         #[arg(long)]
         revision: Option<String>,
     },
+    Dev {
+        sub: String, // eval | hook-install | hook-remove | hook-list | fake-install | fake-remove
+        arg1: Option<String>,
+        arg2: Option<String>,
+        #[arg(long)]
+        target_fn: Option<String>,
+        #[arg(long)]
+        condition: Option<String>,
+        #[arg(long)]
+        handler_js: Option<String>,
+        #[arg(long)]
+        revision: Option<String>,
+    },
+    Source {
+        #[arg(long)]
+        node: Option<u64>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        line: Option<u32>,
+        #[arg(long)]
+        load_map: Option<PathBuf>,
+    },
     Trace {
         #[arg(long)]
         op: Option<String>,
@@ -847,6 +872,73 @@ fn run(cli: &Cli) -> Result<Value, String> {
             "history" => rpc(&cli, "inspect.history", json!({ "moduleId": target })),
             other => Err(format!("unknown inspect subcommand '{other}'")),
         },
+        Cmd::Dev {
+            sub,
+            arg1,
+            arg2,
+            target_fn,
+            condition,
+            handler_js,
+            revision,
+        } => match sub.as_str() {
+            "eval" => rpc(
+                &cli,
+                "dev.eval",
+                json!({
+                    "source": arg1.as_deref().unwrap_or(""),
+                    "expectedCodeRevision": revision,
+                }),
+            ),
+            "hook-list" => rpc(&cli, "dev.hook.list", json!({})),
+            "hook-install" => rpc(
+                &cli,
+                "dev.hook.install",
+                json!({
+                    "hookId": arg1,
+                    "targetFn": target_fn,
+                    "conditionExpr": condition,
+                    "onMatchJs": arg2,
+                }),
+            ),
+            "hook-remove" => rpc(&cli, "dev.hook.remove", json!({ "hookId": arg1 })),
+            "fake-install" => rpc(
+                &cli,
+                "dev.fake.install",
+                json!({
+                    "portId": arg1,
+                    "overrideId": arg2,
+                    "handlerJs": handler_js,
+                }),
+            ),
+            "fake-remove" => rpc(&cli, "dev.fake.remove", json!({ "overrideId": arg1 })),
+            other => Err(format!("unknown dev subcommand '{other}'")),
+        },
+        Cmd::Source {
+            node,
+            id,
+            file,
+            line,
+            load_map,
+        } => {
+            if let Some(mp) = load_map {
+                rpc(
+                    &cli,
+                    "debug.sourcemap.load",
+                    json!({ "mapPath": mp.to_string_lossy().into_owned() }),
+                )
+            } else {
+                rpc(
+                    &cli,
+                    "source.lookup",
+                    json!({
+                        "nodeId": node,
+                        "publicId": id,
+                        "sourceFile": file,
+                        "line": line,
+                    }),
+                )
+            }
+        }
         Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
             "targets" => rpc(&cli, "debug.targets.list", json!({})),
             "pause" => rpc(&cli, "debug.pause", json!({})),

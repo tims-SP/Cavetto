@@ -7,6 +7,7 @@ pub mod protocol;
 pub mod recording;
 pub mod scenario;
 pub mod session;
+pub mod sourcemap;
 pub mod test_control;
 pub mod test_run;
 pub mod update;
@@ -21,6 +22,7 @@ pub use protocol::*;
 pub use recording::*;
 pub use scenario::*;
 pub use session::*;
+pub use sourcemap::*;
 pub use test_control::*;
 pub use test_run::*;
 pub use update::*;
@@ -135,6 +137,7 @@ pub struct DevRuntimeCore {
     pub update_manager: Arc<UpdateManager>,
     pub recording: Arc<RecordingReplayEngine>,
     pub coverage: Arc<CoverageLedger>,
+    pub sources: Arc<SourceLookupRegistry>,
     host: Arc<dyn HostDriver>,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
@@ -160,6 +163,7 @@ impl DevRuntimeCore {
         ));
         let recording = Arc::new(RecordingReplayEngine::new(Arc::clone(&evidence)));
         let coverage = Arc::new(CoverageLedger::new(Arc::clone(&evidence)));
+        let sources = Arc::new(SourceLookupRegistry::new());
         Self {
             session: Mutex::new(session),
             evidence,
@@ -174,6 +178,7 @@ impl DevRuntimeCore {
             update_manager,
             recording,
             coverage,
+            sources,
             host,
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
@@ -343,7 +348,43 @@ impl DevRuntimeCore {
                 self.inspector.teardown_generation(&old_g);
                 self.debugger.teardown_generation(&old_g);
                 self.permissions.teardown_generation(&old_g);
+                self.sources.clear_sourcemap();
                 let ctx = sess_snapshot.execution_context(Some(op_id.to_string()));
+                let cleared_dev_hooks = self.test_control.clear_hooks(&ctx);
+                let mut restored_providers = Vec::new();
+                if let Some(arr) = p.get("restoreProviders").and_then(Value::as_array) {
+                    for item in arr {
+                        if let (Some(pid), Some(field), Some(val)) = (
+                            item.get("providerId").and_then(Value::as_str),
+                            item.get("field").and_then(Value::as_str),
+                            item.get("value"),
+                        ) {
+                            let ok = self
+                                .intervention
+                                .edit_provider_field(
+                                    &ctx,
+                                    pid,
+                                    field,
+                                    val.clone(),
+                                    None,
+                                    InterventionScope::Session,
+                                    OriginActor::Agent,
+                                    OriginChannel::Cli,
+                                    "reload restoreProviders",
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    |v| self.host.dispatch_state_edit(pid, field, v),
+                                )
+                                .is_ok();
+                            if !ok {
+                                let _ = self.host.dispatch_state_edit(pid, field, val);
+                            }
+                            restored_providers.push(json!({ "providerId": pid, "field": field, "value": val }));
+                        }
+                    }
+                }
                 let reason = p.get("reason").and_then(Value::as_str).unwrap_or("reliable_full_reload");
                 let receipt = self
                     .update_manager
@@ -359,7 +400,14 @@ impl DevRuntimeCore {
                     .map_err(|e| ("STORE_ERROR", e, true))?;
                 Ok((
                     format!("app reload {old_g} -> {new_g} (scene rev {new_rev})"),
-                    json!({ "old_generation": old_g, "new_generation": new_g, "scene_revision": new_rev, "receipt": receipt }),
+                    json!({
+                        "old_generation": old_g,
+                        "new_generation": new_g,
+                        "scene_revision": new_rev,
+                        "cleared_dev_hooks": cleared_dev_hooks,
+                        "restored_providers": restored_providers,
+                        "receipt": receipt,
+                    }),
                     vec![],
                 ))
             }
@@ -2663,6 +2711,372 @@ impl DevRuntimeCore {
                 ))
             }
 
+            // ── R2 Open Dev Execution, Hooks, Fakes & DT4 Source Lookup ────────
+            "dev.eval" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let source = p
+                    .get("source")
+                    .or_else(|| p.get("expression"))
+                    .or_else(|| p.get("expr"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing source or expression".into(), false))?;
+                let max_src_bytes = p
+                    .get("budget")
+                    .and_then(|b| b.get("maxSourceBytes"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(262_144) as usize;
+                let max_out_bytes = p
+                    .get("budget")
+                    .and_then(|b| b.get("maxOutputBytes"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(131_072) as usize;
+                if source.is_empty() || source.len() > max_src_bytes {
+                    return Err((
+                        "BUDGET_EXCEEDED",
+                        format!("source size {} exceeds 1..={max_src_bytes} bytes", source.len()),
+                        false,
+                    ));
+                }
+                if let Some(exp_rev) = p.get("expectedCodeRevision").and_then(Value::as_str) {
+                    let active_rev = self.update_manager.active_code_revision();
+                    if exp_rev != active_rev {
+                        return Err((
+                            "REVISION_MISMATCH",
+                            format!("expectedCodeRevision '{exp_rev}' != active '{active_rev}'"),
+                            false,
+                        ));
+                    }
+                }
+                let source_url = p
+                    .get("sourceUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or("cavetto://dev-eval.js");
+                let wrapped = format!(
+                    "(function(){{ try {{ var __r = (0, eval)({src}); return JSON.stringify({{ ok: true, valueType: typeof __r, value: (__r === undefined ? null : __r) }}); }} catch (e) {{ return JSON.stringify({{ ok: false, error: String(e && e.message ? e.message : e), stack: String(e && e.stack ? e.stack : '') }}); }} }})()",
+                    src = serde_json::to_string(source).unwrap_or_else(|_| "\"\"".into())
+                );
+                let raw_out = self
+                    .host
+                    .eval_source_in_scene(&wrapped, source_url)
+                    .map_err(|e| ("EVAL_UNSUPPORTED_OR_FAILED", e, false))?;
+                let original_bytes = raw_out.len();
+                let (clipped_raw, truncated) = if original_bytes > max_out_bytes {
+                    (&raw_out[..raw_out.floor_char_boundary(max_out_bytes)], true)
+                } else {
+                    (raw_out.as_str(), false)
+                };
+                let parsed: Value = serde_json::from_str(clipped_raw)
+                    .unwrap_or_else(|_| json!({ "ok": true, "raw": clipped_raw, "truncated": truncated }));
+                if parsed.get("ok") == Some(&json!(false)) {
+                    let msg = parsed
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("JS evaluation threw an exception")
+                        .to_string();
+                    return Err(("DEV_EVAL_EXCEPTION", msg, false));
+                }
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let iv = self
+                    .intervention
+                    .record_scoped_intervention(
+                        &ctx,
+                        InterventionKind::DebuggerEdit,
+                        "dev_eval",
+                        InterventionScope::Operation,
+                        source_url,
+                        None,
+                        OriginActor::Agent,
+                        OriginChannel::Cli,
+                        p.get("reason").and_then(Value::as_str).unwrap_or("open dev JS execution"),
+                        None,
+                        None,
+                        Some(json!({ "sourceUrl": source_url, "sourceBytes": source.len() })),
+                        Some(parsed.clone()),
+                        Some(&self.update_manager.active_code_revision()),
+                        p.get("testRunId").and_then(Value::as_str),
+                        p.get("stepId").and_then(Value::as_str),
+                        None,
+                    )
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((
+                    format!("dev.eval executed ({source_url})"),
+                    json!({
+                        "result": parsed,
+                        "truncated": truncated,
+                        "originalBytes": original_bytes,
+                        "codeRevision": self.update_manager.active_code_revision(),
+                        "intervention": iv,
+                    }),
+                    vec![],
+                ))
+            }
+            "dev.hook.list" => {
+                let hooks = self.test_control.list_hooks();
+                Ok((format!("{} active dev hooks", hooks.len()), json!({ "hooks": hooks }), vec![]))
+            }
+            "dev.hook.install" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let hook_id = p
+                    .get("hookId")
+                    .or_else(|| p.get("id"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
+                let family = match p.get("family").and_then(Value::as_str).unwrap_or("intervention") {
+                    "lifecycle" => HookFamily::Lifecycle,
+                    "observability" => HookFamily::Observability,
+                    _ => HookFamily::Intervention,
+                };
+                let enabled = p.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let mut host_wrapped = false;
+                if let Some(target_fn) = p.get("targetFn").and_then(Value::as_str) {
+                    let cond = p.get("conditionExpr").and_then(Value::as_str).unwrap_or("true");
+                    let on_hit = p.get("onMatchJs").and_then(Value::as_str).unwrap_or("");
+                    let wrapper_js = format!(
+                        "(function(){{ globalThis.__cavettoDevHooks = globalThis.__cavettoDevHooks || {{}}; var orig = globalThis[{fn_key}]; if (typeof orig !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }}); globalThis.__cavettoDevHooks[{id}] = globalThis.__cavettoDevHooks[{id}] || {{ orig: orig, hits: 0, targetFn: {fn_key} }}; globalThis[{fn_key}] = function(){{ var args = Array.prototype.slice.call(arguments); var matched = false; try {{ matched = Boolean(eval({cond})); }} catch(_) {{ matched = false; }} if (matched) {{ globalThis.__cavettoDevHooks[{id}].hits++; {on_hit} }} return orig.apply(this, args); }}; return JSON.stringify({{ ok: true, wrapped: true }}); }})()",
+                        fn_key = serde_json::to_string(target_fn).unwrap(),
+                        id = serde_json::to_string(hook_id).unwrap(),
+                        cond = serde_json::to_string(cond).unwrap(),
+                        on_hit = on_hit,
+                    );
+                    let raw = self
+                        .host
+                        .eval_source_in_scene(&wrapper_js, &format!("cavetto://dev-hook/{hook_id}.js"))
+                        .map_err(|e| ("HOOK_INSTALL_FAILED", e, false))?;
+                    let ack: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({ "ok": true }));
+                    if ack.get("ok") == Some(&json!(false)) {
+                        return Err((
+                            "HOOK_INSTALL_FAILED",
+                            ack.get("error").and_then(Value::as_str).unwrap_or("hook install failed").into(),
+                            false,
+                        ));
+                    }
+                    host_wrapped = true;
+                }
+                self.test_control
+                    .register_hook(&ctx, hook_id, family, enabled, p.clone())
+                    .map_err(|e| ("HOOK_INSTALL_FAILED", e, false))?;
+                Ok((
+                    format!("installed dev hook '{hook_id}'"),
+                    json!({ "hookId": hook_id, "hostWrapped": host_wrapped, "enabled": enabled }),
+                    vec![],
+                ))
+            }
+            "dev.hook.remove" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let hook_id = p
+                    .get("hookId")
+                    .or_else(|| p.get("id"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
+                let restore_js = format!(
+                    "(function(){{ var db = globalThis.__cavettoDevHooks; if (db && db[{id}]) {{ var e = db[{id}]; if (typeof e.orig === 'function') globalThis[e.targetFn] = e.orig; delete db[{id}]; return JSON.stringify({{ restored: true, hits: e.hits || 0 }}); }} return JSON.stringify({{ restored: false, hits: 0 }}); }})()",
+                    id = serde_json::to_string(hook_id).unwrap(),
+                );
+                let host_ack = self
+                    .host
+                    .eval_source_in_scene(&restore_js, &format!("cavetto://dev-hook-remove/{hook_id}.js"))
+                    .ok()
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let removed = self
+                    .test_control
+                    .remove_hook(&ctx, hook_id)
+                    .map_err(|e| ("HOOK_REMOVE_FAILED", e, false))?;
+                Ok((
+                    format!("removed dev hook '{hook_id}'"),
+                    json!({ "hookId": hook_id, "removed": removed, "hostRestore": host_ack }),
+                    vec![],
+                ))
+            }
+            "dev.fake.install" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let override_id = p
+                    .get("overrideId")
+                    .or_else(|| p.get("id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("dev-fake-1");
+                let port_id = p
+                    .get("portId")
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing portId".into(), false))?;
+                let scope_str = p.get("scope").and_then(Value::as_str).unwrap_or("session");
+                let scope = InterventionScope::parse(scope_str).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let spec = DependencyOverride {
+                    override_id: override_id.to_string(),
+                    port_id: port_id.to_string(),
+                    provider_id: format!("dev-fake:{port_id}"),
+                    provider_kind: ProviderKind::Fake,
+                    spied: p.get("spied").and_then(Value::as_bool).unwrap_or(true),
+                    scope: scope_str.to_string(),
+                    stub_response: p.get("stubResponse").cloned(),
+                    fault: None,
+                    call_count: 0,
+                    handler_js: p.get("handlerJs").and_then(Value::as_str).map(str::to_string),
+                    fake_state: p.get("initialState").cloned().unwrap_or_else(|| json!({})),
+                    scripted_responses: p
+                        .get("scriptedResponses")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                };
+                let rec = self
+                    .intervention
+                    .record_scoped_intervention(
+                        &ctx,
+                        InterventionKind::DependencyFake,
+                        "dependency_fake",
+                        scope,
+                        override_id,
+                        Some(port_id),
+                        OriginActor::Agent,
+                        OriginChannel::Cli,
+                        p.get("reason").and_then(Value::as_str).unwrap_or("open dev stateful fake"),
+                        None,
+                        None,
+                        Some(p.clone()),
+                        None,
+                        None,
+                        p.get("testRunId").and_then(Value::as_str),
+                        p.get("stepId").and_then(Value::as_str),
+                        p.get("ttlSeconds").and_then(Value::as_u64),
+                    )
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                let host_ack = self
+                    .host
+                    .install_host_override("dependency_fake", p)
+                    .map_err(|e| ("HOST_OVERRIDE_ERROR", e, false))?;
+                if let Err(e) = self.test_control.install_override(&ctx, spec.clone()) {
+                    let _ = self.host.remove_host_override(override_id);
+                    let _ = self.intervention.mark_revoked(&ctx, &rec.intervention_id, &e);
+                    return Err(("TEST_CONTROL_ERROR", e, false));
+                }
+                Ok((
+                    format!("installed stateful dev fake '{override_id}' on port '{port_id}'"),
+                    json!({ "override": spec, "intervention": rec, "host": host_ack }),
+                    vec![],
+                ))
+            }
+            "dev.fake.remove" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let target = p
+                    .get("overrideId")
+                    .or_else(|| p.get("portId"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing overrideId or portId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.host
+                    .remove_host_override(target)
+                    .map_err(|e| ("REVOKE_FAILED", format!("host failed to remove fake '{target}': {e}"), false))?;
+                let removed = self
+                    .test_control
+                    .remove_override(&ctx, target)
+                    .map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                if let Some(iv_id) = p.get("interventionId").and_then(Value::as_str) {
+                    let _ = self.intervention.mark_revoked(&ctx, iv_id, "dev fake removed");
+                }
+                Ok((format!("removed dev fake '{target}'"), json!({ "removed": removed, "target": target }), vec![]))
+            }
+            "debug.sourcemap.load" => {
+                let raw_map = if let Some(raw) = p.get("mapJson").and_then(Value::as_str) {
+                    raw.to_string()
+                } else if let Some(path) = p.get("mapPath").and_then(Value::as_str) {
+                    std::fs::read_to_string(path)
+                        .map_err(|e| ("SOURCEMAP_ERROR", format!("read '{path}': {e}"), false))?
+                } else {
+                    return Err(("INVALID_ARGUMENT", "missing mapJson or mapPath".into(), false));
+                };
+                let active_rev = self.update_manager.active_code_revision();
+                let code_rev = p
+                    .get("codeRevision")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&active_rev);
+                let digest = p
+                    .get("artifactDigest")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let summary = self
+                    .sources
+                    .load_sourcemap(&raw_map, code_rev, digest)
+                    .map_err(|e| ("SOURCEMAP_ERROR", e, false))?;
+                if let Some(arr) = p.get("ownership").and_then(Value::as_array) {
+                    if let Ok(entries) = serde_json::from_value::<Vec<ComponentOwnershipEntry>>(Value::Array(arr.clone())) {
+                        self.sources.sync_ownership(code_rev, entries);
+                    }
+                } else if let Ok(raw_own) = self.host.eval_source_in_scene(
+                    "typeof globalThis.__cavettoReadDevOwnership === 'function' ? globalThis.__cavettoReadDevOwnership() : '[]'",
+                    "cavetto://read-ownership.js",
+                ) {
+                    if let Ok(entries) = serde_json::from_str::<Vec<ComponentOwnershipEntry>>(&raw_own) {
+                        if !entries.is_empty() {
+                            self.sources.sync_ownership(code_rev, entries);
+                        }
+                    }
+                }
+                Ok(("loaded sourcemap and component ownership".into(), summary, vec![]))
+            }
+            "source.lookup" => {
+                let snap = self.host.coherent_observation();
+                let active_rev = self.update_manager.active_code_revision();
+                if let Some(node_id) = p.get("nodeId").and_then(Value::as_u64) {
+                    let res = self.sources.lookup_by_node(
+                        &active_rev,
+                        &snap.rendered_scene,
+                        &snap.bounds,
+                        Some(node_id),
+                        None,
+                    );
+                    Ok((format!("source lookup node {node_id}"), res, vec![]))
+                } else if let Some(pub_id) = p.get("publicId").or_else(|| p.get("id")).and_then(Value::as_str) {
+                    let res = self.sources.lookup_by_node(
+                        &active_rev,
+                        &snap.rendered_scene,
+                        &snap.bounds,
+                        None,
+                        Some(pub_id),
+                    );
+                    Ok((format!("source lookup publicId '{pub_id}'"), res, vec![]))
+                } else if let Some(src_file) = p.get("sourceFile").or_else(|| p.get("file")).and_then(Value::as_str) {
+                    let line = p.get("line").and_then(Value::as_u64).map(|l| l as u32);
+                    let res = self.sources.lookup_by_source(
+                        &active_rev,
+                        &snap.rendered_scene,
+                        &snap.bounds,
+                        src_file,
+                        line,
+                    );
+                    Ok((format!("source lookup file '{src_file}'"), res, vec![]))
+                } else {
+                    Err(("INVALID_ARGUMENT", "source.lookup requires nodeId, publicId/id, or sourceFile/file".into(), false))
+                }
+            }
+
             // ── Application Update Protocol (U0–U5, FTR-DEV-010) ─────────
             "app.update.status" => {
                 let st = self.update_manager.status(self.host.hmr_supported());
@@ -4137,6 +4551,9 @@ mod tests {
                         error_message: "transient network fault".into(),
                     }),
                     call_count: 0,
+                    handler_js: None,
+                    fake_state: Value::Null,
+                    scripted_responses: vec![],
                 },
             )
             .unwrap();
@@ -5947,6 +6364,179 @@ mod tests {
         });
         assert_eq!(cmp_after_upd["ok"], true);
         assert_eq!(cmp_after_upd["data"]["outcome"]["matched"], true);
+    }
+
+    #[test]
+    fn slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s6", "solid", "debug");
+        let host = Arc::new(MockHost::new(true));
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+
+        // 1. Observer denied on dev.eval
+        let denied = rt.handle_request(RuntimeRequest {
+            request_id: "s6-denied".into(),
+            principal_id: "obs-agent".into(),
+            lease_epoch: None,
+            method: "dev.eval".into(),
+            params: json!({ "source": "1+1" }),
+        });
+        assert_eq!(denied["ok"], false);
+        assert_eq!(denied["error"]["code"], "PERMISSION_DENIED");
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s6-lease".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 2. Budget & stale revision checks on dev.eval
+        let over_budget = rt.handle_request(RuntimeRequest {
+            request_id: "s6-budget".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.eval".into(),
+            params: json!({ "source": "1234567890", "budget": { "maxSourceBytes": 5 } }),
+        });
+        assert_eq!(over_budget["error"]["code"], "BUDGET_EXCEEDED");
+
+        let stale_rev = rt.handle_request(RuntimeRequest {
+            request_id: "s6-stale-rev".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.eval".into(),
+            params: json!({ "source": "2+2", "expectedCodeRevision": "rev-nonexistent" }),
+        });
+        assert_eq!(stale_rev["error"]["code"], "REVISION_MISMATCH");
+
+        let eval_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s6-eval-ok".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.eval".into(),
+            params: json!({ "source": "2+2", "reason": "open dev probe" }),
+        });
+        assert_eq!(eval_ok["ok"], true, "dev.eval failed: {eval_ok:?}");
+        assert_eq!(eval_ok["data"]["intervention"]["kind"], "dev_eval");
+
+        // 3. Dynamic Hook install/list/remove
+        let hk_in = rt.handle_request(RuntimeRequest {
+            request_id: "s6-hk-in".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.hook.install".into(),
+            params: json!({
+                "hookId": "hk-save",
+                "targetFn": "__cavettoMatchedStep",
+                "conditionExpr": "args.length >= 0",
+                "family": "intervention"
+            }),
+        });
+        assert_eq!(hk_in["ok"], true);
+        assert_eq!(hk_in["data"]["hostWrapped"], true);
+
+        let hk_ls = rt.handle_request(RuntimeRequest {
+            request_id: "s6-hk-ls".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: None,
+            method: "dev.hook.list".into(),
+            params: json!({}),
+        });
+        assert_eq!(hk_ls["data"]["hooks"].as_array().unwrap().len(), 1);
+
+        // 4. Dynamic Stateful Fake install + call execution + removal
+        let fk_in = rt.handle_request(RuntimeRequest {
+            request_id: "s6-fk-in".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.fake.install".into(),
+            params: json!({
+                "overrideId": "fk-sync",
+                "portId": "settings.cloud",
+                "scriptedResponses": [{ "step": 1 }, { "step": 2 }],
+                "handlerJs": "function(arg){ return { ok: true }; }"
+            }),
+        });
+        assert_eq!(fk_in["ok"], true);
+        let ctx = rt.session_snapshot().execution_context(None);
+        let r1 = rt.test_control.execute_dependency_port(&ctx, "settings.cloud", json!({}), |_| unreachable!()).unwrap();
+        let r2 = rt.test_control.execute_dependency_port(&ctx, "settings.cloud", json!({}), |_| unreachable!()).unwrap();
+        assert_eq!(r1["step"], 1);
+        assert_eq!(r2["step"], 2);
+
+        let fk_rm = rt.handle_request(RuntimeRequest {
+            request_id: "s6-fk-rm".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.fake.remove".into(),
+            params: json!({ "overrideId": "settings.cloud" }),
+        });
+        assert_eq!(fk_rm["ok"], true);
+
+        // 5. Real Babel->esbuild chained sourcemap (.jsx) & bidirectional lookup
+        let dist_map = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/settings-solid.debug.js.map");
+        if dist_map.exists() {
+            let load_map = rt.handle_request(RuntimeRequest {
+                request_id: "s6-map".into(),
+                principal_id: "s6-agent".into(),
+                lease_epoch: None,
+                method: "debug.sourcemap.load".into(),
+                params: json!({
+                    "mapPath": dist_map,
+                    "ownership": [{
+                        "instance_id": "c-1",
+                        "component_name": "SettingsApp",
+                        "parent_instance_id": null,
+                        "node_ids": [1, 2],
+                        "source_file": "../apps/settings-solid/App.jsx",
+                        "source_line": 12,
+                        "source_column": 4
+                    }]
+                }),
+            });
+            assert_eq!(load_map["ok"], true);
+            let sources = load_map["data"]["sources"].as_array().unwrap();
+            assert!(
+                sources.iter().any(|s| s.as_str().unwrap_or("").ends_with("apps/settings-solid/App.jsx")),
+                "expected chained .jsx source in dist/settings-solid.debug.js.map: {sources:?}"
+            );
+
+            let by_src = rt.handle_request(RuntimeRequest {
+                request_id: "s6-src".into(),
+                principal_id: "s6-agent".into(),
+                lease_epoch: None,
+                method: "source.lookup".into(),
+                params: json!({ "sourceFile": "App.jsx", "line": 12 }),
+            });
+            assert_eq!(by_src["data"]["status"], "resolved");
+            assert_eq!(by_src["data"]["sceneNodes"].as_array().unwrap().len() >= 1, true);
+        }
+
+        // 6. R2.4 Full reload clears active dev hooks & sourcemaps cleanly
+        let rel = rt.handle_request(RuntimeRequest {
+            request_id: "s6-reload".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.reload".into(),
+            params: json!({ "reason": "r2_reload_recovery" }),
+        });
+        assert_eq!(rel["ok"], true);
+        assert_eq!(rel["data"]["cleared_dev_hooks"], json!(["hk-save"]));
+        let hk_after = rt.handle_request(RuntimeRequest {
+            request_id: "s6-hk-after".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: None,
+            method: "dev.hook.list".into(),
+            params: json!({}),
+        });
+        assert_eq!(hk_after["data"]["hooks"].as_array().unwrap().len(), 0);
     }
 }
 

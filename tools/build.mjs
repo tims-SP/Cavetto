@@ -22,10 +22,18 @@ const solidPlugin={
         moduleName = rel;
       }
       const compiled=await babel.transformAsync(source,{
-        filename:file,babelrc:false,configFile:false,
+        filename:file,
+        sourceFileName:path.basename(file),
+        sourceMaps:!isRelease,
+        babelrc:false,configFile:false,
         plugins:[["@solidjs/babel-plugin",{generate:"universal",moduleName,dev:!isRelease,builtIns:["For","Show","Switch","Match","Repeat"]}]]
       });
-      return {contents:compiled.code,loader:"js",resolveDir:path.dirname(file)};
+      let code = compiled.code;
+      if(!isRelease && compiled.map){
+        const b64 = Buffer.from(JSON.stringify(compiled.map)).toString("base64");
+        code += `\n//# sourceMappingURL=data:application/json;base64,${b64}\n`;
+      }
+      return {contents:code,loader:"js",resolveDir:path.dirname(file)};
     });
   }
 };
@@ -60,7 +68,21 @@ for(const [name,entry,plugins] of selected){
    conditions:isRelease ? ["browser","module","default"] : ["development","browser","module","default"],
    plugins,logLevel:"info"});
  const bundleBytes = await fs.readFile(outFile);
+ const bundleText = bundleBytes.toString("utf8");
  const artifactDigest = createHash("sha256").update(bundleBytes).digest("hex");
+ let sourcemapFile = null;
+ let sourcemapDigest = null;
+ if (!isRelease) {
+   const marker = "sourceMappingURL=data:application/json;base64,";
+   const idx = bundleText.lastIndexOf(marker);
+   if (idx !== -1) {
+     const b64 = bundleText.slice(idx + marker.length).split(/\r?\n/)[0].trim();
+     const mapJson = Buffer.from(b64, "base64").toString("utf8");
+     sourcemapFile = `${path.basename(outFile)}.map`;
+     await fs.writeFile(`${outFile}.map`, mapJson, "utf8");
+     sourcemapDigest = createHash("sha256").update(mapJson).digest("hex");
+   }
+ }
  const modules = Object.entries(res.metafile?.inputs || {}).map(([modPath, info]) => ({
    module_id: modPath,
    digest: createHash("sha256").update(`${modPath}:${info.bytes}`).digest("hex"),
@@ -74,7 +96,8 @@ for(const [name,entry,plugins] of selected){
    framework: name.replace(/^settings-/, ""),
    build_profile: profileArg,
    hermes_bytecode_version: 99,
-   sourcemap_digest: isRelease ? null : artifactDigest,
+   sourcemap_file: sourcemapFile,
+   sourcemap_digest: isRelease ? null : (sourcemapDigest || artifactDigest),
    modules,
  };
  await fs.writeFile(`${outFile}.manifest.json`, JSON.stringify(manifest, null, 2) + "\n", "utf8");
