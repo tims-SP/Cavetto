@@ -213,6 +213,12 @@ Compare equivalent externally visible behavior, not framework internals:
 
 Do not require identical framework scheduling internals or pixel-perfect images across different platform renderers. Visual comparison remains a separate target-specific assertion with a pinned baseline/profile.
 
+### 7.2 Stress, soak, capacity and compound failure testing
+
+**Test Control is also a load/stress/soak and fault-combination facility.** Reuse Fixture, Stub, Mock, Fake, Spy, Fault Injection, Clock/Scheduler Control, real Host input, Scenario and Test SDK to generate high-volume data and operations, concurrent requests, bursts, sustained load, resource pressure and complex interleaved failures/recovery. Drive the actual system under test; keep dependency substitutions explicit and separately measure workload-generator overhead. Increase load until a declared capacity/latency/resource/error/recovery limit is observed, not merely until a fixed script passes. Preserve seeds, workload profile, actual offered and completed throughput, concurrency, latency distributions, frame/jank metrics, memory/resource trends, queue/backpressure, dropped evidence and first-failure Trace/Recording/artifacts. Correlate the first failure with the real operation/task/state/frame and retain a minimized durable regression when possible. Report synthetic-dependency and real-service measurements separately; never claim a fake dependency measures real service or physical display performance. Use configurable budgets, cancellation and isolated test data; no uncontrolled load on external services.
+
+Run controlled dependency workloads to isolate Runtime/framework/rendering costs; run representative real dependencies separately where authorized. Use the same Runtime evidence, performance sampling and test-run identities. A useful campaign escalates node/data volume, operation rate, concurrency and duration independently, then combines them with faults, cancellation, reordering, reconnect, lifecycle changes and recovery. Identify the first reproducible violated invariant or saturated resource, retain pre-failure and post-failure evidence, and reduce the defect into a regression. A capacity result must state the target environment, instrumentation mode, load profile and observed limit; no universal capacity claim is implied. Dynamic JS handlers and stateful Fake/Mock may combine matching, delay, reordering, cancellation, failures and partial results. Use task-configurable duration, operation count, concurrency, memory, source and output budgets; defaults are not fixed product ceilings. Reuse existing Operation/Test Run/Scenario/Task for long jobs: submit, query progress, reconnect, cancel where supported and recover actual outcomes. Transport timeout is not execution cancellation. Distinguish logical-time exploration from real-clock performance.
+
 ## 8. Agent-guided coverage exploration
 
 The Coverage query surface should return specific gaps, evidence references and suggested next tests. The external Agent may then:
@@ -227,7 +233,7 @@ The Coverage query surface should return specific gaps, evidence references and 
 8. create a Scenario with explicit expectations;
 9. replay independently and link the committed result back to the Ledger.
 
-The Agent does not receive an arbitrary execution hook or shell from the Dev Runtime. It uses normal authorized code-editing/build tools and the bounded Runtime protocol.
+Authorized Agents may execute arbitrary JavaScript in the selected development target, use temporary diagnostic hooks and ordinary coding/build tools. Record these as interventions; never treat generated execution as ordinary Host input or independent test assertions.
 
 Prioritize gaps using risk and exposure (data loss, security/permission, destructive actions, state divergence, concurrency, lifecycle, high change frequency). Do not optimize a global percentage at the expense of critical behavior.
 
@@ -279,7 +285,7 @@ MCP and Test SDK expose the same typed operations, permission semantics, receipt
 |---|---|
 | Local edit | Type/lint checks and focused unit/reducer/property tests |
 | Commit/PR | Relevant Scenario tests, bounded generated cases, Host conformance and regression cases |
-| Nightly | Larger generated sequences, async scheduling permutations, PICT matrix, selected mutation tests and recording replay |
+| Nightly | Larger generated sequences, async scheduling permutations, PICT matrix, selected mutation tests, recording replay, bounded stress/soak and compound-fault campaigns |
 | Release candidate | Critical behavior/lifecycle/fault/persistence scenarios on each claimed platform/framework target |
 
 First acceptance targets a known asynchronous request race. The suite must generate and minimize a response-order bug, persist a Recording, replay it in a fresh VM, compare Redux Action/State and Scene observations, and produce a Scenario with an independent expected outcome.

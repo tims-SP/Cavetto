@@ -78,7 +78,7 @@ The following are explicit boundaries:
 - The Preview Input surface is not an arbitrary remote-webpage loader.
 - Agent Dev Control does not become a file manager, source editor, Git client, workspace manager, or general shell.
 - Agents continue to use their normal authorized development tools to edit source code and invoke the project's build tooling.
-- The Dev Runtime accepts a bounded Artifact reference for application activation; it does not accept arbitrary filesystem paths, shell commands, or unrestricted JavaScript evaluation.
+- Verified Artifact activation accepts an Artifact reference. Authorized development source evaluation and temporary edits are separate operations; arbitrary OS filesystem paths or shell commands are not part of this permission.
 
 No Workspace Manager or temporary/associated Workspace modes are introduced.
 
@@ -443,7 +443,7 @@ Retain the existing semantic boundary:
 - ui.act performs a typed interaction through the actual Cavetto Host.
 - ui.capture_frame captures an actual supported Host frame and associates its artifact with the corresponding Scene/Generation/Frame identities.
 
-Actions should cover the Host contract's supported pointer, keyboard, text, scroll, drag, and gesture semantics. The Runtime does not expose arbitrary DOM/CSS selectors or depend on Playwright, CDP, WebDriver, Appium, Selenium, or third-party framework DevTools.
+Actions cover actual Host pointer, keyboard, text, scroll, drag and gesture semantics. External automation is permitted; native Host acceptance is independent.
 
 A Scene node ID is not a durable external selector. Prefer stable public IDs and semantic queries; stale or ambiguous matches must be explicit.
 
@@ -458,7 +458,7 @@ Inspection remains read-only by default:
 - Getters and Proxy traps are not executed by default.
 - Unsupported, unavailable, redacted, out-of-scope, optimized-out, and not-captured values remain distinct.
 
-No general-purpose heap dump, arbitrary JSI call, arbitrary object setter, or unrestricted JavaScript evaluation is introduced.
+Authorized development JavaScript evaluation and live diagnostic edits are allowed; raw JSI pointers, arbitrary native object setters and unrestricted heap dumps are not implied.
 
 ### 8.3 Scope debugging
 
@@ -692,15 +692,15 @@ Every mutating or state-changing operation is authorized against the authenticat
 
 The protocol must not expose:
 
-- Arbitrary JavaScript eval or arbitrary paused-VM evaluation.
+- Production/unauthenticated JavaScript eval or paused-VM evaluation. Authorized development Controllers may execute both.
 - Arbitrary JSI/Rust function invocation.
-- Unrestricted heap serialization or generic application-state setters.
+- Implicit unbounded heap serialization by ordinary inspection. Authorized deep heap inspection/export and live state mutation are diagnostic capabilities.
 - Arbitrary filesystem access, shell execution, or process spawning.
 - Raw Hermes pointers, VM frame pointers, or debugger pause objects.
 - Direct framework callback invocation as a substitute for Host input.
-- An alternate Motion scheduler or direct writes to the Host's effective property state.
+- An alternate Motion scheduler. Authorized temporary Motion/Presentation overrides use the actual Runtime/Host and carry intervention provenance.
 
-Inspection remains read-only by default. Test interventions are typed, scoped, pre-registered, permission-checked, and provenance-recorded.
+Inspection remains read-only by default. Interventions are scoped, authorized and provenance-recorded; registered typed operations are preferred for repeatability, while dynamic JavaScript, hooks and dependency handlers are allowed.
 
 ### 12.2 Local and remote transports
 
@@ -813,8 +813,8 @@ The integrated control plane is acceptable when:
 - A project/workspace/file manager or source-code editor.
 - An arbitrary external webpage embedder.
 - A replacement for the project's build toolchain.
-- Arbitrary JS/JSI/Rust evaluation, Shell, or unrestricted filesystem control.
-- Third-party framework DevTools, CDP, Playwright, WebDriver, Selenium, or Appium.
+- Arbitrary native JSI/Rust invocation, Shell, or unrestricted OS filesystem control; authorized development JavaScript is explicitly permitted.
+- Mandatory third-party control dependencies that hide native capability gaps; independent tools and justified optional integrations are allowed.
 - A Motion-only trace bus or database.
 - Per-frame RPC/Hermes callbacks.
 - Claiming physical GPU/display presentation metrics without independent measurement.
@@ -891,7 +891,7 @@ Coverage dimensions remain separate: source, behavior, state transition, interac
 
 Property/model-based testing, Mutation Testing, pairwise/N-wise combinations and differential testing run in the appropriate language-native test/CI layer. They consume the Test SDK and Runtime where a live application target is necessary. The Dev Runtime does not embed fast-check, StrykerJS or PICT.
 
-External Agents can query concrete uncovered behaviors and choose tests. They do not submit arbitrary code to the Runtime or delegate uncontrolled planning to an embedded autonomous Agent.
+External Agents can query concrete uncovered behaviors, execute authorized diagnostic JavaScript and choose tests, including stress and compound-fault workloads. They do not delegate uncontrolled planning to an embedded autonomous Agent.
 
 ## 20. CLI Command Families
 
@@ -914,13 +914,13 @@ CLI, MCP and Test SDK must map these commands to the same typed Runtime operatio
 
 Live Development Session is the common context for an application whether a developer is exploring manually, an Agent is debugging interactively, or a Test SDK is running a repository test. Test Run is attached to a Development Session; it does not own another application runtime.
 
-Runtime Intervention reuses the existing Inspector, Debug Providers, Test Control, state-library adapters, Capability Registry, Network Gateway, Trace and Evidence Store. It adds no generic state setter. Provider field editing and Store Action dispatch are explicit typed operations; Hermes local/closure writes remain capability-gated until the pinned engine proves safe write semantics. Fixture, Stub, Fake, Mock, Spy and Fault Injection can be applied to an interactive Session or a Test Run with explicit scope and provenance.
+Runtime Intervention reuses Inspector, Providers, Test Control, state adapters, Capability Registry, Gateway, Trace and Evidence. Authorized target JS execution, live mutation, temporary functions/hooks, dynamic dependencies and typed edits are permitted. Report actual support and outcomes.
 
 See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md) for identity, intervention lifecycle, field-edit semantics, rollback, permission and evidence contracts.
 
 ## 22. Application Update and Debug-First Test Execution
 
-Application updates operate on immutable Build Artifact references. Full Reload creates a new App Generation. A verified Module HMR update advances Code/Module Revision inside the current App Generation only where the framework adapter proves a safe update boundary. Live Function Edit is experimental and is not a general Agent code-execution endpoint.
+Verified application updates operate on immutable Build Artifacts and advance generation/revision only on actual activation. Authorized temporary source execution and live function experiments are separate interventions, not proof of Artifact activation.
 
 Repository tests are durable source-controlled code. Their execution is represented by Test Run/Step records with source location, preconditions, actions, synchronization barriers, assertions, receipts and failure evidence. Test SDK, CLI and MCP invoke the same Runtime protocol. Test Run may pause for Agent inspection and intervention, but injected state/dependencies are never misclassified as normal user behavior.
 

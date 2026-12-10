@@ -123,22 +123,22 @@ Mocking is performed at declared application dependency ports, not inside the GP
 | Spy | Record calls, arguments, order and results |
 | Fault Injection | Apply bounded delay, timeout, disconnect or error |
 
-Every override is session/scenario scoped and records its target, profile, call history, outcome and origin. The runtime does not monkey-patch arbitrary functions or intercept arbitrary JSI calls.
+Overrides have explicit scope, origin, profile and call evidence. Repeatable ports remain preferred; authorized development JS may create dynamic stateful handlers, hooks and function replacements for diagnosis and workload exploration.
 
 ### 5.3 Hooks
 
-Only pre-registered, typed hooks are available. Initial families are Lifecycle, Observability and Intervention. The runtime exposes their declared parameters and invocation history; it does not accept arbitrary JavaScript or Rust code from the client.
+Registered typed hooks remain the repeatable Test Control path. Initial families are Lifecycle, Observability and Intervention. Authorized development JavaScript may additionally create temporary diagnostic hooks; record their provenance and results.
 
 ### 5.4 State mutation boundary
 
-There is no generic application `state.set` operation.
+Authorized development JS may directly mutate application state/variables. The following reusable techniques are not mandatory prerequisites for every experiment.
 
 - Use Fixture to establish initial state.
 - Use dependency overrides to control external dependencies.
 - Use real GPUI input to trigger the behavior.
 - Use Inspect, Watch, Trace and Assertions to observe results.
 
-A debugger-only variable edit, if ever justified, must be a distinct opt-in intervention with explicit provenance. It can never be counted as proof of normal user behavior.
+Debugger variable edits and live mutation are development interventions useful for hypothesis tests and pressure exploration, not proof of ordinary user behavior.
 
 ## 6. Debugging and inspection
 
@@ -262,7 +262,7 @@ A real remote debug session needs an interactive paused state, not just a copied
 
 The Agent has an Observer role by default. Pause/step/breakpoint control requires an explicit Debug Controller lease; Session Owner can grant/revoke it. One controller owns execution control at a time. Pause-scoped handles expire on resume or app-generation change. A target-owned pause lease/watchdog resumes safely after the permitted disconnect grace period, so network loss cannot freeze the app indefinitely. Remote requests never call runtime-thread-only Hermes APIs directly; the C++ adapter and Hermes owner thread process typed commands.
 
-The remote debugging contract excludes arbitrary expression evaluation, local-variable writes, shell access, filesystem access, unrestricted heap dumps and public relay infrastructure. Its current implementation/verification status is tracked by `FTR-IFC-003` in docs/product/catalog.json; consult that record and its source/tests rather than inferring status from this operating guide.
+The remote debugging contract permits authorized development expression evaluation and supported variable writes. It excludes raw native access, OS shell/filesystem control, unrestricted heap dumps and public relay infrastructure. Its current implementation/verification status is tracked by `FTR-IFC-003` in docs/product/catalog.json; consult that record and its source/tests rather than inferring status from this operating guide.
 
 ## 10. Current repository capabilities and honest limits
 
@@ -279,7 +279,7 @@ The remote debugging contract excludes arbitrary expression evaluation, local-va
 
 The current `npm run ci` script runs build, protocol and Node smoke checks only. It does **not** invoke the Python test suite or the Rust `cavetto-scene-mutation` tests; the GitHub Actions build job invokes those separately. Do not treat `npm run ci` as the complete repository test suite.
 
-The existing Web workflow uses Playwright as a CI browser harness to load the Web/WASM page, wait for its result marker and collect DOM, logs and screenshots. This is a current test implementation detail, not a product runtime dependency or the selected cross-platform DevTools interaction architecture. Do not expand it into a parallel GUI Driver system.
+The Web workflow uses Playwright as a CI harness. External tools may assist independent cross-checks and diagnosis; native Dev-CLI capabilities must still pass their own tests. Avoid an unnecessary parallel product driver.
 
 ### Not yet implemented
 
@@ -385,12 +385,12 @@ An incomplete Recording may still provide diagnostic value, but it must never be
 7. Promote a discovered defect to a Scenario from an independent initial state.
 8. Mark coverage evidenced only after required assertions pass and evidence commits.
 
-The external Agent chooses the next behavior to test. The CLI and Runtime provide deterministic queries and operations; no autonomous Agent or arbitrary code execution is embedded in the Dev Runtime.
+The external Agent chooses the next behavior to test. CLI and Runtime provide deterministic operations and authorized development JavaScript execution; no autonomous Agent is embedded in the Dev Runtime.
 
 ## 11. Debug-First Tests and Live Development
 
-Live debugging does not require a Scenario or Test Run. Attach to the current Development Session, inspect the actual running application, use Hermes Debugger/Inspector/Trace, and apply only typed, scoped Runtime Interventions with provenance. Fixture/Mock/Fake/Fault operations are available to both interactive debugging and Test Runs; their results must remain distinguishable from real user input and external service behavior.
+Live debugging does not require a Scenario or Test Run. Attach to the current Development Session, inspect the actual running application, use Hermes Debugger/Inspector/Trace, and apply typed interventions or authorized development JavaScript with provenance. Fixture/Mock/Fake/Fault operations are available for interactive debugging, stress/soak and Test Runs; their results must remain distinguishable from real user input and external service behavior.
 
 When an exploratory session discovers a regression, preserve its Trace/Recording and reduce it into a source-controlled test under the owning native test suite. A long GUI test must be split into named, inspectable steps with explicit preconditions, barriers, independent assertions and cleanup. The first failure is captured before a retry; each retry is a distinct attempt. Use the [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md) as the normative checklist.
 
-For code updates, distinguish Full Reload (new App Generation) from Framework Refresh/Module HMR (new Code/Module Revision only when adapter semantics are proven). Do not use arbitrary source evaluation or assume application state survives a module update. See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
+For code updates, distinguish Full Reload (new App Generation) from Framework Refresh/Module HMR (new Code/Module Revision only when adapter semantics are proven). Authorized source evaluation and temporary changes are allowed for diagnosis, not proof of verified Artifact activation or state preservation. See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).

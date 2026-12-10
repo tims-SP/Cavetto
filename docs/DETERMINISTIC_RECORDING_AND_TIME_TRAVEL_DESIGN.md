@@ -69,7 +69,7 @@ Recording and Replay are logical services inside the existing Cavetto Dev Runtim
 
 A Replay Target is an execution target managed by the same Dev Runtime and protocol. It may use a fresh Hermes VM and an isolated Host/Scene instance, but it does not own a separate Session/Lease system, inspector, trace store, or test engine.
 
-The external Agent remains the planner. The Runtime exposes deterministic, bounded operations and never autonomously edits application source or executes arbitrary Agent-provided code.
+The external Agent remains the planner. The Runtime exposes deterministic operations and may execute authorized Agent-provided JavaScript in an explicit Development Session. Record such execution as an intervention with its actual replay policy; do not claim deterministic replay for arbitrary code. The Runtime never autonomously edits application source.
 
 ## 4. Recording architecture
 
@@ -153,7 +153,7 @@ Every exposed capability and external dependency declares one policy:
 | ReplayStub | App has a registered deterministic substitute | Activate the declared replay provider and record its identity |
 | NonReplayable | No safe or complete capture/replay contract exists | Mark the Recording/replay capability partial or unsupported |
 
-Policy registration is part of the capability/dependency contract. Do not add arbitrary global monkey-patching of functions or JSI calls to discover hidden I/O.
+Policy registration remains the strict-replay boundary. Authorized dynamic hooks and function replacements may explore hidden behavior in a development branch; record origin and do not claim complete replay without evidence.
 
 A missing policy, uncaptured result, unsupported callback source, or redacted value required by application logic must make replay completeness partial or incomplete. The Runtime must never silently invent an input.
 
@@ -273,7 +273,7 @@ A Branch Replay records:
 - new branch input sequence and resulting evidence;
 - branch outcome and divergence points.
 
-Supported first interventions should replace declared external inputs, such as a network response, fault profile, logical-time advance or task completion order. Do not make arbitrary paused local-variable writes the normal way to create a branch.
+Exploratory branches may replace inputs, execute authorized JS, modify state/paused variables, install dynamic dependencies/hooks or perturb scheduling. Strict replay requires independently reconstructible interventions and verified effects.
 
 A branch is a new execution with explicit test/debug intervention provenance. It is never presented as what happened in the original recording and never modifies original event segments.
 
@@ -322,7 +322,7 @@ Recordings can contain source identities, UI text, network data, storage values,
 - Encrypt sensitive Recording artifacts at rest where the selected environment supports a user-controlled key; do not bundle keys into the Recording.
 - Enforce size limits, retention, pin/unpin, export authorization and access auditing.
 - Bind every Replay Run and branch to the original artifact digest and input digest.
-- A Replay Target must not expose a raw Hermes debugger port or arbitrary code evaluation.
+- No raw debugger socket. Authorized exploratory branches use shared Runtime development execution; strict replay cannot silently inherit dynamic interventions.
 - A strict replay provider must reject unregistered side effects rather than passing them through to the real OS/service.
 
 Measure recorder overhead, journal append latency, queue depth, flush/segment finalization latency, memory pressure, storage growth, GPUI frame impact and Hermes callback impact. No universal numeric budget is assumed before measuring representative workloads.
@@ -371,7 +371,7 @@ R0–R4 remain unimplemented until executable acceptance evidence exists. Docume
 - Full CPU instruction recording or instruction-level reverse execution in the cross-platform first version.
 - Continuous full Hermes heap dumps.
 - Treating Heap Snapshot or Redux State Snapshot as a resumable VM Checkpoint.
-- Unrestricted JS object read/write instrumentation or arbitrary paused variable mutation.
+- Claiming arbitrary heap or paused-frame edits are automatically reproducible deterministic inputs.
 - Replaying real network, storage, permission, notification, file-picker or device side effects.
 - Claiming strict replay for unregistered native/OS/external-process behavior.
 - Making rr/TTD available as a common dependency on every platform.
@@ -381,6 +381,6 @@ R0–R4 remain unimplemented until executable acceptance evidence exists. Docume
 
 A Recording/Replay input stream must preserve the origin of each controlled intervention. Provider field edits, Store Action dispatches, Fixture activation, Stub/Fake/Mock responses, Spy observations and Fault Injection are not ordinary user actions or real external service responses.
 
-Where an intervention affects replay, record its typed identity, scope, target boundary, configuration digest, actor, activation/expiry and the captured result/order. Replay must reapply only declared interventions at their registered boundaries. A strict Replay must not silently inherit an interactive Session's still-active Mock or Fixture. The Replay Manifest pins the intervention profile, and the Replay Run reports which interventions were applied, rejected or unsupported.
+Record intervention identity, scope, boundary, source/configuration digest, actor, activation/expiry and actual result/order. Strict Replay applies manifest-declared reproducible inputs or reports partial/unsupported; exploratory branches may use dynamic JS and mutation, with separate outcomes and immutable parent Recording.
 
 A debugger variable write or an experimental live function edit is not automatically replayable. If the relevant state mutation cannot be reconstructed at a declared boundary, the Recording is partial/unsupported for that replay claim.

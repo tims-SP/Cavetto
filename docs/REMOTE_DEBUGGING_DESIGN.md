@@ -79,7 +79,7 @@ Rules:
 - Validate the HTTP `Origin` header, host/forwarded-host values and allowed origins; apply request-size limits, rate limits and audit logging.
 - Do not expose the internal Rust Runtime endpoint, Hermes DebuggerAPI or a raw debugger socket as the remote network interface.
 - Do not put credentials in MCP tool arguments, logs, Trace payloads or source-controlled configuration.
-- The MCP adapter forwards only typed, bounded Development Runtime operations. It does not accept arbitrary code or general-purpose RPC method names.
+- The MCP adapter forwards typed Development Runtime requests, including authorized development JavaScript source/expression payloads. It does not expose general-purpose arbitrary RPC method names.
 
 
 
@@ -103,7 +103,7 @@ Do not assume that a remote MCP endpoint on the host can automatically discover 
 
 ## 4. Debugger control plane
 
-The remote protocol exposes typed debugger operations. It does not expose Hermes C++ objects, JSI pointers, raw `ProgramState`, arbitrary evaluation or shell commands.
+The remote protocol exposes typed debugger operations, including authorized paused-frame JavaScript evaluation and variable editing where the engine supports them. It does not expose Hermes C++ objects, JSI pointers, raw `ProgramState` or OS shell commands.
 
 ### 4.1 Target and session operations
 
@@ -251,25 +251,27 @@ Remote debugging grants powerful access to live application state. The remote pe
 | Role | Permissions |
 |---|---|
 | `observer` | Read status, logs, copied snapshots and permitted inspection data |
-| `controller` | Single exclusive control role: UI actions, approved Test Control, and interactive Hermes debug control (pause, breakpoints, inspect paused state, step, continue) |
+| `controller` | Exclusive control: UI, Test Control, interactive Hermes debugging and authorized target JavaScript and variable edits |
 | `owner` | Grant/revoke controller leases, manage target lifecycle and terminate the debug session |
 
 Only one `controller` owns a target at a time across local CLI/Test SDK and remote MCP clients; "Debug Controller" in earlier drafts refers to the `controller` role exercising debugger operations, not a parallel or competing lock. Multiple `observer`s may inspect permitted snapshots. Controller transfer is explicit and revokes the previous controller's ability to mutate UI, Test Control, or debugger state (and if the VM is paused when revoked, immediately enforces the pause-watchdog safe-continue policy).
 
-### 8.2 Default-deny operations
+### 8.2 Development execution authorization and excluded operations
 
-The first remote debugger does not expose:
+An explicitly enabled development target grants authenticated Controllers/Owners JavaScript evaluation, including paused-frame evaluation and supported local-variable mutation. The ordinary Observer and Release control surfaces do not grant this access. The remote debugger does not expose:
 
-- arbitrary JavaScript evaluation or `evalWhilePaused` to the Agent;
+
 - arbitrary JSI or Rust function invocation;
-- live local-variable mutation;
+
 - shell, filesystem or process-spawn operations;
 - unrestricted heap serialization;
 - automatic fixture/mock/hook installation through debugger permissions;
 - raw Hermes pointers, frame pointers or pause-state objects;
 - production Release remote pause by default.
 
-Local-variable writes and expression evaluation can execute user code, trigger getters/proxies or mutate application state. They require a separate product/security decision and are not needed to prove remote inspection and stepping.
+Local-variable writes and expression evaluation can execute user code, trigger getters/proxies or mutate application state. This is intentionally permitted for authorized development; record intent before execution, bind paused-frame operations to the real pause/generation/revision, refresh observations afterward, and report unsupported engine semantics or unknown outcomes honestly.
+
+Pause and command budgets are configurable, with explicit renewal/hold and safe disconnect recovery. Command timeout does not establish cancellation.
 
 ### 8.3 Authentication, authorization and audit
 
@@ -322,11 +324,11 @@ RD3 is the first actual remote milestone. MCP Streamable HTTP is the standard Ag
 
 ## 11. Explicit non-goals
 
-- Integrating Hermes CDP, Chrome DevTools, VS Code adapters or third-party framework DevTools.
+- Replacing native Cavetto debugging with mandatory external-tool control. Independent tools and justified optional integrations follow AGENTS.md.
 - Opening a raw Hermes debugger socket to a network.
 - Replacing the Rust Development Runtime with a separate debugger daemon.
 - Remote desktop streaming or screenshot-only control.
-- Remote shell or arbitrary code execution.
+- Remote OS shell or arbitrary native code execution; this does not exclude authorized target-application JavaScript evaluation.
 - Production hot patching or live local-variable editing.
 - A cloud relay, multi-tenant broker or public gateway in the first remote milestone.
 - Claiming that the current synchronous D0 probe is an interactive remote debugger.

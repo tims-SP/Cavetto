@@ -32,17 +32,17 @@ The runtime is deterministic infrastructure, not an LLM, planner or autonomous A
 3. Frameworks retain their own rendering, reactivity, lifecycle and event semantics. The runtime normalizes inspection results; it does not replace framework internals with one synthetic reactive system.
 4. The GPUI Host Renderer remains the only path for real UI rendering and input. Inspection or test control must not bypass it to manufacture UI outcomes.
 5. State inspection is read-only by default. Fixture preparation, dependency replacement and UI actions are distinct operations with distinct provenance.
-6. All interventions are typed, scoped, permission-checked and traceable.
+6. All interventions are scoped, permission-checked and traceable. Typed interventions are preferred for repeatability; authorized development JavaScript execution may carry arbitrary source or expressions.
 7. Debug and test features are opt-in development capabilities. Release builds do not expose their control surface.
 8. Unsupported or unavailable information is represented explicitly. The runtime must not invent values, infer missing execution stages or silently downgrade assertions.
-9. Keep the implementation bounded. No arbitrary code execution, arbitrary JSI calls, arbitrary Rust closures, shell access or unrestricted heap serialization through the development protocol.
+9. An explicitly enabled, authenticated Development Session grants its authorized Controller/Owner full target-application JavaScript execution (including host eval_source and paused-frame evaluation), variable/state mutation, temporary function/code changes, and diagnostic experiments supported by the actual engine. Do not require every experiment to be pre-registered or typed at the application level. Keep the transport, target/session authorization, owner-thread execution, resource accounting, provenance and honest results explicit. This is a trusted development-only capability, not a production application API, not an Observer capability, and not authorization for another app or unrelated OS resources. Ordinary application execution remains HBC-first; the isolated EvalWorker remains isolated. Raw native pointer access, arbitrary Rust closure invocation and unrelated OS shell/filesystem control are outside this authorization.
 10. Deterministic Replay is capability- and evidence-gated. Missing inputs, capture loss, incompatible artifact identity or unsupported native boundaries must prevent a complete-replay claim.
 
-### Explicit exclusions
+### Tooling and architectural scope
 
-This project will implement its own inspection, diagnostics, debugging and test-control runtime. It will not integrate or depend on third-party framework DevTools, browser DevTools, CDP, Playwright, Appium, WebDriver or Selenium. This includes Vue DevTools, React DevTools, Solid DevTools and Svelte DevTools.
+Cavetto owns its shared inspection, diagnostics, debugging and test-control runtime. External developer tools are allowed under AGENTS.md; independently verify native in-scope capabilities.
 
-External tools and projects may be studied for concepts or public implementation details, but they are not runtime dependencies, product components or required development services. Do not add an adapter or bridge to one of those tools as a substitute for the project's own implementation.
+Do not build a parallel engine or adopt dependencies merely to bypass missing native capabilities; justified specialist integrations are permitted.
 
 ## 3. System architecture
 
@@ -286,7 +286,7 @@ Remote debugging is a transport/access capability over this same Development Run
 
 The first remote topology uses a target-side MCP adapter exposed through MCP Streamable HTTP over HTTPS. A remote Agent connects to that MCP endpoint; the adapter maps tool calls to the same Rust Development Runtime operations used locally. If the internal app Runtime endpoint is process-separated, it remains loopback-only. MCP authentication is mapped to the Runtime's target/app-generation authorization, Session Lease and distinct `observer`, `controller`, and `owner` permissions (`controller` unifies UI, Test Control, and Hermes pause/step control). Only one `controller` may own execution control at a time. No raw Hermes/CDP port is exposed.
 
-Pause, step, breakpoint and resume requests must be dispatched on the Hermes owner thread. Only explicitly thread-safe AsyncDebuggerAPI methods may be called from a foreign thread. A pause lease and target-owned watchdog prevent a lost network connection from leaving the VM paused indefinitely. Pause-scoped frame/scope selectors are opaque IDs and are invalidated on resume, detach, target exit or app-generation change. The Agent receives bounded copies of values, never `ProgramState`, frame pointers or JSI handles. Arbitrary evaluation, local-variable writes, shell/filesystem access and unrestricted heap serialization are excluded from the first remote debugger.
+Pause, step, breakpoint and resume requests must be dispatched on the Hermes owner thread. Only explicitly thread-safe AsyncDebuggerAPI methods may be called from a foreign thread. A pause lease and target-owned watchdog prevent a lost network connection from leaving the VM paused indefinitely. Pause-scoped frame/scope selectors are opaque IDs and are invalidated on resume, detach, target exit or app-generation change. The Agent receives bounded copies of values, never `ProgramState`, frame pointers or JSI handles. Authorized development Controllers may evaluate JavaScript and modify supported locals in a valid paused frame. Raw shell/filesystem access and unrestricted heap serialization are not implied.
 
 The exact command model, MCP Streamable HTTP topology, authentication/role mapping, disconnect policy and RD0–RD5 gates are defined in [REMOTE_DEBUGGING_DESIGN.md](./REMOTE_DEBUGGING_DESIGN.md). Current implementation/verification status is tracked in `FTR-IFC-003` and `FTR-DEV-005` in docs/product/catalog.json; the historical phase names in that design document are not independent status sources.
 
@@ -417,13 +417,13 @@ Supported patterns:
 | Spy | Record calls, arguments, order and results |
 | Fault Injection | Introduce bounded delay, timeout, disconnect or error |
 
-The application exposes typed dependency ports or registered providers. The Test Runtime selects an approved implementation/profile; it does not intercept arbitrary functions.
+Typed ports and registered providers are reusable test boundaries, not prerequisites for authorized development JavaScript. Dynamic dependency handlers, stateful Fake/Mock, temporary function replacements and compound faults are allowed; record actual effects and preserve Host Capability authorization.
 
 Every mock records target, profile, scope, call count, arguments subject to redaction, result and origin. Mock configuration is isolated by session/scenario and reset according to lifecycle policy.
 
 ### 7.3 Hook
 
-Only pre-registered, typed hooks are controllable.
+Registered typed hooks are the repeatable path, not a prerequisite for temporary development hooks.
 
 | Hook family | Purpose |
 |---|---|
@@ -431,7 +431,7 @@ Only pre-registered, typed hooks are controllable.
 | Observability | State, commit, operation and dependency observations |
 | Intervention | Approved dependency or execution-point intervention |
 
-The Agent may inspect registered hooks and enable/disable/configure their declared parameters. It cannot upload arbitrary code for evaluation inside Hermes or Rust.
+The Agent may inspect registered hooks and enable/disable/configure their declared parameters. Authorized development JavaScript can also establish temporary diagnostic hooks; preserve intervention provenance and actual engine support. Arbitrary Rust execution is not implied.
 
 Hook invocations and effects are included in Trace with origin hook.
 
@@ -449,11 +449,11 @@ Three entry modes must remain distinct:
 
 Test Entry must never be reported as a User Navigation E2E test.
 
-### 7.5 No generic business-state setter
+### 7.5 Development state mutation and behavior evidence
 
-There is no generic state.set operation that lets an Agent write application state as a shortcut for exercising behavior.
+Authorized development execution may inspect and directly mutate application state and objects. Prefer Provider/Store/Fixture operations for repeatable tests where useful, not as a mandatory prerequisite.
 
-Use Fixture to prepare initial state, real UI actions to trigger behavior, and Inspect/Watch/Assertions to verify outcomes. A future debugger-only edit capability, if needed, must be a separate opt-in operation, clearly marked as intervention, and never accepted as proof of normal user behavior.
+Use independent preconditions and the actual path for ordinary behavior assertions. Direct mutation is an intervention, not ordinary behavior. Reuse existing execution and intervention boundaries; no particular setter RPC is mandated.
 
 ## 8. Shared Test Control API and access adapters
 
@@ -585,10 +585,10 @@ The Persistent Evidence Store scope is Project + Target Environment, not a Runti
 - Development Runtime is disabled in Release by default.
 - Native control endpoint is loopback-only and authenticated with a per-session secret.
 - Read, action, pause/resume, fixture, mock, hook and lifecycle permissions are distinct.
-- Operations have deadlines, cancellation and bounded request/response sizes.
+- Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 - Sensitive values are redacted before leaving providers.
 - Debug handles are generation-scoped.
-- No arbitrary JavaScript evaluation, arbitrary Rust execution, shell or filesystem operation is added to the GUI control protocol.
+- Authorized development JavaScript evaluation and live mutation are available only under the explicit development control authorization; no arbitrary Rust execution or OS shell/filesystem access is implied.
 - Mock, fixture and hook provenance is retained in Trace.
 - A test intervention is never presented as an ordinary user event.
 
@@ -783,7 +783,7 @@ The Development Runtime is the live debugging core independently of whether a Te
 
 ### 21.1 Runtime Intervention
 
-Runtime Intervention is an auditable typed write boundary. It reuses Fixture and dependency-port Test Control, and extends registered Debug Providers/state adapters with explicitly editable fields and normal Store Action dispatch. The Runtime does not add a generic `state.set` or arbitrary heap write.
+Runtime Intervention is an auditable write boundary. It reuses typed Fixture/dependency-port Test Control, registered Debug Providers and normal Store Action dispatch; authorized development JavaScript execution and debugger edits are additional exploratory capabilities, not substitutes for real UI acceptance.
 
 A field edit must validate provider schema, authorization, generation/revision and expected prior value; persist the intervention request before a critical apply; write through the owning Provider; read the value back; and return an Intervention Receipt containing requested versus actual result. A revision conflict is rejected, not silently overwritten. Revoke/rollback is conditional on the current value still matching the value written by the intervention.
 
@@ -791,9 +791,11 @@ Hermes local/closure variable writes are an experimental capability. Existing sc
 
 Fixture, Stub, Fake, Mock, Spy and Fault Injection are available both to an interactive Development Session and to a Test Run. Every activation and use records actor, origin, target port, scope, configuration digest, expiry and result. These interventions never count as ordinary user actions or real external service responses.
 
+Use the workload and compound-failure contract in [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
+
 ### 21.2 Application Update
 
-A Build Artifact is immutable and identified by its source/build/HBC/Hermes/compiler/module/source-map digests. The Dev Runtime receives an Artifact reference; it does not accept arbitrary source text, paths, shell commands or general JavaScript evaluation.
+A Build Artifact is immutable and identified by its source/build/HBC/Hermes/compiler/module/source-map digests. Verified activation uses the Artifact reference. Separately, authorized development source evaluation and temporary edits may execute in the selected target VM without claiming verified Artifact activation.
 
 A Full Reload creates a new App Generation. A verified Module HMR update advances Code Revision and affected Module Revisions without changing App Generation only when the framework adapter demonstrates safe module boundaries, dispose/accept behavior, state preservation/reset semantics and recovery. A debugger pause or active stale frame blocks code update until safely resumed. Any update invalidates affected pause/scope and inspection handles. Live Function Edit remains experimental and is not part of the general Agent protocol.
 

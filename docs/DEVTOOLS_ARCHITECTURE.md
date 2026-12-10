@@ -19,7 +19,7 @@ The product is a live development and exploration environment, not a replacement
 
 ## 2. Correct system boundary
 
-There is one Rust/GPUI execution path and one shared framework Scene. Do not create platform-specific GUI automation Drivers, use Playwright/Appium/WebDriver, or implement four separate Agent APIs.
+There is one authoritative Rust/GPUI execution path and one shared Scene. Do not build duplicate product GUI drivers or Agent APIs. Third-party tools and justified optional integrations are allowed under AGENTS.md; native Dev-CLI acceptance remains independent.
 
 GPUI owns platform abstraction, window lifecycle, layout, hit testing, focus, input dispatch and rendering. This project builds the missing bridge between the framework Scene and GPUI.
 
@@ -231,7 +231,7 @@ Core services:
 
 The Development Runtime services are part of this same Rust control boundary, not a second runtime. Their detailed data model, safety rules and acceptance gates are defined in [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md).
 
-It does not expose arbitrary Rust closures, arbitrary JavaScript evaluation, arbitrary JSI execution or shell access.
+The authorized Development Session exposes target-application JavaScript evaluation and live diagnostic mutation as specified in AGENTS.md and DEV_RUNTIME_DESIGN.md. Raw native pointers, arbitrary Rust closures and OS shell access are not part of this permission.
 
 ## 7. Dynamic Agent interaction
 
@@ -306,15 +306,15 @@ A one-off successful Agent operation is not a stable regression. Exploration ord
 - Development runtime is opt-in and disabled in production builds by default.
 - Local endpoint binds only to loopback and requires a random per-session token.
 - Operations have deadlines, cancellation and bounded payloads.
-- No arbitrary JS evaluation, arbitrary Rust closure invocation or shell/filesystem access through GUI MCP.
+- Authorized Controllers may evaluate JavaScript and edit the selected live target in explicitly enabled development sessions; no raw native invocation, OS shell/filesystem access or production exposure is implied.
 - Traces redact configured secrets and avoid capturing unrelated desktop content.
 
 ## 12. Non-goals
 
 - Replacing official Vue, React, Solid or Svelte testing frameworks.
 - A Flutter-style widget/component test framework.
-- Playwright, Appium, WebDriver, Selenium, DOM automation or browser DevTools dependencies.
-- Integration with third-party framework DevTools, CDP or external debugger/inspector products; this project owns its debugging and inspection implementation.
+- Mandatory external-tool reliance that merely hides missing in-scope native capabilities.
+- Duplicating every specialist debugger/profiler or reporting external tool success as native acceptance.
 - Per-platform GUI Driver hierarchy.
 - A new CSS/browser engine.
 - An LLM or autonomous planner embedded in Rust.
@@ -381,11 +381,11 @@ Its scope includes:
 - independent Operation Status, Scenario Outcome and Evidence Status, so completed operations cannot be mistaken for passed tests;
 - equivalent capabilities through CLI, MCP and Test SDK adapters over one versioned protocol.
 
-Inspection is read-only by default. Fixture preparation, dependency replacement and real UI actions remain separate operations with explicit provenance. The runtime does not expose generic application-state writes or arbitrary JavaScript/Rust execution.
+Inspection is read-only by default. Fixture preparation, dependency replacement, exploratory JavaScript execution, live state edits and real UI actions remain separate operations with explicit provenance.
 
 Local-variable debugging is a feasibility-gated Hermes extension. Debug metadata alone is not proof that active local values can be read. D0 in the implementation plan must validate the exact pinned Hermes fork before scope-debugger implementation is treated as committed.
 
-No third-party DevTools, CDP, browser automation or framework-specific inspector is a runtime dependency.
+Independent external tools and optional integrations may be used when justified; core Cavetto inspection remains project-owned.
 
 The Persistent Evidence Store contract, including GCP 0.1 event-field mapping, per-process SQLite writer concurrency, persistence acknowledgements and DB0–DB5 phase ownership, is specified in [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). The project implements these capabilities itself. See [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md) for the authoritative design and [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) for sequencing.
 
@@ -413,4 +413,6 @@ The Agent-facing runtime is a **Live Development** environment first. A develope
 
 Tests are durable source-controlled code in native language test suites. The Test SDK is a client of the same Development Runtime and represents execution as Test Run/Step records. A failure must preserve its failing step and evidence before retry. These capabilities are normative in [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md) and specified in [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
 
-This does not permit arbitrary JavaScript evaluation or generic heap mutation. Module HMR is adapter-specific; Live Function Edit and Hermes local-variable writes are gated experiments, not baseline capabilities.
+Authorized development JavaScript evaluation, temporary function changes and variable writes are permitted; engine-specific operations must report actual support. Module HMR remains adapter-specific and verified Artifact activation is distinct from temporary experiments.
+
+Test Control also owns workload and compound-failure exploration under [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.

@@ -1,6 +1,6 @@
 # Cavetto DevTools & CLI — Current Implementation and Extension Plan
 
-- **Status:** Active plan; P0–P9 / D0–D8 / CAP0–CAP2 / M0–M7 implemented & verified (`docs/product/catalog.json` & [`docs/EXECUTION_STATUS.md`](./EXECUTION_STATUS.md)); PR #20/#21 Recording, Coverage, Redux, Live Intervention, Update Protocol, and Debug-First Testing extensions active
+- **Status:** Active implementation and convergence plan. The feature catalog is the sole implementation/verification status authority; prior milestone evidence applies only to the tested scope.
 - **Top-level architecture:** [DEVTOOLS_ARCHITECTURE.md](./DEVTOOLS_ARCHITECTURE.md)
 - **Control plane:** [DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md](./DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)
 - **Runtime:** [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md)
@@ -291,3 +291,20 @@ Use the asynchronous search race already defined in Workstream A, but first vali
 10. Verify committed evidence and the target-scoped Coverage Ledger result.
 
 This sequence proves that normal live debugging, interventions and durable tests are consumers of one Runtime—not disconnected tools.
+
+## 16. Agent-first development convergence (R0–R7)
+
+The accepted direction is development freedom, native Dev-CLI capability improvement rather than tool exclusivity, debug-first experimentation, real evidence and proactive failure discovery under complex workloads. Production authorization and target isolation remain separate. Reuse existing Runtime, Host, Inspector, Intervention, Test Control, Recording and Evidence services; these stages are workstreams, not new engines or crates.
+
+| Stage | Scope and acceptance gate |
+|---|---|
+| R0 | Reconcile AGENTS.md, active contracts, domains, catalog and generated view; preserve historical evidence and mark expanded or suspect verification scope honestly. |
+| R1 | Verify and correct actual Host input/hit path and stage receipts; correlate operation/Scene/frame, use actual monotonic time, propagate async Trace Context; verify timer parity, real/mock separation, CAS/readback, override teardown/expiry, artifact activation and unsupported defaults. Direct JS, semantic dispatch, Host input and OS input are distinct evidence categories. |
+| R2 | Complete live target JS execution, paused-frame writes, temporary function/Hook/Mock/state edits, Motion/Presentation intervention and on-demand deep inspection. Reuse actual Hermes/Host; report supported capability and partial effects. |
+| R3 | Replace fixed development ceilings with task-configurable budgets, artifact/paged output, progress, reconnect, actual cancellation and result recovery using existing Operation/Test Run/Scenario/Task boundaries where possible. Verify jobs outlive transport timeouts without duplicate execution. |
+| R4 | Expand Test Control to stateful dynamic handlers, scalable fixtures, compound faults, concurrent load, spike/soak/capacity and recovery tests; correlate workload and first failure with Trace, Profiler, resource and evidence health. Separate real and synthetic dependencies and real/virtual timing. |
+| R5 | Improve native query/ref/snapshot/delta and component/source/style/layout/clip/hit-test diagnostics; add targeted async/network/state/CPU/GC/GPU/resource observations driven by measured failures. Measure diagnostic overhead and never fabricate unavailable presentation metrics. |
+| R6 | Agent-guided property/model/fuzz/concurrency/fault exploration, failure minimization, recording/branch replay and independent durable regression tests. No embedded autonomous planner. |
+| R7 | Verify representative file manager, AI conversation and music-player flows from discovery through diagnosis, temporary experiment, source repair and regression. Remove redundancy and stop when agreed acceptance criteria are met. |
+
+R0 precedes implementation. R1 is the evidence foundation; R2/R3 may proceed together, R4/R5 iterate together, then R6/R7. Continue the remaining research stages before freezing implementation details. Source risks are investigation targets, not established runtime failures until reproduced. Catalog status is actual implementation evidence, not roadmap completion.

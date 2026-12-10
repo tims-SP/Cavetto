@@ -6,7 +6,7 @@
       "id": "DOM-FRM",
       "slug": "framework-runtime",
       "name": "Framework Runtime",
-      "summary": "Hermes VM lifecycle, HBC v99 compilation, framework adapters (Svelte, Solid, planned Vue/React), and JS-to-Rust mutation bridge.",
+      "summary": "Full Hermes VM lifecycle, HBC v99, Solid 2.0 adapter, authorized development evaluation and JS-to-Rust mutation bridge.",
       "doc_path": "docs/product/domains/framework-runtime.md",
       "capabilities": [
         "VM & Bytecode Execution",
@@ -44,7 +44,7 @@
       "id": "DOM-DEV",
       "slug": "development-runtime",
       "name": "Development Runtime",
-      "summary": "Development sessions, generation leases, bounded object inspection, framework inspection adapters, debug providers, and Hermes scope debugging.",
+      "summary": "Shared live Development Runtime, authorized JavaScript execution and dynamic interventions, inspection/debugging, Artifact updates and Recording/Replay.",
       "doc_path": "docs/product/domains/development-runtime.md",
       "capabilities": [
         "Session & Lease Management",
@@ -60,7 +60,7 @@
       "id": "DOM-TST",
       "slug": "test-control",
       "name": "Test Control & Scenario",
-      "summary": "Typed fixtures, dependency overrides (Stub/Fake/Spy/Fault Injection), registered hooks, route providers, and declarative Scenario IR replay.",
+      "summary": "Fixtures, typed and dynamic dependencies and hooks, Scenario, Coverage, stress/soak/capacity and compound-failure exploration.",
       "doc_path": "docs/product/domains/test-control.md",
       "capabilities": [
         "Fixtures & Dependency Overrides",
@@ -86,7 +86,7 @@
       "id": "DOM-IFC",
       "slug": "developer-interface",
       "name": "Developer Interface",
-      "summary": "Versioned Development Runtime protocol, cavetto-dev CLI, local/remote MCP adapters, Test SDK client, and CI SSH runner diagnostics.",
+      "summary": "Shared Runtime protocol, CLI/MCP/Test SDK, authorized development execution and configurable workload control; external diagnostic tools and CI SSH permitted.",
       "doc_path": "docs/product/domains/developer-interface.md",
       "capabilities": [
         "Shared Control Protocol",
@@ -985,11 +985,11 @@
       "title": "Full Hermes VM Lifecycle & Eval Boundary",
       "domain": "DOM-FRM",
       "capability": "VM & Bytecode Execution",
-      "summary": "Thread-affine Full Hermes VM (expo/ibex DEP_HERMES_LEAN_ARCHIVE) and Full Web WASM runtime instantiation, HBC v99 evaluation, and isolated eval_source execution.",
+      "summary": "Full Hermes VM lifecycle, HBC execution, isolated EvalWorker, and authorized host-controlled SceneRuntime development evaluation; verify runtime/profile semantics and isolation.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
+        "development": "in_progress",
         "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md",
@@ -1757,12 +1757,12 @@
       "title": "Bounded Object Inspector",
       "domain": "DOM-DEV",
       "capability": "State & Object Inspection",
-      "summary": "Read-only DebugValue inspection with generation-scoped handles, lazy expansion, pagination, cycle detection, and field redaction.",
+      "summary": "Read-only DebugValue inspection with generation-scoped handles, lazy expansion, cycle handling and redaction; configurable paging and authorized on-demand deep heap inspection/export.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1802,7 +1802,7 @@
       "title": "Solid 2.0 Framework Inspection Adapter",
       "domain": "DOM-DEV",
       "capability": "State & Object Inspection",
-      "summary": "Solid 2.0 inspection adapter projecting native component/reactive state and Redux store snapshots without third-party DevTools.",
+      "summary": "Solid 2.0 inspection adapter projecting native component/reactive state and Redux snapshots through Cavetto's authoritative inspection path; independent external tools are permitted.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -1845,12 +1845,12 @@
       "title": "Application Debug Providers & Watch/Diff",
       "domain": "DOM-DEV",
       "capability": "State & Object Inspection",
-      "summary": "Registered JS/Rust module-root Debug Providers with read-only snapshots, watch subscriptions, typed diffs, and bounded history.",
+      "summary": "Registered application Debug Providers, watch/diff/history and authorized dynamic diagnostic observation and hooks.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1888,12 +1888,12 @@
       "title": "Hermes Scope Debugger",
       "domain": "DOM-DEV",
       "capability": "Execution Scope Debugging",
-      "summary": "Opt-in DebuggerAPI/AsyncDebuggerAPI pause under the unified Controller lease, generation-scoped lexical scope/closure inspection, and source mapping gated by D0 proof.",
+      "summary": "Hermes scope debugger with real pause/step, source mapping, paused-frame evaluation and supported variable/closure edits; report exact engine capability and pause lifecycle.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1942,12 +1942,12 @@
       "title": "Scoped Fixture Lifecycle",
       "domain": "DOM-TST",
       "capability": "Fixtures & Dependency Overrides",
-      "summary": "Deterministic test fixture setup/teardown lifecycle with declared scopes and DB3a intervention provenance.",
+      "summary": "Scoped fixture lifecycle, scalable data generation/injection, actual setup/teardown and provenance.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1990,12 +1990,12 @@
       "title": "Typed Dependency Overrides & Fault Injection",
       "domain": "DOM-TST",
       "capability": "Fixtures & Dependency Overrides",
-      "summary": "Pre-registered typed dependency ports supporting Stub, Fake, Spy, and controlled Fault Injection without arbitrary code injection.",
+      "summary": "Typed and dynamic Stub/Fake/Mock/Spy dependency behavior, stateful handlers, combined faults, real call evidence, concurrency and stress/soak support.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2042,12 +2042,12 @@
       "title": "Registered Typed Hooks",
       "domain": "DOM-TST",
       "capability": "Hooks & Navigation Control",
-      "summary": "Pre-registered Lifecycle, Observability, and Intervention Hooks emitting typed hook lifecycle spans and events.",
+      "summary": "Registered and authorized dynamic Lifecycle, Observability and Intervention Hooks with actual invocation evidence and explicit lifecycle.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2288,12 +2288,12 @@
       "title": "Causal Trace & Stage-Aware Operation Receipts",
       "domain": "DOM-OBS",
       "capability": "Causal Correlation & Observations",
-      "summary": "Propagate Trace/Operation/Span context across GPUI input, Hermes flush, Scene commit, and frame completion with store_sequence ordering.",
+      "summary": "Actual causal Trace/Operation/Span context, monotonic time and stage receipts correlated with real Host input, Hermes, Scene and frame evidence; no inferred completion.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2347,12 +2347,12 @@
       "title": "Observation & Actual Frame Capture",
       "domain": "DOM-OBS",
       "capability": "Causal Correlation & Observations",
-      "summary": "Point-in-time semantic/geometry observation snapshots plus content-addressed real frame capture with explicit unsupported reporting.",
+      "summary": "Coherent semantic/geometry/frame observations with actual captured frame identity, provenance, visibility and hit-test evidence; explicit unsupported reporting.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2473,12 +2473,12 @@
       "title": "Versioned Development Runtime Protocol",
       "domain": "DOM-IFC",
       "capability": "Shared Control Protocol",
-      "summary": "Authenticated local loopback protocol exposing session, observe, query, inspect, act, wait, trace, Test Control, and Scenario RPCs.",
+      "summary": "Authenticated shared Runtime protocol including authorized development execution and configurable long-job progress, cancellation and outcome recovery.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2524,12 +2524,12 @@
       "title": "cavetto-dev CLI",
       "domain": "DOM-IFC",
       "capability": "Agent & Developer Entrypoints",
-      "summary": "External CLI client for session attach, launch/rebuild orchestration, observation, interaction, trace queries, and Test Control.",
+      "summary": "cavetto-dev CLI for native debugging, inspection, interaction, Test Control, recording and authorized dynamic execution/workloads; configurable task budgets and native verification independent of external tools.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2573,12 +2573,12 @@
       "title": "MCP Adapter & Streamable HTTP Remote Endpoint",
       "domain": "DOM-IFC",
       "capability": "Agent & Developer Entrypoints",
-      "summary": "MCP tool server and target-side authenticated HTTPS Streamable HTTP endpoint reusing the single Runtime protocol and Session Leases.",
+      "summary": "Authenticated MCP adapter over shared Runtime and leases including authorized target development execution and long-job control.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2623,12 +2623,12 @@
       "title": "Test SDK Client",
       "domain": "DOM-IFC",
       "capability": "Agent & Developer Entrypoints",
-      "summary": "Programmatic Test SDK client over the shared Runtime protocol producing identical validation, receipts, and Scenario conversion.",
+      "summary": "Test SDK client over shared Runtime, receipts, Scenario conversion and configurable dynamic workloads.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3692,12 +3692,12 @@
       "title": "Motion Graph Inspection & MotionSpec Evaluator (M3/M5)",
       "domain": "DOM-DEV",
       "capability": "State & Object Inspection",
-      "summary": "Observer-accessible MotionGraph, track snapshots, source mapping, and MotionEvaluator checking continuity, velocity preservation, bounds match, and property ownership inside Cavetto Dev Runtime.",
+      "summary": "Motion graph and MotionSpec inspection/evaluation plus development-only interventions in actual Motion/Presentation state with verified effects.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3838,12 +3838,12 @@
       "title": "Deterministic Recording & Time-Travel Replay",
       "domain": "DOM-DEV",
       "capability": "Deterministic Recording & Time Travel",
-      "summary": "Capture supported non-deterministic inputs in an immutable artifact-pinned Recording, replay them in a fresh isolated Runtime target, detect first divergence, inspect logical historical cursors and create immutable input-override branches.",
+      "summary": "Artifact-pinned Recording, fresh-target strict Replay and divergence inspection; exploratory branches support authorized JS/state/Hook/dependency changes without claiming strict replay.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3954,12 +3954,12 @@
       "title": "Coverage Ledger & Generative Testing",
       "domain": "DOM-TST",
       "capability": "Behavior Coverage & Generative Testing",
-      "summary": "Derive per-behavior and per-target coverage from independent Scenario assertions and committed evidence; integrate property/model-based generation, async scheduling, mutation testing, combinatorial profiles, differential tests and Agent-guided gap closure.",
+      "summary": "Coverage, property/model-based and combinatorial testing, Agent-guided load/stress/spike/soak/capacity and compound-failure exploration, first-failure diagnosis and regression promotion.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4017,12 +4017,12 @@
       "title": "Live Development & Runtime Intervention",
       "domain": "DOM-DEV",
       "capability": "Live Development & Runtime Intervention",
-      "summary": "Interactive debugging of normally running applications plus typed, scoped and evidence-backed Provider/Store edits, Session/Test Run Fixtures, dependency interventions, and L4 paused-frame local-variable inspection/mutation under pause, generation, and code-revision locks; no generic state setter or arbitrary unpaused evaluation is introduced.",
+      "summary": "Interactive live target JavaScript evaluation, state/variable mutation, temporary functions/hooks, typed and dynamic dependency/Provider/Store interventions, scoped evidence and real outcome/teardown receipts.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4080,12 +4080,12 @@
       "title": "Application Update Protocol",
       "domain": "DOM-DEV",
       "capability": "Application Update Protocol",
-      "summary": "Apply immutable Build Artifacts through verified Full Reload and framework-specific Refresh/Module HMR transactions, tracking App Generation separately from Code/Module Revisions and reporting state preservation, update failure and recovery.",
+      "summary": "Verified Artifact Full Reload and supported module updates with actual code identity, state/recovery evidence; distinguish temporary authorized source execution from committed Artifact activation.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [

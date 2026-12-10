@@ -28,11 +28,11 @@ All three extend the existing Rust Development Runtime. They do not create a sec
 1. CLI, MCP, human development UI and Test SDK use the same versioned Rust Runtime operations, permissions, receipts and Evidence Store.
 2. The actual application continues to execute in the existing Hermes/framework/Scene/GPUI Host path.
 3. UI behavior claims use actual GPUI Host input. Direct framework callback invocation or Scene mutation is not proof of a real UI action.
-4. Inspection is read-only by default. Writes require a typed, registered and authorized intervention capability.
+4. Inspection is read-only by default. Typed, registered interventions remain preferred for repeatable tests; explicitly authorized development execution also permits exploratory arbitrary JavaScript and live variable/state edits.
 5. An intervention is never represented as ordinary user input or normal production dependency behavior.
-6. Application source editing and building remain the responsibility of the developer's authorized coding/build tools. The Dev Runtime accepts a verified build Artifact reference; it is not a source editor, filesystem browser or shell.
+6. Durable application source editing and building remain the responsibility of the developer's authorized coding/build tools. Normal Artifact activation uses verified build identity; temporary development source execution is an explicitly authorized diagnostic path, not an Artifact commit.
 7. Module updates are accepted only at safe, verified framework/runtime boundaries. A successful build does not imply that a module can be safely hot-replaced.
-8. Arbitrary JavaScript evaluation, arbitrary JSI execution, arbitrary Rust closures, shell access, and unrestricted heap mutation are not general Agent operations.
+8. An explicitly enabled, authenticated Development Session grants its authorized Controller/Owner full target-application JavaScript execution (including host eval_source and paused-frame evaluation), variable/state mutation, temporary function/code changes, and diagnostic experiments supported by the actual engine. Do not require every experiment to be pre-registered or typed at the application level. Keep the transport, target/session authorization, owner-thread execution, resource accounting, provenance and honest results explicit. This is a trusted development-only capability, not a production application API, not an Observer capability, and not authorization for another app or unrelated OS resources. Ordinary application execution remains HBC-first; the isolated EvalWorker remains isolated. Arbitrary native pointer access, Rust closure invocation and OS shell/filesystem control are not implied by this JavaScript permission.
 9. Debug instrumentation and intervention controls are disabled in Release by default. The runtime reports unsupported capabilities honestly.
 10. Every intervention and code update has provenance, an operation receipt and correlated evidence.
 
@@ -97,7 +97,7 @@ Runtime Intervention is the common category for bounded changes introduced by a 
 | Fault Injection | Inject bounded delay, timeout, rejection, disconnect or declared error | Dependency port / Test Control |
 | Clock / Random / Scheduler Control | Control supported logical-time or task-delivery inputs | Registered Runtime/Test Control boundary |
 
-These mechanisms have different semantics and must not be collapsed into an untyped `state.set` or arbitrary object mutation operation.
+These mechanisms have different semantics and must retain their separate provenance. Add unrestricted target-VM JavaScript evaluation as a development intervention; do not force exploratory code to masquerade as a Provider edit.
 
 ### 5.2 Editing application state
 
@@ -108,7 +108,7 @@ The preferred edit order is:
 3. **Use a framework-specific supported editing API** only where the corresponding adapter explicitly advertises it and provides the same typed receipt.
 4. **Treat Hermes local/closure variable writes as experimental.** The current bridge proves scope reading and pause/step plumbing, not that all locals can be safely written. Variable write support requires a pinned-Hermes proof for mutability, frame lifetime, optimized-out values, closure bindings, type conversion and safe owner-thread execution.
 
-The Runtime must not expose a generic setter for arbitrary application objects. It must not bypass Store reducers, component lifecycle, provider invariants or capability authorization.
+Typed Provider/Store edits preserve their own invariants. Authorized development JavaScript may deliberately bypass normal business transitions for diagnosis; such execution is an intervention, not normal behavior, and cannot bypass Host Capability authorization.
 
 A Provider field edit uses optimistic concurrency: include the value/revision observed before editing, reject if the Provider revision changed, validate the new typed value, write through the owner, then read back the effective value. The receipt reports requested value and actual readback separately; Providers may normalize, reject or overwrite a proposed value.
 
@@ -127,9 +127,13 @@ Scopes are explicit:
 
 A manual CLI Mock and a Test SDK Mock call the same Runtime provider operations. The CLI does not implement its own interception engine.
 
-Overrides occur at declared dependency ports. Do not monkey-patch arbitrary functions, rewrite arbitrary JSI calls, intercept hidden application internals, or bypass the Rust Capability Registry, Dynamic Permission Engine or Network Gateway. A fake HTTP dependency is not permission to make an otherwise unauthorized real network request. An OS permission prompt/result must not be falsified as a production permission grant.
+Repeatable overrides occur at declared dependency ports. Authorized development JavaScript may additionally install temporary application-level hooks or function replacements for exploration; record their effects and scope. Do not bypass the Rust Capability Registry, Dynamic Permission Engine or Network Gateway. A fake HTTP dependency is not permission to make an otherwise unauthorized real network request. An OS permission prompt/result must not be falsified as a production permission grant.
 
 Fixture data should be schema-validated and bounded. Large fixture assets are content-addressed artifacts; do not send arbitrary unbounded payloads in control-plane requests.
+
+### 5.3.1 Stress and performance exploration
+
+Test Control also drives load, stress, soak and compound-failure exploration under [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Dynamic JS handlers, stateful Fake/Mock, large fixtures, multiple fault rules and concurrent workloads share the Development Session. Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 
 ### 5.4 Intervention lifecycle and provenance
 
@@ -151,7 +155,7 @@ Lifecycle:
 
 Record the intervention request before applying a critical change. If required evidence cannot be durably recorded, reject the intervention rather than applying an untraceable change. For rollback, compare the current value/revision with the value/revision written by the intervention; do not blindly overwrite intervening user/application changes.
 
-Every state edit, Fixture, Mock, Fake, Fault Injection, Store dispatch and debugger variable write is marked as an intervention in Trace. Normal-user-behavior assertions must either run without interventions or explicitly identify which interventions are legitimate test preconditions.
+Every state edit, Fixture, Mock, Fake, Fault Injection, Store dispatch, debugger variable write and development JavaScript execution is marked as an intervention in Trace. Normal-user-behavior assertions must either run without interventions or explicitly identify which interventions are legitimate test preconditions. Record intent before execution and actual outcomes afterward, including unknown/partial effects.
 
 ### 5.5 What intervention does not mean
 
@@ -166,7 +170,7 @@ Those distinctions are required for correct Replay, Scenario and Coverage semant
 
 ## 6. Application Update Protocol
 
-Application Update manages the transition from a currently running Artifact/Code Revision to a newly built revision. It is not an unrestricted JavaScript execution endpoint.
+Application Update manages verified Artifact transitions. Authorized temporary source execution and edits are separate interventions.
 
 ### 6.1 Source edit, build and activation boundary
 
@@ -177,7 +181,7 @@ Application Update manages the transition from a currently running Artifact/Code
 5. The Runtime coordinates reload or module update through the existing application/framework adapters.
 6. The Runtime verifies the result and returns an update receipt linked to the previous and new Artifact/Code/Module Revisions.
 
-The Dev Runtime does not accept raw filesystem paths, shell commands, free-form source text or arbitrary code as a normal update operation.
+Normal Artifact activation requires verified build identity. Authorized development source evaluation and temporary module edits are permitted separately and must not be represented as a verified Artifact activation without the corresponding validation. This does not add a shell or filesystem browser.
 
 ### 6.2 Update modes
 
@@ -190,7 +194,7 @@ The Dev Runtime does not accept raw filesystem paths, shell commands, free-form 
 
 The first implementation target is reliable **Full Reload** with exact artifact identity and a verifiable update receipt. Module HMR follows after the build system emits a trustworthy module graph/source-map manifest and the framework adapters implement an update contract.
 
-Do not build a generic runtime patcher that swaps arbitrary Hermes functions or mutates live bytecode. Do not assume all frameworks preserve the same state. React Fast Refresh, Vue HMR, Svelte HMR and Solid update behavior belong to their respective framework adapters and must be reported as adapter capabilities.
+Do not require a generic native bytecode patcher. Authorized developer source evaluation and temporary function replacement are allowed for experiments; verified Module HMR still requires actual module boundaries and truthful state-preservation results. Framework update behavior belongs to the active Solid adapter and must be reported as an adapter capability.
 
 ### 6.3 Module update transaction
 
@@ -250,7 +254,7 @@ The current CLI command baseline remains the actual source in `crates/cavetto-de
 - Sensitive values are redacted before remote inspection or Evidence persistence.
 - No raw pointer, JSI object, Hermes ProgramState, stack frame reference or VM object crosses the Runtime protocol.
 - Debug Pause is short-lived and watchdog-controlled; code update must not occur against an active stale pause.
-- Session/Test Run interventions have bounded lifetime and deterministic teardown.
+- Session/Test Run interventions have explicit configurable lifetime and teardown; report partial or irreversible effects honestly.
 - Critical intervention/update receipts use write-before-apply semantics.
 - Recorder and Evidence write queues never perform SQLite transactions on the Hermes or GPUI owner thread.
 - Dev/Debug/Test instrumentation overhead is measured. Release builds do not inherit development-only capture cost.
@@ -277,13 +281,13 @@ The first useful interactive slice is a running Settings/Retry application: atta
 ## 10. Explicit non-goals
 
 - No separate Agent runtime, GUI driver, inspector, debugger, test runner or Evidence Store.
-- No generic `state.set`, arbitrary heap patching or unbounded object mutation.
-- No arbitrary `eval` endpoint or general-purpose remote code execution.
+- No raw heap patching API is required; authorized JS execution and debugger writes may change application objects for diagnosis.
+- No production or unauthenticated evaluation endpoint; authorized development JavaScript execution is an explicit product capability.
 - No promise that every local variable is writable.
-- No generic bytecode or function patcher.
+- No requirement to build a generic native bytecode patcher; temporary development function replacement is permitted where supported.
 - No promise of cross-framework identical HMR state-preservation behavior.
 - No false claim that an intervention is a real user action or production dependency result.
-- No dependency on third-party DevTools/CDP/Playwright/WebDriver/Appium/Selenium.
+- No mandatory external-tool dependency merely to bypass a missing native capability. Independent tools and justified optional integrations follow AGENTS.md.
 - No automatic promotion of exploratory intervention traces into passing tests.
 
 ## 11. Repository status
