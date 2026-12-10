@@ -26,7 +26,7 @@ export interface ScenarioSpec {
   scenario_id: string;
   scenario_version: string;
   description: string;
-  lifecycle_policy: "reset_fixture" | "preserve";
+  lifecycle_policy: "reuse_session" | "reset_fixture" | "restart_app" | "clear_persisted_state";
   steps: ScenarioStep[];
   assertions: ScenarioAssertion[];
   required_for_pass?: boolean;

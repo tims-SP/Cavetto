@@ -91,6 +91,138 @@ impl CoverageLedger {
         format!("cov-{}", &format!("{:x}", h.finalize())[..20])
     }
 
+    fn qualify_ref(
+        &self,
+        ctx: &ExecutionContext,
+        raw_ref: &str,
+        target_profile: &str,
+    ) -> Result<bool, String> {
+        let trimmed = raw_ref.trim();
+        if trimmed.is_empty() {
+            return Err("empty evidence ref".into());
+        }
+        if let Some(run_id) = trimmed.strip_prefix("test://") {
+            if run_id.starts_with("run-") {
+                let events = self
+                    .evidence
+                    .query_events(Some(&ctx.session_id), None, Some("scenario.run.terminal"), 100)
+                    .map_err(|e| format!("query scenario events failed: {e}"))?;
+                let matched = events.into_iter().find(|ev| {
+                    ev.envelope.payload.get("run_id").and_then(Value::as_str) == Some(run_id)
+                });
+                let Some(ev) = matched else {
+                    return Err(format!("scenario run '{run_id}' not found in session '{}'", ctx.session_id));
+                };
+                let outcome = ev.envelope.payload.get("outcome").and_then(Value::as_str).unwrap_or("");
+                let committed = ev
+                    .envelope
+                    .payload
+                    .get("required_evidence_committed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if outcome != "passed" || !committed {
+                    return Err(format!("scenario run '{run_id}' did not pass with committed evidence (outcome={outcome}, committed={committed})"));
+                }
+                return Ok(true);
+            }
+            let Some(detail) = self.evidence.get_test_run_detail(run_id)? else {
+                return Err(format!("unknown test run '{run_id}'"));
+            };
+            if let Some(ref sid) = detail.run.session_id {
+                if sid != &ctx.session_id {
+                    return Err(format!(
+                        "test run '{run_id}' belongs to session '{sid}', not '{}'",
+                        ctx.session_id
+                    ));
+                }
+            }
+            if detail.run.status == "failed" || detail.run.status == "aborted" {
+                return Err(format!("test run '{run_id}' has terminal failure status '{}'", detail.run.status));
+            }
+            let active_failed = detail.run.active_attempt_id.as_deref().is_some_and(|aid| {
+                detail
+                    .attempts
+                    .iter()
+                    .any(|a| a.attempt_id == aid && a.status == "failed")
+                    || detail
+                        .steps
+                        .iter()
+                        .any(|s| s.attempt_id == aid && s.status == "failed")
+            });
+            if active_failed {
+                return Err(format!("test run '{run_id}' active attempt failed"));
+            }
+            let has_passed_step = detail.steps.iter().any(|s| s.status == "passed");
+            if detail.run.status != "passed" && !(detail.run.status == "running" && has_passed_step) {
+                return Err(format!(
+                    "test run '{run_id}' has not passed and has no passed steps (status='{}')",
+                    detail.run.status
+                ));
+            }
+            if let Some(run_os) = detail.run.target_profile.get("os").and_then(Value::as_str) {
+                let prof_lower = target_profile.to_ascii_lowercase();
+                if (prof_lower.contains("windows") && run_os != "windows")
+                    || (prof_lower.contains("macos") && run_os != "macos")
+                    || (prof_lower.contains("linux") && run_os != "linux")
+                {
+                    return Err(format!(
+                        "target_profile '{target_profile}' mismatches test run target OS '{run_os}'"
+                    ));
+                }
+            }
+            return Ok(true);
+        }
+        if let Some(rec_id) = trimmed.strip_prefix("rec://") {
+            let Some(rec) = self.evidence.get_recording(rec_id)? else {
+                return Err(format!("unknown recording '{rec_id}'"));
+            };
+            if rec.session_id != ctx.session_id {
+                return Err(format!(
+                    "recording '{rec_id}' belongs to session '{}', not '{}'",
+                    rec.session_id, ctx.session_id
+                ));
+            }
+            if rec.completeness == "incomplete" || rec.completeness == "recording" || rec.entry_count == 0 {
+                return Err(format!(
+                    "recording '{rec_id}' is not finalized with entries (completeness='{}', entries={})",
+                    rec.completeness, rec.entry_count
+                ));
+            }
+            return Ok(true);
+        }
+        if trimmed.starts_with("art://") || trimmed.starts_with("art-") || trimmed.starts_with("objects/") {
+            if self.evidence.verify_artifact_ref(trimmed)? {
+                return Ok(true);
+            }
+            return Err(format!("artifact ref '{trimmed}' missing or failed integrity verification"));
+        }
+        if let Some(op_id) = trimmed.strip_prefix("op://") {
+            let spans = self.evidence.query_spans(None, Some(op_id), 20)?;
+            if !spans.is_empty() {
+                if spans.iter().any(|s| s.status == "error" || s.status == "interrupted") {
+                    return Err(format!("operation '{op_id}' has failed/interrupted span"));
+                }
+                return Ok(true);
+            }
+            let evs = self.evidence.query_events(Some(&ctx.session_id), Some(op_id), None, 20)?;
+            if evs.is_empty() {
+                return Err(format!("unknown operation ref '{op_id}'"));
+            }
+            return Ok(true);
+        }
+        if let Some(span_id) = trimmed.strip_prefix("span://") {
+            let spans = self.evidence.query_spans(None, None, 200)?;
+            let Some(sp) = spans.into_iter().find(|s| s.span_id == span_id) else {
+                return Err(format!("unknown span '{span_id}'"));
+            };
+            if sp.status != "ok" {
+                return Err(format!("span '{span_id}' status is '{}', expected 'ok'", sp.status));
+            }
+            return Ok(true);
+        }
+        Err(format!("unrecognized or unverified evidence ref '{trimmed}'"))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn record_entry(
         &self,
@@ -106,12 +238,75 @@ impl CoverageLedger {
         evidence_refs: Vec<String>,
         metadata: Option<Value>,
     ) -> Result<CoverageRecord, String> {
-        // Normative rule: Executed-only paths or Evidenced claims without committed evidence_refs
-        // cannot be promoted to `evidenced`.
-        let effective_state = if requested_state == CoverageState::Evidenced && evidence_refs.is_empty() {
-            CoverageState::Inconclusive
+        let mut rejection_reasons: Vec<String> = Vec::new();
+        let effective_state = if requested_state == CoverageState::Evidenced {
+            let health = self.evidence.health();
+            let execute_only = metadata
+                .as_ref()
+                .and_then(|m| m.get("executeOnly").and_then(Value::as_bool))
+                .unwrap_or(false);
+            let assertions_failed = metadata
+                .as_ref()
+                .and_then(|m| m.get("assertionsPassed").and_then(Value::as_bool))
+                == Some(false);
+            if health.storage_degraded {
+                rejection_reasons.push("evidence store is storage_degraded".into());
+                CoverageState::Inconclusive
+            } else if execute_only {
+                rejection_reasons.push("execute-only evidence cannot promote to evidenced".into());
+                CoverageState::Executed
+            } else if assertions_failed {
+                rejection_reasons.push("assertionsPassed=false cannot promote to evidenced".into());
+                CoverageState::Failed
+            } else if evidence_refs.is_empty() {
+                rejection_reasons.push("evidence_refs is empty".into());
+                CoverageState::Inconclusive
+            } else {
+                let mut all_ok = true;
+                for r in &evidence_refs {
+                    match self.qualify_ref(ctx, r, target_profile) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            all_ok = false;
+                            rejection_reasons.push(format!("evidence ref '{r}' did not qualify"));
+                        }
+                        Err(reason) => {
+                            all_ok = false;
+                            rejection_reasons.push(reason);
+                        }
+                    }
+                }
+                if let Some(rr) = run_ref {
+                    if let Err(reason) = self.qualify_ref(ctx, rr, target_profile) {
+                        all_ok = false;
+                        rejection_reasons.push(reason);
+                    }
+                }
+                if all_ok {
+                    CoverageState::Evidenced
+                } else {
+                    CoverageState::Inconclusive
+                }
+            }
         } else {
             requested_state
+        };
+
+        let effective_metadata = if rejection_reasons.is_empty() {
+            metadata
+        } else {
+            let mut m = match metadata {
+                Some(Value::Object(obj)) => obj,
+                Some(other) => {
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("callerMetadata".into(), other);
+                    obj
+                }
+                None => serde_json::Map::new(),
+            };
+            m.insert("qualificationErrors".into(), json!(rejection_reasons));
+            m.insert("requestedState".into(), json!(requested_state.as_str()));
+            Some(Value::Object(m))
         };
 
         let cov_id = Self::make_key(
@@ -133,7 +328,7 @@ impl CoverageLedger {
             state: effective_state.as_str().into(),
             run_ref: run_ref.map(str::to_string),
             evidence_refs: Value::Array(evidence_refs.into_iter().map(Value::String).collect()),
-            metadata,
+            metadata: effective_metadata,
             updated_utc: Utc::now().to_rfc3339(),
         };
         self.evidence.upsert_coverage_record(&rec)?;

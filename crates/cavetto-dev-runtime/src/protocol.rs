@@ -42,7 +42,7 @@ pub trait HostDriver: Send + Sync {
     fn target_descriptor(&self) -> crate::debugger::DebugTargetDescriptor;
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String>;
     fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {
-        Ok(())
+        Err("UNSUPPORTED_CAPABILITY: debug.breakpoints.set is not implemented by this host".into())
     }
     fn poll_active_pause_frames(&self) -> Option<(String, Vec<Value>)> {
         None
@@ -84,17 +84,17 @@ pub trait HostDriver: Send + Sync {
     fn read_provider_fields(&self, _provider_id: Option<&str>) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: provider readback is not bridged on this host".into())
     }
-    fn dispatch_state_edit(&self, _provider_id: &str, _field: &str, value: &Value) -> Result<Value, String> {
-        Ok(value.clone())
+    fn dispatch_state_edit(&self, _provider_id: &str, _field: &str, _value: &Value) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: state.edit is not implemented by this host".into())
     }
     fn dispatch_store_action(&self, _store_id: &str, _action: &Value) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: state.dispatch is not implemented by this host".into())
     }
     fn install_host_override(&self, _kind: &str, _config: &Value) -> Result<Value, String> {
-        Ok(json_ack())
+        Err("UNSUPPORTED_CAPABILITY: host overrides are not implemented by this host".into())
     }
     fn remove_host_override(&self, _id: &str) -> Result<(), String> {
-        Ok(())
+        Err("UNSUPPORTED_CAPABILITY: host override removal is not implemented by this host".into())
     }
     fn hmr_supported(&self) -> bool {
         false
@@ -110,10 +110,10 @@ pub trait HostDriver: Send + Sync {
     }
     fn open_replay_target(
         &self,
-        manifest: &Value,
+        _manifest: &Value,
         _artifact_bytes: Option<&[u8]>,
     ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
-        Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
+        Err("UNSUPPORTED_CAPABILITY: replay target is not implemented by this host".into())
     }
     fn render_stats(&self) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: render.stats is not implemented by this host".into())
@@ -121,8 +121,4 @@ pub trait HostDriver: Send + Sync {
     fn set_render_blur_override(&self, _algorithm: &str) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: render.set_blur_override is not implemented by this host".into())
     }
-}
-
-fn json_ack() -> Value {
-    serde_json::json!({ "applied": true })
 }

@@ -315,11 +315,15 @@ class CavettoTestSdkClient {
     return this.call("coverage.explain", { target });
   }
   async runDebugFirstTest(opts, fn) {
-    const startRes = await this.call("test.start", { suiteName: opts.suiteName, testName: opts.testName });
-    if (!startRes.ok) throw new Error(`test.start failed: ${startRes.error?.message}`);
+    const startRes = await this.call("test.start", { suiteId: opts.suiteName, testName: opts.testName });
+    if (!startRes.ok || !startRes.data?.run?.run_id) {
+      throw new Error(`test.start failed: ${startRes.error?.message || JSON.stringify(startRes)}`);
+    }
     const runId = startRes.data.run.run_id;
     const attRes = await this.call("test.attempt", { runId });
-    if (!attRes.ok) throw new Error(`test.attempt failed: ${attRes.error?.message}`);
+    if (!attRes.ok || !attRes.data?.attempt?.attempt_id) {
+      throw new Error(`test.attempt failed: ${attRes.error?.message || JSON.stringify(attRes)}`);
+    }
     const attemptId = attRes.data.attempt.attempt_id;
     let failed = false;
     try {
@@ -327,20 +331,37 @@ class CavettoTestSdkClient {
         runId,
         attemptId,
         step: async (name, body) => {
-          const sb = await this.call("test.step_begin", { runId, attemptId, name });
+          const sb = await this.call("test.step_begin", { runId, attemptId, label: name });
           const stepId = sb.data?.step?.step_id;
+          if (!sb.ok || !stepId) {
+            failed = true;
+            throw new Error(`test.step_begin('${name}') failed: ${sb.error?.message || JSON.stringify(sb)}`);
+          }
           try {
             const out = await body();
-            if (stepId) await this.call("test.step_end", { stepId, status: "passed" });
+            const se = await this.call("test.step_end", {
+              runId,
+              stepId,
+              passed: true,
+              receipt: { stepName: name, completed: true }
+            });
+            if (!se.ok) {
+              failed = true;
+              throw new Error(`test.step_end('${name}') failed: ${se.error?.message || JSON.stringify(se)}`);
+            }
             return out;
           } catch (err) {
             failed = true;
-            if (stepId) {
-              await this.call("test.step_end", {
-                stepId,
-                status: "failed",
-                diagnostics: { message: String(err?.message || err) }
-              });
+            const se = await this.call("test.step_end", {
+              runId,
+              stepId,
+              passed: false,
+              diagnostics: { message: String(err?.message || err) }
+            });
+            if (!se.ok) {
+              throw new Error(
+                `step '${name}' failed (${String(err?.message || err)}) and test.step_end failed: ${se.error?.message || JSON.stringify(se)}`
+              );
             }
             throw err;
           }
@@ -348,10 +369,18 @@ class CavettoTestSdkClient {
       });
     } catch (err) {
       failed = true;
-      await this.call("test.finish", { runId, status: "failed" });
+      const finErr = await this.call("test.finish", { runId, passed: false });
+      if (!finErr.ok) {
+        throw new Error(
+          `test run failed (${String(err?.message || err)}) and test.finish failed: ${finErr.error?.message || JSON.stringify(finErr)}`
+        );
+      }
       throw err;
     }
-    await this.call("test.finish", { runId, status: failed ? "failed" : "passed" });
+    const finRes = await this.call("test.finish", { runId, passed: !failed });
+    if (!finRes.ok) {
+      throw new Error(`test.finish failed: ${finRes.error?.message || JSON.stringify(finRes)}`);
+    }
     return this.call("test.inspect", { runId });
   }
 }

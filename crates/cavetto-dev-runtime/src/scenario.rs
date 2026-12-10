@@ -46,10 +46,26 @@ pub struct ScenarioAssertion {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScenarioStep {
-    pub action: String, // "click" | "type" | "toggle" | "wait_revision" | "navigate"
+    pub action: String, // "click" | "input" | "type" | "toggle" | "change" | "dismiss" | "clock_mode" | "clock_advance" | "clock_step" | "trajectory" | "navigate"
     pub target_id: Option<String>,
     #[serde(default)]
+    pub point: Option<[f32; 2]>,
+    #[serde(default)]
     pub value: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScenarioStepReceipt {
+    #[serde(rename = "stepIndex")]
+    pub step_index: usize,
+    pub action: String,
+    #[serde(rename = "targetId", skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<[f32; 2]>,
+    pub status: String, // "completed" | "failed" | "unsupported"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +110,8 @@ pub struct ScenarioResult {
     pub scenario_version: String,
     pub outcome: ScenarioOutcome,
     pub summary: String,
+    #[serde(default)]
+    pub steps: Vec<ScenarioStepReceipt>,
     pub assertions: Vec<AssertionResult>,
     #[serde(rename = "startedAt")]
     pub started_at: String,
@@ -114,18 +132,22 @@ pub struct EvidenceStatusReport {
 }
 
 /// Validates the core evidence integrity invariant (`schemas/dev-runtime/0.1/scenario-result.schema.json`):
-/// A Scenario CANNOT report `Passed` unless ALL assertions passed AND `evidence.status == Committed`
-/// when `required_for_pass == true`.
+/// A Scenario CANNOT report `Passed` unless ALL steps completed, ALL assertions passed AND
+/// `evidence.status == Committed` when `required_for_pass == true`.
+#[allow(clippy::too_many_arguments)]
 pub fn finalize_scenario_result(
     scenario_id: &str,
     scenario_version: &str,
     run_id: &str,
     started_at: String,
+    steps: Vec<ScenarioStepReceipt>,
     assertions: Vec<AssertionResult>,
     evidence_committed: bool,
     last_seq: Option<u64>,
     required_for_pass: bool,
 ) -> ScenarioResult {
+    let any_step_failed = steps.iter().any(|s| s.status == "failed");
+    let any_step_unsupported = steps.iter().any(|s| s.status == "unsupported");
     let any_failed = assertions.iter().any(|a| a.status == "failed");
     let any_unsupported = assertions.iter().any(|a| a.status == "unsupported");
     let all_passed = !assertions.is_empty() && assertions.iter().all(|a| a.status == "passed");
@@ -136,12 +158,12 @@ pub fn finalize_scenario_result(
         EvidenceStatusKind::Failed
     };
 
-    let outcome = if required_for_pass && !evidence_committed {
-        ScenarioOutcome::Inconclusive
-    } else if any_failed {
+    let outcome = if any_step_failed || any_failed {
         ScenarioOutcome::Failed
-    } else if any_unsupported {
+    } else if any_step_unsupported || any_unsupported {
         ScenarioOutcome::Unsupported
+    } else if required_for_pass && !evidence_committed {
+        ScenarioOutcome::Inconclusive
     } else if all_passed {
         ScenarioOutcome::Passed
     } else {
@@ -149,7 +171,8 @@ pub fn finalize_scenario_result(
     };
 
     let summary = format!(
-        "scenario {scenario_id} finished: outcome={outcome:?}, evidence={ev_status:?}, assertions={}",
+        "scenario {scenario_id} finished: outcome={outcome:?}, evidence={ev_status:?}, steps={}, assertions={}",
+        steps.len(),
         assertions.len()
     );
 
@@ -169,6 +192,7 @@ pub fn finalize_scenario_result(
         scenario_version: scenario_version.to_string(),
         outcome,
         summary,
+        steps,
         assertions,
         started_at,
         completed_at: Utc::now().to_rfc3339(),

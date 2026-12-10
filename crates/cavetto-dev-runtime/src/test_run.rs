@@ -214,12 +214,16 @@ impl TestRunEngine {
         &self,
         ctx: &ExecutionContext,
         run_id: &str,
+        expected_attempt_id: Option<&str>,
         label: &str,
         source_file: Option<&str>,
         source_line: Option<u32>,
         barrier_kind: Option<&str>,
         active_interventions: Vec<String>,
     ) -> Result<TestStepRecord, String> {
+        if label.trim().is_empty() {
+            return Err("INVALID_ARGUMENT: step label must not be empty".into());
+        }
         let mut detail = self
             .evidence
             .get_test_run_detail(run_id)?
@@ -230,11 +234,21 @@ impl TestRunEngine {
         if detail.run.status == "aborted" {
             return Err("TEST_RUN_ABORTED: test run already aborted".into());
         }
+        if detail.run.status == "passed" || detail.run.status == "failed" {
+            return Err(format!("TEST_RUN_FINISHED: test run already finished with status '{}'", detail.run.status));
+        }
         let attempt_id = detail
             .run
             .active_attempt_id
             .clone()
             .ok_or_else(|| "test run has no active attempt".to_string())?;
+        if let Some(exp) = expected_attempt_id {
+            if exp != attempt_id {
+                return Err(format!(
+                    "TEST_ATTEMPT_MISMATCH: expected active attempt '{attempt_id}', got '{exp}'"
+                ));
+            }
+        }
         let step_index = {
             let mut g = self.inner.lock();
             let c = g.step_counters.entry(attempt_id.clone()).or_insert(0);
@@ -297,6 +311,12 @@ impl TestRunEngine {
             .into_iter()
             .find(|s| s.step_id == step_id)
             .ok_or_else(|| format!("unknown step_id '{step_id}' in run '{run_id}'"))?;
+        if step.status != "running" {
+            return Err(format!(
+                "TEST_STEP_ALREADY_FINALIZED: step '{step_id}' already has status '{}'",
+                step.status
+            ));
+        }
 
         let now = Utc::now().to_rfc3339();
         step.completed_utc = Some(now.clone());
@@ -360,8 +380,37 @@ impl TestRunEngine {
             .evidence
             .get_test_run_detail(run_id)?
             .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
+        if detail.run.status == "aborted" && passed {
+            return Err("TEST_RUN_ABORTED: aborted test run cannot finish as passed".into());
+        }
+        if let Some(att_id) = detail.run.active_attempt_id.as_deref() {
+            let active_step_failed = detail
+                .steps
+                .iter()
+                .any(|s| s.attempt_id == att_id && s.status == "failed");
+            let active_step_unfinished = detail
+                .steps
+                .iter()
+                .any(|s| s.attempt_id == att_id && s.status == "running");
+            let active_att_failed = detail
+                .attempts
+                .iter()
+                .any(|a| a.attempt_id == att_id && a.status == "failed");
+            if passed && (active_step_failed || active_att_failed) {
+                return Err("TEST_RUN_ALREADY_FAILED: active attempt contains a failed step and cannot finish as passed".into());
+            }
+            if passed && active_step_unfinished {
+                return Err("TEST_STEP_UNFINISHED: cannot finish run as passed while a step is still running".into());
+            }
+        }
         let now = Utc::now().to_rfc3339();
-        let status_str = if passed { "passed" } else { "failed" };
+        let status_str = if detail.run.status == "aborted" {
+            "aborted"
+        } else if passed {
+            "passed"
+        } else {
+            "failed"
+        };
         if let Some(att_id) = detail.run.active_attempt_id.clone() {
             if let Some(mut att) = detail.attempts.into_iter().find(|a| a.attempt_id == att_id) {
                 if att.status == "running" {
@@ -375,6 +424,7 @@ impl TestRunEngine {
         detail.run.active_step_id = None;
         detail.run.completed_utc = Some(now);
         self.evidence.upsert_test_run(&detail.run)?;
+        self.evidence.flush()?;
         self.emit_event(
             ctx,
             "test_run.completed",
@@ -395,10 +445,16 @@ impl TestRunEngine {
             .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
         let ev_name = match action {
             "pause" => {
+                if detail.run.status != "running" {
+                    return Err(format!("TEST_RUN_NOT_RUNNING: cannot pause run in status '{}'", detail.run.status));
+                }
                 detail.run.status = "paused".into();
                 "test_run.paused"
             }
             "resume" => {
+                if detail.run.status != "paused" {
+                    return Err(format!("TEST_RUN_NOT_PAUSED: cannot resume run in status '{}'", detail.run.status));
+                }
                 detail.run.status = "running".into();
                 "test_run.resumed"
             }

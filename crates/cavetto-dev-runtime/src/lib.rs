@@ -1463,6 +1463,7 @@ impl DevRuntimeCore {
                 };
                 let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let attempt_id = p.get("attemptId").or_else(|| p.get("attempt_id")).and_then(Value::as_str);
                 let label = p.get("label").and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing step label".into(), false))?;
                 let active_ivs = self.intervention.active_intervention_ids(&s.session_id);
@@ -1470,6 +1471,7 @@ impl DevRuntimeCore {
                 let step = self.test_run.begin_step(
                     &ctx,
                     run_id,
+                    attempt_id,
                     label,
                     p.get("sourceFile").and_then(Value::as_str),
                     p.get("sourceLine").and_then(Value::as_u64).map(|l| l as u32),
@@ -1489,7 +1491,8 @@ impl DevRuntimeCore {
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
                 let step_id = p.get("stepId").or_else(|| p.get("step_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing stepId".into(), false))?;
-                let passed = p.get("passed").and_then(Value::as_bool).unwrap_or(true);
+                let passed = p.get("passed").and_then(Value::as_bool)
+                    .ok_or(("INVALID_ARGUMENT", "missing required boolean 'passed'".into(), false))?;
                 let class = if let Some(cs) = p.get("failureClassification").and_then(Value::as_str) {
                     Some(FailureClassification::parse(cs).map_err(|e| ("INVALID_ARGUMENT", e, false))?)
                 } else {
@@ -1524,7 +1527,8 @@ impl DevRuntimeCore {
                 };
                 let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
-                let passed = p.get("passed").and_then(Value::as_bool).unwrap_or(true);
+                let passed = p.get("passed").and_then(Value::as_bool)
+                    .ok_or(("INVALID_ARGUMENT", "missing required boolean 'passed'".into(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let run = self.test_run.finish_run(&ctx, run_id, passed).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
                 Ok((format!("finished test run '{}' ({})", run.run_id, run.status), json!({ "run": run }), vec![]))
@@ -2041,46 +2045,184 @@ impl DevRuntimeCore {
             PersistenceClass::Critical,
             1,
         );
-        self.evidence.submit(start_ev)?;
+        let start_ack = self.evidence.submit(start_ev)?;
+        let start_committed = matches!(start_ack, cavetto_evidence_store::CommitAck::Committed { .. });
 
-        for step in &def.steps {
+        let mut step_receipts = Vec::with_capacity(def.steps.len());
+        let mut aborted_steps = false;
+        for (idx, step) in def.steps.iter().enumerate() {
+            if aborted_steps {
+                break;
+            }
             match step.action.as_str() {
-                "click" | "type" | "toggle" => {
-                    let _ = self.host.dispatch_ui_action(
+                "click" | "input" | "type" | "toggle" | "change" | "dismiss" => {
+                    match self.host.dispatch_ui_action(
                         step.target_id.as_deref(),
-                        None,
+                        step.point,
                         &step.action,
                         step.value.as_ref(),
-                    )?;
+                    ) {
+                        Ok((nid, frame_id, rev)) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: "completed".into(),
+                                message: Some(format!("node={nid} frame={frame_id} rev={rev}")),
+                            });
+                        }
+                        Err(e) => {
+                            let is_unsup = e.starts_with("UNSUPPORTED");
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if is_unsup { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "navigate" => {
                     let route = step.target_id.as_deref().unwrap_or("/");
-                    self.test_control
-                        .navigate(&ctx, route, json!({}), RouteEntryMode::TestEntry)?;
+                    match self.test_control.navigate(&ctx, route, json!({}), RouteEntryMode::TestEntry) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: Some(route.to_string()),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: Some(route.to_string()),
+                                point: step.point,
+                                status: "failed".into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "clock_mode" => {
                     let mode = step.value.as_ref().and_then(Value::as_str).unwrap_or("deterministic_test");
                     self.test_control
                         .record_clock_intervention(&ctx, "scenario.clock_mode", Some(mode), &json!({"mode": mode}))?;
-                    let _ = self.host.motion_clock_set_mode(mode)?;
+                    match self.host.motion_clock_set_mode(mode) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "clock_advance" => {
                     let ms = step.value.as_ref().and_then(Value::as_f64).unwrap_or(16.667);
                     self.test_control
                         .record_clock_intervention(&ctx, "scenario.clock_advance", None, &json!({"deltaMs": ms}))?;
-                    let _ = self.host.motion_clock_advance(ms)?;
+                    match self.host.motion_clock_advance(ms) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "clock_step" => {
                     let dt = step.value.as_ref().and_then(Value::as_f64);
-                    let _ = self.host.motion_clock_step_frame(dt)?;
+                    match self.host.motion_clock_step_frame(dt) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "trajectory" => {
-                    let steps = step.value.clone().unwrap_or_else(|| json!([]));
+                    let steps_val = step.value.clone().unwrap_or_else(|| json!([]));
                     self.test_control
-                        .record_trajectory_intervention(&ctx, "scenario.trajectory", &steps)?;
-                    let _ = self.host.motion_replay_trajectory(&steps)?;
+                        .record_trajectory_intervention(&ctx, "scenario.trajectory", &steps_val)?;
+                    match self.host.motion_replay_trajectory(&steps_val) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
-                _ => {}
+                unknown => {
+                    step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                        step_index: idx,
+                        action: unknown.to_string(),
+                        target_id: step.target_id.clone(),
+                        point: step.point,
+                        status: "unsupported".into(),
+                        message: Some(format!("unsupported scenario step action '{unknown}'")),
+                    });
+                    aborted_steps = true;
+                }
             }
         }
 
@@ -2166,13 +2308,15 @@ impl DevRuntimeCore {
             }
         }
 
+        let flush_ok = self.evidence.flush().is_ok();
         let health = self.evidence.health();
-        let committed = !health.storage_degraded;
+        let committed = start_committed && flush_ok && !health.storage_degraded && health.failed_writes == 0;
         let res = finalize_scenario_result(
             &def.scenario_id,
             &def.scenario_version,
             &run_id,
             started_at,
+            step_receipts,
             assertion_results,
             committed,
             Some(health.last_committed_store_sequence),
@@ -2194,7 +2338,14 @@ impl DevRuntimeCore {
             PersistenceClass::Critical,
             2,
         );
-        self.evidence.submit(term_ev)?;
+        let term_ack = self.evidence.submit(term_ev)?;
+        let _ = self.evidence.flush();
+        if !matches!(term_ack, cavetto_evidence_store::CommitAck::Committed { .. }) && def.required_for_pass {
+            let mut failed_res = res;
+            failed_res.outcome = crate::scenario::ScenarioOutcome::Inconclusive;
+            failed_res.evidence.status = crate::scenario::EvidenceStatusKind::Failed;
+            return Ok(failed_res);
+        }
         Ok(res)
     }
 }
@@ -2299,7 +2450,17 @@ mod tests {
             self.scene.lock().clone()
         }
         fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> {
-            BTreeMap::new()
+            BTreeMap::from([(
+                2,
+                BoundsRect {
+                    x: 20.0,
+                    y: 20.0,
+                    width: 120.0,
+                    height: 40.0,
+                    coordinate_space: "window".into(),
+                    scale_factor: Some(1.0),
+                },
+            )])
         }
         fn focused_node(&self) -> Option<u64> {
             Some(2)
@@ -2313,14 +2474,23 @@ mod tests {
         fn dispatch_ui_action(
             &self,
             target_id: Option<&str>,
-            _point: Option<[f32; 2]>,
+            point: Option<[f32; 2]>,
             _action: &str,
             _value: Option<&Value>,
         ) -> Result<(u64, String, u64), String> {
             let mut sc = self.scene.lock();
-            let nid = target_id
-                .and_then(|id| sc.find_by_public_id(id))
-                .ok_or_else(|| "target not found".to_string())?;
+            let nid = if let Some(id) = target_id {
+                sc.find_by_public_id(id)
+                    .ok_or_else(|| "target not found".to_string())?
+            } else if let Some([x, y]) = point {
+                self.layout_bounds()
+                    .into_iter()
+                    .find(|(_, b)| x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
+                    .map(|(id, _)| id)
+                    .ok_or_else(|| format!("point [{x}, {y}] missed all bounds"))?
+            } else {
+                return Err("targetId or point required".into());
+            };
             let mut c = self.clicks.lock();
             *c += 1;
             sc.apply_batch(
@@ -2422,6 +2592,29 @@ mod tests {
         }
         fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
             Ok(json!({ "storeId": store_id, "dispatched": action, "rev": 2 }))
+        }
+        fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {
+            if self.supports_debug {
+                Ok(())
+            } else {
+                Err("UNSUPPORTED_CAPABILITY: debug disabled on MockHost".into())
+            }
+        }
+        fn dispatch_state_edit(&self, _provider_id: &str, _field: &str, value: &Value) -> Result<Value, String> {
+            Ok(value.clone())
+        }
+        fn install_host_override(&self, kind: &str, _config: &Value) -> Result<Value, String> {
+            Ok(json!({ "applied": true, "simulated": true, "kind": kind }))
+        }
+        fn remove_host_override(&self, _id: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn open_replay_target(
+            &self,
+            manifest: &Value,
+            _artifact_bytes: Option<&[u8]>,
+        ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
+            Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
         }
     }
 
@@ -3311,6 +3504,183 @@ mod tests {
         });
         assert_eq!(perm_sync["ok"], true);
         assert_eq!(perm_sync["data"]["observation"]["capability_id"], "clipboard");
+    }
+
+    struct MinimalNoopHost;
+    impl HostDriver for MinimalNoopHost {
+        fn snapshot_scene(&self) -> Scene { Scene::default() }
+        fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> { BTreeMap::new() }
+        fn focused_node(&self) -> Option<u64> { None }
+        fn frame_id(&self) -> Option<String> { None }
+        fn capture_frame_png(&self) -> Result<Vec<u8>, String> { Err("UNSUPPORTED".into()) }
+        fn dispatch_ui_action(&self, _: Option<&str>, _: Option<[f32; 2]>, _: &str, _: Option<&Value>) -> Result<(u64, String, u64), String> {
+            Err("UNSUPPORTED".into())
+        }
+        fn trigger_hot_reload(&self) -> Result<u64, String> { Err("UNSUPPORTED".into()) }
+        fn target_descriptor(&self) -> DebugTargetDescriptor {
+            DebugTargetDescriptor {
+                session_id: "min".into(),
+                generation_id: "gen-1".into(),
+                process_instance_id: "proc-min".into(),
+                framework: "solid".into(),
+                hermes_engine_digest: "none".into(),
+                bytecode_version: "0".into(),
+                build_profile: "debug".into(),
+                scope_debug_supported: false,
+                source_breakpoints_supported: false,
+            }
+        }
+        fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> { Err("UNSUPPORTED".into()) }
+        fn step_or_continue_debugger(&self, _: &str) -> Result<(), String> { Err("UNSUPPORTED".into()) }
+    }
+
+    #[test]
+    fn r1_1_through_r1_5_and_dt0_7_regressions() {
+        // R1.5: Minimal HostDriver defaults reject unimplemented breakpoint, state edit, override, and replay
+        let dir_min = TempDir::new().unwrap();
+        let store_min = Arc::new(SqliteEvidenceStore::open(dir_min.path().join("ev.sqlite"), dir_min.path().join("arts")).unwrap());
+        let perms_min = Arc::new(DynamicPermissionEngine::new(None, Some(store_min.clone())).unwrap());
+        let net_min = Arc::new(NetworkGateway::new(perms_min.clone(), Some(store_min.clone())).unwrap());
+        let cap_min = Arc::new(LinuxHostBackend::new(dir_min.path().join("app"), perms_min.clone()).unwrap());
+        let rt_min = DevRuntimeCore::new(
+            SessionState::new("cavetto", "linux-x64", "min", "solid", "debug"),
+            store_min, perms_min, net_min, cap_min, Arc::new(MinimalNoopHost),
+        );
+        let min_lease = rt_min.handle_request(RuntimeRequest {
+            request_id: "min-l".into(),
+            principal_id: "min-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let min_ep = min_lease["data"]["lease_epoch"].as_u64().unwrap();
+        assert_eq!(rt_min.handle_request(RuntimeRequest {
+            request_id: "min-bp".into(), principal_id: "min-agent".into(), lease_epoch: Some(min_ep),
+            method: "debug.breakpoints.set".into(), params: json!({ "file": "app.js", "line": 10 }),
+        })["ok"], false);
+        assert_eq!(rt_min.handle_request(RuntimeRequest {
+            request_id: "min-ov".into(), principal_id: "min-agent".into(), lease_epoch: Some(min_ep),
+            method: "mock.install".into(), params: json!({ "override_id": "ov1", "port_id": "net" }),
+        })["ok"], false);
+
+        // Full runtime for R1.1, R1.2, DT0.7, R1.3, R1.4
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "r1-l".into(), principal_id: "r1-agent".into(), lease_epoch: None,
+            method: "session.lease.acquire".into(), params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // R1.1: Missing passed/runId/label rejected; failed step cannot be finished as passed
+        let ts = rt.handle_request(RuntimeRequest {
+            request_id: "r11-start".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.start".into(), params: json!({ "suiteId": "r1", "testName": "fail-stays-failed" }),
+        });
+        let run_id = ts["data"]["run"]["run_id"].as_str().unwrap().to_string();
+        let sb = rt.handle_request(RuntimeRequest {
+            request_id: "r11-sb".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.step_begin".into(), params: json!({ "runId": run_id, "label": "failing step" }),
+        });
+        let step_id = sb["data"]["step"]["step_id"].as_str().unwrap().to_string();
+        // Missing `passed` boolean must fail with INVALID_ARGUMENT (never default to true)
+        assert_eq!(rt.handle_request(RuntimeRequest {
+            request_id: "r11-se-missing".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.step_end".into(), params: json!({ "runId": run_id, "stepId": step_id, "status": "passed" }),
+        })["ok"], false);
+        assert_eq!(rt.handle_request(RuntimeRequest {
+            request_id: "r11-se-fail".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.step_end".into(), params: json!({ "runId": run_id, "stepId": step_id, "passed": false }),
+        })["ok"], true);
+        // Attempt to finish failed run with passed=true must fail!
+        assert_eq!(rt.handle_request(RuntimeRequest {
+            request_id: "r11-fin-lie".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.finish".into(), params: json!({ "runId": run_id, "passed": true }),
+        })["ok"], false);
+        assert_eq!(rt.handle_request(RuntimeRequest {
+            request_id: "r11-fin-ok".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.finish".into(), params: json!({ "runId": run_id, "passed": false }),
+        })["ok"], true);
+
+        // R1.2 & DT0.7: Unknown Scenario action cannot pass; coordinate-only ScenarioStep.point works
+        let unknown_sc = rt.handle_request(RuntimeRequest {
+            request_id: "r12-unk".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "scenario.run".into(),
+            params: json!({
+                "scenario": {
+                    "scenario_id": "unknown-action-neg",
+                    "scenario_version": "0.1.0",
+                    "description": "unknown action must not pass",
+                    "lifecycle_policy": "reset_fixture",
+                    "steps": [{ "action": "nonexistent_action", "target_id": "save-btn" }],
+                    "assertions": [{ "assertion_id": "a1", "target_id": "save-btn", "kind": "element_exists", "expected": true }]
+                }
+            }),
+        });
+        assert_eq!(unknown_sc["ok"], true);
+        assert_eq!(unknown_sc["data"]["outcome"], "unsupported");
+
+        let point_sc = rt.handle_request(RuntimeRequest {
+            request_id: "dt07-pt".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "scenario.run".into(),
+            params: json!({
+                "scenario": {
+                    "scenario_id": "point-only-pos",
+                    "scenario_version": "0.1.0",
+                    "description": "coordinate-only step hits save-btn bounds",
+                    "lifecycle_policy": "reset_fixture",
+                    "steps": [{ "action": "click", "point": [50.0, 35.0] }],
+                    "assertions": [{ "assertion_id": "a1", "target_id": "status", "kind": "text_equals", "expected": "saved-1" }]
+                }
+            }),
+        });
+        assert_eq!(point_sc["ok"], true);
+        assert_eq!(point_sc["data"]["outcome"], "passed");
+
+        // R1.3: Coverage rejects nonexistent, failed-run, and executeOnly refs
+        let cov_fake = rt.handle_request(RuntimeRequest {
+            request_id: "r13-fake".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-TST-007", "behaviorId": "b.fake", "state": "evidenced",
+                "evidenceRefs": ["rec://does-not-exist"]
+            }),
+        });
+        assert_eq!(cov_fake["data"]["coverage"]["state"], "inconclusive");
+        let cov_failed_run = rt.handle_request(RuntimeRequest {
+            request_id: "r13-failrun".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-TST-007", "behaviorId": "b.failrun", "state": "evidenced",
+                "evidenceRefs": [format!("test://{run_id}")]
+            }),
+        });
+        assert_eq!(cov_failed_run["data"]["coverage"]["state"], "inconclusive");
+        let cov_exec_only = rt.handle_request(RuntimeRequest {
+            request_id: "r13-exec".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-TST-007", "behaviorId": "b.exec", "state": "evidenced",
+                "evidenceRefs": [format!("test://{}", point_sc["data"]["runId"].as_str().unwrap())],
+                "metadata": { "executeOnly": true }
+            }),
+        });
+        assert_eq!(cov_exec_only["data"]["coverage"]["state"], "executed");
+
+        // R1.4: InMemoryReplayTarget does not copy expected_state_hash / expected_scene_rev
+        let mut rep_t = crate::recording::InMemoryReplayTarget::new(&json!({ "artifact_digest": "d1" }));
+        let out = rep_t.apply_entry(&crate::recording::RecordingEntry {
+            rec_seq: 1,
+            family: crate::recording::InputFamily::HostInput,
+            replay_policy: crate::recording::ReplayPolicy::Deterministic,
+            origin_actor: "agent".into(),
+            intervention_ref: None,
+            payload: json!({ "action": "click", "targetId": "save-btn", "state_hash": "spoofed", "scene_revision": 999 }),
+            expected_state_hash: Some("spoofed".into()),
+            expected_scene_rev: Some(999),
+            timestamp_utc: "2026-12-10T00:00:00Z".into(),
+        }).unwrap();
+        assert_ne!(out.state_hash.as_deref(), Some("spoofed"));
+        assert_ne!(out.scene_revision, Some(999));
     }
 }
 

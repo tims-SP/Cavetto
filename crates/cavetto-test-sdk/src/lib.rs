@@ -224,16 +224,16 @@ impl CavettoTestClient {
         self.call("test.attempt", json!({ "runId": run_id }))
     }
 
-    pub fn test_step_begin(&self, run_id: &str, attempt_id: &str, name: &str) -> Result<Value, String> {
-        self.call("test.step_begin", json!({ "runId": run_id, "attemptId": attempt_id, "name": name }))
+    pub fn test_step_begin(&self, run_id: &str, attempt_id: Option<&str>, label: &str) -> Result<Value, String> {
+        self.call("test.step_begin", json!({ "runId": run_id, "attemptId": attempt_id, "label": label }))
     }
 
-    pub fn test_step_end(&self, step_id: &str, status: &str, diagnostics: Option<Value>) -> Result<Value, String> {
-        self.call("test.step_end", json!({ "stepId": step_id, "status": status, "diagnostics": diagnostics }))
+    pub fn test_step_end(&self, run_id: &str, step_id: &str, passed: bool, diagnostics: Option<Value>) -> Result<Value, String> {
+        self.call("test.step_end", json!({ "runId": run_id, "stepId": step_id, "passed": passed, "diagnostics": diagnostics }))
     }
 
-    pub fn test_finish(&self, run_id: &str, status: &str) -> Result<Value, String> {
-        self.call("test.finish", json!({ "runId": run_id, "status": status }))
+    pub fn test_finish(&self, run_id: &str, passed: bool) -> Result<Value, String> {
+        self.call("test.finish", json!({ "runId": run_id, "passed": passed }))
     }
 
     pub fn debug_eval_frame(&self, pause_id: &str, frame_index: u32, expression: &str, expected_code_revision: Option<&str>) -> Result<Value, String> {

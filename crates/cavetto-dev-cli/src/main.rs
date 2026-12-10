@@ -728,11 +728,25 @@ fn run(cli: &Cli) -> Result<Value, String> {
             other => Err(format!("unknown intervention subcommand '{other}'")),
         },
         Cmd::Test { sub, arg1, arg2, arg3, status } => match sub.as_str() {
-            "start" => rpc(&cli, "test.start", json!({ "suiteName": arg1, "testName": arg2 })),
+            "start" => rpc(&cli, "test.start", json!({ "suiteId": arg1, "testName": arg2 })),
             "attempt" => rpc(&cli, "test.attempt", json!({ "runId": arg1 })),
-            "step-begin" => rpc(&cli, "test.step_begin", json!({ "runId": arg1, "attemptId": arg2, "name": arg3 })),
-            "step-end" => rpc(&cli, "test.step_end", json!({ "stepId": arg1, "status": status.as_deref().unwrap_or("passed") })),
-            "finish" => rpc(&cli, "test.finish", json!({ "runId": arg1, "status": status.as_deref().unwrap_or("passed") })),
+            "step-begin" => rpc(&cli, "test.step_begin", json!({ "runId": arg1, "label": arg2, "attemptId": arg3 })),
+            "step-end" => {
+                let passed = match status.as_deref() {
+                    Some("passed") | Some("true") | None => true,
+                    Some("failed") | Some("false") => false,
+                    Some(other) => return Err(format!("invalid test step-end status '{other}' (expected passed|failed)")),
+                };
+                rpc(&cli, "test.step_end", json!({ "runId": arg1, "stepId": arg2, "passed": passed }))
+            }
+            "finish" => {
+                let passed = match status.as_deref() {
+                    Some("passed") | Some("true") | None => true,
+                    Some("failed") | Some("false") => false,
+                    Some(other) => return Err(format!("invalid test finish status '{other}' (expected passed|failed)")),
+                };
+                rpc(&cli, "test.finish", json!({ "runId": arg1, "passed": passed }))
+            }
             "pause" => rpc(&cli, "test.pause", json!({ "runId": arg1 })),
             "resume" => rpc(&cli, "test.resume", json!({ "runId": arg1 })),
             "abort" => rpc(&cli, "test.abort", json!({ "runId": arg1 })),

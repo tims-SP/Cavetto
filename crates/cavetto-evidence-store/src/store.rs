@@ -322,6 +322,9 @@ pub trait EvidenceStoreBackend: Send + Sync {
     fn read_artifact(&self, _relative_key: &str) -> Result<Vec<u8>, String> {
         Err("UNSUPPORTED_CAPABILITY: artifact readback not implemented by this store".into())
     }
+    fn verify_artifact_ref(&self, _ref_str: &str) -> Result<bool, String> {
+        Ok(false)
+    }
     fn query_events(
         &self,
         session_id: Option<&str>,
@@ -1508,6 +1511,30 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
         }
         let path = self.artifacts_dir.join(rel);
         fs::read(&path).map_err(|e| format!("read artifact '{}': {e}", path.display()))
+    }
+
+    fn verify_artifact_ref(&self, ref_str: &str) -> Result<bool, String> {
+        let trimmed = ref_str.strip_prefix("art://").unwrap_or(ref_str);
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let conn = Self::configure_connection(&self.db_path)?;
+        let row: Option<(String, String)> = conn
+            .query_row(
+                "SELECT sha256, relative_key FROM artifacts WHERE artifact_id = ?1 OR relative_key = ?1",
+                params![trimmed],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((expected_sha, rel_key)) = row else {
+            return Ok(false);
+        };
+        let bytes = self.read_artifact(&rel_key)?;
+        let mut hasher = Sha256::new();
+        hasher.update(&bytes);
+        let actual_sha = format!("{:x}", hasher.finalize());
+        Ok(actual_sha == expected_sha)
     }
 
     fn query_events(
