@@ -78,6 +78,10 @@ def run_single(
     ]
     if tls:
         cmd.append("--tls")
+    if framework == "uikit":
+        # The Compositor tab's G4/G5 blur card sits below the 680pt default fold; culled
+        # off-screen layers never execute blur passes, so give the host a taller window.
+        cmd += ["--width", "1000", "--height", "960"]
 
     app_proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
