@@ -1,4 +1,4 @@
-import { createContext, createEffect, onCleanup, Show, useContext } from "solid-js";
+import { createContext, createEffect, onSettled, Show, useContext } from "solid-js";
 import { motion } from "../tokens.js";
 import {
   emitMotion,
@@ -11,7 +11,7 @@ const MotionGroupContext = createContext(null);
 
 export function MotionGroup(props) {
   const groupId = props.groupId || props.id || "motion-group";
-  queueMicrotask(() => {
+  onSettled(() => {
     registerMotionGroup({
       groupId,
       kind: props.mode === "sequence"
@@ -45,10 +45,20 @@ export function SharedElement(props) {
   const groupId = useContext(MotionGroupContext);
   const elId = () => props.id || `shared-${props.sharedId || "item"}`;
 
-  onCleanup(() => {
-    if (nodeRef) {
-      evictMotionElement(nodeRef, elId(), "SharedElement unmounted");
-    }
+  onSettled(() => {
+    if (!nodeRef) return;
+    const id = elId();
+    registerSharedElement(nodeRef, {
+      sharedId: props.sharedId,
+      elementId: id,
+      proxyKind: props.proxyKind || "live_proxy",
+      spring: props.spring || motion.spring.smooth,
+    });
+    return () => {
+      if (nodeRef) {
+        evictMotionElement(nodeRef, id, "SharedElement unmounted");
+      }
+    };
   });
 
   return (
@@ -58,14 +68,6 @@ export function SharedElement(props) {
       motionGroup={groupId}
       ref={(el) => {
         nodeRef = el;
-        queueMicrotask(() => {
-          registerSharedElement(el, {
-            sharedId: props.sharedId,
-            elementId: elId(),
-            proxyKind: props.proxyKind || "live_proxy",
-            spring: props.spring || motion.spring.smooth,
-          });
-        });
       }}
       width={props.width}
       height={props.height}
@@ -117,13 +119,20 @@ export function Animated(props) {
     lastVal = target;
   };
 
+  onSettled(() => {
+    if (nodeRef) {
+      emitForNode(nodeRef, props.from ?? 0);
+    }
+  });
+
   createEffect(
     () => [props.channel || props.prop || "opacity", props.value ?? props.to ?? 1, props.action],
     () => {
       if (nodeRef) {
         emitForNode(nodeRef, props.from ?? lastVal);
       }
-    }
+    },
+    { defer: true, equals: (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] }
   );
 
   return (
@@ -132,7 +141,6 @@ export function Animated(props) {
       motionGroup={groupId}
       ref={(el) => {
         nodeRef = el;
-        queueMicrotask(() => emitForNode(el, props.from ?? 0));
       }}
       width={props.width}
       height={props.height}
@@ -157,31 +165,38 @@ export function Transition(props) {
   const groupId = useContext(MotionGroupContext);
   const show = () => props.show !== false;
   const enterMs = () => Number(props.enterDuration ?? motion.duration.compact);
+  let panelRef = null;
   return (
     <Show when={show()}>
-      <panel
-        id={props.id}
-        motionGroup={groupId}
-        padding={props.padding}
-        gap={props.gap}
-        ref={(el) => {
-          queueMicrotask(() => {
-            emitMotion(el, {
-              trackId: `${props.id || "transition"}-enter-opacity`,
-              elementId: props.id,
-              channel: "opacity",
-              from: 0,
-              to: 1,
-              durationMs: enterMs(),
-              easing: props.easing || "ease_out",
-              spring: props.spring,
-              groupId: props.groupId ?? groupId,
-            });
+      {(() => {
+        onSettled(() => {
+          if (!panelRef) return;
+          emitMotion(panelRef, {
+            trackId: `${props.id || "transition"}-enter-opacity`,
+            elementId: props.id,
+            channel: "opacity",
+            from: 0,
+            to: 1,
+            durationMs: enterMs(),
+            easing: props.easing || "ease_out",
+            spring: props.spring,
+            groupId: props.groupId ?? groupId,
           });
-        }}
-      >
-        {props.children}
-      </panel>
+        });
+        return (
+          <panel
+            id={props.id}
+            motionGroup={groupId}
+            padding={props.padding}
+            gap={props.gap}
+            ref={(el) => {
+              panelRef = el;
+            }}
+          >
+            {props.children}
+          </panel>
+        );
+      })()}
     </Show>
   );
 }

@@ -167,13 +167,13 @@ Element discovery preference:
 2. semantic query (role, name, label and state);
 3. constrained parent/child relationship;
 4. current rendered bounds;
-5. coordinates as a last resort.
+5. explicit window-logical coordinates when required by the test (for example blank area, boundary or overlay); ID→current point and explicit point share real Host dispatch. Coordinate-based inspection is read-only and separate from input.
 
 The host should generate semantic information from actual host elements and accessibility metadata wherever possible. Do not require developers to add redundant test-only labels to every ordinary control.
 
 Keep two operations distinct:
 - `framework.invoke`: a low-level framework callback/state-path test; useful for adapter smoke tests, but not proof of real GUI input.
-- `host.input`: actual GPUI host input through hit testing/focus/event dispatch and the Hermes listener bridge; required for Host Integration and E2E acceptance.
+- `host.input`: actual GPUI host input through hit testing/focus/event dispatch and the Hermes listener bridge; required for Host Integration and E2E acceptance. CLI act uses ID-to-point or explicit point; CLI invoke uses framework.invoke. Retire the legacy ui.act execution contract. Test actual disabled/covered/clipped controls at valid points instead of rejecting solely on semantic state; assert the routed event and actual behavior.
 
 “Real host input” means the actual GPUI window and host event path. It does not claim physical OS mouse/touch input. Physical device validation remains a separate platform acceptance activity.
 

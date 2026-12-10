@@ -130,7 +130,7 @@ The following rules apply to every Coding Agent and every repository-owned test:
 
 11. **Stress and diagnose together.** Test Control also drives load/stress/soak/capacity and compound-failure exploration. Reuse existing controls, dynamic JavaScript, real Host input, Trace, Profiler and Evidence; see [Test Coverage & Generative Testing Design](docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md).
 
-12. **Configurable development budgets.** Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
+12. **Configurable development budgets.** Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse existing Development Operation/Test Run/Scenario boundaries for development long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Application Tasks remain business-provider-owned; share lifecycle techniques, not production Task storage or authority. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 
 The full acceptance standard is [Debug-First Testing Standard](docs/DEBUG_FIRST_TESTING_STANDARD.md); implementation ownership and status remain in `docs/product/catalog.json`.
 

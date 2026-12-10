@@ -1,8 +1,11 @@
+import { createMemo, For, onSettled, Show } from "solid-js";
 import { resolveButtonRecipe, resolveCardRecipe, themes, scales } from "../tokens.js";
 import { emitMotion } from "../../../shared/scene.js";
 
 export function Button(props) {
-  const recipe = () => resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme });
+  const recipe = createMemo(() =>
+    resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme })
+  );
   return (
     <button
       id={props.id}
@@ -34,8 +37,14 @@ export function ButtonGroup(props) {
 }
 
 export function Badge(props) {
-  const t = () => themes[props.theme || "dark"] || themes.dark;
-  const bg = () => (props.variant === "destructive" ? t().destructive : props.variant === "secondary" ? t().secondary : t().primary);
+  const t = createMemo(() => themes[props.theme || "dark"] || themes.dark);
+  const bg = createMemo(() =>
+    props.variant === "destructive"
+      ? t().destructive
+      : props.variant === "secondary"
+        ? t().secondary
+        : t().primary
+  );
   return (
     <panel id={props.id} role="status" background={bg()} color={t().primaryForeground} radius={scales.radius.full} padding={4} fontSize={scales.fontSize.xs}>
       <label>{props.children ?? props.label}</label>
@@ -44,23 +53,29 @@ export function Badge(props) {
 }
 
 export function Card(props) {
-  const r = () => resolveCardRecipe(props.theme);
-  const t = () => themes[props.theme || "dark"] || themes.dark;
+  const r = createMemo(() => resolveCardRecipe(props.theme));
+  const t = createMemo(() => themes[props.theme || "dark"] || themes.dark);
   return (
     <column id={props.id} role="region" background={r().background} color={r().color} borderColor={r().borderColor} borderWidth={r().borderWidth} radius={r().radius} padding={r().padding} gap={r().gap}>
-      {props.title && <label fontSize={scales.fontSize.lg} fontWeight="semibold">{props.title}</label>}
-      {props.description && <label fontSize={scales.fontSize.xs} color={t().mutedForeground}>{props.description}</label>}
+      <Show when={props.title}>
+        <label fontSize={scales.fontSize.lg} fontWeight="semibold">{props.title}</label>
+      </Show>
+      <Show when={props.description}>
+        <label fontSize={scales.fontSize.xs} color={t().mutedForeground}>{props.description}</label>
+      </Show>
       {props.children}
     </column>
   );
 }
 
 export function Alert(props) {
-  const t = () => themes[props.theme || "dark"] || themes.dark;
+  const t = createMemo(() => themes[props.theme || "dark"] || themes.dark);
   const border = () => (props.variant === "destructive" ? t().destructive : t().border);
   return (
     <column id={props.id} role="alert" borderColor={border()} borderWidth={1} radius={scales.radius.md} padding={scales.spacing[3]} background={t().card}>
-      {props.title && <label fontWeight="semibold">{props.title}</label>}
+      <Show when={props.title}>
+        <label fontWeight="semibold">{props.title}</label>
+      </Show>
       {props.children}
     </column>
   );
@@ -73,11 +88,13 @@ export function AspectRatio(props) {
 }
 
 export function Avatar(props) {
-  const t = () => themes[props.theme || "dark"] || themes.dark;
+  const t = createMemo(() => themes[props.theme || "dark"] || themes.dark);
   const sz = () => props.size || 36;
   return (
     <panel id={props.id} width={sz()} height={sz()} radius={9999} clip={true} background={t().secondary} align="center" justify="center">
-      {props.src ? <image src={props.src} alt={props.alt || "avatar"} fit={props.fit || "cover"} width={sz()} height={sz()} radius={9999} /> : <label>{props.fallback || "?"}</label>}
+      <Show when={props.src} fallback={<label>{props.fallback || "?"}</label>}>
+        <image src={props.src} alt={props.alt || "avatar"} fit={props.fit || "cover"} width={sz()} height={sz()} radius={9999} />
+      </Show>
     </panel>
   );
 }
@@ -86,12 +103,16 @@ export function Breadcrumb(props) {
   const items = () => props.items || [];
   return (
     <row id={props.id} role="navigation" name="Breadcrumb" gap={4}>
-      {items().map((it, idx) => (
-        <row gap={4}>
-          {idx > 0 && <label>/</label>}
-          <label>{it.label ?? it}</label>
-        </row>
-      ))}
+      <For each={items()}>
+        {(it, idx) => (
+          <row gap={4}>
+            <Show when={idx() > 0}>
+              <label>/</label>
+            </Show>
+            <label>{it.label ?? it}</label>
+          </row>
+        )}
+      </For>
     </row>
   );
 }
@@ -100,7 +121,9 @@ export function Empty(props) {
   return (
     <column id={props.id} padding={16} align="center" justify="center" gap={8}>
       <label fontWeight="semibold">{props.title || "Empty"}</label>
-      {props.description && <label fontSize={12}>{props.description}</label>}
+      <Show when={props.description}>
+        <label fontSize={12}>{props.description}</label>
+      </Show>
       {props.children}
     </column>
   );
@@ -129,10 +152,10 @@ export function Marker(props) {
 }
 
 export function Progress(props) {
-  const pct = Math.max(0, Math.min(100, Number(props.value || 0)));
+  const pct = createMemo(() => Math.max(0, Math.min(100, Number(props.value || 0))));
   return (
-    <panel id={props.id} role="progressbar" value={pct} width={props.width || 200} height={8} radius={4} background={themes.dark.secondary}>
-      <panel width={`${pct}%`} height={8} radius={4} background={themes.dark.primary} />
+    <panel id={props.id} role="progressbar" value={pct()} width={props.width || 200} height={8} radius={4} background={themes.dark.secondary}>
+      <panel width={`${pct()}%`} height={8} radius={4} background={themes.dark.primary} />
     </panel>
   );
 }
@@ -142,6 +165,22 @@ export function Separator(props) {
 }
 
 export function Skeleton(props) {
+  let panelRef = null;
+  onSettled(() => {
+    if (panelRef && props.animated !== false) {
+      emitMotion(panelRef, {
+        trackId: `${props.id || "skeleton"}-shimmer`,
+        elementId: props.id || "skeleton",
+        channel: "opacity",
+        from: 0.35,
+        to: 0.9,
+        durationMs: 650,
+        easing: "ease_in_out",
+        repeatCount: props.repeatCount ?? 3,
+        autoReverse: true,
+      });
+    }
+  });
   return (
     <panel
       id={props.id}
@@ -151,26 +190,30 @@ export function Skeleton(props) {
       background={themes.dark.secondary}
       opacity={0.55}
       ref={(el) => {
-        if (props.animated !== false) {
-          queueMicrotask(() => emitMotion(el, {
-            trackId: `${props.id || "skeleton"}-shimmer`,
-            elementId: props.id || "skeleton",
-            channel: "opacity",
-            from: 0.35,
-            to: 0.9,
-            durationMs: 650,
-            easing: "ease_in_out",
-            repeatCount: props.repeatCount ?? 3,
-            autoReverse: true,
-          }));
-        }
+        panelRef = el;
       }}
     />
   );
 }
 
 export function Spinner(props) {
-  const t = () => themes[props.theme || "dark"] || themes.dark;
+  const t = createMemo(() => themes[props.theme || "dark"] || themes.dark);
+  let dotRef = null;
+  onSettled(() => {
+    if (dotRef) {
+      emitMotion(dotRef, {
+        trackId: `${props.id || "spinner"}-pulse`,
+        elementId: props.id || "spinner",
+        channel: "opacity",
+        from: 0.35,
+        to: 1.0,
+        durationMs: 420,
+        easing: "ease_in_out",
+        repeatCount: props.repeatCount ?? 3,
+        autoReverse: true,
+      });
+    }
+  });
   return (
     <row id={props.id} role="status" busy={true} gap={6} align="center">
       <panel
@@ -180,27 +223,20 @@ export function Spinner(props) {
         borderColor={t().primary}
         borderWidth={2}
         background={t().secondary}
-        ref={(el) => queueMicrotask(() => emitMotion(el, {
-          trackId: `${props.id || "spinner"}-pulse`,
-          elementId: props.id || "spinner",
-          channel: "opacity",
-          from: 0.35,
-          to: 1.0,
-          durationMs: 420,
-          easing: "ease_in_out",
-          repeatCount: props.repeatCount ?? 3,
-          autoReverse: true,
-        }))}
+        ref={(el) => {
+          dotRef = el;
+        }}
       />
       <label fontSize={12} color={t().mutedForeground}>{props.label || "Loading..."}</label>
     </row>
   );
 }
 
+const TYPOGRAPHY_SIZES = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
+
 export function Typography(props) {
-  const sizes = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
-  const fs = sizes[props.variant || "p"] || 14;
-  return <label id={props.id} fontSize={fs} fontWeight={props.variant?.startsWith("h") ? "bold" : "normal"}>{props.children}</label>;
+  const fs = () => TYPOGRAPHY_SIZES[props.variant || "p"] || 14;
+  return <label id={props.id} fontSize={fs()} fontWeight={props.variant?.startsWith("h") ? "bold" : "normal"}>{props.children}</label>;
 }
 
 export function Direction(props) {

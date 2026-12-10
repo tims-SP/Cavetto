@@ -1,3 +1,4 @@
+import { createMemo, For, Show } from "solid-js";
 import { themes } from "../tokens.js";
 
 export function ScrollArea(props) {
@@ -44,13 +45,19 @@ export function Table(props) {
   return (
     <column id={props.id} role="table" borderColor={themes.dark.border} borderWidth={1} radius={6}>
       <row background={themes.dark.secondary} padding={6} gap={8}>
-        {cols().map((c) => <label fontWeight="bold" flex={1}>{c.header}</label>)}
+        <For each={cols()}>
+          {(c) => <label fontWeight="bold" flex={1}>{c.header}</label>}
+        </For>
       </row>
-      {rows().map((r) => (
-        <row padding={6} gap={8}>
-          {cols().map((c) => <label flex={1}>{String(r[c.key] ?? "")}</label>)}
-        </row>
-      ))}
+      <For each={rows()}>
+        {(r) => (
+          <row padding={6} gap={8}>
+            <For each={cols()}>
+              {(c) => <label flex={1}>{String(r[c.key] ?? "")}</label>}
+            </For>
+          </row>
+        )}
+      </For>
     </column>
   );
 }
@@ -61,32 +68,41 @@ export function DataTable(props) {
   return (
     <column id={props.id} role="grid" gap={4}>
       <row background={themes.dark.secondary} padding={6} gap={8}>
-        {cols().map((c) => (
-          <button variant="ghost" size="sm" onClick={() => props.onSort?.(c.key)}>{c.header}</button>
-        ))}
+        <For each={cols()}>
+          {(c) => (
+            <button variant="ghost" size="sm" onClick={() => props.onSort?.(c.key)}>{c.header}</button>
+          )}
+        </For>
       </row>
       <virtual_list id={props.id ? `${props.id}-vlist` : undefined} itemCount={rows().length} itemHeight={28}>
-        {rows().map((r, i) => (
-          <row id={r.id ? String(r.id) : `row-${i}`} padding={4} gap={8}>
-            {cols().map((c) => <label flex={1}>{String(r[c.key] ?? "")}</label>)}
-          </row>
-        ))}
+        <For each={rows()}>
+          {(r, i) => (
+            <row id={r.id ? String(r.id) : `row-${i()}`} padding={4} gap={8}>
+              <For each={cols()}>
+                {(c) => <label flex={1}>{String(r[c.key] ?? "")}</label>}
+              </For>
+            </row>
+          )}
+        </For>
       </virtual_list>
     </column>
   );
 }
 
+const WEEK_DAYS = [1, 2, 3, 4, 5, 6, 7];
+
 export function Calendar(props) {
-  const days = Array.from({ length: 28 }, (_, i) => i + 1);
   return (
     <column id={props.id} gap={4} padding={8} borderColor={themes.dark.border} borderWidth={1} radius={6}>
       <label fontWeight="semibold">{props.monthLabel || "December 2026"}</label>
       <row gap={2}>
-        {days.slice(0, 7).map((d) => (
-          <button size="sm" variant={props.selectedDay === d ? "default" : "outline"} onClick={() => props.onSelectDay?.(d)}>
-            {String(d)}
-          </button>
-        ))}
+        <For each={WEEK_DAYS}>
+          {(d) => (
+            <button size="sm" variant={props.selectedDay === d ? "default" : "outline"} onClick={() => props.onSelectDay?.(d)}>
+              {String(d)}
+            </button>
+          )}
+        </For>
       </row>
     </column>
   );
@@ -114,7 +130,7 @@ export function Pagination(props) {
 
 export function Chart(props) {
   const values = () => props.values || [24, 52, 38, 76, 61];
-  const cmds = () =>
+  const cmds = createMemo(() =>
     values().map((v, i) => ({
       kind: "rect",
       x: 12 + i * 38,
@@ -123,7 +139,8 @@ export function Chart(props) {
       h: Math.min(122, v),
       color: { r: 0.51, g: 0.616, b: 0.537, a: 1.0 },
       radius: 4,
-    }));
+    }))
+  );
   return <custom_paint id={props.id} paintCommands={cmds()} />;
 }
 
@@ -147,12 +164,14 @@ export function Trace(props) {
   const spans = () => props.spans || [];
   return (
     <column id={props.id} gap={4}>
-      {spans().map((sp) => (
-        <row gap={6} padding={4}>
-          <label fontWeight="semibold">{sp.name}</label>
-          <label fontSize={11}>{sp.status}</label>
-        </row>
-      ))}
+      <For each={spans()}>
+        {(sp) => (
+          <row gap={6} padding={4}>
+            <label fontWeight="semibold">{sp.name}</label>
+            <label fontSize={11}>{sp.status}</label>
+          </row>
+        )}
+      </For>
     </column>
   );
 }
@@ -176,7 +195,9 @@ export function Attachment(props) {
       <button size="sm" variant="outline" onClick={() => props.onPick?.()}>
         {props.label || "Attach File"}
       </button>
-      {props.fileName && <label fontSize={12}>{props.fileName}</label>}
+      <Show when={props.fileName}>
+        <label fontSize={12}>{props.fileName}</label>
+      </Show>
     </row>
   );
 }

@@ -1,3 +1,4 @@
+import { createMemo, For, Show } from "solid-js";
 import { themes, scales } from "../tokens.js";
 
 export function Label(props) {
@@ -7,10 +8,16 @@ export function Label(props) {
 export function Field(props) {
   return (
     <column id={props.id} gap={4}>
-      {props.label && <Label>{props.label}</Label>}
+      <Show when={props.label}>
+        <Label>{props.label}</Label>
+      </Show>
       {props.children}
-      {props.description && <label fontSize={11} color={themes.dark.mutedForeground}>{props.description}</label>}
-      {props.error && <label fontSize={11} color={themes.dark.destructive}>{props.error}</label>}
+      <Show when={props.description}>
+        <label fontSize={11} color={themes.dark.mutedForeground}>{props.description}</label>
+      </Show>
+      <Show when={props.error}>
+        <label fontSize={11} color={themes.dark.destructive}>{props.error}</label>
+      </Show>
     </column>
   );
 }
@@ -51,9 +58,13 @@ export function Textarea(props) {
 export function InputGroup(props) {
   return (
     <row id={props.id} gap={4} borderColor={themes.dark.border} borderWidth={1} radius={6} padding={4}>
-      {props.prefix && <label>{props.prefix}</label>}
+      <Show when={props.prefix}>
+        <label>{props.prefix}</label>
+      </Show>
       {props.children}
-      {props.suffix && <label>{props.suffix}</label>}
+      <Show when={props.suffix}>
+        <label>{props.suffix}</label>
+      </Show>
     </row>
   );
 }
@@ -92,16 +103,18 @@ export function RadioGroup(props) {
   const options = () => props.options || [];
   return (
     <column id={props.id} role="radiogroup" gap={4}>
-      {options().map((opt) => (
-        <button
-          id={props.id ? `${props.id}-${opt.value}` : undefined}
-          role="radio"
-          selected={props.value === opt.value}
-          onClick={() => props.onValueChange?.(opt.value)}
-        >
-          {(props.value === opt.value ? "(o) " : "( ) ") + opt.label}
-        </button>
-      ))}
+      <For each={options()}>
+        {(opt) => (
+          <button
+            id={props.id ? `${props.id}-${opt.value}` : undefined}
+            role="radio"
+            selected={props.value === opt.value}
+            onClick={() => props.onValueChange?.(opt.value)}
+          >
+            {(props.value === opt.value ? "(o) " : "( ) ") + opt.label}
+          </button>
+        )}
+      </For>
     </column>
   );
 }
@@ -109,10 +122,10 @@ export function RadioGroup(props) {
 export function Slider(props) {
   const min = () => Number(props.min ?? 0);
   const max = () => Number(props.max ?? 100);
-  const val = () => Math.max(min(), Math.min(max(), Number(props.value ?? 50)));
-  const pct = () => Math.max(0, Math.min(100, ((val() - min()) / Math.max(1, max() - min())) * 100));
+  const val = createMemo(() => Math.max(min(), Math.min(max(), Number(props.value ?? 50))));
+  const pct = createMemo(() => Math.max(0, Math.min(100, ((val() - min()) / Math.max(1, max() - min())) * 100)));
   const step = props.step ?? 5;
-  const t = () => themes[props.theme || "dark"] || themes.dark;
+  const t = createMemo(() => themes[props.theme || "dark"] || themes.dark);
   return (
     <row id={props.id} role="slider" value={val()} gap={8} align="center">
       <button id={props.id ? `${props.id}-dec` : undefined} onClick={() => props.onValueChange?.(Math.max(min(), val() - step))}>-</button>
@@ -156,11 +169,13 @@ export function ToggleGroup(props) {
   const items = () => props.items || [];
   return (
     <row id={props.id} role="group" gap={4}>
-      {items().map((it) => (
-        <Toggle pressed={props.value === it.value} onPressedChange={() => props.onValueChange?.(it.value)}>
-          {it.label}
-        </Toggle>
-      ))}
+      <For each={items()}>
+        {(it) => (
+          <Toggle pressed={props.value === it.value} onPressedChange={() => props.onValueChange?.(it.value)}>
+            {it.label}
+          </Toggle>
+        )}
+      </For>
     </row>
   );
 }
@@ -169,11 +184,13 @@ export function NativeSelect(props) {
   const options = () => props.options || [];
   return (
     <row id={props.id} role="combobox" gap={4}>
-      {options().map((opt) => (
-        <button selected={props.value === opt.value} onClick={() => props.onValueChange?.(opt.value)}>
-          {opt.label}
-        </button>
-      ))}
+      <For each={options()}>
+        {(opt) => (
+          <button selected={props.value === opt.value} onClick={() => props.onValueChange?.(opt.value)}>
+            {opt.label}
+          </button>
+        )}
+      </For>
     </row>
   );
 }
@@ -192,7 +209,9 @@ export function InputOTP(props) {
 export function Questionnaire(props) {
   return (
     <column id={props.id} role="form" gap={8}>
-      {props.title && <label fontWeight="bold">{props.title}</label>}
+      <Show when={props.title}>
+        <label fontWeight="bold">{props.title}</label>
+      </Show>
       {props.children}
     </column>
   );

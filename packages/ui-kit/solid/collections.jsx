@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { themes } from "../tokens.js";
 
 export function Collapsible(props) {
@@ -22,15 +22,17 @@ export function Accordion(props) {
   const [openKey, setOpenKey] = createSignal(props.defaultValue || null);
   return (
     <column id={props.id} gap={4}>
-      {items().map((it) => (
-        <Collapsible
-          title={it.title}
-          open={openKey() === it.value}
-          onOpenChange={(next) => setOpenKey(next ? it.value : null)}
-        >
-          {it.content}
-        </Collapsible>
-      ))}
+      <For each={items()}>
+        {(it) => (
+          <Collapsible
+            title={it.title}
+            open={openKey() === it.value}
+            onOpenChange={(next) => setOpenKey(next ? it.value : null)}
+          >
+            {it.content}
+          </Collapsible>
+        )}
+      </For>
     </column>
   );
 }
@@ -41,16 +43,18 @@ export function Tabs(props) {
   return (
     <column id={props.id} gap={6}>
       <row role="tablist" gap={4}>
-        {items().map((it) => (
-          <button
-            role="tab"
-            selected={active() === it.value}
-            background={active() === it.value ? themes.dark.primary : themes.dark.secondary}
-            onClick={() => props.onValueChange?.(it.value)}
-          >
-            {it.label}
-          </button>
-        ))}
+        <For each={items()}>
+          {(it) => (
+            <button
+              role="tab"
+              selected={active() === it.value}
+              background={active() === it.value ? themes.dark.primary : themes.dark.secondary}
+              onClick={() => props.onValueChange?.(it.value)}
+            >
+              {it.label}
+            </button>
+          )}
+        </For>
       </row>
       {items().find((it) => it.value === active())?.content}
     </column>
@@ -69,11 +73,13 @@ export function Select(props) {
       <Show when={open()}>
         <overlay_scope overlayScope="menu" anchorRef={props.id ? `${props.id}-trigger` : undefined} open={true} onDismiss={() => setOpen(false)}>
           <column gap={2}>
-            {options().map((opt) => (
-              <button variant="ghost" onClick={() => { props.onValueChange?.(opt.value); setOpen(false); }}>
-                {opt.label}
-              </button>
-            ))}
+            <For each={options()}>
+              {(opt) => (
+                <button variant="ghost" onClick={() => { props.onValueChange?.(opt.value); setOpen(false); }}>
+                  {opt.label}
+                </button>
+              )}
+            </For>
           </column>
         </overlay_scope>
       </Show>
@@ -83,7 +89,10 @@ export function Select(props) {
 
 export function Combobox(props) {
   const [query, setQuery] = createSignal("");
-  const filtered = () => (props.options || []).filter((o) => o.label.toLowerCase().includes(query().toLowerCase()));
+  const filtered = createMemo(() => {
+    const q = query().toLowerCase();
+    return (props.options || []).filter((o) => o.label.toLowerCase().includes(q));
+  });
   return (
     <column id={props.id} gap={4}>
       <input value={query()} placeholder={props.placeholder || "Filter..."} onInput={(ev) => setQuery(ev.value ?? ev.text ?? "")} />
@@ -94,14 +103,19 @@ export function Combobox(props) {
 
 export function Command(props) {
   const [search, setSearch] = createSignal("");
-  const items = () => (props.items || []).filter((it) => it.label.toLowerCase().includes(search().toLowerCase()));
+  const items = createMemo(() => {
+    const q = search().toLowerCase();
+    return (props.items || []).filter((it) => it.label.toLowerCase().includes(q));
+  });
   return (
     <column id={props.id} role="listbox" gap={6} borderColor={themes.dark.border} borderWidth={1} radius={8} padding={8}>
       <input value={search()} placeholder={props.placeholder || "Type a command..."} onInput={(ev) => setSearch(ev.value ?? ev.text ?? "")} />
       <scroll maxHeight={180}>
-        {items().map((it) => (
-          <button variant="ghost" onClick={() => it.onSelect?.()}>{it.label}</button>
-        ))}
+        <For each={items()}>
+          {(it) => (
+            <button variant="ghost" onClick={() => it.onSelect?.()}>{it.label}</button>
+          )}
+        </For>
       </scroll>
     </column>
   );
@@ -111,7 +125,9 @@ export function Menubar(props) {
   const menus = () => props.menus || [];
   return (
     <row id={props.id} role="menubar" gap={6}>
-      {menus().map((m) => <button variant="ghost" size="sm" onClick={m.onSelect}>{m.label}</button>)}
+      <For each={menus()}>
+        {(m) => <button variant="ghost" size="sm" onClick={m.onSelect}>{m.label}</button>}
+      </For>
     </row>
   );
 }
@@ -120,7 +136,9 @@ export function NavigationMenu(props) {
   const items = () => props.items || [];
   return (
     <row id={props.id} role="navigation" gap={8}>
-      {items().map((it) => <button variant="ghost" size="sm" onClick={() => props.onNavigate?.(it.href)}>{it.label}</button>)}
+      <For each={items()}>
+        {(it) => <button variant="ghost" size="sm" onClick={() => props.onNavigate?.(it.href)}>{it.label}</button>}
+      </For>
     </row>
   );
 }

@@ -18,7 +18,7 @@ const solidBabelPlugin = {
       const code = await fs.promises.readFile(args.path, "utf8");
       const out = await babel.transformAsync(code, {
         filename: args.path,
-        plugins: [["@solidjs/babel-plugin", { moduleName: path.resolve("renderers/solid.js"), generate: "universal", builtIns: ["For", "Show"] }]],
+        plugins: [["@solidjs/babel-plugin", { moduleName: path.resolve("renderers/solid.js"), generate: "universal", builtIns: ["For", "Show", "Switch", "Match", "Repeat"] }]],
       });
       return { contents: out.code, loader: "js" };
     });

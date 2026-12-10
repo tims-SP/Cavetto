@@ -1,4 +1,4 @@
-import { createSignal, flush as solidFlush, Show } from "solid-js";
+import { createMemo, createSignal, flush as solidFlush, Show } from "solid-js";
 import { themes } from "../../packages/ui-kit/tokens.js";
 import {
   Alert,
@@ -111,8 +111,8 @@ export default function App() {
   };
 
   syncInspector();
-  const t = () => themes[theme()] || themes.dark;
-  const sortedRows = () => (sortAsc() ? AUDIT_ROWS : [...AUDIT_ROWS].reverse());
+  const t = createMemo(() => themes[theme()] || themes.dark);
+  const sortedRows = createMemo(() => (sortAsc() ? AUDIT_ROWS : [...AUDIT_ROWS].reverse()));
 
   return (
     <column

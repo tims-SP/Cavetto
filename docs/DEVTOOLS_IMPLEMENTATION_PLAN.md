@@ -14,304 +14,178 @@
 - **Evidence Store:** [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **D0 execution & evidence:** [D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md) / [D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md](./D0_HERMES_SCOPE_DEBUGGER_FEASIBILITY.md)
 
-## 1. Purpose and planning rules
+## 1. Goal and execution rules
 
-This plan covers the Cavetto DevTools toolchain: the shared Rust Development Runtime, the cavetto-dev CLI, MCP, Test SDK, inspection/debugging, Test Control, Trace/Evidence, Scenario, deterministic Recording/Replay and Coverage.
+The ten-stage DevTools research converges on one goal: enable an Agent to discover, diagnose, reproduce, repair and independently verify actual application defects, including sustained load, concurrent work and compound failures. Section 16 is the single execution roadmap; it replaces the previous overlapping workstream phase schedules. The Product Catalog remains the sole authority for feature status, dependencies, components and evidence.
 
-It is not a plan to rebuild the already existing Runtime/CLI/Host foundation. Current feature status, dependencies, owning components, source paths and verification evidence are read from docs/product/catalog.json. The catalog is the only status authority; this document records the current architecture and remaining extension work.
+Follow AGENTS.md: authorized development execution is open, third-party tools may assist or independently cross-check, native in-scope gaps should be fixed where useful, and resource budgets are configurable. Typed operations are useful for repeatable tests, not required for every exploratory script, state edit, hook or Mock. Keep production authorization and target isolation separate. Do not add duplicate engines or compatibility aliases.
 
-Rules:
+Research source audits used multiple revisions through 4269c45. Planning baseline is 83291b1, including the newer Solid/UI Kit/SDK changes. Reproduce each finding on the actual current path before editing; do not reimplement a fix that already exists. Source observations are not executable failure evidence. No additional broad research gate before R1.
 
-1. Reuse one Rust-owned Dev Runtime and one versioned operation protocol.
-2. CLI, MCP and Test SDK remain clients/adapters. They do not own separate locators, inspection, recorders, replay engines, test runners or coverage calculators.
-3. Use the real GPUI Host input path for claims about interactive behavior.
-4. Keep Trace, Recording, Replay Run, Scenario and Coverage Ledger semantically distinct.
-5. Require explicit evidence for every implementation/verification status change.
-6. A design document, source audit or planned command is not executable acceptance.
-7. Do not preserve an old internal contract solely for backward compatibility; repository clean-break rules in AGENTS.md apply.
+## 2. Foundation to retain
 
-## 2. Existing foundation
-
-The current source and test evidence is catalogued under DOM-DEV, DOM-TST, DOM-OBS and DOM-IFC. The existing architecture includes:
-
-- Rust Development Runtime and shared versioned protocol.
-- Session/App Generation identity and one hierarchical Observer < Controller < Owner control lease.
-- Bounded Inspector, framework inspection adapters and registered Debug Providers.
-- Hermes pause/scope debugging where the pinned build supports it.
-- Typed Test Control, dependency override/Fault Injection and Scenario IR.
-- Causal Trace, Operation receipts, SQLite Evidence Store and artifact references.
-- cavetto-dev CLI, MCP adapter and Test SDK over the shared Runtime protocol.
-- Actual GPUI Host Renderer and bidirectional Host/Hermes input path.
-
-These are existing repository capabilities, not work to recreate. Use the Product Catalog's per-feature implementation and verification evidence rather than copying status tables into this plan.
-
-### 2.1 Current CLI command baseline
-
-The current CLI source defines these command groups:
-
-- Status, Acquire, Reload.
-- Observe, Query, Act, Wait, Capture.
-- Inspect.
-- Debug.
-- Trace.
-- Cap.
-- Scenario.
-- McpStdio and Doctor.
-
-The CLI currently maps them to Runtime methods such as session.status, session.lease.acquire, session.hot_reload, ui.observe/query/act/capture_frame, inspect.*, debug.*, trace.query, capability.* and scenario.run.
-
-This list reflects crates/cavetto-dev-cli/src/main.rs at the current baseline. It does not imply that every optional protocol operation is implemented on every target. New command groups below are planned, not currently runnable.
+Reuse the existing Development Runtime, Session/lease, Hermes/Solid 2.0/Redux adapters, Scene/GPUI Host/Motion, Inspector, Intervention, Test Control, Test Run, Recording/Replay, Coverage, SQLite Evidence Store, CLI/MCP/Test SDK. Read the actual catalog and CLI source, not a duplicate command inventory. Prior verification applies to the tested scope only.
 
 ## 3. Target architecture
 
-Cavetto DevTools remains one control plane:
-
 ~~~text
-Developer / External Coding Agent
-       |
-  cavetto-dev / MCP / Test SDK
-       |
-Versioned Development Runtime Protocol
-       |
-Rust Cavetto Dev Runtime
-  |-- Session / Lease / Target
-  |-- Observe / Inspect / Hermes Debugger
-  |-- Test Control / Scenario
-  |-- Trace / Evidence integration
-  |-- Recording / Replay Coordinator
-  |-- Coverage Projection
-       |
-Existing Cavetto Runtime / Hermes / Framework / Scene / GPUI Host
-       |
-Unified Evidence Collector + SQLite Evidence Store + Artifacts
+Developer / Agent
+  |-- CLI / MCP / Test SDK -- one typed operation contract
+  |-- independent specialist tools -- actual target / external evidence
+                 Development Runtime
+  Session / execution / observation / intervention
+  Test Control / workload / replay / coverage
+                         |
+      actual Hermes / Solid / Scene / GPUI / Motion
+      application-owned Tasks / Resources / Capability
+                         |
+      existing Evidence Collector / SQLite / artifacts
 ~~~
 
-A Replay Target is a managed execution target with a fresh VM/application incarnation. It does not create a second Dev Runtime control plane or evidence database. The same Session, lease, operation, Trace and Evidence contracts govern live and replay operations.
+One native control authority; external tools remain available. Direct JS, semantic dispatch, Host input and OS input are legitimate routes with different evidence semantics. Development RPC is not a per-frame rendering path. Native calls and owner-thread messages remain native.
 
-## 4. Canonical data model
+## 4. Ownership and identity
 
-Keep the following objects distinct:
+Keep transport, Development Session, target/process/App Instance/Generation, Operation, Test Run/Attempt/Step, Code/Scene/Layout/Presentation revisions and Frame ID distinct. Trace is causal evidence; Recording is immutable input; Replay is independent execution; Scenario is independent assertions; Coverage is a qualifying-evidence projection.
 
-| Object | Meaning |
-|---|---|
-| Session / App Generation | Current live development identity and loaded app incarnation |
-| Operation / Receipt | One bounded request and its verified execution stages |
-| Trace | Causal history of events, spans, observations and links |
-| Recording | Immutable replay-input stream pinned to an artifact/environment manifest |
-| Replay Run | A new execution of one Recording, with outcome and divergence evidence |
-| Replay Cursor | Logical position in a Recording/Replay Run |
-| Branch | New replay history with explicit overrides and an immutable parent reference |
-| Scenario / Scenario Run | Independent test setup and expected outcomes |
-| Coverage Ledger | Projection of declared behaviors and qualifying evidence |
+Application Task, Domain Event, Resource and Surface remain provider-owned under [APPLICATION_TASK_EVENT_DESIGN.md](./APPLICATION_TASK_EVENT_DESIGN.md) and [APPLICATION_ECOSYSTEM_ARCHITECTURE.md](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Share lifecycle, cancellation and subscription techniques, not business storage or authority. Redux remains a default for application state, not a mandatory owner of editor transactions, audio clocks, textures, native handles or persistent data.
 
-Trace is not a Recording. Recording is not a Scenario. Replay success is not a behavior assertion. Only a passing Scenario with committed required evidence can establish verified behavior coverage.
+## 5. Recording and replay
 
-## 5. Workstream A — Deterministic Recording & Time Travel
+Follow [DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md). Independently execute the pinned artifact and compare actual observations to recorded expectations; never copy expected hashes/revisions into actual results. Distinguish headless semantic replay, real Host replay and exploratory branches. Capture actual supported async completion, random, timer, clock and dependency inputs; missing inputs/loss means incomplete or unsupported. Suppress real side effects in strict replay. Preserve immutable parent Recording; authorized dynamic JS and edits in branches are allowed but not automatically deterministic.
 
-The detailed normative design is [DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md). Implement it in the following order.
+## 6. Application and framework observation
 
-| Phase | Work | Exit evidence |
+Reuse Solid and Redux adapters, real source/owner/component-to-Scene mappings, actual Action/task/request IDs, selected state diffs and reactive updates. A redacted/truncated hash is not full state equality. Use custom dynamic observation and hooks on the actual authorized VM. Inspect declared/resolved/effective/measured values with provenance. No mirror layout or per-frame full state dump.
+
+## 7. Generated testing and coverage
+
+Follow [TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Qualifying evidence must resolve, match target/run/assertion, be committed and demonstrate expected behavior. Execution, assertion, outcome and evidence remain separate. Reuse fast-check, Stryker, combinatorial tooling and targeted fuzz tools where justified. Prefer independent invariants and critical surviving mutants over global scores. Lower-layer tests need not take the slowest OS input route.
+
+## 8. Dependency and scope
+
+R0 is the completed normative baseline (30795ff). R1 fixes false-success risks first in vertical slices. R2/R3 can overlap once relevant boundaries are trustworthy; R4 depends on their execution/job control, R5 iterates with actual workload failures. R6 extends exploration and replay; R7 verifies integrated development. Do not block useful debugging on complete HMR, full deterministic replay, specialty profilers or future backends.
+
+## 9. First closed-loop case
+
+Reuse Settings Redux asynchronous search: attach to normally running app; inspect; install a stateful Fake; drive Search A/B through actual Host input; deliver B then A; detect stale overwrite. Capture actual request/completion order, operation, state, Scene and associated frame. Validate hypothesis via authorized live JS; remove interventions and confirm cleanup. Fix source, build/activate exact artifact, independently verify durable regression. Retain a deliberately failing named step before retry; qualify Coverage from committed evidence. If strict replay is supported, reproduce actual failure and changed ordering; otherwise record missing boundaries.
+
+## 10. Protocol and data
+
+Keep JSON control plane and shared typed operation metadata/validation for CLI/MCP/SDK. External MCP compatibility belongs at its adapter. Stable request identity, actual result lookup, conflicting-reuse detection and explicit unknown outcomes; no promise of exactly-once external side effects. Transport timeout/disconnect is not cancellation. Long operations have configurable budgets, progress, reconnect and actual cancellation where supported. Batch is not automatically a transaction. Small parameters/summaries inline; large code/fixture/build/evidence content via references and paged/binary transfer with integrity checks. Separate executable input and evidence artifact roles while reusing storage primitives. Avoid duplicated bulk Base64. Measure before adding binary structured protocol, WebSocket or shared memory.
+
+## 11. Verification
+
+Reproduce, fix, verify with actual tests. Record target/build, revisions, operation/attempt IDs, seed/config, relevant evidence. Negative controls must reject unsupported/no-op/invalid/stale/missing-evidence paths. Unit/headless tests do not prove real Host input or physical presentation. Verify representative Native/Web first and affected six-platform matrix; explicitly identify unavailable hardware. Catalog status changes require actual evidence; this plan does not change implementation status. Follow generator/check and owning test suites per AGENTS.md.
+
+## 12. Development execution and intervention
+
+Follow [LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md) and [CAVETTO_RUNTIME_EVAL_DESIGN.md](./CAVETTO_RUNTIME_EVAL_DESIGN.md). Support authorized target SceneRuntime JS, paused-frame eval, supported variable/object/state/function/Hook/dependency edits, Motion/Presentation override and custom observation on actual owners. No mandatory pre-registration or second VM. Ordinary production HBC and isolated EvalWorker stay separate. Record intent, scope, actual effect and teardown. CAS/readback belong to actual owner/version. Redacted evidence is not rollback data. Revocation stops future effects, not past external effects.
+
+## 13. Artifact update
+
+Verify actual artifact bytes/digest/engine/target identity and actual activation before committing revision/generation. Reliable full reload and declared state restore first; no promise to restore arbitrary VM stacks, IO or GPU handles. Solid 2.0 module accept/dispose/refresh only when measured benefit and executable feasibility justify it. Temporary authorized source evaluation/function replacement is allowed, but does not commit a verified build artifact.
+
+## 14. Workloads and failure preservation
+
+Use [DEBUG_FIRST_TESTING_STANDARD.md](./DEBUG_FIRST_TESTING_STANDARD.md). Reuse Fixture/Mock/Fake/Hook/Fault/Clock/Scenario and dynamic scripts; fixed count, closed concurrency, open arrival rate, ramp, spike, soak. Combine delays, partial effects, cancellation, ordering, lifecycle changes and resource pressure. Measure offered/started/completed/failed/cancelled/dropped/in-flight, latency, backlog, resource and generator overhead, first failure and recovery. Logical-time exploration differs from real-clock performance. Observe actual work and capture loss, source/producer clocks and required durable evidence. VM pause, workload pause, input pause, clock freeze and provider cancellation are different. Reduce failure sequence, data, scheduling and load without changing the defect signature; preserve minimum trigger load or reproducibility probability. Promote durable regressions.
+
+## 15. Integrated acceptance and product boundaries
+
+| Gate | Sample | Required behavior |
 |---|---|---|
-| R0 — Determinism feasibility | Inventory pinned Hermes/JSI, Host input, timers/jobs, Gateway, storage and Native Capability boundaries; classify Replay Policy | Per-target Replay Policy/capability matrix; no unregistered boundary is assumed deterministic |
-| R1 — Ordered Recording journal | Manifest, input sequencing, segment writer, checksums, backpressure, loss/incomplete semantics | Recorder proves no silent event loss; finalized segments verify after process restart |
-| R2 — Controlled dependency replay | Fresh Hermes VM, exact HBC/engine identity, captured Gateway/storage/native results, side-effect suppression | Known async request race reproduces without live network/storage effects |
-| R3 — App/Host replay | Replay normalized input through actual Host route; control supported time/random/timer/task completion; compare Action/State/Scene observations | Same artifact reproduces selected Action and Scene ordering; first divergence is detected |
-| R4 — Historical inspection | Logical Replay Cursor, pause/inspect, Redux/Provider watch, scope snapshots where supported, timeline projection | Agent can inspect actual available variables/state at a historical cursor |
-| R5 — Branch Replay | Immutable parent, fork cursor and declared input overrides | New branch differs only by declared interventions and never mutates parent Recording |
-| R6 — Checkpoint/native research | Investigate restorable VM checkpoint and platform-specific native diagnostics | Only measured, executable restore/native claims are added to supported capability matrix |
+| L0 | Existing Settings Redux | Actual input, state/Trace, first failure, live experiment, reload, independent regression |
+| L1 | UI Kit Showcase | Overlap/clip/transform/focus/virtual list/Motion; actual hit and coherent geometry/frame |
+| L2 | Minimal file/AI-stream slices | Stateful Fake, delayed/reordered completions, concurrent load, cancellation/partial effects, backlog and recovery |
+| L3 | Small media/text/image samples if available | Clocks, IME/selection, resource/texture and transform diagnostics; separate fake/physical measurements |
+| L4 | Actual ecosystem slice when implemented | Provider/caller Generation, Invocation/Surface/Resource/Task ownership and teardown |
 
-R0/R2 are the critical technical gates. Do not build a polished time-line UI or promise exact replay until a fresh Hermes Runtime can reproduce the same HBC using the recorded asynchronous inputs and order.
-
-A CPU instruction-level reverse debugger, generic heap restore, and cross-platform native memory TTD are not prerequisites and remain outside the first implementation.
-
-## 6. Workstream B — First-party Redux state observability
-
-The first-party application default is Redux Toolkit for business/application state. The Runtime itself remains framework- and state-library-agnostic.
-
-Create the first-party adapter described in [TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md):
-
-1. Store per logical Application Instance.
-2. Action metadata and request/task identity.
-3. Bounded selected before/after State diff and hashes.
-4. Listener Middleware async task/dependency Span correlation.
-5. Redaction and selected Debug Provider exposure.
-6. Recording verification checkpoints.
-
-RTK Query must use a Cavetto Network Gateway baseQuery. The adapter is observational; replay must execute the original application path and captured external inputs, not force state by re-dispatching stored Actions.
-
-Acceptance requires actual HBC compatibility, isolated Store lifecycle, bounded overhead, correct async correlation, state redaction and stable replay comparisons. Redux Toolkit's framework-agnostic core does not itself prove compatibility with the pinned Hermes/HBC build; that remains an explicit test gate.
-
-## 7. Workstream C — Coverage Ledger and generative testing
-
-The detailed design is [TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md).
-
-| Phase | Work | Exit evidence |
-|---|---|---|
-| C0 — Coverage key | Define Feature/Behavior IDs, target profiles, dimensions and evidence status | Stable queryable keys; no manually assigned coverage states |
-| C1 — Evidence projection | Derive executed/asserted/evidenced/failed/inconclusive/unsupported from Scenario and Evidence records | An executed-only behavior cannot be counted as verified |
-| C2 — Property/model testing | Integrate fast-check in Node/TypeScript and Test SDK for properties, independent models, async scheduling and shrinking | Seed and minimal counterexample are reproducible |
-| C3 — Test-strength/environment tools | Integrate StrykerJS and PICT in CI; reuse Test Control Fault Injection | Mutation results and actual generated factor combinations become evidence |
-| C4 — Differential and Agent-guided exploration | Compare equivalent behavior across frameworks/targets; query gaps for external Agent | Same Scenario/oracles compare normalized behavior; Agent closes a concrete gap |
-| C5 — CI policy | Establish per-risk thresholds from observed baselines | No global percentage is used to mask critical uncovered dimensions |
-
-These tools run in native project test/CI layers. They are not embedded into Hermes or the production Runtime.
-
-## 8. Cross-workstream dependency order
-
-1. Reuse and verify the existing Session, Host, Input, Inspector, Debugger, Test Control, Trace and Evidence foundation.
-2. Establish **Live Development Session + Runtime Intervention** first, so a developer/Agent can debug a normally running application without creating a Test Run.
-3. Establish **Debug-First Test Run/Step and the repository test standard** on top of that same Session/Runtime; no separate test engine is introduced.
-4. Establish reliable Artifact identity and Full Reload, then prove Framework Refresh/Module HMR per framework adapter. Do not block live debugging on full HMR.
-5. Continue deterministic feasibility/recording/replay (R0–R4) using the now-explicit intervention and step evidence boundaries.
-6. C0/C1 Coverage and Redux observation can proceed alongside the Runtime foundations; C2–C4 generated tests follow once tests are debuggable and reproducible.
-7. Branch Replay, restorable VM checkpoints, Live Function Edit and native instruction-level debugging remain later, evidence-gated research.
-
-## 9. First end-to-end acceptance scenario
-
-Use one deterministic asynchronous search race:
-
-~~~text
-Search A -> Request A
-Search B -> Request B
-Response B delivered first
-Response A delivered second
-Old response incorrectly overwrites the latest result
-~~~
-
-Required evidence:
-
-- real GPUI Host input;
-- exact source/build/HBC/Hermes manifest;
-- both requests and responses plus delivery sequence;
-- captured clock/timer/scheduler inputs used by the case;
-- Redux Action order and selected State hashes;
-- Scene revision/frame associations where supported;
-- fresh-VM Replay Run with real external effects suppressed;
-- first divergence report, or proof of identical reproduction;
-- time-travel inspection at the faulty update;
-- Branch Replay with a changed response/completion order;
-- independent Scenario assertions that verify the correct final behavior;
-- committed evidence and Coverage Ledger update.
-
-The original Recording stays immutable. The regression Scenario starts from its own declared initial conditions and verifies the product contract independently.
-
-## 10. CLI and protocol roadmap
-
-The shared protocol remains the only execution contract. The following command groups are planned after their service gates:
-
-~~~bash
-cavetto-dev record start
-cavetto-dev record stop
-cavetto-dev record list
-cavetto-dev record show <recording-id>
-
-cavetto-dev replay open <recording-id>
-cavetto-dev replay seek <sequence>
-cavetto-dev replay inspect
-cavetto-dev replay diff
-cavetto-dev replay fork
-cavetto-dev replay close
-
-cavetto-dev coverage report
-cavetto-dev coverage gaps
-cavetto-dev coverage explain <feature-or-behavior>
-~~~
-
-Do not add command handlers before the corresponding typed Runtime operations, schemas, authorization, receipts and Evidence semantics are accepted. MCP and Test SDK expose the same operations; neither implements a separate backend.
-
-## 11. Acceptance and status reporting
-
-A capability may be marked implemented only after its actual source paths and callers exist. It may be marked verified only after its declared tests/evidence pass.
-
-For Recording/Replay, acceptance must include capture loss/crash cases, artifact mismatch, async ordering, side-effect suppression, first divergence and supported Inspector snapshots.
-
-For Coverage, acceptance must include evidence-derived state transitions, target profile scoping, false-success prevention, deterministic seeds, shrink reproduction, independent model oracles and mutation-report semantics.
-
-For CLI, acceptance must include command-to-RPC mapping, MCP/Test SDK parity, Lease enforcement, typed failures and committed evidence. A documented command is not an implemented command.
-
-Current implementation and verification statuses are kept only in docs/product/catalog.json and the generated docs/product/feature-catalog.md.
-
-## 12. Workstream D — Live Development & Runtime Intervention
-
-The detailed contract is [LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md). This workstream makes Cavetto useful while an application is running normally, without requiring a Test Run.
-
-| Phase | Work | Exit evidence |
-|---|---|---|
-| L0 — Capability inventory | Compare actual Runtime/RPC/CLI/Host/Hermes source with advertised capabilities | One target capability report; no planned operation appears as implemented |
-| L1 — Intervention contract | Typed intervention identity, scope, permission, lifecycle, provenance and receipts | Validation, lease denial, write-before-apply, expiry and conflict tests |
-| L2 — Provider/Store edits | Registered editable Provider fields and normal Store Action dispatch | Schema/CAS/readback/redaction tests; no generic heap setter |
-| L3 — Interactive Test Control | Use existing Fixture/Stub/Fake/Spy/Fault mechanisms from a live Dev Session and a Test Run | CLI, MCP and Test SDK parity; Session/Test Run scope teardown |
-| L4 — Hermes variable write feasibility | Prove pinned Hermes local/closure write safety before exposing it | Executable exact-engine proof or an explicit unsupported result; not a blocker for L0–L3 |
-
-The first vertical slice is a running Settings/Retry application: attach with CLI, inspect a stuck Save operation, install a Session-scoped storage Fake/Fault, observe the real UI response, inspect Trace/State, remove the intervention and confirm clean behavior.
-
-## 13. Workstream E — Application Update Protocol
-
-The detailed contract is in [LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
-
-| Phase | Work | Exit evidence |
-|---|---|---|
-| U0 — Artifact identity | Immutable Build Artifact, source/HBC/Hermes/compiler/module/source-map manifest | Artifact mismatch rejected before activation |
-| U1 — Full Reload transaction | Apply an exact Artifact, advance App Generation, invalidate stale handles and record an update receipt | Reload identity and stale-reference tests pass |
-| U2 — Framework update contract | Per-framework module accept/dispose and state outcome contract | Svelte/Solid first, then Vue/React; unsupported cases explicit |
-| U3 — Module HMR | Apply verified changed modules and dependency updates within a Code Revision | New code runs in same App Generation only where proven; otherwise safe reload |
-| U4 — Recovery | Fail update at each transaction stage and recover from complete Artifact | No partial update reported committed; prior/new Artifact identity retained |
-| U5 — Live Function Edit research | Investigate paused-function replacement against exact pinned Hermes | Documented capability matrix and proof; never a general `eval` endpoint |
-
-Do not treat the current `session.hot_reload` operation as proof of module HMR. It must be audited against exact Artifact, generation and update receipt semantics.
-
-## 14. Workstream F — Debug-First Test Run and Durable Test Suites
-
-The normative rule is [DEBUG_FIRST_TESTING_STANDARD.md](./DEBUG_FIRST_TESTING_STANDARD.md). Tests remain source-controlled language-native test code; Test SDK uses the shared Runtime rather than owning another test engine.
-
-| Phase | Work | Exit evidence |
-|---|---|---|
-| T0 — Test Run/Step identities | Bind test source/run/attempt/step/source location to Development Session and operation IDs | A long GUI test can be inspected at every named step |
-| T1 — Step-aware Test SDK | Typed step scopes, barriers, checkpoints, assertions and failure hooks | SDK maps to shared Runtime receipts; MCP/CLI can inspect the same Run |
-| T2 — Failure preservation | Capture first failure before retry: state, Trace, operation stages, source, interventions and frames/scopes where supported | Injected mid-flow defect yields a useful failure bundle without rerunning the prefix |
-| T3 — Pause/inspect/resume | Attach Agent to a running Test Run and inspect both test source context and application state | Agent can identify and inspect the failing step and safely continue/abort |
-| T4 — Durable regression promotion | Reduce a discovered issue into a minimal committed test and sanitized fixture | Test is independently runnable and linked to the defect evidence |
-| T5 — CI enforcement | Require debug metadata and durable reports for critical GUI suites | CI preserves each attempt and never hides flakes behind silent retries |
-
-A Test Run is an execution record attached to a Development Session. It is not a new application Runtime or autonomous Agent.
-
-## 15. First debug-first acceptance scenario
-
-Use the asynchronous search race already defined in Workstream A, but first validate the Live Debug/Test Run integration:
-
-1. Start the application normally and attach through `cavetto-dev`; do not create a Test Run yet.
-2. Inspect the search UI and registered application state.
-3. Install a Session-scoped typed network Fake that can control response order.
-4. Drive Search A and Search B through real GPUI Host input.
-5. Deliver B then A and inspect dependency spans, state transitions, Scene revision and the final UI.
-6. Remove the intervention and confirm the live Session reflects the cleanup.
-7. Promote the defect into a repository-owned Test SDK test with named steps and independent assertions.
-8. Inject a failure at an intermediate step; verify the Test Run preserves the failure cursor and evidence before any retry.
-9. Fix the source, update/reload the application, and run a new independent test attempt.
-10. Verify committed evidence and the target-scoped Coverage Ledger result.
-
-This sequence proves that normal live debugging, interventions and durable tests are consumers of one Runtime—not disconnected tools.
+Do not develop five full applications merely for DevTools acceptance. Product risks remain with their owners: FTR-CAP-002 native network streaming/cancellation/client reuse (inspected per-hop worker joins and buffers); FTR-INP-001 and FTR-UIK-003/006 complete IME/selection/cursor behavior (inspected append/pop path); FTR-SCN-002 and FTR-UIK-006 data/Scene virtualization (uniform_list alone does not prove data virtualization); ecosystem Task/Resource/Surface. Revalidate current paths and raise scoped owning work if confirmed. DevTools does not replace these production subsystems. Synthetic domains are labeled, not evidence of full production support.
 
 ## 16. Agent-first development convergence (R0–R7)
 
-The accepted direction is development freedom, native Dev-CLI capability improvement rather than tool exclusivity, debug-first experimentation, real evidence and proactive failure discovery under complex workloads. Production authorization and target isolation remain separate. Reuse existing Runtime, Host, Inspector, Intervention, Test Control, Recording and Evidence services; these stages are workstreams, not new engines or crates.
+These task IDs locate work and acceptance gates, not a new Feature taxonomy or duplicate status registry. Skip verified already-correct paths; split by actual defects. R0 normative convergence is complete; R1 is the next implementation entry.
 
-| Stage | Scope and acceptance gate |
+### R1 — Correct execution and evidence
+
+| Task | Source-audit target / owner | Exit test |
+|---|---|---|
+| R1.1 | SDK step_end runId/passed and unchecked RPC errors; FTR-IFC-004, FTR-TST-008 | Deliberately failed named step stays failed with actual run/attempt/step and first-failure evidence; missing fields cannot default to pass. Check both TS and shipped index.mjs. |
+| R1.2 | Scenario unknown action and commit check; FTR-TST-005 | Unknown operation cannot pass; actual steps/independent assertions have receipts; required evidence loss yields non-pass. |
+| R1.3 | Coverage nonempty refs; FTR-TST-007 | Nonexistent, wrong-target, failed, uncommitted and execute-only refs cannot promote verification; valid passing evidence can. |
+| R1.4 | Replay recorded hash/revision reused and async/random/timer empty paths; FTR-DEV-007 | Independently observed actual state/Scene; changed input produces divergence; missing boundaries incomplete/unsupported. |
+| R1.5 | HostDriver no-op success defaults; FTR-IFC-001, FTR-DEV-005/009/007 | Unimplemented breakpoint/write/override/replay returns unsupported; simulated test drivers explicit. |
+| R1.6 | ui.act event construction, locator/hit routing and inferred stages; FTR-INP-001/004, FTR-OBS-003/004 | Distinct direct/semantic/Host/OS routes; actual hit/focus, ID-to-point hit verification; unchanged frame not new frame. |
+| R1.7 | Synthetic monotonic time, context, trace filters and stale benchmark sample; FTR-OBS-001/003/004 | Real clock, unique producer sequence, causal async links and correct trace filter; exclude stale/unrelated frames; unavailable T4 stays null. |
+| R1.8 | CAS/readback, redaction rollback, revoke/TTL and mock ack; FTR-DEV-009, FTR-TST-002/003 | Actual owner/version, no overwritten concurrent update or redacted placeholder restore; real stop/readback, failed revoke stays visible. |
+| R1.9 | Optimistic code revision and Artifact activation; FTR-DEV-010 | Wrong digest, failed/partial activation or unsupported refresh cannot commit identity; clean reload invalidates handles. |
+| R1.10 | Native/Web timer parity, real-vs-fake response and evidence loss; FTR-FRM-001, FTR-DEV-008, FTR-OBS-005, FTR-CAP-002 | Actual delay/cancel/order on active profiles; no simulated success for unsupported real path; required evidence failures visible. |
+
+Start R1.1–R1.5 as the first narrow regression batch, then R1.6–R1.10 by independently verifiable slice. Relevant existing paths: dev-runtime lib/protocol/operations/scenario/coverage/test_run/recording/intervention/update; dev-host lib/replay_target/Web bridge; shared/scene.js; SDK; Redux adapter; Hermes native/WASM. Missing support may fail truthfully in R1; full future capability is not a prerequisite.
+
+### R2 — Open development execution
+
+| Task | Outcome and gate |
 |---|---|
-| R0 | Reconcile AGENTS.md, active contracts, domains, catalog and generated view; preserve historical evidence and mark expanded or suspect verification scope honestly. |
-| R1 | Verify and correct actual Host input/hit path and stage receipts; correlate operation/Scene/frame, use actual monotonic time, propagate async Trace Context; verify timer parity, real/mock separation, CAS/readback, override teardown/expiry, artifact activation and unsupported defaults. Direct JS, semantic dispatch, Host input and OS input are distinct evidence categories. |
-| R2 | Complete live target JS execution, paused-frame writes, temporary function/Hook/Mock/state edits, Motion/Presentation intervention and on-demand deep inspection. Reuse actual Hermes/Host; report supported capability and partial effects. |
-| R3 | Replace fixed development ceilings with task-configurable budgets, artifact/paged output, progress, reconnect, actual cancellation and result recovery using existing Operation/Test Run/Scenario/Task boundaries where possible. Verify jobs outlive transport timeouts without duplicate execution. |
-| R4 | Expand Test Control to stateful dynamic handlers, scalable fixtures, compound faults, concurrent load, spike/soak/capacity and recovery tests; correlate workload and first failure with Trace, Profiler, resource and evidence health. Separate real and synthetic dependencies and real/virtual timing. |
-| R5 | Improve native query/ref/snapshot/delta and component/source/style/layout/clip/hit-test diagnostics; add targeted async/network/state/CPU/GC/GPU/resource observations driven by measured failures. Measure diagnostic overhead and never fabricate unavailable presentation metrics. |
-| R6 | Agent-guided property/model/fuzz/concurrency/fault exploration, failure minimization, recording/branch replay and independent durable regression tests. No embedded autonomous planner. |
-| R7 | Verify representative file manager, AI conversation and music-player flows from discovery through diagnosis, temporary experiment, source repair and regression. Remove redundancy and stop when agreed acceptance criteria are met. |
+| R2.1 | Actual target JS execution, result/error and effects through shared CLI/MCP/SDK without new Provider registration. |
+| R2.2 | Paused-frame eval, supported variable/object/function edits and dynamic Hook; actual engine proof, no artificial source ban. |
+| R2.3 | Dynamic stateful dependency handlers, state mutation, custom observation, Motion/Presentation overrides and real teardown. |
+| R2.4 | Full reload with declared recovery state and independent regression; optional Solid module refresh only on need/proof. |
 
-R0 precedes implementation. R1 is the evidence foundation; R2/R3 may proceed together, R4/R5 iterate together, then R6/R7. Continue the remaining research stages before freezing implementation details. Source risks are investigation targets, not established runtime failures until reproduced. Catalog status is actual implementation evidence, not roadmap completion.
+Use FTR-DEV-004/005/006/009/010, FTR-TST-002/003 and FTR-FRM-001. Reuse actual Hermes/Host and existing Intervention.
+
+### R3 — Long jobs, protocol and budgets
+
+| Task | Outcome and gate |
+|---|---|
+| R3.1 | Shared operation definitions and validation/parity, consistent authentication/authorization; stable request lookup/dedup and conflict/unknown outcomes. |
+| R3.2 | Existing development Operation/Test Run/Scenario lifecycle: job outlives 15s transport timeout, reconnects without duplicate execution, confirmed terminal result and cancellation where supported; clean Web late-result handling. |
+| R3.3 | Configurable eval, pause, source, page, count, concurrency, duration and memory budgets; large artifacts streamed/paged with digest; no duplicate bulk text. |
+| R3.4 | Connection reuse, batch, server-side wait, local script/workload; measure actual calls, bytes and p95 before adding transport complexity. |
+
+FTR-IFC-001/002/003/004, FTR-DEV-001/002/005/009. Do not reuse production Application Task storage as development scheduler.
+
+### R4 — Dynamic Test Control and extreme loads
+
+| Task | Outcome and gate |
+|---|---|
+| R4.1 | Stateful JS Fake/Mock, large fixtures, multiple fault rules, actual delay/order/cancel/match and cleanup at real call boundary. |
+| R4.2 | Open/closed/count/ramp/spike/soak workloads via local scripts or appropriate external generators; configurable budget rather than fixed 240 steps; actual throughput/drops/backpressure/overhead and stop. |
+| R4.3 | Reproduce a race and capacity/recovery defect under compound faults in L2, correlate first failure with actual execution and performance evidence. |
+
+FTR-TST-001/002/003/006/007, FTR-DEV-009. A single controller lease does not imply serial application workload. Separate synthetic and real IO.
+
+### R5 — Agent-efficient observation and diagnosis
+
+| Task | Outcome and gate |
+|---|---|
+| R5.1 | Identity/generation refs, semantic/public-ID/point/hybrid, compact/subtree/delta, stale/ambiguous/actionable errors; compare same workload RPC count/bytes/token estimate/p95. |
+| R5.2 | Real source/owner/Scene/style/layout/presentation/frame mapping, clip/transform/occlusion/hit and constraints; raw and annotated same-frame evidence; unavailable fields explicit. |
+| R5.3 | Selected state/action/task/network/timer/resource and cross-clock trace; actual owner/generation and lifecycle; separate business volume, Scene nodes and realized elements. |
+| R5.4 | Bottleneck-first CPU/wall/queue/layout/paint/GC/available GPU and resource/heap diagnostics; actual Evidence loss/backpressure; measure release/dev-off/basic/deep capture overhead. No physical-present inference or sum of overlapping durations. |
+
+FTR-DEV-002/003/004/006/008, FTR-OBS-001/003/004/005/006, FTR-SCN-003/004. On-demand depth; external specialist tools allowed without native acceptance substitution.
+
+### R6 — Explore, reproduce and regress
+
+| Task | Outcome and gate |
+|---|---|
+| R6.1 | Existing property/model/semantic/combinatorial tests, schedule perturbation, independent invariants and captured actual order/seed. |
+| R6.2 | Strict replay of supported actual boundaries with independent comparison/divergence; immutable recording and distinct authorized branch edits. |
+| R6.3 | Shrink operation/data/schedule/fault/load to same failure, retain first attempt and durable independent regression with qualified Coverage. |
+| R6.4 | Risk-driven mutation/fuzz tests for uncovered critical behavior, not arbitrary percentage targets. |
+
+FTR-DEV-007/008, FTR-TST-005/007/008. External Agent chooses exploration; no embedded autonomous planner.
+
+### R7 — Integrated acceptance and convergence
+
+Verify L0/L1 then L2 with smallest useful samples. L3/L4 follow available product needs, not mandatory full-app builds. Compare before/after same workload effort, calls, latency, correctness and evidence. Verify affected platform scope. Keep existing development HostDriver distinct from Framework Adapter, GUI Host and platform/GPU backend. Expose real supported capabilities and object/coordinate mappings; no lowest-common-denominator abstraction or speculative backend migration. No new Flutter/ImGui/LVGL implementation, complete graphical DevTools, specialist GPU/audio engine, whole-system simulator, arbitrary heap freeze or universal binary protocol absent demonstrated need.
+
+Remove replaced internal paths and update consumers/tests/catalog per clean-break rules. Stop when native development closed loop and representative gates pass; no new stages merely to continue. Current next action is R1.1: smallest failing SDK/Runtime contract test, correction, real verification. A blocked environment means explicit unverified status and recorded blocker, not a pass.
 
 ## 17. DT0–DT7: Native DevTools observation, input and visual verification convergence
 
-**Decision:** accepted implementation direction; not an implementation or verification claim. DT batches refine R0–R7 rather than superseding unrelated work or adding another architecture. R0/DT0 reconcile contracts; R1/DT1–DT3 establish trustworthy evidence; R5/DT4–DT5 improve inspection; R3/DT5 improves workload and transport efficiency; R4/R6/DT6–DT7 reuse stress, intervention, Recording/Replay and durable test capabilities. R2 authorized live development remains in force. The Catalog is status authority.
+**Decision:** accepted implementation direction; not an implementation or verification claim. DT batches refine R0–R7 rather than superseding unrelated work or adding another architecture. R0/DT0 reconcile contracts; R1/DT1–DT3 establish trustworthy evidence; R5/DT4–DT5 improve inspection; R3/DT5 improves workload and transport efficiency; R4/R6/DT6–DT7 reuse stress, intervention, Recording/Replay and durable test capabilities. R2 authorized live development remains in force. The Catalog is status authority. Preserve the detailed R1.1–R1.10 regression order from section 16; DT work is its implementation detail, not a replacement or a reason to delay the next narrow R1.1 regression. DT0 freezes only shared contracts needed for each vertical slice. Full Inspector and all platform readback are not prerequisites.
 
 **Goal:** one running target supports inspect → locate → act or intervene → observe → assert → diagnose → repair → independently reproduce, without a mandatory OS input loop or restart for ordinary development. CLI, MCP, SDK and Scenario use the same Runtime, owner-thread execution, lease, receipts and Evidence Store. Prefer native GPUI capabilities and lowest-cost proof; third-party diagnostic/automation tools remain permitted and do not substitute for native verification.
 
@@ -323,7 +197,7 @@ R0 precedes implementation. R1 is the evidence foundation; R2/R3 may proceed tog
 - DT0.4 Align structured errors, capability reports, stage states and independent operation/scenario/evidence outcomes.
 - DT0.5 Derive/check Rust, JSON Schema, TS and actual MCP tool argument schemas from one authority; replace generic permissive method schemas and validate each operation. Authorized diagnostic JS remains available under the existing development boundary.
 - DT0.6 Large PNG/trace/snapshot payloads use Artifact references and paged or binary retrieval, not mandatory inline base64. Keep JSON control and artifact transport logically separate without requiring extra servers.
-- DT0.7 Replace obsolete internal fields, action strings, duplicate clients and execution paths together; do not retain compatibility aliases solely for historical code.
+- DT0.7 Replace obsolete internal fields, action strings, duplicate clients and execution paths together; do not retain compatibility aliases solely for historical code. Known regression: TS ScenarioStep.point is declared while Rust ScenarioStep has no point and run_scenario passes None to dispatch_ui_action (baseline 33973bd). Add a failing coordinate-only Scenario test, then replace these divergent fields/dispatch branches with the shared typed locator/action/sequence operation and run the same target/point/invalid-action/receipt cases through CLI, MCP, TS source + shipped index.mjs, Rust SDK and Scenario. No client or Scenario-specific executor and no silent point discard.
 - Gate: CLI/MCP/Rust+TS SDK/Scenario parity for arguments, errors, authorization, execution, evidence and receipts; round-trip and malformed-input tests; catalog/schema/link checks.
 
 ### DT1 — Coherent observation and bounded tree/query (R1/R5)
@@ -345,8 +219,8 @@ R0 precedes implementation. R1 is the evidence foundation; R2/R3 may proceed tog
 - DT2.6 Correlate input/dispatch/event/listener/flush/Scene/layout/frame with operation ID, actual monotonic time and event sequence.
 - DT2.7 Truthful per-stage receipts: pending, complete, failed, timed_out, unsupported/unavailable and not_required for genuinely inapplicable stages; a no-op may not create a Scene or frame. Unrelated frames and elapsed time are not causal proof. No physical presentation claim without measurement.
 - DT2.8 Move wait to Runtime event/revision/predicate/barrier service; deadline, cancellation, explicit retry and reconnect semantics; no fixed per-action sleeps or repeated full-tree polling.
-- DT2.9 Keyboard, focus, text insertion and supported IME semantics. DT2.10 Pointer move/down/up, click/double-click, hover, scroll and drag with actual Host listeners. A gesture is ordered, not interleaved with unrelated mutating input.
-- Gate: ID→point and explicit point hit the same control; covered target receives actual overlay event; blank points work; disabled/removed/stale/unlaid-out elements and unsupported actions fail honestly; no-op and async changes have accurate stage evidence; SDK, MCP and Scenario use identical executor. Use in-process GPUI tests and one live Host/Hermes slice; OS/device input is separate acceptance.
+- DT2.9 Keyboard, focus, text insertion and supported IME semantics. DT2.10 Pointer move/down/up, click/double-click, hover, scroll and drag with actual Host listeners. Validate GPUI click count and actual double-click callback, not merely two independent click calls; add explicit scroll_into_view (never implicit in click). Test anchors/offsets at actual hit boundaries, focus transitions, modifiers, Capture/Target/Bubble ordering where supported, and pointer capture beyond bounds, release/cancel/focus loss/node deletion. A gesture is ordered, not interleaved with unrelated mutating input. Disabled, covered or clipped controls with valid geometry remain valid real-input test targets; dispatch at the requested point and independently assert actual routing and absence of disallowed business effects. Reject stale/missing/unlaid-out/ambiguous locators explicitly; do not treat disabled as a blanket pre-dispatch rejection.
+- Gate: ID→point and explicit point hit the same control; covered target receives actual overlay event; blank points work; disabled/covered/clipped targets with valid points are dispatched and their true behavior independently asserted; removed/stale/unlaid-out/ambiguous locators and unsupported actions fail honestly; no-op and async changes have accurate stage evidence; SDK, MCP and Scenario use identical executor. Use in-process GPUI tests and one live Host/Hermes slice; OS/device input is separate acceptance.
 
 ### DT3 — Frame capture and Golden (R1/R5)
 
@@ -360,9 +234,9 @@ R0 precedes implementation. R1 is the evidence foundation; R2/R3 may proceed tog
 
 ### DT4 — Deep UI Inspector (R5)
 
-- DT4.1–DT4.3 Solid 2.0 component ownership tree and source locations mapped to real Scene nodes; verify compiler/adapter instrumentation feasibility. Handle zero/many Host nodes, fragments, loops, portals and conditional instances; source/build/module revision identity. No fake source links or forced 1:1 mappings.
+- DT4.1–DT4.3 Solid 2.0 component ownership tree and source locations mapped to real Scene nodes; verify compiler/adapter instrumentation feasibility. Bidirectional lookup: Scene/semantic/layout/presentation node → live Component instance → source file/line/column and source location/component → all matching live instances → all produced Scene nodes and rendered regions. Handle zero/many Host nodes, fragments, loops, portals and conditional instances; source/build/module revision identity. Explicit stale/ambiguous/unavailable mapping. No fake source links or forced 1:1 mappings.
 - DT4.4 Present effective animation/transform/opacity/clip state from the real Motion/Host. DT4.5 Show declared/resolved style and supported provenance; DT4.6 actual layout constraints, box model, content/viewport, clipping, scroll and overflow; do not recompute a second layout engine.
-- DT4.7 Point→actual hit-routing inspection, requested vs hit target; DT4.8 annotated screenshot and debug overlay generated separately from unmodified Golden pixels; DT4.9 semantic, geometry, containment/alignment, expected overlap and accessibility assertions. A clip or overlap is not automatically a defect.
+- DT4.7 Read-only point→actual GPUI hit-test inspection (hit candidates/order, known routing and occlusion, not a synthetic click; actual delivered events only from real input), requested vs hit target; DT4.8 annotated screenshot and Flex/Grid/Transform/Clip Path debug overlays generated from supported real layout/presentation data, separately from unmodified Golden pixels; DT4.9 semantic, geometry, containment/alignment, expected overlap and accessibility assertions. Expose ancestors and constraint source, Margin/Border/Padding/content, declared/effective style with source, Hover/Pressed/Focus/Disabled, Overlay/Portal/Surface logical owner versus visual parent, unsupported property value/source/reason. Do not manufacture layout/debug metrics that the backend cannot expose. A clip or overlap is not automatically a defect.
 - Gate: deliberately break a UI style/layout; locate affected component/source and effective bounds from a coherent observation; show diagnostic plus visual/structural evidence and verify source repair. Keep source ownership overhead measurable and development-only where applicable.
 
 ### DT5 — Development efficiency and diagnostics (R3/R4/R5)
@@ -370,7 +244,7 @@ R0 precedes implementation. R1 is the evidence foundation; R2/R3 may proceed tog
 - DT5.1 Batch/sequence operations on existing Operation/Test Run/Scenario execution, each step inspectable and stoppable; preserve ordered receipts and configurable budgets. DT5.2 Reuse persistent connections, incremental/paged output and request/outcome recovery rather than reconnecting for each step.
 - DT5.3 Window resize/scale/safe-area/orientation and DT5.4 environment overrides (theme, locale, reduced motion, input/lifecycle) through existing Host/environment providers. Distinguish simulated values from physical device evidence; record intervention and restore scope.
 - DT5.5 Unified diagnostics projection over existing logs/trace/Scene/provider evidence with operation, source and node correlation; no second log system.
-- DT5.6 Stage latency, frame timing, queue, GC and other supported telemetry; DT5.7 resource and lifecycle counts (nodes, listeners, textures, images/fonts, memory) where measurable; report unsupported honestly and do not fabricate T4.
+- DT5.6 Stage latency, frame timing, queue, GC and other supported telemetry; snapshot → bounded frame/time recording → report → comparable baseline diff, with target/profile, real clock, instrumentation level, sample count/loss and p50/p95/p99 where available. DT5.7 resource and lifecycle counts (nodes, listeners, textures, images/fonts, memory) where measurable; repeated open/close and retained resource comparisons; report unsupported honestly and do not fabricate T4.
 - DT5.8 Low-cost flight recorder, deeper snapshots at explicit checkpoints/failures or profiling policy; budgets, paging/backpressure and loss accounting. DT5.9 Summary/detail/full Agent output and relevant references instead of full state every action.
 - Gate: fixed representative workload measures observation and operation overhead, batch step failure remains inspectable, responsive environment changes restore correctly, repeated open/close reveals leaked nodes/listeners/resources; use existing Mock/Fake/fixtures for spike/soak/concurrency/compound faults, real clock for performance.
 
@@ -399,8 +273,32 @@ Use existing Settings and UI Kit demonstration targets first, then relevant real
 | Deliberate UI bug | observe→locate→diagnose→repair→durable regression without needless full-flow reruns |
 | Six-target acceptance | capability matrix, backend-specific image evidence, physical OS input separately; no unsupported success claims |
 
-**First vertical slice (highest priority):** DT0 shared types → DT1 coherent rendered observation with bounded tree → DT2 actual GPUI click (ID and explicit point), invoke separation, honest receipt and Runtime wait → DT3.1–DT3.3 verified capture and one Golden comparison → Button/Dialog/changed-state diagnostic test. Run readback and Solid-source-map feasibility spikes early in parallel; do not block real input on a complete Inspector. Extend through DT4–DT6 only as concrete gates justify.
+**First vertical slice (highest priority):** DT0 shared types → DT1 coherent rendered observation with bounded tree → DT2 actual GPUI click (ID and explicit point), invoke separation, honest receipt and Runtime wait → DT3.1–DT3.3 verified capture plus the minimal DT3.5–DT3.7 baseline PNG/manifest, decoded pixel comparison and fixed reference profile (and the minimum DT3.8 assertion/report) → one repeatable Golden comparison → Button/Dialog/changed-state diagnostic test. Run readback and Solid-source-map feasibility spikes early in parallel; do not block real input on a complete Inspector. The feature dependency DAG describes full-feature verification, not a requirement to finish every dependency before a focused slice; use existing Test Run/Evidence/Frame/Scene capabilities and assert the narrow slice. DT3.4 component crop, full DT3.9 CI integration, animation and multi-backend coverage follow their own gates. Extend through DT4–DT6 only as concrete gates justify.
 
 **Source audit / replacement scope:** at main baseline 4269c453, the inspected native Host still exposes separate snapshot_scene/layout_bounds/frame_id reads, direct dispatch_ui_action, system screen capture and fixed client wait polling; the Runtime still marks later receipt stages complete based on a Host return, and MCP tool schemas are generic. These are implementation targets to reproduce and fix, not claims that all real GPUI behavior is absent. Re-audit the selected execution revision and each web/mobile HostDriver. Remove replaced direct-click fallback, rectangle-based routing, guessed completion, client-side wait implementations and unqualified default screen capture when the replacement is verified. Keep explicit framework.invoke, MotionDomain simulation and physical-device validation as distinct useful operations. Preserve existing R0–R7 development permissions and earlier evidence, and reassess expanded feature verification without rewriting historical results.
 
 **Definition of done:** focused tests, source-owned regression, validated schemas and all clients, catalog and generated index, required committed evidence, measured overhead and real capability report. Record any failed feasibility gate or platform-specific limitation; no speculative extra modules or stages after the agreed acceptance is met.
+
+### Public command roadmap (DT0 contract freeze)
+
+These are intended command families and example spellings, not current capability claims. Freeze actual typed request/response schemas and names in DT0 with the first consumer slice; use the same Runtime operations for MCP and Rust/TS SDK. Reuse existing command groups where equivalent. Do not build adapter-specific executors or duplicate commands. Commands that mutate target state use the existing Controller lease; observations and read-only queries do not dispatch input.
+
+| Family | Examples and acceptance behavior |
+|---|---|
+| Observation/tree (DT1) | `observe`; `tree --view semantic\|scene\|layout\|component\|presentation`; `tree --root account-form --depth 3`; `tree --diff obs-102`; `tree --interactive-only`. Bounded fields, filter, cursor/page, logical/rendered revision, explicit evicted base. |
+| Query (DT1/DT4) | `query --role button`; `query --point 320,168`; `query --component AccountForm`; query by source location, parent/child or public ID. Resolve in selected window/observation; point inspection is read-only. |
+| Inspector (DT4) | `inspect element save-button --ancestors`; source/style/layout/presentation views and Component instance expansion. Reverse source→instances→nodes; no fake or ambiguous mappings. |
+| Input (DT2/DT6) | `invoke save-button --action click` (framework.invoke); `act save-button --action click --anchor center --offset 5,0 --window main`; `act --point 320,168 --action click` (both host.input). Explicit scroll_into_view, keyboard, text, drag, scroll, gesture sequence; report actual input outcomes. |
+| Wait (DT2) | `wait --id save-button --state enabled`; `wait --operation op-123`; event/revision/frame/Motion/provider conditions and deadline; shared Runtime subscriptions. |
+| Capture/Golden (DT3/DT4/DT6) | `capture --window main --observation obs-104 --element save-button`; `capture --highlight save-button` (separate annotated image); region/output/capture-class options; `golden compare settings-page`, `golden diff settings-page`, `golden update settings-page` (explicit reviewed update). |
+| Environment (DT5) | `window resize --width 390 --height 844`; `environment set --locale zh-CN`; `environment set --appearance dark`; `environment set --reduce-motion true`. Scope, provenance, readback and cleanup. |
+| Perf (DT5) | `perf snapshot`; `perf record --frames 120`; `perf report`; `perf diff baseline.json`. Bounded record/stop, actual time/metrics/profile and resource deltas; compare equivalent workloads, report unsupported. |
+| Diagnostics (DT5) | `diagnostics --severity error`; `diagnostics --element save-button`; `diagnostics --operation op-123`. Existing logs/trace/Scene/provider evidence; source and node links. |
+| Batch (DT5) | `batch --file operations.json`; per-step identity/receipt, pause on failure, explicit cancellation, reconnect and outcome lookup; no blind retry. |
+| Debug-first test (DT6/DT7) | `test inspect run-103`; `test pause`, `test resume`, named checkpoint; reuse current test-run control and evidence; retain first failure, distinguish live resume from rebuilt/replayed attempt. |
+
+Global options for the selected target/window/generation, observation/frame, output detail and artifact format must be consistent, not a second protocol. Read-only historical observations cannot trigger current input unless explicitly re-resolved on the live target. No requirement to add a separate graphical DevTools application.
+
+### Implementation cross-check
+
+Before declaring DT0–DT7 complete, demonstrate all command families through their applicable shared Runtime clients, including actual failed-step propagation, coordinate-only Scenario, old-locator invalidation, actual disabled/occluded input behavior, read-only point inspection, source→live-instance reverse lookup, same-frame raw/annotated image, comparable perf diff, profile-matched Golden and first-failure evidence. Where a platform lacks a required primitive, report capability and test the unsupported result; do not claim the platform passed that feature.
