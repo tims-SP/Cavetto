@@ -10,7 +10,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
 - **Contracts:** 42
-- **Features:** 70 total — Development: `40` implemented, `27` in_progress, `3` not_started, `0` blocked | Verification: `40` verified, `27` partial, `3` not_verified, `0` regressed
+- **Features:** 70 total — Development: `41` implemented, `26` in_progress, `3` not_started, `0` blocked | Verification: `41` verified, `26` partial, `3` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -79,7 +79,7 @@ Fixtures, typed and dynamic dependencies and hooks, Scenario, Coverage, stress/s
 |---|---|---|---|---|---|---|---|---|
 | `FTR-TST-001` | Scoped Fixture Lifecycle | Fixtures & Dependency Overrides | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-002` | Typed Dependency Overrides & Fault Injection | Fixtures & Dependency Overrides | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-INP-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
-| `FTR-TST-003` | Registered Typed Hooks | Hooks & Navigation Control | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-003` | Registered Typed Hooks | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-004` | Application Route Provider | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `in_progress` | `partial` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
 | `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `in_progress` | `partial` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |

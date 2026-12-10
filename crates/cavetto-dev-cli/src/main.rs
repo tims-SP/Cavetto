@@ -292,6 +292,38 @@ enum Cmd {
         #[arg(long)]
         clear: bool,
     },
+    Stress {
+        #[arg(long, default_value_t = 2)]
+        workers: u64,
+        #[arg(long, default_value_t = 20)]
+        iterations: u64,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    Gesture {
+        kind: String, // tap | long_press | swipe | drag | scroll
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, default_value = "50,40")]
+        start: String,
+        #[arg(long)]
+        end: Option<String>,
+        #[arg(long, default_value_t = 4)]
+        steps: usize,
+    },
+    Fuzz {
+        #[arg(long, default_value_t = 1337)]
+        seed: u64,
+        #[arg(long, default_value_t = 20)]
+        steps: u64,
+    },
+    Shrink {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        failure_code: Option<String>,
+    },
+    Matrix,
     Trace {
         #[arg(long)]
         op: Option<String>,
@@ -1142,6 +1174,68 @@ fn run(cli: &Cli) -> Result<Value, String> {
             "dump" => rpc(&cli, "flight.dump", json!({})),
             other => Err(format!("unknown flight subcommand '{other}'")),
         },
+        Cmd::Stress {
+            workers,
+            iterations,
+            file,
+        } => {
+            let mut body = if let Some(p) = file {
+                let txt = fs::read_to_string(p).map_err(|e| format!("read '{}': {e}", p.display()))?;
+                serde_json::from_str::<Value>(&txt).map_err(|e| format!("parse '{}': {e}", p.display()))?
+            } else {
+                json!({})
+            };
+            if let Some(obj) = body.as_object_mut() {
+                obj.entry("workers").or_insert_with(|| json!(*workers));
+                obj.entry("iterations").or_insert_with(|| json!(*iterations));
+            }
+            rpc(&cli, "stress.run", body)
+        }
+        Cmd::Gesture {
+            kind,
+            id,
+            start,
+            end,
+            steps,
+        } => {
+            let parse_xy = |raw: &str| -> Result<[f32; 2], String> {
+                let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+                if parts.len() != 2 {
+                    return Err(format!("invalid point '{raw}', expected x,y"));
+                }
+                Ok([
+                    parts[0].parse::<f32>().map_err(|_| format!("bad x '{}'", parts[0]))?,
+                    parts[1].parse::<f32>().map_err(|_| format!("bad y '{}'", parts[1]))?,
+                ])
+            };
+            let s_pt = parse_xy(start)?;
+            let e_pt = end.as_deref().map(parse_xy).transpose()?;
+            rpc(
+                &cli,
+                "gesture.trajectory",
+                json!({
+                    "kind": kind,
+                    "target_id": id,
+                    "start": s_pt,
+                    "end": e_pt,
+                    "steps": steps,
+                }),
+            )
+        }
+        Cmd::Fuzz { seed, steps } => rpc(
+            &cli,
+            "fuzz.explore",
+            json!({ "seed": seed, "steps": steps }),
+        ),
+        Cmd::Shrink { file, failure_code } => {
+            let txt = fs::read_to_string(file).map_err(|e| format!("read '{}': {e}", file.display()))?;
+            let mut body: Value = serde_json::from_str(&txt).map_err(|e| format!("parse '{}': {e}", file.display()))?;
+            if let (Some(fc), Some(obj)) = (failure_code, body.as_object_mut()) {
+                obj.insert("failureCode".into(), json!(fc));
+            }
+            rpc(&cli, "replay.shrink", body)
+        }
+        Cmd::Matrix => rpc(&cli, "platform.matrix", json!({})),
         Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
             "targets" => rpc(&cli, "debug.targets.list", json!({})),
             "pause" => rpc(&cli, "debug.pause", json!({})),

@@ -2061,11 +2061,12 @@
       ],
       "verified_by": [
         "crates/cavetto-dev-runtime/src/test_control.rs",
+        "crates/cavetto-dev-runtime/src/stress_replay.rs",
         "crates/cavetto-dev-runtime/src/lib.rs",
         "tools/e2e/run-sdk-and-replay.mjs"
       ],
       "evidence": [
-        "cargo test -p cavetto-dev-runtime",
+        "cargo test -p cavetto-dev-runtime (slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap: stateful dev.fake + scriptedResponses; slice9_tier4_r4_r6_r7_stress_gesture_fuzz_shrink_and_matrix: R4 multi-worker compound fault stress & cleanup)",
         "node tools/e2e/run-sdk-and-replay.mjs"
       ],
       "platforms": "Opt-in development builds only; disabled in release binaries."
@@ -2079,12 +2080,13 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
-        "D4"
+        "D4",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -2110,7 +2112,7 @@
         "crates/cavetto-dev-runtime/src/lib.rs"
       ],
       "evidence": [
-        "cargo test -p cavetto-dev-runtime"
+        "cargo test -p cavetto-dev-runtime (dev.hook.install/list/remove target JS function wrapping & reload teardown in slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap)"
       ],
       "platforms": "Opt-in development builds only."
     },
@@ -3961,13 +3963,14 @@
       ],
       "verified_by": [
         "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/stress_replay.rs",
         "crates/cavetto-dev-host/src/lib.rs",
         "tests/ts/run-live-intervention-and-replay-e2e.ts",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "cargo test -p cavetto-dev-runtime -p cavetto-dev-host",
+        "cargo test -p cavetto-dev-runtime -p cavetto-dev-host (including slice9 ddmin replay.shrink & gesture.trajectory)",
         "python3 tools/e2e/run-web-chrome-e2e.py --framework redux --tls",
         "python3 tools/e2e/run-xvfb-e2e.py --framework redux --bundle dist/settings-redux.debug.js --tls"
       ],
@@ -4149,13 +4152,17 @@
       "verified_by": [
         "crates/cavetto-hermes-bridge/src/lib.rs",
         "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/sourcemap.rs",
+        "tools/build.mjs",
+        "renderers/solid.js",
         "tests/ts/run-live-intervention-and-replay-e2e.ts",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
         "L0-L4 verified end-to-end on BOTH Native Linux GPUI (--features scope-debug with pinned Hermes v99 HERMES_ENABLE_DEBUGGER=true archive + Xvfb E2E) AND Chrome WebGL2 WASM Worker (em++ hermes.wasm sha256:e9ae17e9 + BCProviderFromSrc eval_source + WebProxyHostDriver::debugger_eval_in_frame): paused-frame debug.eval_frame mutates local variables in-place, rejects const reassignment and stale expectedCodeRevision (REVISION_MISMATCH), and passes cargo test -p cavetto-hermes-bridge --features scope-debug (7/7), run-xvfb-e2e.py --expect-scope-debug, and run-web-chrome-e2e.py.",
-        "R1.8 safety verified in cargo test -p cavetto-dev-runtime (slice4_r1_8_through_r1_9_intervention_rollback_revoke_digest_and_ttl): sealed rollback_secrets for redacted fields, TTL auto-prune on list queries, and REVOKE_FAILED visibility on host remove failure."
+        "R1.8 safety verified in cargo test -p cavetto-dev-runtime (slice4_r1_8_through_r1_9_intervention_rollback_revoke_digest_and_ttl): sealed rollback_secrets for redacted fields, TTL auto-prune on list queries, and REVOKE_FAILED visibility on host remove failure.",
+        "R2 open dev JS eval/hooks/fakes/reload + DT4.1-4.3 Babel->esbuild chained .jsx sourcemaps & Solid 2.0 component ownership lookup verified in slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap."
       ],
       "platforms": "Interactive development capabilities are reported honestly per target/profile via session.capabilities (L4 debug.eval_frame active on scope-debug Native & debugger-enabled Web WASM Worker builds; UNSUPPORTED_CAPABILITY on vanilla builds)."
     },
@@ -4276,12 +4283,17 @@
       ],
       "verified_by": [
         "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-dev-runtime/src/jobs.rs",
+        "crates/cavetto-dev-runtime/src/diagnostics.rs",
+        "crates/cavetto-dev-runtime/src/stress_replay.rs",
         "packages/cavetto-test-sdk/src/index.ts",
         "tests/ts/run-live-intervention-and-replay-e2e.ts"
       ],
       "evidence": [
         "cargo test -p cavetto-dev-runtime (test.start/attempt/step/finish/pause/resume/abort preserving Attempt #1 failure evidence)",
-        "CavettoTestSdkClient.runDebugFirstTest verified on Native GPUI & Chrome WASM Worker"
+        "CavettoTestSdkClient.runDebugFirstTest verified on Native GPUI & Chrome WASM Worker",
+        "Tier 3 R3/DT5.1-5.2 & R5/DT4/DT5 verified in slice7 & slice8 (long jobs surviving transport timeout/reconnect, configurable budgets, operation.batch, cursor.*, paged artifacts, ui.inspect_node, ui.hit_test_inspect, capture.annotated, diagnostics.query, perf.* with t4=null, flight.*)",
+        "Tier 4 R4/R6/R7 verified in slice9 (stress.run compound faults, gesture.trajectory, seeded fuzz.explore, ddmin replay.shrink, and 6-platform L0-L4 platform.matrix)"
       ],
       "platforms": "Test definitions remain in language-native source-controlled suites. Test Run/Step support is declared per target; no embedded test runner or cross-platform claim is implied."
     },

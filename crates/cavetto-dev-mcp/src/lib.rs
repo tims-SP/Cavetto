@@ -193,6 +193,11 @@ pub fn mcp_tools_manifest() -> Value {
         ("flight.configure", "Configure bounded Flight Recorder ring buffer capacity/clear"),
         ("flight.status", "Inspect Flight Recorder ring usage and drop count"),
         ("flight.dump", "Persist Flight Recorder ring buffer as JSON Evidence artifact"),
+        ("stress.run", "Execute concurrent multi-worker load/stress/compound-fault workload through shared Runtime (Controller required)"),
+        ("gesture.trajectory", "Dispatch timestamped pointer/swipe/drag/long_press/scroll gesture sequence through real Host input (Controller required)"),
+        ("fuzz.explore", "Run seeded deterministic random action explorer over active UI targets capturing failing trace (Controller required)"),
+        ("replay.shrink", "Minimize failing step sequence via delta-debugging into smallest reproducible regression (Controller required)"),
+        ("platform.matrix", "Report 6-platform L0-L4 capability matrix and honest unsupported flags"),
     ];
     let defs: Vec<Value> = tools
         .into_iter()

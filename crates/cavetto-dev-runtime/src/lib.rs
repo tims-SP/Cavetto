@@ -10,6 +10,7 @@ pub mod recording;
 pub mod scenario;
 pub mod session;
 pub mod sourcemap;
+pub mod stress_replay;
 pub mod test_control;
 pub mod test_run;
 pub mod update;
@@ -27,6 +28,7 @@ pub use recording::*;
 pub use scenario::*;
 pub use session::*;
 pub use sourcemap::*;
+pub use stress_replay::*;
 pub use test_control::*;
 pub use test_run::*;
 pub use update::*;
@@ -4004,6 +4006,372 @@ impl DevRuntimeCore {
                 Ok(("dumped flight recorder artifact".into(), res, vec![]))
             }
 
+            // ── Tier 4 (P3) R4, R6/DT6, R7/DT7: Stress/Soak, Gestures, Shrinking, Fuzz & 6-Platform Matrix ──
+            "stress.run" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let workers = p.get("workers").and_then(Value::as_u64).unwrap_or(2).clamp(1, 32) as usize;
+                let iterations = p.get("iterations").and_then(Value::as_u64).unwrap_or(20).clamp(1, 10_000) as usize;
+                let steps = p
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_else(|| vec![json!({ "method": "ui.observe", "params": {} })]);
+                let capture_first_failure = p.get("captureFirstFailure").and_then(Value::as_bool).unwrap_or(true);
+                let rt_arc = self
+                    .self_weak
+                    .upgrade()
+                    .ok_or(("INTERNAL_ERROR", "runtime weak ref unavailable".into(), false))?;
+
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let mut fault_ports = Vec::new();
+                if let Some(faults) = p.get("compoundFaults").and_then(Value::as_array) {
+                    for (idx, f) in faults.iter().enumerate() {
+                        if let Some(port_id) = f.get("portId").and_then(Value::as_str) {
+                            let ov_id = format!("stress-flt-{idx}");
+                            let _ = self.test_control.install_override(
+                                &ctx,
+                                DependencyOverride {
+                                    port_id: port_id.to_string(),
+                                    provider_id: format!("stress:{port_id}"),
+                                    provider_kind: ProviderKind::Fake,
+                                    override_id: ov_id,
+                                    spied: true,
+                                    scope: "scenario".into(),
+                                    stub_response: None,
+                                    fault: Some(FaultRule {
+                                        profile_id: format!("stress-prof-{idx}"),
+                                        delay_ms: f.get("delayMs").and_then(Value::as_u64).unwrap_or(0),
+                                        remaining_failures: f.get("failures").and_then(Value::as_u64).unwrap_or(1) as u32,
+                                        error_code: f.get("errorCode").and_then(Value::as_str).unwrap_or("ESTRESS").into(),
+                                        error_message: f.get("errorMessage").and_then(Value::as_str).unwrap_or("injected stress fault").into(),
+                                    }),
+                                    call_count: 0,
+                                    handler_js: None,
+                                    fake_state: Value::Null,
+                                    scripted_responses: vec![],
+                                },
+                            );
+                            fault_ports.push(port_id.to_string());
+                        }
+                    }
+                }
+
+                let t0 = std::time::Instant::now();
+                let mut handles = Vec::with_capacity(workers);
+                for w in 0..workers {
+                    let rt_w = Arc::clone(&rt_arc);
+                    let steps_w = steps.clone();
+                    let principal_w = req.principal_id.clone();
+                    let lease_w = req.lease_epoch;
+                    let op_w = op_id.to_string();
+                    handles.push(std::thread::spawn(move || {
+                        let mut samples_ms = Vec::new();
+                        let mut total_ops = 0usize;
+                        let mut failures = 0usize;
+                        let mut first_fail: Option<Value> = None;
+                        for it in 0..iterations {
+                            for (si, st) in steps_w.iter().enumerate() {
+                                let method = st.get("method").and_then(Value::as_str).unwrap_or("ui.observe");
+                                let params = st.get("params").cloned().unwrap_or_else(|| json!({}));
+                                let s0 = std::time::Instant::now();
+                                let res = rt_w.handle_request(RuntimeRequest {
+                                    request_id: format!("{op_w}-w{w}-i{it}-s{si}"),
+                                    principal_id: principal_w.clone(),
+                                    lease_epoch: lease_w,
+                                    method: method.to_string(),
+                                    params,
+                                });
+                                let dt = s0.elapsed().as_secs_f64() * 1000.0;
+                                samples_ms.push(dt);
+                                total_ops += 1;
+                                if res.get("ok") != Some(&json!(true)) {
+                                    failures += 1;
+                                    if first_fail.is_none() && capture_first_failure {
+                                        first_fail = Some(json!({
+                                            "worker": w,
+                                            "iteration": it,
+                                            "stepIndex": si,
+                                            "method": method,
+                                            "error": res.get("error"),
+                                        }));
+                                    }
+                                }
+                            }
+                        }
+                        (samples_ms, total_ops, failures, first_fail)
+                    }));
+                }
+
+                let mut all_samples = Vec::new();
+                let mut total_ops = 0usize;
+                let mut failures = 0usize;
+                let mut first_failure: Option<Value> = None;
+                for h in handles {
+                    if let Ok((smp, ops, fails, ff)) = h.join() {
+                        all_samples.extend(smp);
+                        total_ops += ops;
+                        failures += fails;
+                        if first_failure.is_none() {
+                            first_failure = ff;
+                        }
+                    }
+                }
+                let elapsed_secs = t0.elapsed().as_secs_f64().max(0.000_001);
+                for fp in &fault_ports {
+                    let _ = self.test_control.remove_override(&ctx, fp);
+                }
+                let coh = self.host.coherent_observation();
+                let stats = self.host.render_stats().unwrap_or_else(|_| json!({}));
+                let recovery_perf = self
+                    .diagnostics
+                    .capture_perf_snapshot(&coh.rendered_scene, &coh.bounds, stats, &all_samples);
+                Ok((
+                    format!(
+                        "stress finished: {} ops ({} workers), failures={}, throughput={:.1} ops/s",
+                        total_ops,
+                        workers,
+                        failures,
+                        (total_ops as f64) / elapsed_secs
+                    ),
+                    json!({
+                        "workers": workers,
+                        "iterations": iterations,
+                        "totalOps": total_ops,
+                        "failures": failures,
+                        "throughputOpsPerSec": (total_ops as f64) / elapsed_secs,
+                        "elapsedMs": elapsed_secs * 1000.0,
+                        "firstFailure": first_failure,
+                        "compoundFaultsCleaned": fault_ports,
+                        "recoverySnapshot": recovery_perf,
+                        "t4_gpu_present_latency_ms": Value::Null,
+                    }),
+                    vec![],
+                ))
+            }
+            "gesture.trajectory" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let spec: GestureStepSpec = serde_json::from_value(p.clone())
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid gesture spec: {e}"), false))?;
+                if spec.kind == "pinch" || spec.kind == "multitouch" {
+                    return Err((
+                        "UNSUPPORTED_CAPABILITY",
+                        format!("gesture '{}' multitouch is unsupported on current desktop/headless GPUI target", spec.kind),
+                        false,
+                    ));
+                }
+                let steps = expand_gesture_steps(&spec);
+                let mut receipts = Vec::with_capacity(steps.len());
+                let step_sleep = if spec.duration_ms > 0 && steps.len() > 1 {
+                    spec.duration_ms / (steps.len() as u64)
+                } else {
+                    0
+                };
+                for (idx, (kind, payload)) in steps.into_iter().enumerate() {
+                    if step_sleep > 0 && idx > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(step_sleep));
+                    }
+                    let req_in = HostInputRequest {
+                        action: kind.clone(),
+                        target_id: payload.get("targetId").and_then(Value::as_str).map(str::to_string),
+                        point: payload.get("point").and_then(Value::as_array).and_then(|a| {
+                            Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32])
+                        }),
+                        anchor: InputAnchor::Center,
+                        offset: None,
+                        value: payload.get("value").cloned(),
+                        click_count: None,
+                        modifiers: None,
+                        scroll_delta: None,
+                        allow_ambiguous: true,
+                    };
+                    let out = self.host.dispatch_host_input(&req_in)
+                        .map_err(|e| ("GESTURE_FAILED", e, false))?;
+                    receipts.push(json!({
+                        "stepIndex": idx,
+                        "kind": kind,
+                        "frameId": out.frame_id,
+                        "sceneRevision": out.scene_revision,
+                        "monotonicNs": out.monotonic_ns,
+                    }));
+                }
+                if self.recording.is_recording() {
+                    let ctx = s.execution_context(Some(op_id.to_string()));
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::HostInput,
+                        ReplayPolicy::Deterministic,
+                        "agent",
+                        Some(json!({ "gesture": spec.kind })),
+                        json!({ "op": "gesture.trajectory", "spec": spec }),
+                        None,
+                        None,
+                    );
+                }
+                Ok((
+                    format!("dispatched {} gesture trajectory steps ({})", receipts.len(), spec.kind),
+                    json!({
+                        "gesture": spec.kind,
+                        "stepCount": receipts.len(),
+                        "multitouchSupported": false,
+                        "receipts": receipts,
+                    }),
+                    vec![],
+                ))
+            }
+            "fuzz.explore" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let seed = p.get("seed").and_then(Value::as_u64).unwrap_or(0x5EED_CAFE);
+                let steps_count = p.get("steps").and_then(Value::as_u64).unwrap_or(20).clamp(1, 500) as usize;
+                let coh = self.host.coherent_observation();
+                let target_ids: Vec<String> = p
+                    .get("targetIds")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .unwrap_or_else(|| {
+                        coh.rendered_scene
+                            .nodes()
+                            .values()
+                            .filter_map(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs))
+                            .collect()
+                    });
+                let mut prng = SeededPrng::new(seed);
+                let mut trace = Vec::new();
+                let mut first_failure: Option<Value> = None;
+                for idx in 0..steps_count {
+                    let tid = if target_ids.is_empty() {
+                        None
+                    } else {
+                        Some(target_ids[prng.choose_idx(target_ids.len())].clone())
+                    };
+                    let step_req = if let Some(ref target) = tid {
+                        json!({ "method": "host.input", "params": { "action": "click", "targetId": target } })
+                    } else {
+                        json!({ "method": "ui.observe", "params": {} })
+                    };
+                    let res = self.handle_request(RuntimeRequest {
+                        request_id: format!("{op_id}-fuzz-{idx}"),
+                        principal_id: req.principal_id.clone(),
+                        lease_epoch: req.lease_epoch,
+                        method: step_req["method"].as_str().unwrap().to_string(),
+                        params: step_req["params"].clone(),
+                    });
+                    trace.push(step_req.clone());
+                    if res.get("ok") != Some(&json!(true)) {
+                        first_failure = Some(json!({
+                            "stepIndex": idx,
+                            "step": step_req,
+                            "error": res.get("error"),
+                        }));
+                        break;
+                    }
+                }
+                Ok((
+                    format!("fuzz explored {} steps with seed {seed}", trace.len()),
+                    json!({
+                        "seed": seed,
+                        "executedSteps": trace.len(),
+                        "trace": trace,
+                        "firstFailure": first_failure,
+                    }),
+                    vec![],
+                ))
+            }
+            "replay.shrink" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let steps = p
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .ok_or(("INVALID_ARGUMENT", "missing steps array".into(), false))?;
+                let failure_code = p.get("failureCode").and_then(Value::as_str).map(str::to_string);
+                let require_all = p.get("requireMethod").and_then(Value::as_str).map(str::to_string);
+                let (minimal, evals) = ddmin_shrink(steps, |cand| {
+                    if let Some(ref req_m) = require_all {
+                        return cand.iter().any(|s| s.get("method").and_then(Value::as_str) == Some(req_m.as_str()));
+                    }
+                    for (idx, st) in cand.iter().enumerate() {
+                        let method = st.get("method").and_then(Value::as_str).unwrap_or("");
+                        let params = st.get("params").cloned().unwrap_or_else(|| json!({}));
+                        let res = self.handle_request(RuntimeRequest {
+                            request_id: format!("{op_id}-sh-{idx}"),
+                            principal_id: req.principal_id.clone(),
+                            lease_epoch: req.lease_epoch,
+                            method: method.to_string(),
+                            params,
+                        });
+                        if res.get("ok") != Some(&json!(true)) {
+                            if let Some(ref expected_code) = failure_code {
+                                if res["error"]["code"].as_str() == Some(expected_code.as_str()) {
+                                    return true;
+                                }
+                            } else {
+                                return true;
+                            }
+                        }
+                    }
+                    false
+                });
+                Ok((
+                    format!("shrunk {} steps -> {} steps in {} oracle evaluations", steps.len(), minimal.len(), evals),
+                    json!({
+                        "originalLength": steps.len(),
+                        "minimalLength": minimal.len(),
+                        "evaluations": evals,
+                        "minimalSteps": minimal,
+                    }),
+                    vec![],
+                ))
+            }
+            "platform.matrix" => {
+                let sess = self.session.lock().clone();
+                let desc = self.host.target_descriptor();
+                let current_os = std::env::consts::OS;
+                let has_offscreen_render = cfg!(any(target_os = "linux", target_os = "macos", target_os = "windows"));
+                let matrix = json!({
+                    "activeTarget": {
+                        "os": current_os,
+                        "arch": std::env::consts::ARCH,
+                        "framework": sess.framework,
+                        "buildProfile": sess.build_profile,
+                        "l0_l4_tiers": {
+                            "L0_observation_trace": true,
+                            "L1_typed_intervention": true,
+                            "L2_eval_hooks_fakes": true,
+                            "L3_breakpoint_pause": desc.scope_debug_supported,
+                            "L4_paused_frame_eval": desc.scope_debug_supported && desc.source_breakpoints_supported,
+                        },
+                        "gpuRenderer": self.host.gpu_renderer_name(),
+                        "t4_gpu_present_latency_ms": Value::Null,
+                    },
+                    "platforms": [
+                        { "platform": "linux", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "linux", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "linux", "multitouch": false },
+                        { "platform": "macos", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "macos", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "macos", "multitouch": false },
+                        { "platform": "windows", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "windows", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "windows", "multitouch": false },
+                        { "platform": "web", "hostInput": true, "offscreenRender": "canvas_readback", "windowCapture": "canvas_readback", "l4Eval": "wasm_scope_debug", "multitouch": false },
+                        { "platform": "ios", "hostInput": true, "offscreenRender": "host_xcuitest", "windowCapture": true, "l4Eval": false, "multitouch": "platform_delegated" },
+                        { "platform": "android", "hostInput": true, "offscreenRender": "host_adb", "windowCapture": true, "l4Eval": false, "multitouch": "platform_delegated" }
+                    ]
+                });
+                Ok(("6-platform L0-L4 capability acceptance matrix".into(), matrix, vec![]))
+            }
+
             other => Err(("METHOD_NOT_FOUND", format!("unknown runtime method '{other}'"), false)),
         }
     }
@@ -7403,7 +7771,7 @@ mod tests {
             principal_id: "s8-agent".into(),
             lease_epoch: Some(epoch),
             method: "host.input".into(),
-            params: json!({ "kind": "click", "targetId": "save-btn" }),
+            params: json!({ "action": "click", "targetId": "save-btn" }),
         });
         let p_stop = rt.handle_request(RuntimeRequest {
             request_id: "s8-pstop".into(),
@@ -7443,6 +7811,123 @@ mod tests {
         });
         assert_eq!(fl_dump["ok"], true);
         assert!(fl_dump["data"]["count"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn slice9_tier4_r4_r6_r7_stress_gesture_fuzz_shrink_and_matrix() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s9", "solid", "debug");
+        let host = Arc::new(MockHost::new(true));
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host);
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s9-lease".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. R4 multi-worker stress run + compound faults + clean recovery + null T4
+        let st = rt.handle_request(RuntimeRequest {
+            request_id: "s9-stress".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "stress.run".into(),
+            params: json!({
+                "workers": 3,
+                "iterations": 8,
+                "compoundFaults": [{ "portId": "sync.port", "failures": 2, "errorCode": "EFAULT" }],
+                "steps": [
+                    { "method": "ui.observe", "params": {} },
+                    { "method": "host.input", "params": { "action": "click", "targetId": "save-btn" } }
+                ]
+            }),
+        });
+        assert_eq!(st["ok"], true, "stress.run failed: {st:?}");
+        assert_eq!(st["data"]["totalOps"], 48);
+        assert_eq!(st["data"]["failures"], 0);
+        assert_eq!(st["data"]["t4_gpu_present_latency_ms"], Value::Null);
+        assert!(rt.test_control.overrides().is_empty(), "compound fault override must be cleaned after stress run");
+
+        // 2. DT6 gesture.trajectory (swipe supported, pinch honestly unsupported)
+        let gest = rt.handle_request(RuntimeRequest {
+            request_id: "s9-gest".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "gesture.trajectory".into(),
+            params: json!({
+                "kind": "swipe",
+                "targetId": "save-btn",
+                "start": [30.0, 35.0],
+                "end": [110.0, 35.0],
+                "steps": 3
+            }),
+        });
+        assert_eq!(gest["ok"], true, "gesture.trajectory failed: {gest:?}");
+        assert_eq!(gest["data"]["stepCount"], 4);
+        assert_eq!(gest["data"]["multitouchSupported"], false);
+
+        let pinch = rt.handle_request(RuntimeRequest {
+            request_id: "s9-pinch".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "gesture.trajectory".into(),
+            params: json!({
+                "kind": "pinch",
+                "start": [30.0, 35.0],
+                "steps": 2
+            }),
+        });
+        assert_eq!(pinch["ok"], false);
+        assert_eq!(pinch["error"]["code"], "UNSUPPORTED_CAPABILITY");
+
+        // 3. R6.4 Seeded deterministic fuzz exploration + R6.3 replay.shrink counterexample minimization
+        let fuzz = rt.handle_request(RuntimeRequest {
+            request_id: "s9-fuzz".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "fuzz.explore".into(),
+            params: json!({ "seed": 2026, "steps": 6, "targetIds": ["save-btn"] }),
+        });
+        assert_eq!(fuzz["ok"], true);
+        assert_eq!(fuzz["data"]["executedSteps"], 6);
+
+        let shrunk = rt.handle_request(RuntimeRequest {
+            request_id: "s9-shrink".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.shrink".into(),
+            params: json!({
+                "failureCode": "METHOD_NOT_FOUND",
+                "steps": [
+                    { "method": "ui.observe", "params": {} },
+                    { "method": "ui.observe", "params": {} },
+                    { "method": "bad.failing.step", "params": {} },
+                    { "method": "ui.observe", "params": {} },
+                ]
+            }),
+        });
+        assert_eq!(shrunk["ok"], true);
+        assert_eq!(shrunk["data"]["minimalLength"], 1);
+        assert_eq!(shrunk["data"]["minimalSteps"][0]["method"], "bad.failing.step");
+
+        // 4. R7 / DT7 6-Platform L0-L4 Capability Acceptance Matrix
+        let mat = rt.handle_request(RuntimeRequest {
+            request_id: "s9-mat".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: None,
+            method: "platform.matrix".into(),
+            params: json!({}),
+        });
+        assert_eq!(mat["ok"], true);
+        assert_eq!(mat["data"]["activeTarget"]["t4_gpu_present_latency_ms"], Value::Null);
+        assert_eq!(mat["data"]["platforms"].as_array().unwrap().len(), 6);
     }
 }
 
