@@ -95,6 +95,12 @@ The test report must identify every intervention that could affect the outcome.
 - Avoid overfitting to incidental layout, internal object ordering or timing that is not part of the product contract.
 - Every test has bounded timeouts, explicit cleanup and a stable name/ID.
 
+### 4.5 Stress and compound-failure tests
+
+**Test Control is also a load/stress/soak and fault-combination facility.** Reuse Fixture, Stub, Mock, Fake, Spy, Fault Injection, Clock/Scheduler Control, real Host input, Scenario and Test SDK to generate high-volume data and operations, concurrent requests, bursts, sustained load, resource pressure and complex interleaved failures/recovery. Drive the actual system under test; keep dependency substitutions explicit and separately measure workload-generator overhead. Increase load until a declared capacity/latency/resource/error/recovery limit is observed, not merely until a fixed script passes. Preserve seeds, workload profile, actual offered and completed throughput, concurrency, latency distributions, frame/jank metrics, memory/resource trends, queue/backpressure, dropped evidence and first-failure Trace/Recording/artifacts. Correlate the first failure with the real operation/task/state/frame and retain a minimized durable regression when possible. Report synthetic-dependency and real-service measurements separately; never claim a fake dependency measures real service or physical display performance. Use configurable budgets, cancellation and isolated test data; no uncontrolled load on external services.
+
+The load driver may use authorized development JavaScript or the existing Test SDK/Scenario/Host input operations. Identify which layer is exercised: direct business/Scene operations do not prove real GUI input. For performance measurements distinguish baseline, instrumentation and load-generation costs; preserve actual samples and missing data. Use focused lower-layer load tests and representative real-Host workloads rather than forcing every high-volume operation through OS automation.
+
 ## 5. Debug-first execution rules
 
 1. Attach every live GUI test to a Development Session and create an identifiable Test Run.

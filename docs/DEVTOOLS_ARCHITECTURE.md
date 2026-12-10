@@ -231,7 +231,7 @@ Core services:
 
 The Development Runtime services are part of this same Rust control boundary, not a second runtime. Their detailed data model, safety rules and acceptance gates are defined in [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md).
 
-It does not expose arbitrary Rust closures, arbitrary JavaScript evaluation, arbitrary JSI execution or shell access.
+The authorized Development Session exposes target-application JavaScript evaluation and live diagnostic mutation as specified in AGENTS.md and DEV_RUNTIME_DESIGN.md. Raw native pointers, arbitrary Rust closures and OS shell access are not part of this permission.
 
 ## 7. Dynamic Agent interaction
 
@@ -306,7 +306,7 @@ A one-off successful Agent operation is not a stable regression. Exploration ord
 - Development runtime is opt-in and disabled in production builds by default.
 - Local endpoint binds only to loopback and requires a random per-session token.
 - Operations have deadlines, cancellation and bounded payloads.
-- No arbitrary JS evaluation, arbitrary Rust closure invocation or shell/filesystem access through GUI MCP.
+- Authorized Controllers may evaluate JavaScript and edit the selected live target in explicitly enabled development sessions; no raw native invocation, OS shell/filesystem access or production exposure is implied.
 - Traces redact configured secrets and avoid capturing unrelated desktop content.
 
 ## 12. Non-goals
@@ -381,7 +381,7 @@ Its scope includes:
 - independent Operation Status, Scenario Outcome and Evidence Status, so completed operations cannot be mistaken for passed tests;
 - equivalent capabilities through CLI, MCP and Test SDK adapters over one versioned protocol.
 
-Inspection is read-only by default. Fixture preparation, dependency replacement and real UI actions remain separate operations with explicit provenance. The runtime does not expose generic application-state writes or arbitrary JavaScript/Rust execution.
+Inspection is read-only by default. Fixture preparation, dependency replacement, exploratory JavaScript execution, live state edits and real UI actions remain separate operations with explicit provenance.
 
 Local-variable debugging is a feasibility-gated Hermes extension. Debug metadata alone is not proof that active local values can be read. D0 in the implementation plan must validate the exact pinned Hermes fork before scope-debugger implementation is treated as committed.
 
@@ -413,4 +413,6 @@ The Agent-facing runtime is a **Live Development** environment first. A develope
 
 Tests are durable source-controlled code in native language test suites. The Test SDK is a client of the same Development Runtime and represents execution as Test Run/Step records. A failure must preserve its failing step and evidence before retry. These capabilities are normative in [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md) and specified in [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
 
-This does not permit arbitrary JavaScript evaluation or generic heap mutation. Module HMR is adapter-specific; Live Function Edit and Hermes local-variable writes are gated experiments, not baseline capabilities.
+Authorized development JavaScript evaluation, temporary function changes and variable writes are permitted; engine-specific operations must report actual support. Module HMR remains adapter-specific and verified Artifact activation is distinct from temporary experiments.
+
+**Test Control is also a load/stress/soak and fault-combination facility.** Reuse Fixture, Stub, Mock, Fake, Spy, Fault Injection, Clock/Scheduler Control, real Host input, Scenario and Test SDK to generate high-volume data and operations, concurrent requests, bursts, sustained load, resource pressure and complex interleaved failures/recovery. Drive the actual system under test; keep dependency substitutions explicit and separately measure workload-generator overhead. Increase load until a declared capacity/latency/resource/error/recovery limit is observed, not merely until a fixed script passes. Preserve seeds, workload profile, actual offered and completed throughput, concurrency, latency distributions, frame/jank metrics, memory/resource trends, queue/backpressure, dropped evidence and first-failure Trace/Recording/artifacts. Correlate the first failure with the real operation/task/state/frame and retain a minimized durable regression when possible. Report synthetic-dependency and real-service measurements separately; never claim a fake dependency measures real service or physical display performance. Use configurable budgets, cancellation and isolated test data; no uncontrolled load on external services.

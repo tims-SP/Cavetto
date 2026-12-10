@@ -24,6 +24,10 @@ Cavetto Runtime provides a unified, deterministic Hermes execution substrate acr
 - Any `DOM-ECO` package manager, plugin system, or DevTools / Dev Runtime RPC endpoint (`cavetto-dev-runtime` / `cavetto-dev-mcp`).
 - Any upstream modification to `facebook/hermes`.
 
+### 1.1 Trusted development execution
+
+An explicitly enabled, authenticated Development Session grants its authorized Controller/Owner full target-application JavaScript execution (including host eval_source and paused-frame evaluation), variable/state mutation, temporary function/code changes, and diagnostic experiments supported by the actual engine. Do not require every experiment to be pre-registered or typed at the application level. Keep the transport, target/session authorization, owner-thread execution, resource accounting, provenance and honest results explicit. This is a trusted development-only capability, not a production application API, not an Observer capability, and not authorization for another app or unrelated OS resources. Ordinary application execution remains HBC-first; the isolated EvalWorker remains isolated. The DevTools control plane owns authorization and receipts; this does not change normal production SceneRuntime loading, JS-internal eval defaults or isolated EvalWorker bindings. Host-controlled evaluation of the actual selected SceneRuntime is permitted in an explicitly enabled development session, because isolated workers cannot inspect or mutate that live application's state. Do not silently reroute such requests to an isolated VM or claim that this feature is verified without platform evidence.
+
 ## 2. Runtime Topology & Two-Tier Isolation
 
 Cavetto Runtime separates **UI/Scene execution** from **isolated dynamic eval execution**:

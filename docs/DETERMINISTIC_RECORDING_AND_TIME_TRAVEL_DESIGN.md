@@ -69,7 +69,7 @@ Recording and Replay are logical services inside the existing Cavetto Dev Runtim
 
 A Replay Target is an execution target managed by the same Dev Runtime and protocol. It may use a fresh Hermes VM and an isolated Host/Scene instance, but it does not own a separate Session/Lease system, inspector, trace store, or test engine.
 
-The external Agent remains the planner. The Runtime exposes deterministic, bounded operations and never autonomously edits application source or executes arbitrary Agent-provided code.
+The external Agent remains the planner. The Runtime exposes deterministic operations and may execute authorized Agent-provided JavaScript in an explicit Development Session. Record such execution as an intervention with its actual replay policy; do not claim deterministic replay for arbitrary code. The Runtime never autonomously edits application source.
 
 ## 4. Recording architecture
 

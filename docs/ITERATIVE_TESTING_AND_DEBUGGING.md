@@ -127,7 +127,7 @@ Every override is session/scenario scoped and records its target, profile, call 
 
 ### 5.3 Hooks
 
-Only pre-registered, typed hooks are available. Initial families are Lifecycle, Observability and Intervention. The runtime exposes their declared parameters and invocation history; it does not accept arbitrary JavaScript or Rust code from the client.
+Registered typed hooks remain the repeatable Test Control path. Initial families are Lifecycle, Observability and Intervention. Authorized development JavaScript may additionally create temporary diagnostic hooks; record their provenance and results.
 
 ### 5.4 State mutation boundary
 
@@ -262,7 +262,7 @@ A real remote debug session needs an interactive paused state, not just a copied
 
 The Agent has an Observer role by default. Pause/step/breakpoint control requires an explicit Debug Controller lease; Session Owner can grant/revoke it. One controller owns execution control at a time. Pause-scoped handles expire on resume or app-generation change. A target-owned pause lease/watchdog resumes safely after the permitted disconnect grace period, so network loss cannot freeze the app indefinitely. Remote requests never call runtime-thread-only Hermes APIs directly; the C++ adapter and Hermes owner thread process typed commands.
 
-The remote debugging contract excludes arbitrary expression evaluation, local-variable writes, shell access, filesystem access, unrestricted heap dumps and public relay infrastructure. Its current implementation/verification status is tracked by `FTR-IFC-003` in docs/product/catalog.json; consult that record and its source/tests rather than inferring status from this operating guide.
+The remote debugging contract permits authorized development expression evaluation and supported variable writes. It excludes raw native access, OS shell/filesystem control, unrestricted heap dumps and public relay infrastructure. Its current implementation/verification status is tracked by `FTR-IFC-003` in docs/product/catalog.json; consult that record and its source/tests rather than inferring status from this operating guide.
 
 ## 10. Current repository capabilities and honest limits
 
@@ -385,12 +385,12 @@ An incomplete Recording may still provide diagnostic value, but it must never be
 7. Promote a discovered defect to a Scenario from an independent initial state.
 8. Mark coverage evidenced only after required assertions pass and evidence commits.
 
-The external Agent chooses the next behavior to test. The CLI and Runtime provide deterministic queries and operations; no autonomous Agent or arbitrary code execution is embedded in the Dev Runtime.
+The external Agent chooses the next behavior to test. CLI and Runtime provide deterministic operations and authorized development JavaScript execution; no autonomous Agent is embedded in the Dev Runtime.
 
 ## 11. Debug-First Tests and Live Development
 
-Live debugging does not require a Scenario or Test Run. Attach to the current Development Session, inspect the actual running application, use Hermes Debugger/Inspector/Trace, and apply only typed, scoped Runtime Interventions with provenance. Fixture/Mock/Fake/Fault operations are available to both interactive debugging and Test Runs; their results must remain distinguishable from real user input and external service behavior.
+Live debugging does not require a Scenario or Test Run. Attach to the current Development Session, inspect the actual running application, use Hermes Debugger/Inspector/Trace, and apply typed interventions or authorized development JavaScript with provenance. Fixture/Mock/Fake/Fault operations are available for interactive debugging, stress/soak and Test Runs; their results must remain distinguishable from real user input and external service behavior.
 
 When an exploratory session discovers a regression, preserve its Trace/Recording and reduce it into a source-controlled test under the owning native test suite. A long GUI test must be split into named, inspectable steps with explicit preconditions, barriers, independent assertions and cleanup. The first failure is captured before a retry; each retry is a distinct attempt. Use the [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md) as the normative checklist.
 
-For code updates, distinguish Full Reload (new App Generation) from Framework Refresh/Module HMR (new Code/Module Revision only when adapter semantics are proven). Do not use arbitrary source evaluation or assume application state survives a module update. See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
+For code updates, distinguish Full Reload (new App Generation) from Framework Refresh/Module HMR (new Code/Module Revision only when adapter semantics are proven). Authorized source evaluation and temporary changes are allowed for diagnosis, not proof of verified Artifact activation or state preservation. See [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).

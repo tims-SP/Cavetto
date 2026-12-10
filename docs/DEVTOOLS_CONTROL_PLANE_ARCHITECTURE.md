@@ -78,7 +78,7 @@ The following are explicit boundaries:
 - The Preview Input surface is not an arbitrary remote-webpage loader.
 - Agent Dev Control does not become a file manager, source editor, Git client, workspace manager, or general shell.
 - Agents continue to use their normal authorized development tools to edit source code and invoke the project's build tooling.
-- The Dev Runtime accepts a bounded Artifact reference for application activation; it does not accept arbitrary filesystem paths, shell commands, or unrestricted JavaScript evaluation.
+- Verified Artifact activation accepts an Artifact reference. Authorized development source evaluation and temporary edits are separate operations; arbitrary OS filesystem paths or shell commands are not part of this permission.
 
 No Workspace Manager or temporary/associated Workspace modes are introduced.
 
@@ -458,7 +458,7 @@ Inspection remains read-only by default:
 - Getters and Proxy traps are not executed by default.
 - Unsupported, unavailable, redacted, out-of-scope, optimized-out, and not-captured values remain distinct.
 
-No general-purpose heap dump, arbitrary JSI call, arbitrary object setter, or unrestricted JavaScript evaluation is introduced.
+Authorized development JavaScript evaluation and live diagnostic edits are allowed; raw JSI pointers, arbitrary native object setters and unrestricted heap dumps are not implied.
 
 ### 8.3 Scope debugging
 
@@ -692,7 +692,7 @@ Every mutating or state-changing operation is authorized against the authenticat
 
 The protocol must not expose:
 
-- Arbitrary JavaScript eval or arbitrary paused-VM evaluation.
+- Production/unauthenticated JavaScript eval or paused-VM evaluation. Authorized development Controllers may execute both.
 - Arbitrary JSI/Rust function invocation.
 - Unrestricted heap serialization or generic application-state setters.
 - Arbitrary filesystem access, shell execution, or process spawning.
@@ -813,7 +813,7 @@ The integrated control plane is acceptable when:
 - A project/workspace/file manager or source-code editor.
 - An arbitrary external webpage embedder.
 - A replacement for the project's build toolchain.
-- Arbitrary JS/JSI/Rust evaluation, Shell, or unrestricted filesystem control.
+- Arbitrary native JSI/Rust invocation, Shell, or unrestricted OS filesystem control; authorized development JavaScript is explicitly permitted.
 - Third-party framework DevTools, CDP, Playwright, WebDriver, Selenium, or Appium.
 - A Motion-only trace bus or database.
 - Per-frame RPC/Hermes callbacks.
@@ -891,7 +891,7 @@ Coverage dimensions remain separate: source, behavior, state transition, interac
 
 Property/model-based testing, Mutation Testing, pairwise/N-wise combinations and differential testing run in the appropriate language-native test/CI layer. They consume the Test SDK and Runtime where a live application target is necessary. The Dev Runtime does not embed fast-check, StrykerJS or PICT.
 
-External Agents can query concrete uncovered behaviors and choose tests. They do not submit arbitrary code to the Runtime or delegate uncontrolled planning to an embedded autonomous Agent.
+External Agents can query concrete uncovered behaviors, execute authorized diagnostic JavaScript and choose tests, including stress and compound-fault workloads. They do not delegate uncontrolled planning to an embedded autonomous Agent.
 
 ## 20. CLI Command Families
 

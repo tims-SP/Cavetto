@@ -203,7 +203,9 @@ Provide controlled dependency boundaries:
 
 Mocks replace declared dependencies, not the UI or framework behavior under test. Button input still goes through GPUI Host; framework state still changes through the framework's normal update path.
 
-State inspection is read-only by default. Initial state is established through fixtures; runtime state changes through real operations. Do not expose arbitrary mutation of application variables as a test-control shortcut.
+State inspection is read-only by default. Authorized development JavaScript/variable mutation is allowed for diagnostic exploration, load generation and test setup; it must retain intervention provenance and cannot substitute for the real behavior being asserted.
+
+Stress testing uses these same dependency controls and real Host paths; see the stress/compound-failure requirements in [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md) and [Test Coverage and Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md).
 
 Determinism is tiered:
 - D1 dependency determinism: fixed data, network, storage and random seed;
@@ -333,8 +335,8 @@ Scenario promotion starts with 20 consecutive successful replays in the same con
 
 - No replacement for framework-native unit/component test ecosystems.
 - No third-party DevTools, CDP, Playwright, Selenium or Appium product dependency.
-- No arbitrary JavaScript/Rust evaluation exposed to Agent.
-- No arbitrary application-state mutation as a test shortcut.
+- No production or unauthenticated evaluation; authorized development JavaScript execution is permitted. Arbitrary native Rust execution is not implied.
+- No reporting diagnostic state mutation as proof of the ordinary application transition.
 - No separate Test Runner / Inspector / Debugger engine.
 - No claim that screenshot or Scene commit alone proves full behavior.
 - No all-platform implementation before the first vertical slice.
