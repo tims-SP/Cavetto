@@ -104,33 +104,20 @@ def xdotool_click_target(
     cx = int(round(sx + match_bounds["x"] + match_bounds["width"] / 2.0))
     cy = int(round(sy + match_bounds["y"] + match_bounds["height"] / 2.0))
 
-    subprocess.run(
-        ["xdotool", "search", "--onlyvisible", "--name", "Cavetto|http", "windowactivate"],
-        env=display_env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
     subprocess.check_call(
         ["xdotool", "mousemove", "--sync", str(cx), str(cy)],
         env=display_env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    time.sleep(0.08)
+    time.sleep(0.18)
     subprocess.check_call(
-        ["xdotool", "mousedown", "1"],
+        ["xdotool", "click", "1"],
         env=display_env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    time.sleep(0.04)
-    subprocess.check_call(
-        ["xdotool", "mouseup", "1"],
-        env=display_env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    time.sleep(0.12)
     return {"target_id": target_id, "click_xy": [cx, cy], "bounds": match_bounds}
 
 
