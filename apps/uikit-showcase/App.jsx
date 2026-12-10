@@ -172,14 +172,18 @@ export function UIKitShowcaseApp() {
         <Badge id="showcase-count-badge" variant="secondary">81/81</Badge>
       </TitleBar>
 
-      <row id="showcase-nav-row" gap={6} align="center">
-        <Button id="tab-base-btn" variant={section() === "base" ? "default" : "outline"} size="sm" onClick={() => setSection("base")}>Base & Inputs</Button>
-        <Button id="tab-collections-btn" variant={section() === "collections" ? "default" : "outline"} size="sm" onClick={() => setSection("collections")}>Collections & Data</Button>
-        <Button id="tab-overlays-btn" variant={section() === "overlays" ? "default" : "outline"} size="sm" onClick={() => setSection("overlays")}>Overlays (10)</Button>
-        <Button id="tab-desktop-btn" variant={section() === "desktop" ? "default" : "outline"} size="sm" onClick={() => setSection("desktop")}>Desktop & Mobile (10)</Button>
-        <Button id="tab-motion-btn" variant={section() === "motion" ? "default" : "outline"} size="sm" onClick={() => setSection("motion")}>Motion Lab (5)</Button>
-        <Button id="tab-compositor-btn" variant={section() === "compositor" ? "default" : "outline"} size="sm" onClick={() => setSection("compositor")}>Compositor (G2–G5)</Button>
-      </row>
+      <column id="showcase-nav-row" gap={6}>
+        <row gap={6} align="center">
+          <Button id="tab-base-btn" variant={section() === "base" ? "default" : "outline"} size="sm" onClick={() => setSection("base")}>Base</Button>
+          <Button id="tab-collections-btn" variant={section() === "collections" ? "default" : "outline"} size="sm" onClick={() => setSection("collections")}>Data</Button>
+          <Button id="tab-overlays-btn" variant={section() === "overlays" ? "default" : "outline"} size="sm" onClick={() => setSection("overlays")}>Overlays (10)</Button>
+        </row>
+        <row gap={6} align="center">
+          <Button id="tab-desktop-btn" variant={section() === "desktop" ? "default" : "outline"} size="sm" onClick={() => setSection("desktop")}>Desktop</Button>
+          <Button id="tab-motion-btn" variant={section() === "motion" ? "default" : "outline"} size="sm" onClick={() => setSection("motion")}>Motion</Button>
+          <Button id="tab-compositor-btn" variant={section() === "compositor" ? "default" : "outline"} size="sm" onClick={() => setSection("compositor")}>Compositor</Button>
+        </row>
+      </column>
 
       <scroll id="showcase-scroll-body" flex={1} width="100%">
         <column gap={10} padding={[4, 4, 8, 4]}>
