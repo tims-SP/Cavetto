@@ -219,7 +219,7 @@ Framework Adapter
         Framework-owned state -> Debug Registry
 ~~~
 
-The first supported adapters are Svelte and Solid because those are the current integrated frameworks. Vue and React follow the same inspection protocol when their renderer adapters are implemented.
+Solid 2.0 is the sole supported framework. Its Inspector adapter reports actual supported component/owner/reactive relationships. Deprecated framework adapters are not required.
 
 Inspection coverage must be capability-reported. Do not promise that every internal framework value, closure or scheduler structure can be read. Framework-specific support is implemented in the adapter, not as framework branches in the Rust Agent Runtime.
 
@@ -576,7 +576,7 @@ Use these distinct identities throughout the Development Runtime:
 | App Generation | One loaded application build/incarnation | Changes on rebuild/reload/app restart; process-bound and UI handles from older generations become stale |
 | Development Session | Logical development/debug/test activity | May span App Generations and Runtime Process Instances when explicitly resumed |
 
-The Persistent Evidence Store scope is Project + Target Environment, not a Runtime Process Instance. This allows history to survive application and Runtime process restarts without mixing unrelated execution targets. A resumed Session restores its history only: leases, controllers, debugger pauses and process-bound handles must be reacquired or invalidated. Hot reload changes App Generation but does not by itself create a new Runtime Process Instance.
+The Persistent Evidence Store scope is Project + Target Environment, not a Runtime Process Instance. This allows history to survive application and Runtime process restarts without mixing unrelated execution targets. A resumed Session restores its history only: leases, controllers, debugger pauses and process-bound handles must be reacquired or invalidated. Full app reload changes App Generation but does not itself create a new Runtime Process Instance. Verified module refresh may advance Code/Module Revision without recreating the VM.
 
 ## 11. Security and performance
 
@@ -613,44 +613,19 @@ The Persistent Evidence Store scope is Project + Target Environment, not a Runti
 
 Build flags and bytecode compiler options must be verified against the exact pinned Hermes fork. This table defines product behavior, not unverified compiler switches.
 
-In addition, `tools/build.mjs` MUST separate `release` builds (`minify: true`, `svelte dev: false`) from `dev`/`debug` builds (`minify: false`, source maps enabled, `svelte dev: true` where supported) so `D2` inspection adapters and `D0/D8` `-Og -Xg3` scope debugging preserve real variable and component names.
+In addition, `tools/build.mjs` MUST separate `release` builds (`minify: true`) from `dev`/`debug` builds (`minify: false`, source maps enabled and supported Solid development metadata) so `D2` inspection adapters and `D0/D8` `-Og -Xg3` scope debugging preserve real variable and component names.
 
 Test builds should preserve production-like optimization unless a scenario explicitly requires debug metadata. Every observation reports its build profile and capability set.
 
-## 13. Proposed implementation milestones
+## 13. Implementation milestones and dependency ownership
 
-These milestones extend the P0–P9 GPUI Host Runtime plan. They are a parallel development-runtime workstream, not a replacement for the real GPUI Host Renderer and event bridge.
+The D0–D8 identifiers remain historical design/test references in the catalog. The current execution order is [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) R1–R7. Reuse existing D0 engine evidence, inspection/provider, Test Control, Trace, Scenario and protocol implementations; do not rerun an obsolete P0–P9 sequence. The actual owner-thread/Host path, independent receipts and capability support gate corresponding assertions, not every exploratory diagnostic.
 
-| Milestone | Scope | Acceptance gate |
-|---|---|---|
-| D0 — Hermes feasibility | Inspect exact pinned Hermes/ibex source; prototype pause, frame, scope and variable access | Demonstrate actual local-variable name/value retrieval, or document the precise unsupported boundary and viable alternative |
-| D1 — Inspection core | Versioned DebugValue, registry, object handles, lazy expansion, pagination and redaction | Register one module root and safely inspect nested supported objects without per-field registration |
-| D2 — Framework inspection | Svelte adapter, then Solid adapter; component/reactive inspection capabilities | Same query protocol works across both, with explicit capability gaps |
-| D3 — Application providers and change tracking | JS/Rust module providers, watch, diff and bounded history | Inspect domain state and observe supported changes without generic state mutation |
-| D4 — Test Control | Fixture, dependency providers, Mock/Fake/Spy/Fault Injection, typed Hook and Route provider, Session Lease | Execute controlled scenarios without bypassing real GPUI actions or writing application state directly |
-| D5 — Causal Trace | Operation IDs, origin, event correlation, state/Scene/frame linkage and stage receipts | Follow one real action through framework callback, state change, Scene commit and GPUI frame |
-| D6 — Scenario Engine | Scenario IR, Outcome Groups, lifecycle, replay and promotion | Convert selected exploration into an independently replayable scenario with explicit expected outcomes |
-| D7 — Unified protocol adapters | Shared core protocol exposed through CLI, MCP and Test SDK | Equivalent requests produce equivalent authorization, execution, evidence and receipts |
-| D8 — Scope debugger completion | Harden Hermes frame/scope inspection, closure/async/optimized cases and performance | Clearly report available, out-of-scope, optimized-out and not-captured values; no false visibility claims |
-
-D0 starts early because it is the largest technical uncertainty. D1 and D3 can begin with module/provider inspection without waiting for a complete local-variable debugger. D2 is built for the currently integrated frameworks first. D4–D7 integrate with the real Host Renderer and bidirectional event path; end-to-end acceptance is impossible until the relevant P1/P2 path exists. D8 is gated by D0 evidence.
-
-### 13.1 Dependencies with the Host Runtime plan
-
-- P0–P2 establish the Host Contract, real GPUI rendering and reverse event path.
-- P3 supplies real Svelte/Solid applications for the first inspection adapters and integrated scenarios.
-- D0 can proceed alongside P0–P2 against the exact Hermes build.
-- D1/D3 can be prototyped independently using registered JS/Rust providers.
-- D2 needs real framework applications and their supported inspection integration points.
-- D4/D5 must use real GPUI actions and the framework event path for UI behavior tests.
-- D6/D7 build on the shared control model and operation receipt semantics.
-- P4 adds Vue/React conformance to the same inspection and control contracts.
-- P6/P7 expose the same Rust core through CLI/MCP; the Test SDK uses the same versioned protocol.
-- P8 and D6 share the same Trace and Scenario IR rather than creating parallel recording formats.
+Authorized development evaluation, custom hooks, state/function changes and dynamic Fake/Mock are not restricted to registered typed ports. Repeatable typed operations remain useful. Conditional observation, real pause/resume and selected subscriptions use the same Runtime. Inspection is read-only by default; explicit authorized diagnostic execution and on-demand heap inspection/export are separate operations with actual scope, configurable budgets and provenance.
 
 ## 14. End-to-end acceptance scenario
 
-Use the unified **Settings / Retry / Capability Demo** (`apps/settings-svelte` and `apps/settings-solid`, separate from `apps/svelte`/`apps/solid` G1–G5 benchmarks) to validate the whole system after the required Host Runtime gates exist:
+Use the unified **Settings / Retry / Capability Demo** (existing `apps/settings-redux` or another current Solid 2.0 fixture, separate from benchmark-only runners) to validate the whole system after the required Host Runtime gates exist:
 
 1. Start a development Session and acquire the `Controller` lease.
 2. Prepare initial settings/user state through Fixture, and configure Capability/Network Gateway permissions.
@@ -675,13 +650,7 @@ The Development Runtime design is not an implementation status registry. The cur
 
 The repository already contains implementation records for the Runtime core, CLI/MCP/Test SDK, Inspector, Debug Providers, Test Control, Scenario, Trace and Persistent Evidence Store. The existence and verification state of each capability must be read from the Feature Catalog and its referenced source/tests. This document does not restate those statuses.
 
-The following are new accepted design capabilities and remain not started until the relevant Feature Catalog status changes on executable evidence:
-
-- Deterministic Recording and Time-Travel Replay (FTR-DEV-007).
-- First-party Redux Toolkit state-observation adapter (FTR-DEV-008).
-- Coverage Ledger and generative testing integration (FTR-TST-007).
-
-The current CLI command implementation is in crates/cavetto-dev-cli/src/main.rs. New record/replay/coverage command groups are proposed surfaces only; do not describe them as runnable before the corresponding Runtime operations and CLI handlers exist.
+Recording/Replay, Redux observation and Coverage use the existing FTR-DEV-007, FTR-DEV-008 and FTR-TST-007 entries. Consult actual catalog evidence and CLI source for implemented command families; do not infer support from an API description or preserve a stale status declaration here.
 
 ## 16. Compatibility with existing repository contracts
 

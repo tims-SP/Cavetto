@@ -2,8 +2,8 @@
 
 - **Status:** Accepted top-level architecture; implementation and verification status are tracked in docs/product/catalog.json
 - **Version:** 0.6
-- **Authority:** Canonical architecture for four-framework GPUI runtime and Agent-driven GUI development
-- **Scope:** Hermes-hosted Svelte, Vue, React and Solid UI rendered and interacted with through GPUI
+- **Authority:** Canonical architecture for Solid 2.0 GPUI runtime and Agent-driven GUI development
+- **Scope:** Hermes-hosted Solid 2.0 UI rendered and interacted with through GPUI
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Recording/Replay:** [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
 - **Coverage:** [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)
@@ -11,7 +11,7 @@
 
 ## 1. Product goal
 
-Build one Rust-native runtime in which Svelte, Vue, React and Solid applications execute in Hermes, emit a shared framework-neutral Scene, and are rendered as real interactive GPUI interfaces.
+Build one Rust-native runtime in which Solid 2.0 applications execute in Hermes, emit a shared framework-neutral Scene, and are rendered as real interactive GPUI interfaces.
 
 An external Agent uses CLI/MCP to work with that live application. It can observe the interface, choose operations dynamically, interact with controls, inspect results and diagnostics, edit source code using its normal coding tools, rebuild/reload and continue. It is not required to predefine a fixed test sequence.
 
@@ -45,7 +45,7 @@ actual frame pixels         |
  |                         |
  |              framework-owned callback
  |                         |
- |              Svelte / Vue / React / Solid
+ |              Solid 2.0
  |                         |
  +------ Scene mutations <-+
              |
@@ -62,11 +62,11 @@ The Agent Runtime is not an LLM or planner. It is a deterministic Rust capabilit
 
 ### 2.1 Runtime and evidence identity
 
-Use distinct identities for Project (source project/worktree), Target Environment (platform/device/browser execution context), Runtime Process Instance (one Runtime process lifetime), App Generation (one loaded app build/incarnation) and Development Session (a logical activity that may span app generations and explicitly resumed process lifetimes). Hot reload changes App Generation; a full Runtime process restart creates a new Runtime Process Instance and a new App Generation. Resuming a Session restores history, not old control leases or process-bound handles.
+Use distinct identities for Project (source project/worktree), Target Environment (platform/device/browser execution context), Runtime Process Instance (one Runtime process lifetime), App Generation (one loaded app build/incarnation) and Development Session (a logical activity that may span app generations and explicitly resumed process lifetimes). Full application reload changes App Generation; a verified module refresh may instead advance Code/Module Revision within the same Generation according to the Application Update contract; a full Runtime process restart creates a new Runtime Process Instance and a new App Generation. Resuming a Session restores history, not old control leases or process-bound handles.
 
 Separate the two locking layers cleanly:
 - **Process-level SQLite fencing (`fencing_token`):** serializes competing Runtime Process Instances accessing the same local `Project + Target Environment` Evidence Store.
-- **Client-level Session Control Lease (`Observer < Controller < Owner`):** arbitrates external clients (CLI, MCP, Test SDK) attaching to the live Runtime. `Controller` is the single exclusive control role covering UI actions, Test Control, and Hermes Debug control (no competing `Debug Controller` lock). On hot reload (same process, new `App Generation`), the logical Session and active `Controller` lease persist while old `pause_id`s, object handles, and UI element references become stale.
+- **Client-level Session Control Lease (`Observer < Controller < Owner`):** arbitrates external clients (CLI, MCP, Test SDK) attaching to the live Runtime. `Controller` is the single exclusive control role covering UI actions, Test Control, and Hermes Debug control (no competing `Debug Controller` lock). On full application reload (same process, new `App Generation`), the logical Session and active `Controller` lease persist while old `pause_id`s, object handles, and UI element references become stale.
 
 The Persistent Evidence Store is scoped by Project + Target Environment and survives Runtime Process Instance and App Generation changes. Each Runtime Process Instance owns a dedicated writer thread/queue; SQLite serializes write transactions when multiple Runtime Process Instances access the same local database. This does not require a separate Store daemon. Remote clients continue to use the shared Runtime protocol and never open the database file.
 
@@ -81,9 +81,9 @@ GPUI owns the UI-level platform abstraction required for windows, layout, focus,
 - Existing Debug Providers, Framework Inspection Adapters, and Test Control dependency providers remain bounded inspection/testing extension points separate from OS hardware capability providers.
 
 
-## 3. Four-framework execution model
+## 3. Solid 2.0 execution model
 
-All frameworks execute in Hermes and retain their own framework semantics and reactive systems. The Lab does not replace their official testing libraries.
+Solid 2.0 executes in Hermes and retains its native reactive and lifecycle semantics. The shared Scene contract does not require additional framework implementations.
 
 Each framework adapter implements the same host contract:
 - create and destroy host nodes;
@@ -93,11 +93,11 @@ Each framework adapter implements the same host contract:
 - preserve framework lifecycle and commit behavior;
 - emit mutations into the shared Scene.
 
-Current repository status: Svelte 5 and SolidJS adapters exist; Vue and React adapters remain future integration work. The common contract must support all four, but the Agent Runtime need not wait for all four adapters before its first vertical slice.
+Solid 2.0 is the sole supported application UI framework. Deprecated Svelte, Vue and React Feature records are historical decisions, not implementation requirements. Keep the common Scene and Host contract independent of unnecessary framework internals without restoring deprecated adapters or compatibility aliases.
 
 The shared Scene is not a DOM. Do not import browser DOM behavior wholesale. Define only the host elements, properties, semantics, layout and events that the GPUI runtime supports.
 
-## 4. Core missing link: Cavetto GPUI Host Renderer
+## 4. Cavetto GPUI Host Renderer
 
 The current native benchmark view reads selected Scene fields and constructs a separate GPUI summary. It does not render the framework Scene as the actual UI. This is the first major implementation gap.
 
@@ -311,7 +311,7 @@ A one-off successful Agent operation is not a stable regression. Exploration ord
 
 ## 12. Non-goals
 
-- Replacing official Vue, React, Solid or Svelte testing frameworks.
+- Replacing Solid's own unit/component testing tools or restoring deprecated framework adapters.
 - A Flutter-style widget/component test framework.
 - Mandatory external-tool reliance that merely hides missing in-scope native capabilities.
 - Duplicating every specialist debugger/profiler or reporting external tool success as native acceptance.
@@ -325,27 +325,9 @@ A one-off successful Agent operation is not a stable regression. Exploration ord
 
 ## 13. Repository reality
 
-Existing:
-- Hermes runtime integration and JSI mutation sink;
-- Rust transactional Mutation/Scene;
-- Svelte and Solid custom renderers;
-- JS Scene nodes and listener closures;
-- native GPUI benchmark view;
-- Web/WASM GPUI Scene path and mobile integration work.
+The actual Host Renderer, bidirectional event bridge, Development Runtime, CLI/MCP/Test SDK, Inspector, Test Control and Evidence foundations are maintained in the repository. Read [Product Catalog](./product/catalog.json) for current scope, implementation and verification, not this architecture as a historical status list.
 
-Not yet implemented:
-- complete Vue and React adapters;
-- general-purpose Cavetto GPUI Host Renderer;
-- Scene node to GPUI host element and layout-bound mapping;
-- reverse Hermes event bridge;
-- safe queued Hermes event execution and framework flush boundary;
-- unified Agent Runtime;
-- external CLI/MCP control;
-- revision-consistent semantic observation;
-- proven actual-frame capture for target path;
-- Agent exploration trace and scenario promotion.
-
-The benchmark view is not a general renderer. The existing direct JS dispatchEvent helper is not an Agent E2E input path. The current Hermes mutation sink is not a complete bidirectional event bridge.
+The benchmark view is not a general renderer. Direct JS dispatch is a legitimate diagnostic path, not proof of real Host input. A source audit or a successful external diagnostic is not native capability acceptance. Current work is sequenced solely by [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) R0–R7; verify actual paths before implementing additional capability.
 
 ## 14. References and implementation constraints
 
@@ -383,7 +365,7 @@ Its scope includes:
 
 Inspection is read-only by default. Fixture preparation, dependency replacement, exploratory JavaScript execution, live state edits and real UI actions remain separate operations with explicit provenance.
 
-Local-variable debugging is a feasibility-gated Hermes extension. Debug metadata alone is not proof that active local values can be read. D0 in the implementation plan must validate the exact pinned Hermes fork before scope-debugger implementation is treated as committed.
+Local-variable debugging is a feasibility-gated Hermes extension. Debug metadata alone is not proof that active local values can be read. The D0 feasibility evidence and current FTR-DEV-005 tests establish their tested scope; R1/R2 verify actual pinned-engine capabilities and extend only the missing behavior.
 
 Independent external tools and optional integrations may be used when justified; core Cavetto inspection remains project-owned.
 
@@ -405,7 +387,7 @@ The detailed contracts are:
 
 Trace, Recording, Replay Run, Scenario and Coverage Ledger are separate concepts with one shared Runtime operation model and Evidence Store. No second recorder, Scenario runner, DevTools server, or test database is introduced.
 
-The first-party application convention is Redux Toolkit for business/application state. A project-owned adapter publishes bounded Action/State observations through Debug Providers and the Evidence Collector. This does not replace the native reactivity of Solid, Svelte, Vue or React, and it is not a dependency of the Cavetto Runtime.
+The first-party application convention is Redux Toolkit for business/application state. A project-owned adapter publishes bounded Action/State observations through Debug Providers and the Evidence Collector. This does not replace the native reactivity of Solid 2.0, and it is not a dependency of the Cavetto Runtime.
 
 ## 11. Live Development, Intervention and Durable Test Code
 

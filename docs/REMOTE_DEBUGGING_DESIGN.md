@@ -1,6 +1,6 @@
 # Remote Debugging for Agent-Controlled GPUI Runtime
 
-- **Status:** RD0–RD3 baseline implemented & verified in [`FTR-DEV-005`](./product/catalog.json) and [`FTR-IFC-003`](./product/catalog.json); RD4/RD5 lifecycle hardening & source breakpoints remain follow-on enhancements
+- **Status:** Accepted remote debugging contract; current implementation and verification are tracked by the Product Catalog (FTR-DEV-005, FTR-IFC-003). Existing RD0–RD5 gates are specialized references under R1–R7.
 - **Version:** 0.1
 - **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)
 - **Development Runtime:** [Design](./DEV_RUNTIME_DESIGN.md)
@@ -264,8 +264,8 @@ An explicitly enabled development target grants authenticated Controllers/Owners
 - arbitrary JSI or Rust function invocation;
 
 - shell, filesystem or process-spawn operations;
-- unrestricted heap serialization;
-- automatic fixture/mock/hook installation through debugger permissions;
+- implicit unbounded heap serialization during ordinary inspection; explicit authorized on-demand heap diagnostics/export are permitted where supported;
+- implicit fixture/mock/hook side effects from read-only inspection; the authorized Controller may explicitly install dynamic interventions through shared Runtime operations;
 - raw Hermes pointers, frame pointers or pause-state objects;
 - production Release remote pause by default.
 
@@ -305,7 +305,7 @@ Commands that alter execution state carry a request ID and monotonically increas
 
 ## 10. Implementation phases and acceptance gates
 
-Remote debugging is a new Development Runtime workstream. It does not change P0–P9 Host Renderer sequencing or turn the current benchmark into interactive E2E.
+The RD0–RD5 gates below specify specialized acceptance, not a parallel schedule. Current implementation follows [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) R1/R2/R3/R5/R7. Reuse existing verified paths; prove actual scope and missing capabilities. Benchmark-only evidence is not interactive E2E.
 
 | Phase | Work | Acceptance |
 |---|---|---|
@@ -338,7 +338,7 @@ RD3 is the first actual remote milestone. MCP Streamable HTTP is the standard Ag
 - D0 remains the prerequisite engine-feasibility experiment; do not expand D0 itself to include transport.
 - RD1/RD2 extend the Scope Debugger and shared Development Runtime control model.
 - RD3 exposes the existing P6 Rust Runtime operations through a target-side remote MCP Streamable HTTP adapter.
-- RD4 is required before remote debugging is safe for long-running development sessions.
+- R3.2 verifies RD4 lifecycle semantics: configurable hold/renewal, actual pause identity, controller transfer/revocation and watchdog/reconnect. R2.2 verifies RD5 source breakpoints and stale source-map/generation rejection.
 - P0/P1/P2 remain prerequisites for claims about debugging actual GPUI user interactions. Scope debugging of Hermes execution can be developed independently, but it cannot claim a complete UI E2E trace until the real GPUI input and rendering path exists.
 
 

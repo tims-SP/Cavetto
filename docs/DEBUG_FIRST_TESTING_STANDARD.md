@@ -110,7 +110,7 @@ The load driver may use authorized development JavaScript or the existing Test S
 5. Do not automatically rerun a failed long workflow before its failure evidence is secured.
 6. Do not silently retry a timed-out or non-idempotent action. Inspect the operation receipt and application state first.
 7. Each deliberate retry is a separate attempt with its own ID, source/build/target identity and evidence. Report flaky outcomes rather than hiding them behind a passing retry.
-8. Permit an attached developer or Agent to pause, inspect, modify approved diagnostic state, change a declared dependency profile, abort or continue the Test Run without inventing a separate execution engine.
+8. Permit an authorized attached developer or Agent to pause, inspect, execute target JS, change state/functions/hooks or dependency behavior, abort or continue the Test Run without mandatory pre-registration or a second execution engine. A persisted paused status is not proof the runner stopped: acknowledge the actual safe execution boundary, preserve completed steps and first-failure evidence, prevent new submissions while paused, and resume the same live attempt where possible. Abort stops new work and reports actual in-flight effects; if a restart invalidates the live continuation, explicitly branch or start a new attempt. Debugger/clock/workload/provider pause scopes are separate.
 9. A source rebuild/reload that invalidates the old App Generation or pause handles creates a new execution branch/attempt. Never pretend that stale VM-local handles or stack frames survived.
 10. Failure evidence is committed before the system reports a diagnosable failure as fully captured. If evidence is incomplete, report the missing portions explicitly.
 

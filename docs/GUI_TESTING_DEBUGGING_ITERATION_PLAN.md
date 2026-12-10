@@ -56,7 +56,7 @@ Developer / Agent
   Actual GPUI Host
     -> hit test / focus / event dispatch
     -> Hermes event bridge
-    -> Svelte / Solid / Vue / React
+    -> Solid 2.0
     -> shared Scene commit
     -> GPUI layout and frame rendering
 ```
@@ -67,7 +67,7 @@ Ownership rules:
 - Each framework retains its own state and lifecycle semantics.
 - Rust Development Runtime owns cross-cutting sessions, permissions, observation, input, synchronization, test controls, trace, scenarios and the persistent evidence store.
 - CLI, MCP and Test SDK are clients/adapters only. They must not implement separate state, locator, debugger or test engines.
-- Remote Agent connectivity uses MCP Streamable HTTP over HTTPS. SSH is not a remote-debugging transport or fallback.
+- Remote Agent connectivity uses MCP Streamable HTTP over HTTPS. SSH and other independent developer tools may diagnose or unblock targets; native remote control acceptance uses the actual shared protocol.
 - The native benchmark summary view is not a production Host Renderer and cannot be used as evidence of complete GUI rendering.
 
 ## 3. Runtime contract
@@ -144,7 +144,7 @@ Use the lowest-cost test layer that proves the current behavior. Keep framework-
 | L5 Visual / Performance | Actual rendered output and timing | frame capture, pixel diff, latency |
 | L6 Agent evaluation | Agent task behavior | task success, tool sequence, failure localization |
 
-Do not build a replacement for Svelte/Vue/React/Solid unit or component-testing frameworks. The project's Test SDK is a client of the shared Rust Runtime protocol, not an in-Hermes widget-testing framework.
+Do not build a replacement for Solid unit or component-testing tools. The project's Test SDK is a client of the shared Rust Runtime protocol, not an in-Hermes widget-testing framework.
 
 ### 4.1 Assertion oracles
 
@@ -267,29 +267,15 @@ Agent exploration
 
 Exploration success does not automatically create a regression test. A candidate must run from independent initial state and verify its own postconditions. Initial stability gate: 20 consecutive runs under the same declared controlled environment. This is a basic stability gate, not proof of all-platform reliability. Preserve every run's trace when a replay differs.
 
-## 9. Implementation order and mapping to P0-P9
+## 9. Implementation order
 
-This section is the accepted execution-order amendment to the existing [P0-P9 plan](./DEVTOOLS_IMPLEMENTATION_PLAN.md). It changes sequencing, not the meaning of existing P-phase IDs.
+The authoritative execution sequence is [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) R0–R7. Earlier P/D/RD labels remain historical contract/evidence references, not a competing implementation queue. Debug and CLI self-hosting remain priorities: improve an actual in-scope native gap when useful and independently verify it, while freely using external tools for development, diagnosis and cross-checks.
 
-| Order | Existing phase | Focus | Exit evidence |
-|---|---|---|---|
-| A | `Workspace + P0 + D0` | Freeze Host Contract & prove Hermes `DebuggerAPI` synchronous scope capture | node/property/event contracts frozen; `D0` executable proof passes |
-| B | `P1` | Minimal Real GPUI Host Renderer (`Solid`) | live Solid Scene rendered (`NodeHostState`, bounds, frame evidence) |
-| C | `P2` | Bidirectional Hermes event bridge (`Solid`) | real host click invokes original Solid callback -> new Scene rev -> frame |
-| D | `P5 + P6 (CLI + DB0/DB1/DB4a)` | Rust Agent Runtime + **`cavetto-dev` CLI** + Session/Lease + SQLite store | live `cavetto-dev` CLI observes, clicks, types, waits, and records durable evidence |
-| E | `D1–D5 + D8 (RD0–RD1) + P7` | **Inspection, Test Control (`D4`), Trace (`D5`), Scope Debugger (`D8`), stdio MCP** | agent/dev uses `cavetto-dev` CLI + Scope Debugger + Trace for self-hosted iteration |
-| F | `P3` | Solid then Svelte conformance + `D2` Svelte Adapter | same host, CLI, debugger, and semantic actions work identically in Solid & Svelte |
-| G | `P8 (D6–D7, DB2–DB4b, RD2–RD5)` | Scenario IR, Test SDK, diagnostic bundle, Streamable HTTP remote endpoint | causal trace & 20x independent scenario replay; loopback HTTPS MCP |
-| H | `UIK U0–U6 + CAP0–CAP2` | Full 50+ UI Kit + Capability Registry, Dynamic Permissions, Network Gateway, Linux Host APIs | built & verified interactively via `cavetto-dev` CLI/Debugger on unified Settings Demo |
-| I | `P4 + UIK U7–U8 + P9` | Vue/React parity, UI Kit registry, cross-platform (`v1.30.2` backends) | framework/platform conformance and explicit capability matrix |
-
-**Sequencing decision (Debug & CLI Self-Hosting First):** build and verify the `cavetto-dev` CLI, Runtime observation/action, Inspection (`D1/D2`), Test Control (`D4`), Trace (`D5`), and Hermes Scope Debugger (`D0/D8/RD0-RD1`) **immediately after the minimal Solid `P1 + P2` round trip**, before expanding to `P3` Svelte conformance, the full 50+ UI Kit (`UIK U0–U6`), `CAP0–CAP2`, or `P4` (Vue/React). From Stage `E` onward, all UI components, capabilities, and frameworks are developed and verified **using the working CLI and Debugger** for rapid iteration.
-
-MCP (`P7` local `stdio`, then `RD3` remote `Streamable HTTP over HTTPS`) reuses the exact same Runtime protocol and leases. SSH is excluded.
+Start with R1's SDK/Scenario/Coverage/Replay/Host correctness repairs. Then integrate open development execution, long tasks, workload control and observations on the actual Solid 2.0/GPUI path. No deprecated framework conformance gate. Local/remote MCP and CLI/Test SDK reuse the shared Runtime and leases. SSH remains available for CI diagnostics and other authorized development work.
 
 ## 10. First vertical slice and acceptance
 
-Create and use a small real GPUI **Settings / Retry / Capability Demo** (`apps/settings-solid` primary, `apps/settings-svelte` second conformance, separate from the `apps/svelte` / `apps/solid` G1–G5 benchmark apps). It combines real form controls (`input`, `checkbox`/`switch`, `button`, `list`, `dialog` overlay), an asynchronous storage/network action with retry, and Capability/Network Gateway authorization.
+Create and use a small real GPUI **Settings / Retry / Capability Demo** (existing `apps/settings-redux` and UI Kit Showcase; use small additional Solid 2.0 fixtures only as needed, separate from benchmark-only runners). It combines real form controls (`input`, `checkbox`/`switch`, `button`, `list`, `dialog` overlay), an asynchronous storage/network action with retry, and Capability/Network Gateway authorization.
 
 ### Slice 1: real interaction round trip
 
@@ -329,7 +315,7 @@ Create and use a small real GPUI **Settings / Retry / Capability Demo** (`apps/s
 | Scenario | independent initialization, replay and explicit assertions |
 | Client Parity | Rust client, CLI and later MCP share validation and operation semantics |
 
-Scenario promotion starts with 20 consecutive successful replays in the same controlled environment. Track Flake Rate, Failure Localization and False Success. Do not claim physical display/presentation acceptance from virtualized CI.
+Choose repeat count and environment from the actual failure/reproducibility risk; a fixed 20-run check is not a universal promotion prerequisite. Track Flake Rate, Failure Localization and False Success. Do not claim physical display/presentation acceptance from virtualized CI.
 
 ## 11. Explicit non-goals
 
@@ -340,13 +326,11 @@ Scenario promotion starts with 20 consecutive successful replays in the same con
 - No separate Test Runner / Inspector / Debugger engine.
 - No claim that screenshot or Scene commit alone proves full behavior.
 - No all-platform implementation before the first vertical slice.
-- No SSH remote-debugging path or fallback.
+- No external-tool success reported as native protocol or debugger acceptance; independent SSH/CI diagnostics remain allowed.
 
 ## 12. Repository status and implementation boundary
 
-This document records the accepted plan only. It does not mean Host Renderer, bidirectional event bridge, Rust Development Runtime, CLI, MCP server, Test Control, Trace, Scenario or interactive Hermes debugger have been implemented.
-
-Existing G1-G5 platform/benchmark acceptance remains separate. Existing D0 Hermes scope-debugger source/API audit and execution plan remain separate. The first implementation task is to align the P0 Host Contract with the core identity, revision and operation-receipt model (alongside `D0`), execute the minimal Solid Host render/input vertical slice (`P1 + P2`), and immediately stand up the CLI + Debug self-hosting spine (`P5/P6/D1–D5/D8`). Persistent evidence identity, per-process writer ownership and DB0–DB5 phase mapping are defined in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md).
+The Product Catalog is the current implementation and verification authority. G1–G5 benchmark evidence remains separate from real Host tests. Follow the unified R1–R7 plan, not a historical bootstrap schedule. Persistent evidence identity and writer ownership remain in [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md).
 
 ## 12. Deterministic reproduction and historical inspection
 

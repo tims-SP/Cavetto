@@ -336,7 +336,7 @@ An Artifact ID or digest is an identity, not permission to execute arbitrary cod
 
 The application project remains the single editable source of truth. Component/page code, application state, navigation, interaction logic, Motion declarations, and references to visual assets live together in the application source tree. An Agent edits those ordinary project files with the project's normal coding tools; there is no separate Motion project, Motion workspace, or Motion-specific application lifecycle.
 
-The existing project build toolchain remains authoritative. The current TypeScript/JavaScript build path includes Svelte compilation, the Solid transform, and esbuild bundling in `tools/build.mjs`, followed by the project's Hermes/HBC and target packaging stages. Motion compilation is a **build pass inside this existing pipeline**, not a Dev Runtime service or a separate build product.
+The existing project build toolchain remains authoritative. The current TypeScript/JavaScript build path uses the Solid 2.0 transform and esbuild bundling in `tools/build.mjs`, followed by the project's Hermes/HBC and target packaging stages. Motion compilation is a **build pass inside this existing pipeline**, not a Dev Runtime service or a separate build product.
 
 The Motion Build Pass is responsible for:
 
@@ -458,7 +458,7 @@ Inspection remains read-only by default:
 - Getters and Proxy traps are not executed by default.
 - Unsupported, unavailable, redacted, out-of-scope, optimized-out, and not-captured values remain distinct.
 
-Authorized development JavaScript evaluation and live diagnostic edits are allowed; raw JSI pointers, arbitrary native object setters and unrestricted heap dumps are not implied.
+Authorized development JavaScript evaluation and live diagnostic edits are allowed, including explicit on-demand heap inspection/export where supported. Ordinary read-only inspection is bounded; raw JSI pointers and arbitrary native object setters are not implied.
 
 ### 8.3 Scope debugging
 
@@ -754,18 +754,9 @@ The repository already contains:
 
 The corresponding verified feature metadata remains in [product/catalog.json](./product/catalog.json). This document does not change those statuses.
 
-### 14.2 Missing integration contracts
+### 14.2 Integration requirements
 
-The following items are architecture/protocol work, not claims about current implementation:
-
-1. A Runtime Ready Descriptor so the CLI and Agent can discover the actual local endpoint, Session, target, and Preview URL rather than rely on mismatched defaults.
-2. A typed immutable Build Artifact manifest and app.update/app.reload lifecycle. The current code's session.hot_reload is an implementation baseline, not the intended application-lifecycle namespace.
-3. Common update lifecycle events and a generation commit boundary tied to the actual application-ready/Scene/Host barriers.
-4. Consistent stage confirmation. An operation must not mark framework flush, Scene commit, layout, or frame complete merely because a Host method returned.
-5. Motion Runtime and Motion DevTools integration according to M0–M7, including the actual sample-to-presentation path and hard-case feasibility.
-6. Shared typed Motion operations in the Runtime protocol before the CLI/MCP/SDK surfaces expose them.
-7. Complete clock and timestamped Host input replay through existing Test Control and Scenario.
-8. Cross-entrypoint conformance proving equivalent permission, operation, result, and evidence semantics.
+Verify existing Runtime Ready/Target Descriptors, actual capabilities and target/window binding, Artifact activation, real stage confirmation, Motion operation parity, clock/trajectory replay, subscriptions/cursors and long-operation lifecycle according to the unified roadmap. Existing implementation and historical evidence are retained for their actual scope; an unsupported or missing behavior is a focused defect/extension, not a mandate to recreate the whole subsystem.
 
 ### 14.3 Existing verified work must be reused
 
@@ -775,18 +766,7 @@ Any discovered discrepancy between a documented capability and the current imple
 
 ## 15. Implementation sequence and acceptance
 
-This document does not create a competing P-phase, D-phase, or Motion phase system. Existing implementation plans remain authoritative.
-
-Recommended integration order:
-
-1. **Protocol/identity integration:** freeze Target Descriptor/Ready Descriptor, Session and lease behavior, Operation Result usage, target binding, and cross-entrypoint conformance. Reuse the existing verified FTR-DEV/FTR-IFC contracts.
-2. **Application Artifact lifecycle:** define the Build Artifact manifest, app.update/app.reload semantics, generation precondition/commit, and update lifecycle evidence. Keep the project build toolchain outside Dev Runtime.
-3. **Operation integrity:** ensure UI, update, debugger, and Motion operations report only independently confirmed stages and distinguish operation, Scenario, and Evidence results.
-4. **Motion M0:** audit declaration-to-frame execution, scheduler, Host property application, frame identity, and the repeated-render track-reset risk. Produce the hard-case feasibility matrix before freezing the Motion core.
-5. **Motion M1–M2:** implement the platform-independent Motion Runtime and actual Host presentation integration.
-6. **Motion M3–M5:** implement Motion Graph/snapshots/events, clock and input replay, MotionSpec, and evaluator through the existing Dev Runtime/Test Control/Evidence boundaries.
-7. **Motion M6–M7:** add CLI/MCP/Test SDK surfaces and validate cross-platform support/performance based on evidence.
-8. **Human Preview UI integration:** render and inspect the same Preview Target and expose operation/Motion status without introducing a second runtime or state store.
+[DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) R0–R7 is the single current implementation sequence. Existing Motion M0–M7 and earlier P/D/RD identifiers describe specialized contracts and historical evidence, not another implementation queue. Reuse verified Motion, Preview, Artifact and protocol paths; improve only actual in-scope gaps. Human preview UI is optional and shares the same target and Runtime.
 
 ### 15.1 Control-plane acceptance gates
 
