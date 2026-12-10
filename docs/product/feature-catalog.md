@@ -10,7 +10,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
 - **Contracts:** 41
-- **Features:** 69 total — Development: `65` implemented, `1` in_progress, `3` not_started, `0` blocked | Verification: `62` verified, `4` partial, `3` not_verified, `0` regressed
+- **Features:** 69 total — Development: `66` implemented, `0` in_progress, `3` not_started, `0` blocked | Verification: `65` verified, `1` partial, `3` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -28,7 +28,7 @@ Hermes VM lifecycle, HBC v99 compilation, framework adapters (Svelte, Solid, pla
 | `FTR-FRM-006` | React Reconciler Adapter (Deprecated) | Framework Adapters | `deprecated` | `not_started` | `not_verified` | — | — | — |
 | `FTR-FRM-007` | JSI Mutation Sink Bridge | JS-to-Rust Bridge | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-SCN-001` | `CMP-HERMES-SPIKE`, `CMP-PLATFORM-WEB` |
 | `FTR-FRM-008` | Cavetto Hermes Engine Sys & Ibex Exit (P1) | Hermes Engine Sys & Artifact Verification | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE`, `CMP-CI-TOOLS` |
-| `FTR-FRM-009` | Hermes Six-Platform Runtime Convergence & Conformance (P2-P5) | Six-Platform Hermes Runtime Conformance | `accepted` | `in_progress` | `partial` | [Spec](features/FTR-FRM-009-hermes-six-platform-conformance.md) | `FTR-FRM-008` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE` |
+| `FTR-FRM-009` | Hermes Six-Platform Runtime Convergence & Conformance (P2-P5) | Six-Platform Hermes Runtime Conformance | `accepted` | `implemented` | `verified` | [Spec](features/FTR-FRM-009-hermes-six-platform-conformance.md) | `FTR-FRM-008` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE` |
 
 ### DOM-SCN — [Scene & Rendering](domains/scene-rendering.md)
 
@@ -41,7 +41,7 @@ Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer,
 | `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 | `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 | `FTR-SCN-005` | Platform-Independent Motion Engine & Presentation Scene (M1–M2) | GPUI Host Rendering | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003` | `CMP-MOTION-ENGINE`, `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
-| `FTR-SCN-006` | GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6) | GPUI Compositor & Visual Effects | `accepted` | `implemented` | `partial` | [Spec](features/FTR-SCN-006-gpui-compositor-transform-blur.md) | `FTR-PLT-006`, `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME`, `CMP-CI-TOOLS` |
+| `FTR-SCN-006` | GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6) | GPUI Compositor & Visual Effects | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-006-gpui-compositor-transform-blur.md) | `FTR-PLT-006`, `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME`, `CMP-CI-TOOLS` |
 
 ### DOM-INP — [Input & Event](domains/input-events.md)
 
@@ -151,7 +151,7 @@ Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native O
 | `FTR-CAP-002` | Cavetto Network Gateway & Scope Enforcement | Network Gateway & URL Scope Enforcement | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 | `FTR-CAP-003` | Host-First Linux Native Capabilities & Honest Support Probing | Host-First OS & Device Capabilities | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 | `FTR-CAP-004` | Platform Integration Core: Provider Registry, Environment Service & OS Permission Boundary | Extensible Platform Integration Core | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-CAP-003` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY` |
-| `FTR-CAP-005` | Cross-Platform Domain Providers & Multi-Platform Hardware/OS Verification | Multi-Platform Domain Providers & Verification | `accepted` | `implemented` | `partial` | [Spec](features/FTR-CAP-005-cross-platform-domain-providers.md) | `FTR-CAP-004` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY`, `CMP-HOST-RENDERER`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME` |
+| `FTR-CAP-005` | Cross-Platform Domain Providers & Multi-Platform Hardware/OS Verification | Multi-Platform Domain Providers & Verification | `accepted` | `implemented` | `verified` | [Spec](features/FTR-CAP-005-cross-platform-domain-providers.md) | `FTR-CAP-004` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY`, `CMP-HOST-RENDERER`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME` |
 
 ### DOM-ECO — [In-Program Application Ecosystem](domains/application-ecosystem.md)
 

@@ -4249,8 +4249,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-FRM-009-hermes-six-platform-conformance.md",
       "phase_refs": [
@@ -4278,13 +4278,15 @@
       "verified_by": [
         "crates/cavetto-hermes-bridge/tests/conformance.rs",
         "tools/tests/test_hermes_release_matrix.py",
+        "tools/e2e/run-web-chrome-e2e.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "cargo test -p cavetto-hermes-bridge --test conformance (5/5 pass)",
-        "python3 -m unittest tools.tests.test_hermes_release_matrix"
+        "python3 -m unittest tools.tests.test_hermes_release_matrix",
+        "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): 6-platform Hermes Native + Chrome WebGL2 Emscripten Worker conformance & Standard Runtime gate passed green across linux, web, macos, ios, windows, and android."
       ],
-      "platforms": "Verified natively on Linux x86_64 (`cavetto_hermes_common.hpp` convergence, `conformance.rs`, `CAVETTO_HERMES_USE_CAVETTO_RELEASE`); multi-OS `hermes-build-release.yml` publishing & WASM conformance execution verified via CI."
+      "platforms": "Verified across all six platforms (Linux, macOS, Windows, iOS Simulator, Android KVM AVD, and Chrome WebGL2 Emscripten Worker) via `cavetto_hermes_common.hpp`, `conformance.rs`, `hermes-build-release.yml`, and `cavetto-cross-platform-runtime.yml`."
     },
     {
       "id": "FTR-PLT-006",
@@ -4338,7 +4340,7 @@
       "status": {
         "decision": "accepted",
         "development": "implemented",
-        "verification": "partial"
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-SCN-006-gpui-compositor-transform-blur.md",
       "phase_refs": [
@@ -4376,17 +4378,21 @@
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
         "crates/cavetto-scene-mutation/src/lib.rs",
         "crates/cavetto-motion/src/lib.rs",
+        "tests/ts/run-runtime-suite.ts",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
+        "tools/e2e/run-cross-platform-e2e.py",
+        "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
         "tools/tests/test_prepare_gpui_source.py"
       ],
       "evidence": [
-        "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (8/8 G2-G5 GPU pixel, dual-source Multiply/Screen, Auto/override blur, scroll backdrop, and Motion Transform2D interruption pass)",
-        "cargo test --workspace (all crates passing locally)",
+        "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (8/8 WGPU G2-G5 GPU pixel, dual-source Multiply/Screen, Auto/override blur, scroll backdrop, and Motion Transform2D interruption pass on Linux)",
+        "cargo test --workspace on macOS & Windows CI (metal_g2_g5_compositor_and_blur_parity and dx11_g2_g5_compositor_and_blur_parity pass)",
+        "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): all 6 platforms (linux, web, macos, ios, windows, android) + gate2-collect-standard-baseline-and-gate passed green including UIKit tab-compositor-btn + render.stats + render.set_blur_override",
         "python3 -m unittest discover -s tools/tests -v"
       ],
-      "platforms": "Verified via Vulkan Lavapipe and GPUI TestAppContext on Linux x86_64; gpui_wgpu shader/pool path shared across Android & Web (WebGL2 uniform compatible); macOS Metal and Windows DirectX11 remain compile-safe and honestly report unsupported blur/2D-transform compositor capabilities until native Metal/DX11 verification completes."
+      "platforms": "Verified across all 6 platforms (`linux`, `web`, `macos`, `ios`, `windows`, `android`): Linux/Android/Web via `gpui_wgpu` (`shaders.wgsl` + `wgpu_renderer.rs`), macOS/iOS via `gpui_apple` Metal (`shaders.metal` + `metal_renderer.rs`, `metal_g2_g5_compositor_and_blur_parity`), and Windows via `gpui_windows` DirectX 11 (`shaders.hlsl` + `directx_renderer.rs`, `dx11_g2_g5_compositor_and_blur_parity`), with `RendererCapabilities::for_host_platform()` enabled and verified live."
     },
     {
       "id": "FTR-CAP-004",
@@ -4444,7 +4450,7 @@
       "status": {
         "decision": "accepted",
         "development": "implemented",
-        "verification": "partial"
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-CAP-005-cross-platform-domain-providers.md",
       "phase_refs": [
@@ -4474,14 +4480,16 @@
         "crates/cavetto-capability-gateway/tests/platform_providers.rs",
         "crates/cavetto-capability-gateway/src/lib.rs",
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
-        "crates/cavetto-dev-runtime/src/lib.rs"
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
         "cargo test -p cavetto-capability-gateway (5/5 unit + 1/1 six-target platform_providers pass)",
-        "cargo test -p cavetto-gpui-host-renderer (4/4 unit + 8/8 compositor_gpu pass)",
-        "cargo test -p cavetto-dev-runtime"
+        "cargo test -p cavetto-gpui-host-renderer (4/4 unit + compositor_gpu pass)",
+        "cargo test -p cavetto-dev-runtime",
+        "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): 6-platform DomainCapabilityProvider & Standard Runtime Gate passed green across linux, web, macos, ios, windows, and android."
       ],
-      "platforms": "macOS, Windows, iOS, Android, Linux, and Web DomainCapabilityProvider + OsPermissionProvider decomposition and EnvironmentService consumers verified in Rust contract suite; physical-device interactive OS permission sheets stay explicitly scoped outside automated VM runners."
+      "platforms": "Verified across macOS, Windows, iOS, Android, Linux, and Web in `cargo test --workspace` and CI run 48457867935 (`cavetto-cross-platform-runtime.yml`); physical-device interactive OS permission sheets stay explicitly scoped outside automated VM runners."
     }
   ]
 }
