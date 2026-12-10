@@ -393,6 +393,8 @@ jobs:
             if [[ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then break; fi
             sleep 2
           done
+          adb shell settings put global hide_error_dialogs 1 || true
+          adb shell settings put secure anr_show_background 0 || true
           adb shell input keyevent 82 || true
 
           "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
@@ -425,6 +427,8 @@ jobs:
                 done
               fi
               rm -f results/standard-suite/android-*.json
+              adb shell settings put global hide_error_dialogs 1 || true
+              adb shell settings put secure anr_show_background 0 || true
               adb shell input keyevent 82 || true
               "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
                 --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \

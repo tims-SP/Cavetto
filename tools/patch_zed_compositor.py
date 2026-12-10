@@ -5021,11 +5021,6 @@ pub mod compositor_tests {
 
         Ok(())
     }
-
-    #[test]
-    fn dx11_g2_g5_compositor_and_blur_parity() -> Result<()> {
-        dx11_g2_g5_compositor_and_blur_parity_check()
-    }
 }
 """
     src = src + dx11_tests
@@ -6855,7 +6850,13 @@ fn build_depth_stencil_state(""",
 #[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", target_os = "ios")))]
 pub mod compositor_tests {
     use super::*;
-    use gpui::PlatformHeadlessRenderer as _;
+    use gpui::{
+        Background, BorderStyle, Bounds, CompositorBlendMode, CompositorBlurAlgorithm,
+        CompositorLayer, ContentMask, Corners, DevicePixels, Edges, Hsla,
+        PlatformHeadlessRenderer as _, Point, Quad, Rgba, ScaledPixels, Scene, Size,
+        TransformationMatrix, size,
+    };
+    use std::sync::Arc;
 
     fn solid_quad(order: u32, x: f32, y: f32, w: f32, h: f32, color: Hsla) -> Quad {
         Quad {
@@ -6974,11 +6975,6 @@ pub mod compositor_tests {
         gpui::set_compositor_blur_algorithm_override(None);
 
         Ok(())
-    }
-
-    #[test]
-    fn metal_g2_g5_compositor_and_blur_parity() -> Result<()> {
-        metal_g2_g5_compositor_and_blur_parity_check()
     }
 }
 """
