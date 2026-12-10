@@ -2818,22 +2818,54 @@ impl DevRuntimeCore {
                     .get("sourceUrl")
                     .and_then(Value::as_str)
                     .unwrap_or("cavetto://dev-eval.js");
-                let wrapped = format!(
-                    "(function(){{ try {{ var __r = (0, eval)({src}); return JSON.stringify({{ ok: true, valueType: typeof __r, value: (__r === undefined ? null : __r) }}); }} catch (e) {{ return JSON.stringify({{ ok: false, error: String(e && e.message ? e.message : e), stack: String(e && e.stack ? e.stack : '') }}); }} }})()",
-                    src = serde_json::to_string(source).unwrap_or_else(|_| "\"\"".into())
-                );
                 let raw_out = self
                     .host
-                    .eval_source_in_scene(&wrapped, source_url)
-                    .map_err(|e| ("EVAL_UNSUPPORTED_OR_FAILED", e, false))?;
+                    .eval_source_in_scene(source, source_url)
+                    .map_err(|e| {
+                        if e.contains("EVAL_UNSUPPORTED") || e.contains("UNSUPPORTED_CAPABILITY") {
+                            ("EVAL_UNSUPPORTED_OR_FAILED", e, false)
+                        } else {
+                            ("DEV_EVAL_EXCEPTION", e, false)
+                        }
+                    })?;
                 let original_bytes = raw_out.len();
                 let (clipped_raw, truncated) = if original_bytes > max_out_bytes {
                     (&raw_out[..raw_out.floor_char_boundary(max_out_bytes)], true)
                 } else {
                     (raw_out.as_str(), false)
                 };
-                let parsed: Value = serde_json::from_str(clipped_raw)
-                    .unwrap_or_else(|_| json!({ "ok": true, "raw": clipped_raw, "truncated": truncated }));
+                let parsed: Value = match serde_json::from_str::<Value>(clipped_raw) {
+                    Ok(obj @ Value::Object(_)) if obj.get("ok").is_some() => obj,
+                    Ok(val) => {
+                        let vtype = match &val {
+                            Value::Null => "null",
+                            Value::Bool(_) => "boolean",
+                            Value::Number(_) => "number",
+                            Value::String(_) => "string",
+                            Value::Array(_) => "object",
+                            Value::Object(_) => "object",
+                        };
+                        json!({
+                            "ok": true,
+                            "valueType": vtype,
+                            "value": val,
+                            "truncated": truncated,
+                        })
+                    }
+                    Err(_) if clipped_raw == "undefined" => json!({
+                        "ok": true,
+                        "valueType": "undefined",
+                        "value": null,
+                        "truncated": truncated,
+                    }),
+                    Err(_) => json!({
+                        "ok": true,
+                        "valueType": "string",
+                        "value": clipped_raw,
+                        "raw": clipped_raw,
+                        "truncated": truncated,
+                    }),
+                };
                 if parsed.get("ok") == Some(&json!(false)) {
                     let msg = parsed
                         .get("error")
@@ -2902,13 +2934,14 @@ impl DevRuntimeCore {
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let mut host_wrapped = false;
                 if let Some(target_fn) = p.get("targetFn").and_then(Value::as_str) {
-                    let cond = p.get("conditionExpr").and_then(Value::as_str).unwrap_or("true");
+                    let cond_raw = p.get("conditionExpr").and_then(Value::as_str).unwrap_or("true").trim();
+                    let cond = if cond_raw.is_empty() { "true" } else { cond_raw };
                     let on_hit = p.get("onMatchJs").and_then(Value::as_str).unwrap_or("");
                     let wrapper_js = format!(
-                        "(function(){{ globalThis.__cavettoDevHooks = globalThis.__cavettoDevHooks || {{}}; var orig = globalThis[{fn_key}]; if (typeof orig !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }}); globalThis.__cavettoDevHooks[{id}] = globalThis.__cavettoDevHooks[{id}] || {{ orig: orig, hits: 0, targetFn: {fn_key} }}; globalThis[{fn_key}] = function(){{ var args = Array.prototype.slice.call(arguments); var matched = false; try {{ matched = Boolean(eval({cond})); }} catch(_) {{ matched = false; }} if (matched) {{ globalThis.__cavettoDevHooks[{id}].hits++; {on_hit} }} return orig.apply(this, args); }}; return JSON.stringify({{ ok: true, wrapped: true }}); }})()",
+                        "(function(){{ globalThis.__cavettoDevHooks = globalThis.__cavettoDevHooks || {{}}; var orig = globalThis[{fn_key}]; if (typeof orig !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }}); globalThis.__cavettoDevHooks[{id}] = globalThis.__cavettoDevHooks[{id}] || {{ orig: orig, hits: 0, targetFn: {fn_key} }}; globalThis[{fn_key}] = function(){{ var args = Array.prototype.slice.call(arguments); var matched = false; try {{ matched = Boolean({cond}); }} catch(_) {{ matched = false; }} if (matched) {{ globalThis.__cavettoDevHooks[{id}].hits++; {on_hit} }} return orig.apply(this, args); }}; return JSON.stringify({{ ok: true, wrapped: true }}); }})()",
                         fn_key = serde_json::to_string(target_fn).unwrap(),
                         id = serde_json::to_string(hook_id).unwrap(),
-                        cond = serde_json::to_string(cond).unwrap(),
+                        cond = cond,
                         on_hit = on_hit,
                     );
                     let raw = self

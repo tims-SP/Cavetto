@@ -100,6 +100,7 @@ jobs:
           node tools/build.mjs --all --profile=debug
           npm run test:protocol
           npm run test:node
+          npm run test:ts
           node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts --out results/standard-suite/ts-parity.json
           python3 tools/docs_catalog.py --check
           python3 tools/prepare_gpui_source.py --fetch --profile android
@@ -114,6 +115,7 @@ jobs:
       - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
         run: |
           set -euo pipefail
+          python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev
           python3 tools/e2e/run-xvfb-e2e.py --all --tls --profile release --app-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev --out-dir results/standard-suite
           if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
             python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
@@ -198,11 +200,14 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
           node tools/build.mjs --all --profile=debug
+          npm run test:protocol
+          npm run test:ts
           python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
           cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
           cargo test --workspace
           cargo check -p cavetto-scene-mutation --target aarch64-apple-ios-sim
           cargo check -p cavetto-gpui-host-renderer --target aarch64-apple-ios-sim
+          python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
           ios_venv="$RUNNER_TEMP/cavetto-ios-venv"
           python3 -m venv "$ios_venv"
@@ -264,9 +269,12 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
           node tools/build.mjs --all --profile=debug
+          npm run test:protocol
+          npm run test:ts
           python3 tools/prepare_gpui_source.py --fetch --profile base
           cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
           cargo test --workspace
+          python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host.exe --cli-bin target/release/cavetto-dev.exe
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
           mkdir -p deliverables/interactive-windows-amd64/dist
           cp target/release/cavetto-dev-host.exe target/release/cavetto-dev.exe deliverables/interactive-windows-amd64/

@@ -638,20 +638,33 @@ fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
 }
 
 fn main() {
-    let cli = Cli::parse();
-    match run(&cli) {
-        Ok(val) => {
-            if !matches!(cli.cmd, Cmd::McpStdio) {
-                println!("{}", serde_json::to_string_pretty(&val).unwrap());
+    let builder = std::thread::Builder::new()
+        .name("cavetto-dev-cli".to_string())
+        .stack_size(8 * 1024 * 1024);
+    let handle = builder
+        .spawn(|| {
+            let cli = Cli::parse();
+            match run(&cli) {
+                Ok(val) => {
+                    if !matches!(cli.cmd, Cmd::McpStdio) {
+                        println!("{}", serde_json::to_string_pretty(&val).unwrap());
+                    }
+                    if val.get("ok").and_then(Value::as_bool) == Some(false) {
+                        2
+                    } else {
+                        0
+                    }
+                }
+                Err(err) => {
+                    eprintln!("cavetto-dev error: {err}");
+                    1
+                }
             }
-            if val.get("ok").and_then(Value::as_bool) == Some(false) {
-                std::process::exit(2);
-            }
-        }
-        Err(err) => {
-            eprintln!("cavetto-dev error: {err}");
-            std::process::exit(1);
-        }
+        })
+        .expect("spawn cavetto-dev-cli thread");
+    let code = handle.join().unwrap_or(1);
+    if code != 0 {
+        std::process::exit(code);
     }
 }
 

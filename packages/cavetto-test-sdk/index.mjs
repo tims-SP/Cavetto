@@ -166,7 +166,7 @@ class CavettoTestSdkClient {
     return {
       ...res,
       data: {
-        ...(res.data || {}),
+        ...res.data || {},
         matches: matched ? [matched] : []
       }
     };
