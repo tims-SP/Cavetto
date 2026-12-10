@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { themes, scales } from "../tokens.js";
 
 function OverlaySurface(props) {
@@ -24,8 +24,12 @@ export function Dialog(props) {
       {props.trigger}
       <OverlaySurface id={props.id} scope="modal" modal={true} open={props.open} onOpenChange={props.onOpenChange}>
         <column gap={8} padding={8}>
-          {props.title && <label fontSize={16} fontWeight="bold">{props.title}</label>}
-          {props.description && <label fontSize={12} color={themes.dark.mutedForeground}>{props.description}</label>}
+          <Show when={props.title}>
+            <label fontSize={16} fontWeight="bold">{props.title}</label>
+          </Show>
+          <Show when={props.description}>
+            <label fontSize={12} color={themes.dark.mutedForeground}>{props.description}</label>
+          </Show>
           {props.children}
         </column>
       </OverlaySurface>
@@ -66,11 +70,13 @@ export function DropdownMenu(props) {
       {props.trigger}
       <OverlaySurface id={props.id} scope="menu" anchorRef={props.anchorRef} open={props.open} onOpenChange={props.onOpenChange}>
         <column gap={4}>
-          {items().map((it) => (
-            <button variant="ghost" size="sm" onClick={() => { it.onSelect?.(); props.onOpenChange?.(false); }}>
-              {it.label}
-            </button>
-          ))}
+          <For each={items()}>
+            {(it) => (
+              <button variant="ghost" size="sm" onClick={() => { it.onSelect?.(); props.onOpenChange?.(false); }}>
+                {it.label}
+              </button>
+            )}
+          </For>
           {props.children}
         </column>
       </OverlaySurface>
@@ -108,8 +114,12 @@ export function Toast(props) {
       <overlay_scope id={props.id} overlayScope="toast" modal={false} open={true}>
         <row gap={8} padding={8} radius={scales.radius.md} background={themes.dark.card} borderColor={themes.dark.border} borderWidth={1}>
           <column gap={2}>
-            {props.title && <label fontWeight="semibold">{props.title}</label>}
-            {props.description && <label fontSize={12}>{props.description}</label>}
+            <Show when={props.title}>
+              <label fontWeight="semibold">{props.title}</label>
+            </Show>
+            <Show when={props.description}>
+              <label fontSize={12}>{props.description}</label>
+            </Show>
           </column>
           {props.action}
         </row>

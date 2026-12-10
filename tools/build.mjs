@@ -23,7 +23,7 @@ const solidPlugin={
       }
       const compiled=await babel.transformAsync(source,{
         filename:file,babelrc:false,configFile:false,
-        plugins:[["@solidjs/babel-plugin",{generate:"universal",moduleName,builtIns:["For","Show"]}]]
+        plugins:[["@solidjs/babel-plugin",{generate:"universal",moduleName,dev:!isRelease,builtIns:["For","Show","Switch","Match","Repeat"]}]]
       });
       return {contents:compiled.code,loader:"js",resolveDir:path.dirname(file)};
     });
@@ -57,7 +57,7 @@ for(const [name,entry,plugins] of selected){
    define:{
      "process.env.NODE_ENV":JSON.stringify(isRelease ? "production" : "development"),
    },
-   conditions:["browser","module","default"],
+   conditions:isRelease ? ["browser","module","default"] : ["development","browser","module","default"],
    plugins,logLevel:"info"});
  const bundleBytes = await fs.readFile(outFile);
  const artifactDigest = createHash("sha256").update(bundleBytes).digest("hex");

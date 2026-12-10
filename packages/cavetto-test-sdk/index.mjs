@@ -212,6 +212,12 @@ class CavettoTestSdkClient {
   uiTrajectory(steps) {
     return this.call("ui.trajectory", { steps });
   }
+  renderStats() {
+    return this.call("render.stats", {});
+  }
+  setRenderBlurOverride(algorithm) {
+    return this.call("render.set_blur_override", { algorithm });
+  }
   sessionCapabilities() {
     return this.call("session.capabilities", {});
   }

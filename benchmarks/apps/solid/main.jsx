@@ -1,4 +1,4 @@
-import { createEffect, createSignal, flush as solidFlush, For } from "solid-js";
+import { createEffect, createMemo, createSignal, flush as solidFlush, For, onCleanup, untrack } from "solid-js";
 import { render } from "../../../renderers/solid.js";
 import { themes } from "../../../packages/ui-kit/tokens.js";
 import { Badge, Button, Card, Typography } from "../../../packages/ui-kit/solid/index.jsx";
@@ -10,19 +10,22 @@ function createSelector(source) {
   let prev;
   createEffect(source, (next) => {
     if (prev !== next) {
-      subs.get(prev)?.(false);
-      subs.get(next)?.(true);
+      subs.get(prev)?.write(false);
+      subs.get(next)?.write(true);
       prev = next;
     }
   });
   return (key) => {
     let entry = subs.get(key);
     if (!entry) {
-      const [sig, setSig] = createSignal(source() === key);
-      entry = setSig;
-      entry.read = sig;
+      const [read, write] = createSignal(untrack(source) === key);
+      entry = { read, write, refs: 0 };
       subs.set(key, entry);
     }
+    entry.refs++;
+    onCleanup(() => {
+      if (--entry.refs === 0 && subs.get(key) === entry) subs.delete(key);
+    });
     return entry.read();
   };
 }
@@ -33,7 +36,7 @@ function BenchApp() {
   const [selectedId, setSelectedId] = createSignal(0);
   const [burst, setBurst] = createSignal(0);
   const isSelected = createSelector(selectedId);
-  const t = () => themes[theme()] || themes.dark;
+  const t = createMemo(() => themes[theme()] || themes.dark);
 
   const toReactiveRows = (raw) =>
     raw.map((r) => {

@@ -2,21 +2,37 @@
 // The mutations can be emitted to JSI without serializing JS callback closures.
 let nextId=1, listenerSeq=1, generation=1, ops=[], root=null;
 const nodeMap=new Map();
+let detachedCandidates=[];
 const scalar=v=>typeof v==="function"?"[function]":v===undefined?null:v;
 function record(op){ops.push(op);}
 export function currentGeneration(){return generation;}
 export function nextGeneration(){generation+=1;return generation;}
-function makeChildrenGetter(){
-  return function(){
+class SceneNode{
+  constructor(id,type,name,data,isVirtual){
+    this.id=id;
+    this.type=type;
+    this.name=name;
+    this.data=data;
+    this.attrs=type==="element"?{}:null;
+    this.parent=null;
+    this.listeners=null;
+    this._first=null;
+    this._last=null;
+    this._prev=null;
+    this._next=null;
+    this._children=null;
+    this._dirty=false;
+    this._virtual=isVirtual;
+  }
+  get children(){
     if(!this._dirty&&this._children)return this._children;
     const arr=[];
     for(let c=this._first;c;c=c._next)arr.push(c);
     this._children=arr;
     this._dirty=false;
     return arr;
-  };
+  }
 }
-const getChildren=makeChildrenGetter();
 function deepEqual(a,b){
   if(a===b)return true;
   if(typeof a==="function"&&typeof b==="function")return true;
@@ -37,20 +53,26 @@ function deepEqual(a,b){
 }
 export function makeNode(type,name="",data=""){
   const isVirtual=type==="fragment"&&root!==null;
-  const n={id:isVirtual?0:nextId++,type,name,data:String(data),attrs:{},parent:null,listeners:{},_first:null,_last:null,_prev:null,_next:null,_children:[],_dirty:false,_virtual:isVirtual};
-  Object.defineProperty(n,"children",{get:getChildren,enumerable:true,configurable:true});
+  const text=typeof data==="string"?data:String(data);
+  const n=new SceneNode(isVirtual?0:nextId++,type,name,text,isVirtual);
   if(!isVirtual){
     nodeMap.set(n.id,n);
-    record(["create",n.id,type,name,String(data)]);
+    record(["create",n.id,type,name,text]);
   }
   return n;
 }
+function pruneDetachedSubtree(node){
+  if(!node||node._virtual||node.parent!==null||node===root)return;
+  nodeMap.delete(node.id);
+  for(let c=node._first;c;c=c._next)pruneDetachedSubtree(c);
+}
 const _sharedRegistry=new Map();
-export function resetScene(){nextId=1;ops=[];nodeMap.clear();_sharedRegistry.clear();root=null;root=makeNode("fragment");return root;}
+export function resetScene(){nextId=1;ops=[];nodeMap.clear();_sharedRegistry.clear();detachedCandidates=[];root=null;root=makeNode("fragment");return root;}
 export function getRoot(){return root;}
 export function findByNumericId(id){return nodeMap.get(id)??null;}
+const textEncoder=typeof TextEncoder==="function"?new TextEncoder():null;
 function encodeUtf8Bytes(str){
-  if(typeof TextEncoder==="function")return new TextEncoder().encode(str).buffer;
+  if(textEncoder)return textEncoder.encode(str).buffer;
   const out=[];
   for(let i=0;i<str.length;i++){
     const c=str.charCodeAt(i);
@@ -66,6 +88,13 @@ export function flush(){
     globalThis.cavettoEmitBinary(encodeUtf8Bytes(JSON.stringify(batch)));
   }else if(typeof globalThis.cavettoEmit==="function"){
     globalThis.cavettoEmit(JSON.stringify(batch));
+  }
+  if(detachedCandidates.length){
+    const list=detachedCandidates;detachedCandidates=[];
+    for(let i=0;i<list.length;i++){
+      const n=list[i];
+      if(n.parent===null&&n!==root)pruneDetachedSubtree(n);
+    }
   }
   return batch;
 }
@@ -244,7 +273,7 @@ export function attach(parent,node,before=null){
   if(node===before && node.parent===parent)return;
   if(before!==null && before.parent!==parent)throw Error("Anchor not in target parent");
   if(node===parent)throw Error("Self-parenting");
-  for(let p=parent;p;p=p.parent)if(p===node)throw Error("Cycle");
+  if(node._first!==null){for(let p=parent;p;p=p.parent)if(p===node)throw Error("Cycle");}
   if(node.parent)detach(node);
   node.parent=parent;
   if(before===null){
@@ -272,31 +301,39 @@ export function detach(node){
   node._prev=null;node._next=null;node.parent=null;
   p._dirty=true;
   if(!p._virtual)record(["remove",p.id,node.id]);
+  if(!node._virtual)detachedCandidates.push(node);
 }
-export function changeText(node,value){const text=String(value);if(text!==node.data){node.data=text;record(["text",node.id,text]);}}
+export function changeText(node,value){const text=typeof value==="string"?value:String(value);if(text!==node.data){node.data=text;record(["text",node.id,text]);}}
 export function setAttr(node,key,value){
-  if(Object.prototype.hasOwnProperty.call(node.attrs,key)&&deepEqual(node.attrs[key],value))return;
-  node.attrs[key]=value;record(["attr",node.id,key,scalar(value)]);
+  const attrs=node.attrs||(node.attrs={});
+  if(Object.prototype.hasOwnProperty.call(attrs,key)){
+    const prev=attrs[key];
+    if(prev===value||deepEqual(prev,value))return;
+  }
+  attrs[key]=value;record(["attr",node.id,key,scalar(value)]);
 }
 export function removeAttr(node,key){
-  if(!Object.prototype.hasOwnProperty.call(node.attrs,key))return;
-  delete node.attrs[key];record(["attr",node.id,key,null]);
+  const attrs=node.attrs;
+  if(!attrs||!Object.prototype.hasOwnProperty.call(attrs,key))return;
+  delete attrs[key];record(["attr",node.id,key,null]);
 }
 export function setListener(node,type,handler,enabled=true){
-  if(!node.listeners[type])node.listeners[type]=new Set();
-  const wasEnabled=node.listeners[type].size>0;
+  const listeners=node.listeners||(node.listeners={});
+  let set=listeners[type];
+  if(!set){if(!enabled)return;set=listeners[type]=new Set();}
+  const wasEnabled=set.size>0;
   if(enabled){
     handler.__cavettoMeta={listenerId:listenerSeq++,generation};
-    node.listeners[type].add(handler);
+    set.add(handler);
   }else{
-    node.listeners[type].delete(handler);
+    set.delete(handler);
   }
-  const nowEnabled=node.listeners[type].size>0;
+  const nowEnabled=set.size>0;
   if(nowEnabled!==wasEnabled)record(["event",node.id,type,nowEnabled]);
 }
 export function swapListener(node,type,prevHandler,nextHandler){
   if(typeof prevHandler==="function"&&typeof nextHandler==="function"){
-    const set=node.listeners[type];
+    const set=node.listeners?.[type];
     if(set&&set.has(prevHandler)){
       set.delete(prevHandler);
       nextHandler.__cavettoMeta={listenerId:listenerSeq++,generation};
@@ -310,7 +347,7 @@ export function swapListener(node,type,prevHandler,nextHandler){
 export function findById(node,id){
   if(!node)return null;
   if(node.attrs?.id===id)return node;
-  for(const child of node.children){const x=findById(child,id);if(x)return x;}return null;
+  for(let c=node._first;c;c=c._next){const x=findById(c,id);if(x)return x;}return null;
 }
 export function dispatchHostEvent(payload){
   const list=Array.isArray(payload)?payload:[payload];
@@ -332,7 +369,7 @@ export function dispatchHostEvent(payload){
     }
     const node=findByNumericId(ev.targetNodeId??ev.target_node_id)??(ev.publicId?findById(root,ev.publicId):null);
     if(!node)continue;
-    const handlers=node.listeners[evType];
+    const handlers=node.listeners?.[evType];
     if(!handlers||handlers.size===0)continue;
     const eventObj={
       ...ev,
@@ -349,7 +386,7 @@ globalThis.__cavettoDispatchEvent=dispatchHostEvent;
 export function dispatchEvent(id,type="click"){
   const node=findById(root,id);
   if(!node)throw Error("Event target not found: "+id);
-  const handlers=node.listeners[type];
+  const handlers=node.listeners?.[type];
   if(!handlers||handlers.size===0)throw Error("No event listener for "+type);
   for(const callback of [...handlers])callback({type,target:node});
 }

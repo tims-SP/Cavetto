@@ -1,4 +1,4 @@
-import {createSignal,createMemo,For,Show} from "solid-js";
+import {createSignal,For,Repeat,Show} from "solid-js";
 export default function App(){
  const [count,setCount]=createSignal(0);
  const [clicks,setClicks]=createSignal(0);
@@ -6,7 +6,6 @@ export default function App(){
  const [theme,setTheme]=createSignal("light");
  const [expanded,setExpanded]=createSignal(false);
  const [order,setOrder]=createSignal(Array.from({length:1000},(_,i)=>i));
- const rows=createMemo(()=>Array.from({length:48},(_,i)=>start()+i));
  globalThis.__cavettoDrive=(op,value)=>{
    if(op==="counter")setCount(value);
    else if(op==="window")setStart(value);
@@ -18,9 +17,9 @@ export default function App(){
  return <panel id="app" theme={theme()}>
    <label id="counter">Count: {count()}</label>
    <button id="event-button" onClick={()=>setClicks(v=>v+1)}>Clicks: {clicks()}</button>
-   <Show when={expanded()} fallback={<list id="tracks"><For each={rows()}>{id=>
-     <row id={"track-"+id}>{"Track "+id}</row>
-   }</For></list>}>
+   <Show when={expanded()} fallback={<list id="tracks"><Repeat count={48} from={start()}>{i=>
+     <row id={"track-"+i}>{"Track "+i}</row>
+   }</Repeat></list>}>
      <list id="reorder"><For each={order()}>{id=><row id={"order-"+id}>{"Row "+id}</row>}</For></list>
    </Show>
  </panel>;
