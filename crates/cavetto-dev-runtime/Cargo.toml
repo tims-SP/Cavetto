@@ -12,6 +12,7 @@ cavetto-evidence-store = { path = "../cavetto-evidence-store" }
 cavetto-motion = { path = "../cavetto-motion" }
 cavetto-platform-core = { path = "../cavetto-platform-core" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
+image = { version = "0.25", default-features = false, features = ["png"] }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

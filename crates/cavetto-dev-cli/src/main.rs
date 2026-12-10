@@ -154,8 +154,35 @@ enum Cmd {
         timeout_ms: u64,
     },
     Capture {
+        #[arg(long, default_value = "window")]
+        mode: String, // window | offscreen
+        #[arg(long)]
+        width: Option<u32>,
+        #[arg(long)]
+        height: Option<u32>,
+        #[arg(long)]
+        scale: Option<f32>,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    Golden {
+        sub: String, // compare | diff | update
+        #[arg(long)]
+        entry: Option<String>,
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        #[arg(long)]
+        actual: Option<PathBuf>,
+        #[arg(long)]
+        expected: Option<PathBuf>,
+        #[arg(long)]
+        out_diff: Option<PathBuf>,
+        #[arg(long)]
+        allow_mismatch: bool,
+        #[arg(long, default_value_t = 0)]
+        max_channel_diff: u8,
+        #[arg(long, default_value_t = 0.0)]
+        max_mismatch_ratio: f64,
     },
     Inspect {
         sub: String, // catalog | read | expand | history
@@ -711,8 +738,26 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 Err(msg)
             }
         }
-        Cmd::Capture { out } => {
-            let mut res = rpc(cli, "ui.capture_frame", json!({}))?;
+        Cmd::Capture {
+            mode,
+            width,
+            height,
+            scale,
+            out,
+        } => {
+            let mut res = if mode == "offscreen" || mode == "render" {
+                rpc(
+                    cli,
+                    "capture.render",
+                    json!({
+                        "width": width,
+                        "height": height,
+                        "scaleFactor": scale,
+                    }),
+                )?
+            } else {
+                rpc(cli, "ui.capture_frame", json!({}))?
+            };
             if let Some(p) = out {
                 if let Some(rel_key) = res["data"]["artifact"]["relative_key"].as_str() {
                     let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
@@ -732,6 +777,66 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 }
                 let txt = serde_json::to_string_pretty(&res).unwrap();
                 let _ = fs::write(p.with_extension("json"), txt);
+            }
+            Ok(res)
+        }
+        Cmd::Golden {
+            sub,
+            entry,
+            manifest,
+            actual,
+            expected,
+            out_diff,
+            allow_mismatch,
+            max_channel_diff,
+            max_mismatch_ratio,
+        } => {
+            let res = match sub.as_str() {
+                "compare" => rpc(
+                    cli,
+                    "golden.compare",
+                    json!({
+                        "manifestPath": manifest.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "entryName": entry,
+                        "actualPath": actual.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "allowMismatch": *allow_mismatch,
+                    }),
+                )?,
+                "diff" => rpc(
+                    cli,
+                    "golden.diff",
+                    json!({
+                        "expectedPath": expected.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "actualPath": actual.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "maxChannelDiff": *max_channel_diff,
+                        "maxMismatchRatio": *max_mismatch_ratio,
+                    }),
+                )?,
+                "update" => rpc(
+                    cli,
+                    "golden.update",
+                    json!({
+                        "manifestPath": manifest.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "entryName": entry,
+                        "actualPath": actual.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                    }),
+                )?,
+                other => return Err(format!("unknown golden subcommand '{other}' (expected compare|diff|update)")),
+            };
+            if let Some(p) = out_diff {
+                if let Some(rel_key) = res["data"]["diffArtifact"]["relative_key"].as_str() {
+                    let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
+                    if let Some(b64) = read_res["data"]["bytesBase64"].as_str() {
+                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                            if let Some(parent) = p.parent() {
+                                if !parent.as_os_str().is_empty() {
+                                    let _ = fs::create_dir_all(parent);
+                                }
+                            }
+                            fs::write(p, &bytes).map_err(|e| format!("write diff PNG '{}': {e}", p.display()))?;
+                        }
+                    }
+                }
             }
             Ok(res)
         }

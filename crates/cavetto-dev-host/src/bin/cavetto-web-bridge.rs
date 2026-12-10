@@ -246,6 +246,39 @@ impl HostDriver for WebProxyHostDriver {
         NativeFrameCapture.capture_png()
     }
 
+    fn capture_render_png(
+        &self,
+        width: Option<u32>,
+        height: Option<u32>,
+        scale_factor: Option<f32>,
+    ) -> Result<Vec<u8>, String> {
+        use base64::Engine as _;
+        let data = self.queue_and_wait(
+            "capture_canvas",
+            json!({
+                "width": width,
+                "height": height,
+                "scaleFactor": scale_factor,
+            }),
+            Duration::from_secs(5),
+        )?;
+        let b64 = data
+            .get("pngBase64")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "web host capture_canvas did not return pngBase64".to_string())?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("decode canvas pngBase64: {e}"))?;
+        if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+            return Err("web host returned invalid PNG signature".into());
+        }
+        Ok(bytes)
+    }
+
+    fn gpu_renderer_name(&self) -> String {
+        "web-webgl2-canvas".to_string()
+    }
+
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
         let (scene, bounds, frame_before, rev_before) = {
             let g = self.shared.0.lock();

@@ -679,6 +679,25 @@ impl HostDriver for LiveBridge {
         NativeFrameCapture.capture_png()
     }
 
+    fn capture_render_png(
+        &self,
+        width: Option<u32>,
+        height: Option<u32>,
+        scale_factor: Option<f32>,
+    ) -> Result<Vec<u8>, String> {
+        let g = self.shared.0.lock();
+        let scene = g.painted_scene.clone().unwrap_or_else(|| g.scene.clone());
+        drop(g);
+        let w = width.unwrap_or(960);
+        let h = height.unwrap_or(640);
+        let scale = scale_factor.unwrap_or(1.0);
+        cavetto_gpui_host_renderer::render_scene_to_png(&scene, w, h, scale)
+    }
+
+    fn gpu_renderer_name(&self) -> String {
+        cavetto_gpui_host_renderer::detect_gpu_renderer_name()
+    }
+
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
         let (frame_before, rev_before) = {
             let g = self.shared.0.lock();

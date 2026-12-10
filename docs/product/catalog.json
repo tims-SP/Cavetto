@@ -1709,10 +1709,13 @@
       "verified_by": [
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-dev-runtime/src/operations.rs",
-        "tools/e2e/run-xvfb-e2e.py"
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "tools/e2e/run-xvfb-e2e.py",
+        "tools/e2e/run-web-chrome-e2e.py"
       ],
       "evidence": [
-        "python3 tools/e2e/run-xvfb-e2e.py (FrameComplete stage receipt synchronized on RootHostView paint)"
+        "python3 tools/e2e/run-xvfb-e2e.py (FrameComplete stage receipt synchronized on RootHostView paint)",
+        "DT2/R1.6 clean-break ui.act removal -> host.input/framework.invoke/ui.wait verified across cargo test -p cavetto-dev-runtime (slice2_host_input_framework_invoke_and_ui_wait) and run-web-chrome-e2e.py --all --tls --full-suite"
       ],
       "platforms": "Shared across native, Web, and mobile GPUI targets."
     },
@@ -2422,6 +2425,9 @@
       ],
       "verified_by": [
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
+        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-evidence-store/src/envelope.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
@@ -2429,9 +2435,10 @@
         "tools/e2e/run-android-e2e.py"
       ],
       "evidence": [
-        "cargo test -p cavetto-gpui-host-renderer (frame_capture_reports_unsupported_without_display)",
+        "cargo test -p cavetto-gpui-host-renderer (frame_capture_reports_unsupported_without_display + headless_capture WGPU readback)",
+        "cargo test -p cavetto-dev-runtime (slice3_coherent_observation_bounded_query_diff_clocks_and_trace + slice5_capture_render_and_golden_workflow)",
         "python3 tools/e2e/run-xvfb-e2e.py (Xvfb PNG capture & ui.capture_frame)",
-        "python3 tools/e2e/run-web-chrome-e2e.py (4/4 Chrome Xvfb Canvas captures)",
+        "python3 tools/e2e/run-web-chrome-e2e.py (4/4 Chrome Xvfb Canvas captures + coherent paintedRev telemetry)",
         "GitHub Actions Run 47469291426 (XPLAT_E2E_PASS frame_capture_ok:true on darwin arm64 screencapture & windows AMD64 CopyFromScreen)",
         "GitHub Actions Run 47558965029 (IOS_E2E_PASS 1206x2622 Metal screencapture max_stddev 52.15..74.54; ANDROID_E2E_PASS 1920x1200 AVD screencap max_stddev 34.83..48.61)"
       ],
@@ -4147,7 +4154,8 @@
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "L0-L4 verified end-to-end on BOTH Native Linux GPUI (--features scope-debug with pinned Hermes v99 HERMES_ENABLE_DEBUGGER=true archive + Xvfb E2E) AND Chrome WebGL2 WASM Worker (em++ hermes.wasm sha256:e9ae17e9 + BCProviderFromSrc eval_source + WebProxyHostDriver::debugger_eval_in_frame): paused-frame debug.eval_frame mutates local variables in-place, rejects const reassignment and stale expectedCodeRevision (REVISION_MISMATCH), and passes cargo test -p cavetto-hermes-bridge --features scope-debug (7/7), run-xvfb-e2e.py --expect-scope-debug, and run-web-chrome-e2e.py."
+        "L0-L4 verified end-to-end on BOTH Native Linux GPUI (--features scope-debug with pinned Hermes v99 HERMES_ENABLE_DEBUGGER=true archive + Xvfb E2E) AND Chrome WebGL2 WASM Worker (em++ hermes.wasm sha256:e9ae17e9 + BCProviderFromSrc eval_source + WebProxyHostDriver::debugger_eval_in_frame): paused-frame debug.eval_frame mutates local variables in-place, rejects const reassignment and stale expectedCodeRevision (REVISION_MISMATCH), and passes cargo test -p cavetto-hermes-bridge --features scope-debug (7/7), run-xvfb-e2e.py --expect-scope-debug, and run-web-chrome-e2e.py.",
+        "R1.8 safety verified in cargo test -p cavetto-dev-runtime (slice4_r1_8_through_r1_9_intervention_rollback_revoke_digest_and_ttl): sealed rollback_secrets for redacted fields, TTL auto-prune on list queries, and REVOKE_FAILED visibility on host remove failure."
       ],
       "platforms": "Interactive development capabilities are reported honestly per target/profile via session.capabilities (L4 debug.eval_frame active on scope-debug Native & debugger-enabled Web WASM Worker builds; UNSUPPORTED_CAPABILITY on vanilla builds)."
     },
@@ -4206,7 +4214,8 @@
         "tools/e2e/run-xvfb-e2e.py"
       ],
       "evidence": [
-        "U0-U5 verified: artifact manifests, reliable Full Reload, __cavettoHmrApply module updates preserving Redux state on Native GPUI & Chrome WASM Worker, and pause-escalation to Full Reload"
+        "U0-U5 verified: artifact manifests, reliable Full Reload, __cavettoHmrApply module updates preserving Redux state on Native GPUI & Chrome WASM Worker, and pause-escalation to Full Reload",
+        "R1.9 validate/digest integrity verified in cargo test -p cavetto-dev-runtime: non-mutating app.update.validate + SHA-256 verification before reload commit"
       ],
       "platforms": "Full Reload and Module HMR are declared per target on the Solid 2.0 runtime."
     },
@@ -4583,8 +4592,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": "docs/product/features/FTR-TST-009-visual-regression-testing.md",
       "phase_refs": [
@@ -4609,7 +4618,11 @@
           "FTR-DEV-006"
         ]
       },
-      "implemented_by": [],
+      "implemented_by": [
+        "CMP-AGENT-RUNTIME",
+        "CMP-HOST-RENDERER",
+        "CMP-CLI-MCP-SDK"
+      ],
       "contracts": [
         "CTR-VISUAL-TESTING-0.1",
         "CTR-HOST-CONTRACT-0.1",
@@ -4617,9 +4630,18 @@
         "CTR-GCP-SNAPSHOT-0.1",
         "CTR-MOTION-ARCH"
       ],
-      "verified_by": [],
-      "evidence": [],
-      "platforms": "Initial stable reference environment; extend render/window capture and Golden coverage only after per-backend feasibility and verified evidence. Screen capture is separate platform evidence."
+      "verified_by": [
+        "crates/cavetto-dev-runtime/src/visual.rs",
+        "crates/cavetto-dev-runtime/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/src/headless_capture.rs",
+        "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs",
+        "tests/visual/settings/golden/manifest.json"
+      ],
+      "evidence": [
+        "cargo test -p cavetto-dev-runtime (slice5_capture_render_and_golden_workflow: capture.render, golden.compare, golden.diff, golden.update, VISUAL_REGRESSION artifact emission & PROFILE_MISMATCH)",
+        "cargo test -p cavetto-gpui-host-renderer --test visual_golden (calibration_known_color_orientation_scale_and_stability + golden_button_dialog_and_negative_defects covering color/position/text/absence/profile defects)"
+      ],
+      "platforms": "Initial stable headless WGPU reference environment + Web canvas readback; animation frame sampling and 6-platform golden expansion track DT6/DT7."
     }
   ]
 }

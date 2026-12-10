@@ -994,6 +994,7 @@ dependencies = [
  "cavetto-platform-core",
  "cavetto-scene-mutation",
  "chrono",
+ "image",
  "parking_lot",
  "serde",
  "serde_json",
@@ -1039,6 +1040,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "cavetto-dev-runtime",
  "cavetto-motion",
  "cavetto-platform-core",
  "cavetto-scene-mutation",

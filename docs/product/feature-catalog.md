@@ -10,7 +10,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
 - **Contracts:** 42
-- **Features:** 70 total — Development: `40` implemented, `26` in_progress, `4` not_started, `0` blocked | Verification: `40` verified, `26` partial, `4` not_verified, `0` regressed
+- **Features:** 70 total — Development: `40` implemented, `27` in_progress, `3` not_started, `0` blocked | Verification: `40` verified, `27` partial, `3` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -85,7 +85,7 @@ Fixtures, typed and dynamic dependencies and hooks, Scenario, Coverage, stress/s
 | `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `in_progress` | `partial` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-007` | Coverage Ledger & Generative Testing | Behavior Coverage & Generative Testing | `accepted` | `in_progress` | `partial` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE`, `CMP-CI-TOOLS`, `CMP-CLI-MCP-SDK` |
 | `FTR-TST-008` | Debug-First Test Run & Durable Test Suites | Debug-First Test Run & Durable Test Suite | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-009`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-IFC-004` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK`, `CMP-CI-TOOLS` |
-| `FTR-TST-009` | Frame-bound Golden & Visual Regression Testing | Visual Regression Testing | `accepted` | `not_started` | `not_verified` | [Spec](features/FTR-TST-009-visual-regression-testing.md) | `FTR-OBS-004`, `FTR-SCN-003`, `FTR-OBS-005`, `FTR-TST-008`, `FTR-SCN-005` | — |
+| `FTR-TST-009` | Frame-bound Golden & Visual Regression Testing | Visual Regression Testing | `accepted` | `in_progress` | `partial` | [Spec](features/FTR-TST-009-visual-regression-testing.md) | `FTR-OBS-004`, `FTR-SCN-003`, `FTR-OBS-005`, `FTR-TST-008`, `FTR-SCN-005` | `CMP-AGENT-RUNTIME`, `CMP-HOST-RENDERER`, `CMP-CLI-MCP-SDK` |
 
 ### DOM-OBS — [Observability & Evidence](domains/observability-evidence.md)
 

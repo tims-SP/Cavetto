@@ -160,6 +160,17 @@ pub trait HostDriver: Send + Sync {
         }
     }
     fn capture_frame_png(&self) -> Result<Vec<u8>, String>;
+    fn capture_render_png(
+        &self,
+        _width: Option<u32>,
+        _height: Option<u32>,
+        _scale_factor: Option<f32>,
+    ) -> Result<Vec<u8>, String> {
+        Err("UNSUPPORTED_CAPABILITY: capture.render offscreen GPU readback is not implemented by this host".into())
+    }
+    fn gpu_renderer_name(&self) -> String {
+        format!("{}-host", std::env::consts::OS)
+    }
     fn dispatch_host_input(&self, _req: &HostInputRequest) -> Result<HostInputOutcome, String> {
         Err("UNSUPPORTED_CAPABILITY: host.input is not implemented by this host".into())
     }

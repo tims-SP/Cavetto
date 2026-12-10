@@ -31,6 +31,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["font-kit"] }
+cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer", features = ["headless-capture"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["x11", "wayland"] }
