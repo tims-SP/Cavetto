@@ -166,7 +166,7 @@ impl TestControlEngine {
             record_kind: RecordKind::Event,
             event_name: event_name.to_string(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", seq),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: Some(Utc::now().to_rfc3339()),
             producer: ProducerInfo {
                 producer_id: "runtime.test_control".into(),
@@ -519,7 +519,7 @@ impl TestControlEngine {
             record_kind: RecordKind::Span,
             event_name: "span.started".into(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", seq),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: None,
             producer: ProducerInfo {
                 producer_id: "runtime.test_control".into(),
@@ -571,7 +571,7 @@ impl TestControlEngine {
                 record_kind: RecordKind::Event,
                 event_name: "test_control.fault.triggered".into(),
                 payload_version: 1,
-                occurred_at: OccurredAt::now("runtime-mono", seq + 1),
+                occurred_at: OccurredAt::runtime_now(),
                 observed_at_utc: None,
                 producer: ProducerInfo {
                     producer_id: "runtime.test_control".into(),
@@ -614,7 +614,7 @@ impl TestControlEngine {
             record_kind: RecordKind::Span,
             event_name: "span.ended".into(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", seq + 2),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: None,
             producer: ProducerInfo {
                 producer_id: "runtime.test_control".into(),

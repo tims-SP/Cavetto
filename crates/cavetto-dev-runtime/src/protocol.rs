@@ -113,6 +113,20 @@ pub struct WaitCondition {
     pub timeout_ms: Option<u64>,
 }
 
+#[derive(Debug, Clone)]
+pub struct CoherentHostSnapshot {
+    pub logical_scene: cavetto_scene_mutation::Scene,
+    pub rendered_scene: cavetto_scene_mutation::Scene,
+    pub bounds: std::collections::BTreeMap<u64, cavetto_scene_mutation::contract::BoundsRect>,
+    pub focused_node: Option<u64>,
+    pub window_id: String,
+    pub logical_scene_revision: u64,
+    pub rendered_scene_revision: u64,
+    pub frame_seq: u64,
+    pub frame_id: Option<String>,
+    pub bounds_consistent: bool,
+}
+
 /// Abstracts host interaction routing so `DevRuntimeCore` drives either a live
 /// GPUI Window + Hermes VM bridge OR headless unit test harness cleanly (`P9` kernel trait).
 pub trait HostDriver: Send + Sync {
@@ -120,6 +134,31 @@ pub trait HostDriver: Send + Sync {
     fn layout_bounds(&self) -> std::collections::BTreeMap<u64, cavetto_scene_mutation::contract::BoundsRect>;
     fn focused_node(&self) -> Option<u64>;
     fn frame_id(&self) -> Option<String>;
+    fn coherent_observation(&self) -> CoherentHostSnapshot {
+        let logical_scene = self.snapshot_scene();
+        let bounds = self.layout_bounds();
+        let focused_node = self.focused_node();
+        let frame_id = self.frame_id();
+        let frame_seq = frame_id
+            .as_deref()
+            .and_then(|s| s.rsplit('-').next())
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        let logical_rev = logical_scene.revision();
+        let bounds_consistent = logical_rev == 0 || !bounds.is_empty();
+        CoherentHostSnapshot {
+            rendered_scene: logical_scene.clone(),
+            logical_scene,
+            bounds,
+            focused_node,
+            window_id: "main-window".to_string(),
+            logical_scene_revision: logical_rev,
+            rendered_scene_revision: logical_rev,
+            frame_seq,
+            frame_id,
+            bounds_consistent,
+        }
+    }
     fn capture_frame_png(&self) -> Result<Vec<u8>, String>;
     fn dispatch_host_input(&self, _req: &HostInputRequest) -> Result<HostInputOutcome, String> {
         Err("UNSUPPORTED_CAPABILITY: host.input is not implemented by this host".into())

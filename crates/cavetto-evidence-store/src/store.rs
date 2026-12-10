@@ -2420,7 +2420,7 @@ pub fn make_event(
         record_kind: RecordKind::Event,
         event_name: event_name.to_string(),
         payload_version: 1,
-        occurred_at: crate::envelope::OccurredAt::now("runtime-mono", seq),
+        occurred_at: crate::envelope::OccurredAt::runtime_now(),
         observed_at_utc: None,
         producer: crate::envelope::ProducerInfo {
             producer_id: producer_id.to_string(),

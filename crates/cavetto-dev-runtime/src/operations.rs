@@ -9,8 +9,17 @@ use cavetto_evidence_store::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 use uuid::Uuid;
+
+static NEXT_OP_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_op_seq() -> u64 {
+    NEXT_OP_EVENT_SEQ.fetch_add(1, Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum OperationStage {
@@ -59,7 +68,6 @@ pub struct OperationTracker {
     operation_id: String,
     span_id: String,
     stages: BTreeMap<String, StageReceipt>,
-    seq: u64,
 }
 
 impl OperationTracker {
@@ -79,20 +87,21 @@ impl OperationTracker {
         ctx.operation_id = Some(op_id.clone());
         ctx.current_span_id = Some(span_id.clone());
 
+        let s1 = next_op_seq();
         let start = EvidenceRecordEnvelope {
             envelope_version: 1,
             record_id: format!("rec-op-start-{}", Uuid::new_v4()),
             record_kind: RecordKind::Span,
             event_name: "span.started".into(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", 1),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: None,
             producer: ProducerInfo {
                 producer_id: "runtime.operation".into(),
                 instance_id: ctx.runtime_process_instance_id.clone(),
                 kind: ProducerKind::Runtime,
                 scope: Some(operation_kind.to_string()),
-                sequence: 1,
+                sequence: s1,
             },
             origin: OriginInfo { actor, channel },
             context: ctx.to_record_context(),
@@ -111,20 +120,21 @@ impl OperationTracker {
         };
         evidence.submit(start)?;
 
+        let s2 = next_op_seq();
         let accepted = EvidenceRecordEnvelope {
             envelope_version: 1,
             record_id: format!("rec-op-acc-{}", Uuid::new_v4()),
             record_kind: RecordKind::Event,
             event_name: "operation.accepted".into(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", 2),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: None,
             producer: ProducerInfo {
                 producer_id: "runtime.operation".into(),
                 instance_id: ctx.runtime_process_instance_id.clone(),
                 kind: ProducerKind::Runtime,
                 scope: None,
-                sequence: 2,
+                sequence: s2,
             },
             origin: OriginInfo { actor, channel },
             context: ctx.to_record_context(),
@@ -147,7 +157,6 @@ impl OperationTracker {
             operation_id: op_id,
             span_id,
             stages: BTreeMap::new(),
-            seq: 2,
         })
     }
 
@@ -163,7 +172,7 @@ impl OperationTracker {
         frame_id: Option<&str>,
         reason: Option<&str>,
     ) {
-        self.seq += 1;
+        let seq = next_op_seq();
         let stage_name = format!("{stage:?}");
         self.stages.insert(
             stage_name.clone(),
@@ -190,14 +199,14 @@ impl OperationTracker {
             record_kind: RecordKind::Event,
             event_name: event_name.to_string(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", self.seq),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: None,
             producer: ProducerInfo {
                 producer_id: "runtime.operation".into(),
                 instance_id: self.ctx.runtime_process_instance_id.clone(),
                 kind: ProducerKind::Runtime,
                 scope: None,
-                sequence: self.seq,
+                sequence: seq,
             },
             origin: OriginInfo {
                 actor: OriginActor::Runtime,
@@ -221,14 +230,14 @@ impl OperationTracker {
     }
 
     pub fn finish(self, ok: bool, summary: Value) -> Result<OperationReceipt, String> {
-        let seq = self.seq + 1;
+        let seq = next_op_seq();
         let end = EvidenceRecordEnvelope {
             envelope_version: 1,
             record_id: format!("rec-op-end-{}", Uuid::new_v4()),
             record_kind: RecordKind::Span,
             event_name: "span.ended".into(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", seq),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: None,
             producer: ProducerInfo {
                 producer_id: "runtime.operation".into(),

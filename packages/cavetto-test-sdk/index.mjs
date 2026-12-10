@@ -128,8 +128,11 @@ class CavettoTestSdkClient {
   appStatus() {
     return this.call("app.status", {});
   }
-  observe() {
-    return this.call("ui.observe", {});
+  observe(opts = {}) {
+    return this.call("ui.observe", opts);
+  }
+  diff(opts = {}) {
+    return this.call("ui.diff", opts);
   }
   query(criteria) {
     return this.call("ui.query", criteria);

@@ -89,7 +89,7 @@ impl TestRunEngine {
             record_kind: RecordKind::Event,
             event_name: event_name.to_string(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", seq),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: Some(Utc::now().to_rfc3339()),
             producer: ProducerInfo {
                 producer_id: "runtime.test_run".into(),

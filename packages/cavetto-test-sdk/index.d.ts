@@ -84,7 +84,8 @@ export declare class CavettoTestSdkClient {
   acquireController(ttlSecs?: number, role?: LeaseRole): Promise<number>;
   status(): Promise<RuntimeResponse>;
   appStatus(): Promise<RuntimeResponse>;
-  observe(): Promise<RuntimeResponse>;
+  observe(opts?: Record<string, unknown>): Promise<RuntimeResponse>;
+  diff(opts?: Record<string, unknown>): Promise<RuntimeResponse>;
   query(criteria: Record<string, unknown>): Promise<RuntimeResponse>;
   act(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse>;
   actTimed(targetId: string, action?: string, value?: unknown): Promise<{ response: RuntimeResponse; rttUs: number }>;

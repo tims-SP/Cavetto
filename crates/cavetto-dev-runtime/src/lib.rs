@@ -32,10 +32,11 @@ use cavetto_evidence_store::{
     EvidenceStoreBackend, InterventionKind, OriginActor, OriginChannel, PersistenceClass,
     ProducerKind, make_event,
 };
-use cavetto_scene_mutation::contract::GcpElement;
+use cavetto_scene_mutation::contract::{BoundsRect, GcpElement};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -47,8 +48,75 @@ pub struct QueryCriteria {
     pub name: Option<String>,
     pub text: Option<String>,
     pub test_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "allowAmbiguous")]
     pub allow_ambiguous: bool,
+    #[serde(default, rename = "rootId", alias = "root_id")]
+    pub root_id: Option<String>,
+    #[serde(default, rename = "maxDepth", alias = "max_depth")]
+    pub max_depth: Option<usize>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ObserveOptions {
+    #[serde(default, rename = "rootId", alias = "root_id")]
+    pub root_id: Option<String>,
+    #[serde(default, rename = "maxDepth", alias = "max_depth")]
+    pub max_depth: Option<usize>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default, rename = "sinceRevision", alias = "since_revision")]
+    pub since_revision: Option<u64>,
+    #[serde(default, rename = "sinceObservationId", alias = "since_observation_id")]
+    pub since_observation_id: Option<String>,
+    #[serde(default, rename = "snapshotMode", alias = "snapshot_mode")]
+    pub snapshot_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FlatNodeSignature {
+    pub id: String,
+    pub role: String,
+    pub name: Option<String>,
+    pub value: Option<Value>,
+    pub parent_id: Option<String>,
+    pub visible: Option<bool>,
+    pub enabled: Option<bool>,
+    pub bounds: Option<BoundsRect>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObservationSnapshotMeta {
+    pub observation_id: String,
+    pub target_id: String,
+    pub generation_id: String,
+    pub code_revision: String,
+    pub window_id: String,
+    pub logical_scene_revision: u64,
+    pub rendered_scene_revision: u64,
+    pub frame_id: Option<String>,
+    pub frame_seq: u64,
+    pub clock_domain: String,
+    pub monotonic_ns: u64,
+    pub bounds_consistent: bool,
+    pub truncated: bool,
+    pub total_nodes: usize,
+    pub returned_nodes: usize,
+}
+
+#[derive(Debug, Clone)]
+struct CachedObservation {
+    meta: ObservationSnapshotMeta,
+    flat: BTreeMap<String, FlatNodeSignature>,
 }
 
 pub struct DevRuntimeCore {
@@ -67,6 +135,7 @@ pub struct DevRuntimeCore {
     pub coverage: Arc<CoverageLedger>,
     host: Arc<dyn HostDriver>,
     event_seq: Mutex<u64>,
+    observations: Mutex<VecDeque<CachedObservation>>,
 }
 
 impl DevRuntimeCore {
@@ -105,6 +174,7 @@ impl DevRuntimeCore {
             coverage,
             host,
             event_seq: Mutex::new(0),
+            observations: Mutex::new(VecDeque::with_capacity(32)),
         }
     }
 
@@ -286,69 +356,307 @@ impl DevRuntimeCore {
 
             // ── UI Observation, Query, Action & Frame Capture ────────────
             "ui.observe" => {
-                let scene = self.host.snapshot_scene();
-                let bounds = self.host.layout_bounds();
-                let focused = self.host.focused_node();
+                let opts: ObserveOptions = if p.is_null() {
+                    ObserveOptions::default()
+                } else {
+                    serde_json::from_value(p.clone())
+                        .map_err(|e| ("INVALID_ARGUMENT", format!("invalid ui.observe params: {e}"), false))?
+                };
+                let coh = self.host.coherent_observation();
+                let use_logical = opts.snapshot_mode.as_deref() == Some("logical")
+                    || coh.rendered_scene.root_id().is_none();
+                let scene_ref = if use_logical {
+                    &coh.logical_scene
+                } else {
+                    &coh.rendered_scene
+                };
+                let active_rev = scene_ref.revision();
                 let s = self.session.lock().clone();
                 let seq = {
                     let mut sq = self.event_seq.lock();
                     *sq += 1;
                     *sq
                 };
-                let snap = scene
+                let mono_ns = cavetto_evidence_store::monotonic_ns_now();
+                let mut snap = scene_ref
                     .to_gcp_snapshot(
                         &s.app_id,
                         &format!("{}:{}", s.runtime_process_instance_id, s.generation_id),
-                        "main-window",
-                        "win-1",
+                        &coh.window_id,
+                        &format!("{}-win-1", coh.window_id),
                         "stream-main",
                         seq,
-                        seq * 1000,
-                        &bounds,
-                        focused,
+                        mono_ns,
+                        &coh.bounds,
+                        coh.focused_node,
                     )
                     .map_err(|e| ("SCENE_ERROR", e, true))?;
-                let diags: Vec<Value> = scene
+
+                let mut flat_full = BTreeMap::new();
+                let mut truncated = false;
+                let detail = opts.detail.as_deref().unwrap_or("full");
+                let returned_nodes = if let Ok(root) =
+                    serde_json::from_value::<GcpElement>(snap["root"].clone())
+                {
+                    flatten_gcp_signatures(&root, &mut flat_full);
+                    let scoped = if let Some(ref rid) = opts.root_id {
+                        find_gcp_element_by_id(&root, rid).cloned().ok_or((
+                            "NODE_NOT_FOUND",
+                            format!("rootId '{rid}' not found in scene"),
+                            false,
+                        ))?
+                    } else {
+                        root
+                    };
+                    let effective_depth = match (opts.max_depth, detail) {
+                        (Some(d), _) => Some(d),
+                        (None, "summary") => Some(2),
+                        _ => None,
+                    };
+                    let proj = project_gcp_element(
+                        &scoped,
+                        0,
+                        effective_depth,
+                        detail,
+                        opts.offset.unwrap_or(0),
+                        opts.limit,
+                        &mut truncated,
+                    );
+                    let cnt = count_gcp_nodes(&proj);
+                    snap["root"] = serde_json::to_value(&proj).unwrap_or(Value::Null);
+                    cnt
+                } else {
+                    0
+                };
+                let obs_meta = ObservationSnapshotMeta {
+                    observation_id: format!("obs-{}", Uuid::new_v4()),
+                    target_id: s.app_id.clone(),
+                    generation_id: s.generation_id.clone(),
+                    code_revision: self.update_manager.active_code_revision(),
+                    window_id: coh.window_id.clone(),
+                    logical_scene_revision: coh.logical_scene_revision,
+                    rendered_scene_revision: coh.rendered_scene_revision,
+                    frame_id: coh.frame_id.clone(),
+                    frame_seq: coh.frame_seq,
+                    clock_domain: "runtime-mono".to_string(),
+                    monotonic_ns: mono_ns,
+                    bounds_consistent: coh.bounds_consistent,
+                    truncated,
+                    total_nodes: scene_ref.node_count(),
+                    returned_nodes,
+                };
+
+                let diff_val = {
+                    let mut cache = self.observations.lock();
+                    let diff_res = if let Some(ref since_obs) = opts.since_observation_id {
+                        let prev = cache
+                            .iter()
+                            .rev()
+                            .find(|c| c.meta.observation_id == *since_obs)
+                            .ok_or((
+                                "OBSERVATION_NOT_FOUND",
+                                format!("sinceObservationId '{since_obs}' not in observation cache"),
+                                false,
+                            ))?;
+                        Some(compute_observation_diff(&prev.flat, &flat_full))
+                    } else if let Some(since_rev) = opts.since_revision {
+                        let prev = cache
+                            .iter()
+                            .rev()
+                            .find(|c| c.meta.rendered_scene_revision == since_rev || c.meta.logical_scene_revision == since_rev)
+                            .ok_or((
+                                "OBSERVATION_NOT_FOUND",
+                                format!("sinceRevision {since_rev} not in observation cache"),
+                                false,
+                            ))?;
+                        Some(compute_observation_diff(&prev.flat, &flat_full))
+                    } else {
+                        None
+                    };
+                    cache.push_back(CachedObservation {
+                        meta: obs_meta.clone(),
+                        flat: flat_full,
+                    });
+                    while cache.len() > 32 {
+                        cache.pop_front();
+                    }
+                    diff_res
+                };
+
+                let diags: Vec<Value> = scene_ref
                     .diagnostics()
                     .iter()
                     .map(|d| json!({"code": format!("{:?}", d.code), "message": d.explanation, "severity": "warning"}))
                     .collect();
                 Ok((
-                    format!("observed revision {}", scene.revision()),
+                    format!("observed revision {active_rev} ({})", obs_meta.observation_id),
                     json!({
+                        "observation": obs_meta,
                         "gcp": snap,
-                        "sceneRevision": scene.revision(),
-                        "frameId": self.host.frame_id(),
-                        "operations": scene.operations(),
-                        "nodeCount": scene.node_count()
+                        "sceneRevision": active_rev,
+                        "logicalSceneRevision": coh.logical_scene_revision,
+                        "renderedSceneRevision": coh.rendered_scene_revision,
+                        "boundsConsistent": coh.bounds_consistent,
+                        "frameId": coh.frame_id,
+                        "operations": scene_ref.operations(),
+                        "nodeCount": scene_ref.node_count(),
+                        "diff": diff_val,
                     }),
                     diags,
                 ))
             }
+            "ui.diff" => {
+                let from_obs_id = p.get("fromObservationId").and_then(Value::as_str);
+                let from_rev = p.get("fromRevision").and_then(Value::as_u64);
+                let to_obs_id = p.get("toObservationId").and_then(Value::as_str);
+                let to_rev = p.get("toRevision").and_then(Value::as_u64);
+
+                let (from_meta, from_flat, to_opt) = {
+                    let cache = self.observations.lock();
+                    let from = if let Some(oid) = from_obs_id {
+                        cache.iter().rev().find(|c| c.meta.observation_id == oid)
+                    } else if let Some(rev) = from_rev {
+                        cache.iter().rev().find(|c| {
+                            c.meta.rendered_scene_revision == rev
+                                || c.meta.logical_scene_revision == rev
+                        })
+                    } else if cache.len() >= 2 {
+                        cache.get(cache.len() - 2)
+                    } else {
+                        cache.back()
+                    }
+                    .cloned()
+                    .ok_or((
+                        "OBSERVATION_NOT_FOUND",
+                        "no baseline observation found for ui.diff".to_string(),
+                        false,
+                    ))?;
+                    let to = if let Some(oid) = to_obs_id {
+                        Some(
+                            cache
+                                .iter()
+                                .rev()
+                                .find(|c| c.meta.observation_id == oid)
+                                .cloned()
+                                .ok_or((
+                                    "OBSERVATION_NOT_FOUND",
+                                    format!("toObservationId '{oid}' not in observation cache"),
+                                    false,
+                                ))?,
+                        )
+                    } else if let Some(rev) = to_rev {
+                        cache
+                            .iter()
+                            .rev()
+                            .find(|c| {
+                                c.meta.rendered_scene_revision == rev
+                                    || c.meta.logical_scene_revision == rev
+                            })
+                            .cloned()
+                    } else {
+                        None
+                    };
+                    (from.meta, from.flat, to)
+                };
+
+                let (to_meta_val, to_flat) = if let Some(c) = to_opt {
+                    (json!(c.meta), c.flat)
+                } else {
+                    let coh = self.host.coherent_observation();
+                    let scene_ref = if coh.rendered_scene.root_id().is_some() {
+                        &coh.rendered_scene
+                    } else {
+                        &coh.logical_scene
+                    };
+                    let root_id = scene_ref
+                        .root_id()
+                        .ok_or(("SCENE_EMPTY", "no root node".to_string(), true))?;
+                    let root_el = scene_ref
+                        .to_gcp_element(root_id, None, &coh.bounds, coh.focused_node)
+                        .map_err(|e| ("SCENE_ERROR", e, true))?;
+                    let mut flat = BTreeMap::new();
+                    flatten_gcp_signatures(&root_el, &mut flat);
+                    (
+                        json!({
+                            "logical_scene_revision": coh.logical_scene_revision,
+                            "rendered_scene_revision": coh.rendered_scene_revision,
+                            "frame_id": coh.frame_id,
+                            "bounds_consistent": coh.bounds_consistent,
+                        }),
+                        flat,
+                    )
+                };
+
+                let diff = compute_observation_diff(&from_flat, &to_flat);
+                Ok((
+                    format!("computed ui.diff from {}", from_meta.observation_id),
+                    json!({
+                        "from": from_meta,
+                        "to": to_meta_val,
+                        "diff": diff,
+                    }),
+                    vec![],
+                ))
+            }
             "ui.query" => {
-                let scene = self.host.snapshot_scene();
-                let bounds = self.host.layout_bounds();
-                let focused = self.host.focused_node();
+                let coh = self.host.coherent_observation();
+                let scene = coh.logical_scene;
+                let bounds = coh.bounds;
+                let focused = coh.focused_node;
                 let root_id = scene
                     .root_id()
                     .ok_or(("SCENE_EMPTY", "no root node".to_string(), true))?;
-                let root_el = scene
+                let full_root_el = scene
                     .to_gcp_element(root_id, None, &bounds, focused)
                     .map_err(|e| ("SCENE_ERROR", e, false))?;
                 let crit: QueryCriteria = serde_json::from_value(p.clone())
                     .map_err(|e| ("INVALID_ARGUMENT", e.to_string(), false))?;
+                let scope_root = if let Some(ref rid) = crit.root_id {
+                    find_gcp_element_by_id(&full_root_el, rid).ok_or((
+                        "NODE_NOT_FOUND",
+                        format!("rootId '{rid}' not found in scene"),
+                        false,
+                    ))?
+                } else {
+                    &full_root_el
+                };
                 let mut matches = Vec::new();
-                collect_matches(&root_el, &crit, &mut matches);
-                if matches.len() > 1 && !crit.allow_ambiguous {
+                collect_matches(scope_root, &crit, 0, &mut matches);
+                let total_matches = matches.len();
+                if total_matches > 1 && !crit.allow_ambiguous {
                     return Err((
                         "AMBIGUOUS_TARGET",
-                        format!("query matched {} elements (pass allow_ambiguous=true to list)", matches.len()),
+                        format!("query matched {total_matches} elements (pass allow_ambiguous=true to list)"),
                         false,
                     ));
                 }
+                let offset = crit.offset.unwrap_or(0);
+                let paged: Vec<GcpElement> = matches
+                    .into_iter()
+                    .skip(offset)
+                    .take(crit.limit.unwrap_or(usize::MAX))
+                    .map(|mut el| {
+                        if crit.detail.as_deref() == Some("summary") {
+                            el.children.clear();
+                            el.actions.clear();
+                        } else if let Some(d) = crit.max_depth {
+                            let mut tr = false;
+                            el = project_gcp_element(&el, 0, Some(d), "full", 0, None, &mut tr);
+                        }
+                        el
+                    })
+                    .collect();
+                let truncated = offset > 0 || paged.len() < total_matches;
                 Ok((
-                    format!("found {} element(s)", matches.len()),
-                    json!({ "sceneRevision": scene.revision(), "matches": matches }),
+                    format!("found {total_matches} element(s)"),
+                    json!({
+                        "sceneRevision": scene.revision(),
+                        "renderedSceneRevision": coh.rendered_scene_revision,
+                        "boundsConsistent": coh.bounds_consistent,
+                        "totalMatches": total_matches,
+                        "truncated": truncated,
+                        "matches": paged
+                    }),
                     vec![],
                 ))
             }
@@ -911,9 +1219,55 @@ impl DevRuntimeCore {
                 let op_filter = p.get("operationId").and_then(Value::as_str);
                 let trace_filter = p.get("traceId").and_then(Value::as_str);
                 let ev_name = p.get("eventName").and_then(Value::as_str);
+                let session_filter = p.get("sessionId").and_then(Value::as_str);
+                let after_seq = p.get("afterSeq").and_then(Value::as_u64);
+                let level_filter = p.get("level").and_then(Value::as_str);
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
-                let events = self.evidence.query_events(None, op_filter, ev_name, limit).map_err(|e| ("STORE_ERROR", e, true))?;
-                let spans = self.evidence.query_spans(trace_filter, op_filter, limit).map_err(|e| ("STORE_ERROR", e, true))?;
+                let fetch_limit = if after_seq.is_some() || level_filter.is_some() {
+                    limit.saturating_mul(4).max(400)
+                } else {
+                    limit
+                };
+                let mut events = self
+                    .evidence
+                    .query_events(session_filter, op_filter, ev_name, fetch_limit)
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                if let Some(after) = after_seq {
+                    events.retain(|e| e.store_sequence > after);
+                }
+                if let Some(lvl) = level_filter {
+                    let want = lvl.trim().to_ascii_lowercase();
+                    events.retain(|e| {
+                        let cap_match = format!("{:?}", e.envelope.capture.level)
+                            .to_ascii_lowercase()
+                            == want;
+                        let payload_lvl = e
+                            .envelope
+                            .payload
+                            .get("level")
+                            .or_else(|| e.envelope.payload.get("severity"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s.eq_ignore_ascii_case(&want));
+                        cap_match || payload_lvl
+                    });
+                }
+                if events.len() > limit {
+                    let start = events.len() - limit;
+                    events = events.split_off(start);
+                }
+                let mut spans = self
+                    .evidence
+                    .query_spans(trace_filter, op_filter, fetch_limit)
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                if let Some(sid) = session_filter {
+                    spans.retain(|s| s.session_id.as_deref() == Some(sid));
+                }
+                if let Some(after) = after_seq {
+                    spans.retain(|s| s.start_store_sequence > after);
+                }
+                if spans.len() > limit {
+                    spans.truncate(limit);
+                }
                 Ok((
                     format!("{} events, {} spans", events.len(), spans.len()),
                     json!({ "events": events, "spans": spans }),
@@ -2730,7 +3084,164 @@ impl DevRuntimeCore {
     }
 }
 
-fn collect_matches(el: &GcpElement, crit: &QueryCriteria, out: &mut Vec<GcpElement>) {
+fn find_gcp_element_by_id<'a>(el: &'a GcpElement, target_id: &str) -> Option<&'a GcpElement> {
+    if el.id == target_id {
+        return Some(el);
+    }
+    for c in &el.children {
+        if let Some(found) = find_gcp_element_by_id(c, target_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn project_gcp_element(
+    el: &GcpElement,
+    depth: usize,
+    max_depth: Option<usize>,
+    detail: &str,
+    offset: usize,
+    limit: Option<usize>,
+    truncated: &mut bool,
+) -> GcpElement {
+    let mut out = el.clone();
+    if detail == "summary" {
+        out.actions.clear();
+    }
+    if max_depth.is_some_and(|md| depth >= md) {
+        if !out.children.is_empty() {
+            *truncated = true;
+            out.children.clear();
+        }
+        return out;
+    }
+    let slice_start = if depth == 0 { offset } else { 0 };
+    let slice_limit = if depth == 0 { limit } else { None };
+    let total_children = out.children.len();
+    if slice_start > 0 || slice_limit.is_some_and(|l| total_children.saturating_sub(slice_start) > l) {
+        *truncated = true;
+    }
+    out.children = el
+        .children
+        .iter()
+        .skip(slice_start)
+        .take(slice_limit.unwrap_or(usize::MAX))
+        .map(|c| project_gcp_element(c, depth + 1, max_depth, detail, 0, None, truncated))
+        .collect();
+    out
+}
+
+fn count_gcp_nodes(el: &GcpElement) -> usize {
+    1 + el.children.iter().map(count_gcp_nodes).sum::<usize>()
+}
+
+fn flatten_gcp_signatures(el: &GcpElement, out: &mut BTreeMap<String, FlatNodeSignature>) {
+    out.insert(
+        el.id.clone(),
+        FlatNodeSignature {
+            id: el.id.clone(),
+            role: el.role.clone(),
+            name: el.name.clone(),
+            value: el.value.clone(),
+            parent_id: el.parent_id.clone(),
+            visible: el.states.visible,
+            enabled: el.states.enabled,
+            bounds: el.bounds.clone(),
+        },
+    );
+    for c in &el.children {
+        flatten_gcp_signatures(c, out);
+    }
+}
+
+fn bounds_moved(a: Option<&BoundsRect>, b: Option<&BoundsRect>) -> bool {
+    match (a, b) {
+        (None, None) => false,
+        (Some(_), None) | (None, Some(_)) => true,
+        (Some(ba), Some(bb)) => {
+            (ba.x - bb.x).abs() > 0.5
+                || (ba.y - bb.y).abs() > 0.5
+                || (ba.width - bb.width).abs() > 0.5
+                || (ba.height - bb.height).abs() > 0.5
+        }
+    }
+}
+
+fn compute_observation_diff(
+    prev: &BTreeMap<String, FlatNodeSignature>,
+    curr: &BTreeMap<String, FlatNodeSignature>,
+) -> Value {
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut moved = Vec::new();
+    let mut changed = Vec::new();
+
+    for (id, c) in curr {
+        match prev.get(id) {
+            None => added.push(json!({
+                "id": id,
+                "role": c.role,
+                "name": c.name,
+                "bounds": c.bounds,
+            })),
+            Some(p) => {
+                if p.parent_id != c.parent_id || bounds_moved(p.bounds.as_ref(), c.bounds.as_ref()) {
+                    moved.push(json!({
+                        "id": id,
+                        "fromParent": p.parent_id,
+                        "toParent": c.parent_id,
+                        "fromBounds": p.bounds,
+                        "toBounds": c.bounds,
+                    }));
+                }
+                if p.role != c.role
+                    || p.name != c.name
+                    || p.value != c.value
+                    || p.visible != c.visible
+                    || p.enabled != c.enabled
+                {
+                    changed.push(json!({
+                        "id": id,
+                        "roleChanged": p.role != c.role,
+                        "nameBefore": p.name,
+                        "nameAfter": c.name,
+                        "valueBefore": p.value,
+                        "valueAfter": c.value,
+                        "visibleBefore": p.visible,
+                        "visibleAfter": c.visible,
+                        "enabledBefore": p.enabled,
+                        "enabledAfter": c.enabled,
+                    }));
+                }
+            }
+        }
+    }
+    for (id, p) in prev {
+        if !curr.contains_key(id) {
+            removed.push(json!({
+                "id": id,
+                "role": p.role,
+                "name": p.name,
+            }));
+        }
+    }
+    let identical = added.is_empty() && removed.is_empty() && moved.is_empty() && changed.is_empty();
+    json!({
+        "added": added,
+        "removed": removed,
+        "moved": moved,
+        "changed": changed,
+        "identical": identical,
+    })
+}
+
+fn collect_matches(
+    el: &GcpElement,
+    crit: &QueryCriteria,
+    depth: usize,
+    out: &mut Vec<GcpElement>,
+) {
     let mut ok = true;
     if let Some(ref id) = crit.id {
         if &el.id != id {
@@ -2761,8 +3272,11 @@ fn collect_matches(el: &GcpElement, crit: &QueryCriteria, out: &mut Vec<GcpEleme
     if ok && crit_has_filter(crit) {
         out.push(el.clone());
     }
+    if crit.max_depth.is_some_and(|md| depth >= md) {
+        return;
+    }
     for c in &el.children {
-        collect_matches(c, crit, out);
+        collect_matches(c, crit, depth + 1, out);
     }
 }
 
@@ -4238,6 +4752,264 @@ mod tests {
         });
         assert_eq!(w_to["ok"], false);
         assert_eq!(w_to["error"]["code"], "WAIT_TIMEOUT");
+    }
+
+    #[test]
+    fn slice3_coherent_observation_bounded_query_diff_clocks_and_trace() {
+        struct CoherentLagHost {
+            logical: Mutex<Scene>,
+            rendered: Mutex<Scene>,
+            bounds: Mutex<BTreeMap<u64, BoundsRect>>,
+            frame_seq: Mutex<u64>,
+        }
+
+        impl HostDriver for CoherentLagHost {
+            fn snapshot_scene(&self) -> Scene {
+                self.logical.lock().clone()
+            }
+            fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> {
+                self.bounds.lock().clone()
+            }
+            fn focused_node(&self) -> Option<u64> {
+                None
+            }
+            fn frame_id(&self) -> Option<String> {
+                Some(format!("frame-{}", *self.frame_seq.lock()))
+            }
+            fn coherent_observation(&self) -> CoherentHostSnapshot {
+                let logical = self.logical.lock().clone();
+                let rendered = self.rendered.lock().clone();
+                let bounds = self.bounds.lock().clone();
+                let fseq = *self.frame_seq.lock();
+                let lrev = logical.revision();
+                let rrev = rendered.revision();
+                CoherentHostSnapshot {
+                    logical_scene: logical,
+                    rendered_scene: rendered,
+                    bounds: bounds.clone(),
+                    focused_node: None,
+                    window_id: "main-window".into(),
+                    logical_scene_revision: lrev,
+                    rendered_scene_revision: rrev,
+                    frame_seq: fseq,
+                    frame_id: Some(format!("frame-{fseq}")),
+                    bounds_consistent: lrev == rrev && !bounds.is_empty(),
+                }
+            }
+            fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
+                Err("unsupported".into())
+            }
+            fn trigger_hot_reload(&self) -> Result<u64, String> {
+                Ok(1)
+            }
+            fn target_descriptor(&self) -> DebugTargetDescriptor {
+                DebugTargetDescriptor {
+                    session_id: "sess-s3".into(),
+                    generation_id: "gen-1".into(),
+                    process_instance_id: "p-s3".into(),
+                    framework: "solid".into(),
+                    hermes_engine_digest: "sha256-test".into(),
+                    bytecode_version: "99".into(),
+                    build_profile: "debug".into(),
+                    scope_debug_supported: false,
+                    source_breakpoints_supported: false,
+                }
+            }
+            fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+                Ok(None)
+            }
+            fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let rect = |x: f32, y: f32, width: f32, height: f32| BoundsRect {
+            x,
+            y,
+            width,
+            height,
+            coordinate_space: "window".into(),
+            scale_factor: Some(1.0),
+        };
+
+        let mut s1 = Scene::default();
+        s1.apply_batch(
+            json!([
+                ["create", 1, "fragment", "", ""],
+                ["create", 10, "element", "column", ""],
+                ["attr", 10, "id", "root"],
+                ["insert", 1, 10, null],
+                ["create", 2, "element", "button", ""],
+                ["attr", 2, "id", "btn-a"],
+                ["attr", 2, "name", "Alpha"],
+                ["create", 3, "element", "button", ""],
+                ["attr", 3, "id", "btn-b"],
+                ["attr", 3, "name", "Beta"],
+                ["insert", 10, 2, null],
+                ["insert", 10, 3, null]
+            ])
+            .as_array()
+            .unwrap(),
+        )
+        .unwrap();
+
+        let mut b1 = BTreeMap::new();
+        b1.insert(10, rect(0.0, 0.0, 800.0, 600.0));
+        b1.insert(2, rect(10.0, 10.0, 100.0, 32.0));
+        b1.insert(3, rect(120.0, 10.0, 100.0, 32.0));
+
+        let host = Arc::new(CoherentLagHost {
+            logical: Mutex::new(s1.clone()),
+            rendered: Mutex::new(s1.clone()),
+            bounds: Mutex::new(b1),
+            frame_seq: Mutex::new(1),
+        });
+
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s3", "solid", "debug");
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+
+        let obs1 = rt.handle_request(RuntimeRequest {
+            request_id: "s3-obs1".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.observe".into(),
+            params: json!({}),
+        });
+        assert_eq!(obs1["ok"], true, "obs1 failed: {obs1:?}");
+        let obs1_id = obs1["data"]["observation"]["observation_id"].as_str().unwrap().to_string();
+        assert_eq!(obs1["data"]["observation"]["bounds_consistent"], true);
+        assert_eq!(obs1["data"]["observation"]["clock_domain"], "runtime-mono");
+        let mono1 = obs1["data"]["observation"]["monotonic_ns"].as_u64().unwrap();
+
+        // Advance logical scene WITHOUT updating rendered scene yet -> torn/lagging state must be reported truthfully!
+        {
+            let mut l = host.logical.lock();
+            l.apply_batch(
+                json!([
+                    ["attr", 2, "name", "Alpha Updated"],
+                    ["create", 4, "element", "label", ""],
+                    ["attr", 4, "id", "lbl-c"],
+                    ["attr", 4, "name", "Gamma"],
+                    ["insert", 10, 4, null],
+                    ["remove", 10, 3]
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let obs_lag = rt.handle_request(RuntimeRequest {
+            request_id: "s3-obslag".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.observe".into(),
+            params: json!({}),
+        });
+        assert_eq!(obs_lag["data"]["observation"]["bounds_consistent"], false);
+        assert!(obs_lag["data"]["observation"]["logical_scene_revision"].as_u64().unwrap() > obs_lag["data"]["observation"]["rendered_scene_revision"].as_u64().unwrap());
+
+        // Now paint catches up with updated bounds for btn-a (moved) and lbl-c (added), btn-b (removed)
+        {
+            let l = host.logical.lock().clone();
+            *host.rendered.lock() = l;
+            let mut b = host.bounds.lock();
+            b.remove(&3);
+            b.insert(2, rect(40.0, 10.0, 100.0, 32.0));
+            b.insert(4, rect(10.0, 60.0, 120.0, 24.0));
+            *host.frame_seq.lock() = 2;
+        }
+        let obs2 = rt.handle_request(RuntimeRequest {
+            request_id: "s3-obs2".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.observe".into(),
+            params: json!({ "rootId": "root", "sinceObservationId": obs1_id, "maxDepth": 1, "detail": "summary", "offset": 0, "limit": 1 }),
+        });
+        assert_eq!(obs2["ok"], true);
+        assert_eq!(obs2["data"]["observation"]["bounds_consistent"], true);
+        assert_eq!(obs2["data"]["observation"]["truncated"], true);
+        let mono2 = obs2["data"]["observation"]["monotonic_ns"].as_u64().unwrap();
+        assert!(mono2 > mono1, "monotonic_ns must strictly advance cleanly");
+        assert_eq!(obs2["data"]["diff"]["added"].as_array().unwrap().len(), 1);
+        assert_eq!(obs2["data"]["diff"]["removed"].as_array().unwrap().len(), 1);
+        assert_eq!(obs2["data"]["diff"]["moved"].as_array().unwrap().len(), 1);
+        assert_eq!(obs2["data"]["diff"]["changed"].as_array().unwrap().len(), 1);
+
+        let obs2_id = obs2["data"]["observation"]["observation_id"].as_str().unwrap().to_string();
+        let diff_res = rt.handle_request(RuntimeRequest {
+            request_id: "s3-diff".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.diff".into(),
+            params: json!({ "fromObservationId": obs1_id, "toObservationId": obs2_id }),
+        });
+        assert_eq!(diff_res["ok"], true);
+        assert_eq!(diff_res["data"]["diff"]["added"][0]["id"], "lbl-c");
+        assert_eq!(diff_res["data"]["diff"]["removed"][0]["id"], "btn-b");
+
+        // Bounded ui.query with detail="summary", offset, limit
+        let q_res = rt.handle_request(RuntimeRequest {
+            request_id: "s3-q".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.query".into(),
+            params: json!({ "rootId": "root", "role": "button", "allow_ambiguous": true, "detail": "summary", "limit": 1 }),
+        });
+        assert_eq!(q_res["ok"], true);
+        assert_eq!(q_res["data"]["matches"].as_array().unwrap().len(), 1);
+
+        // Emit trace records via test_run & query with afterSeq + level + operationId
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s3-l".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let tr_start = rt.handle_request(RuntimeRequest {
+            request_id: "s3-ts".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.start".into(),
+            params: json!({ "suiteId": "s3", "testName": "trace-filter" }),
+        });
+        assert_eq!(tr_start["ok"], true);
+
+        let all_tr = rt.handle_request(RuntimeRequest {
+            request_id: "s3-tq1".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "trace.query".into(),
+            params: json!({ "level": "lifecycle", "limit": 20 }),
+        });
+        assert_eq!(all_tr["ok"], true);
+        let evs = all_tr["data"]["events"].as_array().unwrap();
+        assert!(!evs.is_empty());
+        // Verify real monotonic_ns (not synthetic seq 1, 2, ...)
+        let first_mono = evs[0]["envelope"]["occurred_at"]["monotonic_ns"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(first_mono > 0);
+        let first_seq = evs[0]["store_sequence"].as_u64().unwrap();
+        let after_tr = rt.handle_request(RuntimeRequest {
+            request_id: "s3-tq2".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "trace.query".into(),
+            params: json!({ "afterSeq": first_seq, "limit": 20 }),
+        });
+        assert_eq!(after_tr["ok"], true);
+        for ev in after_tr["data"]["events"].as_array().unwrap() {
+            assert!(ev["store_sequence"].as_u64().unwrap() > first_seq);
+        }
     }
 }
 

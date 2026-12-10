@@ -120,14 +120,18 @@ pub struct SharedHostState {
     pub focused_node: Option<u64>,
     pub frame_seq: u64,
     pub generation: u64,
+    pub painted_scene: Option<Scene>,
+    pub painted_bounds: BTreeMap<u64, BoundsRect>,
+    pub painted_focused: Option<u64>,
     pub painted_scene_rev: u64,
     pub painted_generation: u64,
+    pub last_timing_rev: u64,
     pub debug_ctrl: Option<DebugControlHandle>,
     pub js_dispatch_seq: u64,
     pub host_input_seq: u64,
     pub started_at: Option<Instant>,
     pub first_frame_ms: Option<f64>,
-    pub pending_render_at: Option<(Instant, u64)>,
+    pub pending_render_at: Option<(Instant, u64, u64)>,
     pub last_t0_to_t1_us: u64,
     pub last_t1_to_t2_us: u64,
     pub last_t2_to_t3_us: u64,
@@ -333,8 +337,9 @@ impl LiveBridge {
                                 let (lock, cv) = &*shared;
                                 let mut g = lock.lock();
                                 g.scene = rt.scene().clone();
+                                let rev = g.scene.revision();
                                 g.js_dispatch_seq += 1;
-                                g.pending_render_at = Some((t0, t0_to_t1));
+                                g.pending_render_at = Some((t0, t0_to_t1, rev));
                                 g.last_t0_to_t1_us = t0_to_t1;
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
@@ -420,8 +425,9 @@ impl LiveBridge {
                                     let (lock, cv) = &*shared;
                                     let mut g = lock.lock();
                                     g.scene = rt.scene().clone();
+                                    let rev = g.scene.revision();
                                     g.js_dispatch_seq += 1;
-                                    g.pending_render_at = Some((t0, t0_to_t1));
+                                    g.pending_render_at = Some((t0, t0_to_t1, rev));
                                     g.last_t0_to_t1_us = t0_to_t1;
                                     cv.notify_all();
                                     let _ = wake_tx.try_send(());
@@ -452,6 +458,11 @@ impl LiveBridge {
                                             g.local_bounds_by_node.clear();
                                             g.transforms_by_node.clear();
                                             g.focused_node = None;
+                                            g.painted_scene = None;
+                                            g.painted_bounds.clear();
+                                            g.painted_focused = None;
+                                            g.painted_scene_rev = 0;
+                                            g.last_timing_rev = 0;
                                             g.generation = new_gen;
                                             g.debug_ctrl = Some(rt.debug_control_handle());
                                             let insp = inspector.lock().clone();
@@ -593,6 +604,46 @@ impl HostDriver for LiveBridge {
 
     fn frame_id(&self) -> Option<String> {
         Some(format!("frame-{}", self.shared.0.lock().frame_seq))
+    }
+
+    fn coherent_observation(&self) -> cavetto_dev_runtime::CoherentHostSnapshot {
+        let g = self.shared.0.lock();
+        let logical_scene = g.scene.clone();
+        let logical_rev = logical_scene.revision();
+        let has_painted = g.painted_scene.is_some();
+        let rendered_scene = g
+            .painted_scene
+            .clone()
+            .unwrap_or_else(|| logical_scene.clone());
+        let rendered_rev = if has_painted {
+            g.painted_scene_rev
+        } else {
+            logical_rev
+        };
+        let bounds = if has_painted {
+            g.painted_bounds.clone()
+        } else {
+            g.bounds_by_node.clone()
+        };
+        let focused_node = if has_painted {
+            g.painted_focused
+        } else {
+            g.focused_node
+        };
+        let bounds_consistent =
+            has_painted && rendered_rev == logical_rev && (logical_rev == 0 || !bounds.is_empty());
+        cavetto_dev_runtime::CoherentHostSnapshot {
+            logical_scene,
+            rendered_scene,
+            bounds,
+            focused_node,
+            window_id: "main-window".to_string(),
+            logical_scene_revision: logical_rev,
+            rendered_scene_revision: rendered_rev,
+            frame_seq: g.frame_seq,
+            frame_id: Some(format!("frame-{}", g.frame_seq)),
+            bounds_consistent,
+        }
     }
 
     fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
@@ -1036,20 +1087,25 @@ impl HostDriver for LiveBridge {
 
                 let (lock, cv) = &*self.shared;
                 let mut g = lock.lock();
+                let step_target_rev = g.scene.revision();
                 let deadline = Instant::now() + Duration::from_millis(500);
-                while g.frame_seq == frame_before && Instant::now() < deadline {
+                while (g.frame_seq == frame_before || g.painted_scene_rev < step_target_rev)
+                    && Instant::now() < deadline
+                {
                     cv.wait_until(&mut g, deadline);
                 }
-                t0_t1_samples.push(g.last_t0_to_t1_us);
-                t1_t2_samples.push(g.last_t1_to_t2_us);
-                t2_t3_samples.push(g.last_t2_to_t3_us);
-                t0_t3_samples.push(g.last_t0_to_t3_us);
+                if g.painted_scene_rev >= step_target_rev && g.last_timing_rev == g.painted_scene_rev {
+                    t0_t1_samples.push(g.last_t0_to_t1_us);
+                    t1_t2_samples.push(g.last_t1_to_t2_us);
+                    t2_t3_samples.push(g.last_t2_to_t3_us);
+                    t0_t3_samples.push(g.last_t0_to_t3_us);
+                }
             } else {
                 let tid = interactive_target.ok_or_else(|| {
                     "neither __cavettoMatchedStep nor a standard interactive button (theme-toggle-btn / tab-overlays-btn) is present".to_string()
                 })?;
                 let rev_before = self.snapshot_scene().operations();
-                let _ = self.dispatch_host_input(&HostInputRequest {
+                let outcome = self.dispatch_host_input(&HostInputRequest {
                     target_id: Some(tid.to_string()),
                     point: None,
                     anchor: InputAnchor::Center,
@@ -1064,10 +1120,14 @@ impl HostDriver for LiveBridge {
                 let rev_after = self.snapshot_scene().operations();
                 total_ops += rev_after.saturating_sub(rev_before);
                 let g = self.shared.0.lock();
-                t0_t1_samples.push(g.last_t0_to_t1_us);
-                t1_t2_samples.push(g.last_t1_to_t2_us);
-                t2_t3_samples.push(g.last_t2_to_t3_us);
-                t0_t3_samples.push(g.last_t0_to_t3_us);
+                if g.painted_scene_rev >= outcome.scene_revision
+                    && g.last_timing_rev == g.painted_scene_rev
+                {
+                    t0_t1_samples.push(g.last_t0_to_t1_us);
+                    t1_t2_samples.push(g.last_t1_to_t2_us);
+                    t2_t3_samples.push(g.last_t2_to_t3_us);
+                    t0_t3_samples.push(g.last_t0_to_t3_us);
+                }
             }
         }
         let elapsed_ms = suite_start.elapsed().as_secs_f64() * 1000.0;
@@ -1894,9 +1954,16 @@ impl gpui::Render for RootHostView {
         let render_entry = Instant::now();
         let (scene, render_gen, pending_timing) = {
             let mut g = self.shared.0.lock();
-            (g.scene.clone(), g.generation.max(1), g.pending_render_at.take())
+            let sc = g.scene.clone();
+            let rev = sc.revision();
+            let pt = match g.pending_render_at {
+                Some((_, _, target_rev)) if rev >= target_rev => g.pending_render_at.take(),
+                _ => None,
+            };
+            (sc, g.generation.max(1), pt)
         };
         let render_rev = scene.revision();
+        let scene_painted = scene.clone();
         let tx = self.js_tx.clone();
         let capture = self.active_capture.clone();
         let dispatcher: cavetto_gpui_host_renderer::EventDispatcherFn = Rc::new(move |chain| {
@@ -1950,6 +2017,9 @@ impl gpui::Render for RootHostView {
                 g.local_bounds_by_node = hs.local_bounds_by_node.clone();
                 g.transforms_by_node = hs.transforms_by_node.clone();
                 g.focused_node = hs.focused_node;
+                g.painted_scene = Some(scene_painted.clone());
+                g.painted_bounds = hs.bounds_by_node.clone();
+                g.painted_focused = hs.focused_node;
                 g.frame_seq = hs.frame_seq;
                 g.painted_scene_rev = render_rev;
                 g.painted_generation = render_gen;
@@ -1960,7 +2030,7 @@ impl gpui::Render for RootHostView {
                     }
                 }
                 g.last_t2_to_t3_us = render_body_us;
-                if let Some((t0, t0_t1)) = pending_timing {
+                if let Some((t0, t0_t1, _target_rev)) = pending_timing {
                     let t0_t3 = t0.elapsed().as_micros() as u64;
                     let t1_t2 = render_entry
                         .duration_since(t0)
@@ -1969,6 +2039,7 @@ impl gpui::Render for RootHostView {
                     g.last_t0_to_t1_us = t0_t1;
                     g.last_t1_to_t2_us = t1_t2;
                     g.last_t0_to_t3_us = t0_t3;
+                    g.last_timing_rev = render_rev;
                 }
                 cv.notify_all();
             },

@@ -207,7 +207,8 @@ export class CavettoTestSdkClient {
 
   status() { return this.call("session.status", {}); }
   appStatus() { return this.call("app.status", {}); }
-  observe() { return this.call("ui.observe", {}); }
+  observe(opts: Record<string, unknown> = {}) { return this.call("ui.observe", opts); }
+  diff(opts: Record<string, unknown> = {}) { return this.call("ui.diff", opts); }
   query(criteria: Record<string, unknown>) { return this.call("ui.query", criteria); }
   act(targetId: string, action = "click", value: unknown = undefined) {
     return this.call("host.input", { targetId, action, value });

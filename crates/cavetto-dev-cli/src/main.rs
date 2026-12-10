@@ -69,7 +69,34 @@ enum Cmd {
     },
     Capabilities,
     Reload,
-    Observe,
+    Observe {
+        #[arg(long)]
+        root_id: Option<String>,
+        #[arg(long)]
+        max_depth: Option<usize>,
+        #[arg(long)]
+        detail: Option<String>,
+        #[arg(long)]
+        offset: Option<usize>,
+        #[arg(long)]
+        limit: Option<usize>,
+        #[arg(long)]
+        since_revision: Option<u64>,
+        #[arg(long)]
+        since_observation_id: Option<String>,
+        #[arg(long)]
+        snapshot_mode: Option<String>,
+    },
+    Diff {
+        #[arg(long)]
+        from_observation_id: Option<String>,
+        #[arg(long)]
+        from_revision: Option<u64>,
+        #[arg(long)]
+        to_observation_id: Option<String>,
+        #[arg(long)]
+        to_revision: Option<u64>,
+    },
     Query {
         #[arg(long)]
         id: Option<String>,
@@ -79,6 +106,16 @@ enum Cmd {
         text: Option<String>,
         #[arg(long)]
         allow_ambiguous: bool,
+        #[arg(long)]
+        root_id: Option<String>,
+        #[arg(long)]
+        max_depth: Option<usize>,
+        #[arg(long)]
+        detail: Option<String>,
+        #[arg(long)]
+        offset: Option<usize>,
+        #[arg(long)]
+        limit: Option<usize>,
     },
     Act {
         target_id: Option<String>,
@@ -137,6 +174,12 @@ enum Cmd {
         op: Option<String>,
         #[arg(long)]
         event: Option<String>,
+        #[arg(long)]
+        after_seq: Option<u64>,
+        #[arg(long)]
+        level: Option<String>,
+        #[arg(long)]
+        limit: Option<u64>,
     },
     Cap {
         sub: String, // list | grant | revoke | invoke
@@ -506,12 +549,54 @@ fn run(cli: &Cli) -> Result<Value, String> {
             other => Err(format!("unknown app subcommand '{other}'")),
         },
         Cmd::Reload => rpc(cli, "app.reload", json!({})),
-        Cmd::Observe => rpc(cli, "ui.observe", json!({})),
+        Cmd::Observe {
+            root_id,
+            max_depth,
+            detail,
+            offset,
+            limit,
+            since_revision,
+            since_observation_id,
+            snapshot_mode,
+        } => rpc(
+            cli,
+            "ui.observe",
+            json!({
+                "rootId": root_id,
+                "maxDepth": max_depth,
+                "detail": detail,
+                "offset": offset,
+                "limit": limit,
+                "sinceRevision": since_revision,
+                "sinceObservationId": since_observation_id,
+                "snapshotMode": snapshot_mode
+            }),
+        ),
+        Cmd::Diff {
+            from_observation_id,
+            from_revision,
+            to_observation_id,
+            to_revision,
+        } => rpc(
+            cli,
+            "ui.diff",
+            json!({
+                "fromObservationId": from_observation_id,
+                "fromRevision": from_revision,
+                "toObservationId": to_observation_id,
+                "toRevision": to_revision
+            }),
+        ),
         Cmd::Query {
             id,
             role,
             text,
             allow_ambiguous,
+            root_id,
+            max_depth,
+            detail,
+            offset,
+            limit,
         } => rpc(
             cli,
             "ui.query",
@@ -519,7 +604,12 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "id": id,
                 "role": role,
                 "text": text,
-                "allow_ambiguous": allow_ambiguous
+                "allow_ambiguous": allow_ambiguous,
+                "rootId": root_id,
+                "maxDepth": max_depth,
+                "detail": detail,
+                "offset": offset,
+                "limit": limit
             }),
         ),
         Cmd::Act {
@@ -680,7 +770,23 @@ fn run(cli: &Cli) -> Result<Value, String> {
             ),
             other => Err(format!("unknown debug subcommand '{other}'")),
         },
-        Cmd::Trace { op, event } => rpc(&cli, "trace.query", json!({ "operationId": op, "eventName": event })),
+        Cmd::Trace {
+            op,
+            event,
+            after_seq,
+            level,
+            limit,
+        } => rpc(
+            &cli,
+            "trace.query",
+            json!({
+                "operationId": op,
+                "eventName": event,
+                "afterSeq": after_seq,
+                "level": level,
+                "limit": limit
+            }),
+        ),
         Cmd::Cap {
             sub,
             id,

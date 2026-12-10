@@ -360,6 +360,8 @@ async function doPushTelemetryOnce() {
       boundsByNode: snap.boundsByNode || {},
       focusedNode: snap.focusedNode ?? null,
       frameSeq: snap.frameSeq || latestFrameSeq,
+      paintedRev: latestPaintedRev,
+      sceneRev: Number(snap.sceneRevision ?? 0),
       motion: snap.motion || null,
       inspectorUpdates: insp,
       browserReports: latestBrowserReports,

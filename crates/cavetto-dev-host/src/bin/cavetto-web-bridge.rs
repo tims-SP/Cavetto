@@ -76,6 +76,10 @@ struct SharedWebState {
     scene: Scene,
     bounds_by_node: BTreeMap<u64, BoundsRect>,
     focused_node: Option<u64>,
+    painted_scene: Option<Scene>,
+    painted_bounds: BTreeMap<u64, BoundsRect>,
+    painted_focused: Option<u64>,
+    painted_scene_rev: u64,
     frame_seq: u64,
     generation: u64,
     telemetry_count: u64,
@@ -99,6 +103,10 @@ impl Default for SharedWebState {
             scene: Scene::default(),
             bounds_by_node: BTreeMap::new(),
             focused_node: None,
+            painted_scene: None,
+            painted_bounds: BTreeMap::new(),
+            painted_focused: None,
+            painted_scene_rev: 0,
             frame_seq: 0,
             generation: 1,
             telemetry_count: 0,
@@ -182,6 +190,46 @@ impl HostDriver for WebProxyHostDriver {
 
     fn frame_id(&self) -> Option<String> {
         Some(format!("web-frame-{}", self.shared.0.lock().frame_seq))
+    }
+
+    fn coherent_observation(&self) -> cavetto_dev_runtime::CoherentHostSnapshot {
+        let g = self.shared.0.lock();
+        let logical_scene = g.scene.clone();
+        let logical_rev = logical_scene.revision();
+        let has_painted = g.painted_scene.is_some();
+        let rendered_scene = g
+            .painted_scene
+            .clone()
+            .unwrap_or_else(|| logical_scene.clone());
+        let rendered_rev = if has_painted {
+            g.painted_scene_rev
+        } else {
+            logical_rev
+        };
+        let bounds = if has_painted {
+            g.painted_bounds.clone()
+        } else {
+            g.bounds_by_node.clone()
+        };
+        let focused_node = if has_painted {
+            g.painted_focused
+        } else {
+            g.focused_node
+        };
+        let bounds_consistent =
+            has_painted && rendered_rev == logical_rev && (logical_rev == 0 || !bounds.is_empty());
+        cavetto_dev_runtime::CoherentHostSnapshot {
+            logical_scene,
+            rendered_scene,
+            bounds,
+            focused_node,
+            window_id: "web-main".to_string(),
+            logical_scene_revision: logical_rev,
+            rendered_scene_revision: rendered_rev,
+            frame_seq: g.frame_seq,
+            frame_id: Some(format!("web-frame-{}", g.frame_seq)),
+            bounds_consistent,
+        }
     }
 
     fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
@@ -1154,6 +1202,10 @@ async fn handle_web_conn(
             let mut g = lock.lock();
             if reset {
                 g.scene = Scene::default();
+                g.painted_scene = None;
+                g.painted_bounds.clear();
+                g.painted_focused = None;
+                g.painted_scene_rev = 0;
             }
             if let Some(batches) = parsed.get("batchOps").and_then(Value::as_array) {
                 for b in batches {
@@ -1175,6 +1227,18 @@ async fn handle_web_conn(
             }
             if let Some(fseq) = parsed.get("frameSeq").and_then(Value::as_u64) {
                 g.frame_seq = g.frame_seq.max(fseq);
+            }
+            let logical_rev = g.scene.revision();
+            let painted_rev = parsed
+                .get("paintedRev")
+                .and_then(Value::as_u64)
+                .filter(|&r| r > 0)
+                .unwrap_or(logical_rev);
+            if g.frame_seq > 0 && (painted_rev >= logical_rev || g.painted_scene.is_none()) {
+                g.painted_scene = Some(g.scene.clone());
+                g.painted_bounds = g.bounds_by_node.clone();
+                g.painted_focused = g.focused_node;
+                g.painted_scene_rev = painted_rev.min(logical_rev);
             }
             if let Some(rep) = parsed.get("browserReports") {
                 if !rep.is_null() {
