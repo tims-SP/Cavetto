@@ -1,5 +1,6 @@
 pub mod coverage;
 pub mod debugger;
+pub mod diagnostics;
 pub mod inspector;
 pub mod intervention;
 pub mod jobs;
@@ -16,6 +17,7 @@ pub mod visual;
 
 pub use coverage::*;
 pub use debugger::*;
+pub use diagnostics::*;
 pub use inspector::*;
 pub use intervention::*;
 pub use jobs::*;
@@ -142,6 +144,7 @@ pub struct DevRuntimeCore {
     pub sources: Arc<SourceLookupRegistry>,
     pub jobs: Arc<JobManager>,
     pub cursors: Arc<CursorManager>,
+    pub diagnostics: Arc<DiagnosticsAndPerfEngine>,
     self_weak: std::sync::Weak<DevRuntimeCore>,
     host: Arc<dyn HostDriver>,
     event_seq: Mutex<u64>,
@@ -171,6 +174,7 @@ impl DevRuntimeCore {
         let sources = Arc::new(SourceLookupRegistry::new());
         let jobs = Arc::new(JobManager::new(Arc::clone(&evidence)));
         let cursors = Arc::new(CursorManager::new(Arc::clone(&evidence)));
+        let diagnostics = Arc::new(DiagnosticsAndPerfEngine::new());
         Arc::new_cyclic(|weak| Self {
             session: Mutex::new(session),
             evidence,
@@ -188,6 +192,7 @@ impl DevRuntimeCore {
             sources,
             jobs,
             cursors,
+            diagnostics,
             self_weak: weak.clone(),
             host,
             event_seq: Mutex::new(0),
@@ -229,6 +234,7 @@ impl DevRuntimeCore {
     }
 
     pub fn handle_request(&self, req: RuntimeRequest) -> Value {
+        let t0 = std::time::Instant::now();
         let op_id = if req.request_id.is_empty() {
             format!("op-{}", Uuid::new_v4())
         } else {
@@ -236,7 +242,23 @@ impl DevRuntimeCore {
         };
         let sess_id = self.session.lock().session_id.clone();
 
-        match self.dispatch_inner(&op_id, &req) {
+        let res = self.dispatch_inner(&op_id, &req);
+        let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.diagnostics.record_step_sample(dt_ms);
+        if !req.method.starts_with("flight.") {
+            let (lvl, msg) = match &res {
+                Ok((summary, _, _)) => ("info", summary.clone()),
+                Err((code, msg, _)) => ("error", format!("{code}: {msg}")),
+            };
+            self.diagnostics.push_flight(
+                lvl,
+                &req.method,
+                &msg,
+                json!({ "opId": op_id, "durationMs": dt_ms }),
+            );
+        }
+
+        match res {
             Ok((summary, data, diags)) => build_operation_result(
                 &op_id,
                 Some(&sess_id),
@@ -3807,6 +3829,181 @@ impl DevRuntimeCore {
                 Ok((format!("unsubscribed cursor '{cursor_id}'"), json!({ "removed": removed }), vec![]))
             }
 
+            // ── R5 & DT4/DT5: Deep UI Inspector, Hit-Test, Annotated Capture, Diagnostics, Perf & Flight ──
+            "ui.inspect_node" => {
+                let snap = self.host.coherent_observation();
+                let motion_snap = self.host.motion_snapshot().ok();
+                let active_rev = self.update_manager.active_code_revision();
+                let nid = p.get("nodeId").and_then(Value::as_u64);
+                let pid = p.get("publicId").or_else(|| p.get("id")).and_then(Value::as_str);
+                let res = inspect_node_detail(
+                    &snap.rendered_scene,
+                    &snap.bounds,
+                    snap.focused_node,
+                    motion_snap.as_ref(),
+                    &self.sources,
+                    &active_rev,
+                    nid,
+                    pid,
+                )
+                .map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((
+                    format!("inspected node {}", res["identity"]["nodeId"]),
+                    res,
+                    vec![],
+                ))
+            }
+            "ui.hit_test_inspect" => {
+                let x = p.get("x").and_then(Value::as_f64)
+                    .ok_or(("INVALID_ARGUMENT", "missing numeric x".into(), false))? as f32;
+                let y = p.get("y").and_then(Value::as_f64)
+                    .ok_or(("INVALID_ARGUMENT", "missing numeric y".into(), false))? as f32;
+                let expected = p.get("expectedTargetId").or_else(|| p.get("expectedId")).and_then(Value::as_str);
+                let snap = self.host.coherent_observation();
+                let res = inspect_hit_test(&snap.rendered_scene, &snap.bounds, x, y, expected);
+                Ok((
+                    format!("read-only hit_test_inspect at ({x}, {y}) candidates={}", res["candidates"].as_array().map(|a| a.len()).unwrap_or(0)),
+                    res,
+                    vec![],
+                ))
+            }
+            "capture.annotated" => {
+                let width = p.get("width").and_then(Value::as_u64).map(|v| v as u32);
+                let height = p.get("height").and_then(Value::as_u64).map(|v| v as u32);
+                let scale_factor = p.get("scaleFactor").and_then(Value::as_f64).map(|v| v as f32);
+                let raw_png = extract_png_bytes(p, "basePngBase64", "basePngPath", || {
+                    self.host
+                        .capture_render_png(width, height, scale_factor)
+                        .or_else(|_| self.host.capture_frame_png())
+                })
+                .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let coh = self.host.coherent_observation();
+                let hl_id = p.get("highlightId").or_else(|| p.get("id")).and_then(Value::as_str);
+                let pt = match (p.get("x").and_then(Value::as_f64), p.get("y").and_then(Value::as_f64)) {
+                    (Some(x), Some(y)) => Some((x as f32, y as f32)),
+                    _ => None,
+                };
+                let annotated_bytes = annotate_png_overlay(&raw_png, &coh.rendered_scene, &coh.bounds, hl_id, pt)
+                    .map_err(|e| ("ANNOTATE_FAILED", e, false))?;
+                let s = self.session.lock().clone();
+                let art = self
+                    .evidence
+                    .write_artifact(
+                        "annotated_png",
+                        "image/png",
+                        &annotated_bytes,
+                        Some(&s.session_id),
+                        Some(&s.generation_id),
+                        Some(op_id),
+                    )
+                    .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
+                Ok((
+                    format!("captured annotated PNG artifact {} (golden baselines unmodified)", art.artifact_id),
+                    json!({
+                        "artifact": art,
+                        "captureClass": "annotated_debug_overlay",
+                        "goldenModified": false,
+                        "boundsCount": coh.bounds.len(),
+                        "highlightId": hl_id,
+                    }),
+                    vec![],
+                ))
+            }
+            "diagnostics.query" => {
+                let s = self.session.lock().clone();
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.sync_expired_interventions(&ctx);
+                let sid = p.get("sessionId").and_then(Value::as_str).unwrap_or(&s.session_id);
+                let filter_op = p.get("operationId").and_then(Value::as_str);
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let events = self
+                    .evidence
+                    .query_events(Some(sid), filter_op, None, limit.clamp(1, 500))
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                let snap = self.host.coherent_observation();
+                let mut scene_diags = Vec::new();
+                for (&nid, node) in snap.rendered_scene.nodes() {
+                    let _ = cavetto_scene_mutation::contract::parse_layout_and_visual(
+                        nid,
+                        None,
+                        &node.attrs,
+                        &mut scene_diags,
+                    );
+                }
+                let active_ivs = self.evidence.list_interventions(Some(sid), Some("active"), 100).unwrap_or_default();
+                let active_hooks = self.test_control.list_hooks();
+                Ok((
+                    format!("unified diagnostics projection: {} events, {} scene_diags", events.len(), scene_diags.len()),
+                    json!({
+                        "sessionId": sid,
+                        "sceneRevision": snap.rendered_scene_revision,
+                        "eventCount": events.len(),
+                        "events": events,
+                        "sceneDiagnostics": scene_diags,
+                        "activeInterventions": active_ivs,
+                        "activeHooks": active_hooks,
+                        "flightStatus": self.diagnostics.flight_status(),
+                    }),
+                    vec![],
+                ))
+            }
+            "perf.record.start" => {
+                let lvl = match p.get("level").and_then(Value::as_str) {
+                    Some("off") => Some(PerfInstrumentationLevel::Off),
+                    Some("deep") => Some(PerfInstrumentationLevel::Deep),
+                    Some("lightweight") => Some(PerfInstrumentationLevel::Lightweight),
+                    _ => None,
+                };
+                let res = self.diagnostics.start_perf_recording(lvl);
+                Ok(("started perf recording".into(), res, vec![]))
+            }
+            "perf.snapshot" => {
+                let coh = self.host.coherent_observation();
+                let stats = self.host.render_stats().unwrap_or_else(|_| json!({}));
+                let snap = self.diagnostics.capture_perf_snapshot(&coh.rendered_scene, &coh.bounds, stats, &[]);
+                Ok((
+                    format!("captured perf snapshot '{}'", snap.snapshot_id),
+                    serde_json::to_value(snap).unwrap(),
+                    vec![],
+                ))
+            }
+            "perf.record.stop" => {
+                let coh = self.host.coherent_observation();
+                let stats = self.host.render_stats().unwrap_or_else(|_| json!({}));
+                let snap = self.diagnostics.stop_perf_recording(&coh.rendered_scene, &coh.bounds, stats);
+                Ok((
+                    format!("stopped perf recording -> snapshot '{}'", snap.snapshot_id),
+                    serde_json::to_value(snap).unwrap(),
+                    vec![],
+                ))
+            }
+            "perf.diff" => {
+                let base = p.get("baselineId").or_else(|| p.get("baseline")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing baselineId".into(), false))?;
+                let curr = p.get("currentId").or_else(|| p.get("current")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing currentId".into(), false))?;
+                let diff = self.diagnostics.diff_snapshots(base, curr)
+                    .map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((format!("perf diff {base} -> {curr}"), diff, vec![]))
+            }
+            "flight.configure" => {
+                let cap = p.get("capacity").and_then(Value::as_u64).map(|v| v as usize);
+                let clear = p.get("clear").and_then(Value::as_bool).unwrap_or(false);
+                let res = self.diagnostics.configure_flight(cap, clear);
+                Ok(("configured flight recorder".into(), res, vec![]))
+            }
+            "flight.status" => {
+                Ok(("flight recorder status".into(), self.diagnostics.flight_status(), vec![]))
+            }
+            "flight.dump" => {
+                let s = self.session.lock().clone();
+                let res = self
+                    .diagnostics
+                    .dump_flight(&self.evidence, &s.session_id, &s.generation_id, op_id)
+                    .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
+                Ok(("dumped flight recorder artifact".into(), res, vec![]))
+            }
+
             other => Err(("METHOD_NOT_FOUND", format!("unknown runtime method '{other}'"), false)),
         }
     }
@@ -7088,6 +7285,164 @@ mod tests {
             params: json!({ "cursorId": cur_id }),
         });
         assert_eq!(cur_un["data"]["removed"], true);
+    }
+
+    #[test]
+    fn slice8_tier3_r5_inspector_hit_test_annotated_perf_and_flight() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s8", "solid", "debug");
+        let host = Arc::new(MockHost::new(true));
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host);
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s8-lease".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. Deep UI Inspector
+        let insp = rt.handle_request(RuntimeRequest {
+            request_id: "s8-insp".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "ui.inspect_node".into(),
+            params: json!({ "publicId": "save-btn" }),
+        });
+        assert_eq!(insp["ok"], true, "inspect_node failed: {insp:?}");
+        assert_eq!(insp["data"]["boxModel"]["boundsAvailable"], true);
+
+        // 2. Read-only hit_test_inspect dispatches ZERO events
+        let evs_before = rt.handle_request(RuntimeRequest {
+            request_id: "s8-tr1".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "trace.query".into(),
+            params: json!({}),
+        })["data"]["events"].as_array().unwrap().len();
+        let hit = rt.handle_request(RuntimeRequest {
+            request_id: "s8-hit".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "ui.hit_test_inspect".into(),
+            params: json!({ "x": 50.0, "y": 50.0, "expectedTargetId": "save-btn" }),
+        });
+        assert_eq!(hit["ok"], true);
+        assert_eq!(hit["data"]["eventsDispatched"], false);
+        assert_eq!(hit["data"]["expectedMatched"], true);
+        let evs_after = rt.handle_request(RuntimeRequest {
+            request_id: "s8-tr2".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "trace.query".into(),
+            params: json!({}),
+        })["data"]["events"].as_array().unwrap().len();
+        assert_eq!(evs_before, evs_after, "read-only hit_test_inspect must not emit input events");
+
+        // 3. capture.annotated produces annotated overlay PNG without altering Goldens
+        let base_png = encode_rgba_png(&image::RgbaImage::from_pixel(320, 240, image::Rgba([20, 20, 20, 255]))).unwrap();
+        use base64::Engine as _;
+        let base_b64 = base64::engine::general_purpose::STANDARD.encode(&base_png);
+        let ann = rt.handle_request(RuntimeRequest {
+            request_id: "s8-ann".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "capture.annotated".into(),
+            params: json!({
+                "basePngBase64": base_b64,
+                "highlightId": "save-btn",
+                "x": 50.0,
+                "y": 50.0
+            }),
+        });
+        assert_eq!(ann["ok"], true, "capture.annotated failed: {ann:?}");
+        assert_eq!(ann["data"]["goldenModified"], false);
+        assert_eq!(ann["data"]["captureClass"], "annotated_debug_overlay");
+
+        // 4. Unified diagnostics.query
+        let diag = rt.handle_request(RuntimeRequest {
+            request_id: "s8-diag".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "diagnostics.query".into(),
+            params: json!({ "limit": 20 }),
+        });
+        assert_eq!(diag["ok"], true);
+        assert!(diag["data"]["flightStatus"]["buffered"].as_u64().unwrap() >= 3);
+
+        // 5. Perf snapshot / recording / diff with strictly null T4 metrics
+        let p_base = rt.handle_request(RuntimeRequest {
+            request_id: "s8-pbase".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "perf.snapshot".into(),
+            params: json!({}),
+        });
+        assert_eq!(p_base["data"]["t4_gpu_present_latency_ms"], Value::Null);
+        assert_eq!(p_base["data"]["gpu_present_latency_ms"], Value::Null);
+        assert_eq!(p_base["data"]["end_to_end_latency_ms"], Value::Null);
+        let base_id = p_base["data"]["snapshot_id"].as_str().unwrap().to_string();
+
+        let p_start = rt.handle_request(RuntimeRequest {
+            request_id: "s8-pstart".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "perf.record.start".into(),
+            params: json!({ "level": "lightweight" }),
+        });
+        assert_eq!(p_start["data"]["recording"], true);
+
+        let _ = rt.handle_request(RuntimeRequest {
+            request_id: "s8-act".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "host.input".into(),
+            params: json!({ "kind": "click", "targetId": "save-btn" }),
+        });
+        let p_stop = rt.handle_request(RuntimeRequest {
+            request_id: "s8-pstop".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "perf.record.stop".into(),
+            params: json!({}),
+        });
+        assert_eq!(p_stop["data"]["t4_gpu_present_latency_ms"], Value::Null);
+        let curr_id = p_stop["data"]["snapshot_id"].as_str().unwrap().to_string();
+
+        let p_diff = rt.handle_request(RuntimeRequest {
+            request_id: "s8-pdiff".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "perf.diff".into(),
+            params: json!({ "baselineId": base_id, "currentId": curr_id }),
+        });
+        assert_eq!(p_diff["ok"], true);
+        assert_eq!(p_diff["data"]["t4_gpu_present_latency_ms"], Value::Null);
+
+        // 6. Flight Recorder configure & dump artifact
+        let fl_cfg = rt.handle_request(RuntimeRequest {
+            request_id: "s8-fcfg".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "flight.configure".into(),
+            params: json!({ "capacity": 64 }),
+        });
+        assert_eq!(fl_cfg["data"]["capacity"], 64);
+        let fl_dump = rt.handle_request(RuntimeRequest {
+            request_id: "s8-fdump".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "flight.dump".into(),
+            params: json!({}),
+        });
+        assert_eq!(fl_dump["ok"], true);
+        assert!(fl_dump["data"]["count"].as_u64().unwrap() >= 1);
     }
 }
 

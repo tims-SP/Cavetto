@@ -182,6 +182,17 @@ pub fn mcp_tools_manifest() -> Value {
         ("coverage.report", "Generate project/feature coverage report"),
         ("coverage.gaps", "List prioritized uncovered/partially verified coverage gaps"),
         ("coverage.explain", "Explain verification provenance and evidence_refs for target feature/behavior"),
+        ("ui.inspect_node", "Inspect resolved node boxModel, styles, stateFlags, ancestors, and source location"),
+        ("ui.hit_test_inspect", "Read-only point hit-test inspection returning candidate list without dispatching clicks"),
+        ("capture.annotated", "Capture non-destructive debug overlay PNG artifact with layout bounds and crosshair"),
+        ("diagnostics.query", "Unified correlated diagnostics projection over Evidence Store, Scene, Interventions, and Flight Recorder"),
+        ("perf.record.start", "Start perf step timing sample recording with configurable instrumentation level"),
+        ("perf.snapshot", "Capture current scene/resource/step-percentile PerfSnapshot (T4 kept strictly null)"),
+        ("perf.record.stop", "Stop perf recording and persist summary PerfSnapshot"),
+        ("perf.diff", "Diff baseline vs current PerfSnapshot deltas"),
+        ("flight.configure", "Configure bounded Flight Recorder ring buffer capacity/clear"),
+        ("flight.status", "Inspect Flight Recorder ring usage and drop count"),
+        ("flight.dump", "Persist Flight Recorder ring buffer as JSON Evidence artifact"),
     ];
     let defs: Vec<Value> = tools
         .into_iter()

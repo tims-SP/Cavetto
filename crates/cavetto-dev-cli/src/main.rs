@@ -258,6 +258,40 @@ enum Cmd {
         #[arg(long, default_value_t = 50)]
         limit: u64,
     },
+    InspectNode {
+        #[arg(long)]
+        node: Option<u64>,
+        #[arg(long)]
+        id: Option<String>,
+    },
+    HitTest {
+        x: f64,
+        y: f64,
+        #[arg(long)]
+        expected: Option<String>,
+    },
+    Diag {
+        #[arg(long)]
+        op: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: u64,
+    },
+    Perf {
+        sub: String, // snapshot | start | stop | diff
+        #[arg(long)]
+        baseline: Option<String>,
+        #[arg(long)]
+        current: Option<String>,
+        #[arg(long)]
+        level: Option<String>,
+    },
+    Flight {
+        sub: String, // status | configure | dump
+        #[arg(long)]
+        capacity: Option<u64>,
+        #[arg(long)]
+        clear: bool,
+    },
     Trace {
         #[arg(long)]
         op: Option<String>,
@@ -817,6 +851,16 @@ fn run(cli: &Cli) -> Result<Value, String> {
                         "scaleFactor": scale,
                     }),
                 )?
+            } else if mode == "annotated" {
+                rpc(
+                    cli,
+                    "capture.annotated",
+                    json!({
+                        "width": width,
+                        "height": height,
+                        "scaleFactor": scale,
+                    }),
+                )?
             } else {
                 rpc(cli, "ui.capture_frame", json!({}))?
             };
@@ -1052,6 +1096,51 @@ fn run(cli: &Cli) -> Result<Value, String> {
             ),
             "unsubscribe" => rpc(&cli, "cursor.unsubscribe", json!({ "cursorId": id })),
             other => Err(format!("unknown cursor subcommand '{other}'")),
+        },
+        Cmd::InspectNode { node, id } => rpc(
+            &cli,
+            "ui.inspect_node",
+            json!({ "nodeId": node, "publicId": id }),
+        ),
+        Cmd::HitTest { x, y, expected } => rpc(
+            &cli,
+            "ui.hit_test_inspect",
+            json!({ "x": x, "y": y, "expectedTargetId": expected }),
+        ),
+        Cmd::Diag { op, limit } => rpc(
+            &cli,
+            "diagnostics.query",
+            json!({ "operationId": op, "limit": limit }),
+        ),
+        Cmd::Perf {
+            sub,
+            baseline,
+            current,
+            level,
+        } => match sub.as_str() {
+            "snapshot" => rpc(&cli, "perf.snapshot", json!({})),
+            "start" => rpc(&cli, "perf.record.start", json!({ "level": level })),
+            "stop" => rpc(&cli, "perf.record.stop", json!({})),
+            "diff" => rpc(
+                &cli,
+                "perf.diff",
+                json!({ "baselineId": baseline, "currentId": current }),
+            ),
+            other => Err(format!("unknown perf subcommand '{other}'")),
+        },
+        Cmd::Flight {
+            sub,
+            capacity,
+            clear,
+        } => match sub.as_str() {
+            "status" => rpc(&cli, "flight.status", json!({})),
+            "configure" => rpc(
+                &cli,
+                "flight.configure",
+                json!({ "capacity": capacity, "clear": clear }),
+            ),
+            "dump" => rpc(&cli, "flight.dump", json!({})),
+            other => Err(format!("unknown flight subcommand '{other}'")),
         },
         Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
             "targets" => rpc(&cli, "debug.targets.list", json!({})),
