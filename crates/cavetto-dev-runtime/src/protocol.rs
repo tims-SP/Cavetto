@@ -115,6 +115,12 @@ pub trait HostDriver: Send + Sync {
     ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
         Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
     }
+    fn render_stats(&self) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: render.stats is not implemented by this host".into())
+    }
+    fn set_render_blur_override(&self, _algorithm: &str) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: render.set_blur_override is not implemented by this host".into())
+    }
 }
 
 fn json_ack() -> Value {

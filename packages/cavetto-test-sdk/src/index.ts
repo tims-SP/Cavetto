@@ -271,6 +271,12 @@ export class CavettoTestSdkClient {
   uiTrajectory(steps: unknown[]) {
     return this.call("ui.trajectory", { steps });
   }
+  renderStats() {
+    return this.call("render.stats", {});
+  }
+  setRenderBlurOverride(algorithm: "auto" | "gaussian" | "dual_kawase") {
+    return this.call("render.set_blur_override", { algorithm });
+  }
   sessionCapabilities() { return this.call("session.capabilities", {}); }
   stateList() { return this.call("state.list", {}); }
   stateRead(providerId: string) { return this.call("state.read", { providerId }); }

@@ -42,14 +42,14 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             t = Path(tmp)
             elf_arm = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 0xB7) + b"\x00" * 44
             elf_x64 = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 0x3E) + b"\x00" * 44
-            apk = t / "svelte.apk"
+            apk = t / "solid.apk"
             with zipfile.ZipFile(apk, "w") as zf:
                 zf.writestr("lib/x86_64/libcavetto_bench_android.so", elf_x64)
                 zf.writestr("lib/x86_64/libc++_shared.so", elf_x64)
-            res = vp.verify_android_apk(apk, "x86_64", "app.cavetto.bench.svelte")
+            res = vp.verify_android_apk(apk, "x86_64", "app.cavetto.bench.solid")
             self.assertEqual(res["elf_arch"], "x86_64")
 
-            aab = t / "svelte.aab"
+            aab = t / "solid.aab"
             with zipfile.ZipFile(aab, "w") as zf:
                 for abi, elf in (("arm64-v8a", elf_arm), ("x86_64", elf_x64)):
                     zf.writestr(f"base/lib/{abi}/libcavetto_bench_android.so", elf)
@@ -102,57 +102,48 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
         spec = json.loads((ROOT / "matrix_spec.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            sv = t / "linux-svelte-metrics.json"
             so = t / "linux-solid-metrics.json"
-            sv.write_text(json.dumps(self._make_valid_cell("svelte")))
             so.write_text(json.dumps(self._make_valid_cell("solid")))
             with self.assertRaises(ValueError):
-                cm.build_report(spec, [sv, so], [], "cafebabe", "123")
-            report = cm.build_report(spec, [sv, so], [], "deadbeef", "123")
-            self.assertEqual(report["gates"]["g3_live_cells_passed"], 2)
+                cm.build_report(spec, [so], [], "cafebabe", "123")
+            report = cm.build_report(spec, [so], [], "deadbeef", "123")
+            self.assertEqual(report["gates"]["g3_live_cells_passed"], 1)
             self.assertIn("G1 / G2 / G3 / G5", cm.render_markdown(report))
 
     def test_collect_matrix_rejects_malformed_or_incomplete_cells(self):
         spec = json.loads((ROOT / "matrix_spec.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            sv = t / "linux-svelte-metrics.json"
             so = t / "linux-solid-metrics.json"
-            sv.write_text(json.dumps(self._make_valid_cell("svelte")))
-            # Missing Solid pair
-            with self.assertRaisesRegex(ValueError, "Incomplete framework pair"):
-                cm.build_report(spec, [sv], [], "deadbeef", "123")
-
-            # Duplicate Svelte cell
-            sv_dup = t / "linux-svelte-dup-metrics.json"
-            sv_dup.write_text(json.dumps(self._make_valid_cell("svelte")))
+            so_dup = t / "linux-solid-dup-metrics.json"
             so.write_text(json.dumps(self._make_valid_cell("solid")))
+            so_dup.write_text(json.dumps(self._make_valid_cell("solid")))
             with self.assertRaisesRegex(ValueError, "Duplicate cell"):
-                cm.build_report(spec, [sv, sv_dup, so], [], "deadbeef", "123")
+                cm.build_report(spec, [so, so_dup], [], "deadbeef", "123")
 
             # Live Hermes / JSI falsified
             bad_live = t / "bad-live-solid-metrics.json"
             bad_live.write_text(json.dumps(self._make_valid_cell("solid", live_jsi_to_gpui=False)))
             with self.assertRaisesRegex(ValueError, "live Hermes VM"):
-                cm.build_report(spec, [sv, bad_live], [], "deadbeef", "123")
+                cm.build_report(spec, [bad_live], [], "deadbeef", "123")
 
             # Insufficient render callbacks
             bad_cb = t / "bad-cb-solid-metrics.json"
             bad_cb.write_text(json.dumps(self._make_valid_cell("solid", render_callbacks_with_pending_update=119)))
             with self.assertRaisesRegex(ValueError, "render_callbacks_with_pending_update"):
-                cm.build_report(spec, [sv, bad_cb], [], "deadbeef", "123")
+                cm.build_report(spec, [bad_cb], [], "deadbeef", "123")
 
             # Debug build profile
             bad_prof = t / "bad-prof-solid-metrics.json"
             bad_prof.write_text(json.dumps(self._make_valid_cell("solid", build_profile="debug")))
             with self.assertRaisesRegex(ValueError, "Non-release profile"):
-                cm.build_report(spec, [sv, bad_prof], [], "deadbeef", "123")
+                cm.build_report(spec, [bad_prof], [], "deadbeef", "123")
 
             # Unsupported architecture triple / platform mismatch
             bad_arch = t / "bad-arch-solid-metrics.json"
             bad_arch.write_text(json.dumps(self._make_valid_cell("solid", provenance={"rust_target_triple": "aarch64-pc-windows-msvc"})))
             with self.assertRaisesRegex(ValueError, "Unsupported or unknown rust_target_triple"):
-                cm.build_report(spec, [sv, bad_arch], [], "deadbeef", "123")
+                cm.build_report(spec, [bad_arch], [], "deadbeef", "123")
 
             # Android debug APK variant
             bad_and = t / "bad-and-solid-metrics.json"
@@ -170,7 +161,7 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             bad_t4 = t / "bad-t4-solid-metrics.json"
             bad_t4.write_text(json.dumps(self._make_valid_cell("solid", gpu_present_latency_ms=4.2)))
             with self.assertRaisesRegex(ValueError, "must stay null"):
-                cm.build_report(spec, [sv, bad_t4], [], "deadbeef", "123")
+                cm.build_report(spec, [bad_t4], [], "deadbeef", "123")
 
     def test_patch_zed_macos_idempotent(self) -> None:
         import importlib.util

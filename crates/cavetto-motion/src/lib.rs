@@ -577,6 +577,26 @@ mod tests {
         assert!(wgpu_cap.supports_subtree_transform_2d);
         assert!(!wgpu_cap.supports_transform_3d);
 
+        let dx11_cap = RendererCapabilities::cavetto_gpui_compositor_dx11();
+        assert!(dx11_cap.supports_compositor_layers);
+        assert!(dx11_cap.supports_content_blur);
+        assert!(dx11_cap.supports_backdrop_blur);
+        assert!(dx11_cap.supports_subtree_transform_2d);
+        assert!(!dx11_cap.supports_transform_3d);
+
+        let metal_cap = RendererCapabilities::cavetto_gpui_compositor_metal();
+        assert!(metal_cap.supports_compositor_layers);
+        assert!(metal_cap.supports_content_blur);
+        assert!(metal_cap.supports_backdrop_blur);
+        assert!(metal_cap.supports_subtree_transform_2d);
+        assert!(!metal_cap.supports_transform_3d);
+
+        let host_cap = RendererCapabilities::for_host_platform();
+        assert!(host_cap.supports_compositor_layers);
+        assert!(host_cap.supports_content_blur);
+        assert!(host_cap.supports_backdrop_blur);
+        assert!(host_cap.supports_subtree_transform_2d);
+
         let a = MotionValue::Transform2D(Transform2DValue {
             translate: [0.0, 10.0],
             rotate_deg: 0.0,

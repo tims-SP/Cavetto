@@ -326,6 +326,7 @@ struct CompositorWrapperElement {
     inner: AnyElement,
     visual: VisualProps,
     clip_to_bounds: bool,
+    blur_override: Option<BlurAlgorithmProp>,
 }
 
 impl Element for CompositorWrapperElement {
@@ -384,15 +385,17 @@ impl Element for CompositorWrapperElement {
             bottom_right: rad,
             bottom_left: rad,
         };
+        let effective_algo = self.blur_override.or(self.visual.blur_algorithm);
         let spec = CompositorLayerSpec {
             bounds,
             corner_radii,
             opacity: self.visual.group_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
             transform: local_tf,
             content_blur_radius: px(self.visual.content_blur.unwrap_or(0.0).max(0.0)),
-            content_blur_algorithm: match self.visual.blur_algorithm {
+            content_blur_algorithm: match effective_algo {
+                Some(BlurAlgorithmProp::Gaussian) => CompositorBlurAlgorithm::GaussianSeparable,
                 Some(BlurAlgorithmProp::DualKawase) => CompositorBlurAlgorithm::DualKawase,
-                _ => CompositorBlurAlgorithm::GaussianSeparable,
+                None => CompositorBlurAlgorithm::Auto,
             },
             backdrop_blur_radius: px(self.visual.backdrop_blur.unwrap_or(0.0).max(0.0)),
             backdrop_tint: self
@@ -430,13 +433,15 @@ fn maybe_wrap_compositor(
     if !needs_compositor {
         return el;
     }
-    if !host_state.borrow().motion_domain.capabilities.supports_compositor_layers {
+    let hs = host_state.borrow();
+    if !hs.motion_domain.capabilities.supports_compositor_layers {
         return el;
     }
     CompositorWrapperElement {
         inner: el,
         visual: visual.clone(),
         clip_to_bounds,
+        blur_override: hs.blur_algorithm_override,
     }
     .into_any_element()
 }
@@ -1135,6 +1140,7 @@ fn render_node(
                 );
                 if !chain.is_empty() {
                     disp_click(chain);
+                    cx.stop_propagation();
                 }
             });
 

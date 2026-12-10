@@ -139,6 +139,8 @@ export function UIKitShowcaseApp() {
   const [presenceShown, setPresenceShown] = createSignal(true);
   const [sharedExpanded, setSharedExpanded] = createSignal(false);
   const [tweenState, setTweenState] = createSignal("idle");
+  const [rotatedClicks, setRotatedClicks] = createSignal(0);
+  const [stageMissClicks, setStageMissClicks] = createSignal(0);
 
   const runTweenAction = (op) => {
     const node = findById(getRoot(), "showcase-tween-box");
@@ -176,6 +178,7 @@ export function UIKitShowcaseApp() {
         <Button id="tab-overlays-btn" variant={section() === "overlays" ? "default" : "outline"} size="sm" onClick={() => setSection("overlays")}>Overlays (10)</Button>
         <Button id="tab-desktop-btn" variant={section() === "desktop" ? "default" : "outline"} size="sm" onClick={() => setSection("desktop")}>Desktop & Mobile (10)</Button>
         <Button id="tab-motion-btn" variant={section() === "motion" ? "default" : "outline"} size="sm" onClick={() => setSection("motion")}>Motion Lab (5)</Button>
+        <Button id="tab-compositor-btn" variant={section() === "compositor" ? "default" : "outline"} size="sm" onClick={() => setSection("compositor")}>Compositor (G2–G5)</Button>
       </row>
 
       <scroll id="showcase-scroll-body" flex={1} width="100%">
@@ -551,6 +554,117 @@ export function UIKitShowcaseApp() {
                   ]}
                 />
               </panel>
+            </column>
+          </Show>
+
+          <Show when={section() === "compositor"}>
+            <column id="showcase-compositor-panel" gap={10}>
+              <Card
+                id="compositor-g2-card"
+                title="G2: Group Opacity & Dual-Source Blending"
+                description="Porter-Duff isolated groupOpacity and backdrop Multiply / Screen"
+              >
+                <row gap={14} align="center">
+                  <panel id="compositor-opacity-group" width={132} height={74} position="relative" groupOpacity={0.5} radius={6} background="#1B1C1A">
+                    <panel position="absolute" left={10} top={10} width={54} height={54} background="#FF0000" />
+                    <panel position="absolute" left={38} top={16} width={54} height={54} background="#0000FF" />
+                  </panel>
+                  <panel id="compositor-blend-stage" width={220} height={74} position="relative" radius={6}>
+                    <panel position="absolute" left={0} top={0} width={110} height={74} background="#80FF00" />
+                    <panel position="absolute" left={110} top={0} width={110} height={74} background="#800080" />
+                    <panel id="compositor-blend-multiply" position="absolute" left={14} top={14} width={82} height={46} blendMode="multiply" background="#808080" padding={4}>
+                      <label fontSize={11} color="#FFFFFF">Multiply</label>
+                    </panel>
+                    <panel id="compositor-blend-screen" position="absolute" left={124} top={14} width={82} height={46} blendMode="screen" background="#808000" padding={4}>
+                      <label fontSize={11} color="#FFFFFF">Screen</label>
+                    </panel>
+                  </panel>
+                </row>
+              </Card>
+
+              <Card
+                id="compositor-g3-card"
+                title="G3: 2D Subtree Transform & Inverse Hit-Test"
+                description="Rotated/scaled button receives real pointer clicks only at transformed rect"
+              >
+                <row gap={12} align="center">
+                  <panel
+                    id="compositor-transform-stage"
+                    position="relative"
+                    width={240}
+                    height={140}
+                    radius={6}
+                    background="#1B1C1A"
+                    onClick={() => setStageMissClicks((n) => n + 1)}
+                  >
+                    <button
+                      id="compositor-rotated-btn"
+                      position="absolute"
+                      left={20}
+                      top={10}
+                      width={76}
+                      height={30}
+                      radius={6}
+                      padding={6}
+                      background={themes.dark.primary}
+                      color={themes.dark.primaryForeground}
+                      transformOrigin={[0.0, 0.0]}
+                      transform2d={{ translateX: 130, translateY: 20, rotateDeg: 90, scaleX: 1.25, scaleY: 1.25 }}
+                      onClick={(ev) => {
+                        ev?.stopPropagation?.();
+                        setRotatedClicks((n) => n + 1);
+                      }}
+                    >
+                      <label fontSize={12} fontWeight="bold" color={themes.dark.primaryForeground}>Rotated</label>
+                    </button>
+                  </panel>
+                  <column gap={6}>
+                    <label id="compositor-rotated-label">Rotated clicks: {rotatedClicks()}</label>
+                    <label id="compositor-stage-miss-label">Stage misses: {stageMissClicks()}</label>
+                  </column>
+                </row>
+              </Card>
+
+              <Card
+                id="compositor-g4-g5-card"
+                title="G4/G5: Blur Kernels (Auto / Gaussian / Dual-Kawase) & Backdrop"
+                description="Unified blur semantic with DevTools kernel override and non-feedback backdrop"
+              >
+                <row gap={10} align="center">
+                  <panel id="compositor-content-blur-auto" width={88} height={54} radius={6} background="#829D89" contentBlur={8} padding={6}>
+                    <label fontSize={11} color="#1B1C1A">Auto (8px)</label>
+                  </panel>
+                  <panel id="compositor-content-blur-gaussian" width={96} height={54} radius={6} background="#D6A477" contentBlur={6} blurAlgorithm="gaussian" padding={6}>
+                    <label fontSize={11} color="#1B1C1A">Gaussian</label>
+                  </panel>
+                  <panel id="compositor-content-blur-kawase" width={96} height={54} radius={6} background="#6E9EEB" contentBlur={12} blurAlgorithm="dualKawase" padding={6}>
+                    <label fontSize={11} color="#1B1C1A">Kawase</label>
+                  </panel>
+                  <panel id="compositor-crisp-sibling" width={92} height={54} radius={6} background="#272926" borderColor="#829D89" borderWidth={1} padding={6}>
+                    <label fontSize={11}>Crisp Sibling</label>
+                  </panel>
+                </row>
+                <panel id="compositor-backdrop-stage" position="relative" width={260} height={92} radius={6}>
+                  <panel position="absolute" left={0} top={0} width={130} height={92} background="#D93838" />
+                  <panel position="absolute" left={130} top={0} width={130} height={92} background="#2E6BE6" />
+                  <panel
+                    id="compositor-backdrop-sheet"
+                    position="absolute"
+                    left={56}
+                    top={14}
+                    width={148}
+                    height={64}
+                    radius={10}
+                    backdropBlur={12}
+                    backdropTint="#829D8944"
+                    borderColor="#F4F1EA66"
+                    borderWidth={1}
+                    padding={8}
+                  >
+                    <label fontSize={11} fontWeight="bold" color="#F4F1EA">Frosted Backdrop</label>
+                  </panel>
+                </panel>
+              </Card>
             </column>
           </Show>
         </column>

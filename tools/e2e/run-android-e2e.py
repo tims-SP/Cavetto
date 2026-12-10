@@ -178,8 +178,42 @@ def run_framework(
                 break
         assert tapped_ok, f"Real Android `input tap` at ({tap_x},{tap_y}) did not trigger Scene revision change!"
 
-        # Reload cleanly so TS suite verifies full UIKit/Settings flow from pristine state
+        # Verify Compositor G2-G5 tab & rotated tap on Android before reload
         if framework == "uikit":
+            pre_stats = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+            pre_layers = int(pre_stats.get("compositor_layers_drawn", 0))
+            qt_comp = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "tab-compositor-btn")
+            cb = qt_comp["data"]["matches"][0]["bounds"]
+            subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((cb["x"] + cb["width"] / 2.0) * scale_x))), str(int(round((cb["y"] + cb["height"] / 2.0) * scale_x)))])
+            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn")["ok"]
+            comp_frame_idx = 0
+            for _ in range(120):
+                try:
+                    st_now = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                    if int(st_now.get("compositor_layers_drawn", 0)) > pre_layers:
+                        comp_frame_idx = int(st_now.get("frame_index", 0))
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.25)
+            assert comp_frame_idx > 0, "Timed out waiting for Android GPUI compositor frame draw before touch smoke"
+            qs = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")["data"]["matches"][0]["bounds"]
+            subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qs["x"] + 45.0) * scale_x))), str(int(round((qs["y"] + 22.0) * scale_x)))])
+            for _ in range(40):
+                try:
+                    st_after = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                    if int(st_after.get("frame_index", 0)) > comp_frame_idx:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.15)
+            qr = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-rotated-btn")["data"]["matches"][0]["bounds"]
+            subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qr["x"] + qr["width"] / 2.0) * scale_x))), str(int(round((qr["y"] + qr["height"] / 2.0) * scale_x)))])
+            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1")["ok"]
+            comp_png = out_dir / "android-compositor.png"
+            with open(comp_png, "wb") as pf:
+                subprocess.check_call(["adb", "exec-out", "screencap", "-p"], stdout=pf)
+            _ = check_png_non_blank(comp_png)
             run_cli(cli_bin, endpoint, token, epoch, "reload")
 
         smoke_info = {"real_input_tap": [tap_x, tap_y], "screenshot": png_stats}

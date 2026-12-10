@@ -8,8 +8,7 @@ Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
 3. Drives real OS mouse clicks via `xdotool` computed directly from `gpui_web` prepaint `BoundsRect`
    queried through real `cavetto-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`, `debug`).
 4. Verifies:
-   - All 4 frameworks (`solid`, `svelte`, `vue`, `react`) Settings/Fault/Retry + Theme Toggle + Dialog
-   - Full 79-Component UI Kit Showcase (`uikit-showcase`) in Chrome WebGL2
+   - Solid 2.0, Settings Redux, and 81-Component UI Kit Showcase (`uikit-showcase`) in Chrome WebGL2
    - Mandatory Cross-Origin Isolation (`COOP`/`COEP`) -> real Browser `OPFS` + `IndexedDB` (`DB5`) persistence across
      an actual `window.location.reload()` and Dedicated Worker `SharedArrayBuffer` + `Atomics` debugger IPC
    - Full `cavetto-dev debug` closure (`targets`, `breakpoint`, `pause`, `stack`, `step-over`, `continue`) inside Hermes WASM Worker
@@ -259,7 +258,7 @@ def verify_single_target(
 
             clicks = []
             debug_report = None
-            if framework in ("solid", "svelte", "vue", "react"):
+            if framework == "solid":
                 # 1. Real OS mouse click on save-settings-btn -> fault -> retry-save-btn
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "save-settings-btn", env))
                 w_retry = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "retry-save-btn")
@@ -415,7 +414,34 @@ def verify_single_target(
                 w_dlg = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "showcase-dialog")
                 assert w_dlg["ok"], f"uikit: showcase-dialog wait failed: {w_dlg}"
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "showcase-close-dialog-btn", env))
-                time.sleep(0.25)
+                time.sleep(0.2)
+
+                # Switch to Compositor tab and verify G2-G5 transform inverse hit-test + WebGL2 screenshot
+                clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "tab-compositor-btn", env))
+                w_cmp = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn")
+                assert w_cmp["ok"], f"uikit: compositor tab wait failed: {w_cmp}"
+                q_stage = run_cli(cli_bin, rpc_endpoint, token, epoch, "query", "--id", "compositor-transform-stage")
+                sb = q_stage["data"]["matches"][0]["bounds"]
+                geom = (http_json(f"{web_url}bridge/state").get("browserReports") or {}).get("windowGeometry") or {}
+                frame_top = max(0.0, float(geom.get("outerHeight", 0.0)) - float(geom.get("innerHeight", 0.0)))
+                sx = float(geom.get("screenX", 0.0)) + float(geom.get("canvasLeft", 0.0))
+                sy = float(geom.get("screenY", 0.0)) + frame_top + float(geom.get("canvasTop", 0.0))
+                subprocess.check_call(
+                    ["xdotool", "mousemove", "--sync", str(int(round(sx + sb["x"] + 45))), str(int(round(sy + sb["y"] + 22))), "click", "1"],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                time.sleep(0.15)
+                clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "compositor-rotated-btn", env))
+                assert run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1")["ok"]
+                assert run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "compositor-stage-miss-label", "--text", "Stage misses: 1")["ok"]
+                comp_png = td_path / "chrome-compositor.png"
+                subprocess.check_call(["import", "-window", "root", str(comp_png)], env=env)
+                comp_std = round(max(ImageStat.Stat(Image.open(comp_png).convert("RGB")).stddev), 2)
+                assert comp_std > 8.0, f"Chrome Compositor screenshot blank (stddev={comp_std})"
+                clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "tab-base-btn", env))
+                time.sleep(0.15)
                 mot_snap = run_cli(cli_bin, rpc_endpoint, token, epoch, "motion", "snapshot")
                 assert mot_snap["ok"] and mot_snap["data"]["snapshot"]["clock_mode"] == "live_debug"
             elif framework == "redux":

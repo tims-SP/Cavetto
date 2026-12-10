@@ -393,18 +393,53 @@ jobs:
             if [[ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then break; fi
             sleep 2
           done
+          adb shell settings put global hide_error_dialogs 1 || true
+          adb shell settings put secure anr_show_background 0 || true
           adb shell input keyevent 82 || true
 
           "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
             --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
             --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite || {
-              echo "Retrying Android KVM AVD E2E after transient failure..."
+              echo "Preserving attempt-1 Android failure evidence before recovery retry..."
+              cp results/android-e2e/emulator.log results/android-e2e/attempt1-emulator.log 2>/dev/null || true
+              for f in results/android-e2e/android-*.log; do
+                [ -f "$f" ] && cp "$f" "${f%.log}.attempt1.log" || true
+              done
+              tail -n 60 results/android-e2e/attempt1-emulator.log 2>/dev/null || true
+              tail -n 60 results/android-e2e/android-*.attempt1.log 2>/dev/null || true
+              if ! timeout 5s adb get-state 2>/dev/null | grep -qx device; then
+                echo "Android emulator offline; rebooting AVD before clean retry..."
+                kill "$emu_pid" 2>/dev/null || true
+                adb kill-server 2>/dev/null || true
+                sleep 2
+                adb start-server
+                "$ANDROID_HOME/emulator/emulator" -avd cavetto-xplat-avd -no-window -no-audio -no-boot-anim \
+                  -accel on -gpu swiftshader_indirect -cores 2 -no-snapshot -no-snapshot-load -no-snapshot-save -no-metrics \
+                  >> results/android-e2e/emulator.log 2>&1 &
+                emu_pid=$!
+                for tick in $(seq 1 450); do
+                  if timeout 5s adb get-state 2>/dev/null | grep -qx device; then break; fi
+                  sleep 2
+                done
+                for tick in $(seq 1 450); do
+                  if [[ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then break; fi
+                  sleep 2
+                done
+              fi
               rm -f results/standard-suite/android-*.json
+              adb shell settings put global hide_error_dialogs 1 || true
+              adb shell settings put secure anr_show_background 0 || true
               adb shell input keyevent 82 || true
               "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
                 --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
                 --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
             }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: cavetto-android-e2e-logs
+          path: results/android-e2e/
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:

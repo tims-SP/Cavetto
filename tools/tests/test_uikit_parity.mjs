@@ -22,7 +22,7 @@ for (const [fw, ...files] of exportChecks) {
 }
 console.log("UI_KIT_EXPORTS_81_SOLID_OK");
 
-// 2. Run built settings-{solid,svelte,vue,react} bundles inside fresh VM sandboxes using Host Event dispatch!
+// 2. Run built settings-solid & settings-redux bundles inside fresh VM sandboxes using Host Event dispatch!
 async function runDemoConformance(bundlePath, label) {
   const code = fs.readFileSync(bundlePath, "utf8");
   let opsLog = [];

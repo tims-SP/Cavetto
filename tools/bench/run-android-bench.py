@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run 4 independent Release Android APKs (solid/svelte/vue/react flavors) on KVM AVD."""
+"""Build and run Release Android APK (Solid 2.0 flavor) on KVM AVD."""
 
 import argparse
 import json

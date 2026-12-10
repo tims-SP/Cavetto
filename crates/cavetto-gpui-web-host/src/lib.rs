@@ -501,6 +501,39 @@ mod wasm_host {
             .to_string())
         })
     }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_render_stats() -> Result<String, JsValue> {
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let hs = rt.host_state.borrow();
+            Ok(hs.compositor_telemetry_snapshot().to_string())
+        })
+    }
+
+    #[wasm_bindgen]
+    pub fn cavetto_web_set_render_blur_override(algorithm: &str) -> Result<String, JsValue> {
+        WEB_RUNTIME.with(|cell| {
+            let guard = cell.borrow();
+            let rt = guard
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
+            let mut hs = rt.host_state.borrow_mut();
+            let active = hs
+                .set_blur_algorithm_override(algorithm)
+                .map_err(|e| JsValue::from_str(&e))?;
+            let _ = rt.wake_tx.try_send(());
+            Ok(json!({
+                "ok": true,
+                "active_blur_override": active,
+                "telemetry": hs.compositor_telemetry_snapshot(),
+            })
+            .to_string())
+        })
+    }
 }
 
 /// Non-WASM host descriptor sanity helper.

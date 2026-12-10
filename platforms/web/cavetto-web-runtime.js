@@ -12,6 +12,8 @@ import initWasm, {
   cavetto_web_clock_step_frame,
   cavetto_web_motion_evaluate,
   cavetto_web_motion_replay_trajectory,
+  cavetto_web_render_stats,
+  cavetto_web_set_render_blur_override,
 } from "/pkg/cavetto_gpui_web_host.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1322,6 +1324,12 @@ async function handleBridgeCommand(cmd) {
       data = JSON.parse(cavetto_web_motion_evaluate(JSON.stringify(payload?.spec || {})));
     } else if (cmd_type === "motion_replay_trajectory") {
       data = JSON.parse(cavetto_web_motion_replay_trajectory(JSON.stringify(payload?.steps || [])));
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await pushTelemetryNow();
+    } else if (cmd_type === "render_stats") {
+      data = JSON.parse(cavetto_web_render_stats());
+    } else if (cmd_type === "render_set_blur_override") {
+      data = JSON.parse(cavetto_web_set_render_blur_override(String(payload?.algorithm || "auto")));
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       await pushTelemetryNow();
     } else if (cmd_type === "apply_hmr_module") {

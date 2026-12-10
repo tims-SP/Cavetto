@@ -10,7 +10,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
 - **Contracts:** 41
-- **Features:** 69 total — Development: `47` implemented, `19` in_progress, `3` not_started, `0` blocked | Verification: `45` verified, `21` partial, `3` not_verified, `0` regressed
+- **Features:** 69 total — Development: `48` implemented, `18` in_progress, `3` not_started, `0` blocked | Verification: `48` verified, `18` partial, `3` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -28,7 +28,7 @@ Full Hermes VM lifecycle, HBC v99, Solid 2.0 adapter, authorized development eva
 | `FTR-FRM-006` | React Reconciler Adapter (Deprecated) | Framework Adapters | `deprecated` | `not_started` | `not_verified` | — | — | — |
 | `FTR-FRM-007` | JSI Mutation Sink Bridge | JS-to-Rust Bridge | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-SCN-001` | `CMP-HERMES-SPIKE`, `CMP-PLATFORM-WEB` |
 | `FTR-FRM-008` | Cavetto Hermes Engine Sys & Ibex Exit (P1) | Hermes Engine Sys & Artifact Verification | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE`, `CMP-CI-TOOLS` |
-| `FTR-FRM-009` | Hermes Six-Platform Runtime Convergence & Conformance (P2-P5) | Six-Platform Hermes Runtime Conformance | `accepted` | `in_progress` | `partial` | — | `FTR-FRM-008` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE` |
+| `FTR-FRM-009` | Hermes Six-Platform Runtime Convergence & Conformance (P2-P5) | Six-Platform Hermes Runtime Conformance | `accepted` | `implemented` | `verified` | [Spec](features/FTR-FRM-009-hermes-six-platform-conformance.md) | `FTR-FRM-008` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE` |
 
 ### DOM-SCN — [Scene & Rendering](domains/scene-rendering.md)
 
@@ -41,7 +41,7 @@ Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer,
 | `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 | `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 | `FTR-SCN-005` | Platform-Independent Motion Engine & Presentation Scene (M1–M2) | GPUI Host Rendering | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003` | `CMP-MOTION-ENGINE`, `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
-| `FTR-SCN-006` | GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6) | GPUI Compositor & Visual Effects | `accepted` | `implemented` | `partial` | — | `FTR-PLT-006`, `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-MOTION-ENGINE`, `CMP-CI-TOOLS` |
+| `FTR-SCN-006` | GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6) | GPUI Compositor & Visual Effects | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-006-gpui-compositor-transform-blur.md) | `FTR-PLT-006`, `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME`, `CMP-CI-TOOLS` |
 
 ### DOM-INP — [Input & Event](domains/input-events.md)
 
@@ -151,7 +151,7 @@ Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native O
 | `FTR-CAP-002` | Cavetto Network Gateway & Scope Enforcement | Network Gateway & URL Scope Enforcement | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 | `FTR-CAP-003` | Host-First Linux Native Capabilities & Honest Support Probing | Host-First OS & Device Capabilities | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-OBS-002` | `CMP-CAPABILITY-GATEWAY` |
 | `FTR-CAP-004` | Platform Integration Core: Provider Registry, Environment Service & OS Permission Boundary | Extensible Platform Integration Core | `accepted` | `implemented` | `verified` | — | `FTR-CAP-001`, `FTR-CAP-003` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY` |
-| `FTR-CAP-005` | Cross-Platform Domain Providers & Multi-Platform Hardware/OS Verification | Multi-Platform Domain Providers & Verification | `accepted` | `implemented` | `partial` | — | `FTR-CAP-004` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY`, `CMP-HOST-RENDERER`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME` |
+| `FTR-CAP-005` | Cross-Platform Domain Providers & Multi-Platform Hardware/OS Verification | Multi-Platform Domain Providers & Verification | `accepted` | `implemented` | `verified` | [Spec](features/FTR-CAP-005-cross-platform-domain-providers.md) | `FTR-CAP-004` | `CMP-PLATFORM-CORE`, `CMP-CAPABILITY-GATEWAY`, `CMP-HOST-RENDERER`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME` |
 
 ### DOM-ECO — [In-Program Application Ecosystem](domains/application-ecosystem.md)
 
@@ -171,7 +171,7 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CMP-PLATFORM-NATIVE` | Native Cavetto Benchmark Runner | `platform` | `existing` | `DOM-PLT` | `platforms/native/verify-image.py`, `platforms/native/verify-macos-image.py`, `crates/cavetto-bench-core/Cargo.toml`, `crates/cavetto-bench-core/build.rs`, `crates/cavetto-bench-core/src/lib.rs`, `crates/cavetto-bench-runner/Cargo.toml`, `crates/cavetto-bench-runner/src/main.rs` |
 | `CMP-PLATFORM-WEB` | Web/WASM Hermes & gpui_web Runner | `platform` | `existing` | `DOM-PLT` | `crates/cavetto-gpui-web-host/Cargo.toml`, `crates/cavetto-gpui-web-host/src/lib.rs`, `crates/cavetto-bench-web/Cargo.toml`, `crates/cavetto-bench-web/src/lib.rs`, `crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs`, `platforms/web/bench-index.html`, `platforms/web/browser-bench.html`, `platforms/web/hermes-wasm/hermes_wasm_bridge.cpp`, `platforms/web/bootstrap-web.js`, `platforms/web/cavetto-hermes-worker.js`, `platforms/web/cavetto-hermes-eval-worker.js`, `platforms/web/cavetto-web-runtime.html`, `platforms/web/cavetto-web-runtime.js`, `platforms/web/index.html`, `platforms/web/node-hbc.cjs`, `platforms/web/verify-browser.py`, `platforms/web/verify-cavetto-canvas.py`, `platforms/web/verify-cavetto-live.py` |
 | `CMP-PLATFORM-MOBILE` | iOS Zed gpui_ios & Android gpui-mobile Runners | `platform` | `existing` | `DOM-PLT` | `platforms/mobile/android-emulator-aarch64-package.xml`, `platforms/mobile/vendor/gpui-pre-wgpu-0.3.6`, `crates/cavetto-gpui-android-backend/Cargo.toml`, `crates/cavetto-gpui-android-backend/src/lib.rs`, `crates/cavetto-gpui-android-backend/src/android/mod.rs`, `crates/cavetto-gpui-android-backend/src/android/dispatcher.rs`, `crates/cavetto-gpui-android-backend/src/android/display.rs`, `crates/cavetto-gpui-android-backend/src/android/platform.rs`, `crates/cavetto-gpui-android-backend/src/android/window.rs`, `crates/cavetto-dev-host-android/Cargo.toml`, `crates/cavetto-dev-host-android/src/lib.rs`, `crates/cavetto-bench-android/Cargo.toml`, `crates/cavetto-bench-android/src/lib.rs`, `platforms/mobile/cavetto-dev-host/app/build.gradle.kts`, `platforms/mobile/cavetto-dev-host/app/src/main/AndroidManifest.xml`, `platforms/mobile/cavetto-bench/app/build.gradle.kts`, `platforms/mobile/cavetto-bench/app/src/main/AndroidManifest.xml`, `crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs` |
-| `CMP-CI-TOOLS` | Build, Packaging, Matrix & Docs Tools | `tooling` | `existing` | `DOM-PLT` | `tools/build.mjs`, `tools/build_bench.mjs`, `tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_matrix.py`, `tools/docs_catalog.py`, `tools/emit-mutations.mjs`, `tools/export-mutations.mjs`, `tools/extract_apple_present.py`, `tools/hermes-mutation-trace.sh`, `tools/hermes-perf-report.py`, `tools/hermes-seven-trials.sh`, `tools/parse-hermes-mutations.py`, `tools/patch_zed_macos.py`, `tools/patch_zed_apple_present.py`, `tools/test-protocol.mjs`, `tools/verify-hermes.py`, `tools/verify-mobile-live-image.py`, `tools/verify-node.mjs`, `tools/bench/build_bench_hbc.py`, `tools/bench/run-desktop-bench.py`, `tools/bench/run-web-bench.py`, `tools/bench/run-ios-bench.py`, `tools/bench/run-android-bench.py`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs`, `tools/verify-hermes-scope-debugger.py`, `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-cross-platform-e2e.py`, `.github/workflows/cavetto-cross-platform-runtime.yml`, `.github/workflows/cavetto-performance-suite.yml`, `tools/patch_zed_android.py`, `tools/build_mobile_hbc.py`, `tools/e2e/run-ios-e2e.py`, `tools/e2e/run-android-e2e.py`, `tools/tests/test_patch_zed_android.py`, `tools/run-ts.mjs`, `tools/collect_standard_baseline.py`, `tools/tests/test_collect_standard_baseline.py`, `tools/collect_perf_baseline.py`, `tools/tests/test_collect_perf_baseline.py`, `tools/bench/build_hermes_wasm.py`, `tools/bench/build_browser_bench.py`, `tools/bench/run_browser_matrix.py`, `tools/collect_browser_benchmark.py`, `tools/tests/test_collect_browser_benchmark.py`, `.github/workflows/cavetto-browser-extreme-bench.yml`, `tests/ts/run-contract-and-parity.ts`, `tests/ts/run-runtime-suite.ts`, `tools/upstream/gpui.toml`, `tools/prepare_gpui_source.py`, `tools/patch_zed_compositor.py`, `tools/tests/test_prepare_gpui_source.py` |
+| `CMP-CI-TOOLS` | Build, Packaging, Matrix & Docs Tools | `tooling` | `existing` | `DOM-PLT` | `tools/build.mjs`, `tools/build_bench.mjs`, `tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_matrix.py`, `tools/docs_catalog.py`, `tools/extract_apple_present.py`, `tools/patch_zed_macos.py`, `tools/patch_zed_apple_present.py`, `tools/test-protocol.mjs`, `tools/verify-mobile-live-image.py`, `tools/verify-node.mjs`, `tools/bench/build_bench_hbc.py`, `tools/bench/run-desktop-bench.py`, `tools/bench/run-web-bench.py`, `tools/bench/run-ios-bench.py`, `tools/bench/run-android-bench.py`, `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-sdk-and-replay.mjs`, `tools/verify-hermes-scope-debugger.py`, `tools/tests/test_uikit_parity.mjs`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-cross-platform-e2e.py`, `.github/workflows/cavetto-cross-platform-runtime.yml`, `.github/workflows/cavetto-performance-suite.yml`, `tools/patch_zed_android.py`, `tools/build_mobile_hbc.py`, `tools/e2e/run-ios-e2e.py`, `tools/e2e/run-android-e2e.py`, `tools/tests/test_patch_zed_android.py`, `tools/run-ts.mjs`, `tools/collect_standard_baseline.py`, `tools/tests/test_collect_standard_baseline.py`, `tools/collect_perf_baseline.py`, `tools/tests/test_collect_perf_baseline.py`, `tools/bench/build_hermes_wasm.py`, `tools/bench/build_browser_bench.py`, `tools/bench/run_browser_matrix.py`, `tools/collect_browser_benchmark.py`, `tools/tests/test_collect_browser_benchmark.py`, `.github/workflows/cavetto-browser-extreme-bench.yml`, `tests/ts/run-contract-and-parity.ts`, `tests/ts/run-runtime-suite.ts`, `tools/upstream/gpui.toml`, `tools/prepare_gpui_source.py`, `tools/patch_zed_compositor.py`, `tools/tests/test_prepare_gpui_source.py` |
 | `CMP-HOST-RENDERER` | cavetto-gpui-host-renderer Renderer Crate | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-gpui-host-renderer/Cargo.toml`, `crates/cavetto-gpui-host-renderer/src/lib.rs`, `crates/cavetto-gpui-host-renderer/src/host_state.rs`, `crates/cavetto-gpui-host-renderer/src/renderer.rs`, `crates/cavetto-dev-host/Cargo.toml`, `crates/cavetto-dev-host/src/main.rs`, `crates/cavetto-dev-host/src/lib.rs`, `crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs`, `crates/cavetto-dev-host-android/src/lib.rs` |
 | `CMP-EVENT-BRIDGE` | Bidirectional GPUI-to-Hermes Event Bridge | `runtime` | `existing` | `DOM-INP` | `crates/cavetto-scene-mutation/src/contract.rs`, `crates/cavetto-gpui-host-renderer/src/host_state.rs`, `crates/cavetto-gpui-host-renderer/src/renderer.rs`, `crates/cavetto-hermes-bridge/src/lib.rs`, `crates/cavetto-hermes-bridge/src/hermes_shim.cc`, `shared/scene.js` |
 | `CMP-AGENT-RUNTIME` | cavetto-dev-runtime Core Library | `crate` | `existing` | `DOM-DEV` | `crates/cavetto-dev-runtime/Cargo.toml`, `crates/cavetto-dev-runtime/src/lib.rs`, `crates/cavetto-dev-runtime/src/coverage.rs`, `crates/cavetto-dev-runtime/src/debugger.rs`, `crates/cavetto-dev-runtime/src/inspector.rs`, `crates/cavetto-dev-runtime/src/intervention.rs`, `crates/cavetto-dev-runtime/src/operations.rs`, `crates/cavetto-dev-runtime/src/protocol.rs`, `crates/cavetto-dev-runtime/src/recording.rs`, `crates/cavetto-dev-runtime/src/scenario.rs`, `crates/cavetto-dev-runtime/src/session.rs`, `crates/cavetto-dev-runtime/src/test_control.rs`, `crates/cavetto-dev-runtime/src/test_run.rs`, `crates/cavetto-dev-runtime/src/update.rs` |
@@ -194,30 +194,30 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 
 | Contract ID | Name | Kind | Status | Version | Path |
 |---|---|---|---|---|---|
-| `CTR-HOST-CONTRACT-0.1` | Cavetto GPUI Host Contract | `spec` | `draft` | `0.1` | `docs/FRAMEWORK_HOST_CONTRACT.md` |
-| `CTR-GCP-0.1` | GUI Contract Protocol (GCP) 0.1 | `spec` | `draft` | `0.1` | `docs/GUI_CONTRACT_SPEC.md` |
-| `CTR-GCP-ELEMENT-0.1` | GCP Element Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/element.schema.json` |
-| `CTR-GCP-EVENT-0.1` | GCP Event Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/event.schema.json` |
-| `CTR-GCP-SNAPSHOT-0.1` | GCP Snapshot Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/gcp/0.1/snapshot.schema.json` |
-| `CTR-AGENT-OP-0.2` | Dev Runtime Operation Result Schema 0.2 | `schema` | `draft` | `0.2` | `schemas/dev-runtime/0.2/operation-result.schema.json` |
+| `CTR-HOST-CONTRACT-0.1` | Cavetto GPUI Host Contract | `spec` | `accepted` | `0.1` | `docs/FRAMEWORK_HOST_CONTRACT.md` |
+| `CTR-GCP-0.1` | GUI Contract Protocol (GCP) 0.1 | `spec` | `accepted` | `0.1` | `docs/GUI_CONTRACT_SPEC.md` |
+| `CTR-GCP-ELEMENT-0.1` | GCP Element Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/gcp/0.1/element.schema.json` |
+| `CTR-GCP-EVENT-0.1` | GCP Event Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/gcp/0.1/event.schema.json` |
+| `CTR-GCP-SNAPSHOT-0.1` | GCP Snapshot Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/gcp/0.1/snapshot.schema.json` |
+| `CTR-AGENT-OP-0.2` | Dev Runtime Operation Result Schema 0.2 | `schema` | `accepted` | `0.2` | `schemas/dev-runtime/0.2/operation-result.schema.json` |
 | `CTR-DEV-RUNTIME-DESIGN` | Cavetto Dev Runtime Design | `spec` | `accepted` | `0.3` | `docs/DEV_RUNTIME_DESIGN.md` |
-| `CTR-DEV-SCENARIO-0.1` | Scenario Result Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/dev-runtime/0.1/scenario-result.schema.json` |
-| `CTR-DEV-EVIDENCE-0.1` | Evidence Status Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/dev-runtime/0.1/evidence-status.schema.json` |
+| `CTR-DEV-SCENARIO-0.1` | Scenario Result Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/dev-runtime/0.1/scenario-result.schema.json` |
+| `CTR-DEV-EVIDENCE-0.1` | Evidence Status Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/dev-runtime/0.1/evidence-status.schema.json` |
 | `CTR-RUNTIME-EVENT-CATALOG` | Runtime Evidence Event Catalog | `spec` | `accepted` | `0.1` | `docs/RUNTIME_EVIDENCE_EVENT_CATALOG.md` |
-| `CTR-EVIDENCE-RECORD-0.1` | Evidence Record Envelope Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/record.schema.json` |
-| `CTR-EVIDENCE-SPAN-0.1` | Evidence Span Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/span.schema.json` |
-| `CTR-EVIDENCE-EVENT-0.1` | Evidence Event Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/event.schema.json` |
-| `CTR-EVIDENCE-LOG-0.1` | Evidence Log Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/log.schema.json` |
-| `CTR-EVIDENCE-OBS-0.1` | Evidence Observation Schema 0.1 | `schema` | `draft` | `0.1` | `schemas/evidence/0.1/observation.schema.json` |
+| `CTR-EVIDENCE-RECORD-0.1` | Evidence Record Envelope Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/evidence/0.1/record.schema.json` |
+| `CTR-EVIDENCE-SPAN-0.1` | Evidence Span Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/evidence/0.1/span.schema.json` |
+| `CTR-EVIDENCE-EVENT-0.1` | Evidence Event Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/evidence/0.1/event.schema.json` |
+| `CTR-EVIDENCE-LOG-0.1` | Evidence Log Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/evidence/0.1/log.schema.json` |
+| `CTR-EVIDENCE-OBS-0.1` | Evidence Observation Schema 0.1 | `schema` | `accepted` | `0.1` | `schemas/evidence/0.1/observation.schema.json` |
 | `CTR-EVIDENCE-STORE` | Persistent Evidence Store Design | `spec` | `accepted` | `0.2` | `docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md` |
-| `CTR-REMOTE-DEBUG` | Remote Debugging Design | `spec` | `draft` | `0.1` | `docs/REMOTE_DEBUGGING_DESIGN.md` |
+| `CTR-REMOTE-DEBUG` | Remote Debugging Design | `spec` | `accepted` | `0.1` | `docs/REMOTE_DEBUGGING_DESIGN.md` |
 | `CTR-MATRIX-SPEC-V1` | Six-Platform Matrix & Hermes Spec v1 | `protocol` | `active` | `1` | `tools/matrix_spec.json` |
 | `CTR-BROWSER-BENCH-V1` | Browser Differential & Extreme Benchmark Schema v1 | `schema` | `active` | `1` | `schemas/bench/cavetto-browser-benchmark-v1.schema.json` |
 | `CTR-DOCS-CATALOG-0.1` | Feature Catalog Schema 0.1 | `schema` | `active` | `0.1` | `schemas/docs/0.1/catalog.schema.json` |
-| `CTR-UIK-ARCH-0.1` | Cavetto UI Kit Architecture | `spec` | `draft` | `0.1` | `docs/ui-kit/README.md` |
-| `CTR-UIK-ADAPT-0.1` | Cavetto UI Kit Component Adaptation Contract | `spec` | `draft` | `0.1` | `docs/ui-kit/ADAPTATION_CONTRACT.md` |
-| `CTR-UIK-PRIM-0.1` | Cavetto UI Kit Native Primitive Requirements | `spec` | `draft` | `0.1` | `docs/ui-kit/NATIVE_PRIMITIVES.md` |
-| `CTR-UIK-UPSTREAM-0.1` | shadcn/ui Upstream Baseline | `spec` | `draft` | `0.1` | `docs/ui-kit/UPSTREAM_BASELINE.md` |
+| `CTR-UIK-ARCH-0.1` | Cavetto UI Kit Architecture | `spec` | `accepted` | `0.1` | `docs/ui-kit/README.md` |
+| `CTR-UIK-ADAPT-0.1` | Cavetto UI Kit Component Adaptation Contract | `spec` | `accepted` | `0.1` | `docs/ui-kit/ADAPTATION_CONTRACT.md` |
+| `CTR-UIK-PRIM-0.1` | Cavetto UI Kit Native Primitive Requirements | `spec` | `accepted` | `0.1` | `docs/ui-kit/NATIVE_PRIMITIVES.md` |
+| `CTR-UIK-UPSTREAM-0.1` | shadcn/ui Upstream Baseline | `spec` | `accepted` | `0.1` | `docs/ui-kit/UPSTREAM_BASELINE.md` |
 | `CTR-PLATFORM-NATIVE-API` | Platform Native API & Capability Permission Contract | `spec` | `accepted` | `0.1` | `docs/PLATFORM_NATIVE_API_DESIGN.md` |
 | `CTR-NETWORK-GATEWAY` | Cavetto Network Gateway Boundary | `spec` | `accepted` | `0.1` | `docs/NETWORK_GATEWAY_DESIGN.md` |
 | `CTR-APP-ECOSYSTEM-ARCH` | In-Program Application Ecosystem Architecture | `spec` | `draft` | `0.1` | `docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md` |
@@ -234,4 +234,4 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CTR-HERMES-MAINTENANCE-PLAN` | Cavetto Hermes Runtime Maintenance Plan | `spec` | `accepted` | `0.1` | `docs/HERMES_RUNTIME_MAINTENANCE_PLAN.md` |
 | `CTR-GPUI-UPSTREAM-PLAN` | GPUI Upstream Integration & Renderer Extension Plan | `spec` | `accepted` | `0.1` | `docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md` |
 | `CTR-GPUI-DONOR-AUDIT-G1` | GPUI Donor Audit G1 Record | `spec` | `accepted` | `0.1` | `docs/GPUI_DONOR_AUDIT_G1.md` |
-| `CTR-PLATFORM-INTEGRATION-ARCH` | Extensible Platform Integration Architecture | `spec` | `draft` | `0.1` | `docs/PLATFORM_INTEGRATION_ARCHITECTURE.md` |
+| `CTR-PLATFORM-INTEGRATION-ARCH` | Extensible Platform Integration Architecture | `spec` | `accepted` | `0.1` | `docs/PLATFORM_INTEGRATION_ARCHITECTURE.md` |

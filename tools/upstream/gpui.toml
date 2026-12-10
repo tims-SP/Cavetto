@@ -18,13 +18,16 @@ role = "compositor-effects"
 target_sha = "610ea4b8de1c6e887f03563f067278002f41256e"
 script = "tools/patch_zed_compositor.py"
 target_arg = "."
-purpose = "Add G2-G5 GPUI compositor layers, bounded TexturePool, 2D subtree transforms + inverse Hitbox hit-testing, and separable Gaussian / Dual-Kawase / backdrop blur in gpui and gpui_wgpu"
+purpose = "Add G2-G5 GPUI compositor layers, bounded TexturePool, 2D subtree transforms + inverse Hitbox hit-testing, and separable Gaussian / Dual-Kawase / backdrop blur across gpui_wgpu, gpui_windows (DX11), and gpui_apple (Metal)"
 affected_files = [
   "crates/gpui/src/scene.rs",
   "crates/gpui/src/window.rs",
   "crates/gpui_wgpu/src/shaders.wgsl",
   "crates/gpui_wgpu/src/wgpu_renderer.rs",
+  "crates/gpui_apple/src/shaders.metal",
   "crates/gpui_apple/src/metal_renderer.rs",
+  "crates/gpui_windows/build.rs",
+  "crates/gpui_windows/src/shaders.hlsl",
   "crates/gpui_windows/src/directx_renderer.rs",
 ]
 postconditions = [
@@ -33,6 +36,10 @@ postconditions = [
   { path = "crates/gpui/src/window.rs", contains = "pub fn with_element_transform" },
   { path = "crates/gpui_wgpu/src/shaders.wgsl", contains = "fn vs_compositor" },
   { path = "crates/gpui_wgpu/src/wgpu_renderer.rs", contains = "pub struct WgpuCompositorStats" },
+  { path = "crates/gpui_windows/src/shaders.hlsl", contains = "compositor_vertex(" },
+  { path = "crates/gpui_windows/src/directx_renderer.rs", contains = "pub struct Dx11CompositorStats" },
+  { path = "crates/gpui_apple/src/shaders.metal", contains = "compositor_vertex(" },
+  { path = "crates/gpui_apple/src/metal_renderer.rs", contains = "pub struct MetalCompositorStats" },
 ]
 
 [[patches]]
