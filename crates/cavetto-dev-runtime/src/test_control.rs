@@ -433,7 +433,7 @@ impl TestControlEngine {
         if removed {
             self.emit_intervention_event(
                 ctx,
-                "test_control.hook.removed",
+                "test_control.hook.unregistered",
                 InterventionKind::Hook,
                 hook_id,
                 None,
@@ -461,7 +461,7 @@ impl TestControlEngine {
         for (i, id) in ids.iter().enumerate() {
             let _ = self.emit_intervention_event(
                 ctx,
-                "test_control.hook.removed",
+                "test_control.hook.unregistered",
                 InterventionKind::Hook,
                 id,
                 None,

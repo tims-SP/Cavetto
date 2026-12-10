@@ -186,14 +186,14 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
     let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
     let cap_be = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
     let sess = SessionState::new("cavetto", "linux-x64", "settings-demo", "solid", "debug");
-    let rt = Arc::new(DevRuntimeCore::new(
+    let rt = DevRuntimeCore::new(
         sess,
         store.clone(),
         perms,
         net,
         cap_be,
         Arc::new(SdkMockHost::new()),
-    ));
+    );
 
     let cfg = Arc::new(RemoteEndpointConfig::loopback_dev(
         "local-dev-token".into(),

@@ -2,6 +2,7 @@ pub mod coverage;
 pub mod debugger;
 pub mod inspector;
 pub mod intervention;
+pub mod jobs;
 pub mod operations;
 pub mod protocol;
 pub mod recording;
@@ -17,6 +18,7 @@ pub use coverage::*;
 pub use debugger::*;
 pub use inspector::*;
 pub use intervention::*;
+pub use jobs::*;
 pub use operations::*;
 pub use protocol::*;
 pub use recording::*;
@@ -138,6 +140,9 @@ pub struct DevRuntimeCore {
     pub recording: Arc<RecordingReplayEngine>,
     pub coverage: Arc<CoverageLedger>,
     pub sources: Arc<SourceLookupRegistry>,
+    pub jobs: Arc<JobManager>,
+    pub cursors: Arc<CursorManager>,
+    self_weak: std::sync::Weak<DevRuntimeCore>,
     host: Arc<dyn HostDriver>,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
@@ -151,7 +156,7 @@ impl DevRuntimeCore {
         network: Arc<NetworkGateway>,
         capability_backend: Arc<dyn CapabilityBackend>,
         host: Arc<dyn HostDriver>,
-    ) -> Self {
+    ) -> Arc<Self> {
         let test_control = Arc::new(TestControlEngine::new(Arc::clone(&evidence)));
         let debugger = Arc::new(DebugPauseController::new(Arc::clone(&evidence)));
         let inspector = Arc::new(InspectorRegistry::new());
@@ -164,7 +169,9 @@ impl DevRuntimeCore {
         let recording = Arc::new(RecordingReplayEngine::new(Arc::clone(&evidence)));
         let coverage = Arc::new(CoverageLedger::new(Arc::clone(&evidence)));
         let sources = Arc::new(SourceLookupRegistry::new());
-        Self {
+        let jobs = Arc::new(JobManager::new(Arc::clone(&evidence)));
+        let cursors = Arc::new(CursorManager::new(Arc::clone(&evidence)));
+        Arc::new_cyclic(|weak| Self {
             session: Mutex::new(session),
             evidence,
             permissions,
@@ -179,10 +186,13 @@ impl DevRuntimeCore {
             recording,
             coverage,
             sources,
+            jobs,
+            cursors,
+            self_weak: weak.clone(),
             host,
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
-        }
+        })
     }
 
     pub fn session_snapshot(&self) -> SessionState {
@@ -421,10 +431,38 @@ impl DevRuntimeCore {
                     .evidence
                     .read_artifact(key)
                     .map_err(|e| ("ARTIFACT_READ_FAILED", e, false))?;
-                let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                let total_bytes = bytes.len();
+                let sha256_hex = ArtifactManifest::compute_digest(&bytes);
+                let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let default_limit = self.jobs.budgets().max_output_bytes;
+                let limit_opt = p.get("limit").and_then(Value::as_u64).map(|v| v as usize);
+                let start = offset.min(total_bytes);
+                let end = match limit_opt {
+                    Some(lim) => start.saturating_add(lim).min(total_bytes),
+                    None => if offset > 0 {
+                        start.saturating_add(default_limit).min(total_bytes)
+                    } else {
+                        total_bytes
+                    },
+                };
+                let slice = &bytes[start..end];
+                let has_more = end < total_bytes;
+                let next_offset = if has_more { Some(end) } else { None };
+                let encoded = base64::engine::general_purpose::STANDARD.encode(slice);
                 Ok((
-                    format!("read {} bytes from artifact '{key}'", bytes.len()),
-                    json!({ "relativeKey": key, "byteSize": bytes.len(), "bytesBase64": encoded }),
+                    format!("read {} of {} bytes from artifact '{key}' (offset {start})", slice.len(), total_bytes),
+                    json!({
+                        "relativeKey": key,
+                        "offset": start,
+                        "limit": limit_opt,
+                        "chunkBytes": slice.len(),
+                        "totalBytes": total_bytes,
+                        "byteSize": total_bytes,
+                        "hasMore": has_more,
+                        "nextOffset": next_offset,
+                        "sha256": format!("sha256:{sha256_hex}"),
+                        "bytesBase64": encoded
+                    }),
                     vec![],
                 ))
             }
@@ -3467,6 +3505,308 @@ impl DevRuntimeCore {
                 Ok((format!("set blur algorithm override -> '{algorithm}'"), out, vec![]))
             }
 
+            // ── R3 & DT5.1–5.2: Budgets, Batch Sequences, Long Jobs & Cursors ──
+            "runtime.budgets.get" => {
+                Ok(("current development budgets".into(), serde_json::to_value(self.jobs.budgets()).unwrap(), vec![]))
+            }
+            "runtime.budgets.set" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let updated = self
+                    .jobs
+                    .update_budgets(p)
+                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                Ok(("updated development budgets".into(), serde_json::to_value(updated).unwrap(), vec![]))
+            }
+            "operation.batch" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let steps = p
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .ok_or(("INVALID_ARGUMENT", "missing steps array".into(), false))?;
+                let stop_on_error = p.get("stopOnError").and_then(Value::as_bool).unwrap_or(true);
+                let mut budgets = self.jobs.budgets();
+                if let Some(b_patch) = p.get("budget") {
+                    if let Some(ms) = b_patch.get("maxSteps").and_then(Value::as_u64) {
+                        budgets.max_steps = ms as usize;
+                    }
+                    if let Some(md) = b_patch.get("maxDurationMs").and_then(Value::as_u64) {
+                        budgets.max_duration_ms = md;
+                    }
+                }
+                if steps.len() > budgets.max_steps {
+                    return Err((
+                        "BUDGET_EXCEEDED",
+                        format!("batch steps {} exceed max_steps {}", steps.len(), budgets.max_steps),
+                        false,
+                    ));
+                }
+                let started = std::time::Instant::now();
+                let mut receipts = Vec::with_capacity(steps.len());
+                let mut all_ok = true;
+                for (idx, step) in steps.iter().enumerate() {
+                    if (started.elapsed().as_millis() as u64) > budgets.max_duration_ms {
+                        all_ok = false;
+                        receipts.push(JobStepReceipt {
+                            step_index: idx,
+                            method: step.get("method").and_then(Value::as_str).unwrap_or("").to_string(),
+                            ok: false,
+                            duration_ms: started.elapsed().as_secs_f64() * 1000.0,
+                            summary: "batch max_duration_ms budget exceeded".into(),
+                            error: Some(json!({ "code": "BUDGET_EXCEEDED" })),
+                        });
+                        break;
+                    }
+                    let method = step
+                        .get("method")
+                        .and_then(Value::as_str)
+                        .ok_or(("INVALID_ARGUMENT", format!("step {idx} missing method"), false))?;
+                    if method == "operation.batch" || method == "job.submit" {
+                        return Err(("INVALID_ARGUMENT", format!("nested '{method}' is not allowed inside operation.batch"), false));
+                    }
+                    let step_params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+                    let t0 = std::time::Instant::now();
+                    let res = self.handle_request(RuntimeRequest {
+                        request_id: format!("{op_id}-step-{idx}"),
+                        principal_id: req.principal_id.clone(),
+                        lease_epoch: req.lease_epoch,
+                        method: method.to_string(),
+                        params: step_params,
+                    });
+                    let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    let step_ok = res.get("ok").and_then(Value::as_bool) == Some(true);
+                    receipts.push(JobStepReceipt {
+                        step_index: idx,
+                        method: method.to_string(),
+                        ok: step_ok,
+                        duration_ms: dt_ms,
+                        summary: res.get("summary").and_then(Value::as_str).unwrap_or("").to_string(),
+                        error: res.get("error").cloned(),
+                    });
+                    if !step_ok {
+                        all_ok = false;
+                        if stop_on_error {
+                            break;
+                        }
+                    }
+                }
+                let total_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let _ = s;
+                Ok((
+                    format!("batch executed {}/{} steps (ok={all_ok}) in {total_ms:.2}ms", receipts.len(), steps.len()),
+                    json!({
+                        "allOk": all_ok,
+                        "totalSteps": steps.len(),
+                        "executedSteps": receipts.len(),
+                        "elapsedMs": total_ms,
+                        "receipts": receipts,
+                    }),
+                    vec![],
+                ))
+            }
+            "job.submit" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let kind = p.get("kind").and_then(Value::as_str).unwrap_or("batch");
+                let idempotency_key = p.get("idempotencyKey").or_else(|| p.get("idempotency_key")).and_then(Value::as_str);
+                let steps_arr = p.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+                let total_steps = match kind {
+                    "delay_probe" => p.get("stepsCount").and_then(Value::as_u64).unwrap_or(5) as usize,
+                    _ => {
+                        if steps_arr.is_empty() {
+                            return Err(("INVALID_ARGUMENT", "job.submit batch requires non-empty steps".into(), false));
+                        }
+                        steps_arr.len()
+                    }
+                };
+                let mut custom_budget = self.jobs.budgets();
+                if let Some(b) = p.get("budget") {
+                    if let Some(ms) = b.get("maxDurationMs").and_then(Value::as_u64) { custom_budget.max_duration_ms = ms; }
+                    if let Some(st) = b.get("maxSteps").and_then(Value::as_u64) { custom_budget.max_steps = st as usize; }
+                }
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let (snap, cancel_flag, deduplicated) = self
+                    .jobs
+                    .submit(&ctx, kind, idempotency_key, p, total_steps, Some(custom_budget.clone()))
+                    .map_err(|(c, m)| {
+                        let code: &'static str = if c == "IDEMPOTENCY_CONFLICT" {
+                            "IDEMPOTENCY_CONFLICT"
+                        } else if c == "CONCURRENCY_BUDGET_EXCEEDED" {
+                            "CONCURRENCY_BUDGET_EXCEEDED"
+                        } else {
+                            "BUDGET_EXCEEDED"
+                        };
+                        (code, m, false)
+                    })?;
+                if deduplicated {
+                    return Ok((
+                        format!("deduplicated existing job '{}' by idempotencyKey", snap.job_id),
+                        json!({ "job": snap, "deduplicated": true }),
+                        vec![],
+                    ));
+                }
+                let rt_arc = self
+                    .self_weak
+                    .upgrade()
+                    .ok_or(("INTERNAL_ERROR", "runtime weak ref unavailable".into(), false))?;
+                let job_id = snap.job_id.clone();
+                let stop_on_error = p.get("stopOnError").and_then(Value::as_bool).unwrap_or(true);
+                let step_delay_ms = p.get("stepDelayMs").and_then(Value::as_u64).unwrap_or(0);
+                let kind_owned = kind.to_string();
+                let principal = req.principal_id.clone();
+                let lease_ep = req.lease_epoch;
+                std::thread::Builder::new()
+                    .name(format!("cavetto-job-{}", &job_id[..8.min(job_id.len())]))
+                    .spawn(move || {
+                        rt_arc.jobs.mark_running(&job_id);
+                        let start = std::time::Instant::now();
+                        if kind_owned == "delay_probe" {
+                            for idx in 0..total_steps {
+                                if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                                    rt_arc.jobs.finish(&ctx, &job_id, JobStatus::Canceled, Some(json!({ "canceledAtStep": idx })), Some("job canceled".into()));
+                                    return;
+                                }
+                                let t0 = std::time::Instant::now();
+                                if step_delay_ms > 0 {
+                                    std::thread::sleep(std::time::Duration::from_millis(step_delay_ms));
+                                }
+                                rt_arc.jobs.record_step(&job_id, JobStepReceipt {
+                                    step_index: idx,
+                                    method: "delay_probe.tick".into(),
+                                    ok: true,
+                                    duration_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                                    summary: format!("tick {}/{}", idx + 1, total_steps),
+                                    error: None,
+                                });
+                            }
+                            rt_arc.jobs.finish(&ctx, &job_id, JobStatus::Completed, Some(json!({ "ticks": total_steps })), None);
+                            return;
+                        }
+                        let mut final_ok = true;
+                        let mut fail_err: Option<String> = None;
+                        for (idx, step) in steps_arr.iter().enumerate() {
+                            if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                                rt_arc.jobs.finish(&ctx, &job_id, JobStatus::Canceled, Some(json!({ "canceledAtStep": idx })), Some("job canceled by controller".into()));
+                                return;
+                            }
+                            if (start.elapsed().as_millis() as u64) > custom_budget.max_duration_ms {
+                                rt_arc.jobs.finish(&ctx, &job_id, JobStatus::Failed, None, Some("BUDGET_EXCEEDED: job duration exceeded".into()));
+                                return;
+                            }
+                            if step_delay_ms > 0 {
+                                std::thread::sleep(std::time::Duration::from_millis(step_delay_ms));
+                            }
+                            let method = step.get("method").and_then(Value::as_str).unwrap_or("");
+                            let params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+                            let t0 = std::time::Instant::now();
+                            let res = rt_arc.handle_request(RuntimeRequest {
+                                request_id: format!("{job_id}-s{idx}"),
+                                principal_id: principal.clone(),
+                                lease_epoch: lease_ep,
+                                method: method.to_string(),
+                                params,
+                            });
+                            let ok = res.get("ok").and_then(Value::as_bool) == Some(true);
+                            rt_arc.jobs.record_step(&job_id, JobStepReceipt {
+                                step_index: idx,
+                                method: method.to_string(),
+                                ok,
+                                duration_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                                summary: res.get("summary").and_then(Value::as_str).unwrap_or("").to_string(),
+                                error: res.get("error").cloned(),
+                            });
+                            if !ok {
+                                final_ok = false;
+                                fail_err = res.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).map(str::to_string);
+                                if stop_on_error {
+                                    break;
+                                }
+                            }
+                        }
+                        let st = if final_ok { JobStatus::Completed } else { JobStatus::Failed };
+                        rt_arc.jobs.finish(&ctx, &job_id, st, Some(json!({ "completed": true, "allOk": final_ok })), fail_err);
+                    })
+                    .map_err(|e| ("INTERNAL_ERROR", format!("spawn job thread: {e}"), true))?;
+
+                Ok((
+                    format!("submitted job '{}' (steps={})", snap.job_id, snap.total_steps),
+                    json!({ "job": snap, "deduplicated": false }),
+                    vec![],
+                ))
+            }
+            "job.status" => {
+                let job_id = p.get("jobId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing jobId".into(), false))?;
+                let snap = self.jobs.get(job_id)
+                    .ok_or(("NOT_FOUND", format!("job '{job_id}' not found"), false))?;
+                Ok((format!("job '{}' status {:?}", snap.job_id, snap.status), json!({ "job": snap }), vec![]))
+            }
+            "job.list" => {
+                let list = self.jobs.list();
+                Ok((format!("{} jobs", list.len()), json!({ "jobs": list }), vec![]))
+            }
+            "job.cancel" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let job_id = p.get("jobId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing jobId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let snap = self.jobs.cancel(&ctx, job_id).map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((format!("cancel requested for job '{job_id}'"), json!({ "job": snap, "cancelRequested": true }), vec![]))
+            }
+            "job.wait" => {
+                let job_id = p.get("jobId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing jobId".into(), false))?;
+                let timeout_ms = p.get("timeoutMs").and_then(Value::as_u64).unwrap_or(5_000);
+                let (snap, timed_out) = self.jobs.wait_for(job_id, timeout_ms)
+                    .map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((
+                    format!("job '{job_id}' wait timedOut={timed_out} status={:?}", snap.status),
+                    json!({ "job": snap, "timedOut": timed_out }),
+                    vec![],
+                ))
+            }
+            "cursor.subscribe" => {
+                let s = self.session.lock().clone();
+                let sid = p.get("sessionId").and_then(Value::as_str).map(str::to_string).or(Some(s.session_id));
+                let prefix = p.get("eventNamePrefix").and_then(Value::as_str).map(str::to_string);
+                let target_op = p.get("operationId").and_then(Value::as_str).map(str::to_string);
+                let after_seq = p.get("afterSeq").and_then(Value::as_u64);
+                let sub = self.cursors.subscribe(sid, prefix, target_op, after_seq);
+                Ok((format!("subscribed cursor '{}'", sub.cursor_id), json!({ "cursor": sub }), vec![]))
+            }
+            "cursor.read" => {
+                let cursor_id = p.get("cursorId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing cursorId".into(), false))?;
+                let after_seq = p.get("afterSeq").and_then(Value::as_u64);
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let res = self.cursors.read(cursor_id, after_seq, limit)
+                    .map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((format!("cursor '{}' read {} events", cursor_id, res["count"]), res, vec![]))
+            }
+            "cursor.unsubscribe" => {
+                let cursor_id = p.get("cursorId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing cursorId".into(), false))?;
+                let removed = self.cursors.unsubscribe(cursor_id);
+                Ok((format!("unsubscribed cursor '{cursor_id}'"), json!({ "removed": removed }), vec![]))
+            }
+
             other => Err(("METHOD_NOT_FOUND", format!("unknown runtime method '{other}'"), false)),
         }
     }
@@ -4400,7 +4740,7 @@ mod tests {
         }
     }
 
-    fn make_runtime(supports_debug: bool) -> (TempDir, DevRuntimeCore) {
+    fn make_runtime(supports_debug: bool) -> (TempDir, Arc<DevRuntimeCore>) {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(
             SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts"))
@@ -6537,6 +6877,217 @@ mod tests {
             params: json!({}),
         });
         assert_eq!(hk_after["data"]["hooks"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn slice7_tier3_r3_long_jobs_budgets_cursors_paging_and_batch() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s7", "solid", "debug");
+        let host = Arc::new(MockHost::new(true));
+        let rt = DevRuntimeCore::new(sess, store.clone(), perms, net, caps, host);
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s7-lease".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. Configurable budgets
+        let upd_b = rt.handle_request(RuntimeRequest {
+            request_id: "s7-bset".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "runtime.budgets.set".into(),
+            params: json!({ "maxSteps": 40, "maxOutputBytes": 64 }),
+        });
+        assert_eq!(upd_b["ok"], true);
+        assert_eq!(upd_b["data"]["max_steps"], 40);
+
+        // 2. Long background job survives transport timeout WITHOUT canceling and recovers terminal result on reconnect
+        let sub = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-sub".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.submit".into(),
+            params: json!({
+                "kind": "delay_probe",
+                "idempotencyKey": "key-probe-1",
+                "stepsCount": 4,
+                "stepDelayMs": 60,
+            }),
+        });
+        assert_eq!(sub["ok"], true, "job.submit failed: {sub:?}");
+        let job_id = sub["data"]["job"]["job_id"].as_str().unwrap().to_string();
+
+        // Idempotency dedup vs conflict
+        let dup = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-dup".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.submit".into(),
+            params: json!({
+                "kind": "delay_probe",
+                "idempotencyKey": "key-probe-1",
+                "stepsCount": 4,
+                "stepDelayMs": 60,
+            }),
+        });
+        assert_eq!(dup["data"]["deduplicated"], true);
+        assert_eq!(dup["data"]["job"]["job_id"], job_id);
+
+        let conflict = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-conf".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.submit".into(),
+            params: json!({
+                "kind": "delay_probe",
+                "idempotencyKey": "key-probe-1",
+                "stepsCount": 9,
+                "stepDelayMs": 60,
+            }),
+        });
+        assert_eq!(conflict["error"]["code"], "IDEMPOTENCY_CONFLICT");
+
+        // Short transport wait expires with timedOut=true while job keeps running!
+        let short_wait = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-wait1".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "job.wait".into(),
+            params: json!({ "jobId": job_id, "timeoutMs": 30 }),
+        });
+        assert_eq!(short_wait["data"]["timedOut"], true);
+
+        // Reconnect / second wait recovers completed terminal outcome
+        let final_wait = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-wait2".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "job.wait".into(),
+            params: json!({ "jobId": job_id, "timeoutMs": 3000 }),
+        });
+        assert_eq!(final_wait["data"]["timedOut"], false);
+        assert_eq!(final_wait["data"]["job"]["status"], "completed");
+        assert_eq!(final_wait["data"]["job"]["completed_steps"], 4);
+
+        // 3. Cooperative job.cancel preserves partial step receipts
+        let csub = rt.handle_request(RuntimeRequest {
+            request_id: "s7-c-sub".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.submit".into(),
+            params: json!({
+                "kind": "delay_probe",
+                "stepsCount": 20,
+                "stepDelayMs": 40,
+            }),
+        });
+        let cjob_id = csub["data"]["job"]["job_id"].as_str().unwrap().to_string();
+        std::thread::sleep(std::time::Duration::from_millis(55));
+        let cancel_res = rt.handle_request(RuntimeRequest {
+            request_id: "s7-c-req".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.cancel".into(),
+            params: json!({ "jobId": cjob_id }),
+        });
+        assert_eq!(cancel_res["ok"], true);
+        let cwait = rt.handle_request(RuntimeRequest {
+            request_id: "s7-c-wait".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "job.wait".into(),
+            params: json!({ "jobId": cjob_id, "timeoutMs": 2000 }),
+        });
+        assert_eq!(cwait["data"]["job"]["status"], "canceled");
+        assert!(cwait["data"]["job"]["completed_steps"].as_u64().unwrap() < 20);
+
+        // 4. DT5.1 operation.batch stops on error without silent retry and keeps ordered step receipts
+        let batch_res = rt.handle_request(RuntimeRequest {
+            request_id: "s7-batch".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "operation.batch".into(),
+            params: json!({
+                "stopOnError": true,
+                "steps": [
+                    { "method": "ui.observe", "params": {} },
+                    { "method": "nonexistent.step", "params": {} },
+                    { "method": "ui.observe", "params": {} },
+                ]
+            }),
+        });
+        assert_eq!(batch_res["ok"], true);
+        assert_eq!(batch_res["data"]["allOk"], false);
+        assert_eq!(batch_res["data"]["executedSteps"], 2);
+        assert_eq!(batch_res["data"]["receipts"][0]["ok"], true);
+        assert_eq!(batch_res["data"]["receipts"][1]["ok"], false);
+
+        // 5. Paged artifact reads + SHA-256 verification
+        let payload = vec![b'A'; 150];
+        let art = store.write_artifact("paged_test", "application/octet-stream", &payload, Some("s7"), None, None).unwrap();
+        let page1 = rt.handle_request(RuntimeRequest {
+            request_id: "s7-p1".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "evidence.artifact.read".into(),
+            params: json!({ "relativeKey": art.relative_key, "offset": 0, "limit": 100 }),
+        });
+        assert_eq!(page1["data"]["chunkBytes"], 100);
+        assert_eq!(page1["data"]["totalBytes"], 150);
+        assert_eq!(page1["data"]["hasMore"], true);
+        assert_eq!(page1["data"]["nextOffset"], 100);
+        let page2 = rt.handle_request(RuntimeRequest {
+            request_id: "s7-p2".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "evidence.artifact.read".into(),
+            params: json!({ "relativeKey": art.relative_key, "offset": 100, "limit": 100 }),
+        });
+        assert_eq!(page2["data"]["chunkBytes"], 50);
+        assert_eq!(page2["data"]["hasMore"], false);
+
+        // 6. Cursor subscription incremental read & unsubscribe
+        let cur = rt.handle_request(RuntimeRequest {
+            request_id: "s7-cur-sub".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "cursor.subscribe".into(),
+            params: json!({ "eventNamePrefix": "operation.", "afterSeq": 0 }),
+        });
+        let cur_id = cur["data"]["cursor"]["cursor_id"].as_str().unwrap().to_string();
+        let cur_r1 = rt.handle_request(RuntimeRequest {
+            request_id: "s7-cur-r1".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "cursor.read".into(),
+            params: json!({ "cursorId": cur_id, "limit": 10 }),
+        });
+        assert!(cur_r1["data"]["count"].as_u64().unwrap() >= 2);
+        let cur_r2 = rt.handle_request(RuntimeRequest {
+            request_id: "s7-cur-r2".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "cursor.read".into(),
+            params: json!({ "cursorId": cur_id, "limit": 10 }),
+        });
+        assert_eq!(cur_r2["data"]["count"], 0, "incremental read after watermark should return 0 new events");
+        let cur_un = rt.handle_request(RuntimeRequest {
+            request_id: "s7-cur-un".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "cursor.unsubscribe".into(),
+            params: json!({ "cursorId": cur_id }),
+        });
+        assert_eq!(cur_un["data"]["removed"], true);
     }
 }
 

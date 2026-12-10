@@ -1644,9 +1644,9 @@ async fn main() {
         hermes_debug_available,
     });
 
-    let rt_core = Arc::new(DevRuntimeCore::new(
+    let rt_core = DevRuntimeCore::new(
         session, store, perms, net, cap, driver,
-    ));
+    );
 
     let cfg = Arc::new(RemoteEndpointConfig::loopback_dev(args.token.clone(), "observer-token".into()));
     let cert_path = data_dir.join("rd3-cert.pem");

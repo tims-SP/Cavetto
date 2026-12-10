@@ -2180,9 +2180,9 @@ pub fn start_dev_host(
         process_id,
     });
 
-    let rt_core = Arc::new(DevRuntimeCore::new(
+    let rt_core = DevRuntimeCore::new(
         session, store, perms, net, cap, driver,
-    ));
+    );
     *inspector_holder.lock() = Some(rt_core.inspector.clone());
 
     {

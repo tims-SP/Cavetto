@@ -155,6 +155,17 @@ pub fn mcp_tools_manifest() -> Value {
         ("app.update.module", "Apply __cavettoHmr eval_source module patch or safely escalate to Full Reload"),
         ("app.update.receipts", "List persisted AppUpdateReceipts"),
         ("app.update.eval_bench", "Measure eval_source micro-latency on current host"),
+        ("runtime.budgets.get", "Read configurable development execution, concurrency, memory, step, and output budgets"),
+        ("runtime.budgets.set", "Update development execution, concurrency, memory, step, and output budgets (Controller required)"),
+        ("operation.batch", "Execute inspectable ordered step batch on shared Runtime without silent retry"),
+        ("job.submit", "Submit background long job (batch or delay_probe) surviving transport timeout and reconnect"),
+        ("job.status", "Inspect background job progress, receipts, and terminal result"),
+        ("job.list", "List active and recent background jobs"),
+        ("job.cancel", "Request cooperative cancellation of background job keeping partial receipts"),
+        ("job.wait", "Wait bounded timeoutMs for job terminal result (returns timedOut without canceling job)"),
+        ("cursor.subscribe", "Subscribe incremental Evidence event cursor across reconnects"),
+        ("cursor.read", "Read incremental event slice after cursor sequence watermark"),
+        ("cursor.unsubscribe", "Unsubscribe and drop Evidence event cursor"),
         ("record.start", "Start Determinism Boundary segment recording"),
         ("record.stop", "Stop active recording, flush segments & SHA-256 digests"),
         ("record.list", "List recorded Determinism Boundary sessions"),
@@ -684,10 +695,10 @@ mod tests {
         let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
         let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
         let cap = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
-        let rt = Arc::new(DevRuntimeCore::new(
+        let rt = DevRuntimeCore::new(
             SessionState::new("lab", "linux", "demo", "solid", "debug"),
             store, perms, net, cap, Arc::new(DummyHost),
-        ));
+        );
         (dir, rt)
     }
 

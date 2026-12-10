@@ -221,6 +221,43 @@ enum Cmd {
         #[arg(long)]
         load_map: Option<PathBuf>,
     },
+    Job {
+        sub: String, // submit | status | list | cancel | wait
+        id: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        idempotency_key: Option<String>,
+        #[arg(long, default_value_t = 5000)]
+        timeout_ms: u64,
+    },
+    Batch {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value_t = true)]
+        stop_on_error: bool,
+    },
+    Budgets {
+        sub: String, // get | set
+        #[arg(long)]
+        max_steps: Option<u64>,
+        #[arg(long)]
+        max_duration_ms: Option<u64>,
+        #[arg(long)]
+        max_output_bytes: Option<u64>,
+        #[arg(long)]
+        max_concurrency: Option<u64>,
+    },
+    Cursor {
+        sub: String, // subscribe | read | unsubscribe
+        id: Option<String>,
+        #[arg(long)]
+        prefix: Option<String>,
+        #[arg(long)]
+        after_seq: Option<u64>,
+        #[arg(long, default_value_t = 50)]
+        limit: u64,
+    },
     Trace {
         #[arg(long)]
         op: Option<String>,
@@ -939,6 +976,83 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 )
             }
         }
+        Cmd::Job {
+            sub,
+            id,
+            file,
+            idempotency_key,
+            timeout_ms,
+        } => match sub.as_str() {
+            "list" => rpc(&cli, "job.list", json!({})),
+            "status" => rpc(&cli, "job.status", json!({ "jobId": id })),
+            "cancel" => rpc(&cli, "job.cancel", json!({ "jobId": id })),
+            "wait" => rpc(&cli, "job.wait", json!({ "jobId": id, "timeoutMs": timeout_ms })),
+            "submit" => {
+                let path = file.as_ref().ok_or("job submit requires --file <JSON>")?;
+                let txt = fs::read_to_string(path).map_err(|e| format!("read '{}': {e}", path.display()))?;
+                let mut val: Value = serde_json::from_str(&txt).map_err(|e| format!("parse '{}': {e}", path.display()))?;
+                if let (Some(k), Some(obj)) = (idempotency_key, val.as_object_mut()) {
+                    obj.insert("idempotencyKey".into(), json!(k));
+                }
+                rpc(&cli, "job.submit", val)
+            }
+            other => Err(format!("unknown job subcommand '{other}'")),
+        },
+        Cmd::Batch { file, stop_on_error } => {
+            let txt = fs::read_to_string(file).map_err(|e| format!("read '{}': {e}", file.display()))?;
+            let mut val: Value = serde_json::from_str(&txt).map_err(|e| format!("parse '{}': {e}", file.display()))?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.entry("stopOnError").or_insert_with(|| json!(*stop_on_error));
+            }
+            rpc(&cli, "operation.batch", val)
+        }
+        Cmd::Budgets {
+            sub,
+            max_steps,
+            max_duration_ms,
+            max_output_bytes,
+            max_concurrency,
+        } => match sub.as_str() {
+            "get" => rpc(&cli, "runtime.budgets.get", json!({})),
+            "set" => rpc(
+                &cli,
+                "runtime.budgets.set",
+                json!({
+                    "maxSteps": max_steps,
+                    "maxDurationMs": max_duration_ms,
+                    "maxOutputBytes": max_output_bytes,
+                    "maxConcurrency": max_concurrency,
+                }),
+            ),
+            other => Err(format!("unknown budgets subcommand '{other}'")),
+        },
+        Cmd::Cursor {
+            sub,
+            id,
+            prefix,
+            after_seq,
+            limit,
+        } => match sub.as_str() {
+            "subscribe" => rpc(
+                &cli,
+                "cursor.subscribe",
+                json!({
+                    "eventNamePrefix": prefix,
+                    "afterSeq": after_seq,
+                }),
+            ),
+            "read" => rpc(
+                &cli,
+                "cursor.read",
+                json!({
+                    "cursorId": id,
+                    "afterSeq": after_seq,
+                    "limit": limit,
+                }),
+            ),
+            "unsubscribe" => rpc(&cli, "cursor.unsubscribe", json!({ "cursorId": id })),
+            other => Err(format!("unknown cursor subcommand '{other}'")),
+        },
         Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
             "targets" => rpc(&cli, "debug.targets.list", json!({})),
             "pause" => rpc(&cli, "debug.pause", json!({})),
