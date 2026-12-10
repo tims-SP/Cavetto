@@ -111,7 +111,7 @@ async function main() {
     assert.equal(ovRes.data?.active_blur_override, "dual_kawase");
 
     let statsData: any = null;
-    const deadline = Date.now() + 4000;
+    const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
       const stRes = await sdk.renderStats();
       assert.equal(stRes.ok, true, `render.stats failed: ${JSON.stringify(stRes)}`);

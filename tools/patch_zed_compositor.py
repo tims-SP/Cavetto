@@ -4913,7 +4913,7 @@ pub mod compositor_tests {
             },
             corner_radii: Corners::default(),
             border_widths: Edges::default(),
-            background: Background::Solid(color),
+            background: color.into(),
             border_color: Hsla::transparent_black(),
         }
     }
@@ -6851,7 +6851,7 @@ fn build_depth_stencil_state(""",
 pub mod compositor_tests {
     use super::*;
     use gpui::{
-        Background, BorderStyle, Bounds, CompositorBlendMode, CompositorBlurAlgorithm,
+        BorderStyle, Bounds, CompositorBlendMode, CompositorBlurAlgorithm,
         CompositorLayer, ContentMask, Corners, DevicePixels, Edges, Hsla,
         PlatformHeadlessRenderer as _, Point, Quad, Rgba, ScaledPixels, Scene, Size,
         TransformationMatrix, size,
@@ -6874,7 +6874,7 @@ pub mod compositor_tests {
             },
             corner_radii: Corners::default(),
             border_widths: Edges::default(),
-            background: Background::Solid(color),
+            background: color.into(),
             border_color: Hsla::transparent_black(),
         }
     }

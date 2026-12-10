@@ -1,85 +1,95 @@
-#![cfg(target_os = "linux")]
-
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Instant;
-
-use cavetto_gpui_host_renderer::{EventDispatcherFn, HostStateTable, render_scene_tree};
-use cavetto_scene_mutation::Scene as CavettoScene;
-use cavetto_scene_mutation::contract::HostEvent;
-use gpui::{
-    BorderStyle, Bounds, CompositorBlendMode, CompositorBlurAlgorithm, CompositorLayer,
-    ContentMask, Context, Corners, DevicePixels, Edges, Hsla, IntoElement, Modifiers, Pixels,
-    PlatformHeadlessRenderer, Point, Quad, Radians, Render, ScaledPixels, Scene as GpuiScene, Size,
-    TestAppContext, TestDispatcher, TransformationMatrix, Window,
-};
-use gpui_wgpu::WgpuHeadlessRenderer;
-use serde_json::json;
-
-fn dev_size(w: i32, h: i32) -> Size<DevicePixels> {
-    Size {
-        width: DevicePixels(w),
-        height: DevicePixels(h),
-    }
-}
-
-fn solid_quad(order: u32, x: f32, y: f32, width: f32, height: f32, color: Hsla) -> Quad {
-    let bounds = Bounds {
-        origin: Point {
-            x: ScaledPixels::from(x),
-            y: ScaledPixels::from(y),
-        },
-        size: Size {
-            width: ScaledPixels::from(width),
-            height: ScaledPixels::from(height),
-        },
-    };
-    Quad {
-        order,
-        border_style: BorderStyle::Solid,
-        bounds,
-        content_mask: ContentMask { bounds },
-        background: color.into(),
-        border_color: color,
-        corner_radii: Corners::default(),
-        border_widths: Edges::default(),
-    }
-}
-
-fn full_mask(width: f32, height: f32) -> ContentMask<ScaledPixels> {
-    ContentMask {
-        bounds: Bounds {
-            origin: Point {
-                x: ScaledPixels::from(0.0),
-                y: ScaledPixels::from(0.0),
-            },
-            size: Size {
-                width: ScaledPixels::from(width),
-                height: ScaledPixels::from(height),
-            },
-        },
-    }
-}
-
-fn assert_rgba_near(img: &image::RgbaImage, x: u32, y: u32, expected: [u8; 4], tol: u8, label: &str) {
-    let actual = img.get_pixel(x, y).0;
-    assert!(
-        actual
-            .iter()
-            .zip(expected)
-            .all(|(a, b)| a.abs_diff(b) <= tol),
-        "{label}: pixel ({x}, {y}) was {actual:?}, expected {expected:?} (tol={tol})"
-    );
-}
+#![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
 fn gpu_telemetry_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-#[test]
-fn g2_group_opacity_porter_duff_isolation_and_pool_reuse() -> anyhow::Result<()> {
+#[cfg(target_os = "linux")]
+mod linux_wgpu_tests {
+    use super::gpu_telemetry_lock;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use cavetto_gpui_host_renderer::{EventDispatcherFn, HostStateTable, render_scene_tree};
+    use cavetto_scene_mutation::Scene as CavettoScene;
+    use cavetto_scene_mutation::contract::HostEvent;
+    use gpui::{
+        BorderStyle, Bounds, CompositorBlendMode, CompositorBlurAlgorithm, CompositorLayer,
+        ContentMask, Context, Corners, DevicePixels, Edges, Hsla, IntoElement, Modifiers, Pixels,
+        PlatformHeadlessRenderer, Point, Quad, Radians, Render, ScaledPixels,
+        Scene as GpuiScene, Size, TestAppContext, TestDispatcher, TransformationMatrix, Window,
+    };
+    use gpui_wgpu::WgpuHeadlessRenderer;
+    use serde_json::json;
+
+    fn dev_size(w: i32, h: i32) -> Size<DevicePixels> {
+        Size {
+            width: DevicePixels(w),
+            height: DevicePixels(h),
+        }
+    }
+
+    fn solid_quad(order: u32, x: f32, y: f32, width: f32, height: f32, color: Hsla) -> Quad {
+        let bounds = Bounds {
+            origin: Point {
+                x: ScaledPixels::from(x),
+                y: ScaledPixels::from(y),
+            },
+            size: Size {
+                width: ScaledPixels::from(width),
+                height: ScaledPixels::from(height),
+            },
+        };
+        Quad {
+            order,
+            border_style: BorderStyle::Solid,
+            bounds,
+            content_mask: ContentMask { bounds },
+            background: color.into(),
+            border_color: color,
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        }
+    }
+
+    fn full_mask(width: f32, height: f32) -> ContentMask<ScaledPixels> {
+        ContentMask {
+            bounds: Bounds {
+                origin: Point {
+                    x: ScaledPixels::from(0.0),
+                    y: ScaledPixels::from(0.0),
+                },
+                size: Size {
+                    width: ScaledPixels::from(width),
+                    height: ScaledPixels::from(height),
+                },
+            },
+        }
+    }
+
+    fn assert_rgba_near(
+        img: &image::RgbaImage,
+        x: u32,
+        y: u32,
+        expected: [u8; 4],
+        tol: u8,
+        label: &str,
+    ) {
+        let actual = img.get_pixel(x, y).0;
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) <= tol),
+            "{label}: pixel ({x}, {y}) was {actual:?}, expected {expected:?} (tol={tol})"
+        );
+    }
+
+    #[test]
+    fn g2_group_opacity_porter_duff_isolation_and_pool_reuse() -> anyhow::Result<()> {
     let _guard = gpu_telemetry_lock();
     let mut renderer = WgpuHeadlessRenderer::new()?;
 
@@ -892,6 +902,7 @@ fn g3_motion_transform_interruption_and_pointer_drag_in_gpui_window() -> anyhow:
         .map_err(|e| anyhow::anyhow!("window refresh 2 failed: {e:?}"))?;
     assert_eq!(host_state.borrow().hit_test_node([70.0, 50.0]), Some(3));
     Ok(())
+}
 }
 
 #[cfg(target_os = "macos")]

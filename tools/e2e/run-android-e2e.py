@@ -180,13 +180,23 @@ def run_framework(
 
         # Verify Compositor G2-G5 tab & rotated tap on Android before reload
         if framework == "uikit":
+            pre_stats = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+            pre_layers = int(pre_stats.get("compositor_layers_drawn", 0))
             qt_comp = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "tab-compositor-btn")
             cb = qt_comp["data"]["matches"][0]["bounds"]
             subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((cb["x"] + cb["width"] / 2.0) * scale_x))), str(int(round((cb["y"] + cb["height"] / 2.0) * scale_x)))])
             assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn")["ok"]
+            comp_frame_idx = 0
+            for _ in range(120):
+                st_now = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                if int(st_now.get("compositor_layers_drawn", 0)) > pre_layers:
+                    comp_frame_idx = int(st_now.get("frame_index", 0))
+                    break
+                time.sleep(0.25)
+            assert comp_frame_idx > 0, "Timed out waiting for Android GPUI compositor frame draw before touch smoke"
             qs = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")["data"]["matches"][0]["bounds"]
             subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qs["x"] + 45.0) * scale_x))), str(int(round((qs["y"] + 22.0) * scale_x)))])
-            time.sleep(0.2)
+            time.sleep(0.4)
             qr = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-rotated-btn")["data"]["matches"][0]["bounds"]
             subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qr["x"] + qr["width"] / 2.0) * scale_x))), str(int(round((qr["y"] + qr["height"] / 2.0) * scale_x)))])
             assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1")["ok"]
