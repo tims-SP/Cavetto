@@ -1115,7 +1115,7 @@ impl HostDriver for LiveBridge {
         self.motion_tx
             .send_blocking(MotionHostCmd::RenderStats { reply: tx })
             .map_err(|_| "GPUI render host unavailable".to_string())?;
-        rx.recv_timeout(Duration::from_secs(5))
+        rx.recv_timeout(Duration::from_secs(15))
             .map_err(|_| "render.stats timed out".to_string())?
     }
 
@@ -1129,7 +1129,7 @@ impl HostDriver for LiveBridge {
             })
             .map_err(|_| "GPUI render host unavailable".to_string())?;
         let _ = rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(15))
             .map_err(|_| "render.set_blur_override timed out".to_string())??;
         let (lock, cv) = &*self.shared;
         let mut g = lock.lock();

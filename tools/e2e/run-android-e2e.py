@@ -188,15 +188,25 @@ def run_framework(
             assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn")["ok"]
             comp_frame_idx = 0
             for _ in range(120):
-                st_now = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
-                if int(st_now.get("compositor_layers_drawn", 0)) > pre_layers:
-                    comp_frame_idx = int(st_now.get("frame_index", 0))
-                    break
+                try:
+                    st_now = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                    if int(st_now.get("compositor_layers_drawn", 0)) > pre_layers:
+                        comp_frame_idx = int(st_now.get("frame_index", 0))
+                        break
+                except Exception:
+                    pass
                 time.sleep(0.25)
             assert comp_frame_idx > 0, "Timed out waiting for Android GPUI compositor frame draw before touch smoke"
             qs = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")["data"]["matches"][0]["bounds"]
             subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qs["x"] + 45.0) * scale_x))), str(int(round((qs["y"] + 22.0) * scale_x)))])
-            time.sleep(0.4)
+            for _ in range(40):
+                try:
+                    st_after = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                    if int(st_after.get("frame_index", 0)) > comp_frame_idx:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.15)
             qr = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-rotated-btn")["data"]["matches"][0]["bounds"]
             subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qr["x"] + qr["width"] / 2.0) * scale_x))), str(int(round((qr["y"] + qr["height"] / 2.0) * scale_x)))])
             assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1")["ok"]
