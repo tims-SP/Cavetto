@@ -73,6 +73,23 @@ impl ArtifactManifest {
         h.update(bytes);
         format!("{:x}", h.finalize())
     }
+
+    pub fn normalized_digest(&self) -> &str {
+        self.artifact_digest
+            .strip_prefix("sha256:")
+            .unwrap_or(&self.artifact_digest)
+    }
+
+    pub fn verify_digest(&self, payload_bytes: &[u8]) -> Result<String, String> {
+        let actual = Self::compute_digest(payload_bytes);
+        if actual != self.normalized_digest() {
+            return Err(format!(
+                "ARTIFACT_DIGEST_MISMATCH: expected {}, computed sha256:{actual}",
+                self.artifact_digest
+            ));
+        }
+        Ok(actual)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,19 +159,19 @@ impl UpdateManager {
         let _ = self.evidence.submit(rec);
     }
 
-    pub fn validate_and_register(&self, manifest: ArtifactManifest) -> Result<ArtifactManifest, String> {
+    pub fn validate_manifest(
+        &self,
+        manifest: ArtifactManifest,
+        payload_bytes: Option<&[u8]>,
+    ) -> Result<ArtifactManifest, String> {
         manifest.validate()?;
-        let mut g = self.inner.lock();
-        if g.active_artifact.is_none() {
-            for m in &manifest.modules {
-                g.module_revisions.entry(m.module_id.clone()).or_insert(1);
-            }
-            g.active_code_revision = manifest.code_revision.clone();
-            g.active_artifact = Some(manifest.clone());
+        if let Some(bytes) = payload_bytes {
+            manifest.verify_digest(bytes)?;
         }
         Ok(manifest)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn record_full_reload(
         &self,
         ctx: &ExecutionContext,
@@ -167,6 +184,15 @@ impl UpdateManager {
     ) -> Result<AppUpdateReceiptRecord, String> {
         let (art_digest, code_rev) = if let Some(m) = manifest {
             m.validate()?;
+            if let Some(ref bd) = bundle_bytes_digest {
+                let norm = bd.strip_prefix("sha256:").unwrap_or(bd.as_str());
+                if norm != m.normalized_digest() {
+                    return Err(format!(
+                        "ARTIFACT_DIGEST_MISMATCH: expected {}, got {bd}",
+                        m.artifact_digest
+                    ));
+                }
+            }
             let mut g = self.inner.lock();
             for mod_e in &m.modules {
                 let rev = g.module_revisions.entry(mod_e.module_id.clone()).or_insert(0);

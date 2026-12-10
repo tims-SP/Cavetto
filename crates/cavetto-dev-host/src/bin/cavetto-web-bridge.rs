@@ -721,8 +721,8 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn remove_host_override(&self, id: &str) -> Result<(), String> {
+        let _ = self.queue_and_wait("remove_host_override", json!({ "id": id }), Duration::from_secs(5))?;
         self.shared.0.lock().host_overrides.remove(id);
-        let _ = self.queue_and_wait("remove_host_override", json!({ "id": id }), Duration::from_secs(5));
         Ok(())
     }
 

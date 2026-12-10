@@ -177,6 +177,7 @@ impl TargetCapabilityInventory {
 
 struct InterventionInner {
     providers: BTreeMap<String, RegisteredProvider>,
+    rollback_secrets: BTreeMap<String, Value>,
     seq: u64,
 }
 
@@ -190,6 +191,7 @@ impl InterventionEngine {
         Self {
             inner: Mutex::new(InterventionInner {
                 providers: BTreeMap::new(),
+                rollback_secrets: BTreeMap::new(),
                 seq: 0,
             }),
             evidence,
@@ -481,6 +483,13 @@ impl InterventionEngine {
 
         let after_rev = {
             let mut g = self.inner.lock();
+            if schema.redacted {
+                if let Some(ref raw_before) = before_val {
+                    if *raw_before != json!("[REDACTED]") {
+                        g.rollback_secrets.insert(iv_id.clone(), raw_before.clone());
+                    }
+                }
+            }
             let p = g
                 .providers
                 .get_mut(provider_id)
@@ -600,7 +609,7 @@ impl InterventionEngine {
         Ok(rec)
     }
 
-    pub fn expire_stale(&self, ctx: &ExecutionContext) -> Result<Vec<String>, String> {
+    pub fn expire_stale(&self, ctx: &ExecutionContext) -> Result<Vec<InterventionRecord>, String> {
         let now = Utc::now();
         let active = self.evidence.list_interventions(Some(&ctx.session_id), None, 256)?;
         let mut expired = Vec::new();
@@ -614,7 +623,7 @@ impl InterventionEngine {
                         rec.status = "expired".into();
                         rec.updated_utc = now.to_rfc3339();
                         self.evidence.upsert_intervention(&rec)?;
-                        expired.push(rec.intervention_id);
+                        expired.push(rec);
                     }
                 }
             }
@@ -683,9 +692,8 @@ impl InterventionEngine {
         }
 
         let field = rec.field_or_port.clone().unwrap_or_default();
-        let before_val = rec.before_value.clone().unwrap_or(Value::Null);
-        {
-            let g = self.inner.lock();
+        let (is_redacted, secret_before) = {
+            let mut g = self.inner.lock();
             if let Some(p) = g.providers.get(&rec.target_id) {
                 if !force {
                     if let Some(ref after_rev) = rec.after_revision {
@@ -698,7 +706,22 @@ impl InterventionEngine {
                     }
                 }
             }
-        }
+            let red = g
+                .providers
+                .get(&rec.target_id)
+                .and_then(|p| p.fields.get(&field))
+                .is_some_and(|sc| sc.redacted);
+            let sec = g.rollback_secrets.remove(intervention_id);
+            (red, sec)
+        };
+
+        let before_val = if is_redacted || rec.before_value.as_ref() == Some(&json!("[REDACTED]")) {
+            secret_before.ok_or_else(|| {
+                "UNSUPPORTED_ROLLBACK: redacted pre-edit secret is unavailable for safe automatic rollback".to_string()
+            })?
+        } else {
+            rec.before_value.clone().unwrap_or(Value::Null)
+        };
 
         let restored = host_restore(&rec.target_id, &field, &before_val)?;
         {
@@ -709,7 +732,7 @@ impl InterventionEngine {
             }
         }
         rec.status = "rolled_back".into();
-        rec.readback_value = Some(restored);
+        rec.readback_value = Some(if is_redacted { json!("[REDACTED]") } else { restored });
         rec.rollback_reason = Some(reason.to_string());
         rec.updated_utc = Utc::now().to_rfc3339();
         self.evidence.upsert_intervention(&rec)?;

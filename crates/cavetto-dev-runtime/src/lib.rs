@@ -194,6 +194,23 @@ impl DevRuntimeCore {
         None
     }
 
+    fn sync_expired_interventions(&self, ctx: &cavetto_evidence_store::ExecutionContext) {
+        if let Ok(expired) = self.intervention.expire_stale(ctx) {
+            for rec in expired {
+                if rec.kind == "fixture" {
+                    let _ = self.test_control.remove_fixture(ctx, &rec.target_id);
+                    let _ = self.host.remove_host_override(&rec.target_id);
+                } else if rec.kind.starts_with("dependency_") {
+                    let _ = self.test_control.remove_override(ctx, &rec.target_id);
+                    if let Some(ref port) = rec.field_or_port {
+                        let _ = self.test_control.remove_override(ctx, port);
+                    }
+                    let _ = self.host.remove_host_override(&rec.target_id);
+                }
+            }
+        }
+    }
+
     pub fn handle_request(&self, req: RuntimeRequest) -> Value {
         let op_id = if req.request_id.is_empty() {
             format!("op-{}", Uuid::new_v4())
@@ -295,12 +312,20 @@ impl DevRuntimeCore {
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     (s.generation_id.clone(), s.clone())
                 };
+                let payload_bytes = extract_bundle_bytes(p)
+                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                let bytes_digest = payload_bytes
+                    .as_deref()
+                    .map(ArtifactManifest::compute_digest);
                 let manifest: Option<ArtifactManifest> = match p.get("manifest") {
                     Some(m_val) if !m_val.is_null() => {
                         let parsed: ArtifactManifest = serde_json::from_value(m_val.clone())
                             .map_err(|e| ("ARTIFACT_INVALID", format!("invalid manifest: {e}"), false))?;
-                        parsed.validate().map_err(|e| ("ARTIFACT_INVALID", e, false))?;
-                        Some(parsed)
+                        let checked = self
+                            .update_manager
+                            .validate_manifest(parsed, payload_bytes.as_deref())
+                            .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                        Some(checked)
                     }
                     _ => None,
                 };
@@ -325,7 +350,7 @@ impl DevRuntimeCore {
                         &old_g,
                         &new_g,
                         manifest,
-                        None,
+                        bytes_digest,
                         vec![format!("inspector:{old_g}"), format!("debugger:{old_g}"), format!("permissions:{old_g}")],
                         reason,
                     )
@@ -1972,6 +1997,8 @@ impl DevRuntimeCore {
                 Ok((format!("removed fixture '{fid}'"), json!({ "removed": removed, "fixtureId": fid }), vec![]))
             }
             "mock.list" => {
+                let ctx = self.session.lock().execution_context(Some(op_id.to_string()));
+                self.sync_expired_interventions(&ctx);
                 let overrides = self.test_control.overrides();
                 let history = self.test_control.call_history(p.get("portId").and_then(Value::as_str));
                 Ok((format!("{} active dependency overrides", overrides.len()), json!({ "overrides": overrides, "callHistory": history }), vec![]))
@@ -2015,8 +2042,18 @@ impl DevRuntimeCore {
                         p.get("ttlSeconds").and_then(Value::as_u64),
                     )
                     .map_err(|e| ("STORE_ERROR", e, true))?;
-                let host_ack = self.host.install_host_override(kind_str, p).map_err(|e| ("HOST_OVERRIDE_ERROR", e, false))?;
-                self.test_control.install_override(&ctx, spec.clone()).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                let host_ack = match self.host.install_host_override(kind_str, p) {
+                    Ok(ack) => ack,
+                    Err(e) => {
+                        let _ = self.intervention.mark_revoked(&ctx, &rec.intervention_id, &format!("host install failed: {e}"));
+                        return Err(("HOST_OVERRIDE_ERROR", e, false));
+                    }
+                };
+                if let Err(e) = self.test_control.install_override(&ctx, spec.clone()) {
+                    let _ = self.host.remove_host_override(&spec.override_id);
+                    let _ = self.intervention.mark_revoked(&ctx, &rec.intervention_id, &format!("test_control install failed: {e}"));
+                    return Err(("TEST_CONTROL_ERROR", e, false));
+                }
                 if self.recording.is_recording() {
                     let _ = self.recording.append_entry(
                         &ctx,
@@ -2041,8 +2078,10 @@ impl DevRuntimeCore {
                 let target = p.get("portId").or_else(|| p.get("overrideId")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing portId or overrideId".into(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
+                self.host.remove_host_override(target).map_err(|e| {
+                    ("REVOKE_FAILED", format!("host failed to remove override '{target}': {e}"), false)
+                })?;
                 let removed = self.test_control.remove_override(&ctx, target).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
-                let _ = self.host.remove_host_override(target);
                 if let Some(iv_id) = p.get("interventionId").and_then(Value::as_str) {
                     let _ = self.intervention.mark_revoked(&ctx, iv_id, "mock removed");
                 }
@@ -2051,7 +2090,7 @@ impl DevRuntimeCore {
             "intervention.list" => {
                 let s = self.session.lock().clone();
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let _ = self.intervention.expire_stale(&ctx);
+                self.sync_expired_interventions(&ctx);
                 let sid = p.get("sessionId").and_then(Value::as_str).or(Some(&s.session_id));
                 let status = p.get("status").and_then(Value::as_str);
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
@@ -2079,11 +2118,18 @@ impl DevRuntimeCore {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?
                     .ok_or(("NOT_FOUND", format!("unknown intervention '{iv_id}'"), false))?;
                 if existing.kind == "fixture" {
+                    self.host.remove_host_override(&existing.target_id).map_err(|e| {
+                        ("REVOKE_FAILED", format!("host failed to remove fixture '{}': {e}", existing.target_id), false)
+                    })?;
                     let _ = self.test_control.remove_fixture(&ctx, &existing.target_id);
-                    let _ = self.host.remove_host_override(&existing.target_id);
                 } else if existing.kind.starts_with("dependency_") {
+                    self.host.remove_host_override(&existing.target_id).map_err(|e| {
+                        ("REVOKE_FAILED", format!("host failed to remove override '{}': {e}", existing.target_id), false)
+                    })?;
                     let _ = self.test_control.remove_override(&ctx, &existing.target_id);
-                    let _ = self.host.remove_host_override(&existing.target_id);
+                    if let Some(ref port) = existing.field_or_port {
+                        let _ = self.test_control.remove_override(&ctx, port);
+                    }
                 }
                 let updated = self.intervention.mark_revoked(&ctx, iv_id, reason).map_err(|e| ("INTERVENTION_ERROR", e, false))?;
                 Ok((format!("revoked intervention '{iv_id}'"), json!({ "intervention": updated }), vec![]))
@@ -2103,11 +2149,18 @@ impl DevRuntimeCore {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?;
                 if let Some(ref ex) = existing {
                     if ex.kind == "fixture" {
+                        self.host.remove_host_override(&ex.target_id).map_err(|e| {
+                            ("REVOKE_FAILED", format!("host failed to rollback fixture '{}': {e}", ex.target_id), false)
+                        })?;
                         let _ = self.test_control.remove_fixture(&ctx, &ex.target_id);
-                        let _ = self.host.remove_host_override(&ex.target_id);
                     } else if ex.kind.starts_with("dependency_") {
+                        self.host.remove_host_override(&ex.target_id).map_err(|e| {
+                            ("REVOKE_FAILED", format!("host failed to rollback override '{}': {e}", ex.target_id), false)
+                        })?;
                         let _ = self.test_control.remove_override(&ctx, &ex.target_id);
-                        let _ = self.host.remove_host_override(&ex.target_id);
+                        if let Some(ref port) = ex.field_or_port {
+                            let _ = self.test_control.remove_override(&ctx, port);
+                        }
                     }
                 }
                 let updated = self
@@ -2341,11 +2394,22 @@ impl DevRuntimeCore {
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
+                let payload_bytes = extract_bundle_bytes(p)
+                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
                 let manifest: ArtifactManifest = serde_json::from_value(p.get("manifest").cloned().unwrap_or_else(|| p.clone()))
                     .map_err(|e| ("ARTIFACT_INVALID", format!("invalid artifact manifest: {e}"), false))?;
-                let validated = self.update_manager.validate_and_register(manifest)
+                let validated = self
+                    .update_manager
+                    .validate_manifest(manifest, payload_bytes.as_deref())
                     .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
-                Ok((format!("validated artifact '{}'", validated.artifact_id), json!({ "valid": true, "manifest": validated }), vec![]))
+                let computed_digest = payload_bytes
+                    .as_deref()
+                    .map(|b| format!("sha256:{}", ArtifactManifest::compute_digest(b)));
+                Ok((
+                    format!("validated artifact '{}'", validated.artifact_id),
+                    json!({ "valid": true, "manifest": validated, "computedDigest": computed_digest }),
+                    vec![],
+                ))
             }
             "app.update.module" => {
                 let (old_gen, sess_snapshot) = {
@@ -3282,6 +3346,25 @@ fn collect_matches(
 
 fn crit_has_filter(c: &QueryCriteria) -> bool {
     c.id.is_some() || c.role.is_some() || c.name.is_some() || c.text.is_some() || c.test_id.is_some()
+}
+
+fn extract_bundle_bytes(p: &Value) -> Result<Option<Vec<u8>>, String> {
+    use base64::Engine as _;
+    if let Some(b64) = p
+        .get("bundleBytesBase64")
+        .or_else(|| p.get("bundleBase64"))
+        .and_then(Value::as_str)
+    {
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("invalid bundleBytesBase64: {e}"))?;
+        return Ok(Some(decoded));
+    }
+    if let Some(path) = p.get("bundlePath").and_then(Value::as_str) {
+        let bytes = std::fs::read(path).map_err(|e| format!("read bundlePath '{path}': {e}"))?;
+        return Ok(Some(bytes));
+    }
+    Ok(None)
 }
 
 pub fn export_bundle_to_dir(
@@ -5010,6 +5093,352 @@ mod tests {
         for ev in after_tr["data"]["events"].as_array().unwrap() {
             assert!(ev["store_sequence"].as_u64().unwrap() > first_seq);
         }
+    }
+
+    #[test]
+    fn slice4_r1_8_through_r1_9_intervention_rollback_revoke_digest_and_ttl() {
+        use base64::Engine as _;
+        struct FaultyRevokeHost {
+            inner: MockHost,
+            fail_revoke: Mutex<bool>,
+            fail_reload: Mutex<bool>,
+            edited_secret: Mutex<Value>,
+        }
+        impl HostDriver for FaultyRevokeHost {
+            fn snapshot_scene(&self) -> Scene {
+                self.inner.snapshot_scene()
+            }
+            fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> {
+                self.inner.layout_bounds()
+            }
+            fn focused_node(&self) -> Option<u64> {
+                self.inner.focused_node()
+            }
+            fn frame_id(&self) -> Option<String> {
+                self.inner.frame_id()
+            }
+            fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
+                self.inner.capture_frame_png()
+            }
+            fn trigger_hot_reload(&self) -> Result<u64, String> {
+                if *self.fail_reload.lock() {
+                    return Err("host reload failed cleanly".into());
+                }
+                self.inner.trigger_hot_reload()
+            }
+            fn target_descriptor(&self) -> DebugTargetDescriptor {
+                self.inner.target_descriptor()
+            }
+            fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+                self.inner.trigger_debugger_pause()
+            }
+            fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
+                self.inner.step_or_continue_debugger(action)
+            }
+            fn dispatch_state_edit(&self, _pid: &str, _field: &str, value: &Value) -> Result<Value, String> {
+                *self.edited_secret.lock() = value.clone();
+                Ok(value.clone())
+            }
+            fn install_host_override(&self, kind: &str, cfg: &Value) -> Result<Value, String> {
+                self.inner.install_host_override(kind, cfg)
+            }
+            fn remove_host_override(&self, _id: &str) -> Result<(), String> {
+                if *self.fail_revoke.lock() {
+                    return Err("simulated bridge disconnect".into());
+                }
+                Ok(())
+            }
+        }
+
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s4", "solid", "debug");
+        let host = Arc::new(FaultyRevokeHost {
+            inner: MockHost::new(true),
+            fail_revoke: Mutex::new(false),
+            fail_reload: Mutex::new(false),
+            edited_secret: Mutex::new(json!("orig-secret-123")),
+        });
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s4-l".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. R1.8: Redacted field edit + safe rollback NEVER restores "[REDACTED]"
+        let reg = rt.handle_request(RuntimeRequest {
+            request_id: "s4-reg".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.register_provider".into(),
+            params: json!({
+                "providerId": "auth.store",
+                "ownerKind": "application_provider",
+                "fields": [{ "field_name": "apiKey", "field_type": "string", "writable": true, "redacted": true }],
+                "values": { "apiKey": "orig-secret-123" }
+            }),
+        });
+        assert_eq!(reg["ok"], true);
+
+        let edit = rt.handle_request(RuntimeRequest {
+            request_id: "s4-edit".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.edit".into(),
+            params: json!({ "providerId": "auth.store", "field": "apiKey", "value": "temp-secret-456", "reason": "rotate test" }),
+        });
+        assert_eq!(edit["ok"], true);
+        assert_eq!(edit["data"]["intervention"]["before_value"], "[REDACTED]");
+        assert_eq!(edit["data"]["intervention"]["readback_value"], "[REDACTED]");
+        assert_eq!(*host.edited_secret.lock(), json!("temp-secret-456"));
+
+        let iv_id = edit["data"]["intervention"]["intervention_id"].as_str().unwrap().to_string();
+        let rb = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rb".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.rollback".into(),
+            params: json!({ "interventionId": iv_id }),
+        });
+        assert_eq!(rb["ok"], true);
+        assert_eq!(rb["data"]["intervention"]["readback_value"], "[REDACTED]");
+        assert_eq!(*host.edited_secret.lock(), json!("orig-secret-123"), "must restore raw secret, never [REDACTED]");
+
+        // Pre-redacted initial value cannot invent or overwrite with "[REDACTED]" on rollback
+        let reg2 = rt.handle_request(RuntimeRequest {
+            request_id: "s4-reg2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.register_provider".into(),
+            params: json!({
+                "providerId": "auth.opaque",
+                "ownerKind": "application_provider",
+                "fields": [{ "field_name": "token", "field_type": "string", "writable": true, "redacted": true }],
+                "values": { "token": "[REDACTED]" }
+            }),
+        });
+        assert_eq!(reg2["ok"], true);
+        let edit2 = rt.handle_request(RuntimeRequest {
+            request_id: "s4-edit2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.edit".into(),
+            params: json!({ "providerId": "auth.opaque", "field": "token", "value": "new-tok", "reason": "test" }),
+        });
+        let iv2_id = edit2["data"]["intervention"]["intervention_id"].as_str().unwrap().to_string();
+        let rb2 = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rb2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.rollback".into(),
+            params: json!({ "interventionId": iv2_id }),
+        });
+        assert_eq!(rb2["ok"], false);
+        assert_eq!(rb2["error"]["code"], "UNSUPPORTED_ROLLBACK");
+        assert_eq!(*host.edited_secret.lock(), json!("new-tok"));
+
+        // 2. R1.8: Failed revoke keeps override & intervention visibly active
+        let mock_res = rt.handle_request(RuntimeRequest {
+            request_id: "s4-m1".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "mock.install".into(),
+            params: json!({
+                "override_id": "ov-persist",
+                "port_id": "billing.api",
+                "provider_id": "fake.billing",
+                "provider_kind": "fake",
+                "reason": "verify failed revoke visibility"
+            }),
+        });
+        assert_eq!(mock_res["ok"], true);
+        let mock_iv = mock_res["data"]["intervention"]["intervention_id"].as_str().unwrap().to_string();
+
+        *host.fail_revoke.lock() = true;
+        let bad_rev = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rev-fail".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.revoke".into(),
+            params: json!({ "interventionId": mock_iv }),
+        });
+        assert_eq!(bad_rev["ok"], false);
+        assert_eq!(bad_rev["error"]["code"], "REVOKE_FAILED");
+
+        let mocks_still = rt.handle_request(RuntimeRequest {
+            request_id: "s4-mlist".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "mock.list".into(),
+            params: json!({}),
+        });
+        assert!(mocks_still["data"]["overrides"].as_array().unwrap().iter().any(|o| o["override_id"] == "ov-persist"));
+        let iv_insp = rt.handle_request(RuntimeRequest {
+            request_id: "s4-iv-insp".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "intervention.inspect".into(),
+            params: json!({ "interventionId": mock_iv }),
+        });
+        assert_eq!(iv_insp["data"]["intervention"]["status"], "active");
+
+        *host.fail_revoke.lock() = false;
+        let ok_rev = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rev-ok".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.revoke".into(),
+            params: json!({ "interventionId": mock_iv }),
+        });
+        assert_eq!(ok_rev["ok"], true);
+
+        // 3. R1.8: TTL=0 stale mock automatically clears from mock.list
+        let ttl_res = rt.handle_request(RuntimeRequest {
+            request_id: "s4-m-ttl".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "mock.install".into(),
+            params: json!({
+                "override_id": "ov-ttl0",
+                "port_id": "ttl.port",
+                "provider_id": "stub.ttl",
+                "provider_kind": "stub",
+                "ttlSeconds": 0,
+                "reason": "ttl expiry sync"
+            }),
+        });
+        assert_eq!(ttl_res["ok"], true);
+        let list_after_ttl = rt.handle_request(RuntimeRequest {
+            request_id: "s4-mlist2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "mock.list".into(),
+            params: json!({}),
+        });
+        assert!(!list_after_ttl["data"]["overrides"].as_array().unwrap().iter().any(|o| o["override_id"] == "ov-ttl0"));
+
+        // 4. R1.9: app.update.validate NEVER commits identity, and wrong bundle digest / failed reload cannot commit identity
+        let status_before = rt.handle_request(RuntimeRequest {
+            request_id: "s4-ust0".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "app.update.status".into(),
+            params: json!({}),
+        });
+        let init_rev = status_before["data"]["active_code_revision"].as_str().unwrap().to_string();
+
+        let payload = b"actual-hbc-payload-bytes";
+        let real_digest = ArtifactManifest::compute_digest(payload);
+        let b64_payload = base64::engine::general_purpose::STANDARD.encode(payload);
+
+        let val_mismatch = rt.handle_request(RuntimeRequest {
+            request_id: "s4-uval-bad".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.validate".into(),
+            params: json!({
+                "manifest": {
+                    "artifact_id": "app-s4:debug",
+                    "artifact_digest": "00000000deadbeef",
+                    "code_revision": "rev-never-commit",
+                    "framework": "solid",
+                    "hermes_bytecode_version": 99
+                },
+                "bundleBytesBase64": b64_payload
+            }),
+        });
+        assert_eq!(val_mismatch["ok"], false);
+        assert_eq!(val_mismatch["error"]["code"], "ARTIFACT_INVALID");
+
+        let val_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s4-uval-ok".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.validate".into(),
+            params: json!({
+                "manifest": {
+                    "artifact_id": "app-s4:debug",
+                    "artifact_digest": format!("sha256:{real_digest}"),
+                    "code_revision": "rev-validated-only",
+                    "framework": "solid",
+                    "hermes_bytecode_version": 99
+                },
+                "bundleBytesBase64": b64_payload
+            }),
+        });
+        assert_eq!(val_ok["ok"], true);
+        let status_after_val = rt.handle_request(RuntimeRequest {
+            request_id: "s4-ust1".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "app.update.status".into(),
+            params: json!({}),
+        });
+        assert_eq!(status_after_val["data"]["active_code_revision"], init_rev, "app.update.validate must NOT commit active identity");
+
+        // Failed host reload leaves active_code_revision and generation unchanged
+        *host.fail_reload.lock() = true;
+        let rel_fail = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rel-fail".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.reload".into(),
+            params: json!({
+                "manifest": {
+                    "artifact_id": "app-s4:debug",
+                    "artifact_digest": real_digest,
+                    "code_revision": "rev-failed-reload",
+                    "framework": "solid",
+                    "hermes_bytecode_version": 99
+                },
+                "bundleBytesBase64": b64_payload
+            }),
+        });
+        assert_eq!(rel_fail["ok"], false);
+        let status_after_fail = rt.handle_request(RuntimeRequest {
+            request_id: "s4-ust2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "app.update.status".into(),
+            params: json!({}),
+        });
+        assert_eq!(status_after_fail["data"]["active_code_revision"], init_rev);
+
+        // Clean reload with verified payload digest commits identity
+        *host.fail_reload.lock() = false;
+        let rel_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rel-ok".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.reload".into(),
+            params: json!({
+                "manifest": {
+                    "artifact_id": "app-s4:debug",
+                    "artifact_digest": real_digest,
+                    "code_revision": "rev-committed-1",
+                    "framework": "solid",
+                    "hermes_bytecode_version": 99
+                },
+                "bundleBytesBase64": b64_payload
+            }),
+        });
+        assert_eq!(rel_ok["ok"], true);
+        let status_after_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s4-ust3".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "app.update.status".into(),
+            params: json!({}),
+        });
+        assert_eq!(status_after_ok["data"]["active_code_revision"], "rev-committed-1");
     }
 }
 

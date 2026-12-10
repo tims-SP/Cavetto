@@ -92,6 +92,13 @@ unsafe extern "C" {
         out_json: *mut *mut c_char,
         out_error: *mut *mut c_char,
     ) -> i32;
+    fn cavetto_hermes_pending_timers_count(handle: *mut c_void) -> usize;
+    fn cavetto_hermes_drain_timers(
+        handle: *mut c_void,
+        max_wait_ms: u64,
+        out_fired: *mut u32,
+        out_error: *mut *mut c_char,
+    ) -> i32;
     fn cavetto_hermes_free_string(value: *mut c_char);
 }
 
@@ -235,6 +242,23 @@ impl HermesBridge {
         };
         if status == 0 {
             Ok(())
+        } else {
+            Err(unsafe { take_string(error) })
+        }
+    }
+
+    pub fn pending_timers_count(&self) -> usize {
+        unsafe { cavetto_hermes_pending_timers_count(self.handle) }
+    }
+
+    pub fn drain_timers(&mut self, max_wait_ms: u64) -> Result<u32, String> {
+        let mut fired: u32 = 0;
+        let mut error = ptr::null_mut();
+        let status = unsafe {
+            cavetto_hermes_drain_timers(self.handle, max_wait_ms, &mut fired, &mut error)
+        };
+        if status == 0 {
+            Ok(fired)
         } else {
             Err(unsafe { take_string(error) })
         }
@@ -534,6 +558,7 @@ impl SceneRuntime {
             .as_mut()
             .expect("live Hermes runtime")
             .eval_hbc(bytecode)?;
+        let _ = self.runtime.as_mut().expect("live Hermes runtime").drain_timers(0)?;
         if let Some(error) = &self.state.error {
             return Err(error.clone());
         }
@@ -546,6 +571,7 @@ impl SceneRuntime {
             .as_mut()
             .expect("live Hermes runtime")
             .eval_source(source, source_url)?;
+        let _ = self.runtime.as_mut().expect("live Hermes runtime").drain_timers(0)?;
         if let Some(error) = &self.state.error {
             return Err(error.clone());
         }
@@ -557,10 +583,30 @@ impl SceneRuntime {
             .as_mut()
             .expect("live Hermes runtime")
             .dispatch_event(events_json)?;
+        let _ = self.runtime.as_mut().expect("live Hermes runtime").drain_timers(0)?;
         if let Some(error) = &self.state.error {
             return Err(error.clone());
         }
         Ok(())
+    }
+
+    pub fn pending_timers_count(&self) -> usize {
+        self.runtime
+            .as_ref()
+            .expect("live Hermes runtime")
+            .pending_timers_count()
+    }
+
+    pub fn drain_timers(&mut self, max_wait_ms: u64) -> Result<u32, String> {
+        let fired = self
+            .runtime
+            .as_mut()
+            .expect("live Hermes runtime")
+            .drain_timers(max_wait_ms)?;
+        if let Some(error) = &self.state.error {
+            return Err(error.clone());
+        }
+        Ok(fired)
     }
 
     pub fn eval_hbc_timed(&mut self, bytecode: &[u8]) -> Result<(u64, Option<PendingTiming>), String> {
@@ -1210,5 +1256,54 @@ mod tests {
         let out = rt.eval_source(js.as_bytes(), "l4-eval.js").unwrap();
         coord.join().unwrap();
         assert_eq!(out, "70");
+    }
+
+    #[test]
+    fn timer_scheduler_delay_ordering_and_clear_parity() {
+        let mut rt = SceneRuntime::new().unwrap();
+        let js = r#"
+          globalThis.__log = [];
+          globalThis.__intervalTicks = 0;
+          Promise.resolve().then(() => globalThis.__log.push("micro"));
+          const idCancelled = setTimeout(() => globalThis.__log.push("cancelled"), 5);
+          clearTimeout(idCancelled);
+          const idLate = setTimeout(() => globalThis.__log.push("t-30"), 30);
+          const idSoon = setTimeout(() => globalThis.__log.push("t-10"), 10);
+          const idZero = setTimeout(() => globalThis.__log.push("t-0"), 0);
+          const ivId = setInterval(() => {
+            globalThis.__intervalTicks += 1;
+            globalThis.__log.push("iv-" + globalThis.__intervalTicks);
+            if (globalThis.__intervalTicks >= 2) {
+              clearInterval(ivId);
+            }
+          }, 8);
+          [idCancelled, idLate, idSoon, idZero, ivId].every((x) => typeof x === "number" && x > 0) ? "ok" : "bad";
+        "#;
+        let out = rt.eval_source(js.as_bytes(), "timer-parity.js").unwrap();
+        assert_eq!(out, "ok");
+
+        // Immediately after eval_source: microtask and 0ms timer ran, delayed timers (>= 8ms) must NOT have fired!
+        let snap1 = rt.eval_source(b"JSON.stringify(globalThis.__log)", "check1.js").unwrap();
+        assert_eq!(snap1, "[\"micro\",\"t-0\"]");
+        assert!(rt.pending_timers_count() >= 3);
+
+        // Drain up to 80ms until all scheduled timers + intervals complete
+        let mut total_fired = 0;
+        for _ in 0..10 {
+            if rt.pending_timers_count() == 0 {
+                break;
+            }
+            total_fired += rt.drain_timers(25).unwrap();
+        }
+        assert!(total_fired >= 4);
+        assert_eq!(rt.pending_timers_count(), 0);
+
+        let snap2 = rt.eval_source(b"JSON.stringify(globalThis.__log)", "check2.js").unwrap();
+        let parsed: Vec<String> = serde_json::from_str(&snap2).unwrap();
+        assert!(!parsed.contains(&"cancelled".to_string()));
+        let pos_10 = parsed.iter().position(|s| s == "t-10").unwrap();
+        let pos_30 = parsed.iter().position(|s| s == "t-30").unwrap();
+        assert!(pos_10 < pos_30, "expected t-10 before t-30, got {parsed:?}");
+        assert!(parsed.contains(&"iv-1".to_string()) && parsed.contains(&"iv-2".to_string()));
     }
 }

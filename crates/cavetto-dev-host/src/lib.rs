@@ -326,7 +326,36 @@ impl LiveBridge {
                 let _ = init_tx.send(Ok(()));
 
                 let mut gen_num = 1u64;
-                while let Ok(cmd) = rx.recv() {
+                loop {
+                    let cmd_opt = if rt.pending_timers_count() > 0 {
+                        match rx.recv_timeout(Duration::from_millis(5)) {
+                            Ok(c) => Some(c),
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                if let Ok(fired) = rt.drain_timers(0) {
+                                    if fired > 0 {
+                                        let (lock, cv) = &*shared;
+                                        let mut g = lock.lock();
+                                        g.scene = rt.scene().clone();
+                                        g.js_dispatch_seq += 1;
+                                        let insp = inspector.lock().clone();
+                                        Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
+                                        cv.notify_all();
+                                        let _ = wake_tx.try_send(());
+                                    }
+                                }
+                                continue;
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else {
+                        match rx.recv() {
+                            Ok(c) => Some(c),
+                            Err(_) => break,
+                        }
+                    };
+                    let Some(cmd) = cmd_opt else {
+                        continue;
+                    };
                     match cmd {
                         JsCmd::DispatchEvents { events, reply } => {
                             let t0 = Instant::now();
