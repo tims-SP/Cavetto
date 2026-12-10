@@ -14,7 +14,7 @@ Owns the shared versioned Cavetto Dev Runtime protocol, cavetto-dev CLI, local/r
 ## 3. Capabilities
 
 ### Shared Control Protocol
-- `FTR-IFC-001`: Authenticated loopback and versioned typed request/receipt protocol (`schemas/dev-runtime/0.2/operation-result.schema.json`).
+- `FTR-IFC-001`: Authenticated JSON Runtime control protocol with typed request/receipt, method-specific MCP schemas, shared client/Scenario types and on-demand artifact retrieval (DT0/DT5).
 
 ### Agent & Developer Entrypoints
 - `FTR-IFC-002`: cavetto-dev CLI for session, observe, inspect, act, wait, trace, Test Control, recording/replay/coverage and doctor. Expanded live execution and configurable long jobs use the same Runtime; consult catalog status.

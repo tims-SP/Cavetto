@@ -67,7 +67,8 @@
         "Hooks & Navigation Control",
         "Scenario Authoring & Replay",
         "Behavior Coverage & Generative Testing",
-        "Debug-First Test Run & Durable Test Suite"
+        "Debug-First Test Run & Durable Test Suite",
+        "Visual Regression Testing"
       ]
     },
     {
@@ -859,7 +860,7 @@
       "status": "accepted",
       "path": "docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md",
       "version": "0.2",
-      "summary": "Three-scene motion architecture, M0\u2013M7 gates, frozen H01\u2013H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts."
+      "summary": "Three-scene motion architecture, M0–M7 gates, frozen H01–H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts."
     },
     {
       "id": "CTR-DS-MOTION-P3",
@@ -977,6 +978,15 @@
       "path": "docs/PLATFORM_INTEGRATION_ARCHITECTURE.md",
       "version": "0.1",
       "summary": "Typed domain Providers, Environment Service snapshots/bounded delivery, and OS Permission Provider integration with Capability Registry."
+    },
+    {
+      "id": "CTR-VISUAL-TESTING-0.1",
+      "name": "Visual Regression Testing and Frame Capture",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/product/features/FTR-TST-009-visual-regression-testing.md",
+      "version": "0.1",
+      "summary": "Actual frame capture provenance, Golden profiles and explicit baseline update, pixel/structural/animation assertions and failure artifacts."
     }
   ],
   "features": [
@@ -1028,7 +1038,7 @@
         ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
-        "Run 46936065076 (18/18 live cells \u2014 historical Lean VM baseline prior to Full VM eval_source alignment)",
+        "Run 46936065076 (18/18 live cells — historical Lean VM baseline prior to Full VM eval_source alignment)",
         "benchmarks/results/live-hermes.json"
       ],
       "platforms": "Supported natively on Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), iOS, Android (arm64-v8a, x86_64), and Emscripten Full WASM on Web. windows-arm64 & android-armeabi-v7a unsupported."
@@ -1401,17 +1411,19 @@
       "title": "Layout & Geometry Bounds Projection",
       "domain": "DOM-SCN",
       "capability": "Geometry & Semantics",
-      "summary": "Window-logical bounding boxes captured from GPUI prepaint/layout and indexed by committed Scene revision and frame generation.",
+      "summary": "Window-logical GPUI layout geometry from the actual rendered revision/frame, with visibility, clipping, availability and geometry inspection; latest logical Scene is distinct.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
         "P1",
-        "P5"
+        "P5",
+        "DT1",
+        "DT4"
       ],
       "relations": {
         "depends_on": [
@@ -1422,7 +1434,8 @@
           "FTR-OBS-004",
           "FTR-UIK-005",
           "FTR-UIK-006",
-          "FTR-SCN-005"
+          "FTR-SCN-005",
+          "FTR-TST-009"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1452,17 +1465,18 @@
       "title": "UI Semantic Projection (GCP 0.1)",
       "domain": "DOM-SCN",
       "capability": "Geometry & Semantics",
-      "summary": "Framework-neutral semantic tree projection (role, name, label, testId, control states) conforming to GCP 0.1 schemas.",
+      "summary": "Framework-neutral semantic projection with scoped identities, actual supported state/actions, revision-coherent snapshots and bounded tree/query/delta.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
         "P0",
-        "P5"
+        "P5",
+        "DT1"
       ],
       "relations": {
         "depends_on": [
@@ -1503,17 +1517,19 @@
       "title": "Bidirectional Hermes Event Bridge",
       "domain": "DOM-INP",
       "capability": "Host-to-Hermes Event Bridge",
-      "summary": "Typed GPUI host Target+Bubble event normalization, pointer capture, Dual JSI channel, and versioned Mutation::Event dispatch from real GPUI elements back to Hermes listeners.",
+      "summary": "Actual in-process GPUI Window input via current ID-to-coordinate or explicit point and typed owner-thread dispatch to Hermes; explicit separate framework invocation, pointer/key/text/gesture coverage and actual routing evidence.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
         "P2",
-        "P3"
+        "P3",
+        "DT2",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -1573,7 +1589,8 @@
       },
       "spec_path": null,
       "phase_refs": [
-        "P2"
+        "P2",
+        "DT2"
       ],
       "relations": {
         "depends_on": [
@@ -1618,7 +1635,9 @@
       "spec_path": null,
       "phase_refs": [
         "P0",
-        "P2"
+        "P2",
+        "DT2",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -1655,17 +1674,18 @@
       "title": "Framework Flush & Commit Barrier",
       "domain": "DOM-INP",
       "capability": "Listener & Commit Synchronization",
-      "summary": "Deterministic signaling of framework reactive flush completion, Scene revision commit, and GPUI frame presentation readiness.",
+      "summary": "Causally verified framework flush, Scene commit, layout and frame stages; distinguish no-op/not-required, pending, unsupported, timeout and failure; Runtime event/predicate waits.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
         "P2",
-        "D5"
+        "D5",
+        "DT2"
       ],
       "relations": {
         "depends_on": [
@@ -1766,7 +1786,9 @@
       },
       "spec_path": null,
       "phase_refs": [
-        "D1"
+        "D1",
+        "DT4",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -1802,16 +1824,17 @@
       "title": "Solid 2.0 Framework Inspection Adapter",
       "domain": "DOM-DEV",
       "capability": "State & Object Inspection",
-      "summary": "Solid 2.0 inspection adapter projecting native component/reactive state and Redux snapshots through Cavetto's authoritative inspection path; independent external tools are permitted.",
+      "summary": "Solid 2.0 component/reactive state and Redux inspection with real component ownership, source-to-Scene mappings and generation/code identity; correlate actual Host layout and presentation.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
-        "D2"
+        "D2",
+        "DT4"
       ],
       "relations": {
         "depends_on": [
@@ -1854,7 +1877,8 @@
       },
       "spec_path": null,
       "phase_refs": [
-        "D3"
+        "D3",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -1951,7 +1975,10 @@
       },
       "spec_path": null,
       "phase_refs": [
-        "D4"
+        "D4",
+        "DT5",
+        "DT6",
+        "DT7"
       ],
       "relations": {
         "depends_on": [
@@ -1999,7 +2026,10 @@
       },
       "spec_path": null,
       "phase_refs": [
-        "D4"
+        "D4",
+        "DT5",
+        "DT6",
+        "DT7"
       ],
       "relations": {
         "depends_on": [
@@ -2128,18 +2158,21 @@
       "title": "Scenario IR & Independent Replay",
       "domain": "DOM-TST",
       "capability": "Scenario Authoring & Replay",
-      "summary": "Declarative Scenario IR, trace-to-scenario promotion, independent initial state replay, multi-outcome assertions, and evidence integrity.",
+      "summary": "Shared JSON Scenario IR and typed Runtime operation contracts, actual Host input sequences, independent multi-outcome assertions and durable regression promotion.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
         "P8",
         "D6",
-        "DB3b"
+        "DB3b",
+        "DT0",
+        "DT2",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -2300,7 +2333,9 @@
         "P5",
         "P8",
         "D5",
-        "DB2"
+        "DB2",
+        "DT2",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -2347,7 +2382,7 @@
       "title": "Observation & Actual Frame Capture",
       "domain": "DOM-OBS",
       "capability": "Causal Correlation & Observations",
-      "summary": "Coherent semantic/geometry/frame observations with actual captured frame identity, provenance, visibility and hit-test evidence; explicit unsupported reporting.",
+      "summary": "Immutable revision-coherent rendered observations, bounded queries and deltas, actual frame capture with target/window/frame/provenance and render/window/screen classes; explicit unavailable support.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -2357,7 +2392,11 @@
       "spec_path": null,
       "phase_refs": [
         "P5",
-        "DB4a"
+        "DB4a",
+        "DT1",
+        "DT3",
+        "DT4",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -2365,7 +2404,9 @@
           "FTR-SCN-004",
           "FTR-OBS-005"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-TST-009"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": []
@@ -2376,7 +2417,8 @@
       ],
       "contracts": [
         "CTR-EVIDENCE-OBS-0.1",
-        "CTR-GCP-SNAPSHOT-0.1"
+        "CTR-GCP-SNAPSHOT-0.1",
+        "CTR-VISUAL-TESTING-0.1"
       ],
       "verified_by": [
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
@@ -2417,7 +2459,9 @@
         "DB2",
         "DB4a",
         "DB4b",
-        "DB5"
+        "DB5",
+        "DT3",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -2438,7 +2482,8 @@
           "FTR-TST-007",
           "FTR-DEV-009",
           "FTR-DEV-010",
-          "FTR-TST-008"
+          "FTR-TST-008",
+          "FTR-TST-009"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -2473,7 +2518,7 @@
       "title": "Versioned Development Runtime Protocol",
       "domain": "DOM-IFC",
       "capability": "Shared Control Protocol",
-      "summary": "Authenticated shared Runtime protocol including authorized development execution and configurable long-job progress, cancellation and outcome recovery.",
+      "summary": "Authenticated shared JSON Runtime protocol, typed payloads/schema parity across CLI/MCP/SDK/Scenario, method-specific MCP schemas, paged/artifact output, authorized development execution and configurable job budgets.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -2484,7 +2529,9 @@
       "phase_refs": [
         "P5",
         "P6",
-        "RD2"
+        "RD2",
+        "DT0",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -2534,7 +2581,14 @@
       "spec_path": null,
       "phase_refs": [
         "P6",
-        "D7"
+        "D7",
+        "DT0",
+        "DT1",
+        "DT2",
+        "DT3",
+        "DT4",
+        "DT5",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -2585,7 +2639,11 @@
         "P7",
         "D7",
         "RD3",
-        "RD4"
+        "RD4",
+        "DT0",
+        "DT2",
+        "DT3",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -2633,7 +2691,13 @@
       "spec_path": null,
       "phase_refs": [
         "P6",
-        "D7"
+        "D7",
+        "DT0",
+        "DT2",
+        "DT3",
+        "DT4",
+        "DT5",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -3577,7 +3641,7 @@
     },
     {
       "id": "FTR-SCN-005",
-      "title": "Platform-Independent Motion Engine & Presentation Scene (M1\u2013M2)",
+      "title": "Platform-Independent Motion Engine & Presentation Scene (M1–M2)",
       "domain": "DOM-SCN",
       "capability": "GPUI Host Rendering",
       "summary": "Standalone crates/cavetto-motion engine (Apple (duration, bounce) spring physics, typed MotionValue channels, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer) integrated isomorphically into Native and Chrome WASM Cavetto GPUI Host Renderer.",
@@ -3602,7 +3666,8 @@
         "enables": [
           "FTR-OBS-006",
           "FTR-DEV-006",
-          "FTR-TST-006"
+          "FTR-TST-006",
+          "FTR-TST-009"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -3653,7 +3718,9 @@
       "spec_path": null,
       "phase_refs": [
         "M3",
-        "M5"
+        "M5",
+        "DT4",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -3702,7 +3769,9 @@
       "spec_path": null,
       "phase_refs": [
         "M3",
-        "M5"
+        "M5",
+        "DT4",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -3742,16 +3811,17 @@
       "title": "Deterministic Motion Clock & Trajectory Input Replay (M4)",
       "domain": "DOM-TST",
       "capability": "Scenario Authoring & Replay",
-      "summary": "Controller-leased virtual clock (reset/advance/step_frame) and timestamped pointer/touch/scroll trajectory replay in Test Control & Scenario IR, strictly isolated from PerformanceProfiling metrics.",
+      "summary": "Controller-leased virtual clock and MotionDomain trajectory simulation, plus separately verified timestamped actual Host input sequences and replay; virtual timing distinct from real-clock performance.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
-        "M4"
+        "M4",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -3787,7 +3857,7 @@
     },
     {
       "id": "FTR-IFC-007",
-      "title": "cavetto-dev motion CLI, MCP & Test SDK Surface (M6\u2013M7)",
+      "title": "cavetto-dev motion CLI, MCP & Test SDK Surface (M6–M7)",
       "domain": "DOM-IFC",
       "capability": "Agent & Developer Entrypoints",
       "summary": "Expose motion list/inspect/graph/watch/trace/snapshot/replay/evaluate/compare/report and clock controls uniformly across cavetto-dev CLI, MCP server, and Rust/TS Test SDKs.",
@@ -3853,7 +3923,8 @@
         "R3",
         "R4",
         "R5",
-        "R6"
+        "R6",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -3968,7 +4039,10 @@
         "C2",
         "C3",
         "C4",
-        "C5"
+        "C5",
+        "DT5",
+        "DT6",
+        "DT7"
       ],
       "relations": {
         "depends_on": [
@@ -4030,7 +4104,9 @@
         "L1",
         "L2",
         "L3",
-        "L4"
+        "L4",
+        "DT5",
+        "DT6"
       ],
       "relations": {
         "depends_on": [
@@ -4139,12 +4215,12 @@
       "title": "Debug-First Test Run & Durable Test Suites",
       "domain": "DOM-TST",
       "capability": "Debug-First Test Run & Durable Test Suite",
-      "summary": "Make repository-owned tests source-controlled, inspectable executions with stable Test Run/Attempt/Step identity, source mapping, barriers, receipts, first-failure evidence, Agent pause/inspect/resume and explicit retry semantics. Test SDK remains a client of the shared Rust Runtime.",
+      "summary": "Debug-first source-controlled tests, inspectable steps, coherent observation and visual failure evidence, first-failure preservation, explicit attempts and independent regression promotion.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4153,7 +4229,11 @@
         "T2",
         "T3",
         "T4",
-        "T5"
+        "T5",
+        "DT3",
+        "DT5",
+        "DT6",
+        "DT7"
       ],
       "relations": {
         "depends_on": [
@@ -4163,7 +4243,9 @@
           "FTR-OBS-005",
           "FTR-IFC-004"
         ],
-        "enables": [],
+        "enables": [
+          "FTR-TST-009"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -4408,7 +4490,8 @@
       },
       "spec_path": null,
       "phase_refs": [
-        "PLT-CORE-1"
+        "PLT-CORE-1",
+        "DT5"
       ],
       "relations": {
         "depends_on": [
@@ -4490,6 +4573,53 @@
         "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): 6-platform DomainCapabilityProvider & Standard Runtime Gate passed green across linux, web, macos, ios, windows, and android."
       ],
       "platforms": "Verified across macOS, Windows, iOS, Android, Linux, and Web in `cargo test --workspace` and CI run 48457867935 (`cavetto-cross-platform-runtime.yml`); physical-device interactive OS permission sheets stay explicitly scoped outside automated VM runners."
+    },
+    {
+      "id": "FTR-TST-009",
+      "title": "Frame-bound Golden & Visual Regression Testing",
+      "domain": "DOM-TST",
+      "capability": "Visual Regression Testing",
+      "summary": "Compare actual identified GPUI frame pixels to reviewed Golden PNG/profile, with explicit capture class, geometry assertions, deterministic animation samples and Expected/Actual/Diff failure evidence.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": "docs/product/features/FTR-TST-009-visual-regression-testing.md",
+      "phase_refs": [
+        "DT3",
+        "DT4",
+        "DT6",
+        "DT7"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-OBS-004",
+          "FTR-SCN-003",
+          "FTR-OBS-005",
+          "FTR-TST-008",
+          "FTR-SCN-005"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-TST-006",
+          "FTR-DEV-006"
+        ]
+      },
+      "implemented_by": [],
+      "contracts": [
+        "CTR-VISUAL-TESTING-0.1",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-EVIDENCE-STORE",
+        "CTR-GCP-SNAPSHOT-0.1",
+        "CTR-MOTION-ARCH"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Initial stable reference environment; extend render/window capture and Golden coverage only after per-backend feasibility and verified evidence. Screen capture is separate platform evidence."
     }
   ]
 }

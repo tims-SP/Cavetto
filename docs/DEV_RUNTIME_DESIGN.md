@@ -808,3 +808,27 @@ Repository-owned tests are maintained in their native source-controlled test sui
 On first failure, preserve the failing attempt and current application state where safe before any retry. Every retry is a separate attempt. After a source rebuild or full reload invalidates process-bound handles, create a new branch/attempt rather than claiming the old paused frame survived.
 
 The normative coding and execution policy is [Debug-First Testing Standard](./DEBUG_FIRST_TESTING_STANDARD.md). The full live update/intervention contract is [Live Development & Runtime Intervention Design](./LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md).
+
+## 22. UI observation, input and synchronization refinement
+
+See [DT0–DT7](./DEVTOOLS_IMPLEMENTATION_PLAN.md) for ordering and [Visual Regression Testing](./product/features/FTR-TST-009-visual-regression-testing.md) for capture/Golden rules.
+
+### 22.1 Protocol and adapters
+
+Keep JSON control payloads in the existing RuntimeRequest transport and JSON-RPC 2.0 MCP adapter; validate typed requests, errors, capability inventory and responses consistently. Define one authoritative Rust/schema/TS type contract with round-trip and parity tests, including method-specific MCP schemas. JSONL is an export representation, not a second execution protocol. Large data uses paged reads, immutable Artifact references and supported binary transfer; avoid mandatory inline full PNG/base64. Scenario IR is JSON and native test code is Rust/TypeScript. These transport choices do not restrict authorized development JavaScript or diagnostic intervention.
+
+### 22.2 Observation and projection
+
+A rendered ObservationSnapshot is published from the real Host using target, app instance/generation, code revision, Window ID, actual rendered Scene revision, layout/frame identity, time domain and sequence. It carries immutable/shared references to Scene, bounds, semantic state, presentation and focus for that publication; the latest logical Scene may be newer. A lock around independently updated structures is insufficient. Where a backend or independent provider cannot produce same-frame data, keep its own sample revision/time/provenance or report unavailable. Capture references name that frame; do not pretend a later screenshot matches an earlier observation.
+
+Offer Component (Solid ownership), Scene (logical/committed), Layout, Semantic and Presentation views over authoritative data, not five maintained mirror trees. Component/source mappings include build/code identity, handle zero/many Scene nodes and explicitly report missing mapping. Bounded root/depth/field selection, filters, paging and indexed locator queries avoid full-tree rebuilding. Deltas declare base/target identity and add/remove/move/change; invalid or evicted base requests a new snapshot. Public IDs/semantic selectors differ from scoped node/instance handles. Observe can expose logical and rendered revisions independently; input uses rendered geometry. Exact/approximate/unavailable geometry, visibility, clipping, virtualized/not laid out, hit routing and actual actionability are distinct.
+
+### 22.3 Unified execution and wait
+
+The shared Runtime owns request validation, target/generation and lease fencing, enqueueing, cancellation and operation context; GPUI owner thread owns actual Window event dispatch and current geometry resolution. Framework invocation is explicit and separate from actual Host input. Both ID-to-coordinate and explicit-point input use the same dispatcher. Typed action and sequence variants reject unknown/unsupported semantics, preserve gesture ordering, and distinguish pointer, key, text/IME and focus. Preserve requested target/point and actual routing result; absence of a Scene hit is a valid blank-space result. No inferred routing from reversed bounds maps.
+
+Per-operation receipts are confirmed by owning execution boundaries (accepted/queued/Host dispatch/hit or actual routing/listener delivery/framework flush/Scene commit/layout/frame). Use real causal identities and monotonic times; pending/failed/timed_out/unsupported/unavailable/not_required remain distinct. No-op input need not create a Scene or frame; unrelated animations and fixed timeouts never prove completion. Physical display presentation remains independent. Wait on operation stages, target semantics, state/provider predicate, event, revision, frame, Motion or dependency completion; register against a known cursor and check initial state to avoid missed wakeups. Respect deadlines, cancellation and reconnect; transport timeout is not cancellation. Runtime owns waits; adapters do not maintain independent polling loops.
+
+### 22.4 Diagnostic and workload efficiency
+
+Reuse existing Evidence Collector, Inspector, Motion, Debug Providers, Test Run and Recording for scoped diagnostics, performance/resource counters, per-step batch results and failure bundles. Support configurable capture/retention, summary/detail/full, incremental observations and references. Environment overrides are scoped interventions through the existing Host/environment providers; record actual vs simulated, restore explicitly and never count simulation as physical platform verification. Do not block GPUI or Hermes owners waiting on SQLite/artifact transfer. Deep observation and profiling remain on-demand; measure overhead using realistic large trees, frequent inputs, Fixture/Mock/Fake load and compound faults.

@@ -9,8 +9,8 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
-- **Contracts:** 41
-- **Features:** 69 total — Development: `48` implemented, `18` in_progress, `3` not_started, `0` blocked | Verification: `48` verified, `18` partial, `3` not_verified, `0` regressed
+- **Contracts:** 42
+- **Features:** 70 total — Development: `40` implemented, `26` in_progress, `4` not_started, `0` blocked | Verification: `40` verified, `26` partial, `4` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -38,8 +38,8 @@ Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer,
 |---|---|---|---|---|---|---|---|---|
 | `FTR-SCN-001` | Transactional Scene Mutation Engine | Retained Scene & Mutations | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-001-scene-mutation-engine.md) | — | `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
 | `FTR-SCN-002` | Cavetto GPUI Host Renderer | GPUI Host Rendering | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-002-cavetto-gpui-host-renderer.md) | `FTR-SCN-001` | `CMP-HOST-RENDERER` |
-| `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
-| `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
+| `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `in_progress` | `partial` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
+| `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `in_progress` | `partial` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 | `FTR-SCN-005` | Platform-Independent Motion Engine & Presentation Scene (M1–M2) | GPUI Host Rendering | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003` | `CMP-MOTION-ENGINE`, `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
 | `FTR-SCN-006` | GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6) | GPUI Compositor & Visual Effects | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-006-gpui-compositor-transform-blur.md) | `FTR-PLT-006`, `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME`, `CMP-CI-TOOLS` |
 
@@ -49,10 +49,10 @@ GPUI host input normalization, reverse GPUI-to-Hermes event bridge, owner-thread
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
-| `FTR-INP-001` | Bidirectional Hermes Event Bridge | Host-to-Hermes Event Bridge | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-002`, `FTR-INP-003` | `CMP-EVENT-BRIDGE` |
+| `FTR-INP-001` | Bidirectional Hermes Event Bridge | Host-to-Hermes Event Bridge | `accepted` | `in_progress` | `partial` | — | `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-002`, `FTR-INP-003` | `CMP-EVENT-BRIDGE` |
 | `FTR-INP-002` | Hermes Owner-Thread Command Queue | Host-to-Hermes Event Bridge | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001` | `CMP-EVENT-BRIDGE`, `CMP-HERMES-SPIKE` |
 | `FTR-INP-003` | Event Listener Lifecycle | Listener & Commit Synchronization | `accepted` | `implemented` | `verified` | — | `FTR-SCN-001` | `CMP-EVENT-BRIDGE`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
-| `FTR-INP-004` | Framework Flush & Commit Barrier | Listener & Commit Synchronization | `accepted` | `implemented` | `verified` | — | `FTR-INP-001` | `CMP-EVENT-BRIDGE`, `CMP-AGENT-RUNTIME` |
+| `FTR-INP-004` | Framework Flush & Commit Barrier | Listener & Commit Synchronization | `accepted` | `in_progress` | `partial` | — | `FTR-INP-001` | `CMP-EVENT-BRIDGE`, `CMP-AGENT-RUNTIME` |
 
 ### DOM-DEV — [Development Runtime](domains/development-runtime.md)
 
@@ -62,7 +62,7 @@ Shared live Development Runtime, authorized JavaScript execution and dynamic int
 |---|---|---|---|---|---|---|---|---|
 | `FTR-DEV-001` | Runtime Session & App Generation Lease | Session & Lease Management | `accepted` | `implemented` | `verified` | — | — | `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-002` | Bounded Object Inspector | State & Object Inspection | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-003` | Solid 2.0 Framework Inspection Adapter | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002`, `FTR-FRM-004` | `CMP-AGENT-RUNTIME`, `CMP-SOLID-ADAPTER` |
+| `FTR-DEV-003` | Solid 2.0 Framework Inspection Adapter | State & Object Inspection | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-002`, `FTR-FRM-004` | `CMP-AGENT-RUNTIME`, `CMP-SOLID-ADAPTER` |
 | `FTR-DEV-004` | Application Debug Providers & Watch/Diff | State & Object Inspection | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-002` | `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-005` | Hermes Scope Debugger | Execution Scope Debugging | `accepted` | `in_progress` | `partial` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-HERMES-SPIKE`, `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-006` | Motion Graph Inspection & MotionSpec Evaluator (M3/M5) | State & Object Inspection | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME`, `CMP-MOTION-ENGINE` |
@@ -81,10 +81,11 @@ Fixtures, typed and dynamic dependencies and hooks, Scenario, Coverage, stress/s
 | `FTR-TST-002` | Typed Dependency Overrides & Fault Injection | Fixtures & Dependency Overrides | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-INP-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-003` | Registered Typed Hooks | Hooks & Navigation Control | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-004` | Application Route Provider | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
-| `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
-| `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `in_progress` | `partial` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `in_progress` | `partial` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-007` | Coverage Ledger & Generative Testing | Behavior Coverage & Generative Testing | `accepted` | `in_progress` | `partial` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE`, `CMP-CI-TOOLS`, `CMP-CLI-MCP-SDK` |
-| `FTR-TST-008` | Debug-First Test Run & Durable Test Suites | Debug-First Test Run & Durable Test Suite | `accepted` | `implemented` | `verified` | — | `FTR-DEV-009`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-IFC-004` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK`, `CMP-CI-TOOLS` |
+| `FTR-TST-008` | Debug-First Test Run & Durable Test Suites | Debug-First Test Run & Durable Test Suite | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-009`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-IFC-004` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK`, `CMP-CI-TOOLS` |
+| `FTR-TST-009` | Frame-bound Golden & Visual Regression Testing | Visual Regression Testing | `accepted` | `not_started` | `not_verified` | [Spec](features/FTR-TST-009-visual-regression-testing.md) | `FTR-OBS-004`, `FTR-SCN-003`, `FTR-OBS-005`, `FTR-TST-008`, `FTR-SCN-005` | — |
 
 ### DOM-OBS — [Observability & Evidence](domains/observability-evidence.md)
 
@@ -235,3 +236,4 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CTR-GPUI-UPSTREAM-PLAN` | GPUI Upstream Integration & Renderer Extension Plan | `spec` | `accepted` | `0.1` | `docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md` |
 | `CTR-GPUI-DONOR-AUDIT-G1` | GPUI Donor Audit G1 Record | `spec` | `accepted` | `0.1` | `docs/GPUI_DONOR_AUDIT_G1.md` |
 | `CTR-PLATFORM-INTEGRATION-ARCH` | Extensible Platform Integration Architecture | `spec` | `accepted` | `0.1` | `docs/PLATFORM_INTEGRATION_ARCHITECTURE.md` |
+| `CTR-VISUAL-TESTING-0.1` | Visual Regression Testing and Frame Capture | `spec` | `accepted` | `0.1` | `docs/product/features/FTR-TST-009-visual-regression-testing.md` |

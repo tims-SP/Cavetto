@@ -308,3 +308,99 @@ The accepted direction is development freedom, native Dev-CLI capability improve
 | R7 | Verify representative file manager, AI conversation and music-player flows from discovery through diagnosis, temporary experiment, source repair and regression. Remove redundancy and stop when agreed acceptance criteria are met. |
 
 R0 precedes implementation. R1 is the evidence foundation; R2/R3 may proceed together, R4/R5 iterate together, then R6/R7. Continue the remaining research stages before freezing implementation details. Source risks are investigation targets, not established runtime failures until reproduced. Catalog status is actual implementation evidence, not roadmap completion.
+
+## 17. DT0–DT7: Native DevTools observation, input and visual verification convergence
+
+**Decision:** accepted implementation direction; not an implementation or verification claim. DT batches refine R0–R7 rather than superseding unrelated work or adding another architecture. R0/DT0 reconcile contracts; R1/DT1–DT3 establish trustworthy evidence; R5/DT4–DT5 improve inspection; R3/DT5 improves workload and transport efficiency; R4/R6/DT6–DT7 reuse stress, intervention, Recording/Replay and durable test capabilities. R2 authorized live development remains in force. The Catalog is status authority.
+
+**Goal:** one running target supports inspect → locate → act or intervene → observe → assert → diagnose → repair → independently reproduce, without a mandatory OS input loop or restart for ordinary development. CLI, MCP, SDK and Scenario use the same Runtime, owner-thread execution, lease, receipts and Evidence Store. Prefer native GPUI capabilities and lowest-cost proof; third-party diagnostic/automation tools remain permitted and do not substitute for native verification.
+
+### DT0 — Protocol and contracts (R0)
+
+- DT0.1 Inventory current methods, consumers, capabilities and schemas; identify duplicates and incompatible behavior.
+- DT0.2 Freeze typed Rust request/response payloads and consistent validation; retain working internal JSON RuntimeRequest envelope, MCP JSON-RPC 2.0, JSON Scenario IR and JSONL export. No YAML parallel format or premature Protobuf/CBOR migration.
+- DT0.3 Share Target/Locator, Action, InputSequence, ObservationIdentity and receipt types.
+- DT0.4 Align structured errors, capability reports, stage states and independent operation/scenario/evidence outcomes.
+- DT0.5 Derive/check Rust, JSON Schema, TS and actual MCP tool argument schemas from one authority; replace generic permissive method schemas and validate each operation. Authorized diagnostic JS remains available under the existing development boundary.
+- DT0.6 Large PNG/trace/snapshot payloads use Artifact references and paged or binary retrieval, not mandatory inline base64. Keep JSON control and artifact transport logically separate without requiring extra servers.
+- DT0.7 Replace obsolete internal fields, action strings, duplicate clients and execution paths together; do not retain compatibility aliases solely for historical code.
+- Gate: CLI/MCP/Rust+TS SDK/Scenario parity for arguments, errors, authorization, execution, evidence and receipts; round-trip and malformed-input tests; catalog/schema/link checks.
+
+### DT1 — Coherent observation and bounded tree/query (R1/R5)
+
+- DT1.1 Define target/app generation/code revision/window identity, observation ID, logical Scene revision, rendered Scene revision, frame ID, clock domain and sample time.
+- DT1.2 Publish immutable revision-consistent rendered snapshots from Host layout/paint boundaries; preserve separately the newest committed Scene, not a falsely atomic mixture. GPUI/Hermes owner threads do not block on database or image transfer.
+- DT1.3 Expose Scene projection; DT1.4 expose semantic projection with actual supported states/actions; DT1.5 expose layout/presentation geometry, clip and availability; do not infer hit behavior from rectangles.
+- DT1.6 Bounded root/depth/filter/field selection, direct indexed lookup, paging and summary/detail/full; avoid rebuilding and returning the full tree for every targeted query.
+- DT1.7 Snapshot delta (added/removed/moved/changed node, text, state, geometry) with base/target references; use existing mutation/evidence history where suitable.
+- DT1.8 Stable public selectors vs generation-scoped instance handles; explicit ambiguity, stale/missing/unlaid-out errors; virtualized and exit-retained nodes must be accurately classified.
+- Gate: dynamic reorder, virtualization, overlay, animation and update races produce coherent or explicitly unavailable snapshots. Measure 100/1,000/10,000-node observation/query latency, allocations and payload bytes against the current full-tree path; choose performance targets from actual baseline, not guessed claims.
+
+### DT2 — Actual Host input and synchronization (R1)
+
+- DT2.1 Separate framework.invoke (explicit direct callback/semantic diagnostic) from host.input (actual in-process Host events); CLI invoke vs act. Do not label direct callback execution as GPUI input.
+- DT2.2 ID/semantic locator → current rendered Bounds → anchor/offset; default center, explicitly supported edge/corner anchors. Resolve and validate on the owning Window thread; no implicit scrolling or retries. DT2.3 Explicit window-logical coordinate input, including blank space.
+- DT2.4 On the exact pinned GPUI fork, verify and use Window::dispatch_event / PlatformInput through its owner-thread queue; no OS automation in this path and no duplicate geometric hit tester. Keep Cavetto wire types independent from upstream GPUI types.
+- DT2.5 Track requested target, resolved point, actual event routing/hit target (null or unavailable if appropriate), listener and focus outcome; never infer hit target from bounds.
+- DT2.6 Correlate input/dispatch/event/listener/flush/Scene/layout/frame with operation ID, actual monotonic time and event sequence.
+- DT2.7 Truthful per-stage receipts: pending, complete, failed, timed_out, unsupported/unavailable and not_required for genuinely inapplicable stages; a no-op may not create a Scene or frame. Unrelated frames and elapsed time are not causal proof. No physical presentation claim without measurement.
+- DT2.8 Move wait to Runtime event/revision/predicate/barrier service; deadline, cancellation, explicit retry and reconnect semantics; no fixed per-action sleeps or repeated full-tree polling.
+- DT2.9 Keyboard, focus, text insertion and supported IME semantics. DT2.10 Pointer move/down/up, click/double-click, hover, scroll and drag with actual Host listeners. A gesture is ordered, not interleaved with unrelated mutating input.
+- Gate: ID→point and explicit point hit the same control; covered target receives actual overlay event; blank points work; disabled/removed/stale/unlaid-out elements and unsupported actions fail honestly; no-op and async changes have accurate stage evidence; SDK, MCP and Scenario use identical executor. Use in-process GPUI tests and one live Host/Hermes slice; OS/device input is separate acceptance.
+
+### DT3 — Frame capture and Golden (R1/R5)
+
+- DT3.1 Early feasibility spike: inspect exact GPUI fork compositor/renderer readback paths on the selected stable reference environment, including current Metal/DX11/WGPU/backend capability reports; capture a known-color rendered frame and prove identity/orientation/scale. Verify before expanding backend work.
+- DT3.2 Separate render-target readback, actual selected-window capture and explicit screen capture; never silently fall back between them. DT3.3 Bind real pixels to a window, generation, rendered revision, frame and capture provenance. Screen capture cannot stand in for an identified render frame.
+- DT3.4 Crop element/region from the same captured pixels using matching geometry and physical-pixel transform. Independent component rendering is a different test.
+- DT3.5 Source-controlled Expected PNG and profile manifest; actual/diff artifacts in existing Evidence Store. DT3.6 Compare decoded pixels, dimensions, differences and affected regions; default exact on validated stable profile, explicit justified tolerance/masks only.
+- DT3.7 Control window size, scale, fonts, theme/skin, locale, assets, fixture, clock, renderer/color-space and backend identity. Do not force pixel parity across six unlike platforms.
+- DT3.8 SDK visual/geometry assertions and CLI compare/diff/explicit update; DT3.9 CI failure artifacts and reviewable baseline updates.
+- Gate: repeat same render and measure noise, detect deliberate color/position/text/absence defects, reject mismatched profile/frame, no auto-update on failure, persist required evidence before PASS. See [Visual Regression Testing](./product/features/FTR-TST-009-visual-regression-testing.md).
+
+### DT4 — Deep UI Inspector (R5)
+
+- DT4.1–DT4.3 Solid 2.0 component ownership tree and source locations mapped to real Scene nodes; verify compiler/adapter instrumentation feasibility. Handle zero/many Host nodes, fragments, loops, portals and conditional instances; source/build/module revision identity. No fake source links or forced 1:1 mappings.
+- DT4.4 Present effective animation/transform/opacity/clip state from the real Motion/Host. DT4.5 Show declared/resolved style and supported provenance; DT4.6 actual layout constraints, box model, content/viewport, clipping, scroll and overflow; do not recompute a second layout engine.
+- DT4.7 Point→actual hit-routing inspection, requested vs hit target; DT4.8 annotated screenshot and debug overlay generated separately from unmodified Golden pixels; DT4.9 semantic, geometry, containment/alignment, expected overlap and accessibility assertions. A clip or overlap is not automatically a defect.
+- Gate: deliberately break a UI style/layout; locate affected component/source and effective bounds from a coherent observation; show diagnostic plus visual/structural evidence and verify source repair. Keep source ownership overhead measurable and development-only where applicable.
+
+### DT5 — Development efficiency and diagnostics (R3/R4/R5)
+
+- DT5.1 Batch/sequence operations on existing Operation/Test Run/Scenario execution, each step inspectable and stoppable; preserve ordered receipts and configurable budgets. DT5.2 Reuse persistent connections, incremental/paged output and request/outcome recovery rather than reconnecting for each step.
+- DT5.3 Window resize/scale/safe-area/orientation and DT5.4 environment overrides (theme, locale, reduced motion, input/lifecycle) through existing Host/environment providers. Distinguish simulated values from physical device evidence; record intervention and restore scope.
+- DT5.5 Unified diagnostics projection over existing logs/trace/Scene/provider evidence with operation, source and node correlation; no second log system.
+- DT5.6 Stage latency, frame timing, queue, GC and other supported telemetry; DT5.7 resource and lifecycle counts (nodes, listeners, textures, images/fonts, memory) where measurable; report unsupported honestly and do not fabricate T4.
+- DT5.8 Low-cost flight recorder, deeper snapshots at explicit checkpoints/failures or profiling policy; budgets, paging/backpressure and loss accounting. DT5.9 Summary/detail/full Agent output and relevant references instead of full state every action.
+- Gate: fixed representative workload measures observation and operation overhead, batch step failure remains inspectable, responsive environment changes restore correctly, repeated open/close reveals leaked nodes/listeners/resources; use existing Mock/Fake/fixtures for spike/soak/concurrency/compound faults, real clock for performance.
+
+### DT6 — Gestures, animation and reproduction (R4/R6)
+
+- DT6.1 Timestamped typed Host input sequences, time source and device identity; DT6.2 pointer capture and cleanup on up/cancel/focus loss/removal; DT6.3 supported touch/swipe/long-press/pinch/multitouch after exact GPUI/backend verification.
+- DT6.4 Golden animation samples at explicit virtual-clock instants; DT6.5 MotionSpec assertions against real PresentationSnapshot and corresponding frame.
+- DT6.6 Record actual normalized Host input and resulting routed events, not only high-level intent; DT6.7 associate Recording/Replay with selected target, generation, environment, code and input/clock/dependency provenance.
+- DT6.8 Capture first failure cursor, receipt, trace, observations, current state, images/diff and interventions as available; never blindly rerun non-idempotent flow. DT6.9 Live Resume if valid, otherwise Fixture/Checkpoint rebuild, deterministic replay branch or explicit restart; do not promise arbitrary VM/GPU memory restoration.
+- DT6.10 Minimize real defect into independent durable regression test in owning source suite, with seed/fixture and independent assertions.
+- Gate: drag across boundary, cancellation, gesture interruption and animation keyframe reproduce in supported targets; replay differentiates actual Host input from MotionDomain-only simulation, detects divergence, and preserves first failure evidence. Unsupported gestures remain capability-gated.
+
+### DT7 — Continuous vertical-slice and final acceptance (R7)
+
+Use existing Settings and UI Kit demonstration targets first, then relevant real app flows when available. Each batch runs the lowest-cost tests that prove its changes; do not defer all validation until DT7. Keep existing L0–L6 testing taxonomy.
+
+| Case | Acceptance evidence |
+|---|---|
+| Button / Input | invoke vs two Host locator modes, keyboard/focus/text and real receipt |
+| Dialog / Popover | overlay hit, clip, exit retention, true frame |
+| Slider / Resizable | drag, capture, cancellation |
+| Virtual List | bounded query, scroll, stale/hidden item identity |
+| Responsive page | environment profile, structural/visual assertions |
+| Hero / Swipe Back | actual gesture and MotionClock samples |
+| Async save | real input, Mock/Fake provenance, state/commit/persistence, compound failure |
+| Deliberate UI bug | observe→locate→diagnose→repair→durable regression without needless full-flow reruns |
+| Six-target acceptance | capability matrix, backend-specific image evidence, physical OS input separately; no unsupported success claims |
+
+**First vertical slice (highest priority):** DT0 shared types → DT1 coherent rendered observation with bounded tree → DT2 actual GPUI click (ID and explicit point), invoke separation, honest receipt and Runtime wait → DT3.1–DT3.3 verified capture and one Golden comparison → Button/Dialog/changed-state diagnostic test. Run readback and Solid-source-map feasibility spikes early in parallel; do not block real input on a complete Inspector. Extend through DT4–DT6 only as concrete gates justify.
+
+**Source audit / replacement scope:** at main baseline 4269c453, the inspected native Host still exposes separate snapshot_scene/layout_bounds/frame_id reads, direct dispatch_ui_action, system screen capture and fixed client wait polling; the Runtime still marks later receipt stages complete based on a Host return, and MCP tool schemas are generic. These are implementation targets to reproduce and fix, not claims that all real GPUI behavior is absent. Re-audit the selected execution revision and each web/mobile HostDriver. Remove replaced direct-click fallback, rectangle-based routing, guessed completion, client-side wait implementations and unqualified default screen capture when the replacement is verified. Keep explicit framework.invoke, MotionDomain simulation and physical-device validation as distinct useful operations. Preserve existing R0–R7 development permissions and earlier evidence, and reassess expanded feature verification without rewriting historical results.
+
+**Definition of done:** focused tests, source-owned regression, validated schemas and all clients, catalog and generated index, required committed evidence, measured overhead and real capability report. Record any failed feasibility gate or platform-specific limitation; no speculative extra modules or stages after the agreed acceptance is met.
