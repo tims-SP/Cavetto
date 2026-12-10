@@ -91,13 +91,25 @@ def xdotool_click_target(
     assert match_bounds is not None, f"Timed out waiting for GPUI WebGL2 prepaint bounds on '{target_id}'"
 
     geom = {}
+    prev_sig = None
     while time.time() < deadline:
         state = http_json(f"{web_url}bridge/state")
         cand = (state.get("browserReports") or {}).get("windowGeometry") or {}
-        if float(cand.get("canvasWidth", 0.0)) > 0.0:
-            geom = cand
-            break
-        time.sleep(0.05)
+        if float(cand.get("canvasWidth", 0.0)) > 0.0 and int(state.get("frameSeq", 0)) >= 2:
+            sig = (
+                cand.get("screenX"),
+                cand.get("screenY"),
+                cand.get("outerHeight"),
+                cand.get("innerHeight"),
+                cand.get("canvasLeft"),
+                cand.get("canvasTop"),
+            )
+            if sig == prev_sig:
+                geom = cand
+                break
+            prev_sig = sig
+        time.sleep(0.08)
+    assert geom, f"Timed out waiting for stabilized Chrome windowGeometry before clicking '{target_id}'"
     frame_top = max(0.0, float(geom.get("outerHeight", 0.0)) - float(geom.get("innerHeight", 0.0)))
     sx = float(geom.get("screenX", 0.0)) + float(geom.get("canvasLeft", 0.0))
     sy = float(geom.get("screenY", 0.0)) + frame_top + float(geom.get("canvasTop", 0.0))
