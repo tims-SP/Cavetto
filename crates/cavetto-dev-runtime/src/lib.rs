@@ -783,11 +783,13 @@ impl DevRuntimeCore {
 
                     let now = std::time::Instant::now();
                     if now >= deadline {
+                        let diag_nid = cond.id.as_deref().and_then(|id| scene.find_by_public_id(id));
+                        let diag_bounds = diag_nid.and_then(|nid| bounds.get(&nid).cloned());
                         return Err((
                             "WAIT_TIMEOUT",
                             format!(
-                                "ui.wait timed out after {timeout_ms}ms (id={:?}, state={:?}, minSceneRevision={:?})",
-                                cond.id, cond.state, cond.min_scene_revision
+                                "ui.wait timed out after {timeout_ms}ms (id={:?}, state={:?}, ready={}, minSceneRevision={:?}, sceneRevision={}, nodeCount={}, frameId={:?}, nodeId={:?}, bounds={:?})",
+                                cond.id, cond.state, cond.ready, cond.min_scene_revision, rev, node_count, frame_id, diag_nid, diag_bounds
                             ),
                             true,
                         ));

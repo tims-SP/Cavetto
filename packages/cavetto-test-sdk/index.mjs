@@ -150,7 +150,12 @@ class CavettoTestSdkClient {
     return this.call("ui.wait", cond);
   }
   async waitForId(targetId, timeoutMs = 8e3, state = "exists") {
-    const res = await this.call("ui.wait", { id: targetId, state, timeoutMs });
+    const res = await this.call("ui.wait", {
+      id: targetId,
+      state,
+      ready: state !== "absent",
+      timeoutMs
+    });
     if (!res.ok) {
       throw new Error(res.error?.message || `Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
     }

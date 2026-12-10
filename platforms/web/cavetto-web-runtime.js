@@ -242,6 +242,7 @@ let allHostErrors = [];
 let needSceneReset = false;
 let dirtyBrowserReports = false;
 let latestFrameSeq = 0;
+let latestPaintedRev = 0;
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
 let activeFlushPromise = null;
@@ -881,8 +882,9 @@ async function captureCanvasPngBase64() {
   return dataUrl.slice(prefix.length);
 }
 
-window.__cavettoWebHostOnFrame = function (frameSeq, _rev) {
+window.__cavettoWebHostOnFrame = function (frameSeq, rev) {
   latestFrameSeq = Number(frameSeq);
+  latestPaintedRev = Number(rev || 0);
   updatePreviewHud();
   flushTelemetrySoon();
 };
@@ -1205,11 +1207,37 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
   return report;
 }
 
+async function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    try {
+      const snap = JSON.parse(cavetto_web_snapshot());
+      const f = Number(snap.frameSeq ?? latestFrameSeq);
+      const revOk = latestPaintedRev >= minRev && Number(snap.sceneRevision ?? 0) >= minRev;
+      const hasBounds = !requireBounds || (snap.boundsByNode && Object.keys(snap.boundsByNode).length > 0);
+      if (f > minFrameSeq && revOk && hasBounds) {
+        return snap;
+      }
+    } catch (_e) {}
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+  try {
+    return JSON.parse(cavetto_web_snapshot());
+  } catch (_e) {
+    return {};
+  }
+}
+
 async function handleBridgeCommand(cmd) {
   const { cmd_id, cmd_type, payload } = cmd;
   try {
     let data = {};
     if (cmd_type === "host_input") {
+      const preInputFrame = latestFrameSeq;
+      let preInputRev = 0;
+      try {
+        preInputRev = Number(JSON.parse(cavetto_web_snapshot()).sceneRevision ?? 0);
+      } catch (_e) {}
       const canvas = document.querySelector("canvas");
       if (!canvas) {
         throw new Error("HostInputUnavailable: no <canvas> present");
@@ -1338,14 +1366,26 @@ async function handleBridgeCommand(cmd) {
       }
 
       if (cap.promises.length > 0) {
-        await Promise.all(cap.promises);
+        inFlightDispatchCmdId = cmd_id;
+        try {
+          await Promise.all(cap.promises);
+        } finally {
+          if (inFlightDispatchCmdId === cmd_id) {
+            inFlightDispatchCmdId = null;
+          }
+        }
       }
-      await sleep(60);
-      await pushTelemetryNow();
       let snap = {};
       try {
         snap = JSON.parse(cavetto_web_snapshot());
       } catch (_e) {}
+      const committedRev = Number(snap.sceneRevision ?? 0);
+      if (committedRev > preInputRev) {
+        snap = await waitForPaintedFrame(preInputFrame, true, 1200, committedRev);
+      } else {
+        await sleep(20);
+      }
+      await pushTelemetryNow();
       data = {
         resolvedPoint: pt,
         routedNodeId: cap.routedNodeId,
@@ -1355,6 +1395,11 @@ async function handleBridgeCommand(cmd) {
         frameSeq: latestFrameSeq,
       };
     } else if (cmd_type === "dispatch_events") {
+      const preDispatchFrame = latestFrameSeq;
+      let preDispatchRev = 0;
+      try {
+        preDispatchRev = Number(JSON.parse(cavetto_web_snapshot()).sceneRevision ?? 0);
+      } catch (_e) {}
       const evs = payload?.events || [];
       inFlightDispatchCmdId = cmd_id;
       try {
@@ -1364,18 +1409,27 @@ async function handleBridgeCommand(cmd) {
           inFlightDispatchCmdId = null;
         }
       }
-      await sleep(60);
+      let snap = {};
+      try {
+        snap = JSON.parse(cavetto_web_snapshot());
+      } catch (_e) {}
+      const committedDispatchRev = Number(snap.sceneRevision ?? 0);
+      if (committedDispatchRev > preDispatchRev) {
+        await waitForPaintedFrame(preDispatchFrame, true, 1200, committedDispatchRev);
+      } else {
+        await sleep(20);
+      }
       await pushTelemetryNow();
       data = { dispatched: evs.length, frameSeq: latestFrameSeq };
     } else if (cmd_type === "hot_reload") {
+      const preReloadFrame = latestFrameSeq;
       const targetHbc = payload?.bundle ? toHbcUrl(payload.bundle) : toHbcUrl(activeBundlePath);
       const reloadRes = await callWorker("hot_reload", { bundleHbcUrl: targetHbc }, 15000);
-      await sleep(100);
+      const snap = await waitForPaintedFrame(preReloadFrame, true, 2000);
       if (payload?.generation) {
         window.__CAVETTO_PREVIEW_GEN__ = `gen-${payload.generation}`;
       }
       await pushTelemetryNow();
-      const snap = JSON.parse(cavetto_web_snapshot());
       updatePreviewHud(snap);
       data = { sceneRevision: snap.sceneRevision, generation: payload?.generation, proof: reloadRes.proof || null };
     } else if (cmd_type === "debug_set_breakpoint") {

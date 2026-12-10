@@ -267,15 +267,20 @@ impl HostDriver for WebProxyHostDriver {
             Duration::from_secs(8),
         )?;
 
+        let paused_at_bp = data
+            .get("pausedAtBreakpoint")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let listener_invoked = data
             .get("listenerInvoked")
             .and_then(Value::as_bool)
-            .unwrap_or(false);
+            .unwrap_or(paused_at_bp);
         let routed_node_id = data.get("routedNodeId").and_then(Value::as_u64);
         let routed_public_id = data
             .get("routedPublicId")
             .and_then(Value::as_str)
-            .map(str::to_string);
+            .map(str::to_string)
+            .or_else(|| if paused_at_bp { req.target_id.clone() } else { None });
         let focus_from_js = data.get("focusNodeId").and_then(Value::as_u64);
 
         let mut g = self.shared.0.lock();
@@ -300,7 +305,7 @@ impl HostDriver for WebProxyHostDriver {
             event_dispatched: true,
             listener_invoked,
             focus_node_id: focus_from_js.or(g.focused_node),
-            framework_flushed: listener_invoked,
+            framework_flushed: listener_invoked && !paused_at_bp,
             scene_committed,
             scene_revision: rev_after,
             frame_id: Some(format!("web-frame-{frame_after}")),

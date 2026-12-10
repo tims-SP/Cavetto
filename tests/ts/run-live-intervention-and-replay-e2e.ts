@@ -120,14 +120,14 @@ async function main() {
 
         const clickSave = await client.act("save-btn", "click");
         assert.equal(clickSave.ok, true, `act(save-btn) failed: ${JSON.stringify(clickSave)}`);
-        await client.waitForId("fault-alert", 6000, 50);
+        await client.waitForId("fault-alert", 6000);
 
         const mRem = await client.mockRemove("ov-settings-storage-fault");
         assert.equal(mRem.ok, true, `mock.remove failed: ${JSON.stringify(mRem)}`);
 
         const clickRetry = await client.act("retry-save-btn", "click");
         assert.equal(clickRetry.ok, true, `act(retry-save-btn) failed: ${JSON.stringify(clickRetry)}`);
-        await client.waitForId("saved-toast", 6000, 50);
+        await client.waitForId("saved-toast", 6000);
       });
 
       await step("u3_eval_source_module_hmr", async () => {
@@ -143,7 +143,7 @@ async function main() {
         hmrStatus = hmr.data.receipt.status;
         assert.equal(hmrStatus, "committed", `unexpected hmr receipt: ${JSON.stringify(hmr)}`);
         assert.equal(hmr.data.receipt.details.hmr_result.preserved, true);
-        await client.waitForId("settings-redux-root", 4000, 50);
+        await client.waitForId("settings-redux-root", 4000);
       });
 
       await step("r0_r5_recording_and_fresh_vm_replay", async () => {
