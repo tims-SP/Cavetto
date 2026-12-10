@@ -208,7 +208,9 @@ fn assert_px_near(img: &RgbaImage, x: u32, y: u32, expected: [u8; 4], tol: u8, l
 }
 
 fn golden_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/visual/settings/golden")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/visual/settings/golden")
+        .join(std::env::consts::OS)
 }
 
 #[test]

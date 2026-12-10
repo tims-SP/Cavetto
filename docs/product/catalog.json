@@ -4647,7 +4647,7 @@
         "crates/cavetto-dev-runtime/src/lib.rs",
         "crates/cavetto-gpui-host-renderer/src/headless_capture.rs",
         "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs",
-        "tests/visual/settings/golden/manifest.json"
+        "tests/visual/settings/golden/linux/manifest.json"
       ],
       "evidence": [
         "cargo test -p cavetto-dev-runtime (slice5_capture_render_and_golden_workflow: capture.render, golden.compare, golden.diff, golden.update, VISUAL_REGRESSION artifact emission & PROFILE_MISMATCH)",
