@@ -1,7 +1,7 @@
 //! Fresh-VM deterministic replay target backed by an isolated `cavetto_hermes_bridge::SceneRuntime`
 //! (`FTR-DEV-007`) pinned to a dedicated OS worker thread (making the session handle `Send + Sync`).
 
-use cavetto_dev_runtime::recording::{InputFamily, RecordingEntry, ReplayStepOutcome, ReplayTargetSession};
+use cavetto_dev_runtime::recording::{InputFamily, RecordingEntry, ReplayPolicy, ReplayStepOutcome, ReplayTargetSession};
 use cavetto_hermes_bridge::SceneRuntime;
 use cavetto_scene_mutation::contract::{EventPhase, HostEvent};
 use parking_lot::Mutex;

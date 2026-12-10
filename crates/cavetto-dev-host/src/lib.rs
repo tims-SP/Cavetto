@@ -1,7 +1,12 @@
 //! Shared GPUI + Hermes Agent Runtime Host core used by desktop (`cavetto-dev-host`),
 //! iOS Simulator (`cavetto-dev-host-ios`), and Android (`cavetto-dev-host-android`).
 
-use gpui::{canvas, div, prelude::*, Bounds, Context, Window};
+use gpui::{
+    canvas, div, point, prelude::*, px, App, Bounds, Context, KeyDownEvent, KeyUpEvent,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window,
+};
+use cavetto_dev_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
 use cavetto_dev_runtime::{
     DevRuntimeCore, DebugTargetDescriptor, HostDriver, SessionState,
 };
@@ -115,8 +120,11 @@ pub struct SharedHostState {
     pub focused_node: Option<u64>,
     pub frame_seq: u64,
     pub generation: u64,
+    pub painted_scene_rev: u64,
+    pub painted_generation: u64,
     pub debug_ctrl: Option<DebugControlHandle>,
     pub js_dispatch_seq: u64,
+    pub host_input_seq: u64,
     pub started_at: Option<Instant>,
     pub first_frame_ms: Option<f64>,
     pub pending_render_at: Option<(Instant, u64)>,
@@ -125,6 +133,29 @@ pub struct SharedHostState {
     pub last_t2_to_t3_us: u64,
     pub last_t0_to_t3_us: u64,
     pub motion_rx: Option<async_channel::Receiver<MotionHostCmd>>,
+    pub host_input_rx: Option<async_channel::Receiver<HostInputJob>>,
+}
+
+pub struct HostDispatchResult {
+    pub resolved_point: Option<[f32; 2]>,
+    pub routed_node_id: Option<u64>,
+    pub routed_public_id: Option<String>,
+    pub listener_invoked: bool,
+    pub focus_node_id: Option<u64>,
+    pub js_replies: Vec<mpsc::Receiver<Result<(), String>>>,
+}
+
+pub struct HostInputJob {
+    pub req: HostInputRequest,
+    pub reply: Sender<Result<HostDispatchResult, String>>,
+}
+
+#[derive(Default)]
+struct ActiveDispatchCapture {
+    routed_node_id: Option<u64>,
+    routed_public_id: Option<String>,
+    listener_invoked: bool,
+    js_replies: Vec<mpsc::Receiver<Result<(), String>>>,
 }
 
 pub enum MotionHostCmd {
@@ -224,6 +255,7 @@ pub struct LiveBridge {
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     pub js_tx: Sender<JsCmd>,
     pub motion_tx: async_channel::Sender<MotionHostCmd>,
+    pub host_input_tx: async_channel::Sender<HostInputJob>,
     pub bundle_source: BundleSource,
     pub profile: String,
     pub framework: String,
@@ -416,6 +448,10 @@ impl LiveBridge {
                                             let (lock, cv) = &*shared;
                                             let mut g = lock.lock();
                                             g.scene = rt.scene().clone();
+                                            g.bounds_by_node.clear();
+                                            g.local_bounds_by_node.clear();
+                                            g.transforms_by_node.clear();
+                                            g.focused_node = None;
                                             g.generation = new_gen;
                                             g.debug_ctrl = Some(rt.debug_control_handle());
                                             let insp = inspector.lock().clone();
@@ -563,46 +599,129 @@ impl HostDriver for LiveBridge {
         NativeFrameCapture.capture_png()
     }
 
-    fn dispatch_ui_action(
+    fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+        let (frame_before, rev_before) = {
+            let g = self.shared.0.lock();
+            (g.frame_seq, g.scene.revision())
+        };
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.host_input_tx
+            .send_blocking(HostInputJob {
+                req: req.clone(),
+                reply: reply_tx,
+            })
+            .map_err(|_| "GPUI host window unavailable for host.input".to_string())?;
+
+        let dispatch = reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "host.input GPUI window dispatch timeout".to_string())??;
+
+        let mut framework_flushed = false;
+        for js_rx in dispatch.js_replies {
+            js_rx
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| {
+                    "host.input JS dispatch timeout (runtime may be paused in debugger)".to_string()
+                })??;
+            framework_flushed = true;
+        }
+
+        let (target_rev, target_gen, scene_committed) = {
+            let g = self.shared.0.lock();
+            let rev = g.scene.revision();
+            (rev, g.generation, rev > rev_before)
+        };
+
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        if scene_committed {
+            let deadline = Instant::now() + Duration::from_millis(800);
+            while (g.frame_seq == frame_before
+                || g.painted_generation < target_gen
+                || (g.painted_generation == target_gen && g.painted_scene_rev < target_rev))
+                && Instant::now() < deadline
+            {
+                if cv.wait_until(&mut g, deadline).timed_out() {
+                    break;
+                }
+            }
+        }
+        g.host_input_seq += 1;
+        let seq = g.host_input_seq;
+        let rev_after = g.scene.revision();
+        let frame_after = g.frame_seq;
+        let focus_after = dispatch.focus_node_id.or(g.focused_node);
+        let monotonic_ns = g
+            .started_at
+            .map(|s| s.elapsed().as_nanos() as u64)
+            .unwrap_or_else(|| seq.saturating_mul(1_000_000));
+
+        Ok(HostInputOutcome {
+            route: "host_input".to_string(),
+            requested_target: req.target_id.clone(),
+            resolved_point: dispatch.resolved_point,
+            routed_node_id: dispatch.routed_node_id,
+            routed_public_id: dispatch.routed_public_id,
+            event_dispatched: true,
+            listener_invoked: dispatch.listener_invoked,
+            focus_node_id: focus_after,
+            framework_flushed,
+            scene_committed,
+            scene_revision: rev_after,
+            frame_id: Some(format!("frame-{frame_after}")),
+            frame_changed: frame_after > frame_before,
+            monotonic_ns,
+            sequence: seq,
+        })
+    }
+
+    fn invoke_framework_action(
         &self,
-        target_id: Option<&str>,
-        point: Option<[f32; 2]>,
+        target_id: &str,
         action: &str,
         value: Option<&Value>,
-    ) -> Result<(u64, String, u64), String> {
-        let (scene, hit_node, frame_before) = {
-            let g = self.shared.0.lock();
-            let hit = point.and_then(|pt| {
-                cavetto_gpui_host_renderer::hit_test_nodes_with_transforms(
-                    &g.local_bounds_by_node,
-                    &g.transforms_by_node,
-                    &g.bounds_by_node,
-                    pt,
-                )
-            });
-            (g.scene.clone(), hit, g.frame_seq)
+    ) -> Result<HostInputOutcome, String> {
+        let (scene, frame_before, rev_before, seq, monotonic_ns) = {
+            let mut g = self.shared.0.lock();
+            g.host_input_seq += 1;
+            let seq = g.host_input_seq;
+            let mono = g
+                .started_at
+                .map(|s| s.elapsed().as_nanos() as u64)
+                .unwrap_or_else(|| seq.saturating_mul(1_000_000));
+            (g.scene.clone(), g.frame_seq, g.scene.revision(), seq, mono)
         };
 
-        let nid = if let Some(tid) = target_id {
-            scene
-                .find_by_public_id(tid)
-                .ok_or_else(|| format!("NODE_NOT_FOUND: id='{tid}'"))?
-        } else if let Some(hit_nid) = hit_node {
-            hit_nid
-        } else if let Some([x, y]) = point {
-            return Err(format!("NODE_NOT_FOUND: no layout bounds at [{x}, {y}]"));
-        } else {
-            return Err("ui.act requires targetId or point".into());
-        };
+        let mut matches: Vec<u64> = scene
+            .nodes()
+            .iter()
+            .filter_map(|(&id, node)| {
+                let pub_id = cavetto_scene_mutation::contract::extract_public_id(&node.attrs);
+                if pub_id.as_deref() == Some(target_id) {
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if matches.is_empty() {
+            return Err(format!("NODE_NOT_FOUND: id='{target_id}'"));
+        }
+        if matches.len() > 1 {
+            return Err(format!(
+                "AMBIGUOUS_LOCATOR: {} nodes match public id '{target_id}'",
+                matches.len()
+            ));
+        }
+        let nid = matches.remove(0);
 
         let ev_type = match action {
-            "type" | "input" => "input",
+            "click" => "click",
+            "input" | "type" => "input",
             "toggle" | "change" => "change",
             "dismiss" => "dismiss",
-            "pointer_down" | "pointerdown" => "pointerdown",
-            "pointer_move" | "pointermove" => "pointermove",
-            "pointer_up" | "pointerup" => "pointerup",
-            _ => "click",
+            other => return Err(format!("INVALID_ARGUMENT: unsupported framework.invoke action '{other}'")),
         };
 
         let mut chain = Vec::new();
@@ -610,17 +729,17 @@ impl HostDriver for LiveBridge {
         let mut is_target = true;
         while let Some(cur) = cursor {
             if let Some(node) = scene.node(cur) {
-                if node.listeners.get(ev_type).is_some_and(|r| r.enabled) || (is_target && ev_type == "click") {
+                if node.listeners.get(ev_type).is_some_and(|r| r.enabled) || is_target {
                     chain.push(HostEvent {
-                        event_id: frame_before + 1,
+                        event_id: seq,
                         event_type: ev_type.to_string(),
                         target_node_id: cur,
                         public_id: cavetto_scene_mutation::contract::extract_public_id(&node.attrs),
                         window_id: "main".to_string(),
-                        scene_revision: scene.revision(),
+                        scene_revision: rev_before,
                         frame_id: Some(format!("frame-{frame_before}")),
                         phase: if is_target { EventPhase::Target } else { EventPhase::Bubble },
-                        point,
+                        point: None,
                         key: None,
                         modifiers: None,
                         text: value.and_then(|v| v.as_str().map(str::to_string)),
@@ -630,8 +749,8 @@ impl HostDriver for LiveBridge {
                         scroll_delta: None,
                         scroll_offset: None,
                         pointer_capture: false,
-                        sequence: frame_before + 1,
-                        timestamp_monotonic_ns: (frame_before + 1) * 1_000,
+                        sequence: seq,
+                        timestamp_monotonic_ns: monotonic_ns,
                     });
                 }
                 cursor = node.parent;
@@ -650,20 +769,71 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "hermes worker unavailable".to_string())?;
         reply_rx
             .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| "ui.act JS dispatch timeout (runtime may be paused in debugger)".to_string())??;
+            .map_err(|_| {
+                "framework.invoke JS dispatch timeout (runtime may be paused in debugger)".to_string()
+            })??;
+
+        let scene_committed = {
+            let g = self.shared.0.lock();
+            g.scene.revision() > rev_before
+        };
 
         let (lock, cv) = &*self.shared;
         let mut g = lock.lock();
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while g.frame_seq == frame_before && Instant::now() < deadline {
-            cv.wait_until(&mut g, deadline);
+        if scene_committed {
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while g.frame_seq == frame_before && Instant::now() < deadline {
+                cv.wait_until(&mut g, deadline);
+            }
         }
-        Ok((nid, format!("frame-{}", g.frame_seq), g.scene.revision()))
+        let rev_after = g.scene.revision();
+        let frame_after = g.frame_seq;
+        Ok(HostInputOutcome {
+            route: "framework_invoke".to_string(),
+            requested_target: Some(target_id.to_string()),
+            resolved_point: None,
+            routed_node_id: Some(nid),
+            routed_public_id: Some(target_id.to_string()),
+            event_dispatched: false,
+            listener_invoked: true,
+            focus_node_id: g.focused_node,
+            framework_flushed: true,
+            scene_committed,
+            scene_revision: rev_after,
+            frame_id: Some(format!("frame-{frame_after}")),
+            frame_changed: frame_after > frame_before,
+            monotonic_ns,
+            sequence: seq,
+        })
+    }
+
+    fn wait_for_host_change(&self, max_wait: Duration) -> bool {
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        let frame_before = g.frame_seq;
+        let rev_before = g.scene.revision();
+        let js_before = g.js_dispatch_seq;
+        let deadline = Instant::now() + max_wait;
+        while g.frame_seq == frame_before
+            && g.scene.revision() == rev_before
+            && g.js_dispatch_seq == js_before
+            && Instant::now() < deadline
+        {
+            if cv.wait_until(&mut g, deadline).timed_out() {
+                break;
+            }
+        }
+        g.frame_seq != frame_before
+            || g.scene.revision() != rev_before
+            || g.js_dispatch_seq != js_before
     }
 
     fn trigger_hot_reload(&self) -> Result<u64, String> {
         let bytecode = self.bundle_source.load_hbc()?;
-        let next_gen = self.shared.0.lock().generation + 1;
+        let (next_gen, frame_before) = {
+            let g = self.shared.0.lock();
+            (g.generation + 1, g.frame_seq)
+        };
         let (reply_tx, reply_rx) = mpsc::channel();
         self.js_tx
             .send(JsCmd::HotReload {
@@ -672,9 +842,22 @@ impl HostDriver for LiveBridge {
                 reply: reply_tx,
             })
             .map_err(|_| "hermes worker unavailable".to_string())?;
-        reply_rx
+        let rev = reply_rx
             .recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "hot reload timed out".to_string())?
+            .map_err(|_| "hot reload timed out".to_string())??;
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while (g.frame_seq == frame_before
+            || g.painted_generation < next_gen
+            || g.painted_scene_rev < rev)
+            && Instant::now() < deadline
+        {
+            if cv.wait_until(&mut g, deadline).timed_out() {
+                break;
+            }
+        }
+        Ok(rev)
     }
 
     fn target_descriptor(&self) -> DebugTargetDescriptor {
@@ -866,7 +1049,18 @@ impl HostDriver for LiveBridge {
                     "neither __cavettoMatchedStep nor a standard interactive button (theme-toggle-btn / tab-overlays-btn) is present".to_string()
                 })?;
                 let rev_before = self.snapshot_scene().operations();
-                let _ = self.dispatch_ui_action(Some(tid), None, "click", None)?;
+                let _ = self.dispatch_host_input(&HostInputRequest {
+                    target_id: Some(tid.to_string()),
+                    point: None,
+                    anchor: InputAnchor::Center,
+                    offset: None,
+                    action: "click".to_string(),
+                    value: None,
+                    click_count: Some(1),
+                    modifiers: None,
+                    scroll_delta: None,
+                    allow_ambiguous: false,
+                })?;
                 let rev_after = self.snapshot_scene().operations();
                 total_ops += rev_after.saturating_sub(rev_before);
                 let g = self.shared.0.lock();
@@ -1146,6 +1340,31 @@ pub struct RootHostView {
     pub host_state: Rc<RefCell<HostStateTable>>,
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     pub js_tx: Sender<JsCmd>,
+    active_capture: Rc<RefCell<Option<ActiveDispatchCapture>>>,
+}
+
+fn parse_gpui_modifiers(val: Option<&Value>) -> Modifiers {
+    let mut mods = Modifiers::default();
+    if let Some(obj) = val.and_then(Value::as_object) {
+        mods.shift = obj.get("shift").and_then(Value::as_bool).unwrap_or(false);
+        mods.control = obj
+            .get("control")
+            .or_else(|| obj.get("ctrl"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        mods.alt = obj
+            .get("alt")
+            .or_else(|| obj.get("option"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        mods.platform = obj
+            .get("platform")
+            .or_else(|| obj.get("meta"))
+            .or_else(|| obj.get("cmd"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    }
+    mods
 }
 
 impl RootHostView {
@@ -1153,13 +1372,18 @@ impl RootHostView {
         shared: Arc<(Mutex<SharedHostState>, Condvar)>,
         js_tx: Sender<JsCmd>,
         wake_rx: async_channel::Receiver<()>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let motion_rx_opt = shared.0.lock().motion_rx.take();
+        let (motion_rx_opt, host_input_rx_opt) = {
+            let mut g = shared.0.lock();
+            (g.motion_rx.take(), g.host_input_rx.take())
+        };
         let view = Self {
             host_state: Rc::new(RefCell::new(HostStateTable::new())),
             shared,
             js_tx,
+            active_capture: Rc::new(RefCell::new(None)),
         };
         cx.spawn(async move |this, cx| {
             while let Ok(()) = wake_rx.recv().await {
@@ -1169,6 +1393,25 @@ impl RootHostView {
             }
         })
         .detach();
+        if let Some(host_input_rx) = host_input_rx_opt {
+            let shared_hi = view.shared.clone();
+            let hs_hi = view.host_state.clone();
+            let cap_hi = view.active_capture.clone();
+            cx.spawn_in(window, async move |_this, cx| {
+                while let Ok(job) = host_input_rx.recv().await {
+                    let shared_c = shared_hi.clone();
+                    let hs_c = hs_hi.clone();
+                    let cap_c = cap_hi.clone();
+                    let updated = cx.update(|window, cx| {
+                        execute_host_input_on_window(&shared_c, &hs_c, &cap_c, job, window, cx);
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         if let Some(motion_rx) = motion_rx_opt {
             cx.spawn(async move |this, cx| {
                 while let Ok(cmd) = motion_rx.recv().await {
@@ -1362,19 +1605,326 @@ impl RootHostView {
     }
 }
 
+fn execute_host_input_on_window(
+    shared: &Arc<(Mutex<SharedHostState>, Condvar)>,
+    host_state: &Rc<RefCell<HostStateTable>>,
+    active_capture: &Rc<RefCell<Option<ActiveDispatchCapture>>>,
+    job: HostInputJob,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let req = &job.req;
+    let result = (|| -> Result<HostDispatchResult, String> {
+        let (scene, bounds) = {
+            let g = shared.0.lock();
+            let hs_bounds = &host_state.borrow().bounds_by_node;
+            let effective_bounds = if hs_bounds.is_empty() {
+                g.bounds_by_node.clone()
+            } else {
+                hs_bounds.clone()
+            };
+            (g.scene.clone(), effective_bounds)
+        };
+
+            let resolved_point: Option<[f32; 2]> = if let Some(ref tid) = req.target_id {
+                let matches: Vec<u64> = scene
+                    .nodes()
+                    .iter()
+                    .filter_map(|(&id, node)| {
+                        let pub_id =
+                            cavetto_scene_mutation::contract::extract_public_id(&node.attrs);
+                        if pub_id.as_deref() == Some(tid.as_str()) {
+                            Some(id)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                if matches.is_empty() {
+                    return Err(format!("NODE_NOT_FOUND: id='{tid}'"));
+                }
+                if matches.len() > 1 && !req.allow_ambiguous {
+                    return Err(format!(
+                        "AMBIGUOUS_LOCATOR: {} nodes match public id '{tid}'",
+                        matches.len()
+                    ));
+                }
+                let nid = matches[0];
+                let b = bounds.get(&nid).ok_or_else(|| {
+                    format!("ELEMENT_NOT_LAID_OUT: id='{tid}' has no layout bounds")
+                })?;
+                if b.width <= 0.0 || b.height <= 0.0 {
+                    return Err(format!(
+                        "ELEMENT_NOT_LAID_OUT: id='{tid}' has non-positive bounds ({}x{})",
+                        b.width, b.height
+                    ));
+                }
+                let (ax, ay) = match req.anchor {
+                    InputAnchor::Center => (b.x + b.width * 0.5, b.y + b.height * 0.5),
+                    InputAnchor::TopLeft => (b.x + 1.0, b.y + 1.0),
+                    InputAnchor::Top => (b.x + b.width * 0.5, b.y + 1.0),
+                    InputAnchor::TopRight => (b.x + b.width - 1.0, b.y + 1.0),
+                    InputAnchor::Left => (b.x + 1.0, b.y + b.height * 0.5),
+                    InputAnchor::Right => (b.x + b.width - 1.0, b.y + b.height * 0.5),
+                    InputAnchor::BottomLeft => (b.x + 1.0, b.y + b.height - 1.0),
+                    InputAnchor::Bottom => (b.x + b.width * 0.5, b.y + b.height - 1.0),
+                    InputAnchor::BottomRight => (b.x + b.width - 1.0, b.y + b.height - 1.0),
+                };
+                let [ox, oy] = req.offset.unwrap_or([0.0, 0.0]);
+                Some([ax + ox, ay + oy])
+            } else {
+                req.point
+            };
+
+            let modifiers = parse_gpui_modifiers(req.modifiers.as_ref());
+            *active_capture.borrow_mut() = Some(ActiveDispatchCapture::default());
+
+            let dispatch_click = |window: &mut Window, cx: &mut App, pt: [f32; 2], count: usize| {
+                let pos = point(px(pt[0]), px(pt[1]));
+                let _ = window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: pos,
+                        pressed_button: None,
+                        modifiers,
+                    }),
+                    cx,
+                );
+                let _ = window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: pos,
+                        modifiers,
+                        click_count: count,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                let _ = window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: pos,
+                        modifiers,
+                        click_count: count,
+                    }),
+                    cx,
+                );
+            };
+
+            let dispatch_key = |window: &mut Window, cx: &mut App, ks: Keystroke| {
+                let _ = window.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: ks.clone(),
+                        is_held: false,
+                        prefer_character_input: ks.key_char.is_some(),
+                    }),
+                    cx,
+                );
+                let _ = window.dispatch_event(
+                    PlatformInput::KeyUp(KeyUpEvent { keystroke: ks }),
+                    cx,
+                );
+            };
+
+            let dispatch_res: Result<(), String> = (|| {
+                match req.action.as_str() {
+                    "click" | "toggle" | "change" => {
+                        let pt = resolved_point
+                            .ok_or_else(|| "host.input requires targetId or point".to_string())?;
+                        let count = req.click_count.unwrap_or(1).max(1);
+                        dispatch_click(window, cx, pt, count);
+                    }
+                    "double_click" => {
+                        let pt = resolved_point
+                            .ok_or_else(|| "host.input requires targetId or point".to_string())?;
+                        dispatch_click(window, cx, pt, 1);
+                        dispatch_click(window, cx, pt, 2);
+                    }
+                    "pointer_down" => {
+                        let pt = resolved_point
+                            .ok_or_else(|| "pointer_down requires targetId or point".to_string())?;
+                        let pos = point(px(pt[0]), px(pt[1]));
+                        let _ = window.dispatch_event(
+                            PlatformInput::MouseMove(MouseMoveEvent {
+                                position: pos,
+                                pressed_button: None,
+                                modifiers,
+                            }),
+                            cx,
+                        );
+                        let _ = window.dispatch_event(
+                            PlatformInput::MouseDown(MouseDownEvent {
+                                button: MouseButton::Left,
+                                position: pos,
+                                modifiers,
+                                click_count: 1,
+                                first_mouse: false,
+                            }),
+                            cx,
+                        );
+                    }
+                    "pointer_move" => {
+                        let pt = resolved_point
+                            .ok_or_else(|| "pointer_move requires targetId or point".to_string())?;
+                        let _ = window.dispatch_event(
+                            PlatformInput::MouseMove(MouseMoveEvent {
+                                position: point(px(pt[0]), px(pt[1])),
+                                pressed_button: None,
+                                modifiers,
+                            }),
+                            cx,
+                        );
+                    }
+                    "pointer_up" => {
+                        let pt = resolved_point
+                            .ok_or_else(|| "pointer_up requires targetId or point".to_string())?;
+                        let _ = window.dispatch_event(
+                            PlatformInput::MouseUp(MouseUpEvent {
+                                button: MouseButton::Left,
+                                position: point(px(pt[0]), px(pt[1])),
+                                modifiers,
+                                click_count: 1,
+                            }),
+                            cx,
+                        );
+                    }
+                    "type" | "input" => {
+                        if let Some(pt) = resolved_point {
+                            dispatch_click(window, cx, pt, 1);
+                        }
+                        if let Some(txt) = req.value.as_ref().and_then(Value::as_str) {
+                            for ch in txt.chars() {
+                                let ks = if ch == '\n' || ch == '\r' {
+                                    Keystroke {
+                                        modifiers,
+                                        key: "enter".to_string(),
+                                        key_char: None,
+                                    }
+                                } else {
+                                    let s = ch.to_string();
+                                    Keystroke {
+                                        modifiers,
+                                        key: s.clone(),
+                                        key_char: Some(s),
+                                    }
+                                };
+                                dispatch_key(window, cx, ks);
+                            }
+                        }
+                    }
+                    "key_down" => {
+                        let key_name = req
+                            .value
+                            .as_ref()
+                            .and_then(Value::as_str)
+                            .unwrap_or("enter")
+                            .to_string();
+                        let key_char = if key_name.chars().count() == 1
+                            && !modifiers.control
+                            && !modifiers.platform
+                        {
+                            Some(key_name.clone())
+                        } else {
+                            None
+                        };
+                        dispatch_key(
+                            window,
+                            cx,
+                            Keystroke {
+                                modifiers,
+                                key: key_name,
+                                key_char,
+                            },
+                        );
+                    }
+                    "dismiss" => {
+                        if let Some(pt) = resolved_point {
+                            dispatch_click(window, cx, pt, 1);
+                        } else {
+                            dispatch_key(
+                                window,
+                                cx,
+                                Keystroke {
+                                    modifiers,
+                                    key: "escape".to_string(),
+                                    key_char: None,
+                                },
+                            );
+                        }
+                    }
+                    "scroll" => {
+                        let pt = resolved_point
+                            .ok_or_else(|| "scroll requires targetId or point".to_string())?;
+                        let [dx, dy] = req.scroll_delta.unwrap_or([0.0, -40.0]);
+                        let _ = window.dispatch_event(
+                            PlatformInput::Scroll(ScrollEvent {
+                                position: point(px(pt[0]), px(pt[1])),
+                                delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+                                modifiers,
+                                touch_phase: TouchPhase::Moved,
+                                source: ScrollSource::Pointer,
+                            }),
+                            cx,
+                        );
+                    }
+                    other => {
+                        return Err(format!("INVALID_ARGUMENT: unsupported host.input action '{other}'"));
+                    }
+                }
+                Ok(())
+            })();
+
+            let cap = active_capture.borrow_mut().take().unwrap_or_default();
+            dispatch_res?;
+
+            let focus_node_id = host_state.borrow().focused_node;
+            Ok(HostDispatchResult {
+                resolved_point,
+                routed_node_id: cap.routed_node_id,
+                routed_public_id: cap.routed_public_id,
+                listener_invoked: cap.listener_invoked,
+                focus_node_id,
+                js_replies: cap.js_replies,
+            })
+        })();
+        let _ = job.reply.send(result);
+}
+
 impl gpui::Render for RootHostView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_entry = Instant::now();
-        let (scene, pending_timing) = {
+        let (scene, render_gen, pending_timing) = {
             let mut g = self.shared.0.lock();
-            (g.scene.clone(), g.pending_render_at.take())
+            (g.scene.clone(), g.generation.max(1), g.pending_render_at.take())
         };
+        let render_rev = scene.revision();
         let tx = self.js_tx.clone();
+        let capture = self.active_capture.clone();
         let dispatcher: cavetto_gpui_host_renderer::EventDispatcherFn = Rc::new(move |chain| {
-            let _ = tx.send(JsCmd::DispatchEvents {
-                events: chain,
-                reply: None,
-            });
+            let mut cap_guard = capture.borrow_mut();
+            if let Some(ref mut cap) = *cap_guard {
+                if let Some(first) = chain.first() {
+                    if cap.routed_node_id.is_none() {
+                        cap.routed_node_id = Some(first.target_node_id);
+                        cap.routed_public_id = first.public_id.clone();
+                    }
+                }
+                cap.listener_invoked = true;
+                let (r_tx, r_rx) = mpsc::channel();
+                if tx
+                    .send(JsCmd::DispatchEvents {
+                        events: chain,
+                        reply: Some(r_tx),
+                    })
+                    .is_ok()
+                {
+                    cap.js_replies.push(r_rx);
+                }
+            } else {
+                let _ = tx.send(JsCmd::DispatchEvents {
+                    events: chain,
+                    reply: None,
+                });
+            }
         });
 
         let tree = render_scene_tree(
@@ -1401,6 +1951,8 @@ impl gpui::Render for RootHostView {
                 g.transforms_by_node = hs.transforms_by_node.clone();
                 g.focused_node = hs.focused_node;
                 g.frame_seq = hs.frame_seq;
+                g.painted_scene_rev = render_rev;
+                g.painted_generation = render_gen;
                 if g.first_frame_ms.is_none() {
                     if let Some(started) = g.started_at {
                         g.first_frame_ms =
@@ -1478,9 +2030,12 @@ pub fn start_dev_host(
     let process_id = session.runtime_process_instance_id.clone();
 
     let mut init_state = SharedHostState::default();
+    init_state.generation = 1;
     init_state.started_at = Some(Instant::now());
     let (motion_tx, motion_rx) = async_channel::unbounded();
     init_state.motion_rx = Some(motion_rx);
+    let (host_input_tx, host_input_rx) = async_channel::unbounded();
+    init_state.host_input_rx = Some(host_input_rx);
     let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
     let (wake_tx, wake_rx) = async_channel::unbounded();
     let inspector_holder = Arc::new(Mutex::new(None));
@@ -1498,6 +2053,7 @@ pub fn start_dev_host(
         shared: shared.clone(),
         js_tx: js_tx.clone(),
         motion_tx,
+        host_input_tx,
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
         framework: framework.clone(),

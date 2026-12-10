@@ -40,9 +40,9 @@ fn ios_main() {
         let js_tx_w = init.js_tx.clone();
         let wake_rx_w = init.wake_rx.clone();
         let _ = cx
-            .open_window(WindowOptions::default(), move |_, cx| {
+            .open_window(WindowOptions::default(), move |window, cx| {
                 cx.new(|cx: &mut Context<RootHostView>| {
-                    RootHostView::new(shared_w, js_tx_w, wake_rx_w, cx)
+                    RootHostView::new(shared_w, js_tx_w, wake_rx_w, window, cx)
                 })
             })
             .expect("open official gpui_ios dev host window");

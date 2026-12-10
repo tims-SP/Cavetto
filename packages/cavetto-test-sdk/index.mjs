@@ -135,19 +135,33 @@ class CavettoTestSdkClient {
     return this.call("ui.query", criteria);
   }
   act(targetId, action = "click", value = void 0) {
-    return this.call("ui.act", { targetId, action, value });
+    return this.call("host.input", { targetId, action, value });
   }
   actTimed(targetId, action = "click", value = void 0) {
-    return this.callTimed("ui.act", { targetId, action, value });
+    return this.callTimed("host.input", { targetId, action, value });
   }
-  async waitForId(targetId, timeoutMs = 8e3, pollMs = 50) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const q = await this.query({ id: targetId });
-      if (q.ok && q.data?.matches?.length) return q;
-      await new Promise((r) => setTimeout(r, pollMs));
+  actAt(point, action = "click", value = void 0) {
+    return this.call("host.input", { point, action, value });
+  }
+  invoke(targetId, action = "click", value = void 0) {
+    return this.call("framework.invoke", { targetId, action, value });
+  }
+  waitFor(cond) {
+    return this.call("ui.wait", cond);
+  }
+  async waitForId(targetId, timeoutMs = 8e3, state = "exists") {
+    const res = await this.call("ui.wait", { id: targetId, state, timeoutMs });
+    if (!res.ok) {
+      throw new Error(res.error?.message || `Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
     }
-    throw new Error(`Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
+    const matched = res.data?.matched;
+    return {
+      ...res,
+      data: {
+        ...(res.data || {}),
+        matches: matched ? [matched] : []
+      }
+    };
   }
   reloadApp() {
     return this.call("app.reload", {});

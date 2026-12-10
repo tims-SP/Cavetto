@@ -151,6 +151,31 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
       );
     }
   );
+
+  // 5. Slice 2: act / actAt / invoke / waitForId use host.input, framework.invoke, and ui.wait (never ui.act or ui.query loop)
+  const s2Calls: RpcCallRecord[] = [];
+  await withMockRpcServer(
+    (method, params) => {
+      s2Calls.push({ method, params });
+      if (method === "host.input") return { ok: true, data: { outcome: { route: "host_input" } } };
+      if (method === "framework.invoke") return { ok: true, data: { outcome: { route: "framework_invoke" } } };
+      if (method === "ui.wait") return { ok: true, data: { satisfied: true, matched: { id: params.id } } };
+      return { ok: false, error: { code: "METHOD_NOT_FOUND", message: method } };
+    },
+    async (endpoint) => {
+      const client = new ClientCtor({ endpoint });
+      assert.equal((await client.act("save-btn", "click")).ok, true);
+      assert.equal((await client.actAt([25, 35], "click")).ok, true);
+      assert.equal((await client.invoke("save-btn", "click")).ok, true);
+      const w = await client.waitForId("save-btn", 500);
+      assert.equal(w.ok, true);
+      assert.equal(w.data.matches.length, 1);
+      assert.deepEqual(
+        s2Calls.map((c) => c.method),
+        ["host.input", "host.input", "framework.invoke", "ui.wait"]
+      );
+    }
+  );
 }
 
 async function main() {

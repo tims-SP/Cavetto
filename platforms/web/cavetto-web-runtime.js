@@ -391,23 +391,42 @@ async function pushTelemetryNow() {
   await run;
 }
 
+let activeWebInputCapture = null;
+
 window.__cavettoWebHostOnEvents = function (eventsJson) {
-  Promise.resolve()
+  const cap = activeWebInputCapture;
+  let evsList = [];
+  try {
+    const evs = JSON.parse(eventsJson);
+    evsList = Array.isArray(evs) ? evs : evs ? [evs] : [];
+  } catch (err) {
+    console.error("__cavettoWebHostOnEvents parse error:", err);
+    return;
+  }
+  if (cap && evsList.length > 0) {
+    const first = evsList[0];
+    if (cap.routedNodeId == null && first?.target_node_id != null) {
+      cap.routedNodeId = Number(first.target_node_id);
+      cap.routedPublicId = first.public_id ?? null;
+    }
+    cap.listenerInvoked = true;
+  }
+  const p = Promise.resolve()
     .then(async () => {
-      const evs = JSON.parse(eventsJson);
-      if (Array.isArray(evs)) {
-        pendingHostEvents.push(...evs);
-      } else if (evs) {
-        pendingHostEvents.push(evs);
+      if (evsList.length > 0) {
+        pendingHostEvents.push(...evsList);
       }
-      if (hermesWorker && workerReady) {
-        await callWorker("dispatch_events", { events: Array.isArray(evs) ? evs : [evs] }, 10000);
+      if (hermesWorker && workerReady && evsList.length > 0) {
+        await callWorker("dispatch_events", { events: evsList }, 10000);
       }
       flushTelemetrySoon();
     })
     .catch((err) => {
       console.error("__cavettoWebHostOnEvents error:", err);
     });
+  if (cap) {
+    cap.promises.push(p);
+  }
 };
 
 function updatePreviewHud(snapOverride = null) {
@@ -1190,7 +1209,152 @@ async function handleBridgeCommand(cmd) {
   const { cmd_id, cmd_type, payload } = cmd;
   try {
     let data = {};
-    if (cmd_type === "dispatch_events") {
+    if (cmd_type === "host_input") {
+      const canvas = document.querySelector("canvas");
+      if (!canvas) {
+        throw new Error("HostInputUnavailable: no <canvas> present");
+      }
+      const crect = canvas.getBoundingClientRect();
+      const action = String(payload?.action || "click");
+      const pt = Array.isArray(payload?.resolvedPoint) ? payload.resolvedPoint : null;
+      const clientX = pt ? crect.left + Number(pt[0]) : crect.left + crect.width * 0.5;
+      const clientY = pt ? crect.top + Number(pt[1]) : crect.top + crect.height * 0.5;
+      const mods = payload?.modifiers || {};
+      const evInitBase = {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: window,
+        clientX,
+        clientY,
+        shiftKey: Boolean(mods.shift),
+        ctrlKey: Boolean(mods.control || mods.ctrl),
+        altKey: Boolean(mods.alt || mods.option),
+        metaKey: Boolean(mods.platform || mods.meta || mods.cmd),
+      };
+      const dispatchPointer = (ptrType, mouseType, buttons, detail = 1) => {
+        canvas.dispatchEvent(
+          new PointerEvent(ptrType, {
+            ...evInitBase,
+            pointerId: 1,
+            pointerType: "mouse",
+            isPrimary: true,
+            button: 0,
+            buttons,
+            detail,
+          })
+        );
+        canvas.dispatchEvent(
+          new MouseEvent(mouseType, {
+            ...evInitBase,
+            button: 0,
+            buttons,
+            detail,
+          })
+        );
+      };
+      const dispatchKeyName = (keyName) => {
+        const target =
+          document.activeElement && document.activeElement !== document.body
+            ? document.activeElement
+            : canvas;
+        const init = {
+          bubbles: true,
+          cancelable: true,
+          key: keyName,
+          shiftKey: Boolean(mods.shift),
+          ctrlKey: Boolean(mods.control || mods.ctrl),
+          altKey: Boolean(mods.alt || mods.option),
+          metaKey: Boolean(mods.platform || mods.meta || mods.cmd),
+        };
+        target.dispatchEvent(new KeyboardEvent("keydown", init));
+        target.dispatchEvent(new KeyboardEvent("keyup", init));
+      };
+
+      const cap = {
+        routedNodeId: null,
+        routedPublicId: null,
+        listenerInvoked: false,
+        promises: [],
+      };
+      activeWebInputCapture = cap;
+      try {
+        if (action === "click" || action === "toggle" || action === "change") {
+          const cnt = Math.max(1, Number(payload?.clickCount || 1));
+          dispatchPointer("pointermove", "mousemove", 0, 0);
+          dispatchPointer("pointerdown", "mousedown", 1, cnt);
+          dispatchPointer("pointerup", "mouseup", 0, cnt);
+          canvas.dispatchEvent(new MouseEvent("click", { ...evInitBase, button: 0, buttons: 0, detail: cnt }));
+        } else if (action === "double_click") {
+          dispatchPointer("pointermove", "mousemove", 0, 0);
+          dispatchPointer("pointerdown", "mousedown", 1, 1);
+          dispatchPointer("pointerup", "mouseup", 0, 1);
+          dispatchPointer("pointerdown", "mousedown", 1, 2);
+          dispatchPointer("pointerup", "mouseup", 0, 2);
+          canvas.dispatchEvent(new MouseEvent("dblclick", { ...evInitBase, button: 0, buttons: 0, detail: 2 }));
+        } else if (action === "pointer_down") {
+          dispatchPointer("pointermove", "mousemove", 0, 0);
+          dispatchPointer("pointerdown", "mousedown", 1, 1);
+        } else if (action === "pointer_move") {
+          dispatchPointer("pointermove", "mousemove", 0, 0);
+        } else if (action === "pointer_up") {
+          dispatchPointer("pointerup", "mouseup", 0, 1);
+        } else if (action === "type" || action === "input") {
+          if (pt) {
+            dispatchPointer("pointermove", "mousemove", 0, 0);
+            dispatchPointer("pointerdown", "mousedown", 1, 1);
+            dispatchPointer("pointerup", "mouseup", 0, 1);
+            canvas.dispatchEvent(new MouseEvent("click", { ...evInitBase, button: 0, buttons: 0, detail: 1 }));
+          }
+          const txt = typeof payload?.value === "string" ? payload.value : "";
+          for (const ch of txt) {
+            dispatchKeyName(ch === "\n" || ch === "\r" ? "Enter" : ch);
+          }
+        } else if (action === "key_down") {
+          dispatchKeyName(typeof payload?.value === "string" ? payload.value : "Enter");
+        } else if (action === "dismiss") {
+          if (pt) {
+            dispatchPointer("pointermove", "mousemove", 0, 0);
+            dispatchPointer("pointerdown", "mousedown", 1, 1);
+            dispatchPointer("pointerup", "mouseup", 0, 1);
+          } else {
+            dispatchKeyName("Escape");
+          }
+        } else if (action === "scroll") {
+          const [dx, dy] = Array.isArray(payload?.scrollDelta) ? payload.scrollDelta : [0, -40];
+          canvas.dispatchEvent(
+            new WheelEvent("wheel", {
+              ...evInitBase,
+              deltaX: Number(dx),
+              deltaY: Number(dy),
+              deltaMode: 0,
+            })
+          );
+        } else {
+          throw new Error(`unsupported host.input action '${action}'`);
+        }
+      } finally {
+        activeWebInputCapture = null;
+      }
+
+      if (cap.promises.length > 0) {
+        await Promise.all(cap.promises);
+      }
+      await sleep(60);
+      await pushTelemetryNow();
+      let snap = {};
+      try {
+        snap = JSON.parse(cavetto_web_snapshot());
+      } catch (_e) {}
+      data = {
+        resolvedPoint: pt,
+        routedNodeId: cap.routedNodeId,
+        routedPublicId: cap.routedPublicId,
+        listenerInvoked: cap.listenerInvoked,
+        focusNodeId: snap.focusedNode ?? null,
+        frameSeq: latestFrameSeq,
+      };
+    } else if (cmd_type === "dispatch_events") {
       const evs = payload?.events || [];
       inFlightDispatchCmdId = cmd_id;
       try {

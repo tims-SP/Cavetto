@@ -88,7 +88,10 @@ export declare class CavettoTestSdkClient {
   query(criteria: Record<string, unknown>): Promise<RuntimeResponse>;
   act(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse>;
   actTimed(targetId: string, action?: string, value?: unknown): Promise<{ response: RuntimeResponse; rttUs: number }>;
-  waitForId(targetId: string, timeoutMs?: number, pollMs?: number): Promise<RuntimeResponse>;
+  actAt(point: [number, number], action?: string, value?: unknown): Promise<RuntimeResponse>;
+  invoke(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse>;
+  waitFor(cond: Record<string, unknown>): Promise<RuntimeResponse>;
+  waitForId(targetId: string, timeoutMs?: number, state?: string): Promise<RuntimeResponse>;
   reloadApp(): Promise<RuntimeResponse>;
   trace(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
   runScenario(scenario: ScenarioSpec): Promise<RuntimeResponse>;

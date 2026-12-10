@@ -67,7 +67,9 @@ pub fn mcp_tools_manifest() -> Value {
         ("app.reload", "Reload active application bundle and advance App Generation cleanly"),
         ("ui.observe", "Capture current GCP 0.1 semantic snapshot, revision, bounds, and diagnostics"),
         ("ui.query", "Query rendered UI elements by id, role, name, or text"),
-        ("ui.act", "Dispatch real GPUI host UI action (click/type/toggle) with stage-aware receipt"),
+        ("host.input", "Dispatch real GPUI host input (click/double_click/type/scroll/pointer/key_down) at targetId or coordinates with stage-aware receipt"),
+        ("framework.invoke", "Explicitly invoke target framework event handler by targetId (bypasses host input; marks HostDispatchComplete not_required)"),
+        ("ui.wait", "Event-driven Runtime wait barrier (id/state/text/ready/minSceneRevision/afterFrameSeq/operationId)"),
         ("ui.capture_frame", "Capture real window/GPUI PNG frame artifact if supported"),
         ("evidence.artifact.read", "Read base64-encoded bytes of a recorded Evidence Artifact by relativeKey"),
         ("inspect.catalog", "List registered application and framework inspection modules"),
@@ -203,7 +205,8 @@ pub fn handle_mcp_jsonrpc(
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let requires_controller = matches!(
                 tool_name,
-                "ui.act"
+                "host.input"
+                    | "framework.invoke"
                     | "ui.trajectory"
                     | "app.reload"
                     | "app.update.validate"
@@ -604,8 +607,51 @@ mod tests {
         fn focused_node(&self) -> Option<u64> { None }
         fn frame_id(&self) -> Option<String> { Some("f1".into()) }
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> { Err("unsupported".into()) }
-        fn dispatch_ui_action(&self, _: Option<&str>, _: Option<[f32; 2]>, _: &str, _: Option<&Value>) -> Result<(u64, String, u64), String> {
-            Ok((2, "f2".into(), 2))
+        fn dispatch_host_input(
+            &self,
+            req: &cavetto_dev_runtime::protocol::HostInputRequest,
+        ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
+            Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+                route: "host_input".into(),
+                requested_target: req.target_id.clone(),
+                resolved_point: req.point.or(Some([10.0, 10.0])),
+                routed_node_id: Some(2),
+                routed_public_id: Some("b1".into()),
+                event_dispatched: true,
+                listener_invoked: true,
+                focus_node_id: Some(2),
+                framework_flushed: true,
+                scene_committed: true,
+                scene_revision: 2,
+                frame_id: Some("f2".into()),
+                frame_changed: true,
+                monotonic_ns: 1_000_000,
+                sequence: 1,
+            })
+        }
+        fn invoke_framework_action(
+            &self,
+            target_id: &str,
+            _action: &str,
+            _value: Option<&Value>,
+        ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
+            Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+                route: "framework_invoke".into(),
+                requested_target: Some(target_id.to_string()),
+                resolved_point: None,
+                routed_node_id: Some(2),
+                routed_public_id: Some(target_id.to_string()),
+                event_dispatched: false,
+                listener_invoked: true,
+                focus_node_id: Some(2),
+                framework_flushed: true,
+                scene_committed: true,
+                scene_revision: 2,
+                frame_id: Some("f2".into()),
+                frame_changed: true,
+                monotonic_ns: 1_000_000,
+                sequence: 1,
+            })
         }
         fn trigger_hot_reload(&self) -> Result<u64, String> { Ok(1) }
         fn target_descriptor(&self) -> DebugTargetDescriptor {
@@ -678,7 +724,7 @@ mod tests {
             .unwrap();
         assert_eq!(r403.status().as_u16(), 403);
 
-        // Observer can inspect, but CANNOT perform mutating ui.act
+        // Observer can inspect, but CANNOT perform mutating host.input
         let r_obs = client
             .post(&url)
             .header("Authorization", "Bearer obs-tok")
@@ -695,7 +741,7 @@ mod tests {
         let r_denied = client
             .post(&url)
             .header("Authorization", "Bearer obs-tok")
-            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui.act","arguments":{"targetId":"b1"}}}))
+            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"host.input","arguments":{"targetId":"b1","action":"click"}}}))
             .send()
             .await
             .unwrap()

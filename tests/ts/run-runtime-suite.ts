@@ -8,7 +8,7 @@
  * - Interactive framework Settings flow + 79-component UIKit showcase
  * - Inspector redaction, capability probes, hot reload (gen-2)
  * - 20x independent Scenario IR replay + latency percentiles
- * - Matched host action/workload performance benchmark (`bench.run_matched` or timed `ui.act`)
+ * - Matched host action/workload performance benchmark (`bench.run_matched` or timed `host.input`)
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -228,7 +228,7 @@ async function main() {
     assert.equal(rel.data?.new_generation, expectedNextGen, `expected ${expectedNextGen}, got ${rel.data?.new_generation}`);
     postReloadGeneration = rel.data.new_generation;
 
-    // 6. Matched host benchmark (live Hermes + cavetto-gpui-host-renderer OR SDK timed ui.act fallback on Web)
+    // 6. Matched host benchmark (live Hermes + cavetto-gpui-host-renderer OR SDK timed host.input fallback on Web)
     const matchedRes = await sdk.runMatchedBenchmark(benchSteps);
     if (matchedRes.ok && matchedRes.data) {
       assert.equal(matchedRes.data.t4_gpu_present_latency_ms, null, "T4 must remain null");
@@ -240,7 +240,7 @@ async function main() {
         actionRttsUs.push(res.rttUs);
       }
       benchReport = {
-        mode: "sdk_ui_act_fallback",
+        mode: "sdk_host_input_fallback",
         framework,
         steps: benchSteps,
         dropped_or_overwritten: 0,
@@ -278,7 +278,7 @@ async function main() {
         const r = await sdk.runScenario(scenario);
         const dtUs = Number((process.hrtime.bigint() - t0) / 1000n);
         assert.equal(r.ok, true, `replay ${i} failed: ${JSON.stringify(r)}`);
-        assert.equal(r.data?.outcome, "passed", `replay ${i} outcome != passed`);
+        assert.equal(r.data?.outcome, "passed", `replay ${i} outcome != passed: ${JSON.stringify(r.data)}`);
         replayTimesUs.push(dtUs);
       }
       const replayTotalMs = Math.round((Number((process.hrtime.bigint() - replayStart) / 1000n) / 1000) * 100) / 100;

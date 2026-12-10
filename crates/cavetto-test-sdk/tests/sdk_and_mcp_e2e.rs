@@ -78,21 +78,78 @@ impl HostDriver for SdkMockHost {
     fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
         Err("UNSUPPORTED_CAPABILITY: headless unit host has no framebuffer".into())
     }
-    fn dispatch_ui_action(
+    fn dispatch_host_input(
         &self,
-        target_id: Option<&str>,
-        _point: Option<[f32; 2]>,
+        req: &cavetto_dev_runtime::protocol::HostInputRequest,
+    ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
+        let mut sc = self.scene.lock();
+        let nid = if let Some(ref tid) = req.target_id {
+            sc.find_by_public_id(tid)
+                .ok_or_else(|| "target not found".to_string())?
+        } else if let Some([x, y]) = req.point {
+            self.layout_bounds()
+                .into_iter()
+                .find(|(_, b)| x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
+                .map(|(id, _)| id)
+                .ok_or_else(|| format!("point [{x}, {y}] missed all bounds"))?
+        } else {
+            return Err("targetId or point required".into());
+        };
+        let mut c = self.clicks.lock();
+        *c += 1;
+        sc.apply_batch(json!([["text", 5, format!("saved-{}", *c)]]).as_array().unwrap())?;
+        let rev = sc.revision();
+        Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+            route: "host_input".into(),
+            requested_target: req.target_id.clone(),
+            resolved_point: req.point.or(Some([50.0, 35.0])),
+            routed_node_id: Some(nid),
+            routed_public_id: sc
+                .node(nid)
+                .and_then(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs)),
+            event_dispatched: true,
+            listener_invoked: true,
+            focus_node_id: Some(nid),
+            framework_flushed: true,
+            scene_committed: true,
+            scene_revision: rev,
+            frame_id: Some(format!("frame-{}", *c)),
+            frame_changed: true,
+            monotonic_ns: (*c as u64).saturating_mul(1_000_000),
+            sequence: *c as u64,
+        })
+    }
+    fn invoke_framework_action(
+        &self,
+        target_id: &str,
         _action: &str,
         _value: Option<&Value>,
-    ) -> Result<(u64, String, u64), String> {
+    ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
         let mut sc = self.scene.lock();
-        let nid = target_id
-            .and_then(|id| sc.find_by_public_id(id))
+        let nid = sc
+            .find_by_public_id(target_id)
             .ok_or_else(|| "target not found".to_string())?;
         let mut c = self.clicks.lock();
         *c += 1;
         sc.apply_batch(json!([["text", 5, format!("saved-{}", *c)]]).as_array().unwrap())?;
-        Ok((nid, format!("frame-{}", *c), sc.revision()))
+        let rev = sc.revision();
+        Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+            route: "framework_invoke".into(),
+            requested_target: Some(target_id.to_string()),
+            resolved_point: None,
+            routed_node_id: Some(nid),
+            routed_public_id: Some(target_id.to_string()),
+            event_dispatched: false,
+            listener_invoked: true,
+            focus_node_id: Some(nid),
+            framework_flushed: true,
+            scene_committed: true,
+            scene_revision: rev,
+            frame_id: Some(format!("frame-{}", *c)),
+            frame_changed: true,
+            monotonic_ns: (*c as u64).saturating_mul(1_000_000),
+            sequence: *c as u64,
+        })
     }
     fn trigger_hot_reload(&self) -> Result<u64, String> {
         Ok(self.scene.lock().revision())

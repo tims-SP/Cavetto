@@ -375,48 +375,125 @@ impl DevRuntimeCore {
                     vec![],
                 ))
             }
-            "ui.act" => {
+            "host.input" => {
                 let s_snapshot = {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     s.clone()
                 };
+                let input_req: HostInputRequest = serde_json::from_value(p.clone())
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid host.input params: {e}"), false))?;
+                let valid_action = matches!(
+                    input_req.action.as_str(),
+                    "click"
+                        | "double_click"
+                        | "pointer_down"
+                        | "pointer_move"
+                        | "pointer_up"
+                        | "type"
+                        | "input"
+                        | "key_down"
+                        | "toggle"
+                        | "change"
+                        | "dismiss"
+                        | "scroll"
+                );
+                if !valid_action {
+                    return Err((
+                        "INVALID_ARGUMENT",
+                        format!("unsupported host.input action '{}'", input_req.action),
+                        false,
+                    ));
+                }
+                if input_req.target_id.is_none() && input_req.point.is_none() {
+                    let needs_locator = !matches!(input_req.action.as_str(), "key_down" | "dismiss");
+                    if needs_locator {
+                        return Err((
+                            "INVALID_ARGUMENT",
+                            "host.input requires targetId or point".into(),
+                            false,
+                        ));
+                    }
+                }
+
                 let ctx = s_snapshot.execution_context(Some(op_id.to_string()));
                 let mut tracker = OperationTracker::begin(
                     Arc::clone(&self.evidence),
                     ctx,
-                    "ui.act",
+                    "host.input",
                     OriginActor::Agent,
                     OriginChannel::Cli,
                 )
                 .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
 
-                let target_id = p.get("targetId").and_then(Value::as_str);
-                let action = p.get("action").and_then(Value::as_str).unwrap_or("click");
-                let value = p.get("value");
-                let point = p.get("point").and_then(|pt| {
-                    let a = pt.as_array()?;
-                    Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32])
-                });
-
                 tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
-                let (node_id, frame_id, rev) = self
-                    .host
-                    .dispatch_ui_action(target_id, point, action, value)
-                    .map_err(|e| {
-                        tracker.record_stage(OperationStage::HostDispatchComplete, StageStatus::Failed, None, None, Some(&e));
-                        ("HOST_ACTION_FAILED", e, false)
-                    })?;
+                let outcome = self.host.dispatch_host_input(&input_req).map_err(|e| {
+                    let st = if e.starts_with("UNSUPPORTED") {
+                        StageStatus::Unsupported
+                    } else {
+                        StageStatus::Failed
+                    };
+                    tracker.record_stage(OperationStage::HostDispatchComplete, st, None, None, Some(&e));
+                    let code = if e.starts_with("UNSUPPORTED") {
+                        "UNSUPPORTED_CAPABILITY"
+                    } else if e.starts_with("AMBIGUOUS_LOCATOR") {
+                        "AMBIGUOUS_LOCATOR"
+                    } else if e.starts_with("ELEMENT_NOT_LAID_OUT") {
+                        "ELEMENT_NOT_LAID_OUT"
+                    } else {
+                        "HOST_ACTION_FAILED"
+                    };
+                    (code, e, false)
+                })?;
 
-                tracker.record_stage(OperationStage::HostDispatchComplete, StageStatus::Complete, Some(rev), None, None);
-                tracker.record_stage(OperationStage::FrameworkFlushComplete, StageStatus::Complete, Some(rev), None, None);
-                tracker.record_stage(OperationStage::SceneCommitComplete, StageStatus::Complete, Some(rev), None, None);
-                tracker.record_stage(OperationStage::LayoutComplete, StageStatus::Complete, Some(rev), Some(&frame_id), None);
-                tracker.record_stage(OperationStage::FrameComplete, StageStatus::Complete, Some(rev), Some(&frame_id), None);
+                let rev_opt = Some(outcome.scene_revision);
+                let frame_opt = outcome.frame_id.as_deref();
+                tracker.record_stage(
+                    OperationStage::HostDispatchComplete,
+                    if outcome.event_dispatched { StageStatus::Complete } else { StageStatus::Failed },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+                tracker.record_stage(
+                    OperationStage::FrameworkFlushComplete,
+                    if outcome.framework_flushed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    if outcome.framework_flushed { None } else { Some("no listener invoked") },
+                );
+                tracker.record_stage(
+                    OperationStage::SceneCommitComplete,
+                    if outcome.scene_committed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    if outcome.scene_committed { None } else { Some("scene unchanged") },
+                );
+                tracker.record_stage(
+                    OperationStage::LayoutComplete,
+                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    if outcome.frame_changed { None } else { Some("no layout/frame invalidation") },
+                );
+                tracker.record_stage(
+                    OperationStage::FrameComplete,
+                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    if outcome.frame_changed { None } else { Some("no new frame produced") },
+                );
 
                 let receipt = tracker
-                    .finish(true, json!({"node_id": node_id, "scene_revision": rev, "frame_id": frame_id}))
+                    .finish(true, json!({
+                        "route": outcome.route,
+                        "routed_node_id": outcome.routed_node_id,
+                        "resolved_point": outcome.resolved_point,
+                        "listener_invoked": outcome.listener_invoked,
+                        "scene_revision": outcome.scene_revision,
+                        "frame_id": outcome.frame_id,
+                    }))
                     .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
                 if self.recording.is_recording() {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
@@ -427,23 +504,297 @@ impl DevRuntimeCore {
                         "agent",
                         None,
                         json!({
-                            "targetId": target_id,
-                            "point": point,
-                            "action": action,
-                            "value": value,
-                            "node_id": node_id,
-                            "scene_revision": rev,
+                            "route": "host_input",
+                            "targetId": input_req.target_id,
+                            "point": outcome.resolved_point.or(input_req.point),
+                            "action": input_req.action,
+                            "value": input_req.value,
+                            "node_id": outcome.routed_node_id,
+                            "routed_public_id": outcome.routed_public_id,
+                            "listener_invoked": outcome.listener_invoked,
+                            "monotonic_ns": outcome.monotonic_ns,
+                            "sequence": outcome.sequence,
                         }),
                         None,
-                        Some(rev),
+                        Some(outcome.scene_revision),
                     );
                 }
 
                 Ok((
-                    format!("dispatched '{action}' -> node {node_id} rev {rev} frame {frame_id}"),
-                    json!({ "receipt": receipt, "sceneRevision": rev, "frameId": frame_id }),
+                    format!(
+                        "host.input '{}' -> node={:?} routed={:?} rev={} frame={:?}",
+                        input_req.action,
+                        outcome.routed_node_id,
+                        outcome.routed_public_id,
+                        outcome.scene_revision,
+                        outcome.frame_id
+                    ),
+                    json!({
+                        "receipt": receipt,
+                        "outcome": outcome,
+                        "sceneRevision": outcome.scene_revision,
+                        "frameId": outcome.frame_id,
+                    }),
                     vec![],
                 ))
+            }
+            "framework.invoke" => {
+                let s_snapshot = {
+                    let s = self.session.lock();
+                    s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    s.clone()
+                };
+                let target_id = p.get("targetId").and_then(Value::as_str).ok_or((
+                    "INVALID_ARGUMENT",
+                    "framework.invoke requires targetId".into(),
+                    false,
+                ))?;
+                let action = p.get("action").and_then(Value::as_str).ok_or((
+                    "INVALID_ARGUMENT",
+                    "framework.invoke requires explicit action".into(),
+                    false,
+                ))?;
+                if !matches!(action, "click" | "input" | "type" | "toggle" | "change" | "dismiss") {
+                    return Err((
+                        "INVALID_ARGUMENT",
+                        format!("unsupported framework.invoke action '{action}'"),
+                        false,
+                    ));
+                }
+                let value = p.get("value");
+
+                let ctx = s_snapshot.execution_context(Some(op_id.to_string()));
+                let mut tracker = OperationTracker::begin(
+                    Arc::clone(&self.evidence),
+                    ctx,
+                    "framework.invoke",
+                    OriginActor::Agent,
+                    OriginChannel::Cli,
+                )
+                .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+
+                tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
+                tracker.record_stage(
+                    OperationStage::HostDispatchComplete,
+                    StageStatus::NotRequired,
+                    None,
+                    None,
+                    Some("direct framework.invoke bypassed GPUI Host input"),
+                );
+
+                let outcome = self
+                    .host
+                    .invoke_framework_action(target_id, action, value)
+                    .map_err(|e| {
+                        tracker.record_stage(OperationStage::FrameworkFlushComplete, StageStatus::Failed, None, None, Some(&e));
+                        ("FRAMEWORK_INVOKE_FAILED", e, false)
+                    })?;
+
+                let rev_opt = Some(outcome.scene_revision);
+                let frame_opt = outcome.frame_id.as_deref();
+                tracker.record_stage(
+                    OperationStage::FrameworkFlushComplete,
+                    if outcome.framework_flushed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+                tracker.record_stage(
+                    OperationStage::SceneCommitComplete,
+                    if outcome.scene_committed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+                tracker.record_stage(
+                    OperationStage::LayoutComplete,
+                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+                tracker.record_stage(
+                    OperationStage::FrameComplete,
+                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+
+                let receipt = tracker
+                    .finish(true, json!({
+                        "route": "framework_invoke",
+                        "target_id": target_id,
+                        "routed_node_id": outcome.routed_node_id,
+                        "scene_revision": outcome.scene_revision,
+                        "frame_id": outcome.frame_id,
+                    }))
+                    .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+                if self.recording.is_recording() {
+                    let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
+                    let _ = self.recording.append_entry(
+                        &rctx,
+                        InputFamily::TestControl,
+                        ReplayPolicy::Deterministic,
+                        "framework_invoke",
+                        None,
+                        json!({
+                            "op": "framework.invoke",
+                            "targetId": target_id,
+                            "action": action,
+                            "value": value,
+                            "node_id": outcome.routed_node_id,
+                        }),
+                        None,
+                        Some(outcome.scene_revision),
+                    );
+                }
+
+                Ok((
+                    format!(
+                        "framework.invoke '{}' on '{}' -> rev={} frame={:?}",
+                        action, target_id, outcome.scene_revision, outcome.frame_id
+                    ),
+                    json!({
+                        "receipt": receipt,
+                        "outcome": outcome,
+                        "sceneRevision": outcome.scene_revision,
+                        "frameId": outcome.frame_id,
+                    }),
+                    vec![],
+                ))
+            }
+            "ui.wait" => {
+                let cond: WaitCondition = serde_json::from_value(p.clone())
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid ui.wait params: {e}"), false))?;
+                let timeout_ms = cond.timeout_ms.unwrap_or(8_000).clamp(1, 120_000);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+                let start = std::time::Instant::now();
+                loop {
+                    let scene = self.host.snapshot_scene();
+                    let bounds = self.host.layout_bounds();
+                    let frame_id = self.host.frame_id();
+                    let rev = scene.revision();
+                    let node_count = scene.node_count();
+
+                    let mut ok = true;
+                    let mut matched_el: Option<GcpElement> = None;
+
+                    if let Some(min_rev) = cond.min_scene_revision {
+                        if rev < min_rev {
+                            ok = false;
+                        }
+                    }
+                    if let Some(after_f) = cond.after_frame_seq {
+                        let fnum = frame_id
+                            .as_deref()
+                            .and_then(|s| s.rsplit('-').next())
+                            .and_then(|n| n.parse::<u64>().ok())
+                            .unwrap_or(0);
+                        if fnum <= after_f {
+                            ok = false;
+                        }
+                    }
+                    if cond.ready && (rev < 1 || node_count < 1) {
+                        ok = false;
+                    }
+                    if let Some(ref target_id) = cond.id {
+                        let want_state = cond.state.as_deref().unwrap_or("exists");
+                        let nid_opt = scene.find_by_public_id(target_id);
+                        match want_state {
+                            "absent" => {
+                                if nid_opt.is_some() {
+                                    ok = false;
+                                }
+                            }
+                            _ => {
+                                if let Some(nid) = nid_opt {
+                                    if cond.ready {
+                                        let has_bounds = bounds
+                                            .get(&nid)
+                                            .is_some_and(|b| b.width > 0.0 && b.height > 0.0);
+                                        if !has_bounds {
+                                            ok = false;
+                                        }
+                                    }
+                                    match scene.to_gcp_element(
+                                        nid,
+                                        None,
+                                        &bounds,
+                                        self.host.focused_node(),
+                                    ) {
+                                        Ok(el) => {
+                                            let is_enabled = el.states.enabled.unwrap_or(true);
+                                            if want_state == "enabled" && !is_enabled {
+                                                ok = false;
+                                            }
+                                            if want_state == "disabled" && is_enabled {
+                                                ok = false;
+                                            }
+                                            if let Some(ref want_text) = cond.text {
+                                                let name_hit = el.name.as_deref().is_some_and(|n| n.contains(want_text));
+                                                let val_hit = el.value.as_ref().is_some_and(|v| {
+                                                    v.as_str()
+                                                        .map_or_else(|| v.to_string(), str::to_string)
+                                                        .contains(want_text)
+                                                });
+                                                if !name_hit && !val_hit {
+                                                    ok = false;
+                                                }
+                                            }
+                                            if ok {
+                                                matched_el = Some(el);
+                                            }
+                                        }
+                                        Err(_) => {
+                                            ok = false;
+                                        }
+                                    }
+                                } else {
+                                    ok = false;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(ref wait_op_id) = cond.operation_id {
+                        let spans = self.evidence.query_spans(None, Some(wait_op_id), 20).unwrap_or_default();
+                        let done = spans.iter().any(|s| s.end_store_sequence.is_some() || s.status != "open");
+                        if !done {
+                            ok = false;
+                        }
+                    }
+
+                    if ok {
+                        return Ok((
+                            format!("wait condition satisfied in {}ms", start.elapsed().as_millis()),
+                            json!({
+                                "matched": matched_el,
+                                "ready": true,
+                                "satisfied": true,
+                                "sceneRevision": rev,
+                                "nodeCount": node_count,
+                                "frameId": frame_id,
+                                "elapsedMs": start.elapsed().as_millis() as u64,
+                            }),
+                            vec![],
+                        ));
+                    }
+
+                    let now = std::time::Instant::now();
+                    if now >= deadline {
+                        return Err((
+                            "WAIT_TIMEOUT",
+                            format!(
+                                "ui.wait timed out after {timeout_ms}ms (id={:?}, state={:?}, minSceneRevision={:?})",
+                                cond.id, cond.state, cond.min_scene_revision
+                            ),
+                            true,
+                        ));
+                    }
+                    let rem = deadline.saturating_duration_since(now);
+                    self.host.wait_for_host_change(rem);
+                }
             }
 
             // ── Inspection (D1-D3) ───────────────────────────────────────
@@ -2055,21 +2406,48 @@ impl DevRuntimeCore {
                 break;
             }
             match step.action.as_str() {
-                "click" | "input" | "type" | "toggle" | "change" | "dismiss" => {
-                    match self.host.dispatch_ui_action(
-                        step.target_id.as_deref(),
-                        step.point,
-                        &step.action,
-                        step.value.as_ref(),
-                    ) {
-                        Ok((nid, frame_id, rev)) => {
+                "click" | "double_click" | "input" | "type" | "toggle" | "change" | "dismiss"
+                | "pointer_down" | "pointer_move" | "pointer_up" | "key_down" | "scroll" => {
+                    let res = if step.route.as_deref() == Some("framework_invoke") {
+                        match step.target_id.as_deref() {
+                            Some(tid) => self.host.invoke_framework_action(
+                                tid,
+                                &step.action,
+                                step.value.as_ref(),
+                            ),
+                            None => Err("framework_invoke scenario step requires target_id".into()),
+                        }
+                    } else {
+                        let req = crate::protocol::HostInputRequest {
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            anchor: step.anchor.unwrap_or_default(),
+                            offset: step.offset,
+                            action: step.action.clone(),
+                            value: step.value.clone(),
+                            click_count: if step.action == "double_click" { Some(2) } else { None },
+                            modifiers: None,
+                            scroll_delta: None,
+                            allow_ambiguous: false,
+                        };
+                        self.host.dispatch_host_input(&req)
+                    };
+                    match res {
+                        Ok(outcome) => {
                             step_receipts.push(crate::scenario::ScenarioStepReceipt {
                                 step_index: idx,
                                 action: step.action.clone(),
                                 target_id: step.target_id.clone(),
-                                point: step.point,
+                                point: outcome.resolved_point.or(step.point),
                                 status: "completed".into(),
-                                message: Some(format!("node={nid} frame={frame_id} rev={rev}")),
+                                message: Some(format!(
+                                    "route={} node={:?} listener={} frame={:?} rev={}",
+                                    outcome.route,
+                                    outcome.routed_node_id,
+                                    outcome.listener_invoked,
+                                    outcome.frame_id,
+                                    outcome.scene_revision
+                                )),
                             });
                         }
                         Err(e) => {
@@ -2471,26 +2849,102 @@ mod tests {
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
             Ok(vec![0x89, 0x50, 0x4E, 0x47])
         }
-        fn dispatch_ui_action(
-            &self,
-            target_id: Option<&str>,
-            point: Option<[f32; 2]>,
-            _action: &str,
-            _value: Option<&Value>,
-        ) -> Result<(u64, String, u64), String> {
+        fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
             let mut sc = self.scene.lock();
-            let nid = if let Some(id) = target_id {
-                sc.find_by_public_id(id)
-                    .ok_or_else(|| "target not found".to_string())?
-            } else if let Some([x, y]) = point {
-                self.layout_bounds()
+            let bounds = self.layout_bounds();
+            let (resolved_point, hit_nid) = if let Some(ref tid) = req.target_id {
+                let nid = sc
+                    .find_by_public_id(tid)
+                    .ok_or_else(|| format!("target '{tid}' not found"))?;
+                let b = bounds
+                    .get(&nid)
+                    .ok_or_else(|| format!("ELEMENT_NOT_LAID_OUT: '{tid}' has no layout bounds"))?;
+                if b.width <= 0.0 || b.height <= 0.0 {
+                    return Err(format!("ELEMENT_NOT_LAID_OUT: '{tid}' has non-positive bounds"));
+                }
+                let (ax, ay) = match req.anchor {
+                    InputAnchor::Center => (b.x + b.width * 0.5, b.y + b.height * 0.5),
+                    InputAnchor::TopLeft => (b.x + 1.0, b.y + 1.0),
+                    InputAnchor::Top => (b.x + b.width * 0.5, b.y + 1.0),
+                    InputAnchor::TopRight => (b.x + b.width - 1.0, b.y + 1.0),
+                    InputAnchor::Left => (b.x + 1.0, b.y + b.height * 0.5),
+                    InputAnchor::Right => (b.x + b.width - 1.0, b.y + b.height * 0.5),
+                    InputAnchor::BottomLeft => (b.x + 1.0, b.y + b.height - 1.0),
+                    InputAnchor::Bottom => (b.x + b.width * 0.5, b.y + b.height - 1.0),
+                    InputAnchor::BottomRight => (b.x + b.width - 1.0, b.y + b.height - 1.0),
+                };
+                let [ox, oy] = req.offset.unwrap_or([0.0, 0.0]);
+                (Some([ax + ox, ay + oy]), Some(nid))
+            } else if let Some([x, y]) = req.point {
+                let hit = bounds
                     .into_iter()
                     .find(|(_, b)| x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
-                    .map(|(id, _)| id)
-                    .ok_or_else(|| format!("point [{x}, {y}] missed all bounds"))?
+                    .map(|(id, _)| id);
+                (Some([x, y]), hit)
             } else {
-                return Err("targetId or point required".into());
+                (None, self.focused_node())
             };
+
+            let mut c = self.clicks.lock();
+            if let Some(nid) = hit_nid {
+                *c += 1;
+                sc.apply_batch(
+                    json!([["text", 5, format!("saved-{}", *c)]])
+                        .as_array()
+                        .unwrap(),
+                )?;
+                let rev = sc.revision();
+                let public_id = sc
+                    .node(nid)
+                    .and_then(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs));
+                Ok(HostInputOutcome {
+                    route: "host_input".into(),
+                    requested_target: req.target_id.clone(),
+                    resolved_point,
+                    routed_node_id: Some(nid),
+                    routed_public_id: public_id,
+                    event_dispatched: true,
+                    listener_invoked: true,
+                    focus_node_id: Some(nid),
+                    framework_flushed: true,
+                    scene_committed: true,
+                    scene_revision: rev,
+                    frame_id: Some(format!("frame-{}", *c)),
+                    frame_changed: true,
+                    monotonic_ns: (*c).saturating_mul(1_000_000),
+                    sequence: *c,
+                })
+            } else {
+                let rev = sc.revision();
+                Ok(HostInputOutcome {
+                    route: "host_input".into(),
+                    requested_target: req.target_id.clone(),
+                    resolved_point,
+                    routed_node_id: None,
+                    routed_public_id: None,
+                    event_dispatched: true,
+                    listener_invoked: false,
+                    focus_node_id: self.focused_node(),
+                    framework_flushed: false,
+                    scene_committed: false,
+                    scene_revision: rev,
+                    frame_id: Some(format!("frame-{}", (*c).max(1))),
+                    frame_changed: false,
+                    monotonic_ns: (*c).max(1).saturating_mul(1_000_000),
+                    sequence: *c,
+                })
+            }
+        }
+        fn invoke_framework_action(
+            &self,
+            target_id: &str,
+            _action: &str,
+            _value: Option<&Value>,
+        ) -> Result<HostInputOutcome, String> {
+            let mut sc = self.scene.lock();
+            let nid = sc
+                .find_by_public_id(target_id)
+                .ok_or_else(|| format!("target '{target_id}' not found"))?;
             let mut c = self.clicks.lock();
             *c += 1;
             sc.apply_batch(
@@ -2498,7 +2952,24 @@ mod tests {
                     .as_array()
                     .unwrap(),
             )?;
-            Ok((nid, format!("frame-{}", *c), sc.revision()))
+            let rev = sc.revision();
+            Ok(HostInputOutcome {
+                route: "framework_invoke".into(),
+                requested_target: Some(target_id.to_string()),
+                resolved_point: None,
+                routed_node_id: Some(nid),
+                routed_public_id: Some(target_id.to_string()),
+                event_dispatched: false,
+                listener_invoked: true,
+                focus_node_id: Some(nid),
+                framework_flushed: true,
+                scene_committed: true,
+                scene_revision: rev,
+                frame_id: Some(format!("frame-{}", *c)),
+                frame_changed: true,
+                monotonic_ns: (*c).saturating_mul(1_000_000),
+                sequence: *c,
+            })
         }
         fn trigger_hot_reload(&self) -> Result<u64, String> {
             Ok(self.scene.lock().revision())
@@ -2663,7 +3134,7 @@ mod tests {
             request_id: "req-3".into(),
             principal_id: "cli-agent".into(),
             lease_epoch: Some(epoch),
-            method: "ui.act".into(),
+            method: "host.input".into(),
             params: json!({ "targetId": "save-btn", "action": "click" }),
         });
         assert_eq!(act["ok"], true);
@@ -3251,7 +3722,7 @@ mod tests {
             request_id: "rec-tap".into(),
             principal_id: "rec-agent".into(),
             lease_epoch: Some(epoch),
-            method: "ui.act".into(),
+            method: "host.input".into(),
             params: json!({ "targetId": "save-btn", "action": "click" }),
         });
         assert_eq!(tap["ok"], true);
@@ -3513,9 +3984,6 @@ mod tests {
         fn focused_node(&self) -> Option<u64> { None }
         fn frame_id(&self) -> Option<String> { None }
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> { Err("UNSUPPORTED".into()) }
-        fn dispatch_ui_action(&self, _: Option<&str>, _: Option<[f32; 2]>, _: &str, _: Option<&Value>) -> Result<(u64, String, u64), String> {
-            Err("UNSUPPORTED".into())
-        }
         fn trigger_hot_reload(&self) -> Result<u64, String> { Err("UNSUPPORTED".into()) }
         fn target_descriptor(&self) -> DebugTargetDescriptor {
             DebugTargetDescriptor {
@@ -3682,5 +4150,93 @@ mod tests {
         assert_ne!(out.state_hash.as_deref(), Some("spoofed"));
         assert_ne!(out.scene_revision, Some(999));
     }
+
+    #[test]
+    fn slice2_host_input_framework_invoke_and_ui_wait() {
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s2-l".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. Clean-break: legacy ui.act is gone
+        let legacy = rt.handle_request(RuntimeRequest {
+            request_id: "s2-legacy".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "ui.act".into(),
+            params: json!({ "targetId": "save-btn", "action": "click" }),
+        });
+        assert_eq!(legacy["ok"], false);
+        assert_eq!(legacy["error"]["code"], "METHOD_NOT_FOUND");
+
+        // 2. Unknown host.input action rejected cleanly
+        let unk = rt.handle_request(RuntimeRequest {
+            request_id: "s2-unk".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "host.input".into(),
+            params: json!({ "targetId": "save-btn", "action": "bogus_gesture" }),
+        });
+        assert_eq!(unk["ok"], false);
+        assert_eq!(unk["error"]["code"], "INVALID_ARGUMENT");
+
+        // 3. host.input on blank point reports eventDispatched=true, listenerInvoked=false, and NotRequired downstream stages
+        let blank = rt.handle_request(RuntimeRequest {
+            request_id: "s2-blank".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "host.input".into(),
+            params: json!({ "point": [5.0, 5.0], "action": "click" }),
+        });
+        assert_eq!(blank["ok"], true);
+        assert_eq!(blank["data"]["outcome"]["eventDispatched"], true);
+        assert_eq!(blank["data"]["outcome"]["listenerInvoked"], false);
+        assert_eq!(blank["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"], "complete");
+        assert_eq!(blank["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"], "not_required");
+        assert_eq!(blank["data"]["receipt"]["stages"]["SceneCommitComplete"]["status"], "not_required");
+        assert_eq!(blank["data"]["receipt"]["stages"]["FrameComplete"]["status"], "not_required");
+
+        // 4. framework.invoke marks HostDispatchComplete as NotRequired and executes listener directly
+        let inv = rt.handle_request(RuntimeRequest {
+            request_id: "s2-inv".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "framework.invoke".into(),
+            params: json!({ "targetId": "save-btn", "action": "click" }),
+        });
+        assert_eq!(inv["ok"], true);
+        assert_eq!(inv["data"]["outcome"]["route"], "framework_invoke");
+        assert_eq!(inv["data"]["outcome"]["eventDispatched"], false);
+        assert_eq!(inv["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"], "not_required");
+        assert_eq!(inv["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"], "complete");
+        assert_eq!(inv["data"]["receipt"]["stages"]["FrameComplete"]["status"], "complete");
+
+        // 5. ui.wait barrier: satisfied immediately when target exists + laid out, and times out cleanly when unreachable
+        let w_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s2-w-ok".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: None,
+            method: "ui.wait".into(),
+            params: json!({ "id": "save-btn", "state": "enabled", "ready": true, "timeoutMs": 200 }),
+        });
+        assert_eq!(w_ok["ok"], true);
+        assert_eq!(w_ok["data"]["satisfied"], true);
+
+        let w_to = rt.handle_request(RuntimeRequest {
+            request_id: "s2-w-to".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: None,
+            method: "ui.wait".into(),
+            params: json!({ "id": "never-exists", "state": "exists", "timeoutMs": 30 }),
+        });
+        assert_eq!(w_to["ok"], false);
+        assert_eq!(w_to["error"]["code"], "WAIT_TIMEOUT");
+    }
 }
+
 

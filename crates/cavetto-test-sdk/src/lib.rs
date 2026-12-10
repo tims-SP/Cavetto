@@ -98,12 +98,28 @@ impl CavettoTestClient {
     }
 
     pub fn click(&self, target_id: &str) -> Result<Value, String> {
-        self.call("ui.act", json!({ "targetId": target_id, "action": "click" }))
+        self.call("host.input", json!({ "targetId": target_id, "action": "click" }))
+    }
+
+    pub fn click_point(&self, x: f32, y: f32) -> Result<Value, String> {
+        self.call("host.input", json!({ "point": [x, y], "action": "click" }))
+    }
+
+    pub fn host_input(&self, params: Value) -> Result<Value, String> {
+        self.call("host.input", params)
+    }
+
+    pub fn framework_invoke(&self, target_id: &str, action: &str, value: Option<Value>) -> Result<Value, String> {
+        self.call("framework.invoke", json!({ "targetId": target_id, "action": action, "value": value }))
+    }
+
+    pub fn wait_for(&self, cond: Value) -> Result<Value, String> {
+        self.call("ui.wait", cond)
     }
 
     pub fn type_text(&self, target_id: &str, text: &str) -> Result<Value, String> {
         self.call(
-            "ui.act",
+            "host.input",
             json!({ "targetId": target_id, "action": "type", "value": text }),
         )
     }

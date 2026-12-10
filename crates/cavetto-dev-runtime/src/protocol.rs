@@ -23,6 +23,96 @@ fn default_principal() -> String {
     "local-dev".to_string()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InputAnchor {
+    #[default]
+    Center,
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostInputRequest {
+    #[serde(rename = "targetId", default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub point: Option<[f32; 2]>,
+    #[serde(default)]
+    pub anchor: InputAnchor,
+    #[serde(default)]
+    pub offset: Option<[f32; 2]>,
+    pub action: String,
+    #[serde(default)]
+    pub value: Option<Value>,
+    #[serde(rename = "clickCount", default)]
+    pub click_count: Option<usize>,
+    #[serde(default)]
+    pub modifiers: Option<Value>,
+    #[serde(rename = "scrollDelta", default)]
+    pub scroll_delta: Option<[f32; 2]>,
+    #[serde(rename = "allowAmbiguous", default)]
+    pub allow_ambiguous: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostInputOutcome {
+    pub route: String, // "host_input" | "framework_invoke"
+    #[serde(rename = "requestedTarget")]
+    pub requested_target: Option<String>,
+    #[serde(rename = "resolvedPoint")]
+    pub resolved_point: Option<[f32; 2]>,
+    #[serde(rename = "routedNodeId")]
+    pub routed_node_id: Option<u64>,
+    #[serde(rename = "routedPublicId")]
+    pub routed_public_id: Option<String>,
+    #[serde(rename = "eventDispatched")]
+    pub event_dispatched: bool,
+    #[serde(rename = "listenerInvoked")]
+    pub listener_invoked: bool,
+    #[serde(rename = "focusNodeId")]
+    pub focus_node_id: Option<u64>,
+    #[serde(rename = "frameworkFlushed")]
+    pub framework_flushed: bool,
+    #[serde(rename = "sceneCommitted")]
+    pub scene_committed: bool,
+    #[serde(rename = "sceneRevision")]
+    pub scene_revision: u64,
+    #[serde(rename = "frameId")]
+    pub frame_id: Option<String>,
+    #[serde(rename = "frameChanged")]
+    pub frame_changed: bool,
+    #[serde(rename = "monotonicNs")]
+    pub monotonic_ns: u64,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WaitCondition {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>, // "exists" | "absent" | "enabled" | "disabled"
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(rename = "minSceneRevision", default)]
+    pub min_scene_revision: Option<u64>,
+    #[serde(rename = "afterFrameSeq", default)]
+    pub after_frame_seq: Option<u64>,
+    #[serde(rename = "operationId", default)]
+    pub operation_id: Option<String>,
+    #[serde(rename = "timeoutMs", default)]
+    pub timeout_ms: Option<u64>,
+}
+
 /// Abstracts host interaction routing so `DevRuntimeCore` drives either a live
 /// GPUI Window + Hermes VM bridge OR headless unit test harness cleanly (`P9` kernel trait).
 pub trait HostDriver: Send + Sync {
@@ -31,13 +121,21 @@ pub trait HostDriver: Send + Sync {
     fn focused_node(&self) -> Option<u64>;
     fn frame_id(&self) -> Option<String>;
     fn capture_frame_png(&self) -> Result<Vec<u8>, String>;
-    fn dispatch_ui_action(
+    fn dispatch_host_input(&self, _req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+        Err("UNSUPPORTED_CAPABILITY: host.input is not implemented by this host".into())
+    }
+    fn invoke_framework_action(
         &self,
-        target_id: Option<&str>,
-        point: Option<[f32; 2]>,
-        action: &str,
-        value: Option<&Value>,
-    ) -> Result<(u64, String, u64), String>;
+        _target_id: &str,
+        _action: &str,
+        _value: Option<&Value>,
+    ) -> Result<HostInputOutcome, String> {
+        Err("UNSUPPORTED_CAPABILITY: framework.invoke is not implemented by this host".into())
+    }
+    fn wait_for_host_change(&self, max_wait: std::time::Duration) -> bool {
+        std::thread::sleep(max_wait.min(std::time::Duration::from_millis(20)));
+        false
+    }
     fn trigger_hot_reload(&self) -> Result<u64, String>;
     fn target_descriptor(&self) -> crate::debugger::DebugTargetDescriptor;
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String>;

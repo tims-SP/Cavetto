@@ -210,19 +210,33 @@ export class CavettoTestSdkClient {
   observe() { return this.call("ui.observe", {}); }
   query(criteria: Record<string, unknown>) { return this.call("ui.query", criteria); }
   act(targetId: string, action = "click", value: unknown = undefined) {
-    return this.call("ui.act", { targetId, action, value });
+    return this.call("host.input", { targetId, action, value });
   }
   actTimed(targetId: string, action = "click", value: unknown = undefined) {
-    return this.callTimed("ui.act", { targetId, action, value });
+    return this.callTimed("host.input", { targetId, action, value });
   }
-  async waitForId(targetId: string, timeoutMs = 8000, pollMs = 50): Promise<RuntimeResponse> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const q = await this.query({ id: targetId });
-      if (q.ok && q.data?.matches?.length) return q;
-      await new Promise((r) => setTimeout(r, pollMs));
+  actAt(point: [number, number], action = "click", value: unknown = undefined) {
+    return this.call("host.input", { point, action, value });
+  }
+  invoke(targetId: string, action = "click", value: unknown = undefined) {
+    return this.call("framework.invoke", { targetId, action, value });
+  }
+  waitFor(cond: Record<string, unknown>) {
+    return this.call("ui.wait", cond);
+  }
+  async waitForId(targetId: string, timeoutMs = 8000, state = "exists"): Promise<RuntimeResponse> {
+    const res = await this.call("ui.wait", { id: targetId, state, timeoutMs });
+    if (!res.ok) {
+      throw new Error(res.error?.message || `Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
     }
-    throw new Error(`Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
+    const matched = (res.data as Record<string, unknown> | undefined)?.matched;
+    return {
+      ...res,
+      data: {
+        ...(res.data || {}),
+        matches: matched ? [matched] : [],
+      },
+    };
   }
   reloadApp() { return this.call("app.reload", {}); }
   trace(filter: Record<string, unknown> = {}) { return this.call("trace.query", filter); }

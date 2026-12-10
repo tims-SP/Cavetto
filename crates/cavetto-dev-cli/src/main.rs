@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ReadyTarget {
@@ -81,6 +81,19 @@ enum Cmd {
         allow_ambiguous: bool,
     },
     Act {
+        target_id: Option<String>,
+        #[arg(long, default_value = "click")]
+        action: String,
+        #[arg(long)]
+        value: Option<String>,
+        #[arg(long)]
+        point: Option<String>,
+        #[arg(long)]
+        anchor: Option<String>,
+        #[arg(long)]
+        offset: Option<String>,
+    },
+    Invoke {
         target_id: String,
         #[arg(long, default_value = "click")]
         action: String,
@@ -93,7 +106,13 @@ enum Cmd {
         #[arg(long)]
         text: Option<String>,
         #[arg(long)]
+        state: Option<String>,
+        #[arg(long)]
         ready: bool,
+        #[arg(long)]
+        min_scene_revision: Option<u64>,
+        #[arg(long)]
+        after_frame_seq: Option<u64>,
         #[arg(long, default_value_t = 8000)]
         timeout_ms: u64,
     },
@@ -507,13 +526,52 @@ fn run(cli: &Cli) -> Result<Value, String> {
             target_id,
             action,
             value,
+            point,
+            anchor,
+            offset,
+        } => {
+            let val = value
+                .as_deref()
+                .map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!(v)));
+            let parse_pair = |raw: &str, flag: &str| -> Result<[f32; 2], String> {
+                let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+                if parts.len() != 2 {
+                    return Err(format!("invalid --{flag} '{raw}', expected x,y"));
+                }
+                let x = parts[0]
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid --{flag} x '{}'", parts[0]))?;
+                let y = parts[1]
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid --{flag} y '{}'", parts[1]))?;
+                Ok([x, y])
+            };
+            let pt = point.as_deref().map(|p| parse_pair(p, "point")).transpose()?;
+            let off = offset.as_deref().map(|o| parse_pair(o, "offset")).transpose()?;
+            rpc(
+                cli,
+                "host.input",
+                json!({
+                    "targetId": target_id,
+                    "point": pt,
+                    "anchor": anchor.as_deref().unwrap_or("center"),
+                    "offset": off,
+                    "action": action,
+                    "value": val
+                }),
+            )
+        }
+        Cmd::Invoke {
+            target_id,
+            action,
+            value,
         } => {
             let val = value
                 .as_deref()
                 .map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!(v)));
             rpc(
                 cli,
-                "ui.act",
+                "framework.invoke",
                 json!({
                     "targetId": target_id,
                     "action": action,
@@ -524,73 +582,43 @@ fn run(cli: &Cli) -> Result<Value, String> {
         Cmd::Wait {
             id,
             text,
+            state,
             ready,
+            min_scene_revision,
+            after_frame_seq,
             timeout_ms,
         } => {
-            let start = Instant::now();
-            if *ready {
-                loop {
-                    if let Ok(obs) = rpc(cli, "ui.observe", json!({})) {
-                        let rev = obs["data"]["sceneRevision"].as_u64().unwrap_or(0);
-                        let nodes = obs["data"]["nodeCount"].as_u64().unwrap_or(0);
-                        if obs.get("ok").and_then(Value::as_bool) == Some(true) && rev >= 1 && nodes >= 1 {
-                            if let Some(target_id) = id.as_deref() {
-                                if let Ok(q) = rpc(cli, "ui.query", json!({ "id": target_id, "allow_ambiguous": true })) {
-                                    if let Some(el) = q["data"]["matches"].as_array().and_then(|a| a.first()) {
-                                        if el["bounds"]["width"].as_f64().unwrap_or(0.0) > 0.0 {
-                                            return Ok(json!({
-                                                "ok": true,
-                                                "ready": true,
-                                                "sceneRevision": rev,
-                                                "nodeCount": nodes,
-                                                "matched": el
-                                            }));
-                                        }
-                                    }
-                                }
-                            } else {
-                                return Ok(json!({
-                                    "ok": true,
-                                    "ready": true,
-                                    "sceneRevision": rev,
-                                    "nodeCount": nodes
-                                }));
-                            }
-                        }
-                    }
-                    if start.elapsed() >= Duration::from_millis(*timeout_ms) {
-                        return Err(format!("wait --ready timed out after {timeout_ms}ms"));
-                    }
-                    std::thread::sleep(Duration::from_millis(80));
-                }
+            if !*ready && id.is_none() && min_scene_revision.is_none() && after_frame_seq.is_none() {
+                return Err("wait requires --id <ID>, --ready, --min-scene-revision, or --after-frame-seq".to_string());
             }
-            let target_id = id
-                .as_deref()
-                .ok_or_else(|| "wait requires --id <ID> or --ready".to_string())?;
-            loop {
-                if let Ok(q) = rpc(cli, "ui.query", json!({ "id": target_id, "allow_ambiguous": true })) {
-                    let matched = q["data"]["matches"]
-                        .as_array()
-                        .and_then(|arr| arr.first())
-                        .cloned();
-                    if let Some(el) = matched {
-                        let ok = match text {
-                            Some(want) => {
-                                let name_hit = el["name"].as_str().is_some_and(|n| n.contains(want));
-                                let val_hit = el["value"].as_str().is_some_and(|v| v.contains(want));
-                                name_hit || val_hit
-                            }
-                            None => true,
-                        };
-                        if ok {
-                            break Ok(json!({ "ok": true, "matched": el }));
-                        }
-                    }
-                }
-                if start.elapsed() >= Duration::from_millis(*timeout_ms) {
-                    break Err(format!("wait timed out after {timeout_ms}ms for id='{target_id}'"));
-                }
-                std::thread::sleep(Duration::from_millis(50));
+            let res = rpc(
+                cli,
+                "ui.wait",
+                json!({
+                    "id": id,
+                    "text": text,
+                    "state": state,
+                    "ready": *ready,
+                    "minSceneRevision": min_scene_revision,
+                    "afterFrameSeq": after_frame_seq,
+                    "timeoutMs": timeout_ms,
+                }),
+            )?;
+            if res.get("ok").and_then(Value::as_bool) == Some(true) {
+                Ok(json!({
+                    "ok": true,
+                    "ready": res["data"]["ready"],
+                    "sceneRevision": res["data"]["sceneRevision"],
+                    "nodeCount": res["data"]["nodeCount"],
+                    "matched": res["data"]["matched"],
+                    "data": res["data"],
+                }))
+            } else {
+                let msg = res["error"]["message"]
+                    .as_str()
+                    .unwrap_or("wait timed out")
+                    .to_string();
+                Err(msg)
             }
         }
         Cmd::Capture { out } => {

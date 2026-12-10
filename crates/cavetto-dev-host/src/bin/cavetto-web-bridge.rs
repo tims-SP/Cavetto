@@ -3,6 +3,7 @@
 //! `NetworkGateway`, and `/runtime/v1/rpc` + `/mcp` (`cavetto-dev` CLI & MCP compatible).
 
 use clap::Parser;
+use cavetto_dev_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
 use cavetto_dev_runtime::{
     write_ready_descriptor, DevRuntimeCore, DebugTargetDescriptor, HostDriver, OperationStage,
     OperationTracker, RuntimeReadyDescriptor, SessionState, StageStatus,
@@ -78,6 +79,8 @@ struct SharedWebState {
     frame_seq: u64,
     generation: u64,
     telemetry_count: u64,
+    host_input_seq: u64,
+    started_at: Instant,
     pending_cmds: VecDeque<BridgeCmd>,
     cmd_results: BTreeMap<String, BridgeCmdResult>,
     browser_reports: Value,
@@ -99,6 +102,8 @@ impl Default for SharedWebState {
             frame_seq: 0,
             generation: 1,
             telemetry_count: 0,
+            host_input_seq: 0,
+            started_at: Instant::now(),
             pending_cmds: VecDeque::new(),
             cmd_results: BTreeMap::new(),
             browser_reports: Value::Null,
@@ -193,38 +198,170 @@ impl HostDriver for WebProxyHostDriver {
         NativeFrameCapture.capture_png()
     }
 
-    fn dispatch_ui_action(
+    fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+        let (scene, bounds, frame_before, rev_before) = {
+            let g = self.shared.0.lock();
+            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq, g.scene.revision())
+        };
+
+        let resolved_point: Option<[f32; 2]> = if let Some(ref tid) = req.target_id {
+            let matches: Vec<u64> = scene
+                .nodes()
+                .iter()
+                .filter_map(|(&id, node)| {
+                    let pub_id = cavetto_scene_mutation::contract::extract_public_id(&node.attrs);
+                    if pub_id.as_deref() == Some(tid.as_str()) {
+                        Some(id)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if matches.is_empty() {
+                return Err(format!("NODE_NOT_FOUND: id='{tid}'"));
+            }
+            if matches.len() > 1 && !req.allow_ambiguous {
+                return Err(format!(
+                    "AMBIGUOUS_LOCATOR: {} nodes match public id '{tid}'",
+                    matches.len()
+                ));
+            }
+            let nid = matches[0];
+            let b = bounds
+                .get(&nid)
+                .ok_or_else(|| format!("ELEMENT_NOT_LAID_OUT: id='{tid}' has no layout bounds"))?;
+            if b.width <= 0.0 || b.height <= 0.0 {
+                return Err(format!(
+                    "ELEMENT_NOT_LAID_OUT: id='{tid}' has non-positive bounds ({}x{})",
+                    b.width, b.height
+                ));
+            }
+            let (ax, ay) = match req.anchor {
+                InputAnchor::Center => (b.x + b.width * 0.5, b.y + b.height * 0.5),
+                InputAnchor::TopLeft => (b.x + 1.0, b.y + 1.0),
+                InputAnchor::Top => (b.x + b.width * 0.5, b.y + 1.0),
+                InputAnchor::TopRight => (b.x + b.width - 1.0, b.y + 1.0),
+                InputAnchor::Left => (b.x + 1.0, b.y + b.height * 0.5),
+                InputAnchor::Right => (b.x + b.width - 1.0, b.y + b.height * 0.5),
+                InputAnchor::BottomLeft => (b.x + 1.0, b.y + b.height - 1.0),
+                InputAnchor::Bottom => (b.x + b.width * 0.5, b.y + b.height - 1.0),
+                InputAnchor::BottomRight => (b.x + b.width - 1.0, b.y + b.height - 1.0),
+            };
+            let [ox, oy] = req.offset.unwrap_or([0.0, 0.0]);
+            Some([ax + ox, ay + oy])
+        } else {
+            req.point
+        };
+
+        let data = self.queue_and_wait(
+            "host_input",
+            json!({
+                "resolvedPoint": resolved_point,
+                "action": req.action,
+                "value": req.value,
+                "clickCount": req.click_count,
+                "modifiers": req.modifiers,
+                "scrollDelta": req.scroll_delta,
+                "requestedTarget": req.target_id,
+            }),
+            Duration::from_secs(8),
+        )?;
+
+        let listener_invoked = data
+            .get("listenerInvoked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let routed_node_id = data.get("routedNodeId").and_then(Value::as_u64);
+        let routed_public_id = data
+            .get("routedPublicId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let focus_from_js = data.get("focusNodeId").and_then(Value::as_u64);
+
+        let mut g = self.shared.0.lock();
+        g.host_input_seq += 1;
+        let seq = g.host_input_seq;
+        let rev_after = g.scene.revision();
+        let frame_after = g.frame_seq.max(
+            data.get("frameSeq")
+                .and_then(Value::as_u64)
+                .unwrap_or(g.frame_seq),
+        );
+        let monotonic_ns = g.started_at.elapsed().as_nanos() as u64;
+        let scene_committed = rev_after > rev_before;
+        let frame_changed = frame_after > frame_before;
+
+        Ok(HostInputOutcome {
+            route: "host_input".to_string(),
+            requested_target: req.target_id.clone(),
+            resolved_point,
+            routed_node_id,
+            routed_public_id,
+            event_dispatched: true,
+            listener_invoked,
+            focus_node_id: focus_from_js.or(g.focused_node),
+            framework_flushed: listener_invoked,
+            scene_committed,
+            scene_revision: rev_after,
+            frame_id: Some(format!("web-frame-{frame_after}")),
+            frame_changed,
+            monotonic_ns,
+            sequence: seq,
+        })
+    }
+
+    fn invoke_framework_action(
         &self,
-        target_id: Option<&str>,
-        point: Option<[f32; 2]>,
+        target_id: &str,
         action: &str,
         value: Option<&Value>,
-    ) -> Result<(u64, String, u64), String> {
-        let (scene, bounds, frame_before) = {
-            let g = self.shared.0.lock();
-            (g.scene.clone(), g.bounds_by_node.clone(), g.frame_seq)
+    ) -> Result<HostInputOutcome, String> {
+        let (scene, frame_before, rev_before, seq, monotonic_ns) = {
+            let mut g = self.shared.0.lock();
+            g.host_input_seq += 1;
+            let seq = g.host_input_seq;
+            (
+                g.scene.clone(),
+                g.frame_seq,
+                g.scene.revision(),
+                seq,
+                g.started_at.elapsed().as_nanos() as u64,
+            )
         };
 
-        let nid = if let Some(tid) = target_id {
-            scene
-                .find_by_public_id(tid)
-                .ok_or_else(|| format!("NODE_NOT_FOUND: id='{tid}'"))?
-        } else if let Some([x, y]) = point {
-            bounds
-                .iter()
-                .rev()
-                .find(|(_, b)| x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
-                .map(|(id, _)| *id)
-                .ok_or_else(|| format!("NODE_NOT_FOUND: no layout bounds at [{x}, {y}]"))?
-        } else {
-            return Err("ui.act requires targetId or point".into());
-        };
+        let mut matches: Vec<u64> = scene
+            .nodes()
+            .iter()
+            .filter_map(|(&id, node)| {
+                let pub_id = cavetto_scene_mutation::contract::extract_public_id(&node.attrs);
+                if pub_id.as_deref() == Some(target_id) {
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if matches.is_empty() {
+            return Err(format!("NODE_NOT_FOUND: id='{target_id}'"));
+        }
+        if matches.len() > 1 {
+            return Err(format!(
+                "AMBIGUOUS_LOCATOR: {} nodes match public id '{target_id}'",
+                matches.len()
+            ));
+        }
+        let nid = matches.remove(0);
 
         let ev_type = match action {
-            "type" | "input" => "input",
+            "click" => "click",
+            "input" | "type" => "input",
             "toggle" | "change" => "change",
             "dismiss" => "dismiss",
-            _ => "click",
+            other => {
+                return Err(format!(
+                    "INVALID_ARGUMENT: unsupported framework.invoke action '{other}'"
+                ))
+            }
         };
 
         let mut chain = Vec::new();
@@ -232,17 +369,17 @@ impl HostDriver for WebProxyHostDriver {
         let mut is_target = true;
         while let Some(cur) = cursor {
             if let Some(node) = scene.node(cur) {
-                if node.listeners.get(ev_type).is_some_and(|r| r.enabled) || (is_target && ev_type == "click") {
+                if node.listeners.get(ev_type).is_some_and(|r| r.enabled) || is_target {
                     chain.push(HostEvent {
-                        event_id: frame_before + 1,
+                        event_id: seq,
                         event_type: ev_type.to_string(),
                         target_node_id: cur,
                         public_id: cavetto_scene_mutation::contract::extract_public_id(&node.attrs),
                         window_id: "web-main".to_string(),
-                        scene_revision: scene.revision(),
+                        scene_revision: rev_before,
                         frame_id: Some(format!("web-frame-{frame_before}")),
                         phase: if is_target { EventPhase::Target } else { EventPhase::Bubble },
-                        point,
+                        point: None,
                         key: None,
                         modifiers: None,
                         text: value.and_then(|v| v.as_str().map(str::to_string)),
@@ -252,8 +389,8 @@ impl HostDriver for WebProxyHostDriver {
                         scroll_delta: None,
                         scroll_offset: None,
                         pointer_capture: false,
-                        sequence: frame_before + 1,
-                        timestamp_monotonic_ns: (frame_before + 1) * 1_000,
+                        sequence: seq,
+                        timestamp_monotonic_ns: monotonic_ns,
                     });
                 }
                 cursor = node.parent;
@@ -270,7 +407,46 @@ impl HostDriver for WebProxyHostDriver {
         )?;
 
         let g = self.shared.0.lock();
-        Ok((nid, format!("web-frame-{}", g.frame_seq), g.scene.revision()))
+        let rev_after = g.scene.revision();
+        let frame_after = g.frame_seq;
+        Ok(HostInputOutcome {
+            route: "framework_invoke".to_string(),
+            requested_target: Some(target_id.to_string()),
+            resolved_point: None,
+            routed_node_id: Some(nid),
+            routed_public_id: Some(target_id.to_string()),
+            event_dispatched: false,
+            listener_invoked: true,
+            focus_node_id: g.focused_node,
+            framework_flushed: true,
+            scene_committed: rev_after > rev_before,
+            scene_revision: rev_after,
+            frame_id: Some(format!("web-frame-{frame_after}")),
+            frame_changed: frame_after > frame_before,
+            monotonic_ns,
+            sequence: seq,
+        })
+    }
+
+    fn wait_for_host_change(&self, max_wait: Duration) -> bool {
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        let frame_before = g.frame_seq;
+        let rev_before = g.scene.revision();
+        let tel_before = g.telemetry_count;
+        let deadline = Instant::now() + max_wait;
+        while g.frame_seq == frame_before
+            && g.scene.revision() == rev_before
+            && g.telemetry_count == tel_before
+            && Instant::now() < deadline
+        {
+            if cv.wait_until(&mut g, deadline).timed_out() {
+                break;
+            }
+        }
+        g.frame_seq != frame_before
+            || g.scene.revision() != rev_before
+            || g.telemetry_count != tel_before
     }
 
     fn trigger_hot_reload(&self) -> Result<u64, String> {

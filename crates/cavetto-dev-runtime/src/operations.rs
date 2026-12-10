@@ -28,6 +28,7 @@ pub enum OperationStage {
 pub enum StageStatus {
     Pending,
     Complete,
+    NotRequired,
     Unsupported,
     Failed,
     TimedOut,
@@ -177,6 +178,7 @@ impl OperationTracker {
         );
         let event_name = match status {
             StageStatus::Complete => "operation.stage.completed",
+            StageStatus::NotRequired => "operation.stage.not_required",
             StageStatus::Unsupported => "operation.stage.unsupported",
             StageStatus::Failed => "operation.stage.failed",
             StageStatus::TimedOut => "operation.stage.timed_out",

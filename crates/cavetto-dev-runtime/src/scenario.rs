@@ -46,10 +46,16 @@ pub struct ScenarioAssertion {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScenarioStep {
-    pub action: String, // "click" | "input" | "type" | "toggle" | "change" | "dismiss" | "clock_mode" | "clock_advance" | "clock_step" | "trajectory" | "navigate"
+    pub action: String, // "click" | "double_click" | "input" | "type" | "toggle" | "change" | "dismiss" | "pointer_down" | "pointer_move" | "pointer_up" | "key_down" | "scroll" | "clock_mode" | "clock_advance" | "clock_step" | "trajectory" | "navigate"
     pub target_id: Option<String>,
     #[serde(default)]
     pub point: Option<[f32; 2]>,
+    #[serde(default)]
+    pub anchor: Option<crate::protocol::InputAnchor>,
+    #[serde(default)]
+    pub offset: Option<[f32; 2]>,
+    #[serde(default)]
+    pub route: Option<String>, // "host_input" (default) | "framework_invoke"
     #[serde(default)]
     pub value: Option<Value>,
 }
