@@ -16,7 +16,7 @@
 
 ## 1. Goal and execution rules
 
-The ten-stage DevTools research converges on one goal: enable an Agent to discover, diagnose, reproduce, repair and independently verify actual application defects, including sustained load, concurrent work and compound failures. Section 16 is the single execution roadmap; it replaces the previous overlapping workstream phase schedules. The Product Catalog remains the sole authority for feature status, dependencies, components and evidence.
+The ten-stage DevTools research converges on one goal: enable an Agent to discover, diagnose, reproduce, repair and independently verify actual application defects, including sustained load, concurrent work and compound failures. Sections 16–19 are the single execution roadmap, research decision trace, dependency/verification matrix and delivery rules; they replace the previous overlapping workstream schedules. The Product Catalog remains the sole authority for feature status, dependencies, components and evidence.
 
 Follow AGENTS.md: authorized development execution is open, third-party tools may assist or independently cross-check, native in-scope gaps should be fixed where useful, and resource budgets are configurable. Typed operations are useful for repeatable tests, not required for every exploratory script, state edit, hook or Mock. Keep production authorization and target isolation separate. Do not add duplicate engines or compatibility aliases.
 
@@ -132,7 +132,7 @@ Start R1.1–R1.5 as the first narrow regression batch, then R1.6–R1.10 by ind
 | R2.3 | Dynamic stateful dependency handlers, state mutation, custom observation, Motion/Presentation overrides and real teardown. |
 | R2.4 | Full reload with declared recovery state and independent regression; optional Solid module refresh only on need/proof. |
 
-Use FTR-DEV-004/005/006/009/010, FTR-TST-002/003 and FTR-FRM-001. Reuse actual Hermes/Host and existing Intervention.
+Use FTR-DEV-004, FTR-DEV-005, FTR-DEV-006, FTR-DEV-009, FTR-DEV-010, FTR-TST-002, FTR-TST-003 and FTR-FRM-001. Reuse actual Hermes/Host and existing Intervention.
 
 ### R3 — Long jobs, protocol and budgets
 
@@ -151,7 +151,7 @@ FTR-IFC-001/002/003/004, FTR-DEV-001/002/005/009. Do not reuse production Applic
 |---|---|
 | R4.1 | Stateful JS Fake/Mock, large fixtures, multiple fault rules, actual delay/order/cancel/match and cleanup at real call boundary. |
 | R4.2 | Open/closed/count/ramp/spike/soak workloads via local scripts or appropriate external generators; configurable budget rather than fixed 240 steps; actual throughput/drops/backpressure/overhead and stop. |
-| R4.3 | Reproduce a race and capacity/recovery defect under compound faults in L2, correlate first failure with actual execution and performance evidence. |
+| R4.3 | Exercise controlled race, saturation and recovery cases under compound faults in L2; prove detection using a known failing control and a corrected control. Record actual defects when discovered, otherwise report the tested envelope without inventing a defect. Correlate first failure with actual execution and performance evidence. |
 
 FTR-TST-001/002/003/006/007, FTR-DEV-009. A single controller lease does not imply serial application workload. Separate synthetic and real IO.
 
@@ -182,3 +182,85 @@ FTR-DEV-007/008, FTR-TST-005/007/008. External Agent chooses exploration; no emb
 Verify L0/L1 then L2 with smallest useful samples. L3/L4 follow available product needs, not mandatory full-app builds. Compare before/after same workload effort, calls, latency, correctness and evidence. Verify affected platform scope. Keep existing development HostDriver distinct from Framework Adapter, GUI Host and platform/GPU backend. Expose real supported capabilities and object/coordinate mappings; no lowest-common-denominator abstraction or speculative backend migration. No new Flutter/ImGui/LVGL implementation, complete graphical DevTools, specialist GPU/audio engine, whole-system simulator, arbitrary heap freeze or universal binary protocol absent demonstrated need.
 
 Remove replaced internal paths and update consumers/tests/catalog per clean-break rules. Stop when native development closed loop and representative gates pass; no new stages merely to continue. Current next action is R1.1: smallest failing SDK/Runtime contract test, correction, real verification. A blocked environment means explicit unverified status and recorded blocker, not a pass.
+
+## 17. Research-to-implementation decision trace
+
+The following decisions consolidate the ten research stages into the existing R1–R7 work. References to external products are mechanism comparisons, not proof of Cavetto support or a requirement to integrate their entire stack. No new research phase or duplicate feature catalog is implied.
+
+| Research | Mechanisms retained and decisions | Execution |
+|---|---|---|
+| 01 — Tool ecosystem (OpenWebF, Lynx, Native Shell, Avalonia, GammaRay) | Actual object relationships, source and render mapping, shared test semantics, conditional observation, developer-friendly discovery. External tools may assist; native capability gaps are independently verified. | R1.5–R1.7, R5.1–R5.3, R7 |
+| 02 — Agent efficiency | Generation-scoped stable refs distinct from revision/geometry; interactive/subtree/compact/delta views; actual hit validation; server-side waits, partial batch receipts and result recovery. | R1.6, R3.1–R3.4, R5.1 |
+| 03 — UI deep inspection | Source/owner/reactive/Scene/declared-resolved-effective style/actual layout/presentation/frame are projections over actual owners, not eight stored trees. Distinguish ancestor visibility, viewport, clip, occlusion, focus, paint/hit order and virtualized identity. | R1.6, R5.2 |
+| 04 — Runtime/business causality | Real monotonic clocks, task context propagation, dependency/permission/result provenance, network/state/UI correlation, selected observations and Evidence health. Keep production Task ownership separate. | R1.7–R1.10, R5.3–R5.4 |
+| 05 — Performance/resource diagnosis | Measure real CPU/wall/wait/frame stages, memory domains and object lifecycle; tiered capture and measured instrumentation overhead. Unavailable GPU presentation stays unavailable; no full profiling-engine rewrite. | R1.7, R4.2, R5.4 |
+| 06 — Live development | Open authorized live target JS, local/state/function edits, hooks, Mock/Fake and visual experimentation; real effects, truthful rollback/revoke, exact artifact activation, optional proven HMR. | R1.5, R1.8–R1.9, R2 |
+| 07 — Failure exploration | Stateful Fake, open/closed arrival load, compound faults, async order perturbation, independent invariants, shrinking, first-failure evidence and durable tests. | R1.1–R1.4, R3, R4, R6 |
+| 08 — Protocol/backends | JSON control, binary/paged artifact data, shared operation contract, capability discovery, request dedup/result lookup, configurable long jobs; no speculative renderer migration. | R1.5, R3, R5, R7 |
+| 09 — Composite applications | Settings/UI Kit first, file/AI-stream minimum slices, then actual media/editor/ecosystem needs. Production input, networking and virtualization stay with their owners. | L0–L4, R7 |
+| 10 — Convergence | One roadmap, actual evidence, remove obsolete internal paths, retain tested capability and stop when acceptance is satisfied. | R0–R7 |
+
+External tools remain available for investigation, implementation, benchmarking and cross-checking. Tool choice is not an acceptance criterion; an external pass is not proof of native Dev-CLI behavior. There is no requirement to build a native clone of a specialist tool.
+
+## 18. Dependency and verification matrix
+
+Dependencies here are execution prerequisites, not new catalog Feature edges. Complete the smallest relevant prerequisite slice; do not block an unrelated repair on an entire phase. Current source findings must be rechecked; earlier research used older commits. The two SDK implementations still contain step-end calls without runId and with status rather than passed at baseline 5e723ad, but executable reproduction is still required.
+
+### 18.1 First repair batch
+
+| Task | Primary source entry (relative to repository root) | Existing verification entry and necessary negative control |
+|---|---|---|
+| R1.1 | `packages/cavetto-test-sdk/src/index.ts`, `packages/cavetto-test-sdk/index.mjs`, `crates/cavetto-dev-runtime/src/lib.rs`, `crates/cavetto-dev-runtime/src/test_run.rs` | `tests/ts/run-contract-and-parity.ts`, `tests/ts/run-live-intervention-and-replay-e2e.ts`, `crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs`: failing step, missing required ID/outcome, rejected step RPC and successful step. Verify actual Runtime evidence rather than only SDK return value. |
+| R1.2 | `crates/cavetto-dev-runtime/src/scenario.rs`, `crates/cavetto-dev-runtime/src/lib.rs` | `tools/e2e/run-sdk-and-replay.mjs`: unknown action with otherwise passing assertions, failed action, missing committed evidence, positive independent assertion. |
+| R1.3 | `crates/cavetto-dev-runtime/src/coverage.rs`, `crates/cavetto-evidence-store/src/store.rs` | Runtime/Coverage unit and existing live intervention suite: nonexistent/mismatched/failed/uncommitted evidence, then qualifying passing evidence. |
+| R1.4 | `crates/cavetto-dev-host/src/replay_target.rs`, `crates/cavetto-dev-runtime/src/recording.rs` | `tests/ts/run-live-intervention-and-replay-e2e.ts` and real target E2E: deliberately alter recorded expected observation; independent actual result must not follow copied expectation. Unsupported input cannot yield strict verified replay. |
+| R1.5 | `crates/cavetto-dev-runtime/src/protocol.rs`, actual Native/Web HostDriver implementations | Runtime unit and SDK/MCP integration: minimal driver lacking capability rejects; real implemented path has positive effect; simulated test driver explicitly declares its behavior. |
+
+R1.1–R1.5 may be independent changes where source ownership permits; use R1.1 first to make subsequent test-step evidence reliable. R1.4 depends on actual observation and supported replay boundaries for the positive strict-replay claim; a narrow false-success repair must not wait for complete R6 replay.
+
+### 18.2 Remaining implementation gates
+
+| Task group | Essential prerequisites | Primary acceptance evidence |
+|---|---|---|
+| R1.6–R1.7 | Relevant R1.5 defaults and actual input/observation paths | Existing Xvfb Native and Web Chrome E2E; intentional overlap/miss/no-op/no-new-frame, two concurrent causal operations, correct trace filter and sample association |
+| R1.8–R1.10 | Relevant actual owner paths and reliable failure receipts | Existing live intervention, Redux and Native/Web tests; CAS conflict, delayed/rejected revoke, expiry, digest mismatch, failed reload, actual timer cancellation and explicit evidence loss |
+| R2.1–R2.3 | Relevant R1.5/R1.8/R1.10 truthfulness; R3.3 for large scripts only | Actual target eval, observable state/function/Hook/Fake effects and cleanup without new Provider registration; distinguish unsupported engine behavior from policy |
+| R2.4 | R1.9 | Exact full reload and declared state restoration; module refresh only if independently proven and useful |
+| R3.1–R3.3 | R1.1/R1.5 and truthful operation identity | Shared schema/client parity, duplicate and conflicting requests, job exceeding transport timeout, reconnect, actual terminal result, artifact digest and adjustable budgets |
+| R3.4 | R3.1–R3.2 and R1.6 for GUI batches | Same workload individual vs batch/local execution; actual latency, bytes, calls and partial results; no silent retry |
+| R4.1–R4.3 | R2 dynamic execution, R3 budgets/job control; minimum R5 observation needed to diagnose actual workload | Fixed-count and open/closed load, compound faults, measured generator/target throughput and first-failure/recovery evidence; no requirement to manufacture unknown defects |
+| R5.1–R5.4 | R1.6–R1.7 for actual UI/trace; R4 representative load for overhead | Same-frame geometry/raw+annotated capture, stale/ambiguous refs, trace of actual async/resource ownership, real measured overhead and missing-metric handling |
+| R6.1–R6.4 | R1.1–R1.4, R2/R4 relevant intervention and workload, R5 relevant diagnostics | Known control failure detected, captured order/seed, independently reproduced same defect, smaller durable regression, qualified Coverage; targeted mutation/fuzz only if useful |
+| R7 | Relevant gates above, actual target availability | L0/L1/L2 closed loop, before/after workload comparison, affected Native/Web/six-platform verification and explicit unverified capabilities |
+
+R4/R5 are iterative: add the minimum necessary observation before a workload, then deepen only when its actual results warrant it. Do not build every advanced diagnostic before running useful stress tests.
+
+### 18.3 Verification commands and baseline policy
+
+Use the existing repository commands relevant to each change; these are test entry points, not assertions of a passing run:
+
+~~~bash
+python3 tools/docs_catalog.py --generate  # when catalog changes
+python3 tools/docs_catalog.py --check
+python3 -m unittest discover -s tools/tests -v
+npm run test:protocol
+npm run test:ts
+npm run test:redux
+cargo test --manifest-path crates/cavetto-dev-runtime/Cargo.toml
+cargo test --manifest-path crates/cavetto-test-sdk/Cargo.toml
+~~~
+
+Use the actual invocation and platform prerequisites in `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-uikit-cli-suite.py`, `tools/e2e/run-sdk-and-replay.mjs` and affected platform scripts. Do not invent runner flags; read the owning suite before use. A mock/contract test is not an actual Host test; documentation CI does not establish runtime correctness. Existing property/mutation/fuzz tools are optional for the defects they can actually expose.
+
+For workload comparisons capture workload definition, seed, target/build/profile, actual clock domain, warm-up/sample count, offered/start/complete/error/cancel/drop counts, elapsed time, p50/p95/p99 where supported, queues, resource trends, capture loss and generator/diagnostic overhead. Report unavailable values rather than imputing. Numerical workload sizes are test inputs chosen for the target, not product-wide performance promises. Establish limits from measurements, not predetermined universal throughput thresholds.
+
+## 19. Delivery, scope and stop rules
+
+- Use small independently verifiable PRs, starting with R1.1–R1.5; a planning PR does not implement a runtime repair. Each implementation PR references the owning Feature IDs and roadmap task(s), shows reproduced defect or demonstrated requirement, changed behavior, actual tests, evidence and remaining gaps.
+- Retain historical catalog evidence; do not infer regression or expand verified scope from source review alone. Update the existing catalog and regenerate its view when a feature changes or actual evidence changes. Never hand-edit the generated catalog.
+- Keep actual Host input, direct JS/semantic operations, actual external IO, synthetic dependency results, strict replay and branch experiments explicitly labeled; all remain useful tools.
+- Configuration defaults are not capability ceilings. Avoid mandatory app-level registration for authorized development experiments. Preserve real engine/platform limits, owner-thread semantics, production boundaries and honest unsupported results.
+- Product-side networking, complete text editing/IME, virtualization and cross-app Task/Resource/Surface follow their own Feature owners and actual demand. A DevTools PR must not become a requirement to build all these subsystems. No future GUI backend adapter, second runtime, full heap freeze, full visual DevTools or specialist profiler until demonstrated need.
+- A task is done when the stated outcome is independently verified, not when a command exists. When existing behavior passes, retain it. When an actual blocker prevents verification, record the exact blocker and remaining test. Do not create more tasks merely to keep implementation moving.
+
+The current implementation entry is R1.1, followed by the narrow R1.2–R1.5 repairs. The ten research stages are closed; additional focused investigation is allowed only when an implementation question or failed experiment requires it.

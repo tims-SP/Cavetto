@@ -19,7 +19,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 
 | Document | Authority & Role | Implementation Status |
 |---|---|---|
-| [`DEVTOOLS_ARCHITECTURE.md`](DEVTOOLS_ARCHITECTURE.md) | Top-level architecture for the four-framework runtime and Agent-driven GUI development | Accepted design direction; implementation tracked separately |
+| [`DEVTOOLS_ARCHITECTURE.md`](DEVTOOLS_ARCHITECTURE.md) | Top-level architecture for the Solid 2.0 runtime and Agent-driven GUI development | Accepted design direction; implementation tracked separately |
 | [`CAVETTO_RUNTIME_EVAL_DESIGN.md`](CAVETTO_RUNTIME_EVAL_DESIGN.md) | Frozen Cavetto Runtime `eval_source` + Full Hermes VM execution boundary across Native (`HermesBridge`) and Web (`hermes.wasm`), with isolated worker shims and resource limits | Frozen Runtime boundary; Native & Web WASM interfaces updated, CI Full-VM re-baselining pending |
 | [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md) | Unified DevTools control plane integrating target/application lifecycle, UI, inspection, debugging, Motion, Test Control, Scenario, Trace, Evidence, Recording/Replay and Coverage | Accepted integration architecture; implementation and verification remain tracked by product catalog |
 | [`BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md`](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) | Product direction for first-party foundation applications, reusable implementations, provider-exposed capabilities, and internal application composition | Planning and architecture; implementation tracked separately |
@@ -35,13 +35,13 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 | [`GPUI_UPSTREAM_INTEGRATION_PLAN.md`](GPUI_UPSTREAM_INTEGRATION_PLAN.md) | Canonical Zed GPUI source pin, patch preparation policy, selective GPUI-CE/Sonora import rules, and compositor/transform/blur implementation sequence | Accepted planning baseline; G0/G1 tooling and audits not implemented |
 | [`GUI_CONTRACT_SPEC.md`](GUI_CONTRACT_SPEC.md) | Semantic UI projection and boundary with Development Runtime | Proposed contract |
 | [`DEV_RUNTIME_DESIGN.md`](DEV_RUNTIME_DESIGN.md) | Runtime services, Inspection, Debug Providers, Runtime Intervention, Application Update, Test Control, Test Run/Step, Trace, Scenario, Recording/Replay and Coverage | Accepted Runtime architecture; capability implementation tracked by product catalog |
-| [`LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md`](LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md) | Live application debugging, Provider/Store editing, scoped Fixture/Mock/Fake/Fault interventions, Artifact reload, framework module HMR and update recovery | Accepted design; implementation not started |
+| [`LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md`](LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md) | Live application debugging, Provider/Store editing, scoped Fixture/Mock/Fake/Fault interventions, Artifact reload, framework module HMR and update recovery | Accepted design; implementation and verification tracked by product catalog |
 | [`DEBUG_FIRST_TESTING_STANDARD.md`](DEBUG_FIRST_TESTING_STANDARD.md) | Normative rule for source-controlled, inspectable, reproducible tests with Test Run/Step evidence and first-failure preservation | Accepted repository-wide test standard; Test Run/Step runtime support tracked separately |
 | [`RUNTIME_EVIDENCE_EVENT_CATALOG.md`](RUNTIME_EVIDENCE_EVENT_CATALOG.md) | Typed Span/Event/Log/Observation catalog | Design contract |
 | [`PERSISTENT_EVIDENCE_STORE_DESIGN.md`](PERSISTENT_EVIDENCE_STORE_DESIGN.md) | Local SQLite evidence store, content-addressed artifacts, and Recording segment/replay metadata persistence | Accepted storage contract |
 | [`REMOTE_DEBUGGING_DESIGN.md`](REMOTE_DEBUGGING_DESIGN.md) | Interactive pause controller, unified Session lease and MCP Streamable HTTP transport | Proposed design |
-| [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md) | Determinism boundary, Recording journal, fresh-VM Replay, logical time-travel cursors, divergence and branch replay | Accepted design; implementation not started |
-| [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md) | Coverage Ledger, first-party Redux Toolkit adapter, property/model testing, mutation and combinatorial testing, Agent-guided gap closure | Accepted design; implementation not started |
+| [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md) | Determinism boundary, Recording journal, fresh-VM Replay, logical time-travel cursors, divergence and branch replay | Accepted design; implementation and verification tracked by product catalog |
+| [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md) | Coverage Ledger, first-party Redux Toolkit adapter, property/model testing, mutation and combinatorial testing, Agent-guided gap closure | Accepted design; implementation and verification tracked by product catalog |
 
 ## 3. Execution Plans, Iteration Guides & Acceptance Status
 
@@ -49,7 +49,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 |---|---|
 | [`EXECUTION_STATUS.md`](EXECUTION_STATUS.md) | Verified six-platform benchmark and packaging baseline |
 | [`ACCEPTANCE.md`](ACCEPTANCE.md) | G1–G5 acceptance gates and verification boundaries |
-| [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](DEVTOOLS_IMPLEMENTATION_PLAN.md) | Master implementation and acceptance plan |
+| [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](DEVTOOLS_IMPLEMENTATION_PLAN.md) | Single R0–R7 implementation roadmap, research decisions, dependency/verification matrix and acceptance gates |
 | [`SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md`](SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md) | Ordered plan for one first-party Solid framework, Solid 2.0 / Universal compatibility proof, UI Kit and DevTools migration, framework removal, and six-platform acceptance |
 | [`GUI_TESTING_DEBUGGING_ITERATION_PLAN.md`](GUI_TESTING_DEBUGGING_ITERATION_PLAN.md) | Accepted testing, debugging, and iteration sequence |
 | [`ITERATIVE_TESTING_AND_DEBUGGING.md`](ITERATIVE_TESTING_AND_DEBUGGING.md) | Developer/Agent CLI workflow for exploration, debugging, recording, replay, coverage gaps and regression |

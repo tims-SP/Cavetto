@@ -585,7 +585,7 @@ The Persistent Evidence Store scope is Project + Target Environment, not a Runti
 - Development Runtime is disabled in Release by default.
 - Native control endpoint is loopback-only and authenticated with a per-session secret.
 - Read, action, pause/resume, fixture, mock, hook and lifecycle permissions are distinct.
-- Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
+- Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse existing Development Operation/Test Run/Scenario boundaries for development long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Application Tasks remain provider-owned; follow [Application Task & Event Design](./APPLICATION_TASK_EVENT_DESIGN.md) for production task ownership. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 - Sensitive values are redacted before leaving providers.
 - Debug handles are generation-scoped.
 - Authorized development JavaScript evaluation and live mutation are available only under the explicit development control authorization; no arbitrary Rust execution or OS shell/filesystem access is implied.
@@ -791,7 +791,7 @@ Hermes local/closure variable writes are an experimental capability. Existing sc
 
 Fixture, Stub, Fake, Mock, Spy and Fault Injection are available both to an interactive Development Session and to a Test Run. Every activation and use records actor, origin, target port, scope, configuration digest, expiry and result. These interventions never count as ordinary user actions or real external service responses.
 
-Use the workload and compound-failure contract in [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
+Use the workload and compound-failure contract in [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse existing Development Operation/Test Run/Scenario boundaries for development long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Application Tasks remain provider-owned; follow [Application Task & Event Design](./APPLICATION_TASK_EVENT_DESIGN.md) for production task ownership. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 
 ### 21.2 Application Update
 

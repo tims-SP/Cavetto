@@ -133,7 +133,7 @@ Fixture data should be schema-validated and bounded. Large fixture assets are co
 
 ### 5.3.1 Stress and performance exploration
 
-Test Control also drives load, stress, soak and compound-failure exploration under [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Dynamic JS handlers, stateful Fake/Mock, large fixtures, multiple fault rules and concurrent workloads share the Development Session. Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
+Test Control also drives load, stress, soak and compound-failure exploration under [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Dynamic JS handlers, stateful Fake/Mock, large fixtures, multiple fault rules and concurrent workloads share the Development Session. Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse existing Development Operation/Test Run/Scenario boundaries for development long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Application Tasks remain provider-owned; follow [Application Task & Event Design](./APPLICATION_TASK_EVENT_DESIGN.md) for production task ownership. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 
 ### 5.4 Intervention lifecycle and provenance
 
