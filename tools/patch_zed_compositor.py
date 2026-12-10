@@ -26,7 +26,7 @@ MARKER = "cavetto_compositor_v1"
 
 
 def replace_once(src: str, old: str, new: str, label: str) -> str:
-    if new in src:
+    if new and new in src:
         return src
     if old not in src:
         raise ValueError(f"Anchor not found for {label}")
