@@ -4,13 +4,13 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the Cavetto Dev Runtime service used by Cavetto DevTools: Live Development Sessions, App Generation/Code Revision identity, Observer/Controller/Owner lease governance, bounded inspection, framework/application Debug Providers, Hermes scope debugging where supported, typed Runtime Interventions, application Artifact updates, deterministic Recording/Replay and Coverage queries. First-party Redux state observation/edit dispatch is an adapter into these services. Test Runs attach to a Development Session rather than owning another Runtime. The Motion Engine itself belongs to Cavetto Runtime, not Dev Runtime.
+Owns the shared Dev Runtime: Live Sessions, identities and leases, object/framework/application inspection, Hermes debugging, authorized target JavaScript execution and live mutation, typed and dynamic interventions, Artifact updates, Recording/Replay, diagnostics and Coverage. Test Runs attach to the same Runtime. Motion execution belongs to Cavetto Runtime.
 
 ## 2. Explicit Non-Goals
 
-- Does **not** expose arbitrary JS/Rust code evaluation, arbitrary heap serialization, arbitrary heap mutation, or generic state setters.
+- Does not expose development execution to ordinary production or unauthorized clients. Authorized target JavaScript and live state edits are product capabilities; raw native pointers, unrelated OS resources and other applications are not implied.
 - Does **not** promise writable Hermes locals or arbitrary live function replacement; those require exact pinned-engine feasibility proof.
-- Does **not** integrate third-party DevTools (browser DevTools, CDP, browser inspector servers).
+- Does not require third-party tools to substitute for in-scope Dev-CLI capabilities. Independent tools and justified optional integrations are allowed.
 - Does **not** claim active local-variable visibility for a VM/HBC build or target whose debugger capability has not been verified.
 
 ## 3. Capabilities
@@ -32,16 +32,16 @@ Owns the Cavetto Dev Runtime service used by Cavetto DevTools: Live Development 
 - `FTR-DEV-005`: Pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` scope inspection, pause/step control, and source mapping (`D0`, `D8`, `RD0–RD5`).
 
 ### Live Development & Runtime Intervention
-- `FTR-DEV-009`: Live Session debugging and typed Runtime Intervention, including Provider-declared edits, Store Action dispatch, live Session-scoped Fixture/Dependency overrides, and L4 paused-frame local-variable inspection/mutation under pause, generation, and code-revision locks (verified on `scope-debug` Native and Hermes WASM Worker builds).
+- `FTR-DEV-009`: Authorized live target JS execution, state/variable edits, temporary functions/hooks, dynamic dependency interventions, Provider/Store operations and actual receipts; consult the catalog for verified scope.
 
 ### Application Update Protocol
 - `FTR-DEV-010`: Immutable Artifact identity, reliable Full Reload, framework-specific Refresh/Module HMR transactions, Code/Module Revision tracking and safe recovery.
 
 ### Deterministic Recording & Time Travel
-- `FTR-DEV-007`: Deterministic Recording, Replay Target orchestration, logical historical cursors, first-divergence reporting and Branch Replay (planned; see the Recording/Replay design).
+- `FTR-DEV-007`: Recording, strict Replay, logical historical cursors and exploratory branch execution with intervention provenance; see catalog evidence.
 
 ### First-Party Application State Adapter
-- `FTR-DEV-008`: First-party Redux Toolkit state-observation adapter for bounded Action/State/effect evidence and replay checkpoints (planned; no Runtime dependency on Redux).
+- `FTR-DEV-008`: First-party Redux Toolkit Action/State/effect observation and replay checkpoints; Redux is not a Runtime dependency.
 
 ## 4. Authoritative Contracts & References
 

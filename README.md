@@ -32,7 +32,7 @@ See [the iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUG
 
 ## Cavetto DevTools & Dev Runtime
 
-Cavetto DevTools extends Cavetto Runtime with self-owned inspection, debugging, Test Control and Scenario capabilities. It does not depend on third-party DevTools, CDP or browser automation products.
+Cavetto DevTools extends Cavetto Runtime with project-owned inspection, debugging, Test Control and Scenario capabilities. Independent third-party tools are welcome for diagnosis, research, development and verification; their success does not establish native Dev-CLI acceptance. See [AGENTS.md](AGENTS.md).
 
 - [Iterative testing and debugging guide](docs/ITERATIVE_TESTING_AND_DEBUGGING.md)
 - [Accepted GUI testing, debugging and iteration plan](docs/GUI_TESTING_DEBUGGING_ITERATION_PLAN.md)

@@ -38,11 +38,11 @@ The runtime is deterministic infrastructure, not an LLM, planner or autonomous A
 9. An explicitly enabled, authenticated Development Session grants its authorized Controller/Owner full target-application JavaScript execution (including host eval_source and paused-frame evaluation), variable/state mutation, temporary function/code changes, and diagnostic experiments supported by the actual engine. Do not require every experiment to be pre-registered or typed at the application level. Keep the transport, target/session authorization, owner-thread execution, resource accounting, provenance and honest results explicit. This is a trusted development-only capability, not a production application API, not an Observer capability, and not authorization for another app or unrelated OS resources. Ordinary application execution remains HBC-first; the isolated EvalWorker remains isolated. Raw native pointer access, arbitrary Rust closure invocation and unrelated OS shell/filesystem control are outside this authorization.
 10. Deterministic Replay is capability- and evidence-gated. Missing inputs, capture loss, incompatible artifact identity or unsupported native boundaries must prevent a complete-replay claim.
 
-### Explicit exclusions
+### Tooling and architectural scope
 
-This project will implement its own inspection, diagnostics, debugging and test-control runtime. It will not integrate or depend on third-party framework DevTools, browser DevTools, CDP, Playwright, Appium, WebDriver or Selenium. This includes Vue DevTools, React DevTools, Solid DevTools and Svelte DevTools.
+Cavetto owns its shared inspection, diagnostics, debugging and test-control runtime. External developer tools are allowed under AGENTS.md; independently verify native in-scope capabilities.
 
-External tools and projects may be studied for concepts or public implementation details, but they are not runtime dependencies, product components or required development services. Do not add an adapter or bridge to one of those tools as a substitute for the project's own implementation.
+Do not build a parallel engine or adopt dependencies merely to bypass missing native capabilities; justified specialist integrations are permitted.
 
 ## 3. System architecture
 
@@ -417,13 +417,13 @@ Supported patterns:
 | Spy | Record calls, arguments, order and results |
 | Fault Injection | Introduce bounded delay, timeout, disconnect or error |
 
-The application exposes typed dependency ports or registered providers. The Test Runtime selects an approved implementation/profile; it does not intercept arbitrary functions.
+Typed ports and registered providers are reusable test boundaries, not prerequisites for authorized development JavaScript. Dynamic dependency handlers, stateful Fake/Mock, temporary function replacements and compound faults are allowed; record actual effects and preserve Host Capability authorization.
 
 Every mock records target, profile, scope, call count, arguments subject to redaction, result and origin. Mock configuration is isolated by session/scenario and reset according to lifecycle policy.
 
 ### 7.3 Hook
 
-Only pre-registered, typed hooks are controllable.
+Registered typed hooks are the repeatable path, not a prerequisite for temporary development hooks.
 
 | Hook family | Purpose |
 |---|---|
@@ -449,11 +449,11 @@ Three entry modes must remain distinct:
 
 Test Entry must never be reported as a User Navigation E2E test.
 
-### 7.5 No generic business-state setter
+### 7.5 Development state mutation and behavior evidence
 
-There is no generic state.set operation that lets an Agent write application state as a shortcut for exercising behavior.
+Authorized development execution may inspect and directly mutate application state and objects. Prefer Provider/Store/Fixture operations for repeatable tests where useful, not as a mandatory prerequisite.
 
-Use Fixture to prepare initial state, real UI actions to trigger behavior, and Inspect/Watch/Assertions to verify outcomes. A future debugger-only edit capability, if needed, must be a separate opt-in operation, clearly marked as intervention, and never accepted as proof of normal user behavior.
+Use independent preconditions and the actual path for ordinary behavior assertions. Direct mutation is an intervention, not ordinary behavior. Reuse existing execution and intervention boundaries; no particular setter RPC is mandated.
 
 ## 8. Shared Test Control API and access adapters
 
@@ -585,7 +585,7 @@ The Persistent Evidence Store scope is Project + Target Environment, not a Runti
 - Development Runtime is disabled in Release by default.
 - Native control endpoint is loopback-only and authenticated with a per-session secret.
 - Read, action, pause/resume, fixture, mock, hook and lifecycle permissions are distinct.
-- Operations have deadlines, cancellation and bounded request/response sizes.
+- Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 - Sensitive values are redacted before leaving providers.
 - Debug handles are generation-scoped.
 - Authorized development JavaScript evaluation and live mutation are available only under the explicit development control authorization; no arbitrary Rust execution or OS shell/filesystem access is implied.
@@ -791,7 +791,7 @@ Hermes local/closure variable writes are an experimental capability. Existing sc
 
 Fixture, Stub, Fake, Mock, Spy and Fault Injection are available both to an interactive Development Session and to a Test Run. Every activation and use records actor, origin, target port, scope, configuration digest, expiry and result. These interventions never count as ordinary user actions or real external service responses.
 
-**Test Control is also a load/stress/soak and fault-combination facility.** Reuse Fixture, Stub, Mock, Fake, Spy, Fault Injection, Clock/Scheduler Control, real Host input, Scenario and Test SDK to generate high-volume data and operations, concurrent requests, bursts, sustained load, resource pressure and complex interleaved failures/recovery. Drive the actual system under test; keep dependency substitutions explicit and separately measure workload-generator overhead. Increase load until a declared capacity/latency/resource/error/recovery limit is observed, not merely until a fixed script passes. Preserve seeds, workload profile, actual offered and completed throughput, concurrency, latency distributions, frame/jank metrics, memory/resource trends, queue/backpressure, dropped evidence and first-failure Trace/Recording/artifacts. Correlate the first failure with the real operation/task/state/frame and retain a minimized durable regression when possible. Report synthetic-dependency and real-service measurements separately; never claim a fake dependency measures real service or physical display performance. Use configurable budgets, cancellation and isolated test data; no uncontrolled load on external services.
+Use the workload and compound-failure contract in [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 
 ### 21.2 Application Update
 

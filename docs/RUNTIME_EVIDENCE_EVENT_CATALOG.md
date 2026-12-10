@@ -313,7 +313,7 @@ Configuration events:
 - `test_control.hook.disabled`
 - `test_control.hook.unregistered`
 
-Actual execution is a `hook_invocation` Span with hook ID/version, bounded parameter summary, result and effect references. Only pre-registered typed Hooks are controllable; arbitrary Agent-supplied code execution is excluded.
+Actual execution is a hook_invocation Span with hook identity/version, parameter summary, result and effect references. Registered and authorized dynamic hooks share this evidence boundary, including source/configuration digest and actual outcome.
 
 ## 7. Logs and Observations
 
@@ -343,7 +343,7 @@ Capture Policy may be set to `off` for a category, in which case no record is em
 
 The Envelope's `capture.level` therefore excludes `off`; a record cannot claim to have been captured under an off policy.
 
-Every record references `policy_id` and level. Span capture decisions are made at Span start; do not persist only one side of a sampled Span. Filtering uses registered structured fields and identifiers, not arbitrary Agent-supplied regex or executable predicates.
+Every record references policy_id and level. Span capture decisions are made at start; do not persist only one side of sampled spans. Structured filters are default; authorized custom diagnostic predicates/regex may run with scope, configurable budget and provenance. Report filter failures and drops; read-only inspection must not execute code implicitly.
 
 ### 8.2 Persistence classes
 

@@ -38,7 +38,7 @@ Provide a deterministic, thread-affine, in-process **Full Hermes VM** lifecycle 
 ## 6. Failure Semantics & Constraints
 
 - **Panic Containment**: `apply_mutation_batch` wraps callback execution in `catch_unwind(AssertUnwindSafe(...))` across the C++ FFI boundary, storing errors in `MutationState::error` and returning non-zero status codes (`1` for application/JSON error, `2` for Rust panic).
-- **In-JS `eval()` Policy**: Runtime `eval()` / `new Function()` defaults to disabled (`withEnableEval(false)`) globally and may only be opted in per isolated `EvalRuntime` / Web eval worker instance; host-side `eval_source()` is always available via Full Hermes VM.
+- **In-JS `eval()` Policy**: Ordinary application execution defaults to disabled. Isolated EvalWorker may enable it explicitly; authorized development SceneRuntime host-side eval_source is permitted. Development-only JS-internal eval opt-in may be supported where needed and verified. Production defaults and isolated binding separation remain unchanged.
 - **Honest Timeout Semantics**: Native `EvalWorker` enforces a soft wall-clock timeout by returning `eval_timeout` and detaching/replacing the stuck worker; Web `cavetto-hermes-eval-worker.js` supports hard termination via `worker.terminate()`.
 - **Debugger Feature Gating**: `HERMES_ENABLE_DEBUGGER` remains gated on `scope-debug` (`FTR-DEV-005`) / Web `--enable-debugger`, independent of Full VM compiler support.
 

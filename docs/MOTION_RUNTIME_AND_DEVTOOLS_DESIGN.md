@@ -886,6 +886,10 @@ Publish typed events such as:
 
 Do not send one RPC or Hermes callback per frame. Use lifecycle events, bounded Runtime-owned sample buffers, explicit sample requests, test-configured sampling schedules, and event/cursor subscriptions. Record sampling interval, dropped samples, and buffer overflow. Never present sparse samples as a complete per-frame trace.
 
+### 8.1 Development-only Motion and Presentation interventions
+
+Authorized development execution may temporarily override Motion parameters, effective visual attributes and test signals in the actual Runtime/Host, including custom diagnostic scripts and stress trajectories. Reuse existing Motion/Presentation ownership and receipts; identify original, effective and measured values, scope and revoke outcome. No second scheduler or mirror renderer. Normal production frame evaluation remains Rust-owned; experimental JS and its cost are distinguished from production behavior and performance.
+
 ## 9. Time control, replay, and test modes
 
 Use one Runtime clock abstraction. Do not create an independent Motion-only clock service.
@@ -926,7 +930,7 @@ Replay passes through actual Cavetto Host input, hit-testing, event bridge, fram
 
 Determinism covers only controls the Runtime owns. Do not promise control over OS window management, system-reserved gestures, GPU driver scheduling, display refresh, external processes, physical-device event timing, or real presentation latency.
 
-Virtual time must never be used to report real rendering performance.
+Virtual time measures controlled logical behavior, not physical presentation or real application throughput. Wall-clock execution costs under virtual control may be measured and labeled separately from real-clock profiling. Configurable load duration, rate, concurrency and resource budgets support both modes.
 
 ## 10. Motion Evaluation and diagnostics
 

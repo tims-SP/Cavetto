@@ -251,7 +251,7 @@ Remote debugging grants powerful access to live application state. The remote pe
 | Role | Permissions |
 |---|---|
 | `observer` | Read status, logs, copied snapshots and permitted inspection data |
-| `controller` | Single exclusive control role: UI actions, approved Test Control, and interactive Hermes debug control (pause, breakpoints, inspect paused state, step, continue) |
+| `controller` | Exclusive control: UI, Test Control, interactive Hermes debugging and authorized target JavaScript and variable edits |
 | `owner` | Grant/revoke controller leases, manage target lifecycle and terminate the debug session |
 
 Only one `controller` owns a target at a time across local CLI/Test SDK and remote MCP clients; "Debug Controller" in earlier drafts refers to the `controller` role exercising debugger operations, not a parallel or competing lock. Multiple `observer`s may inspect permitted snapshots. Controller transfer is explicit and revokes the previous controller's ability to mutate UI, Test Control, or debugger state (and if the VM is paused when revoked, immediately enforces the pause-watchdog safe-continue policy).
@@ -270,6 +270,8 @@ An explicitly enabled development target grants authenticated Controllers/Owners
 - production Release remote pause by default.
 
 Local-variable writes and expression evaluation can execute user code, trigger getters/proxies or mutate application state. This is intentionally permitted for authorized development; record intent before execution, bind paused-frame operations to the real pause/generation/revision, refresh observations afterward, and report unsupported engine semantics or unknown outcomes honestly.
+
+Pause and command budgets are configurable, with explicit renewal/hold and safe disconnect recovery. Command timeout does not establish cancellation.
 
 ### 8.3 Authentication, authorization and audit
 
@@ -322,7 +324,7 @@ RD3 is the first actual remote milestone. MCP Streamable HTTP is the standard Ag
 
 ## 11. Explicit non-goals
 
-- Integrating Hermes CDP, Chrome DevTools, VS Code adapters or third-party framework DevTools.
+- Replacing native Cavetto debugging with mandatory external-tool control. Independent tools and justified optional integrations follow AGENTS.md.
 - Opening a raw Hermes debugger socket to a network.
 - Replacing the Rust Development Runtime with a separate debugger daemon.
 - Remote desktop streaming or screenshot-only control.

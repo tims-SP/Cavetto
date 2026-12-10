@@ -123,7 +123,7 @@ Mocking is performed at declared application dependency ports, not inside the GP
 | Spy | Record calls, arguments, order and results |
 | Fault Injection | Apply bounded delay, timeout, disconnect or error |
 
-Every override is session/scenario scoped and records its target, profile, call history, outcome and origin. The runtime does not monkey-patch arbitrary functions or intercept arbitrary JSI calls.
+Overrides have explicit scope, origin, profile and call evidence. Repeatable ports remain preferred; authorized development JS may create dynamic stateful handlers, hooks and function replacements for diagnosis and workload exploration.
 
 ### 5.3 Hooks
 
@@ -131,14 +131,14 @@ Registered typed hooks remain the repeatable Test Control path. Initial families
 
 ### 5.4 State mutation boundary
 
-There is no generic application `state.set` operation.
+Authorized development JS may directly mutate application state/variables. The following reusable techniques are not mandatory prerequisites for every experiment.
 
 - Use Fixture to establish initial state.
 - Use dependency overrides to control external dependencies.
 - Use real GPUI input to trigger the behavior.
 - Use Inspect, Watch, Trace and Assertions to observe results.
 
-A debugger-only variable edit, if ever justified, must be a distinct opt-in intervention with explicit provenance. It can never be counted as proof of normal user behavior.
+Debugger variable edits and live mutation are development interventions useful for hypothesis tests and pressure exploration, not proof of ordinary user behavior.
 
 ## 6. Debugging and inspection
 
@@ -279,7 +279,7 @@ The remote debugging contract permits authorized development expression evaluati
 
 The current `npm run ci` script runs build, protocol and Node smoke checks only. It does **not** invoke the Python test suite or the Rust `cavetto-scene-mutation` tests; the GitHub Actions build job invokes those separately. Do not treat `npm run ci` as the complete repository test suite.
 
-The existing Web workflow uses Playwright as a CI browser harness to load the Web/WASM page, wait for its result marker and collect DOM, logs and screenshots. This is a current test implementation detail, not a product runtime dependency or the selected cross-platform DevTools interaction architecture. Do not expand it into a parallel GUI Driver system.
+The Web workflow uses Playwright as a CI harness. External tools may assist independent cross-checks and diagnosis; native Dev-CLI capabilities must still pass their own tests. Avoid an unnecessary parallel product driver.
 
 ### Not yet implemented
 

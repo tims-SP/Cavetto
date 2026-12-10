@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns deterministic test preparation and controlled interventions (Fixtures, typed Stub/Fake/Mock/Spy/Fault-Injection dependency ports, registered Lifecycle/Observability/Intervention Hooks, Route Provider) and declarative Scenario IR authoring, independent replay and regression promotion. The same typed Test Control providers are usable from a normal interactive Development Session as well as a Test Run; their scope and origin remain explicit. The domain also owns the Debug-First Test Run/Step semantics, durable test-suite standard, Coverage Ledger and generative-testing integration. The planned Motion extension reuses this boundary for virtual-clock control, timestamped Host input replay, frame-step barriers, and motion assertions; it is not a separate runner.
+Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed and dynamic dependencies/hooks, route control, Scenario IR, independent Replay, Debug-First Test Runs, Coverage and generative testing. The same controls support load, stress, spike, soak, capacity, compound faults and recovery analysis; use the shared Runtime and Evidence. See [Test Coverage & Generative Testing Design](../../TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md).
 
 ## 2. Explicit Non-Goals
 
@@ -15,11 +15,11 @@ Owns deterministic test preparation and controlled interventions (Fixtures, type
 ## 3. Capabilities
 
 ### Fixtures & Dependency Overrides
-- `FTR-TST-001`: Scoped Fixture setup/teardown lifecycle with durable provenance.
-- `FTR-TST-002`: Typed application dependency ports supporting Stub, Fake, Spy, and Fault Injection under Session Lease governance.
+- `FTR-TST-001`: Scoped Fixture lifecycle, scalable data generation and injection with provenance.
+- `FTR-TST-002`: Typed and dynamic Stub/Fake/Mock/Spy implementations, stateful behavior and compound fault rules under development authorization.
 
 ### Hooks & Navigation Control
-- `FTR-TST-003`: Pre-registered typed Lifecycle, Observability, and Intervention Hooks (`D4`).
+- `FTR-TST-003`: Registered and dynamically supplied Lifecycle, Observability and Intervention Hooks.
 - `FTR-TST-004`: Optional Application Route Provider distinguishing User Navigation, Deep Link, and Test Entry modes.
 
 ### Motion Test Control (candidate capability)
@@ -32,7 +32,7 @@ Owns deterministic test preparation and controlled interventions (Fixtures, type
 
 ### Debug-First Test Run & Durable Test Suites
 - `FTR-TST-008`: Source-controlled, inspectable test execution using Test Run/Step identities, explicit barriers, failure evidence preservation, Agent pause/inspect/resume and regression promotion. Test SDK remains a client of the shared Rust Runtime; it is not a second test engine.
-- `FTR-TST-007`: Coverage Ledger projection and generative test integration (property/model testing, mutation testing, combinatorial profiles, differential scenarios and Agent-guided gap closure). This is a planned integration, not an embedded Test Runner.
+- `FTR-TST-007`: Coverage, property/model-based generation, mutation and combinatorial tests, Agent-guided stress/soak/capacity exploration and first-failure diagnosis. Catalog records actual implementation status.
 
 ## 4. Authoritative Contracts & References
 

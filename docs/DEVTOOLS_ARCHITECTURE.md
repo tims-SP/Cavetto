@@ -19,7 +19,7 @@ The product is a live development and exploration environment, not a replacement
 
 ## 2. Correct system boundary
 
-There is one Rust/GPUI execution path and one shared framework Scene. Do not create platform-specific GUI automation Drivers, use Playwright/Appium/WebDriver, or implement four separate Agent APIs.
+There is one authoritative Rust/GPUI execution path and one shared Scene. Do not build duplicate product GUI drivers or Agent APIs. Third-party tools and justified optional integrations are allowed under AGENTS.md; native Dev-CLI acceptance remains independent.
 
 GPUI owns platform abstraction, window lifecycle, layout, hit testing, focus, input dispatch and rendering. This project builds the missing bridge between the framework Scene and GPUI.
 
@@ -313,8 +313,8 @@ A one-off successful Agent operation is not a stable regression. Exploration ord
 
 - Replacing official Vue, React, Solid or Svelte testing frameworks.
 - A Flutter-style widget/component test framework.
-- Playwright, Appium, WebDriver, Selenium, DOM automation or browser DevTools dependencies.
-- Integration with third-party framework DevTools, CDP or external debugger/inspector products; this project owns its debugging and inspection implementation.
+- Mandatory external-tool reliance that merely hides missing in-scope native capabilities.
+- Duplicating every specialist debugger/profiler or reporting external tool success as native acceptance.
 - Per-platform GUI Driver hierarchy.
 - A new CSS/browser engine.
 - An LLM or autonomous planner embedded in Rust.
@@ -385,7 +385,7 @@ Inspection is read-only by default. Fixture preparation, dependency replacement,
 
 Local-variable debugging is a feasibility-gated Hermes extension. Debug metadata alone is not proof that active local values can be read. D0 in the implementation plan must validate the exact pinned Hermes fork before scope-debugger implementation is treated as committed.
 
-No third-party DevTools, CDP, browser automation or framework-specific inspector is a runtime dependency.
+Independent external tools and optional integrations may be used when justified; core Cavetto inspection remains project-owned.
 
 The Persistent Evidence Store contract, including GCP 0.1 event-field mapping, per-process SQLite writer concurrency, persistence acknowledgements and DB0–DB5 phase ownership, is specified in [PERSISTENT_EVIDENCE_STORE_DESIGN.md](./PERSISTENT_EVIDENCE_STORE_DESIGN.md). The project implements these capabilities itself. See [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md) for the authoritative design and [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) for sequencing.
 
@@ -415,4 +415,4 @@ Tests are durable source-controlled code in native language test suites. The Tes
 
 Authorized development JavaScript evaluation, temporary function changes and variable writes are permitted; engine-specific operations must report actual support. Module HMR remains adapter-specific and verified Artifact activation is distinct from temporary experiments.
 
-**Test Control is also a load/stress/soak and fault-combination facility.** Reuse Fixture, Stub, Mock, Fake, Spy, Fault Injection, Clock/Scheduler Control, real Host input, Scenario and Test SDK to generate high-volume data and operations, concurrent requests, bursts, sustained load, resource pressure and complex interleaved failures/recovery. Drive the actual system under test; keep dependency substitutions explicit and separately measure workload-generator overhead. Increase load until a declared capacity/latency/resource/error/recovery limit is observed, not merely until a fixed script passes. Preserve seeds, workload profile, actual offered and completed throughput, concurrency, latency distributions, frame/jank metrics, memory/resource trends, queue/backpressure, dropped evidence and first-failure Trace/Recording/artifacts. Correlate the first failure with the real operation/task/state/frame and retain a minimized durable regression when possible. Report synthetic-dependency and real-service measurements separately; never claim a fake dependency measures real service or physical display performance. Use configurable budgets, cancellation and isolated test data; no uncontrolled load on external services.
+Test Control also owns workload and compound-failure exploration under [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.

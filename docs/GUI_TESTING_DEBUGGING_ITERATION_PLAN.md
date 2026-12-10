@@ -334,7 +334,7 @@ Scenario promotion starts with 20 consecutive successful replays in the same con
 ## 11. Explicit non-goals
 
 - No replacement for framework-native unit/component test ecosystems.
-- No third-party DevTools, CDP, Playwright, Selenium or Appium product dependency.
+- No mandatory external-tool substitution for in-scope Dev-CLI capabilities. Independent tools and justified integrations follow AGENTS.md.
 - No production or unauthenticated evaluation; authorized development JavaScript execution is permitted. Arbitrary native Rust execution is not implied.
 - No reporting diagnostic state mutation as proof of the ordinary application transition.
 - No separate Test Runner / Inspector / Debugger engine.

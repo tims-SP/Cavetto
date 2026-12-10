@@ -133,7 +133,7 @@ Fixture data should be schema-validated and bounded. Large fixture assets are co
 
 ### 5.3.1 Stress and performance exploration
 
-**Test Control is also a load/stress/soak and fault-combination facility.** Reuse Fixture, Stub, Mock, Fake, Spy, Fault Injection, Clock/Scheduler Control, real Host input, Scenario and Test SDK to generate high-volume data and operations, concurrent requests, bursts, sustained load, resource pressure and complex interleaved failures/recovery. Drive the actual system under test; keep dependency substitutions explicit and separately measure workload-generator overhead. Increase load until a declared capacity/latency/resource/error/recovery limit is observed, not merely until a fixed script passes. Preserve seeds, workload profile, actual offered and completed throughput, concurrency, latency distributions, frame/jank metrics, memory/resource trends, queue/backpressure, dropped evidence and first-failure Trace/Recording/artifacts. Correlate the first failure with the real operation/task/state/frame and retain a minimized durable regression when possible. Report synthetic-dependency and real-service measurements separately; never claim a fake dependency measures real service or physical display performance. Use configurable budgets, cancellation and isolated test data; no uncontrolled load on external services.
+Test Control also drives load, stress, soak and compound-failure exploration under [Test Coverage & Generative Testing Design](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md). Dynamic JS handlers, stateful Fake/Mock, large fixtures, multiple fault rules and concurrent workloads share the Development Session. Use task-configurable execution, concurrency, duration, memory, source and output budgets; defaults are not fixed product ceilings. Reuse Operation/Test Run/Scenario/Task for long jobs with progress, reconnect, cancellation where supported and actual outcome recovery. Transport timeout is not execution cancellation. Distinguish virtual-time exploration from real-clock performance.
 
 ### 5.4 Intervention lifecycle and provenance
 
@@ -170,7 +170,7 @@ Those distinctions are required for correct Replay, Scenario and Coverage semant
 
 ## 6. Application Update Protocol
 
-Application Update manages the transition from a currently running Artifact/Code Revision to a newly built revision. It is not an unrestricted JavaScript execution endpoint.
+Application Update manages verified Artifact transitions. Authorized temporary source execution and edits are separate interventions.
 
 ### 6.1 Source edit, build and activation boundary
 
@@ -254,7 +254,7 @@ The current CLI command baseline remains the actual source in `crates/cavetto-de
 - Sensitive values are redacted before remote inspection or Evidence persistence.
 - No raw pointer, JSI object, Hermes ProgramState, stack frame reference or VM object crosses the Runtime protocol.
 - Debug Pause is short-lived and watchdog-controlled; code update must not occur against an active stale pause.
-- Session/Test Run interventions have bounded lifetime and deterministic teardown.
+- Session/Test Run interventions have explicit configurable lifetime and teardown; report partial or irreversible effects honestly.
 - Critical intervention/update receipts use write-before-apply semantics.
 - Recorder and Evidence write queues never perform SQLite transactions on the Hermes or GPUI owner thread.
 - Dev/Debug/Test instrumentation overhead is measured. Release builds do not inherit development-only capture cost.
@@ -287,7 +287,7 @@ The first useful interactive slice is a running Settings/Retry application: atta
 - No requirement to build a generic native bytecode patcher; temporary development function replacement is permitted where supported.
 - No promise of cross-framework identical HMR state-preservation behavior.
 - No false claim that an intervention is a real user action or production dependency result.
-- No dependency on third-party DevTools/CDP/Playwright/WebDriver/Appium/Selenium.
+- No mandatory external-tool dependency merely to bypass a missing native capability. Independent tools and justified optional integrations follow AGENTS.md.
 - No automatic promotion of exploratory intervention traces into passing tests.
 
 ## 11. Repository status
