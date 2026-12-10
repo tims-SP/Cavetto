@@ -27,3 +27,9 @@ gpui = { path = "../../.zed-source/crates/gpui", features = ["test-support"] }
 gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu", features = ["test-support"] }
 anyhow = "1"
 image = "0.25"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { path = "../../.zed-source/crates/gpui_apple", features = ["test-support"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+gpui_windows = { path = "../../.zed-source/crates/gpui_windows", features = ["test-support"] }

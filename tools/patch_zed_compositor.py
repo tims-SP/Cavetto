@@ -4892,8 +4892,8 @@ fn create_render_target_and_its_view(""",
     )
 
     dx11_tests = """
-#[cfg(test)]
-mod compositor_tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod compositor_tests {
     use super::*;
     use std::sync::Arc;
 
@@ -4929,8 +4929,7 @@ mod compositor_tests {
         }
     }
 
-    #[test]
-    fn dx11_g2_g5_compositor_and_blur_parity() -> Result<()> {
+    pub fn dx11_g2_g5_compositor_and_blur_parity_check() -> Result<()> {
         gpui::set_compositor_blur_algorithm_override(None);
         let mut renderer = DirectXRenderer::new_headless(128, 128)?;
 
@@ -5022,9 +5021,30 @@ mod compositor_tests {
 
         Ok(())
     }
+
+    #[test]
+    fn dx11_g2_g5_compositor_and_blur_parity() -> Result<()> {
+        dx11_g2_g5_compositor_and_blur_parity_check()
+    }
 }
 """
     src = src + dx11_tests
+    path.write_text(src, encoding="utf-8")
+    return True
+
+
+def patch_windows_lib_rs(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    src = path.read_text(encoding="utf-8")
+    if MARKER in src:
+        return False
+    src = replace_once(
+        src,
+        "pub use platform::WindowsPlatform;",
+        f"// {MARKER}\npub use platform::WindowsPlatform;\n#[cfg(any(test, feature = \"test-support\"))]\npub use directx_renderer::compositor_tests::dx11_g2_g5_compositor_and_blur_parity_check;",
+        "gpui_windows export dx11_g2_g5_compositor_and_blur_parity_check",
+    )
     path.write_text(src, encoding="utf-8")
     return True
 
@@ -6832,8 +6852,8 @@ fn build_depth_stencil_state(""",
     )
 
     metal_tests = """
-#[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
-mod compositor_tests {
+#[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", target_os = "ios")))]
+pub mod compositor_tests {
     use super::*;
     use gpui::PlatformHeadlessRenderer as _;
 
@@ -6865,8 +6885,7 @@ mod compositor_tests {
         }
     }
 
-    #[test]
-    fn metal_g2_g5_compositor_and_blur_parity() -> Result<()> {
+    pub fn metal_g2_g5_compositor_and_blur_parity_check() -> Result<()> {
         gpui::set_compositor_blur_algorithm_override(None);
         let mut renderer = MetalHeadlessRenderer::new()?;
 
@@ -6956,6 +6975,11 @@ mod compositor_tests {
 
         Ok(())
     }
+
+    #[test]
+    fn metal_g2_g5_compositor_and_blur_parity() -> Result<()> {
+        metal_g2_g5_compositor_and_blur_parity_check()
+    }
 }
 """
     src = src + metal_tests
@@ -6972,6 +6996,7 @@ def patch_zed_compositor(zed_root: Path) -> bool:
     changed |= patch_windows_build_rs(zed_root / "crates" / "gpui_windows" / "build.rs")
     changed |= patch_hlsl_shaders(zed_root / "crates" / "gpui_windows" / "src" / "shaders.hlsl")
     changed |= patch_directx_renderer(zed_root / "crates" / "gpui_windows" / "src" / "directx_renderer.rs")
+    changed |= patch_windows_lib_rs(zed_root / "crates" / "gpui_windows" / "src" / "gpui_windows.rs")
     changed |= patch_metal_shaders(zed_root / "crates" / "gpui_apple" / "src" / "shaders.metal")
     changed |= patch_metal_renderer(zed_root / "crates" / "gpui_apple" / "src" / "metal_renderer.rs")
     return changed

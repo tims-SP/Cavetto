@@ -443,6 +443,14 @@ impl HostDriver for WebProxyHostDriver {
         self.queue_and_wait("motion_replay_trajectory", json!({ "steps": steps }), Duration::from_secs(6))
     }
 
+    fn render_stats(&self) -> Result<Value, String> {
+        self.queue_and_wait("render_stats", json!({}), Duration::from_secs(6))
+    }
+
+    fn set_render_blur_override(&self, algorithm: &str) -> Result<Value, String> {
+        self.queue_and_wait("render_set_blur_override", json!({ "algorithm": algorithm }), Duration::from_secs(6))
+    }
+
     fn read_provider_fields(&self, provider_id: Option<&str>) -> Result<Value, String> {
         self.queue_and_wait("read_providers", json!({ "providerId": provider_id }), Duration::from_secs(6))
     }

@@ -894,3 +894,17 @@ fn g3_motion_transform_interruption_and_pointer_drag_in_gpui_window() -> anyhow:
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_g2_g5_compositor_and_blur_parity() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
+    gpui_apple::metal_renderer::compositor_tests::metal_g2_g5_compositor_and_blur_parity_check()
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn dx11_g2_g5_compositor_and_blur_parity() -> anyhow::Result<()> {
+    let _guard = gpu_telemetry_lock();
+    gpui_windows::dx11_g2_g5_compositor_and_blur_parity_check()
+}
+

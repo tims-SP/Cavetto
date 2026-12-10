@@ -701,10 +701,52 @@ impl RendererCapabilities {
         }
     }
 
+    /// Patched Zed GPUI v1.30.2 + Cavetto G2-G5 DirectX 11 compositor (Windows).
+    pub fn cavetto_gpui_compositor_dx11() -> Self {
+        Self {
+            renderer_id: "cavetto-gpui-v1.30.2-dx11-compositor".to_string(),
+            supports_bounds_flip: true,
+            supports_live_proxy: true,
+            supports_resource_proxy: true,
+            supports_snapshot_proxy: false,
+            supports_compositor_layers: true,
+            supports_subtree_transform_2d: true,
+            supports_transform_3d: false,
+            supports_content_blur: true,
+            supports_backdrop_blur: true,
+            supports_path_morph: true,
+            supports_linear_gradient: true,
+            supports_box_shadow: true,
+        }
+    }
+
+    /// Patched Zed GPUI v1.30.2 + Cavetto G2-G5 Metal compositor (macOS, iOS).
+    pub fn cavetto_gpui_compositor_metal() -> Self {
+        Self {
+            renderer_id: "cavetto-gpui-v1.30.2-metal-compositor".to_string(),
+            supports_bounds_flip: true,
+            supports_live_proxy: true,
+            supports_resource_proxy: true,
+            supports_snapshot_proxy: false,
+            supports_compositor_layers: true,
+            supports_subtree_transform_2d: true,
+            supports_transform_3d: false,
+            supports_content_blur: true,
+            supports_backdrop_blur: true,
+            supports_path_morph: true,
+            supports_linear_gradient: true,
+            supports_box_shadow: true,
+        }
+    }
+
     /// Authoritative verified capabilities for the active host compile target (G6 honesty rule).
     pub fn for_host_platform() -> Self {
         if cfg!(any(target_os = "linux", target_os = "android", target_family = "wasm")) {
             Self::cavetto_gpui_compositor_wgpu()
+        } else if cfg!(target_os = "windows") {
+            Self::cavetto_gpui_compositor_dx11()
+        } else if cfg!(any(target_os = "macos", target_os = "ios")) {
+            Self::cavetto_gpui_compositor_metal()
         } else {
             Self::zed_v1_30_2()
         }
