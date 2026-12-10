@@ -1,5 +1,7 @@
 # GUI Testing, Debugging and Iterative Development Plan
 
+> Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+
 - **Status:** Accepted testing contract; current implementation and verification are tracked in docs/product/catalog.json
 - **Version:** 0.3
 - **Scope:** Agent-controlled testing, inspection, debugging and iterative development of GPUI-hosted framework applications

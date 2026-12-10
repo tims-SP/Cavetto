@@ -1,6 +1,6 @@
 # Application Task & Event Delivery Design
 
-- **Status:** Frozen post-Host-convergence (`DOM-ECO` narrowed to first-party shared capabilities; unfreezing gated on freezing [`PLATFORM_CAPABILITY_INVENTORY.md`](./PLATFORM_CAPABILITY_INVENTORY.md) filesystem, credential, and background-task contracts)
+- **Status:** Current proposal / deferred implementation scope: first-party reusable capabilities and bounded Surface/Operation contracts first; untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
 - **Scope:** Provider-owned long-running Operations, Task lifecycle, application Domain Events, push subscriptions, replay/resynchronization, and bounded delivery
 - **Parent architecture:** [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](./BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)

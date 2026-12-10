@@ -14,7 +14,7 @@ The domain consumes GPUI Host capabilities. It does not own a second rendering r
 - Does not run upstream Radix/Base UI DOM primitives unchanged.
 - Does not create a second retained Scene tree or a second authoritative copy of framework component state.
 - Does not change the existing benchmark app/build path or claim BenchView as real component rendering.
-- Does not require all four framework adapters to exist before the Solid-first vertical slice begins.
+- Conforms to the supported application framework selected by DOM-FRM; no parallel framework implementations are required.
 - Does not promise arbitrary `className`, arbitrary CSS, or full Web component compatibility.
 
 ## 3. Capabilities

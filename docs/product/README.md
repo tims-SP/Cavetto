@@ -11,7 +11,7 @@ The system tracks four formal entity types in [`catalog.json`](catalog.json):
 | **Domain** | `DOM-XXX` | Long-lived responsibility boundary (`docs/product/domains/*.md`). `Capability` is a logical subsection inside each Domain doc rather than a separate tracked ID. |
 | **Feature** | `FTR-XXX-NNN` | Independently specifiable, implementable, and verifiable product behavior. Complex features also have a behavioral spec under `docs/product/features/`. |
 | **Component** | `CMP-*` | Concrete code/runtime/tooling unit (`crates/*`, `apps/*`, `renderers/*`, `platforms/*`, `tools/*`, or planned modules). |
-| **Contract** | `CTR-*` | Authoritative JSON Schema (`schemas/*`) or normative specification document (`docs/*`). |
+| **Contract** | `CTR-*` | Authoritative JSON Schema (`schemas/*`) or scoped specification (`docs/*`), with one `owner_domain` and direct `depends_on` contract edges. |
 
 ## 2. Three Independent Status Dimensions
 
@@ -33,7 +33,19 @@ Validation invariants enforced by [`tools/docs_catalog.py`](../../tools/docs_cat
 3. **Behavioral specs (`features/FTR-*.md`) describe behavior and acceptance criteria.** Simple features remain catalog-only until they require detailed behavioral or failure semantics.
 4. **Intake candidates start in [`feature-inbox.md`](feature-inbox.md)** before being promoted with a permanent `FTR-*` ID.
 
-## 4. UI Kit Domain
+## 4. Ownership and on-demand change scope
+
+The project direction lives in [AGENTS.md](../../AGENTS.md). A domain owns its internal decisions and its registered public contracts. Consumers refer to the owning definition rather than copying its choices, versions, constraints or status. The scope of a constraint is the behavior it governs, not every later task.
+
+Use the relevant Domain, Feature, Component or Contract ID:
+- `python3 tools/docs_catalog.py --context ID` returns the owning domain, registered direct dependencies, and relevant feature/source/test entries.
+- `python3 tools/docs_catalog.py --impact ID` returns direct registered consumers. Review the actual interface and implementation; propagate only when a consumer's own public contract changes. Queries are navigation aids, not exhaustive semantic dependency proofs or mandatory reading lists.
+
+Keep requirements, current architecture, public contracts, candidates/plans, runbooks and evidence distinct. A proposed design cannot impose accepted requirements; an execution plan cannot permanently prohibit a later feature. A historical record may describe obsolete behavior accurately without governing current work. Update current definitions in place, remove obsolete instructions and redundant plans, and retain valuable evidence with its revision/context. Git preserves ordinary revision history. Remove retired contracts from active catalog references; keep historical evidence as evidence, not as a normative contract.
+
+When adding a contract, register its actual owner and only its direct design dependencies. Avoid duplicating an existing contract under a new ID; multiple contracts in one file are legitimate when they govern distinct behavior. Do not duplicate the current implementation/verification status in prose. Resolve contradictions at their owning definitions instead of creating new global precedence rules. Where a user changes a design, update the owner and affected consumers together.
+
+## 5. UI Kit Domain
 
 The `DOM-UIK` domain tracks the in-repository GPUI-native component system adapted from shadcn/ui. The upstream reference is kept separate from project-owned implementations. Component status and dependencies live only in `catalog.json`.
 
@@ -45,8 +57,8 @@ The `DOM-UIK` domain tracks the in-repository GPUI-native component system adapt
 - [Implementation plan](../ui-kit/IMPLEMENTATION_PLAN.md)
 
 
-## 5. Application Ecosystem Domain
+## 6. Application Ecosystem Domain
 
 The proposed in-program Application Ecosystem is tracked under [DOM-ECO](domains/application-ecosystem.md). Its consolidated technical proposal is [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md).
 
-The architecture is documentation-only at this stage. Do not assign implemented status to its logical services or create one catalog Feature for each terminology item. Promote independently testable behaviors from the Feature Inbox when their contracts and acceptance criteria are ready.
+See the owning architecture for scope and catalog for implementation evidence. Do not assign implemented status to its logical services or create one catalog Feature for each terminology item. Promote independently testable behaviors from the Feature Inbox when their contracts and acceptance criteria are ready.

@@ -58,16 +58,7 @@ A component must not introduce a private replacement for a primitive that alread
 
 ## 4. Framework API Policy
 
-Solid is the first implementation target. Svelte is the second conformance target. React and Vue follow only after their framework adapters exist.
-
-The public concepts should align across frameworks, but source syntax must follow each framework:
-
-- React: props, children, hooks and React lifecycle.
-- Vue: props, emits, slots and Vue lifecycle.
-- Svelte: props, snippets/slots supported by the pinned Svelte version, and Svelte lifecycle.
-- Solid: props, children, signals and Solid lifecycle.
-
-Do not force all frameworks into a synthetic component API or shared JS state engine.
+Follow [DOM-FRM](../product/domains/framework-runtime.md) for the supported framework. Component source follows its native composition, props, children, signals and lifecycle; do not introduce a synthetic state engine or parallel framework implementations. Shared Host behavior remains governed by the Host contract.
 
 ## 5. State Ownership
 

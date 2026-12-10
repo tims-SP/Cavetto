@@ -160,7 +160,9 @@
         "status",
         "path",
         "version",
-        "summary"
+        "summary",
+        "owner_domain",
+        "depends_on"
       ],
       "properties": {
         "id": {
@@ -198,6 +200,18 @@
         "summary": {
           "type": "string",
           "minLength": 1
+        },
+        "owner_domain": {
+          "type": "string",
+          "pattern": "^DOM-[A-Z]{3}$"
+        },
+        "depends_on": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^CTR-[A-Z0-9.-]+$"
+          }
         }
       }
     },

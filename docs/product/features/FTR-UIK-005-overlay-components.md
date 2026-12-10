@@ -51,4 +51,4 @@ Reuse GPUI's pinned overlay, anchored/deferred rendering, focus and animation AP
 - Anchor placement handles available viewport collision cases.
 - Exit animation completes before presentation resources are disposed.
 - Layout, paint and hit testing agree about which overlay is on top.
-- Solid is verified first; Svelte follows as the second framework conformance target.
+- Verify the supported framework identified by DOM-FRM.

@@ -1,6 +1,8 @@
 # Test Coverage & Generative Testing Design
 
-- **Status:** Accepted design; implementation not started
+> Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+
+- **Status:** Accepted design; actual implementation and verification are tracked in the product catalog.
 - **Version:** 0.1
 - **Authority:** Coverage evidence model, generative test integration and first-party application state-observation standard
 - **Parent architecture:** [Cavetto DevTools Control Plane](./DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)
@@ -65,7 +67,7 @@ The initial key should be small and typed: project, app, feature_id (when applic
 | unsupported | The target lacks the required capability | No |
 | blocked | Preconditions/infrastructure prevented a valid run | No |
 
-A behavior can be evidenced on Linux/Solid and uncovered on iOS/Vue. Coverage is scoped to its target profile and environment dimensions. A passing test from one configuration must not silently mark all configurations covered.
+A behavior can be evidenced on Linux/Solid and uncovered on iOS/Solid. Coverage is scoped to its target profile and environment dimensions. A passing test from one configuration must not silently mark all configurations covered.
 
 The Ledger retains the latest status and historical run references. A failed later run must not be hidden by an earlier passing run; reporting should expose both the latest result and the historical pass evidence.
 
@@ -110,7 +112,7 @@ The Coverage Ledger is computed from these records. It cannot turn a failed, inc
 
 Redux Toolkit is the default business/application state-management standard for Cavetto first-party applications and templates.
 
-This choice does not force third-party applications to use Redux, and it does not replace the native reactivity of Solid, Svelte, Vue or React. Cavetto Runtime remains state-library agnostic.
+This choice does not force third-party applications to use Redux, and it does not replace the application framework’s native reactivity. Cavetto Runtime remains state-library agnostic.
 
 ### 5.1 Store ownership
 

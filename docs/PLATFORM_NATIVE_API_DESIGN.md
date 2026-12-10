@@ -23,7 +23,7 @@ This principle governs application-facing APIs for operating-system, hardware, b
 
 It works alongside—without replacing—the runtime's other bounded shared contracts:
 
-- The framework-neutral Scene and typed Mutation protocol used to connect Svelte, Solid, Vue, and React renderers to the GPUI host.
+- The framework-neutral Scene and typed Mutation protocol used to connect the supported application renderer to the GPUI host.
 - The Cavetto GPUI Host Renderer and the UI-level abstractions GPUI needs for windows, layout, focus, input, and rendering.
 - The minimum Rust/JS bridge transport, typed message envelopes, thread-affinity rules, handle ownership, cancellation, and resource-release mechanics.
 - Internal Agent Runtime, Test Control, inspection, trace, and evidence protocols that serve their own bounded responsibilities.

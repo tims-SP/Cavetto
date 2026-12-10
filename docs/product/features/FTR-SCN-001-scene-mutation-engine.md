@@ -11,7 +11,7 @@ Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic
 
 ## 2. Actors & Scenarios
 
-- **Framework Adapters (`Svelte`, `Solid`, future `Vue`/`React`)**: Translate framework node operations into compact positional JSON arrays (`["create", ...]`) or tagged objects (`{"op": "create", ...}`) via `shared/scene.js` `flush()`.
+- **Application Framework Renderer**: Translate framework node operations into compact positional JSON arrays (`["create", ...]`) or tagged objects (`{"op": "create", ...}`) via `shared/scene.js` `flush()`.
 - **Native / Mobile / Web Host Runtimes**: Decode incoming batches into [`Mutation`](../../../crates/cavetto-scene-mutation/src/lib.rs#L9-L39) values and apply them transactionally to [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs#L201-L205).
 - **Benchmark Control Runners**: Build deterministic `matched_control_init()` and `matched_control_batch()` workloads directly in Rust.
 

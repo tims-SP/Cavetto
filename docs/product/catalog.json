@@ -617,7 +617,9 @@
       "status": "accepted",
       "path": "docs/FRAMEWORK_HOST_CONTRACT.md",
       "version": "0.1",
-      "summary": "Host primitives, typed properties, layout/geometry coordinates, and event contract."
+      "summary": "Host primitives, typed properties, layout/geometry coordinates, and event contract.",
+      "owner_domain": "DOM-SCN",
+      "depends_on": []
     },
     {
       "id": "CTR-GCP-0.1",
@@ -626,7 +628,11 @@
       "status": "accepted",
       "path": "docs/GUI_CONTRACT_SPEC.md",
       "version": "0.1",
-      "summary": "Semantic UI projection and observation model."
+      "summary": "Semantic UI projection and observation model.",
+      "owner_domain": "DOM-SCN",
+      "depends_on": [
+        "CTR-HOST-CONTRACT-0.1"
+      ]
     },
     {
       "id": "CTR-GCP-ELEMENT-0.1",
@@ -635,7 +641,11 @@
       "status": "accepted",
       "path": "schemas/gcp/0.1/element.schema.json",
       "version": "0.1",
-      "summary": "JSON Schema for semantic UI elements."
+      "summary": "JSON Schema for semantic UI elements.",
+      "owner_domain": "DOM-SCN",
+      "depends_on": [
+        "CTR-GCP-0.1"
+      ]
     },
     {
       "id": "CTR-GCP-EVENT-0.1",
@@ -644,7 +654,11 @@
       "status": "accepted",
       "path": "schemas/gcp/0.1/event.schema.json",
       "version": "0.1",
-      "summary": "JSON Schema for normalized GCP UI events."
+      "summary": "JSON Schema for normalized GCP UI events.",
+      "owner_domain": "DOM-INP",
+      "depends_on": [
+        "CTR-GCP-0.1"
+      ]
     },
     {
       "id": "CTR-GCP-SNAPSHOT-0.1",
@@ -653,7 +667,11 @@
       "status": "accepted",
       "path": "schemas/gcp/0.1/snapshot.schema.json",
       "version": "0.1",
-      "summary": "JSON Schema for semantic observation snapshots."
+      "summary": "JSON Schema for semantic observation snapshots.",
+      "owner_domain": "DOM-SCN",
+      "depends_on": [
+        "CTR-GCP-ELEMENT-0.1"
+      ]
     },
     {
       "id": "CTR-AGENT-OP-0.2",
@@ -662,7 +680,11 @@
       "status": "accepted",
       "path": "schemas/dev-runtime/0.2/operation-result.schema.json",
       "version": "0.2",
-      "summary": "Stage-aware Agent operation receipt envelope with provenance."
+      "summary": "Stage-aware Agent operation receipt envelope with provenance.",
+      "owner_domain": "DOM-DEV",
+      "depends_on": [
+        "CTR-DEV-RUNTIME-DESIGN"
+      ]
     },
     {
       "id": "CTR-DEV-RUNTIME-DESIGN",
@@ -671,7 +693,12 @@
       "status": "accepted",
       "path": "docs/DEV_RUNTIME_DESIGN.md",
       "version": "0.3",
-      "summary": "Inspection, Debug Providers, Test Control, Trace, Scenario IR, and protocol contracts."
+      "summary": "Inspection, Debug Providers, Test Control, Trace, Scenario IR, and protocol contracts.",
+      "owner_domain": "DOM-DEV",
+      "depends_on": [
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-RUNTIME-EVAL"
+      ]
     },
     {
       "id": "CTR-DEV-SCENARIO-0.1",
@@ -680,7 +707,11 @@
       "status": "accepted",
       "path": "schemas/dev-runtime/0.1/scenario-result.schema.json",
       "version": "0.1",
-      "summary": "Declarative Scenario execution result and independent outcome assertions."
+      "summary": "Declarative Scenario execution result and independent outcome assertions.",
+      "owner_domain": "DOM-TST",
+      "depends_on": [
+        "CTR-DEV-RUNTIME-DESIGN"
+      ]
     },
     {
       "id": "CTR-DEV-EVIDENCE-0.1",
@@ -689,7 +720,11 @@
       "status": "accepted",
       "path": "schemas/dev-runtime/0.1/evidence-status.schema.json",
       "version": "0.1",
-      "summary": "Evidence commit integrity and completeness schema."
+      "summary": "Evidence commit integrity and completeness schema.",
+      "owner_domain": "DOM-OBS",
+      "depends_on": [
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ]
     },
     {
       "id": "CTR-RUNTIME-EVENT-CATALOG",
@@ -698,7 +733,9 @@
       "status": "accepted",
       "path": "docs/RUNTIME_EVIDENCE_EVENT_CATALOG.md",
       "version": "0.1",
-      "summary": "Closed envelope and exact payload catalog for Spans, Events, Logs, and Observations."
+      "summary": "Closed envelope and exact payload catalog for Spans, Events, Logs, and Observations.",
+      "owner_domain": "DOM-OBS",
+      "depends_on": []
     },
     {
       "id": "CTR-EVIDENCE-RECORD-0.1",
@@ -707,7 +744,9 @@
       "status": "accepted",
       "path": "schemas/evidence/0.1/record.schema.json",
       "version": "0.1",
-      "summary": "Common record envelope binding record_kind, event_name, and payload_version."
+      "summary": "Common record envelope binding record_kind, event_name, and payload_version.",
+      "owner_domain": "DOM-OBS",
+      "depends_on": []
     },
     {
       "id": "CTR-EVIDENCE-SPAN-0.1",
@@ -716,7 +755,9 @@
       "status": "accepted",
       "path": "schemas/evidence/0.1/span.schema.json",
       "version": "0.1",
-      "summary": "Span lifecycle and invocation payload schema."
+      "summary": "Span lifecycle and invocation payload schema.",
+      "owner_domain": "DOM-OBS",
+      "depends_on": []
     },
     {
       "id": "CTR-EVIDENCE-EVENT-0.1",
@@ -725,7 +766,9 @@
       "status": "accepted",
       "path": "schemas/evidence/0.1/event.schema.json",
       "version": "0.1",
-      "summary": "Closed evidence event payload variants."
+      "summary": "Closed evidence event payload variants.",
+      "owner_domain": "DOM-OBS",
+      "depends_on": []
     },
     {
       "id": "CTR-EVIDENCE-LOG-0.1",
@@ -734,7 +777,9 @@
       "status": "accepted",
       "path": "schemas/evidence/0.1/log.schema.json",
       "version": "0.1",
-      "summary": "Structured diagnostic log schema."
+      "summary": "Structured diagnostic log schema.",
+      "owner_domain": "DOM-OBS",
+      "depends_on": []
     },
     {
       "id": "CTR-EVIDENCE-OBS-0.1",
@@ -743,7 +788,9 @@
       "status": "accepted",
       "path": "schemas/evidence/0.1/observation.schema.json",
       "version": "0.1",
-      "summary": "Bounded point-in-time observation schema."
+      "summary": "Bounded point-in-time observation schema.",
+      "owner_domain": "DOM-OBS",
+      "depends_on": []
     },
     {
       "id": "CTR-EVIDENCE-STORE",
@@ -752,7 +799,11 @@
       "status": "accepted",
       "path": "docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md",
       "version": "0.2",
-      "summary": "SQLite local store ownership, multi-process fencing, DB0-DB5 lifecycle."
+      "summary": "SQLite local store ownership, multi-process fencing, DB0-DB5 lifecycle.",
+      "owner_domain": "DOM-OBS",
+      "depends_on": [
+        "CTR-RUNTIME-EVENT-CATALOG"
+      ]
     },
     {
       "id": "CTR-REMOTE-DEBUG",
@@ -761,7 +812,12 @@
       "status": "accepted",
       "path": "docs/REMOTE_DEBUGGING_DESIGN.md",
       "version": "0.1",
-      "summary": "Interactive pause controller, remote leases, and MCP Streamable HTTP endpoint."
+      "summary": "Interactive pause controller, remote leases, and MCP Streamable HTTP endpoint.",
+      "owner_domain": "DOM-DEV",
+      "depends_on": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVAL"
+      ]
     },
     {
       "id": "CTR-MATRIX-SPEC-V1",
@@ -770,7 +826,9 @@
       "status": "active",
       "path": "tools/matrix_spec.json",
       "version": "1",
-      "summary": "Authoritative target matrix, pinned Hermes commit, and unsupported target exclusions."
+      "summary": "Authoritative target matrix, pinned Hermes commit, and unsupported target exclusions.",
+      "owner_domain": "DOM-PLT",
+      "depends_on": []
     },
     {
       "id": "CTR-BROWSER-BENCH-V1",
@@ -779,7 +837,9 @@
       "status": "active",
       "path": "schemas/bench/cavetto-browser-benchmark-v1.schema.json",
       "version": "1",
-      "summary": "Schema for Chrome/Firefox/Safari Native-JS vs Hermes-WASM-HBC + Native Hermes reference across B1-B4 and T5 stress limits."
+      "summary": "Schema for Chrome/Firefox/Safari Native-JS vs Hermes-WASM-HBC + Native Hermes reference across B1-B4 and T5 stress limits.",
+      "owner_domain": "DOM-PLT",
+      "depends_on": []
     },
     {
       "id": "CTR-DOCS-CATALOG-0.1",
@@ -788,7 +848,9 @@
       "status": "active",
       "path": "schemas/docs/0.1/catalog.schema.json",
       "version": "0.1",
-      "summary": "Single structured source of truth schema for Domains, Components, Contracts, and Features."
+      "summary": "Single structured source of truth schema for Domains, Components, Contracts, and Features.",
+      "owner_domain": "DOM-IFC",
+      "depends_on": []
     },
     {
       "id": "CTR-UIK-ARCH-0.1",
@@ -797,7 +859,11 @@
       "status": "accepted",
       "path": "docs/ui-kit/README.md",
       "version": "0.1",
-      "summary": "Product boundary, source separation, ownership and overall architecture for the GPUI-native shadcn adaptation."
+      "summary": "Product boundary, source separation, ownership and overall architecture for the GPUI-native shadcn adaptation.",
+      "owner_domain": "DOM-UIK",
+      "depends_on": [
+        "CTR-HOST-CONTRACT-0.1"
+      ]
     },
     {
       "id": "CTR-UIK-ADAPT-0.1",
@@ -806,7 +872,12 @@
       "status": "accepted",
       "path": "docs/ui-kit/ADAPTATION_CONTRACT.md",
       "version": "0.1",
-      "summary": "Rules for preserving useful shadcn component API concepts while replacing DOM, CSS and browser behavior."
+      "summary": "Rules for preserving useful shadcn component API concepts while replacing DOM, CSS and browser behavior.",
+      "owner_domain": "DOM-UIK",
+      "depends_on": [
+        "CTR-UIK-ARCH-0.1",
+        "CTR-UIK-PRIM-0.1"
+      ]
     },
     {
       "id": "CTR-UIK-PRIM-0.1",
@@ -815,7 +886,11 @@
       "status": "accepted",
       "path": "docs/ui-kit/NATIVE_PRIMITIVES.md",
       "version": "0.1",
-      "summary": "Host ownership and requirements for layout, overlays, focus, input, collections, animation and presentation."
+      "summary": "Host ownership and requirements for layout, overlays, focus, input, collections, animation and presentation.",
+      "owner_domain": "DOM-UIK",
+      "depends_on": [
+        "CTR-HOST-CONTRACT-0.1"
+      ]
     },
     {
       "id": "CTR-UIK-UPSTREAM-0.1",
@@ -824,7 +899,9 @@
       "status": "accepted",
       "path": "docs/ui-kit/UPSTREAM_BASELINE.md",
       "version": "0.1",
-      "summary": "Reproducible upstream selection, pinning, source provenance, licensing and update policy."
+      "summary": "Reproducible upstream selection, pinning, source provenance, licensing and update policy.",
+      "owner_domain": "DOM-UIK",
+      "depends_on": []
     },
     {
       "id": "CTR-PLATFORM-NATIVE-API",
@@ -833,7 +910,9 @@
       "status": "accepted",
       "path": "docs/PLATFORM_NATIVE_API_DESIGN.md",
       "version": "0.1",
-      "summary": "Host-first native OS API design, unified Rust Capability Registry, Dynamic Permission Engine, honest unsupported hardware probing, async prompt/stream handles, and AppLifecyclePhase synchronization."
+      "summary": "Host-first native OS API design, unified Rust Capability Registry, Dynamic Permission Engine, honest unsupported hardware probing, async prompt/stream handles, and AppLifecyclePhase synchronization.",
+      "owner_domain": "DOM-CAP",
+      "depends_on": []
     },
     {
       "id": "CTR-NETWORK-GATEWAY",
@@ -842,7 +921,11 @@
       "status": "accepted",
       "path": "docs/NETWORK_GATEWAY_DESIGN.md",
       "version": "0.1",
-      "summary": "Controlled HTTP/HTTPS application egress gateway with default-deny URL scopes, redirect re-authorization, loopback/SSRF isolation, and capability audit logging."
+      "summary": "Controlled HTTP/HTTPS application egress gateway with default-deny URL scopes, redirect re-authorization, loopback/SSRF isolation, and capability audit logging.",
+      "owner_domain": "DOM-CAP",
+      "depends_on": [
+        "CTR-PLATFORM-NATIVE-API"
+      ]
     },
     {
       "id": "CTR-APP-ECOSYSTEM-ARCH",
@@ -851,7 +934,9 @@
       "status": "draft",
       "path": "docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md",
       "version": "0.1",
-      "summary": "Proposed in-program application identity and dependencies, Feature and Model contracts, provider-owned Operations and Surfaces, Resource exchange, and AI-assisted composition."
+      "summary": "Proposed in-program application identity and dependencies, Feature and Model contracts, provider-owned Operations and Surfaces, Resource exchange, and AI-assisted composition.",
+      "owner_domain": "DOM-ECO",
+      "depends_on": []
     },
     {
       "id": "CTR-MOTION-ARCH",
@@ -860,7 +945,11 @@
       "status": "accepted",
       "path": "docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md",
       "version": "0.2",
-      "summary": "Three-scene motion architecture, M0–M7 gates, frozen H01–H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts."
+      "summary": "Three-scene motion architecture, M0–M7 gates, frozen H01–H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts.",
+      "owner_domain": "DOM-SCN",
+      "depends_on": [
+        "CTR-HOST-CONTRACT-0.1"
+      ]
     },
     {
       "id": "CTR-DS-MOTION-P3",
@@ -869,7 +958,9 @@
       "status": "accepted",
       "path": "docs/design-system/MOTION.md",
       "version": "0.1",
-      "summary": "Apple-grounded fluid spring dynamics ((duration, bounce) analytic model), smooth/snappy/bouncy/interactive presets, inertial decay, interruption continuity, and reduced-motion rules."
+      "summary": "Apple-grounded fluid spring dynamics ((duration, bounce) analytic model), smooth/snappy/bouncy/interactive presets, inertial decay, interruption continuity, and reduced-motion rules.",
+      "owner_domain": "DOM-UIK",
+      "depends_on": []
     },
     {
       "id": "CTR-RUNTIME-EVAL",
@@ -878,7 +969,9 @@
       "status": "accepted",
       "path": "docs/CAVETTO_RUNTIME_EVAL_DESIGN.md",
       "version": "0.1",
-      "summary": "Frozen Cavetto Runtime boundary for Full Hermes VM across all 6 targets, host eval_source vs default-off withEnableEval, two-tier SceneRuntime/EvalRuntime isolation, heap bounds, and honest timeout semantics."
+      "summary": "Frozen Cavetto Runtime boundary for Full Hermes VM across all 6 targets, host eval_source vs default-off withEnableEval, two-tier SceneRuntime/EvalRuntime isolation, heap bounds, and honest timeout semantics.",
+      "owner_domain": "DOM-FRM",
+      "depends_on": []
     },
     {
       "id": "CTR-REPLAY-0.1",
@@ -887,7 +980,12 @@
       "status": "accepted",
       "path": "docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md",
       "version": "0.1",
-      "summary": "Recording manifest and deterministic input boundary, ordered segment journal, fresh-target replay, logical cursor, divergence and immutable branch semantics."
+      "summary": "Recording manifest and deterministic input boundary, ordered segment journal, fresh-target replay, logical cursor, divergence and immutable branch semantics.",
+      "owner_domain": "DOM-DEV",
+      "depends_on": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-EVIDENCE-STORE"
+      ]
     },
     {
       "id": "CTR-COVERAGE-0.1",
@@ -896,7 +994,12 @@
       "status": "accepted",
       "path": "docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md",
       "version": "0.1",
-      "summary": "Evidence-derived Coverage Ledger, first-party Redux Toolkit state adapter, property/model testing, mutation testing, combinatorial testing and Agent-guided gap closure."
+      "summary": "Evidence-derived Coverage Ledger, first-party Redux Toolkit state adapter, property/model testing, mutation testing, combinatorial testing and Agent-guided gap closure.",
+      "owner_domain": "DOM-TST",
+      "depends_on": [
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-REPLAY-0.1"
+      ]
     },
     {
       "id": "CTR-LIVE-DEV-0.1",
@@ -905,7 +1008,12 @@
       "status": "accepted",
       "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
       "version": "0.1",
-      "summary": "Live Dev Session ownership and identity, interactive Agent debugging, shared Test Run context, and typed live-development operations."
+      "summary": "Live Dev Session ownership and identity, interactive Agent debugging, shared Test Run context, and typed live-development operations.",
+      "owner_domain": "DOM-DEV",
+      "depends_on": [
+        "CTR-DEV-RUNTIME-DESIGN",
+        "CTR-RUNTIME-EVAL"
+      ]
     },
     {
       "id": "CTR-INTERVENTION-0.1",
@@ -914,7 +1022,11 @@
       "status": "accepted",
       "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
       "version": "0.1",
-      "summary": "Provider/Store state edits, scoped Fixture/Stub/Fake/Mock/Spy/Fault interventions, provenance, authorization, readback, expiry and guarded rollback."
+      "summary": "Provider/Store state edits, scoped Fixture/Stub/Fake/Mock/Spy/Fault interventions, provenance, authorization, readback, expiry and guarded rollback.",
+      "owner_domain": "DOM-DEV",
+      "depends_on": [
+        "CTR-LIVE-DEV-0.1"
+      ]
     },
     {
       "id": "CTR-APP-UPDATE-0.1",
@@ -923,7 +1035,11 @@
       "status": "accepted",
       "path": "docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md",
       "version": "0.1",
-      "summary": "Immutable Artifact activation, Full Reload, framework Refresh/Module HMR transactions, Code/Module Revisions, source-map identity and update recovery."
+      "summary": "Immutable Artifact activation, Full Reload, framework Refresh/Module HMR transactions, Code/Module Revisions, source-map identity and update recovery.",
+      "owner_domain": "DOM-DEV",
+      "depends_on": [
+        "CTR-LIVE-DEV-0.1"
+      ]
     },
     {
       "id": "CTR-DEBUG-FIRST-TEST-0.1",
@@ -932,7 +1048,11 @@
       "status": "accepted",
       "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
       "version": "0.1",
-      "summary": "Repository-wide standard for source-controlled, inspectable and reproducible tests that preserve first-failure evidence and promote regressions."
+      "summary": "Repository-wide standard for source-controlled, inspectable and reproducible tests that preserve first-failure evidence and promote regressions.",
+      "owner_domain": "DOM-TST",
+      "depends_on": [
+        "CTR-DEV-RUNTIME-DESIGN"
+      ]
     },
     {
       "id": "CTR-TEST-RUN-0.1",
@@ -941,7 +1061,11 @@
       "status": "accepted",
       "path": "docs/DEBUG_FIRST_TESTING_STANDARD.md",
       "version": "0.1",
-      "summary": "Test Run/Attempt/Step identities, source mapping, explicit barriers, receipts, pause/inspect/resume, failure evidence and retry semantics."
+      "summary": "Test Run/Attempt/Step identities, source mapping, explicit barriers, receipts, pause/inspect/resume, failure evidence and retry semantics.",
+      "owner_domain": "DOM-TST",
+      "depends_on": [
+        "CTR-DEBUG-FIRST-TEST-0.1"
+      ]
     },
     {
       "id": "CTR-HERMES-MAINTENANCE-PLAN",
@@ -950,7 +1074,9 @@
       "status": "accepted",
       "path": "docs/HERMES_RUNTIME_MAINTENANCE_PLAN.md",
       "version": "0.1",
-      "summary": "Self-maintenance architecture, engine sys ownership, six-platform artifact consistency, and P0-P5 migration plan."
+      "summary": "Self-maintenance architecture, engine sys ownership, six-platform artifact consistency, and P0-P5 migration plan.",
+      "owner_domain": "DOM-FRM",
+      "depends_on": []
     },
     {
       "id": "CTR-GPUI-UPSTREAM-PLAN",
@@ -959,16 +1085,9 @@
       "status": "accepted",
       "path": "docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md",
       "version": "0.1",
-      "summary": "Canonical Zed GPUI v1.30.2 commit pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan."
-    },
-    {
-      "id": "CTR-GPUI-DONOR-AUDIT-G1",
-      "name": "GPUI Donor Audit G1 Record",
-      "kind": "spec",
-      "status": "accepted",
-      "path": "docs/GPUI_DONOR_AUDIT_G1.md",
-      "version": "0.1",
-      "summary": "G1 donor evaluation (GPUI-CE e31acc48, Sonora 027d9dbe) vs Zed v1.30.2, WebGL2 uniform/premultiplied constraints, and Apache-2.0 provenance."
+      "summary": "Canonical Zed GPUI v1.30.2 commit pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan.",
+      "owner_domain": "DOM-SCN",
+      "depends_on": []
     },
     {
       "id": "CTR-PLATFORM-INTEGRATION-ARCH",
@@ -977,7 +1096,11 @@
       "status": "accepted",
       "path": "docs/PLATFORM_INTEGRATION_ARCHITECTURE.md",
       "version": "0.1",
-      "summary": "Typed domain Providers, Environment Service snapshots/bounded delivery, and OS Permission Provider integration with Capability Registry."
+      "summary": "Typed domain Providers, Environment Service snapshots/bounded delivery, and OS Permission Provider integration with Capability Registry.",
+      "owner_domain": "DOM-CAP",
+      "depends_on": [
+        "CTR-PLATFORM-NATIVE-API"
+      ]
     },
     {
       "id": "CTR-VISUAL-TESTING-0.1",
@@ -986,7 +1109,13 @@
       "status": "accepted",
       "path": "docs/product/features/FTR-TST-009-visual-regression-testing.md",
       "version": "0.1",
-      "summary": "Actual frame capture provenance, Golden profiles and explicit baseline update, pixel/structural/animation assertions and failure artifacts."
+      "summary": "Actual frame capture provenance, Golden profiles and explicit baseline update, pixel/structural/animation assertions and failure artifacts.",
+      "owner_domain": "DOM-TST",
+      "depends_on": [
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-DEBUG-FIRST-TEST-0.1",
+        "CTR-GCP-SNAPSHOT-0.1"
+      ]
     }
   ],
   "features": [
@@ -2787,7 +2916,7 @@
       "title": "Feature Catalog & Traceability Validator",
       "domain": "DOM-IFC",
       "capability": "Catalog & Traceability Tooling",
-      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, markdown links, and read-only Markdown index freshness.",
+      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, markdown links, and read-only Markdown index freshness. Contract ownership and direct dependency validation; bounded --context and --impact queries for registered entities.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -2817,7 +2946,8 @@
       ],
       "evidence": [
         "python3 tools/docs_catalog.py --check",
-        "python3 -m unittest discover -s tools/tests -v (50/50 tests pass)"
+        "python3 -m unittest discover -s tools/tests -v (50/50 tests pass)",
+        "Governance revision: docs_catalog --generate/--check and 17 catalog unit tests passed on Linux; complete Python tools suite 40 tests, 1 skipped (missing .zed-source)."
       ],
       "platforms": "Pure Python 3 stdlib tooling running locally and on ubuntu-24.04 CI."
     },
@@ -4473,7 +4603,6 @@
       ],
       "contracts": [
         "CTR-GPUI-UPSTREAM-PLAN",
-        "CTR-GPUI-DONOR-AUDIT-G1",
         "CTR-HOST-CONTRACT-0.1"
       ],
       "verified_by": [
@@ -4493,7 +4622,8 @@
         "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (8/8 WGPU G2-G5 GPU pixel, dual-source Multiply/Screen, Auto/override blur, scroll backdrop, and Motion Transform2D interruption pass on Linux)",
         "cargo test --workspace on macOS & Windows CI (metal_g2_g5_compositor_and_blur_parity and dx11_g2_g5_compositor_and_blur_parity pass)",
         "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): all 6 platforms (linux, web, macos, ios, windows, android) + gate2-collect-standard-baseline-and-gate passed green including UIKit tab-compositor-btn + render.stats + render.set_blur_override",
-        "python3 -m unittest discover -s tools/tests -v"
+        "python3 -m unittest discover -s tools/tests -v",
+        "docs/GPUI_DONOR_AUDIT_G1.md"
       ],
       "platforms": "Verified across all 6 platforms (`linux`, `web`, `macos`, `ios`, `windows`, `android`): Linux/Android/Web via `gpui_wgpu` (`shaders.wgsl` + `wgpu_renderer.rs`), macOS/iOS via `gpui_apple` Metal (`shaders.metal` + `metal_renderer.rs`, `metal_g2_g5_compositor_and_blur_parity`), and Windows via `gpui_windows` DirectX 11 (`shaders.hlsl` + `directx_renderer.rs`, `dx11_g2_g5_compositor_and_blur_parity`), with `RendererCapabilities::for_host_platform()` enabled and verified live."
     },

@@ -26,7 +26,7 @@ Replace the retired summary-only benchmark rendering (`platforms/native/bench_vi
 2. **Recursive Node Mapping**: Recursively maps supported `Scene` nodes (`fragment`, `comment`, `container`/`panel`/`row`/`column`, `text`/`label`, `button`, `input`, `textarea`, `checkbox`, `switch`, `image`, `list`, `virtual_list`, `scroll`, `divider`, `spacer`, `overlay_scope`, `surface`/`custom_paint`) into real GPUI elements while preserving sibling order.
 3. **Persistent `NodeHostState` & Typed Properties**: Maintains `FocusHandle`, `ScrollHandle`, text cursor/selection + input-revision guard, active `AnimationTrack`s, closing overlay exit snapshots, and native `Surface` bindings in a Rust `NodeHostState` table keyed by `Scene NodeId` so frame rebuilds never lose focus or scroll offsets. Applies validated layout/visual/recipe/state-map properties deterministically.
 4. **Element Identity & Bounds Recording**: Attaches internal `Scene` node ID and resolved public ID (`id` / `testId`) to each GPUI element, registers GPUI event handlers (Target + Bubble + pointer capture), and captures actual layout bounds during GPUI layout/prepaint keyed by `(scene_revision, frame_id)`.
-5. **Framework Neutrality**: Uses zero framework-specific branches across Solid, Svelte, Vue, and React.
+5. **Framework Neutrality**: Uses the framework-independent Host contract; framework choice belongs to DOM-FRM.
 
 ## 5. Inputs / Outputs
 
@@ -44,7 +44,7 @@ Replace the retired summary-only benchmark rendering (`platforms/native/bench_vi
 
 ## 7. Acceptance Criteria
 
-- Renders complete **Solid (primary) and Svelte (second conformance)** applications (nested containers, text, button/counter, text input, checkbox/switch, scrollable/virtualized list with keyed insert/move/remove, overlay dialogs) through one Rust Host Renderer crate (`cavetto-gpui-host-renderer`).
+- Renders complete applications of the supported framework (DOM-FRM) (nested containers, text, button/counter, text input, checkbox/switch, scrollable/virtualized list with keyed insert/move/remove, overlay dialogs) through one Rust Host Renderer crate (`cavetto-gpui-host-renderer`).
 - Recorded layout bounds match actual GPUI-laid-out coordinates and are tagged with the exact committed `Scene` revision.
 - Unsupported elements and invalid property values emit structured diagnostics without crashing or corrupting the `Scene`.
 - Zero benchmark-specific hardcoded field extraction exists inside `cavetto-gpui-host-renderer`.

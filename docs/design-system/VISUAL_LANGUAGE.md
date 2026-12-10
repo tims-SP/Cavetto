@@ -36,7 +36,7 @@ Cavetto replaces all earlier placeholder Tailwind/Slate defaults (`#0f172a`, `#1
 - **Elevation:**
   - Resting surfaces (`background`, `card`, `muted`): flat (`0` shadow, `1px` border).
   - Floating overlays (`popover`, `menu`, `modal`): subtle bounded `BoxShadow` strictly to separate stacked layers over content.
-  - Heavy GPU depth effects (backdrop blur, bloom, refraction, 3D perspective) remain frozen/out of default scope per [Rendering Capability Roadmap](../RENDERING_CAPABILITY_ROADMAP.md).
+  - Heavy GPU depth effects are outside the default visual style; this does not constrain general engine capabilities or third-party presentation. Engine work is owned by [DOM-SCN](../product/domains/scene-rendering.md).
 
 ## 4. Typography
 

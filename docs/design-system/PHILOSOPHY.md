@@ -110,7 +110,7 @@ Requirements:
 
 ## 5. Design Decision Precedence
 
-When design goals conflict, resolve them in this order:
+For Cavetto-owned product presentation (not Runtime or engine feature selection), when design goals conflict, resolve them in this order:
 
 1. **Safety, privacy, accessibility, and operating-system requirements.**
 2. **Correctness of the task and preservation of user data.**
@@ -294,18 +294,6 @@ This philosophy does not require:
 - Forcing third-party applications to adopt Cavetto branding or interface styling.
 - Freezing detailed colors, typography, geometry, breakpoints, motion parameters, or component APIs before their dedicated validation.
 
-## 13. Downstream Specifications and Status
+## 13. Downstream specifications
 
-This document establishes P0 principles and boundaries. It does not complete the downstream specifications.
-
-| Phase | Specification | Status |
-|---|---|---|
-| P0 | Design philosophy and product scope | Accepted direction; recorded here |
-| P1 | Visual language and semantic design tokens | Not started |
-| P2 | Interaction model and platform adaptation | Direction established; detailed specification not started |
-| P3 | Motion system | Direction established; detailed specification not started |
-| P4 | Component guidelines and adaptive presentation | Not started |
-| P5 | Cross-platform reference samples and validation | Not started |
-| P6 | Integration with the existing Cavetto UI Kit and Cavetto application | Not started |
-
-Detailed specifications should reference this document rather than redefine its principles. If a downstream specification reveals a genuine conflict, record the conflict and revise the higher-level decision deliberately.
+See the [Design System specification map](README.md) for downstream design documents. Implementation and verification are owned by the product catalog. Detailed specifications reference this philosophy instead of redefining it. A genuine conflict is resolved in the owning design, not by adding a new global constraint.

@@ -86,6 +86,63 @@ class TestDocsCatalog(unittest.TestCase):
                     ]
                 )
 
+    def test_rejects_unknown_contract_owner(self):
+        cat = self._load_repo_catalog()
+        cat["contracts"][0]["owner_domain"] = "DOM-ZZZ"
+        with self.assertRaisesRegex(ValueError, "unknown owner_domain"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_missing_or_self_contract_dependency(self):
+        for invalid in ("CTR-NONEXISTENT", self._load_repo_catalog()["contracts"][0]["id"]):
+            with self.subTest(invalid=invalid):
+                cat = self._load_repo_catalog()
+                cat["contracts"][0]["depends_on"] = [invalid]
+                with self.assertRaisesRegex(ValueError, "invalid contract dependency"):
+                    docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_duplicate_contract_dependencies(self):
+        cat = self._load_repo_catalog()
+        cat["contracts"][0]["depends_on"] = [cat["contracts"][1]["id"]] * 2
+        with self.assertRaisesRegex(ValueError, "duplicate contract dependencies"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_active_dependency_on_draft(self):
+        cat = self._load_repo_catalog()
+        draft = next(c for c in cat["contracts"] if c["status"] == "draft")
+        cat["contracts"][0]["depends_on"] = [draft["id"]]
+        with self.assertRaisesRegex(ValueError, "active contract depends on draft"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_context_resolves_ssh_workflow(self):
+        cat = self._load_repo_catalog()
+        ctx = docs_catalog.query_context(cat, "FTR-IFC-005")
+        self.assertEqual(ctx["owner"]["id"], "DOM-IFC")
+        self.assertIn(".github/workflows/ssh-debug.yml", ctx["tests"])
+        self.assertNotIn("FTR-SCN-006", str(ctx))
+
+    def test_impact_returns_direct_edges_not_transitive_closure(self):
+        cat = self._load_repo_catalog()
+        impact = docs_catalog.query_impact(cat, "CTR-RUNTIME-EVAL")
+        ids = {c["id"] for c in impact["direct_contract_consumers"]}
+        self.assertIn("CTR-LIVE-DEV-0.1", ids)
+        self.assertNotIn("CTR-APP-UPDATE-0.1", ids)
+        self.assertNotIn("CTR-UIK-ARCH-0.1", ids)
+        self.assertEqual({f["id"] for f in impact["direct_feature_consumers"]}, {
+            f["id"] for f in cat["features"] if "CTR-RUNTIME-EVAL" in f["contracts"]
+        })
+
+    def test_unknown_context_id_fails(self):
+        with self.assertRaisesRegex(ValueError, "unknown catalog entity"):
+            docs_catalog.query_context(self._load_repo_catalog(), "CTR-UNKNOWN")
+
+    def test_domain_and_component_context(self):
+        cat = self._load_repo_catalog()
+        ctx = docs_catalog.query_context(cat, "DOM-SCN")
+        self.assertTrue(ctx["owned_contracts"])
+        self.assertTrue(all(c["owner_domain"] == "DOM-SCN" for c in ctx["owned_contracts"]))
+        comp = docs_catalog.query_context(cat, "CMP-CI-TOOLS")
+        self.assertTrue(any(f["id"] == "FTR-IFC-005" for f in comp["features"]))
+
     def test_rejects_broken_markdown_link(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)

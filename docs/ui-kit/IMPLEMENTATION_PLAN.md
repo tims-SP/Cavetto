@@ -1,6 +1,6 @@
 # Cavetto UI Kit — Implementation Plan
 
-- **Status:** U0–U8 79-component parity (66 base/input/overlay/collection/data + 5 desktop + 5 mobile + 3 motion) implemented & verified (`FTR-UIK-001`..`FTR-UIK-008` in `docs/product/catalog.json`) with [Design System P1](../design-system/README.md) tokens
+- **Status:** Historical U0–U8 delivery sequence and reusable acceptance gates. Current status: FTR-UIK-* in the catalog; framework selection: DOM-FRM.
 - **Owner:** `DOM-UIK`
 - **Precondition:** Real Host Renderer and Host Input are required for runtime acceptance.
 
@@ -8,7 +8,7 @@
 
 - First establish upstream provenance and component contracts; do not mass-copy components.
 - Build inside this repository, but keep UI Kit demo/build/tests isolated from benchmark workloads.
-- Solid is first because it is the selected production framework. Svelte is the second conformance target. React and Vue follow their respective adapter implementations.
+- Implement and verify the supported application framework identified by DOM-FRM.
 - Build shared native primitives only when multiple components require them or a component's core behavior cannot be represented faithfully by existing GPUI APIs.
 - Do not create a general CSS/Tailwind runtime.
 - Every stage has a real observable acceptance gate. Documentation alone is not implementation evidence.
@@ -82,7 +82,7 @@ Implement in this order:
 
 Gate:
 - each component passes API/contract, visual, input, lifecycle and semantic tests as applicable.
-- Solid is verified; Svelte parity begins only after the shared contract stabilizes.
+- Verify the supported framework against the shared contract.
 
 ### U5 — Shared Interaction Families
 
@@ -110,11 +110,7 @@ Gate:
 
 ### U7 — Framework Conformance
 
-Order:
-1. Solid primary implementation;
-2. Svelte compatibility implementation;
-3. React after FTR-FRM-006;
-4. Vue after FTR-FRM-005.
+Verify the supported framework through the shared Host; no parallel adapter work is implied.
 
 Gate:
 - same component contract and behavior test vectors across implemented frameworks;
@@ -153,4 +149,4 @@ Measure construction/update cost, input-to-commit, layout, paint, allocations an
 - Running upstream Radix/Base UI DOM components unchanged.
 - Importing the full shadcn web app or its build toolchain.
 - Changing six-platform benchmark workloads to make UI Kit appear implemented.
-- Adding React/Vue packages before their adapters are ready.
+- Adding unsupported framework packages as speculative compatibility.

@@ -152,7 +152,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         ctx = f"contracts[{idx}]"
         if not isinstance(ctr, dict):
             raise ValueError(f"{ctx} must be an object")
-        _check_exact_keys(ctr, {"id", "name", "kind", "status", "path", "version", "summary"}, ctx)
+        _check_exact_keys(ctr, {"id", "name", "kind", "status", "path", "version", "summary", "owner_domain", "depends_on"}, ctx)
         ctr_id = _require_non_empty_str(ctr, "id", ctx)
         if not CTR_ID_RE.match(ctr_id):
             raise ValueError(f"{ctx}: invalid contract id {ctr_id!r}")
@@ -170,7 +170,23 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         ctr_path = _require_non_empty_str(ctr, "path", ctx)
         if not (repo_root / ctr_path).exists():
             raise ValueError(f"{ctx} ({ctr_id}): missing contract path '{ctr_path}'")
+        owner = _require_non_empty_str(ctr, "owner_domain", ctx)
+        if owner not in domains:
+            raise ValueError(f"{ctx} ({ctr_id}): unknown owner_domain {owner!r}")
+        dependencies = _require_str_list(ctr, "depends_on", ctx)
+        if len(set(dependencies)) != len(dependencies):
+            raise ValueError(f"{ctx} ({ctr_id}): duplicate contract dependencies")
         contracts[ctr_id] = ctr
+
+    # Contract dependencies are direct design dependencies, not all cross-references.
+    # A coupled pair of contracts may legitimately reference each other; queries
+    # return only direct edges, so no graph traversal or cycle prohibition is needed.
+    for ctr_id, ctr in contracts.items():
+        for dep in ctr["depends_on"]:
+            if dep == ctr_id or dep not in contracts:
+                raise ValueError(f"{ctr_id}: invalid contract dependency {dep!r}")
+            if ctr["status"] != "draft" and contracts[dep]["status"] == "draft":
+                raise ValueError(f"{ctr_id}: active contract depends on draft {dep!r}")
 
     # 4. Features
     features_raw = catalog["features"]
@@ -449,16 +465,76 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         "",
         "## Contracts & Schemas",
         "",
-        "| Contract ID | Name | Kind | Status | Version | Path |",
-        "|---|---|---|---|---|---|",
+        "| Contract ID | Name | Kind | Status | Version | Owner | Direct dependencies | Path |",
+        "|---|---|---|---|---|---|---|---|",
     ])
     for ctr in catalog["contracts"]:
         ctr_rel = Path(ctr["path"]).as_posix()
+        deps = ", ".join(f"`{dep}`" for dep in ctr["depends_on"]) or "—"
         lines.append(
-            f"| `{ctr['id']}` | {ctr['name']} | `{ctr['kind']}` | `{ctr['status']}` | `{ctr['version']}` | `{ctr_rel}` |"
+            f"| `{ctr['id']}` | {ctr['name']} | `{ctr['kind']}` | `{ctr['status']}` | `{ctr['version']}` | `{ctr['owner_domain']}` | {deps} | `{ctr_rel}` |"
         )
     lines.append("")
     return "\n".join(lines)
+
+
+def query_context(catalog: dict, entity_id: str) -> dict:
+    """Return bounded navigation, not a mandatory reading list."""
+    domains = {d["id"]: d for d in catalog["domains"]}
+    features = {f["id"]: f for f in catalog["features"]}
+    contracts = {c["id"]: c for c in catalog["contracts"]}
+    components = {c["id"]: c for c in catalog["components"]}
+    def contract_ref(cid):
+        c = contracts[cid]
+        return {k: c[k] for k in ("id", "name", "path", "status", "owner_domain")}
+    def feature_ref(fid):
+        f = features[fid]
+        return {k: f[k] for k in ("id", "title", "domain", "spec_path", "status")}
+    if entity_id in features:
+        f = features[entity_id]
+        return {"feature": feature_ref(entity_id), "owner": domains[f["domain"]],
+                "contracts": [contract_ref(cid) for cid in f["contracts"]],
+                "direct_feature_dependencies": [feature_ref(fid) for fid in f["relations"]["depends_on"]],
+                "components": [components[cid] for cid in f["implemented_by"]],
+                "tests": f["verified_by"], "evidence": f["evidence"]}
+    if entity_id in contracts:
+        c = contracts[entity_id]
+        return {"contract": c, "owner": domains[c["owner_domain"]],
+                "direct_contract_dependencies": [contract_ref(cid) for cid in c["depends_on"]]}
+    if entity_id in domains:
+        return {"owner": domains[entity_id],
+                "owned_contracts": [contract_ref(c["id"]) for c in contracts.values() if c["owner_domain"] == entity_id],
+                "features": [feature_ref(f["id"]) for f in features.values() if f["domain"] == entity_id]}
+    if entity_id in components:
+        c = components[entity_id]
+        return {"component": c, "owner": domains[c["owner_domain"]],
+                "features": [feature_ref(f["id"]) for f in features.values() if entity_id in f["implemented_by"]]}
+    raise ValueError(f"unknown catalog entity {entity_id!r}")
+
+
+def query_impact(catalog: dict, entity_id: str) -> dict:
+    """Show direct registered consumers; inspect actual behavior before propagating."""
+    context = query_context(catalog, entity_id)
+    features = catalog["features"]
+    contracts = catalog["contracts"]
+    if "contract" in context:
+        consumers = [c for c in contracts if entity_id in c["depends_on"]]
+        affected = [f for f in features if entity_id in f["contracts"]]
+    elif "feature" in context:
+        consumers = []
+        affected = [f for f in features if entity_id in f["relations"]["depends_on"]]
+    elif "component" in context:
+        consumers = []
+        affected = [f for f in features if entity_id in f["implemented_by"]]
+    else:
+        consumers = [c for c in contracts if c["owner_domain"] != entity_id and any(
+            dep in {owned["id"] for owned in context["owned_contracts"]} for dep in c["depends_on"])]
+        owned = {c["id"] for c in context["owned_contracts"]}
+        affected = [f for f in features if f["domain"] != entity_id and owned.intersection(f["contracts"])]
+    return {"entity": entity_id,
+            "direct_contract_consumers": [{k: c[k] for k in ("id", "name", "path", "owner_domain", "status")} for c in consumers],
+            "direct_feature_consumers": [{k: f[k] for k in ("id", "title", "domain", "spec_path", "status")} for f in affected],
+            "scope": "Registered direct edges only; candidates, not mandatory edits. Check actual consumers and propagate only if their contract changes."}
 
 
 def collect_repo_markdown_files(repo_root: Path) -> list[Path]:
@@ -486,9 +562,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, default=Path("docs/product/feature-catalog.md"))
     parser.add_argument("--generate", action="store_true", help="Regenerate feature-catalog.md from catalog.json")
     parser.add_argument("--check", action="store_true", help="Validate catalog, paths, links, and generated catalog freshness")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--context", metavar="ID", help="Show bounded context for a catalog entity")
+    group.add_argument("--impact", metavar="ID", help="Show direct registered consumers")
     args = parser.parse_args(argv)
 
-    if not args.generate and not args.check:
+    if not args.generate and not args.check and not args.context and not args.impact:
         args.check = True
 
     repo_root = args.repo_root.resolve()
@@ -497,6 +576,12 @@ def main(argv: list[str] | None = None) -> int:
 
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     validate_catalog(catalog, repo_root)
+    if args.context or args.impact:
+        if args.generate or args.check:
+            parser.error("query options cannot be combined with --generate or --check")
+        result = query_context(catalog, args.context) if args.context else query_impact(catalog, args.impact)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
     rendered = render_feature_catalog_markdown(catalog)
 
     if args.generate:

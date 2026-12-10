@@ -1,6 +1,6 @@
 # Cavetto Rendering Capability & Visual Effects Roadmap
 
-- **Status:** Candidate task plan; P0.1/P0.6 unified with Motion M0 as the active Host Capability & Presentation Audit gate; P1–P3 heavy GPU effects frozen/on-demand under [Design Philosophy](design-system/PHILOSOPHY.md) (`Architectural Geometric + Flat`)
+- **Status:** Candidate capabilities and technical sequencing; existing compositor/transform/blur evidence in FTR-SCN-006. Default product styling does not freeze engine capabilities.
 - **Owning domain:** `DOM-SCN` — Scene & Rendering
 - **Consumer domain:** `DOM-UIK` — Cavetto UI Kit & Components
 - **Runtime baseline:** Project-pinned Zed GPUI `v1.30.2`
@@ -17,7 +17,7 @@ The scope includes:
 - implementing visual effects on top of those primitives;
 - defining honest capability reporting and verifiable rendering behavior across supported backends.
 
-This roadmap does not create a second rendering runtime, a general CSS engine, or a promise to reproduce every Apple system material. Cavetto's accepted Architectural Geometric design direction remains authoritative; effects are optional expressive tools, not the product identity.
+This roadmap does not create a second rendering runtime, a general CSS engine, or a promise to reproduce every Apple system material. Cavetto's design direction governs first-party default presentation; general rendering capabilities serve applications and skins independently. Effects are optional expressive tools, not the default product identity.
 
 ## 2. Ownership and implementation boundary
 

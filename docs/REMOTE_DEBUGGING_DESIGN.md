@@ -1,5 +1,7 @@
 # Remote Debugging for Agent-Controlled GPUI Runtime
 
+> Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+
 - **Status:** Accepted remote debugging contract; current implementation and verification are tracked by the Product Catalog (FTR-DEV-005, FTR-IFC-003). Existing RD0–RD5 gates are specialized references under R1–R7.
 - **Version:** 0.1
 - **Parent architecture:** [Agent-Native GPUI Runtime](./DEVTOOLS_ARCHITECTURE.md)

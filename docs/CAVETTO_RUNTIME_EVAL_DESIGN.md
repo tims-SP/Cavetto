@@ -1,9 +1,9 @@
 # Cavetto Runtime — Dynamic Eval & Execution Boundary Design
 
-- **Status:** Frozen Runtime Boundary; Native (`cavetto-hermes-bridge`) and Web (`hermes_wasm_bridge.cpp` / `build_hermes_wasm.py` / `cavetto-hermes-eval-worker.js`) interfaces updated; CI Full-VM re-baselining & WASM rebuild pending verification in target environments.
+- **Status:** Current execution contract. Implementation and verification in FTR-FRM-001/008/009.
 - **Product owner:** Cavetto Runtime (`DOM-FRM`).
 - **Runtime:** Full Hermes VM (`expo/ibex` v5 / upstream `d412d3bd`, `HBC v99` + on-device JS compiler across all 6 targets).
-- **Scope authority:** This document freezes the authoritative **Cavetto Runtime** `eval` boundary. Upper-layer products, TypeScript compiler tooling, resource download/caching, and UI presentation are explicitly out of scope and frozen out of this deliverable.
+- **Scope authority:** This document freezes the authoritative **Cavetto Runtime** `eval` boundary. Upper-layer products, compiler tooling, resource lifecycle and UI presentation are outside this contract; their owners may design them independently without changing the isolation boundary.
 
 ## 1. Purpose and Frozen Boundary
 
@@ -16,13 +16,13 @@ Cavetto Runtime provides a unified, deterministic Hermes execution substrate acr
 3. **Two-tier host-binding isolation**: `SceneRuntime` (UI/Scene thread) retains UI/Scene mutation and Capability bindings; isolated `EvalRuntime` / `EvalWorker` (Native) and `cavetto-hermes-eval-worker.js` (`isolated = true` on Web) receive **only** base runtime shims (`console`, `performance.now`, `queueMicrotask`, bounded `setTimeout`/`clearTimeout`, `cavettoVmProof`) and **zero** UI, Scene, Inspector, or Capability Gateway globals.
 4. **Explicit resource and timeout bounds**: Configurable GC heap limits (`init_heap_mb`, `max_heap_mb`), source byte caps (`max_source_bytes`), and honest platform-specific timeout semantics.
 
-**What is explicitly frozen out (upper layer / non-goals):**
+**What was outside the original Runtime deliverable (not a prohibition on future features):**
 
-- Any user-facing application shell (`Cavetto App` is retired/prohibited by `PROJECT_NAMING_AND_REBRANDING_PLAN.md`; the main user-facing product is `Cavetto`).
+- User-facing application shell and product naming (owned by the product and naming documents).
 - Any TypeScript compiler bundling (`@typescript/typescript6`), `CompilerHost`, `lib.*.d.ts` packaging, or TypeScript analysis dispatcher.
 - Any remote download, optional-resource cache lifecycle, manifest distribution server, or file-picker UI.
 - Any `DOM-ECO` package manager, plugin system, or DevTools / Dev Runtime RPC endpoint (`cavetto-dev-runtime` / `cavetto-dev-mcp`).
-- Any upstream modification to `facebook/hermes`.
+- Upstream engine maintenance (owned by the Hermes maintenance policy).
 
 ### 1.1 Trusted development execution
 

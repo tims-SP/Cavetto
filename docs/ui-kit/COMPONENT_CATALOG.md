@@ -1,6 +1,6 @@
 # Cavetto UI Kit — Component Catalog and Adaptation Queue
 
-- **Status:** 79-component parity across Solid, Svelte, Vue, and React implemented & verified (`FTR-UIK-001`..`FTR-UIK-008` in `docs/product/catalog.json`); Design System P1 tokens & Motion M0 aligned
+- **Status:** Adaptation inventory and behavior guidance. Actual component registry and FTR-UIK-* catalog entries own current coverage and evidence.
 - **Upstream:** shadcn/ui v4 reference set (`docs/ui-kit/baseline-pin.json`)
 - **Authority:** Feature status and dependencies are owned by `docs/product/catalog.json`.
 
@@ -8,7 +8,7 @@
 
 The following is an initial migration inventory, not a claim that all upstream components or registry blocks are already covered. Reconcile names and source paths against the pinned upstream commit before importing source.
 
-Each component is implemented once per supported framework, with shared design tokens, contracts, primitives and behavior tests. A component must not create a private host primitive when an existing shared primitive can satisfy it.
+Each component is implemented for the supported framework, with shared design tokens, contracts, primitives and behavior tests. A component must not create a private host primitive when an existing shared primitive can satisfy it.
 
 ## 2. Base and Visual Components
 
