@@ -46,7 +46,7 @@ One native control authority; external tools remain available. Direct JS, semant
 
 ## 4. Ownership and identity
 
-Keep transport, Development Session, target/process/App Instance/Generation, Operation, Test Run/Attempt/Step, Code/Scene/Layout/Presentation revisions and Frame ID distinct. Trace is causal evidence; Recording is immutable input; Replay is independent execution; Scenario is independent assertions; Coverage is a qualifying-evidence projection.
+Keep transport, Development Session, Project/Target Environment, process/App Instance/Generation, Window/Surface/observation stream, Operation, Test Run/Attempt/Step, Code/Scene/Layout/Presentation revisions and Frame ID distinct. Bind references, pauses, evidence and coordinates to their actual owner; do not advertise a hardcoded single-window identity as general capability. Trace is causal evidence; Recording is immutable input; Replay is independent execution; Scenario is independent assertions; Coverage is a qualifying-evidence projection.
 
 Application Task, Domain Event, Resource and Surface remain provider-owned under [APPLICATION_TASK_EVENT_DESIGN.md](./APPLICATION_TASK_EVENT_DESIGN.md) and [APPLICATION_ECOSYSTEM_ARCHITECTURE.md](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Share lifecycle, cancellation and subscription techniques, not business storage or authority. Redux remains a default for application state, not a mandatory owner of editor transactions, audio clocks, textures, native handles or persistent data.
 
@@ -110,13 +110,13 @@ These task IDs locate work and acceptance gates, not a new Feature taxonomy or d
 
 | Task | Source-audit target / owner | Exit test |
 |---|---|---|
-| R1.1 | SDK step_end runId/passed and unchecked RPC errors; FTR-IFC-004, FTR-TST-008 | Deliberately failed named step stays failed with actual run/attempt/step and first-failure evidence; missing fields cannot default to pass. Check both TS and shipped index.mjs. |
+| R1.1 | SDK step_begin/step_end/finish contract, runId/passed and unchecked RPC failures; FTR-IFC-004, FTR-TST-008 | A deliberately failed step/run stays failed with real run/attempt/step and first-failure evidence; missing fields cannot default to pass; rejected begin cannot execute the body. Check TS and shipped index.mjs. Verify actual safe step-boundary pause/resume/abort, not just persisted status; longer in-flight execution belongs to R3.2. |
 | R1.2 | Scenario unknown action and commit check; FTR-TST-005 | Unknown operation cannot pass; actual steps/independent assertions have receipts; required evidence loss yields non-pass. |
 | R1.3 | Coverage nonempty refs; FTR-TST-007 | Nonexistent, wrong-target, failed, uncommitted and execute-only refs cannot promote verification; valid passing evidence can. |
 | R1.4 | Replay recorded hash/revision reused and async/random/timer empty paths; FTR-DEV-007 | Independently observed actual state/Scene; changed input produces divergence; missing boundaries incomplete/unsupported. |
 | R1.5 | HostDriver no-op success defaults; FTR-IFC-001, FTR-DEV-005/009/007 | Unimplemented breakpoint/write/override/replay returns unsupported; simulated test drivers explicit. |
-| R1.6 | ui.act event construction, locator/hit routing and inferred stages; FTR-INP-001/004, FTR-OBS-003/004 | Distinct direct/semantic/Host/OS routes; actual hit/focus, ID-to-point hit verification; unchanged frame not new frame. |
-| R1.7 | Synthetic monotonic time, context, trace filters and stale benchmark sample; FTR-OBS-001/003/004 | Real clock, unique producer sequence, causal async links and correct trace filter; exclude stale/unrelated frames; unavailable T4 stays null. |
+| R1.6 | ui.act event construction, locator/hit routing and inferred stages; FTR-INP-001/002/003/004, FTR-OBS-003/004 | Distinct direct/semantic/Host/OS routes; real hit/focus, ID-to-point verification, owner-thread delivery, stale listener disposal and no-change/no-frame distinction; actual target/window/coordinate space and explicit unsupported routes. |
+| R1.7 | Synthetic monotonic time, context, trace filters, split observation reads and stale benchmark sample; FTR-OBS-001/002/003/004, FTR-PLT-004 | Real clock, unique producer sequence, causal async links and correct trace filter; coherent Scene/bounds/focus/frame or explicit mismatched revisions; exclude stale/unrelated frames; unavailable T4 stays null. |
 | R1.8 | CAS/readback, redaction rollback, revoke/TTL and mock ack; FTR-DEV-009, FTR-TST-002/003 | Actual owner/version, no overwritten concurrent update or redacted placeholder restore; real stop/readback, failed revoke stays visible. |
 | R1.9 | Optimistic code revision and Artifact activation; FTR-DEV-010 | Wrong digest, failed/partial activation or unsupported refresh cannot commit identity; clean reload invalidates handles. |
 | R1.10 | Native/Web timer parity, real-vs-fake response and evidence loss; FTR-FRM-001, FTR-DEV-008, FTR-OBS-005, FTR-CAP-002 | Actual delay/cancel/order on active profiles; no simulated success for unsupported real path; required evidence failures visible. |
@@ -128,8 +128,8 @@ Start R1.1–R1.5 as the first narrow regression batch, then R1.6–R1.10 by ind
 | Task | Outcome and gate |
 |---|---|
 | R2.1 | Actual target JS execution, result/error and effects through shared CLI/MCP/SDK without new Provider registration. |
-| R2.2 | Paused-frame eval, supported variable/object/function edits and dynamic Hook; actual engine proof, no artificial source ban. |
-| R2.3 | Dynamic stateful dependency handlers, state mutation, custom observation, Motion/Presentation overrides and real teardown. |
+| R2.2 | Actual debugger pause/step/continue, stack/scopes, source breakpoints bound to artifact/source-map identity, paused-frame eval and supported variable/object/function edits. Reject stale pause/optimized-out writes honestly; dynamic hooks and conditional breakpoints need no mandatory pre-registration. |
+| R2.3 | Dynamic stateful dependency handlers, state mutation, custom observation, Motion/Presentation overrides and real teardown. Agent-supplied predicates watch property/state/event/task/exception/metric changes and select notify/capture/pause at supported safe boundaries; prove actual trigger, scope, before/after and removal, including no-match control. |
 | R2.4 | Full reload with declared recovery state and independent regression; optional Solid module refresh only on need/proof. |
 
 Use FTR-DEV-004, FTR-DEV-005, FTR-DEV-006, FTR-DEV-009, FTR-DEV-010, FTR-TST-002, FTR-TST-003 and FTR-FRM-001. Reuse actual Hermes/Host and existing Intervention.
@@ -138,10 +138,10 @@ Use FTR-DEV-004, FTR-DEV-005, FTR-DEV-006, FTR-DEV-009, FTR-DEV-010, FTR-TST-002
 
 | Task | Outcome and gate |
 |---|---|
-| R3.1 | Shared operation definitions and validation/parity, consistent authentication/authorization; stable request lookup/dedup and conflict/unknown outcomes. |
-| R3.2 | Existing development Operation/Test Run/Scenario lifecycle: job outlives 15s transport timeout, reconnects without duplicate execution, confirmed terminal result and cancellation where supported; clean Web late-result handling. |
+| R3.1 | Shared operation definitions, argument/result schemas, target-specific actual capability and tool discovery across CLI/MCP/SDK; consistent authentication/authorization and request lookup/dedup. Verify Ready Descriptor, browser liveness, target/app/window/surface/stream routing where implemented, stale/mismatched targets and explicit unsupported reasons. |
+| R3.2 | Existing Operation/Test Run/Scenario lifecycle: job outlives transport timeout, reconnects without duplicate execution, reports actual terminal result/cancellation and late Web results. Pause a test at a safe boundary, inspect/intervene and resume the same live attempt without replaying completed steps, or explicitly branch/reset if state is lost; abort stops new work and reports in-flight outcomes. Verify Controller renewal/transfer/revoke, configurable debugger hold/renew/watchdog, reconnect and process/generation invalidation. |
 | R3.3 | Configurable eval, pause, source, page, count, concurrency, duration and memory budgets; large artifacts streamed/paged with digest; no duplicate bulk text. |
-| R3.4 | Connection reuse, batch, server-side wait, local script/workload; measure actual calls, bytes and p95 before adding transport complexity. |
+| R3.4 | Connection reuse, batch, server-side wait, local script/workload, cursor-based incremental reads and selected subscriptions to state/operation/trace/exception/metric changes. Reconnect from last acknowledged cursor, explicit overflow/gap/loss, unsubscribe, configurable capture without flooding Agent context; measure calls/bytes/p95 before transport complexity. |
 
 FTR-IFC-001/002/003/004, FTR-DEV-001/002/005/009. Do not reuse production Application Task storage as development scheduler.
 
@@ -150,7 +150,7 @@ FTR-IFC-001/002/003/004, FTR-DEV-001/002/005/009. Do not reuse production Applic
 | Task | Outcome and gate |
 |---|---|
 | R4.1 | Stateful JS Fake/Mock, large fixtures, multiple fault rules, actual delay/order/cancel/match and cleanup at real call boundary. |
-| R4.2 | Open/closed/count/ramp/spike/soak workloads via local scripts or appropriate external generators; configurable budget rather than fixed 240 steps; actual throughput/drops/backpressure/overhead and stop. |
+| R4.2 | Open/closed/count/ramp/spike/soak and mixed business/UI/animation/IO/lifecycle loads via scripts or justified external tools. Adjust rate/concurrency/fault conditions during execution where supported, inspect and intervene during load, stop/hold/capture/continue on anomaly, actual throughput/drops/backpressure/overhead and configurable stop; measure post-load resource/queue recovery and diagnostic-store growth. |
 | R4.3 | Exercise controlled race, saturation and recovery cases under compound faults in L2; prove detection using a known failing control and a corrected control. Record actual defects when discovered, otherwise report the tested envelope without inventing a defect. Correlate first failure with actual execution and performance evidence. |
 
 FTR-TST-001/002/003/006/007, FTR-DEV-009. A single controller lease does not imply serial application workload. Separate synthetic and real IO.
@@ -159,10 +159,10 @@ FTR-TST-001/002/003/006/007, FTR-DEV-009. A single controller lease does not imp
 
 | Task | Outcome and gate |
 |---|---|
-| R5.1 | Identity/generation refs, semantic/public-ID/point/hybrid, compact/subtree/delta, stale/ambiguous/actionable errors; compare same workload RPC count/bytes/token estimate/p95. |
-| R5.2 | Real source/owner/Scene/style/layout/presentation/frame mapping, clip/transform/occlusion/hit and constraints; raw and annotated same-frame evidence; unavailable fields explicit. |
-| R5.3 | Selected state/action/task/network/timer/resource and cross-clock trace; actual owner/generation and lifecycle; separate business volume, Scene nodes and realized elements. |
-| R5.4 | Bottleneck-first CPU/wall/queue/layout/paint/GC/available GPU and resource/heap diagnostics; actual Evidence loss/backpressure; measure release/dev-off/basic/deep capture overhead. No physical-present inference or sum of overlapping durations. |
+| R5.1 | Identity/generation refs, semantic/public-ID/point/hybrid, compact/subtree/delta and selective tool/target discovery, stale/ambiguous/actionable errors; same workload RPC count/bytes/token estimate/p95, readiness/liveness without repeated full snapshots. |
+| R5.2 | Real source/owner/reactive/Scene/style/layout/presentation/frame mapping, declared/resolved/effective/measured values and override priority; supported reactive dependency/update reason, actual constraints, ancestor/viewport visibility, clip/transform/occlusion/hit/paint order, focus/listener/event propagation and accessibility semantics. Raw and annotated same-frame evidence; unavailable fields explicit. |
+| R5.3 | Selected state/action/task/network/timer/resource and cross-clock trace, Console/structured logs/errors/permission audit, actual owner/generation and lifecycle. Distinguish live observation, recorded facts and derived diagnosis; connect subscriptions/conditional triggers to causal evidence; separate raw authorized inspection/artifacts from redacted persisted summaries. Distinguish business volume, Scene nodes and realized elements. |
+| R5.4 | Bottleneck-first CPU/wall/queue/layout/paint/GC/available GPU and resource/heap diagnostics, supported CPU sampling, on-demand Heap Snapshot/reference ownership and retained-resource analysis. Bounded flight recorder with pre/post anomaly capture and actual Evidence loss/backpressure; measure release/dev-off/basic/deep capture overhead. No physical-present inference or sum of overlapping durations. |
 
 FTR-DEV-002/003/004/006/008, FTR-OBS-001/003/004/005/006, FTR-SCN-003/004. On-demand depth; external specialist tools allowed without native acceptance substitution.
 
@@ -171,7 +171,7 @@ FTR-DEV-002/003/004/006/008, FTR-OBS-001/003/004/005/006, FTR-SCN-003/004. On-de
 | Task | Outcome and gate |
 |---|---|
 | R6.1 | Existing property/model/semantic/combinatorial tests, schedule perturbation, independent invariants and captured actual order/seed. |
-| R6.2 | Strict replay of supported actual boundaries with independent comparison/divergence; immutable recording and distinct authorized branch edits. |
+| R6.2 | Strict replay of supported actual boundaries with independent comparison/divergence; inspect actual reconstructed historical cursor/checkpoint state, immutable recording and distinct authorized branch edits. Missing inputs/unsupported reconstruction explicit; no expectation echo or claim of arbitrary VM restore. |
 | R6.3 | Shrink operation/data/schedule/fault/load to same failure, retain first attempt and durable independent regression with qualified Coverage. |
 | R6.4 | Risk-driven mutation/fuzz tests for uncovered critical behavior, not arbitrary percentage targets. |
 
@@ -233,7 +233,7 @@ R1.1–R1.5 may be independent changes where source ownership permits; use R1.1 
 | R6.1–R6.4 | R1.1–R1.4, R2/R4 relevant intervention and workload, R5 relevant diagnostics | Known control failure detected, captured order/seed, independently reproduced same defect, smaller durable regression, qualified Coverage; targeted mutation/fuzz only if useful |
 | R7 | Relevant gates above, actual target availability | L0/L1/L2 closed loop, before/after workload comparison, affected Native/Web/six-platform verification and explicit unverified capabilities |
 
-R4/R5 are iterative: add the minimum necessary observation before a workload, then deepen only when its actual results warrant it. Do not build every advanced diagnostic before running useful stress tests.
+R4/R5 are iterative: add minimum necessary observation before a workload, then deepen only when actual results warrant it. R1.1 verifies step-boundary control first; R3.2 completes live job/runner and in-flight lifecycle. Do not block the first SDK contract fix on a general scheduler.
 
 ### 18.3 Verification commands and baseline policy
 
@@ -253,6 +253,21 @@ cargo test --manifest-path crates/cavetto-test-sdk/Cargo.toml
 Use the actual invocation and platform prerequisites in `tools/e2e/run-xvfb-e2e.py`, `tools/e2e/run-web-chrome-e2e.py`, `tools/e2e/run-uikit-cli-suite.py`, `tools/e2e/run-sdk-and-replay.mjs` and affected platform scripts. Do not invent runner flags; read the owning suite before use. A mock/contract test is not an actual Host test; documentation CI does not establish runtime correctness. Existing property/mutation/fuzz tools are optional for the defects they can actually expose.
 
 For workload comparisons capture workload definition, seed, target/build/profile, actual clock domain, warm-up/sample count, offered/start/complete/error/cancel/drop counts, elapsed time, p50/p95/p99 where supported, queues, resource trends, capture loss and generator/diagnostic overhead. Report unavailable values rather than imputing. Numerical workload sizes are test inputs chosen for the target, not product-wide performance promises. Establish limits from measurements, not predetermined universal throughput thresholds.
+
+### 18.4 Cross-cutting acceptance and regression checks
+
+These gates close the review gaps within existing tasks. Verify existing behavior first; extend only where a gate fails or a concrete need exists.
+
+| Gate | Existing tasks | Verification |
+|---|---|---|
+| Live Test Run control | R1.1, R3.2, R6.3 | Pause after N steps at an actual safe boundary; retain run/attempt and evidence; inspect/intervene; resume without rerunning completed prefix; abort prevents subsequent new steps and reports already-running work. Persisted status alone is not control. |
+| Conditional observation | R2.2/R2.3, R5.3/R5.4 | Condition matches known property/state/event/exception/slow-frame change; capture before/after with real identity and provenance; no-match and removal do not trigger. Notify/capture/pause distinct; VM/runner/workload/provider pause scopes explicit. |
+| Target and lifecycle | R1.5/R1.6, R3.1/R3.2, R5.1 | Actual Ready/liveness/capabilities; reject wrong target, stale generation/lease/pause/source map and incorrect window/coordinate selection. Reconnect after controller transfer and process restart restores history, not stale live handles. Where multiple windows/surfaces exist use actual routing; otherwise report unsupported. |
+| Incremental observation | R3.4, R5.1–R5.4 | Selected subscriptions or cursor reads under sustained load; reconnect from cursor, loss/resync, unsubscribe; coherent or explicitly versioned partial observations across threads. |
+| Interactive stress and recovery | R4.1–R4.3, R5.4 | Change load or fault profile during live workload, observe actual effects, capture first failure, pause/stop/continue by explicit choice, release pressure and measure recovery including evidence/inspector overhead and growth. |
+| Replay and durable regression | R6.2/R6.3 | Inspect actual historical reconstruction when supported; preserve parent Recording, label branches and verify same failure/source-controlled regression without copied expectations. |
+
+Regression ownership follows the current catalog. In addition to changed Feature IDs, review affected FTR-DEV-001 (Session/Generation/Lease), FTR-INP-002 (owner thread), FTR-INP-003 (listener lifetime), FTR-OBS-002 (logs/audit), FTR-TST-004 (route/deep-link entry), FTR-IFC-007 (Motion client parity) and FTR-PLT-004 (benchmark/matrix integrity). Distinguish Test Entry from ordinary navigation. Include FTR-SCN-005, FTR-SCN-006 and FTR-OBS-006 when changing Motion/Presentation/compositing evidence. FTR-IFC-005 SSH/CI diagnostics is an allowed independent development tool, not native control acceptance. Do not reopen unaffected verified Features.
 
 ## 19. Delivery, scope and stop rules
 
