@@ -175,6 +175,46 @@ def run_single(
             subprocess.check_call(["import", "-window", "root", str(raw_png)], env=env)
             png_stats = check_png_non_blank(raw_png)
 
+            if mode == "full":
+                blank_res = run_cli(cli_bin, endpoint, token, epoch, "act", "--point", "5,5", "--action", "click")
+                assert blank_res["ok"] and blank_res["data"]["outcome"]["eventDispatched"] is True, blank_res
+                assert blank_res["data"]["outcome"]["listenerInvoked"] is False, blank_res
+                assert blank_res["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"] == "not_required", blank_res
+                assert blank_res["data"]["receipt"]["stages"]["FrameComplete"]["status"] == "not_required", blank_res
+
+                if framework == "solid":
+                    typed_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "endpoint-input", "--action", "type", "--value", "/v2")
+                    assert typed_res.get("ok") and typed_res["data"]["outcome"]["eventDispatched"] is True, typed_res
+                    dbl_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "double_click")
+                    assert dbl_res.get("ok") and dbl_res["data"]["outcome"]["listenerInvoked"] is True, dbl_res
+
+                    sb_q = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "save-settings-btn")
+                    sb_b = sb_q["data"]["matches"][0]["bounds"]
+                    sb_pt = f"{sb_b['x'] + sb_b['width'] / 2.0:.1f},{sb_b['y'] + sb_b['height'] / 2.0:.1f}"
+                    run_cli(cli_bin, endpoint, token, epoch, "act", "open-dialog-btn", "--action", "click")
+                    assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "dialog-cancel-btn", "--ready")["ok"]
+                    cov_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "act", "--point", sb_pt, "--action", "click")
+                    assert cov_res.get("ok") and cov_res["data"]["outcome"].get("routedPublicId") != "save-settings-btn", (
+                        f"click at covered save-settings-btn coords must not route to save-settings-btn under overlay: {cov_res}"
+                    )
+                    # Close dialog if backdrop click did not dismiss it
+                    chk_dlg = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "dialog-cancel-btn")
+                    if chk_dlg["data"]["matches"]:
+                        run_cli(cli_bin, endpoint, token, epoch, "act", "dialog-cancel-btn", "--action", "click")
+                        assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "dialog-cancel-btn", "--state", "absent")["ok"]
+
+                    inv_res = run_cli_allow_fail(cli_bin, endpoint, token, epoch, "invoke", "theme-toggle-btn", "--action", "click")
+                    assert inv_res.get("ok") and inv_res["data"]["outcome"]["route"] == "framework_invoke", inv_res
+                    assert inv_res["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"] == "not_required", inv_res
+                    assert inv_res["data"]["receipt"]["stages"]["FrameComplete"]["status"] == "complete", inv_res
+                    smoke_info["slice2_gpui_host_input"] = {
+                        "blank_point_not_required": True,
+                        "type_focused_input": True,
+                        "double_click_dispatched": True,
+                        "covered_overlay_blocked_underneath": True,
+                        "framework_invoke_not_required_host": True,
+                    }
+
             if expect_scope_debug and framework != "uikit":
                 tgts = run_cli(cli_bin, endpoint, token, epoch, "debug", "targets")
                 assert tgts["data"]["targets"][0]["scope_debug_supported"] is True

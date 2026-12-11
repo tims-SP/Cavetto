@@ -3,6 +3,30 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    OnceLock,
+};
+use std::time::Instant;
+
+static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
+static MONOTONIC_HIGH_WATER: AtomicU64 = AtomicU64::new(0);
+
+/// Returns monotonically non-decreasing process nanoseconds on the `runtime-mono` clock domain.
+pub fn monotonic_ns_now() -> u64 {
+    let origin = MONOTONIC_EPOCH.get_or_init(Instant::now);
+    let raw = (origin.elapsed().as_nanos() as u64).max(1);
+    loop {
+        let prev = MONOTONIC_HIGH_WATER.load(Ordering::Acquire);
+        let next = raw.max(prev.saturating_add(1));
+        if MONOTONIC_HIGH_WATER
+            .compare_exchange_weak(prev, next, Ordering::Release, Ordering::Relaxed)
+            .is_ok()
+        {
+            return next;
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,6 +122,10 @@ impl OccurredAt {
             monotonic_ns: monotonic_ns.to_string(),
             clock_id: clock_id.into(),
         }
+    }
+
+    pub fn runtime_now() -> Self {
+        Self::now("runtime-mono", monotonic_ns_now())
     }
 }
 

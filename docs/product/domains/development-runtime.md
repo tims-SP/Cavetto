@@ -20,7 +20,7 @@ Owns the shared Dev Runtime: Live Sessions, identities and leases, object/framew
 
 ### State & Object Inspection
 - `FTR-DEV-002`: Bounded `DebugValue` object inspector with lazy expansion, pagination, cycle handling, and redaction (`D1`).
-- `FTR-DEV-003`: Solid 2.0 Inspection Adapter normalizing component/reactive state (`D2`).
+- `FTR-DEV-003`: Solid 2.0 Inspection Adapter normalizing component/reactive state, component ownership and source-to-Scene mapping (D2/DT4); use actual Host layout/style/presentation projections and explicit unavailable mappings.
 - `FTR-DEV-004`: Registered JS/Rust Application Debug Providers with snapshots, watch, diff, and bounded history (`D3`).
 
 ### Motion Inspection & Evaluation (candidate capability)

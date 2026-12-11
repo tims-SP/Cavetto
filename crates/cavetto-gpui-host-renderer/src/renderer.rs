@@ -1184,6 +1184,19 @@ fn render_node(
         }
 
         if matches!(cat, NodeCategory::Input | NodeCategory::Textarea) {
+            let hs_focus = host_state.clone();
+            box_el = box_el.on_mouse_down(MouseButton::Left, move |_ev, window, cx| {
+                let fh_opt = hs_focus
+                    .borrow()
+                    .entries
+                    .get(&node_id)
+                    .map(|e| e.focus_handle.clone());
+                if let Some(fh) = fh_opt {
+                    window.focus(&fh, cx);
+                    hs_focus.borrow_mut().focused_node = Some(node_id);
+                }
+                cx.stop_propagation();
+            });
             let sc_key = scene.clone();
             let hs_key = host_state.clone();
             let wid_key = window_id.clone();
@@ -1773,41 +1786,47 @@ fn render_overlay_scope(
             .child(content_el)
             .into_any_element()
     } else if spec.modal {
+        let vp = window.viewport_size();
         let sc_bd = scene.clone();
         let hs_bd = host_state.clone();
         let wid_bd = window_id.clone();
         let disp_bd = dispatcher.clone();
         let nid = node.id;
         let dismiss_on_outside = spec.dismiss_on_outside;
-        div()
-            .id(ElementId::Name(SharedString::from(format!("modal-backdrop-{}", node.id))))
-            .absolute()
-            .inset_0()
-            .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BACKDROP_MODAL_HEX, 0.80)))
-            .flex()
-            .items_center()
-            .justify_center()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, move |ev, _, _| {
-                if dismiss_on_outside && sc_bd.has_listener(nid, "dismiss") {
-                    let pt = [f32::from(ev.position.x), f32::from(ev.position.y)];
-                    let chain = hs_bd.borrow_mut().build_dispatch_chain(
-                        &sc_bd,
-                        nid,
-                        "dismiss",
-                        &wid_bd,
-                        Some(pt),
-                        None,
-                        None,
-                        None,
-                        None,
-                    );
-                    if !chain.is_empty() {
-                        disp_bd(chain);
-                    }
-                }
-            })
-            .child(content_el)
+        anchored()
+            .anchor(gpui::Anchor::TopLeft)
+            .position(point(px(0.0), px(0.0)))
+            .child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!("modal-backdrop-{}", node.id))))
+                    .w(vp.width)
+                    .h(vp.height)
+                    .bg(to_gpui_rgba(RgbaColor::from_hex_u32(BACKDROP_MODAL_HEX, 0.80)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, move |ev, _, _| {
+                        if dismiss_on_outside && sc_bd.has_listener(nid, "dismiss") {
+                            let pt = [f32::from(ev.position.x), f32::from(ev.position.y)];
+                            let chain = hs_bd.borrow_mut().build_dispatch_chain(
+                                &sc_bd,
+                                nid,
+                                "dismiss",
+                                &wid_bd,
+                                Some(pt),
+                                None,
+                                None,
+                                None,
+                                None,
+                            );
+                            if !chain.is_empty() {
+                                disp_bd(chain);
+                            }
+                        }
+                    })
+                    .child(content_el),
+            )
             .into_any_element()
     } else {
         content_el

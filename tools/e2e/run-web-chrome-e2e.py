@@ -90,8 +90,26 @@ def xdotool_click_target(
         time.sleep(0.15)
     assert match_bounds is not None, f"Timed out waiting for GPUI WebGL2 prepaint bounds on '{target_id}'"
 
-    state = http_json(f"{web_url}bridge/state")
-    geom = (state.get("browserReports") or {}).get("windowGeometry") or {}
+    geom = {}
+    prev_sig = None
+    while time.time() < deadline:
+        state = http_json(f"{web_url}bridge/state")
+        cand = (state.get("browserReports") or {}).get("windowGeometry") or {}
+        if float(cand.get("canvasWidth", 0.0)) > 0.0 and int(state.get("frameSeq", 0)) >= 2:
+            sig = (
+                cand.get("screenX"),
+                cand.get("screenY"),
+                cand.get("outerHeight"),
+                cand.get("innerHeight"),
+                cand.get("canvasLeft"),
+                cand.get("canvasTop"),
+            )
+            if sig == prev_sig:
+                geom = cand
+                break
+            prev_sig = sig
+        time.sleep(0.08)
+    assert geom, f"Timed out waiting for stabilized Chrome windowGeometry before clicking '{target_id}'"
     frame_top = max(0.0, float(geom.get("outerHeight", 0.0)) - float(geom.get("innerHeight", 0.0)))
     sx = float(geom.get("screenX", 0.0)) + float(geom.get("canvasLeft", 0.0))
     sy = float(geom.get("screenY", 0.0)) + frame_top + float(geom.get("canvasTop", 0.0))
@@ -99,11 +117,19 @@ def xdotool_click_target(
     cy = int(round(sy + match_bounds["y"] + match_bounds["height"] / 2.0))
 
     subprocess.check_call(
-        ["xdotool", "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+        ["xdotool", "mousemove", "--sync", str(cx), str(cy)],
         env=display_env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    time.sleep(0.18)
+    subprocess.check_call(
+        ["xdotool", "click", "1"],
+        env=display_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(0.12)
     return {"target_id": target_id, "click_xy": [cx, cy], "bounds": match_bounds}
 
 
@@ -280,9 +306,19 @@ def verify_single_target(
                     time.sleep(0.1)
                 assert rev_after > rev_before, f"{framework}: xdotool click on theme-toggle-btn did not commit new revision"
 
-                # 4. Also verify cavetto-dev CLI act RPC works cleanly over bridge
+                # 4. Also verify cavetto-dev CLI host.input (real DOM canvas dispatch) + blank point + framework.invoke over bridge
                 act_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "click")
-                assert act_res["ok"], f"{framework}: cavetto-dev act failed: {act_res}"
+                assert act_res["ok"] and act_res["data"]["outcome"]["eventDispatched"] is True, (
+                    f"{framework}: cavetto-dev act failed: {act_res}"
+                )
+                blank_web = run_cli(cli_bin, rpc_endpoint, token, epoch, "act", "--point", "5,5", "--action", "click")
+                assert blank_web["ok"] and blank_web["data"]["outcome"]["listenerInvoked"] is False, (
+                    f"{framework}: web blank host.input expected listenerInvoked=false: {blank_web}"
+                )
+                assert blank_web["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"] == "not_required", blank_web
+                inv_web = run_cli(cli_bin, rpc_endpoint, token, epoch, "invoke", "theme-toggle-btn", "--action", "click")
+                assert inv_web["ok"] and inv_web["data"]["outcome"]["route"] == "framework_invoke", inv_web
+                assert inv_web["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"] == "not_required", inv_web
 
                 # 5. Hot reload gen-1 -> gen-2 over live Chrome Hermes WASM Worker bridge
                 rel = run_cli(cli_bin, rpc_endpoint, token, epoch, "reload")
@@ -446,8 +482,11 @@ def verify_single_target(
                 assert mot_snap["ok"] and mot_snap["data"]["snapshot"]["clock_mode"] == "live_debug"
             elif framework == "redux":
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "save-btn", env))
-                w_fault = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "fault-alert")
-                assert w_fault["ok"], f"redux: wait fault-alert failed: {w_fault}"
+                w_fault = run_cli_allow_fail(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "fault-alert")
+                if not w_fault.get("ok"):
+                    badge_q = run_cli_allow_fail(cli_bin, rpc_endpoint, token, epoch, "query", "--id", "save-state-badge")
+                    st_dbg = http_json(f"{web_url}bridge/state")
+                    raise AssertionError(f"redux: wait fault-alert failed: {w_fault} | click={clicks[-1]} | badge={badge_q} | bridge_state={st_dbg}")
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "retry-save-btn", env))
                 w_toast = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "saved-toast")
                 assert w_toast["ok"], f"redux: wait saved-toast failed: {w_toast}"

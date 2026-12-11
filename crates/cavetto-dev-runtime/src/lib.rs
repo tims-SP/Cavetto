@@ -1,28 +1,38 @@
 pub mod coverage;
 pub mod debugger;
+pub mod diagnostics;
 pub mod inspector;
 pub mod intervention;
+pub mod jobs;
 pub mod operations;
 pub mod protocol;
 pub mod recording;
 pub mod scenario;
 pub mod session;
+pub mod sourcemap;
+pub mod stress_replay;
 pub mod test_control;
 pub mod test_run;
 pub mod update;
+pub mod visual;
 
 pub use coverage::*;
 pub use debugger::*;
+pub use diagnostics::*;
 pub use inspector::*;
 pub use intervention::*;
+pub use jobs::*;
 pub use operations::*;
 pub use protocol::*;
 pub use recording::*;
 pub use scenario::*;
 pub use session::*;
+pub use sourcemap::*;
+pub use stress_replay::*;
 pub use test_control::*;
 pub use test_run::*;
 pub use update::*;
+pub use visual::*;
 
 use cavetto_capability_gateway::{
     AppLifecyclePhase, CapabilityBackend, DynamicPermissionEngine, GrantScope, HttpRequestSpec,
@@ -32,10 +42,11 @@ use cavetto_evidence_store::{
     EvidenceStoreBackend, InterventionKind, OriginActor, OriginChannel, PersistenceClass,
     ProducerKind, make_event,
 };
-use cavetto_scene_mutation::contract::GcpElement;
+use cavetto_scene_mutation::contract::{BoundsRect, GcpElement};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -47,8 +58,75 @@ pub struct QueryCriteria {
     pub name: Option<String>,
     pub text: Option<String>,
     pub test_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "allowAmbiguous")]
     pub allow_ambiguous: bool,
+    #[serde(default, rename = "rootId", alias = "root_id")]
+    pub root_id: Option<String>,
+    #[serde(default, rename = "maxDepth", alias = "max_depth")]
+    pub max_depth: Option<usize>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ObserveOptions {
+    #[serde(default, rename = "rootId", alias = "root_id")]
+    pub root_id: Option<String>,
+    #[serde(default, rename = "maxDepth", alias = "max_depth")]
+    pub max_depth: Option<usize>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default, rename = "sinceRevision", alias = "since_revision")]
+    pub since_revision: Option<u64>,
+    #[serde(default, rename = "sinceObservationId", alias = "since_observation_id")]
+    pub since_observation_id: Option<String>,
+    #[serde(default, rename = "snapshotMode", alias = "snapshot_mode")]
+    pub snapshot_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FlatNodeSignature {
+    pub id: String,
+    pub role: String,
+    pub name: Option<String>,
+    pub value: Option<Value>,
+    pub parent_id: Option<String>,
+    pub visible: Option<bool>,
+    pub enabled: Option<bool>,
+    pub bounds: Option<BoundsRect>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObservationSnapshotMeta {
+    pub observation_id: String,
+    pub target_id: String,
+    pub generation_id: String,
+    pub code_revision: String,
+    pub window_id: String,
+    pub logical_scene_revision: u64,
+    pub rendered_scene_revision: u64,
+    pub frame_id: Option<String>,
+    pub frame_seq: u64,
+    pub clock_domain: String,
+    pub monotonic_ns: u64,
+    pub bounds_consistent: bool,
+    pub truncated: bool,
+    pub total_nodes: usize,
+    pub returned_nodes: usize,
+}
+
+#[derive(Debug, Clone)]
+struct CachedObservation {
+    meta: ObservationSnapshotMeta,
+    flat: BTreeMap<String, FlatNodeSignature>,
 }
 
 pub struct DevRuntimeCore {
@@ -65,8 +143,14 @@ pub struct DevRuntimeCore {
     pub update_manager: Arc<UpdateManager>,
     pub recording: Arc<RecordingReplayEngine>,
     pub coverage: Arc<CoverageLedger>,
+    pub sources: Arc<SourceLookupRegistry>,
+    pub jobs: Arc<JobManager>,
+    pub cursors: Arc<CursorManager>,
+    pub diagnostics: Arc<DiagnosticsAndPerfEngine>,
+    self_weak: std::sync::Weak<DevRuntimeCore>,
     host: Arc<dyn HostDriver>,
     event_seq: Mutex<u64>,
+    observations: Mutex<VecDeque<CachedObservation>>,
 }
 
 impl DevRuntimeCore {
@@ -77,7 +161,7 @@ impl DevRuntimeCore {
         network: Arc<NetworkGateway>,
         capability_backend: Arc<dyn CapabilityBackend>,
         host: Arc<dyn HostDriver>,
-    ) -> Self {
+    ) -> Arc<Self> {
         let test_control = Arc::new(TestControlEngine::new(Arc::clone(&evidence)));
         let debugger = Arc::new(DebugPauseController::new(Arc::clone(&evidence)));
         let inspector = Arc::new(InspectorRegistry::new());
@@ -89,7 +173,11 @@ impl DevRuntimeCore {
         ));
         let recording = Arc::new(RecordingReplayEngine::new(Arc::clone(&evidence)));
         let coverage = Arc::new(CoverageLedger::new(Arc::clone(&evidence)));
-        Self {
+        let sources = Arc::new(SourceLookupRegistry::new());
+        let jobs = Arc::new(JobManager::new(Arc::clone(&evidence)));
+        let cursors = Arc::new(CursorManager::new(Arc::clone(&evidence)));
+        let diagnostics = Arc::new(DiagnosticsAndPerfEngine::new());
+        Arc::new_cyclic(|weak| Self {
             session: Mutex::new(session),
             evidence,
             permissions,
@@ -103,9 +191,15 @@ impl DevRuntimeCore {
             update_manager,
             recording,
             coverage,
+            sources,
+            jobs,
+            cursors,
+            diagnostics,
+            self_weak: weak.clone(),
             host,
             event_seq: Mutex::new(0),
-        }
+            observations: Mutex::new(VecDeque::with_capacity(32)),
+        })
     }
 
     pub fn session_snapshot(&self) -> SessionState {
@@ -124,7 +218,25 @@ impl DevRuntimeCore {
         None
     }
 
+    fn sync_expired_interventions(&self, ctx: &cavetto_evidence_store::ExecutionContext) {
+        if let Ok(expired) = self.intervention.expire_stale(ctx) {
+            for rec in expired {
+                if rec.kind == "fixture" {
+                    let _ = self.test_control.remove_fixture(ctx, &rec.target_id);
+                    let _ = self.host.remove_host_override(&rec.target_id);
+                } else if rec.kind.starts_with("dependency_") {
+                    let _ = self.test_control.remove_override(ctx, &rec.target_id);
+                    if let Some(ref port) = rec.field_or_port {
+                        let _ = self.test_control.remove_override(ctx, port);
+                    }
+                    let _ = self.host.remove_host_override(&rec.target_id);
+                }
+            }
+        }
+    }
+
     pub fn handle_request(&self, req: RuntimeRequest) -> Value {
+        let t0 = std::time::Instant::now();
         let op_id = if req.request_id.is_empty() {
             format!("op-{}", Uuid::new_v4())
         } else {
@@ -132,7 +244,23 @@ impl DevRuntimeCore {
         };
         let sess_id = self.session.lock().session_id.clone();
 
-        match self.dispatch_inner(&op_id, &req) {
+        let res = self.dispatch_inner(&op_id, &req);
+        let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.diagnostics.record_step_sample(dt_ms);
+        if !req.method.starts_with("flight.") {
+            let (lvl, msg) = match &res {
+                Ok((summary, _, _)) => ("info", summary.clone()),
+                Err((code, msg, _)) => ("error", format!("{code}: {msg}")),
+            };
+            self.diagnostics.push_flight(
+                lvl,
+                &req.method,
+                &msg,
+                json!({ "opId": op_id, "durationMs": dt_ms }),
+            );
+        }
+
+        match res {
             Ok((summary, data, diags)) => build_operation_result(
                 &op_id,
                 Some(&sess_id),
@@ -225,12 +353,20 @@ impl DevRuntimeCore {
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     (s.generation_id.clone(), s.clone())
                 };
+                let payload_bytes = extract_bundle_bytes(p)
+                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                let bytes_digest = payload_bytes
+                    .as_deref()
+                    .map(ArtifactManifest::compute_digest);
                 let manifest: Option<ArtifactManifest> = match p.get("manifest") {
                     Some(m_val) if !m_val.is_null() => {
                         let parsed: ArtifactManifest = serde_json::from_value(m_val.clone())
                             .map_err(|e| ("ARTIFACT_INVALID", format!("invalid manifest: {e}"), false))?;
-                        parsed.validate().map_err(|e| ("ARTIFACT_INVALID", e, false))?;
-                        Some(parsed)
+                        let checked = self
+                            .update_manager
+                            .validate_manifest(parsed, payload_bytes.as_deref())
+                            .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                        Some(checked)
                     }
                     _ => None,
                 };
@@ -246,7 +382,43 @@ impl DevRuntimeCore {
                 self.inspector.teardown_generation(&old_g);
                 self.debugger.teardown_generation(&old_g);
                 self.permissions.teardown_generation(&old_g);
+                self.sources.clear_sourcemap();
                 let ctx = sess_snapshot.execution_context(Some(op_id.to_string()));
+                let cleared_dev_hooks = self.test_control.clear_hooks(&ctx);
+                let mut restored_providers = Vec::new();
+                if let Some(arr) = p.get("restoreProviders").and_then(Value::as_array) {
+                    for item in arr {
+                        if let (Some(pid), Some(field), Some(val)) = (
+                            item.get("providerId").and_then(Value::as_str),
+                            item.get("field").and_then(Value::as_str),
+                            item.get("value"),
+                        ) {
+                            let ok = self
+                                .intervention
+                                .edit_provider_field(
+                                    &ctx,
+                                    pid,
+                                    field,
+                                    val.clone(),
+                                    None,
+                                    InterventionScope::Session,
+                                    OriginActor::Agent,
+                                    OriginChannel::Cli,
+                                    "reload restoreProviders",
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    |v| self.host.dispatch_state_edit(pid, field, v),
+                                )
+                                .is_ok();
+                            if !ok {
+                                let _ = self.host.dispatch_state_edit(pid, field, val);
+                            }
+                            restored_providers.push(json!({ "providerId": pid, "field": field, "value": val }));
+                        }
+                    }
+                }
                 let reason = p.get("reason").and_then(Value::as_str).unwrap_or("reliable_full_reload");
                 let receipt = self
                     .update_manager
@@ -255,14 +427,21 @@ impl DevRuntimeCore {
                         &old_g,
                         &new_g,
                         manifest,
-                        None,
+                        bytes_digest,
                         vec![format!("inspector:{old_g}"), format!("debugger:{old_g}"), format!("permissions:{old_g}")],
                         reason,
                     )
                     .map_err(|e| ("STORE_ERROR", e, true))?;
                 Ok((
                     format!("app reload {old_g} -> {new_g} (scene rev {new_rev})"),
-                    json!({ "old_generation": old_g, "new_generation": new_g, "scene_revision": new_rev, "receipt": receipt }),
+                    json!({
+                        "old_generation": old_g,
+                        "new_generation": new_g,
+                        "scene_revision": new_rev,
+                        "cleared_dev_hooks": cleared_dev_hooks,
+                        "restored_providers": restored_providers,
+                        "receipt": receipt,
+                    }),
                     vec![],
                 ))
             }
@@ -276,79 +455,345 @@ impl DevRuntimeCore {
                     .evidence
                     .read_artifact(key)
                     .map_err(|e| ("ARTIFACT_READ_FAILED", e, false))?;
-                let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                let total_bytes = bytes.len();
+                let sha256_hex = ArtifactManifest::compute_digest(&bytes);
+                let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let default_limit = self.jobs.budgets().max_output_bytes;
+                let limit_opt = p.get("limit").and_then(Value::as_u64).map(|v| v as usize);
+                let start = offset.min(total_bytes);
+                let end = match limit_opt {
+                    Some(lim) => start.saturating_add(lim).min(total_bytes),
+                    None => if offset > 0 {
+                        start.saturating_add(default_limit).min(total_bytes)
+                    } else {
+                        total_bytes
+                    },
+                };
+                let slice = &bytes[start..end];
+                let has_more = end < total_bytes;
+                let next_offset = if has_more { Some(end) } else { None };
+                let encoded = base64::engine::general_purpose::STANDARD.encode(slice);
                 Ok((
-                    format!("read {} bytes from artifact '{key}'", bytes.len()),
-                    json!({ "relativeKey": key, "byteSize": bytes.len(), "bytesBase64": encoded }),
+                    format!("read {} of {} bytes from artifact '{key}' (offset {start})", slice.len(), total_bytes),
+                    json!({
+                        "relativeKey": key,
+                        "offset": start,
+                        "limit": limit_opt,
+                        "chunkBytes": slice.len(),
+                        "totalBytes": total_bytes,
+                        "byteSize": total_bytes,
+                        "hasMore": has_more,
+                        "nextOffset": next_offset,
+                        "sha256": format!("sha256:{sha256_hex}"),
+                        "bytesBase64": encoded
+                    }),
                     vec![],
                 ))
             }
 
             // ── UI Observation, Query, Action & Frame Capture ────────────
             "ui.observe" => {
-                let scene = self.host.snapshot_scene();
-                let bounds = self.host.layout_bounds();
-                let focused = self.host.focused_node();
+                let opts: ObserveOptions = if p.is_null() {
+                    ObserveOptions::default()
+                } else {
+                    serde_json::from_value(p.clone())
+                        .map_err(|e| ("INVALID_ARGUMENT", format!("invalid ui.observe params: {e}"), false))?
+                };
+                let coh = self.host.coherent_observation();
+                let use_logical = opts.snapshot_mode.as_deref() == Some("logical")
+                    || coh.rendered_scene.root_id().is_none();
+                let scene_ref = if use_logical {
+                    &coh.logical_scene
+                } else {
+                    &coh.rendered_scene
+                };
+                let active_rev = scene_ref.revision();
                 let s = self.session.lock().clone();
                 let seq = {
                     let mut sq = self.event_seq.lock();
                     *sq += 1;
                     *sq
                 };
-                let snap = scene
+                let mono_ns = cavetto_evidence_store::monotonic_ns_now();
+                let mut snap = scene_ref
                     .to_gcp_snapshot(
                         &s.app_id,
                         &format!("{}:{}", s.runtime_process_instance_id, s.generation_id),
-                        "main-window",
-                        "win-1",
+                        &coh.window_id,
+                        &format!("{}-win-1", coh.window_id),
                         "stream-main",
                         seq,
-                        seq * 1000,
-                        &bounds,
-                        focused,
+                        mono_ns,
+                        &coh.bounds,
+                        coh.focused_node,
                     )
                     .map_err(|e| ("SCENE_ERROR", e, true))?;
-                let diags: Vec<Value> = scene
+
+                let mut flat_full = BTreeMap::new();
+                let mut truncated = false;
+                let detail = opts.detail.as_deref().unwrap_or("full");
+                let returned_nodes = if let Ok(root) =
+                    serde_json::from_value::<GcpElement>(snap["root"].clone())
+                {
+                    flatten_gcp_signatures(&root, &mut flat_full);
+                    let scoped = if let Some(ref rid) = opts.root_id {
+                        find_gcp_element_by_id(&root, rid).cloned().ok_or((
+                            "NODE_NOT_FOUND",
+                            format!("rootId '{rid}' not found in scene"),
+                            false,
+                        ))?
+                    } else {
+                        root
+                    };
+                    let effective_depth = match (opts.max_depth, detail) {
+                        (Some(d), _) => Some(d),
+                        (None, "summary") => Some(2),
+                        _ => None,
+                    };
+                    let proj = project_gcp_element(
+                        &scoped,
+                        0,
+                        effective_depth,
+                        detail,
+                        opts.offset.unwrap_or(0),
+                        opts.limit,
+                        &mut truncated,
+                    );
+                    let cnt = count_gcp_nodes(&proj);
+                    snap["root"] = serde_json::to_value(&proj).unwrap_or(Value::Null);
+                    cnt
+                } else {
+                    0
+                };
+                let obs_meta = ObservationSnapshotMeta {
+                    observation_id: format!("obs-{}", Uuid::new_v4()),
+                    target_id: s.app_id.clone(),
+                    generation_id: s.generation_id.clone(),
+                    code_revision: self.update_manager.active_code_revision(),
+                    window_id: coh.window_id.clone(),
+                    logical_scene_revision: coh.logical_scene_revision,
+                    rendered_scene_revision: coh.rendered_scene_revision,
+                    frame_id: coh.frame_id.clone(),
+                    frame_seq: coh.frame_seq,
+                    clock_domain: "runtime-mono".to_string(),
+                    monotonic_ns: mono_ns,
+                    bounds_consistent: coh.bounds_consistent,
+                    truncated,
+                    total_nodes: scene_ref.node_count(),
+                    returned_nodes,
+                };
+
+                let diff_val = {
+                    let mut cache = self.observations.lock();
+                    let diff_res = if let Some(ref since_obs) = opts.since_observation_id {
+                        let prev = cache
+                            .iter()
+                            .rev()
+                            .find(|c| c.meta.observation_id == *since_obs)
+                            .ok_or((
+                                "OBSERVATION_NOT_FOUND",
+                                format!("sinceObservationId '{since_obs}' not in observation cache"),
+                                false,
+                            ))?;
+                        Some(compute_observation_diff(&prev.flat, &flat_full))
+                    } else if let Some(since_rev) = opts.since_revision {
+                        let prev = cache
+                            .iter()
+                            .rev()
+                            .find(|c| c.meta.rendered_scene_revision == since_rev || c.meta.logical_scene_revision == since_rev)
+                            .ok_or((
+                                "OBSERVATION_NOT_FOUND",
+                                format!("sinceRevision {since_rev} not in observation cache"),
+                                false,
+                            ))?;
+                        Some(compute_observation_diff(&prev.flat, &flat_full))
+                    } else {
+                        None
+                    };
+                    cache.push_back(CachedObservation {
+                        meta: obs_meta.clone(),
+                        flat: flat_full,
+                    });
+                    while cache.len() > 32 {
+                        cache.pop_front();
+                    }
+                    diff_res
+                };
+
+                let diags: Vec<Value> = scene_ref
                     .diagnostics()
                     .iter()
                     .map(|d| json!({"code": format!("{:?}", d.code), "message": d.explanation, "severity": "warning"}))
                     .collect();
                 Ok((
-                    format!("observed revision {}", scene.revision()),
+                    format!("observed revision {active_rev} ({})", obs_meta.observation_id),
                     json!({
+                        "observation": obs_meta,
                         "gcp": snap,
-                        "sceneRevision": scene.revision(),
-                        "frameId": self.host.frame_id(),
-                        "operations": scene.operations(),
-                        "nodeCount": scene.node_count()
+                        "sceneRevision": active_rev,
+                        "logicalSceneRevision": coh.logical_scene_revision,
+                        "renderedSceneRevision": coh.rendered_scene_revision,
+                        "boundsConsistent": coh.bounds_consistent,
+                        "frameId": coh.frame_id,
+                        "operations": scene_ref.operations(),
+                        "nodeCount": scene_ref.node_count(),
+                        "diff": diff_val,
                     }),
                     diags,
                 ))
             }
+            "ui.diff" => {
+                let from_obs_id = p.get("fromObservationId").and_then(Value::as_str);
+                let from_rev = p.get("fromRevision").and_then(Value::as_u64);
+                let to_obs_id = p.get("toObservationId").and_then(Value::as_str);
+                let to_rev = p.get("toRevision").and_then(Value::as_u64);
+
+                let (from_meta, from_flat, to_opt) = {
+                    let cache = self.observations.lock();
+                    let from = if let Some(oid) = from_obs_id {
+                        cache.iter().rev().find(|c| c.meta.observation_id == oid)
+                    } else if let Some(rev) = from_rev {
+                        cache.iter().rev().find(|c| {
+                            c.meta.rendered_scene_revision == rev
+                                || c.meta.logical_scene_revision == rev
+                        })
+                    } else if cache.len() >= 2 {
+                        cache.get(cache.len() - 2)
+                    } else {
+                        cache.back()
+                    }
+                    .cloned()
+                    .ok_or((
+                        "OBSERVATION_NOT_FOUND",
+                        "no baseline observation found for ui.diff".to_string(),
+                        false,
+                    ))?;
+                    let to = if let Some(oid) = to_obs_id {
+                        Some(
+                            cache
+                                .iter()
+                                .rev()
+                                .find(|c| c.meta.observation_id == oid)
+                                .cloned()
+                                .ok_or((
+                                    "OBSERVATION_NOT_FOUND",
+                                    format!("toObservationId '{oid}' not in observation cache"),
+                                    false,
+                                ))?,
+                        )
+                    } else if let Some(rev) = to_rev {
+                        cache
+                            .iter()
+                            .rev()
+                            .find(|c| {
+                                c.meta.rendered_scene_revision == rev
+                                    || c.meta.logical_scene_revision == rev
+                            })
+                            .cloned()
+                    } else {
+                        None
+                    };
+                    (from.meta, from.flat, to)
+                };
+
+                let (to_meta_val, to_flat) = if let Some(c) = to_opt {
+                    (json!(c.meta), c.flat)
+                } else {
+                    let coh = self.host.coherent_observation();
+                    let scene_ref = if coh.rendered_scene.root_id().is_some() {
+                        &coh.rendered_scene
+                    } else {
+                        &coh.logical_scene
+                    };
+                    let root_id = scene_ref
+                        .root_id()
+                        .ok_or(("SCENE_EMPTY", "no root node".to_string(), true))?;
+                    let root_el = scene_ref
+                        .to_gcp_element(root_id, None, &coh.bounds, coh.focused_node)
+                        .map_err(|e| ("SCENE_ERROR", e, true))?;
+                    let mut flat = BTreeMap::new();
+                    flatten_gcp_signatures(&root_el, &mut flat);
+                    (
+                        json!({
+                            "logical_scene_revision": coh.logical_scene_revision,
+                            "rendered_scene_revision": coh.rendered_scene_revision,
+                            "frame_id": coh.frame_id,
+                            "bounds_consistent": coh.bounds_consistent,
+                        }),
+                        flat,
+                    )
+                };
+
+                let diff = compute_observation_diff(&from_flat, &to_flat);
+                Ok((
+                    format!("computed ui.diff from {}", from_meta.observation_id),
+                    json!({
+                        "from": from_meta,
+                        "to": to_meta_val,
+                        "diff": diff,
+                    }),
+                    vec![],
+                ))
+            }
             "ui.query" => {
-                let scene = self.host.snapshot_scene();
-                let bounds = self.host.layout_bounds();
-                let focused = self.host.focused_node();
+                let coh = self.host.coherent_observation();
+                let scene = coh.logical_scene;
+                let bounds = coh.bounds;
+                let focused = coh.focused_node;
                 let root_id = scene
                     .root_id()
                     .ok_or(("SCENE_EMPTY", "no root node".to_string(), true))?;
-                let root_el = scene
+                let full_root_el = scene
                     .to_gcp_element(root_id, None, &bounds, focused)
                     .map_err(|e| ("SCENE_ERROR", e, false))?;
                 let crit: QueryCriteria = serde_json::from_value(p.clone())
                     .map_err(|e| ("INVALID_ARGUMENT", e.to_string(), false))?;
+                let scope_root = if let Some(ref rid) = crit.root_id {
+                    find_gcp_element_by_id(&full_root_el, rid).ok_or((
+                        "NODE_NOT_FOUND",
+                        format!("rootId '{rid}' not found in scene"),
+                        false,
+                    ))?
+                } else {
+                    &full_root_el
+                };
                 let mut matches = Vec::new();
-                collect_matches(&root_el, &crit, &mut matches);
-                if matches.len() > 1 && !crit.allow_ambiguous {
+                collect_matches(scope_root, &crit, 0, &mut matches);
+                let total_matches = matches.len();
+                if total_matches > 1 && !crit.allow_ambiguous {
                     return Err((
                         "AMBIGUOUS_TARGET",
-                        format!("query matched {} elements (pass allow_ambiguous=true to list)", matches.len()),
+                        format!("query matched {total_matches} elements (pass allow_ambiguous=true to list)"),
                         false,
                     ));
                 }
+                let offset = crit.offset.unwrap_or(0);
+                let paged: Vec<GcpElement> = matches
+                    .into_iter()
+                    .skip(offset)
+                    .take(crit.limit.unwrap_or(usize::MAX))
+                    .map(|mut el| {
+                        if crit.detail.as_deref() == Some("summary") {
+                            el.children.clear();
+                            el.actions.clear();
+                        } else if let Some(d) = crit.max_depth {
+                            let mut tr = false;
+                            el = project_gcp_element(&el, 0, Some(d), "full", 0, None, &mut tr);
+                        }
+                        el
+                    })
+                    .collect();
+                let truncated = offset > 0 || paged.len() < total_matches;
                 Ok((
-                    format!("found {} element(s)", matches.len()),
-                    json!({ "sceneRevision": scene.revision(), "matches": matches }),
+                    format!("found {total_matches} element(s)"),
+                    json!({
+                        "sceneRevision": scene.revision(),
+                        "renderedSceneRevision": coh.rendered_scene_revision,
+                        "boundsConsistent": coh.bounds_consistent,
+                        "totalMatches": total_matches,
+                        "truncated": truncated,
+                        "matches": paged
+                    }),
                     vec![],
                 ))
             }
@@ -375,48 +820,403 @@ impl DevRuntimeCore {
                     vec![],
                 ))
             }
-            "ui.act" => {
+            "capture.render" => {
+                let width = p.get("width").and_then(Value::as_u64).map(|v| v as u32);
+                let height = p.get("height").and_then(Value::as_u64).map(|v| v as u32);
+                let scale_factor = p.get("scaleFactor").or_else(|| p.get("scale_factor")).and_then(Value::as_f64).map(|v| v as f32);
+                let bytes = self
+                    .host
+                    .capture_render_png(width, height, scale_factor)
+                    .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let s = self.session.lock().clone();
+                let art = self
+                    .evidence
+                    .write_artifact(
+                        "render_png",
+                        "image/png",
+                        &bytes,
+                        Some(&s.session_id),
+                        Some(&s.generation_id),
+                        Some(op_id),
+                    )
+                    .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
+                let dims = image::load_from_memory(&bytes).ok().map(|im| (im.width(), im.height()));
+                Ok((
+                    format!("rendered {} bytes offscreen PNG artifact {}", bytes.len(), art.artifact_id),
+                    json!({
+                        "artifact": art,
+                        "width": dims.map(|d| d.0).or(width),
+                        "height": dims.map(|d| d.1).or(height),
+                        "scaleFactor": scale_factor.unwrap_or(1.0),
+                        "gpuRenderer": self.host.gpu_renderer_name(),
+                    }),
+                    vec![],
+                ))
+            }
+            "golden.compare" => {
+                let manifest_path = p.get("manifestPath").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing manifestPath".into(), false))?;
+                let entry_name = p.get("entryName").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing entryName".into(), false))?;
+                let raw_manifest = std::fs::read_to_string(manifest_path)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("read manifest '{manifest_path}': {e}"), false))?;
+                let manifest: GoldenManifest = serde_json::from_str(&raw_manifest)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("parse manifest '{manifest_path}': {e}"), false))?;
+                let entry = manifest
+                    .entries
+                    .iter()
+                    .find(|e| e.name == entry_name)
+                    .ok_or(("NOT_FOUND", format!("golden entry '{entry_name}' not found in '{manifest_path}'"), false))?;
+                let expected_profile = entry.profile.as_ref().unwrap_or(&manifest.profile);
+
+                let actual_bytes = extract_png_bytes(
+                    p,
+                    "actualPngBase64",
+                    "actualPath",
+                    || {
+                        self.host.capture_render_png(
+                            Some(expected_profile.width),
+                            Some(expected_profile.height),
+                            Some(expected_profile.scale_factor),
+                        )
+                    },
+                )
+                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
+
+                let actual_img = image::load_from_memory(&actual_bytes)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("decode actual PNG: {e}"), false))?;
+                let actual_profile = if let Some(prof_val) = p.get("profile") {
+                    serde_json::from_value::<VisualProfile>(prof_val.clone())
+                        .map_err(|e| ("INVALID_ARGUMENT", format!("invalid profile: {e}"), false))?
+                } else {
+                    VisualProfile {
+                        os: std::env::consts::OS.to_string(),
+                        gpu_renderer: Some(self.host.gpu_renderer_name()),
+                        width: actual_img.width(),
+                        height: actual_img.height(),
+                        scale_factor: p
+                            .get("scaleFactor")
+                            .or_else(|| p.get("scale_factor"))
+                            .and_then(Value::as_f64)
+                            .unwrap_or(expected_profile.scale_factor as f64)
+                            as f32,
+                    }
+                };
+                verify_visual_profile(expected_profile, &actual_profile)
+                    .map_err(|e| ("PROFILE_MISMATCH", e, false))?;
+
+                let manifest_dir = Path::new(manifest_path).parent().unwrap_or_else(|| Path::new("."));
+                let golden_path = manifest_dir.join(&entry.png_file);
+                let expected_bytes = std::fs::read(&golden_path)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("read golden PNG '{}': {e}", golden_path.display()), false))?;
+
+                let outcome = compare_png_bytes(
+                    &expected_bytes,
+                    &actual_bytes,
+                    entry.max_channel_diff,
+                    entry.max_mismatch_ratio,
+                )
+                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
+
+                let s = self.session.lock().clone();
+                let persist_all = p.get("persistArtifacts").and_then(Value::as_bool).unwrap_or(false) || !outcome.matched;
+                let (actual_art, diff_art) = if persist_all {
+                    let act = self
+                        .evidence
+                        .write_artifact(
+                            "golden_actual_png",
+                            "image/png",
+                            &actual_bytes,
+                            Some(&s.session_id),
+                            Some(&s.generation_id),
+                            Some(op_id),
+                        )
+                        .ok();
+                    let diff = self
+                        .evidence
+                        .write_artifact(
+                            "golden_diff_png",
+                            "image/png",
+                            &outcome.diff_png_bytes,
+                            Some(&s.session_id),
+                            Some(&s.generation_id),
+                            Some(op_id),
+                        )
+                        .ok();
+                    (act, diff)
+                } else {
+                    (None, None)
+                };
+
+                let allow_mismatch = p.get("allowMismatch").and_then(Value::as_bool).unwrap_or(false);
+                if !outcome.matched && !allow_mismatch {
+                    return Err((
+                        "VISUAL_REGRESSION",
+                        format!(
+                            "{} | actualArtifact={:?} diffArtifact={:?}",
+                            outcome.reason.clone().unwrap_or_else(|| "visual mismatch".into()),
+                            actual_art.as_ref().map(|a| &a.relative_key),
+                            diff_art.as_ref().map(|a| &a.relative_key),
+                        ),
+                        false,
+                    ));
+                }
+
+                Ok((
+                    format!(
+                        "golden compare '{}' matched={} ratio={:.6}",
+                        entry_name, outcome.matched, outcome.mismatch_ratio
+                    ),
+                    json!({
+                        "entryName": entry_name,
+                        "goldenPath": golden_path,
+                        "profile": actual_profile,
+                        "outcome": outcome,
+                        "actualArtifact": actual_art,
+                        "diffArtifact": diff_art,
+                    }),
+                    vec![],
+                ))
+            }
+            "golden.diff" => {
+                let expected_bytes = extract_png_bytes(
+                    p,
+                    "expectedPngBase64",
+                    "expectedPath",
+                    || Err("missing expectedPath or expectedPngBase64".into()),
+                )
+                .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let actual_bytes = extract_png_bytes(
+                    p,
+                    "actualPngBase64",
+                    "actualPath",
+                    || self.host.capture_render_png(None, None, None),
+                )
+                .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let max_ch = p.get("maxChannelDiff").and_then(Value::as_u64).unwrap_or(0) as u8;
+                let max_ratio = p.get("maxMismatchRatio").and_then(Value::as_f64).unwrap_or(0.0);
+                let outcome = compare_png_bytes(&expected_bytes, &actual_bytes, max_ch, max_ratio)
+                    .map_err(|e| ("GOLDEN_ERROR", e, false))?;
+                let s = self.session.lock().clone();
+                let diff_art = self
+                    .evidence
+                    .write_artifact(
+                        "golden_diff_png",
+                        "image/png",
+                        &outcome.diff_png_bytes,
+                        Some(&s.session_id),
+                        Some(&s.generation_id),
+                        Some(op_id),
+                    )
+                    .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
+                Ok((
+                    format!("golden diff matched={} ratio={:.6}", outcome.matched, outcome.mismatch_ratio),
+                    json!({ "outcome": outcome, "diffArtifact": diff_art }),
+                    vec![],
+                ))
+            }
+            "golden.update" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let manifest_path = p.get("manifestPath").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing manifestPath".into(), false))?;
+                let entry_name = p.get("entryName").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing entryName".into(), false))?;
+                let raw_manifest = std::fs::read_to_string(manifest_path)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("read manifest '{manifest_path}': {e}"), false))?;
+                let mut manifest: GoldenManifest = serde_json::from_str(&raw_manifest)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("parse manifest '{manifest_path}': {e}"), false))?;
+                let png_rel = manifest
+                    .entries
+                    .iter()
+                    .find(|e| e.name == entry_name)
+                    .map(|e| e.png_file.clone())
+                    .unwrap_or_else(|| format!("{entry_name}.png"));
+                let actual_bytes = extract_png_bytes(
+                    p,
+                    "actualPngBase64",
+                    "actualPath",
+                    || {
+                        self.host.capture_render_png(
+                            Some(manifest.profile.width),
+                            Some(manifest.profile.height),
+                            Some(manifest.profile.scale_factor),
+                        )
+                    },
+                )
+                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
+                let decoded = image::load_from_memory(&actual_bytes)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("decode actual PNG: {e}"), false))?;
+                let manifest_dir = Path::new(manifest_path).parent().unwrap_or_else(|| Path::new("."));
+                std::fs::create_dir_all(manifest_dir)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("create golden dir: {e}"), false))?;
+                let target_png_path = manifest_dir.join(&png_rel);
+                std::fs::write(&target_png_path, &actual_bytes)
+                    .map_err(|e| ("GOLDEN_ERROR", format!("write golden PNG: {e}"), false))?;
+                if !manifest.entries.iter().any(|e| e.name == entry_name) {
+                    manifest.entries.push(GoldenManifestEntry {
+                        name: entry_name.to_string(),
+                        png_file: png_rel.clone(),
+                        max_channel_diff: 0,
+                        max_mismatch_ratio: 0.0,
+                        profile: Some(VisualProfile {
+                            os: std::env::consts::OS.to_string(),
+                            gpu_renderer: Some(self.host.gpu_renderer_name()),
+                            width: decoded.width(),
+                            height: decoded.height(),
+                            scale_factor: p
+                                .get("scaleFactor")
+                                .and_then(Value::as_f64)
+                                .unwrap_or(manifest.profile.scale_factor as f64)
+                                as f32,
+                        }),
+                    });
+                    std::fs::write(
+                        manifest_path,
+                        serde_json::to_string_pretty(&manifest).unwrap() + "\n",
+                    )
+                    .map_err(|e| ("GOLDEN_ERROR", format!("update manifest: {e}"), false))?;
+                }
+                let art = self
+                    .evidence
+                    .write_artifact(
+                        "golden_updated_png",
+                        "image/png",
+                        &actual_bytes,
+                        Some(&s.session_id),
+                        Some(&s.generation_id),
+                        Some(op_id),
+                    )
+                    .ok();
+                Ok((
+                    format!("updated golden '{}' at {}", entry_name, target_png_path.display()),
+                    json!({ "entryName": entry_name, "goldenPath": target_png_path, "artifact": art }),
+                    vec![],
+                ))
+            }
+            "host.input" => {
                 let s_snapshot = {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     s.clone()
                 };
+                let input_req: HostInputRequest = serde_json::from_value(p.clone())
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid host.input params: {e}"), false))?;
+                let valid_action = matches!(
+                    input_req.action.as_str(),
+                    "click"
+                        | "double_click"
+                        | "pointer_down"
+                        | "pointer_move"
+                        | "pointer_up"
+                        | "type"
+                        | "input"
+                        | "key_down"
+                        | "toggle"
+                        | "change"
+                        | "dismiss"
+                        | "scroll"
+                );
+                if !valid_action {
+                    return Err((
+                        "INVALID_ARGUMENT",
+                        format!("unsupported host.input action '{}'", input_req.action),
+                        false,
+                    ));
+                }
+                if input_req.target_id.is_none() && input_req.point.is_none() {
+                    let needs_locator = !matches!(input_req.action.as_str(), "key_down" | "dismiss");
+                    if needs_locator {
+                        return Err((
+                            "INVALID_ARGUMENT",
+                            "host.input requires targetId or point".into(),
+                            false,
+                        ));
+                    }
+                }
+
                 let ctx = s_snapshot.execution_context(Some(op_id.to_string()));
                 let mut tracker = OperationTracker::begin(
                     Arc::clone(&self.evidence),
                     ctx,
-                    "ui.act",
+                    "host.input",
                     OriginActor::Agent,
                     OriginChannel::Cli,
                 )
                 .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
 
-                let target_id = p.get("targetId").and_then(Value::as_str);
-                let action = p.get("action").and_then(Value::as_str).unwrap_or("click");
-                let value = p.get("value");
-                let point = p.get("point").and_then(|pt| {
-                    let a = pt.as_array()?;
-                    Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32])
-                });
-
                 tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
-                let (node_id, frame_id, rev) = self
-                    .host
-                    .dispatch_ui_action(target_id, point, action, value)
-                    .map_err(|e| {
-                        tracker.record_stage(OperationStage::HostDispatchComplete, StageStatus::Failed, None, None, Some(&e));
-                        ("HOST_ACTION_FAILED", e, false)
-                    })?;
+                let outcome = self.host.dispatch_host_input(&input_req).map_err(|e| {
+                    let st = if e.starts_with("UNSUPPORTED") {
+                        StageStatus::Unsupported
+                    } else {
+                        StageStatus::Failed
+                    };
+                    tracker.record_stage(OperationStage::HostDispatchComplete, st, None, None, Some(&e));
+                    let code = if e.starts_with("UNSUPPORTED") {
+                        "UNSUPPORTED_CAPABILITY"
+                    } else if e.starts_with("AMBIGUOUS_LOCATOR") {
+                        "AMBIGUOUS_LOCATOR"
+                    } else if e.starts_with("ELEMENT_NOT_LAID_OUT") {
+                        "ELEMENT_NOT_LAID_OUT"
+                    } else {
+                        "HOST_ACTION_FAILED"
+                    };
+                    (code, e, false)
+                })?;
 
-                tracker.record_stage(OperationStage::HostDispatchComplete, StageStatus::Complete, Some(rev), None, None);
-                tracker.record_stage(OperationStage::FrameworkFlushComplete, StageStatus::Complete, Some(rev), None, None);
-                tracker.record_stage(OperationStage::SceneCommitComplete, StageStatus::Complete, Some(rev), None, None);
-                tracker.record_stage(OperationStage::LayoutComplete, StageStatus::Complete, Some(rev), Some(&frame_id), None);
-                tracker.record_stage(OperationStage::FrameComplete, StageStatus::Complete, Some(rev), Some(&frame_id), None);
+                let rev_opt = Some(outcome.scene_revision);
+                let frame_opt = outcome.frame_id.as_deref();
+                tracker.record_stage(
+                    OperationStage::HostDispatchComplete,
+                    if outcome.event_dispatched { StageStatus::Complete } else { StageStatus::Failed },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+                tracker.record_stage(
+                    OperationStage::FrameworkFlushComplete,
+                    if outcome.framework_flushed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    if outcome.framework_flushed { None } else { Some("no listener invoked") },
+                );
+                tracker.record_stage(
+                    OperationStage::SceneCommitComplete,
+                    if outcome.scene_committed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    if outcome.scene_committed { None } else { Some("scene unchanged") },
+                );
+                tracker.record_stage(
+                    OperationStage::LayoutComplete,
+                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    if outcome.frame_changed { None } else { Some("no layout/frame invalidation") },
+                );
+                tracker.record_stage(
+                    OperationStage::FrameComplete,
+                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    if outcome.frame_changed { None } else { Some("no new frame produced") },
+                );
 
                 let receipt = tracker
-                    .finish(true, json!({"node_id": node_id, "scene_revision": rev, "frame_id": frame_id}))
+                    .finish(true, json!({
+                        "route": outcome.route,
+                        "routed_node_id": outcome.routed_node_id,
+                        "resolved_point": outcome.resolved_point,
+                        "listener_invoked": outcome.listener_invoked,
+                        "scene_revision": outcome.scene_revision,
+                        "frame_id": outcome.frame_id,
+                    }))
                     .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
                 if self.recording.is_recording() {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
@@ -427,23 +1227,299 @@ impl DevRuntimeCore {
                         "agent",
                         None,
                         json!({
-                            "targetId": target_id,
-                            "point": point,
-                            "action": action,
-                            "value": value,
-                            "node_id": node_id,
-                            "scene_revision": rev,
+                            "route": "host_input",
+                            "targetId": input_req.target_id,
+                            "point": outcome.resolved_point.or(input_req.point),
+                            "action": input_req.action,
+                            "value": input_req.value,
+                            "node_id": outcome.routed_node_id,
+                            "routed_public_id": outcome.routed_public_id,
+                            "listener_invoked": outcome.listener_invoked,
+                            "monotonic_ns": outcome.monotonic_ns,
+                            "sequence": outcome.sequence,
                         }),
                         None,
-                        Some(rev),
+                        Some(outcome.scene_revision),
                     );
                 }
 
                 Ok((
-                    format!("dispatched '{action}' -> node {node_id} rev {rev} frame {frame_id}"),
-                    json!({ "receipt": receipt, "sceneRevision": rev, "frameId": frame_id }),
+                    format!(
+                        "host.input '{}' -> node={:?} routed={:?} rev={} frame={:?}",
+                        input_req.action,
+                        outcome.routed_node_id,
+                        outcome.routed_public_id,
+                        outcome.scene_revision,
+                        outcome.frame_id
+                    ),
+                    json!({
+                        "receipt": receipt,
+                        "outcome": outcome,
+                        "sceneRevision": outcome.scene_revision,
+                        "frameId": outcome.frame_id,
+                    }),
                     vec![],
                 ))
+            }
+            "framework.invoke" => {
+                let s_snapshot = {
+                    let s = self.session.lock();
+                    s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    s.clone()
+                };
+                let target_id = p.get("targetId").and_then(Value::as_str).ok_or((
+                    "INVALID_ARGUMENT",
+                    "framework.invoke requires targetId".into(),
+                    false,
+                ))?;
+                let action = p.get("action").and_then(Value::as_str).ok_or((
+                    "INVALID_ARGUMENT",
+                    "framework.invoke requires explicit action".into(),
+                    false,
+                ))?;
+                if !matches!(action, "click" | "input" | "type" | "toggle" | "change" | "dismiss") {
+                    return Err((
+                        "INVALID_ARGUMENT",
+                        format!("unsupported framework.invoke action '{action}'"),
+                        false,
+                    ));
+                }
+                let value = p.get("value");
+
+                let ctx = s_snapshot.execution_context(Some(op_id.to_string()));
+                let mut tracker = OperationTracker::begin(
+                    Arc::clone(&self.evidence),
+                    ctx,
+                    "framework.invoke",
+                    OriginActor::Agent,
+                    OriginChannel::Cli,
+                )
+                .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+
+                tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
+                tracker.record_stage(
+                    OperationStage::HostDispatchComplete,
+                    StageStatus::NotRequired,
+                    None,
+                    None,
+                    Some("direct framework.invoke bypassed GPUI Host input"),
+                );
+
+                let outcome = self
+                    .host
+                    .invoke_framework_action(target_id, action, value)
+                    .map_err(|e| {
+                        tracker.record_stage(OperationStage::FrameworkFlushComplete, StageStatus::Failed, None, None, Some(&e));
+                        ("FRAMEWORK_INVOKE_FAILED", e, false)
+                    })?;
+
+                let rev_opt = Some(outcome.scene_revision);
+                let frame_opt = outcome.frame_id.as_deref();
+                tracker.record_stage(
+                    OperationStage::FrameworkFlushComplete,
+                    if outcome.framework_flushed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+                tracker.record_stage(
+                    OperationStage::SceneCommitComplete,
+                    if outcome.scene_committed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+                tracker.record_stage(
+                    OperationStage::LayoutComplete,
+                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+                tracker.record_stage(
+                    OperationStage::FrameComplete,
+                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
+                    rev_opt,
+                    frame_opt,
+                    None,
+                );
+
+                let receipt = tracker
+                    .finish(true, json!({
+                        "route": "framework_invoke",
+                        "target_id": target_id,
+                        "routed_node_id": outcome.routed_node_id,
+                        "scene_revision": outcome.scene_revision,
+                        "frame_id": outcome.frame_id,
+                    }))
+                    .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+                if self.recording.is_recording() {
+                    let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
+                    let _ = self.recording.append_entry(
+                        &rctx,
+                        InputFamily::TestControl,
+                        ReplayPolicy::Deterministic,
+                        "framework_invoke",
+                        None,
+                        json!({
+                            "op": "framework.invoke",
+                            "targetId": target_id,
+                            "action": action,
+                            "value": value,
+                            "node_id": outcome.routed_node_id,
+                        }),
+                        None,
+                        Some(outcome.scene_revision),
+                    );
+                }
+
+                Ok((
+                    format!(
+                        "framework.invoke '{}' on '{}' -> rev={} frame={:?}",
+                        action, target_id, outcome.scene_revision, outcome.frame_id
+                    ),
+                    json!({
+                        "receipt": receipt,
+                        "outcome": outcome,
+                        "sceneRevision": outcome.scene_revision,
+                        "frameId": outcome.frame_id,
+                    }),
+                    vec![],
+                ))
+            }
+            "ui.wait" => {
+                let cond: WaitCondition = serde_json::from_value(p.clone())
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid ui.wait params: {e}"), false))?;
+                let timeout_ms = cond.timeout_ms.unwrap_or(8_000).clamp(1, 120_000);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+                let start = std::time::Instant::now();
+                loop {
+                    let scene = self.host.snapshot_scene();
+                    let bounds = self.host.layout_bounds();
+                    let frame_id = self.host.frame_id();
+                    let rev = scene.revision();
+                    let node_count = scene.node_count();
+
+                    let mut ok = true;
+                    let mut matched_el: Option<GcpElement> = None;
+
+                    if let Some(min_rev) = cond.min_scene_revision {
+                        if rev < min_rev {
+                            ok = false;
+                        }
+                    }
+                    if let Some(after_f) = cond.after_frame_seq {
+                        let fnum = frame_id
+                            .as_deref()
+                            .and_then(|s| s.rsplit('-').next())
+                            .and_then(|n| n.parse::<u64>().ok())
+                            .unwrap_or(0);
+                        if fnum <= after_f {
+                            ok = false;
+                        }
+                    }
+                    if cond.ready && (rev < 1 || node_count < 1) {
+                        ok = false;
+                    }
+                    if let Some(ref target_id) = cond.id {
+                        let want_state = cond.state.as_deref().unwrap_or("exists");
+                        let nid_opt = scene.find_by_public_id(target_id);
+                        match want_state {
+                            "absent" => {
+                                if nid_opt.is_some() {
+                                    ok = false;
+                                }
+                            }
+                            _ => {
+                                if let Some(nid) = nid_opt {
+                                    if cond.ready {
+                                        let has_bounds = bounds
+                                            .get(&nid)
+                                            .is_some_and(|b| b.width > 0.0 && b.height > 0.0);
+                                        if !has_bounds {
+                                            ok = false;
+                                        }
+                                    }
+                                    match scene.to_gcp_element(
+                                        nid,
+                                        None,
+                                        &bounds,
+                                        self.host.focused_node(),
+                                    ) {
+                                        Ok(el) => {
+                                            let is_enabled = el.states.enabled.unwrap_or(true);
+                                            if want_state == "enabled" && !is_enabled {
+                                                ok = false;
+                                            }
+                                            if want_state == "disabled" && is_enabled {
+                                                ok = false;
+                                            }
+                                            if let Some(ref want_text) = cond.text {
+                                                let name_hit = el.name.as_deref().is_some_and(|n| n.contains(want_text));
+                                                let val_hit = el.value.as_ref().is_some_and(|v| {
+                                                    v.as_str()
+                                                        .map_or_else(|| v.to_string(), str::to_string)
+                                                        .contains(want_text)
+                                                });
+                                                if !name_hit && !val_hit {
+                                                    ok = false;
+                                                }
+                                            }
+                                            if ok {
+                                                matched_el = Some(el);
+                                            }
+                                        }
+                                        Err(_) => {
+                                            ok = false;
+                                        }
+                                    }
+                                } else {
+                                    ok = false;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(ref wait_op_id) = cond.operation_id {
+                        let spans = self.evidence.query_spans(None, Some(wait_op_id), 20).unwrap_or_default();
+                        let done = spans.iter().any(|s| s.end_store_sequence.is_some() || s.status != "open");
+                        if !done {
+                            ok = false;
+                        }
+                    }
+
+                    if ok {
+                        return Ok((
+                            format!("wait condition satisfied in {}ms", start.elapsed().as_millis()),
+                            json!({
+                                "matched": matched_el,
+                                "ready": true,
+                                "satisfied": true,
+                                "sceneRevision": rev,
+                                "nodeCount": node_count,
+                                "frameId": frame_id,
+                                "elapsedMs": start.elapsed().as_millis() as u64,
+                            }),
+                            vec![],
+                        ));
+                    }
+
+                    let now = std::time::Instant::now();
+                    if now >= deadline {
+                        let diag_nid = cond.id.as_deref().and_then(|id| scene.find_by_public_id(id));
+                        let diag_bounds = diag_nid.and_then(|nid| bounds.get(&nid).cloned());
+                        return Err((
+                            "WAIT_TIMEOUT",
+                            format!(
+                                "ui.wait timed out after {timeout_ms}ms (id={:?}, state={:?}, ready={}, minSceneRevision={:?}, sceneRevision={}, nodeCount={}, frameId={:?}, nodeId={:?}, bounds={:?})",
+                                cond.id, cond.state, cond.ready, cond.min_scene_revision, rev, node_count, frame_id, diag_nid, diag_bounds
+                            ),
+                            true,
+                        ));
+                    }
+                    let rem = deadline.saturating_duration_since(now);
+                    self.host.wait_for_host_change(rem);
+                }
             }
 
             // ── Inspection (D1-D3) ───────────────────────────────────────
@@ -558,9 +1634,55 @@ impl DevRuntimeCore {
                 let op_filter = p.get("operationId").and_then(Value::as_str);
                 let trace_filter = p.get("traceId").and_then(Value::as_str);
                 let ev_name = p.get("eventName").and_then(Value::as_str);
+                let session_filter = p.get("sessionId").and_then(Value::as_str);
+                let after_seq = p.get("afterSeq").and_then(Value::as_u64);
+                let level_filter = p.get("level").and_then(Value::as_str);
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
-                let events = self.evidence.query_events(None, op_filter, ev_name, limit).map_err(|e| ("STORE_ERROR", e, true))?;
-                let spans = self.evidence.query_spans(trace_filter, op_filter, limit).map_err(|e| ("STORE_ERROR", e, true))?;
+                let fetch_limit = if after_seq.is_some() || level_filter.is_some() {
+                    limit.saturating_mul(4).max(400)
+                } else {
+                    limit
+                };
+                let mut events = self
+                    .evidence
+                    .query_events(session_filter, op_filter, ev_name, fetch_limit)
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                if let Some(after) = after_seq {
+                    events.retain(|e| e.store_sequence > after);
+                }
+                if let Some(lvl) = level_filter {
+                    let want = lvl.trim().to_ascii_lowercase();
+                    events.retain(|e| {
+                        let cap_match = format!("{:?}", e.envelope.capture.level)
+                            .to_ascii_lowercase()
+                            == want;
+                        let payload_lvl = e
+                            .envelope
+                            .payload
+                            .get("level")
+                            .or_else(|| e.envelope.payload.get("severity"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s.eq_ignore_ascii_case(&want));
+                        cap_match || payload_lvl
+                    });
+                }
+                if events.len() > limit {
+                    let start = events.len() - limit;
+                    events = events.split_off(start);
+                }
+                let mut spans = self
+                    .evidence
+                    .query_spans(trace_filter, op_filter, fetch_limit)
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                if let Some(sid) = session_filter {
+                    spans.retain(|s| s.session_id.as_deref() == Some(sid));
+                }
+                if let Some(after) = after_seq {
+                    spans.retain(|s| s.start_store_sequence > after);
+                }
+                if spans.len() > limit {
+                    spans.truncate(limit);
+                }
                 Ok((
                     format!("{} events, {} spans", events.len(), spans.len()),
                     json!({ "events": events, "spans": spans }),
@@ -1265,6 +2387,8 @@ impl DevRuntimeCore {
                 Ok((format!("removed fixture '{fid}'"), json!({ "removed": removed, "fixtureId": fid }), vec![]))
             }
             "mock.list" => {
+                let ctx = self.session.lock().execution_context(Some(op_id.to_string()));
+                self.sync_expired_interventions(&ctx);
                 let overrides = self.test_control.overrides();
                 let history = self.test_control.call_history(p.get("portId").and_then(Value::as_str));
                 Ok((format!("{} active dependency overrides", overrides.len()), json!({ "overrides": overrides, "callHistory": history }), vec![]))
@@ -1308,8 +2432,18 @@ impl DevRuntimeCore {
                         p.get("ttlSeconds").and_then(Value::as_u64),
                     )
                     .map_err(|e| ("STORE_ERROR", e, true))?;
-                let host_ack = self.host.install_host_override(kind_str, p).map_err(|e| ("HOST_OVERRIDE_ERROR", e, false))?;
-                self.test_control.install_override(&ctx, spec.clone()).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                let host_ack = match self.host.install_host_override(kind_str, p) {
+                    Ok(ack) => ack,
+                    Err(e) => {
+                        let _ = self.intervention.mark_revoked(&ctx, &rec.intervention_id, &format!("host install failed: {e}"));
+                        return Err(("HOST_OVERRIDE_ERROR", e, false));
+                    }
+                };
+                if let Err(e) = self.test_control.install_override(&ctx, spec.clone()) {
+                    let _ = self.host.remove_host_override(&spec.override_id);
+                    let _ = self.intervention.mark_revoked(&ctx, &rec.intervention_id, &format!("test_control install failed: {e}"));
+                    return Err(("TEST_CONTROL_ERROR", e, false));
+                }
                 if self.recording.is_recording() {
                     let _ = self.recording.append_entry(
                         &ctx,
@@ -1334,8 +2468,10 @@ impl DevRuntimeCore {
                 let target = p.get("portId").or_else(|| p.get("overrideId")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing portId or overrideId".into(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
+                self.host.remove_host_override(target).map_err(|e| {
+                    ("REVOKE_FAILED", format!("host failed to remove override '{target}': {e}"), false)
+                })?;
                 let removed = self.test_control.remove_override(&ctx, target).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
-                let _ = self.host.remove_host_override(target);
                 if let Some(iv_id) = p.get("interventionId").and_then(Value::as_str) {
                     let _ = self.intervention.mark_revoked(&ctx, iv_id, "mock removed");
                 }
@@ -1344,7 +2480,7 @@ impl DevRuntimeCore {
             "intervention.list" => {
                 let s = self.session.lock().clone();
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let _ = self.intervention.expire_stale(&ctx);
+                self.sync_expired_interventions(&ctx);
                 let sid = p.get("sessionId").and_then(Value::as_str).or(Some(&s.session_id));
                 let status = p.get("status").and_then(Value::as_str);
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
@@ -1372,11 +2508,18 @@ impl DevRuntimeCore {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?
                     .ok_or(("NOT_FOUND", format!("unknown intervention '{iv_id}'"), false))?;
                 if existing.kind == "fixture" {
+                    self.host.remove_host_override(&existing.target_id).map_err(|e| {
+                        ("REVOKE_FAILED", format!("host failed to remove fixture '{}': {e}", existing.target_id), false)
+                    })?;
                     let _ = self.test_control.remove_fixture(&ctx, &existing.target_id);
-                    let _ = self.host.remove_host_override(&existing.target_id);
                 } else if existing.kind.starts_with("dependency_") {
+                    self.host.remove_host_override(&existing.target_id).map_err(|e| {
+                        ("REVOKE_FAILED", format!("host failed to remove override '{}': {e}", existing.target_id), false)
+                    })?;
                     let _ = self.test_control.remove_override(&ctx, &existing.target_id);
-                    let _ = self.host.remove_host_override(&existing.target_id);
+                    if let Some(ref port) = existing.field_or_port {
+                        let _ = self.test_control.remove_override(&ctx, port);
+                    }
                 }
                 let updated = self.intervention.mark_revoked(&ctx, iv_id, reason).map_err(|e| ("INTERVENTION_ERROR", e, false))?;
                 Ok((format!("revoked intervention '{iv_id}'"), json!({ "intervention": updated }), vec![]))
@@ -1396,11 +2539,18 @@ impl DevRuntimeCore {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?;
                 if let Some(ref ex) = existing {
                     if ex.kind == "fixture" {
+                        self.host.remove_host_override(&ex.target_id).map_err(|e| {
+                            ("REVOKE_FAILED", format!("host failed to rollback fixture '{}': {e}", ex.target_id), false)
+                        })?;
                         let _ = self.test_control.remove_fixture(&ctx, &ex.target_id);
-                        let _ = self.host.remove_host_override(&ex.target_id);
                     } else if ex.kind.starts_with("dependency_") {
+                        self.host.remove_host_override(&ex.target_id).map_err(|e| {
+                            ("REVOKE_FAILED", format!("host failed to rollback override '{}': {e}", ex.target_id), false)
+                        })?;
                         let _ = self.test_control.remove_override(&ctx, &ex.target_id);
-                        let _ = self.host.remove_host_override(&ex.target_id);
+                        if let Some(ref port) = ex.field_or_port {
+                            let _ = self.test_control.remove_override(&ctx, port);
+                        }
                     }
                 }
                 let updated = self
@@ -1463,6 +2613,7 @@ impl DevRuntimeCore {
                 };
                 let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let attempt_id = p.get("attemptId").or_else(|| p.get("attempt_id")).and_then(Value::as_str);
                 let label = p.get("label").and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing step label".into(), false))?;
                 let active_ivs = self.intervention.active_intervention_ids(&s.session_id);
@@ -1470,6 +2621,7 @@ impl DevRuntimeCore {
                 let step = self.test_run.begin_step(
                     &ctx,
                     run_id,
+                    attempt_id,
                     label,
                     p.get("sourceFile").and_then(Value::as_str),
                     p.get("sourceLine").and_then(Value::as_u64).map(|l| l as u32),
@@ -1489,7 +2641,8 @@ impl DevRuntimeCore {
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
                 let step_id = p.get("stepId").or_else(|| p.get("step_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing stepId".into(), false))?;
-                let passed = p.get("passed").and_then(Value::as_bool).unwrap_or(true);
+                let passed = p.get("passed").and_then(Value::as_bool)
+                    .ok_or(("INVALID_ARGUMENT", "missing required boolean 'passed'".into(), false))?;
                 let class = if let Some(cs) = p.get("failureClassification").and_then(Value::as_str) {
                     Some(FailureClassification::parse(cs).map_err(|e| ("INVALID_ARGUMENT", e, false))?)
                 } else {
@@ -1524,7 +2677,8 @@ impl DevRuntimeCore {
                 };
                 let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
-                let passed = p.get("passed").and_then(Value::as_bool).unwrap_or(true);
+                let passed = p.get("passed").and_then(Value::as_bool)
+                    .ok_or(("INVALID_ARGUMENT", "missing required boolean 'passed'".into(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let run = self.test_run.finish_run(&ctx, run_id, passed).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
                 Ok((format!("finished test run '{}' ({})", run.run_id, run.status), json!({ "run": run }), vec![]))
@@ -1619,6 +2773,405 @@ impl DevRuntimeCore {
                 ))
             }
 
+            // ── R2 Open Dev Execution, Hooks, Fakes & DT4 Source Lookup ────────
+            "dev.eval" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let source = p
+                    .get("source")
+                    .or_else(|| p.get("expression"))
+                    .or_else(|| p.get("expr"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing source or expression".into(), false))?;
+                let max_src_bytes = p
+                    .get("budget")
+                    .and_then(|b| b.get("maxSourceBytes"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(262_144) as usize;
+                let max_out_bytes = p
+                    .get("budget")
+                    .and_then(|b| b.get("maxOutputBytes"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(131_072) as usize;
+                if source.is_empty() || source.len() > max_src_bytes {
+                    return Err((
+                        "BUDGET_EXCEEDED",
+                        format!("source size {} exceeds 1..={max_src_bytes} bytes", source.len()),
+                        false,
+                    ));
+                }
+                if let Some(exp_rev) = p.get("expectedCodeRevision").and_then(Value::as_str) {
+                    let active_rev = self.update_manager.active_code_revision();
+                    if exp_rev != active_rev {
+                        return Err((
+                            "REVISION_MISMATCH",
+                            format!("expectedCodeRevision '{exp_rev}' != active '{active_rev}'"),
+                            false,
+                        ));
+                    }
+                }
+                let source_url = p
+                    .get("sourceUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or("cavetto://dev-eval.js");
+                let raw_out = self
+                    .host
+                    .eval_source_in_scene(source, source_url)
+                    .map_err(|e| {
+                        if e.contains("EVAL_UNSUPPORTED") || e.contains("UNSUPPORTED_CAPABILITY") {
+                            ("EVAL_UNSUPPORTED_OR_FAILED", e, false)
+                        } else {
+                            ("DEV_EVAL_EXCEPTION", e, false)
+                        }
+                    })?;
+                let original_bytes = raw_out.len();
+                let (clipped_raw, truncated) = if original_bytes > max_out_bytes {
+                    (&raw_out[..raw_out.floor_char_boundary(max_out_bytes)], true)
+                } else {
+                    (raw_out.as_str(), false)
+                };
+                let parsed: Value = match serde_json::from_str::<Value>(clipped_raw) {
+                    Ok(obj @ Value::Object(_)) if obj.get("ok").is_some() => obj,
+                    Ok(val) => {
+                        let vtype = match &val {
+                            Value::Null => "null",
+                            Value::Bool(_) => "boolean",
+                            Value::Number(_) => "number",
+                            Value::String(_) => "string",
+                            Value::Array(_) => "object",
+                            Value::Object(_) => "object",
+                        };
+                        json!({
+                            "ok": true,
+                            "valueType": vtype,
+                            "value": val,
+                            "truncated": truncated,
+                        })
+                    }
+                    Err(_) if clipped_raw == "undefined" => json!({
+                        "ok": true,
+                        "valueType": "undefined",
+                        "value": null,
+                        "truncated": truncated,
+                    }),
+                    Err(_) => json!({
+                        "ok": true,
+                        "valueType": "string",
+                        "value": clipped_raw,
+                        "raw": clipped_raw,
+                        "truncated": truncated,
+                    }),
+                };
+                if parsed.get("ok") == Some(&json!(false)) {
+                    let msg = parsed
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("JS evaluation threw an exception")
+                        .to_string();
+                    return Err(("DEV_EVAL_EXCEPTION", msg, false));
+                }
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let iv = self
+                    .intervention
+                    .record_scoped_intervention(
+                        &ctx,
+                        InterventionKind::DebuggerEdit,
+                        "dev_eval",
+                        InterventionScope::Operation,
+                        source_url,
+                        None,
+                        OriginActor::Agent,
+                        OriginChannel::Cli,
+                        p.get("reason").and_then(Value::as_str).unwrap_or("open dev JS execution"),
+                        None,
+                        None,
+                        Some(json!({ "sourceUrl": source_url, "sourceBytes": source.len() })),
+                        Some(parsed.clone()),
+                        Some(&self.update_manager.active_code_revision()),
+                        p.get("testRunId").and_then(Value::as_str),
+                        p.get("stepId").and_then(Value::as_str),
+                        None,
+                    )
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((
+                    format!("dev.eval executed ({source_url})"),
+                    json!({
+                        "result": parsed,
+                        "truncated": truncated,
+                        "originalBytes": original_bytes,
+                        "codeRevision": self.update_manager.active_code_revision(),
+                        "intervention": iv,
+                    }),
+                    vec![],
+                ))
+            }
+            "dev.hook.list" => {
+                let hooks = self.test_control.list_hooks();
+                Ok((format!("{} active dev hooks", hooks.len()), json!({ "hooks": hooks }), vec![]))
+            }
+            "dev.hook.install" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let hook_id = p
+                    .get("hookId")
+                    .or_else(|| p.get("id"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
+                let family = match p.get("family").and_then(Value::as_str).unwrap_or("intervention") {
+                    "lifecycle" => HookFamily::Lifecycle,
+                    "observability" => HookFamily::Observability,
+                    _ => HookFamily::Intervention,
+                };
+                let enabled = p.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let mut host_wrapped = false;
+                if let Some(target_fn) = p.get("targetFn").and_then(Value::as_str) {
+                    let cond_raw = p.get("conditionExpr").and_then(Value::as_str).unwrap_or("true").trim();
+                    let cond = if cond_raw.is_empty() { "true" } else { cond_raw };
+                    let on_hit = p.get("onMatchJs").and_then(Value::as_str).unwrap_or("");
+                    let wrapper_js = format!(
+                        "(function(){{ globalThis.__cavettoDevHooks = globalThis.__cavettoDevHooks || {{}}; var orig = globalThis[{fn_key}]; if (typeof orig !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }}); globalThis.__cavettoDevHooks[{id}] = globalThis.__cavettoDevHooks[{id}] || {{ orig: orig, hits: 0, targetFn: {fn_key} }}; globalThis[{fn_key}] = function(){{ var args = Array.prototype.slice.call(arguments); var matched = false; try {{ matched = Boolean({cond}); }} catch(_) {{ matched = false; }} if (matched) {{ globalThis.__cavettoDevHooks[{id}].hits++; {on_hit} }} return orig.apply(this, args); }}; return JSON.stringify({{ ok: true, wrapped: true }}); }})()",
+                        fn_key = serde_json::to_string(target_fn).unwrap(),
+                        id = serde_json::to_string(hook_id).unwrap(),
+                        cond = cond,
+                        on_hit = on_hit,
+                    );
+                    let raw = self
+                        .host
+                        .eval_source_in_scene(&wrapper_js, &format!("cavetto://dev-hook/{hook_id}.js"))
+                        .map_err(|e| ("HOOK_INSTALL_FAILED", e, false))?;
+                    let ack: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({ "ok": true }));
+                    if ack.get("ok") == Some(&json!(false)) {
+                        return Err((
+                            "HOOK_INSTALL_FAILED",
+                            ack.get("error").and_then(Value::as_str).unwrap_or("hook install failed").into(),
+                            false,
+                        ));
+                    }
+                    host_wrapped = true;
+                }
+                self.test_control
+                    .register_hook(&ctx, hook_id, family, enabled, p.clone())
+                    .map_err(|e| ("HOOK_INSTALL_FAILED", e, false))?;
+                Ok((
+                    format!("installed dev hook '{hook_id}'"),
+                    json!({ "hookId": hook_id, "hostWrapped": host_wrapped, "enabled": enabled }),
+                    vec![],
+                ))
+            }
+            "dev.hook.remove" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let hook_id = p
+                    .get("hookId")
+                    .or_else(|| p.get("id"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
+                let restore_js = format!(
+                    "(function(){{ var db = globalThis.__cavettoDevHooks; if (db && db[{id}]) {{ var e = db[{id}]; if (typeof e.orig === 'function') globalThis[e.targetFn] = e.orig; delete db[{id}]; return JSON.stringify({{ restored: true, hits: e.hits || 0 }}); }} return JSON.stringify({{ restored: false, hits: 0 }}); }})()",
+                    id = serde_json::to_string(hook_id).unwrap(),
+                );
+                let host_ack = self
+                    .host
+                    .eval_source_in_scene(&restore_js, &format!("cavetto://dev-hook-remove/{hook_id}.js"))
+                    .ok()
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let removed = self
+                    .test_control
+                    .remove_hook(&ctx, hook_id)
+                    .map_err(|e| ("HOOK_REMOVE_FAILED", e, false))?;
+                Ok((
+                    format!("removed dev hook '{hook_id}'"),
+                    json!({ "hookId": hook_id, "removed": removed, "hostRestore": host_ack }),
+                    vec![],
+                ))
+            }
+            "dev.fake.install" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let override_id = p
+                    .get("overrideId")
+                    .or_else(|| p.get("id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("dev-fake-1");
+                let port_id = p
+                    .get("portId")
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing portId".into(), false))?;
+                let scope_str = p.get("scope").and_then(Value::as_str).unwrap_or("session");
+                let scope = InterventionScope::parse(scope_str).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let spec = DependencyOverride {
+                    override_id: override_id.to_string(),
+                    port_id: port_id.to_string(),
+                    provider_id: format!("dev-fake:{port_id}"),
+                    provider_kind: ProviderKind::Fake,
+                    spied: p.get("spied").and_then(Value::as_bool).unwrap_or(true),
+                    scope: scope_str.to_string(),
+                    stub_response: p.get("stubResponse").cloned(),
+                    fault: None,
+                    call_count: 0,
+                    handler_js: p.get("handlerJs").and_then(Value::as_str).map(str::to_string),
+                    fake_state: p.get("initialState").cloned().unwrap_or_else(|| json!({})),
+                    scripted_responses: p
+                        .get("scriptedResponses")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                };
+                let rec = self
+                    .intervention
+                    .record_scoped_intervention(
+                        &ctx,
+                        InterventionKind::DependencyFake,
+                        "dependency_fake",
+                        scope,
+                        override_id,
+                        Some(port_id),
+                        OriginActor::Agent,
+                        OriginChannel::Cli,
+                        p.get("reason").and_then(Value::as_str).unwrap_or("open dev stateful fake"),
+                        None,
+                        None,
+                        Some(p.clone()),
+                        None,
+                        None,
+                        p.get("testRunId").and_then(Value::as_str),
+                        p.get("stepId").and_then(Value::as_str),
+                        p.get("ttlSeconds").and_then(Value::as_u64),
+                    )
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                let host_ack = self
+                    .host
+                    .install_host_override("dependency_fake", p)
+                    .map_err(|e| ("HOST_OVERRIDE_ERROR", e, false))?;
+                if let Err(e) = self.test_control.install_override(&ctx, spec.clone()) {
+                    let _ = self.host.remove_host_override(override_id);
+                    let _ = self.intervention.mark_revoked(&ctx, &rec.intervention_id, &e);
+                    return Err(("TEST_CONTROL_ERROR", e, false));
+                }
+                Ok((
+                    format!("installed stateful dev fake '{override_id}' on port '{port_id}'"),
+                    json!({ "override": spec, "intervention": rec, "host": host_ack }),
+                    vec![],
+                ))
+            }
+            "dev.fake.remove" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let target = p
+                    .get("overrideId")
+                    .or_else(|| p.get("portId"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing overrideId or portId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.host
+                    .remove_host_override(target)
+                    .map_err(|e| ("REVOKE_FAILED", format!("host failed to remove fake '{target}': {e}"), false))?;
+                let removed = self
+                    .test_control
+                    .remove_override(&ctx, target)
+                    .map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                if let Some(iv_id) = p.get("interventionId").and_then(Value::as_str) {
+                    let _ = self.intervention.mark_revoked(&ctx, iv_id, "dev fake removed");
+                }
+                Ok((format!("removed dev fake '{target}'"), json!({ "removed": removed, "target": target }), vec![]))
+            }
+            "debug.sourcemap.load" => {
+                let raw_map = if let Some(raw) = p.get("mapJson").and_then(Value::as_str) {
+                    raw.to_string()
+                } else if let Some(path) = p.get("mapPath").and_then(Value::as_str) {
+                    std::fs::read_to_string(path)
+                        .map_err(|e| ("SOURCEMAP_ERROR", format!("read '{path}': {e}"), false))?
+                } else {
+                    return Err(("INVALID_ARGUMENT", "missing mapJson or mapPath".into(), false));
+                };
+                let active_rev = self.update_manager.active_code_revision();
+                let code_rev = p
+                    .get("codeRevision")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&active_rev);
+                let digest = p
+                    .get("artifactDigest")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let summary = self
+                    .sources
+                    .load_sourcemap(&raw_map, code_rev, digest)
+                    .map_err(|e| ("SOURCEMAP_ERROR", e, false))?;
+                if let Some(arr) = p.get("ownership").and_then(Value::as_array) {
+                    if let Ok(entries) = serde_json::from_value::<Vec<ComponentOwnershipEntry>>(Value::Array(arr.clone())) {
+                        self.sources.sync_ownership(code_rev, entries);
+                    }
+                } else if let Ok(raw_own) = self.host.eval_source_in_scene(
+                    "typeof globalThis.__cavettoReadDevOwnership === 'function' ? globalThis.__cavettoReadDevOwnership() : '[]'",
+                    "cavetto://read-ownership.js",
+                ) {
+                    if let Ok(entries) = serde_json::from_str::<Vec<ComponentOwnershipEntry>>(&raw_own) {
+                        if !entries.is_empty() {
+                            self.sources.sync_ownership(code_rev, entries);
+                        }
+                    }
+                }
+                Ok(("loaded sourcemap and component ownership".into(), summary, vec![]))
+            }
+            "source.lookup" => {
+                let snap = self.host.coherent_observation();
+                let active_rev = self.update_manager.active_code_revision();
+                if let Some(node_id) = p.get("nodeId").and_then(Value::as_u64) {
+                    let res = self.sources.lookup_by_node(
+                        &active_rev,
+                        &snap.rendered_scene,
+                        &snap.bounds,
+                        Some(node_id),
+                        None,
+                    );
+                    Ok((format!("source lookup node {node_id}"), res, vec![]))
+                } else if let Some(pub_id) = p.get("publicId").or_else(|| p.get("id")).and_then(Value::as_str) {
+                    let res = self.sources.lookup_by_node(
+                        &active_rev,
+                        &snap.rendered_scene,
+                        &snap.bounds,
+                        None,
+                        Some(pub_id),
+                    );
+                    Ok((format!("source lookup publicId '{pub_id}'"), res, vec![]))
+                } else if let Some(src_file) = p.get("sourceFile").or_else(|| p.get("file")).and_then(Value::as_str) {
+                    let line = p.get("line").and_then(Value::as_u64).map(|l| l as u32);
+                    let res = self.sources.lookup_by_source(
+                        &active_rev,
+                        &snap.rendered_scene,
+                        &snap.bounds,
+                        src_file,
+                        line,
+                    );
+                    Ok((format!("source lookup file '{src_file}'"), res, vec![]))
+                } else {
+                    Err(("INVALID_ARGUMENT", "source.lookup requires nodeId, publicId/id, or sourceFile/file".into(), false))
+                }
+            }
+
             // ── Application Update Protocol (U0–U5, FTR-DEV-010) ─────────
             "app.update.status" => {
                 let st = self.update_manager.status(self.host.hmr_supported());
@@ -1630,11 +3183,22 @@ impl DevRuntimeCore {
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
+                let payload_bytes = extract_bundle_bytes(p)
+                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
                 let manifest: ArtifactManifest = serde_json::from_value(p.get("manifest").cloned().unwrap_or_else(|| p.clone()))
                     .map_err(|e| ("ARTIFACT_INVALID", format!("invalid artifact manifest: {e}"), false))?;
-                let validated = self.update_manager.validate_and_register(manifest)
+                let validated = self
+                    .update_manager
+                    .validate_manifest(manifest, payload_bytes.as_deref())
                     .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
-                Ok((format!("validated artifact '{}'", validated.artifact_id), json!({ "valid": true, "manifest": validated }), vec![]))
+                let computed_digest = payload_bytes
+                    .as_deref()
+                    .map(|b| format!("sha256:{}", ArtifactManifest::compute_digest(b)));
+                Ok((
+                    format!("validated artifact '{}'", validated.artifact_id),
+                    json!({ "valid": true, "manifest": validated, "computedDigest": computed_digest }),
+                    vec![],
+                ))
             }
             "app.update.module" => {
                 let (old_gen, sess_snapshot) = {
@@ -1998,6 +3562,849 @@ impl DevRuntimeCore {
                 Ok((format!("set blur algorithm override -> '{algorithm}'"), out, vec![]))
             }
 
+            // ── R3 & DT5.1–5.2: Budgets, Batch Sequences, Long Jobs & Cursors ──
+            "runtime.budgets.get" => {
+                Ok(("current development budgets".into(), serde_json::to_value(self.jobs.budgets()).unwrap(), vec![]))
+            }
+            "runtime.budgets.set" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let updated = self
+                    .jobs
+                    .update_budgets(p)
+                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                Ok(("updated development budgets".into(), serde_json::to_value(updated).unwrap(), vec![]))
+            }
+            "operation.batch" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let steps = p
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .ok_or(("INVALID_ARGUMENT", "missing steps array".into(), false))?;
+                let stop_on_error = p.get("stopOnError").and_then(Value::as_bool).unwrap_or(true);
+                let mut budgets = self.jobs.budgets();
+                if let Some(b_patch) = p.get("budget") {
+                    if let Some(ms) = b_patch.get("maxSteps").and_then(Value::as_u64) {
+                        budgets.max_steps = ms as usize;
+                    }
+                    if let Some(md) = b_patch.get("maxDurationMs").and_then(Value::as_u64) {
+                        budgets.max_duration_ms = md;
+                    }
+                }
+                if steps.len() > budgets.max_steps {
+                    return Err((
+                        "BUDGET_EXCEEDED",
+                        format!("batch steps {} exceed max_steps {}", steps.len(), budgets.max_steps),
+                        false,
+                    ));
+                }
+                let started = std::time::Instant::now();
+                let mut receipts = Vec::with_capacity(steps.len());
+                let mut all_ok = true;
+                for (idx, step) in steps.iter().enumerate() {
+                    if (started.elapsed().as_millis() as u64) > budgets.max_duration_ms {
+                        all_ok = false;
+                        receipts.push(JobStepReceipt {
+                            step_index: idx,
+                            method: step.get("method").and_then(Value::as_str).unwrap_or("").to_string(),
+                            ok: false,
+                            duration_ms: started.elapsed().as_secs_f64() * 1000.0,
+                            summary: "batch max_duration_ms budget exceeded".into(),
+                            error: Some(json!({ "code": "BUDGET_EXCEEDED" })),
+                        });
+                        break;
+                    }
+                    let method = step
+                        .get("method")
+                        .and_then(Value::as_str)
+                        .ok_or(("INVALID_ARGUMENT", format!("step {idx} missing method"), false))?;
+                    if method == "operation.batch" || method == "job.submit" {
+                        return Err(("INVALID_ARGUMENT", format!("nested '{method}' is not allowed inside operation.batch"), false));
+                    }
+                    let step_params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+                    let t0 = std::time::Instant::now();
+                    let res = self.handle_request(RuntimeRequest {
+                        request_id: format!("{op_id}-step-{idx}"),
+                        principal_id: req.principal_id.clone(),
+                        lease_epoch: req.lease_epoch,
+                        method: method.to_string(),
+                        params: step_params,
+                    });
+                    let dt_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    let step_ok = res.get("ok").and_then(Value::as_bool) == Some(true);
+                    receipts.push(JobStepReceipt {
+                        step_index: idx,
+                        method: method.to_string(),
+                        ok: step_ok,
+                        duration_ms: dt_ms,
+                        summary: res.get("summary").and_then(Value::as_str).unwrap_or("").to_string(),
+                        error: res.get("error").cloned(),
+                    });
+                    if !step_ok {
+                        all_ok = false;
+                        if stop_on_error {
+                            break;
+                        }
+                    }
+                }
+                let total_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let _ = s;
+                Ok((
+                    format!("batch executed {}/{} steps (ok={all_ok}) in {total_ms:.2}ms", receipts.len(), steps.len()),
+                    json!({
+                        "allOk": all_ok,
+                        "totalSteps": steps.len(),
+                        "executedSteps": receipts.len(),
+                        "elapsedMs": total_ms,
+                        "receipts": receipts,
+                    }),
+                    vec![],
+                ))
+            }
+            "job.submit" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let kind = p.get("kind").and_then(Value::as_str).unwrap_or("batch");
+                let idempotency_key = p.get("idempotencyKey").or_else(|| p.get("idempotency_key")).and_then(Value::as_str);
+                let steps_arr = p.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+                let total_steps = match kind {
+                    "delay_probe" => p.get("stepsCount").and_then(Value::as_u64).unwrap_or(5) as usize,
+                    _ => {
+                        if steps_arr.is_empty() {
+                            return Err(("INVALID_ARGUMENT", "job.submit batch requires non-empty steps".into(), false));
+                        }
+                        steps_arr.len()
+                    }
+                };
+                let mut custom_budget = self.jobs.budgets();
+                if let Some(b) = p.get("budget") {
+                    if let Some(ms) = b.get("maxDurationMs").and_then(Value::as_u64) { custom_budget.max_duration_ms = ms; }
+                    if let Some(st) = b.get("maxSteps").and_then(Value::as_u64) { custom_budget.max_steps = st as usize; }
+                }
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let (snap, cancel_flag, deduplicated) = self
+                    .jobs
+                    .submit(&ctx, kind, idempotency_key, p, total_steps, Some(custom_budget.clone()))
+                    .map_err(|(c, m)| {
+                        let code: &'static str = if c == "IDEMPOTENCY_CONFLICT" {
+                            "IDEMPOTENCY_CONFLICT"
+                        } else if c == "CONCURRENCY_BUDGET_EXCEEDED" {
+                            "CONCURRENCY_BUDGET_EXCEEDED"
+                        } else {
+                            "BUDGET_EXCEEDED"
+                        };
+                        (code, m, false)
+                    })?;
+                if deduplicated {
+                    return Ok((
+                        format!("deduplicated existing job '{}' by idempotencyKey", snap.job_id),
+                        json!({ "job": snap, "deduplicated": true }),
+                        vec![],
+                    ));
+                }
+                let rt_arc = self
+                    .self_weak
+                    .upgrade()
+                    .ok_or(("INTERNAL_ERROR", "runtime weak ref unavailable".into(), false))?;
+                let job_id = snap.job_id.clone();
+                let stop_on_error = p.get("stopOnError").and_then(Value::as_bool).unwrap_or(true);
+                let step_delay_ms = p.get("stepDelayMs").and_then(Value::as_u64).unwrap_or(0);
+                let kind_owned = kind.to_string();
+                let principal = req.principal_id.clone();
+                let lease_ep = req.lease_epoch;
+                std::thread::Builder::new()
+                    .name(format!("cavetto-job-{}", &job_id[..8.min(job_id.len())]))
+                    .spawn(move || {
+                        rt_arc.jobs.mark_running(&job_id);
+                        let start = std::time::Instant::now();
+                        if kind_owned == "delay_probe" {
+                            for idx in 0..total_steps {
+                                if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                                    rt_arc.jobs.finish(&ctx, &job_id, JobStatus::Canceled, Some(json!({ "canceledAtStep": idx })), Some("job canceled".into()));
+                                    return;
+                                }
+                                let t0 = std::time::Instant::now();
+                                if step_delay_ms > 0 {
+                                    std::thread::sleep(std::time::Duration::from_millis(step_delay_ms));
+                                }
+                                rt_arc.jobs.record_step(&job_id, JobStepReceipt {
+                                    step_index: idx,
+                                    method: "delay_probe.tick".into(),
+                                    ok: true,
+                                    duration_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                                    summary: format!("tick {}/{}", idx + 1, total_steps),
+                                    error: None,
+                                });
+                            }
+                            rt_arc.jobs.finish(&ctx, &job_id, JobStatus::Completed, Some(json!({ "ticks": total_steps })), None);
+                            return;
+                        }
+                        let mut final_ok = true;
+                        let mut fail_err: Option<String> = None;
+                        for (idx, step) in steps_arr.iter().enumerate() {
+                            if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                                rt_arc.jobs.finish(&ctx, &job_id, JobStatus::Canceled, Some(json!({ "canceledAtStep": idx })), Some("job canceled by controller".into()));
+                                return;
+                            }
+                            if (start.elapsed().as_millis() as u64) > custom_budget.max_duration_ms {
+                                rt_arc.jobs.finish(&ctx, &job_id, JobStatus::Failed, None, Some("BUDGET_EXCEEDED: job duration exceeded".into()));
+                                return;
+                            }
+                            if step_delay_ms > 0 {
+                                std::thread::sleep(std::time::Duration::from_millis(step_delay_ms));
+                            }
+                            let method = step.get("method").and_then(Value::as_str).unwrap_or("");
+                            let params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+                            let t0 = std::time::Instant::now();
+                            let res = rt_arc.handle_request(RuntimeRequest {
+                                request_id: format!("{job_id}-s{idx}"),
+                                principal_id: principal.clone(),
+                                lease_epoch: lease_ep,
+                                method: method.to_string(),
+                                params,
+                            });
+                            let ok = res.get("ok").and_then(Value::as_bool) == Some(true);
+                            rt_arc.jobs.record_step(&job_id, JobStepReceipt {
+                                step_index: idx,
+                                method: method.to_string(),
+                                ok,
+                                duration_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                                summary: res.get("summary").and_then(Value::as_str).unwrap_or("").to_string(),
+                                error: res.get("error").cloned(),
+                            });
+                            if !ok {
+                                final_ok = false;
+                                fail_err = res.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).map(str::to_string);
+                                if stop_on_error {
+                                    break;
+                                }
+                            }
+                        }
+                        let st = if final_ok { JobStatus::Completed } else { JobStatus::Failed };
+                        rt_arc.jobs.finish(&ctx, &job_id, st, Some(json!({ "completed": true, "allOk": final_ok })), fail_err);
+                    })
+                    .map_err(|e| ("INTERNAL_ERROR", format!("spawn job thread: {e}"), true))?;
+
+                Ok((
+                    format!("submitted job '{}' (steps={})", snap.job_id, snap.total_steps),
+                    json!({ "job": snap, "deduplicated": false }),
+                    vec![],
+                ))
+            }
+            "job.status" => {
+                let job_id = p.get("jobId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing jobId".into(), false))?;
+                let snap = self.jobs.get(job_id)
+                    .ok_or(("NOT_FOUND", format!("job '{job_id}' not found"), false))?;
+                Ok((format!("job '{}' status {:?}", snap.job_id, snap.status), json!({ "job": snap }), vec![]))
+            }
+            "job.list" => {
+                let list = self.jobs.list();
+                Ok((format!("{} jobs", list.len()), json!({ "jobs": list }), vec![]))
+            }
+            "job.cancel" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let job_id = p.get("jobId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing jobId".into(), false))?;
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let snap = self.jobs.cancel(&ctx, job_id).map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((format!("cancel requested for job '{job_id}'"), json!({ "job": snap, "cancelRequested": true }), vec![]))
+            }
+            "job.wait" => {
+                let job_id = p.get("jobId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing jobId".into(), false))?;
+                let timeout_ms = p.get("timeoutMs").and_then(Value::as_u64).unwrap_or(5_000);
+                let (snap, timed_out) = self.jobs.wait_for(job_id, timeout_ms)
+                    .map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((
+                    format!("job '{job_id}' wait timedOut={timed_out} status={:?}", snap.status),
+                    json!({ "job": snap, "timedOut": timed_out }),
+                    vec![],
+                ))
+            }
+            "cursor.subscribe" => {
+                let s = self.session.lock().clone();
+                let sid = p.get("sessionId").and_then(Value::as_str).map(str::to_string).or(Some(s.session_id));
+                let prefix = p.get("eventNamePrefix").and_then(Value::as_str).map(str::to_string);
+                let target_op = p.get("operationId").and_then(Value::as_str).map(str::to_string);
+                let after_seq = p.get("afterSeq").and_then(Value::as_u64);
+                let sub = self.cursors.subscribe(sid, prefix, target_op, after_seq);
+                Ok((format!("subscribed cursor '{}'", sub.cursor_id), json!({ "cursor": sub }), vec![]))
+            }
+            "cursor.read" => {
+                let cursor_id = p.get("cursorId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing cursorId".into(), false))?;
+                let after_seq = p.get("afterSeq").and_then(Value::as_u64);
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let res = self.cursors.read(cursor_id, after_seq, limit)
+                    .map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((format!("cursor '{}' read {} events", cursor_id, res["count"]), res, vec![]))
+            }
+            "cursor.unsubscribe" => {
+                let cursor_id = p.get("cursorId").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing cursorId".into(), false))?;
+                let removed = self.cursors.unsubscribe(cursor_id);
+                Ok((format!("unsubscribed cursor '{cursor_id}'"), json!({ "removed": removed }), vec![]))
+            }
+
+            // ── R5 & DT4/DT5: Deep UI Inspector, Hit-Test, Annotated Capture, Diagnostics, Perf & Flight ──
+            "ui.inspect_node" => {
+                let snap = self.host.coherent_observation();
+                let motion_snap = self.host.motion_snapshot().ok();
+                let active_rev = self.update_manager.active_code_revision();
+                let nid = p.get("nodeId").and_then(Value::as_u64);
+                let pid = p.get("publicId").or_else(|| p.get("id")).and_then(Value::as_str);
+                let res = inspect_node_detail(
+                    &snap.rendered_scene,
+                    &snap.bounds,
+                    snap.focused_node,
+                    motion_snap.as_ref(),
+                    &self.sources,
+                    &active_rev,
+                    nid,
+                    pid,
+                )
+                .map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((
+                    format!("inspected node {}", res["identity"]["nodeId"]),
+                    res,
+                    vec![],
+                ))
+            }
+            "ui.hit_test_inspect" => {
+                let x = p.get("x").and_then(Value::as_f64)
+                    .ok_or(("INVALID_ARGUMENT", "missing numeric x".into(), false))? as f32;
+                let y = p.get("y").and_then(Value::as_f64)
+                    .ok_or(("INVALID_ARGUMENT", "missing numeric y".into(), false))? as f32;
+                let expected = p.get("expectedTargetId").or_else(|| p.get("expectedId")).and_then(Value::as_str);
+                let snap = self.host.coherent_observation();
+                let res = inspect_hit_test(&snap.rendered_scene, &snap.bounds, x, y, expected);
+                Ok((
+                    format!("read-only hit_test_inspect at ({x}, {y}) candidates={}", res["candidates"].as_array().map(|a| a.len()).unwrap_or(0)),
+                    res,
+                    vec![],
+                ))
+            }
+            "capture.annotated" => {
+                let width = p.get("width").and_then(Value::as_u64).map(|v| v as u32);
+                let height = p.get("height").and_then(Value::as_u64).map(|v| v as u32);
+                let scale_factor = p.get("scaleFactor").and_then(Value::as_f64).map(|v| v as f32);
+                let raw_png = extract_png_bytes(p, "basePngBase64", "basePngPath", || {
+                    self.host
+                        .capture_render_png(width, height, scale_factor)
+                        .or_else(|_| self.host.capture_frame_png())
+                })
+                .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let coh = self.host.coherent_observation();
+                let hl_id = p.get("highlightId").or_else(|| p.get("id")).and_then(Value::as_str);
+                let pt = match (p.get("x").and_then(Value::as_f64), p.get("y").and_then(Value::as_f64)) {
+                    (Some(x), Some(y)) => Some((x as f32, y as f32)),
+                    _ => None,
+                };
+                let annotated_bytes = annotate_png_overlay(&raw_png, &coh.rendered_scene, &coh.bounds, hl_id, pt)
+                    .map_err(|e| ("ANNOTATE_FAILED", e, false))?;
+                let s = self.session.lock().clone();
+                let art = self
+                    .evidence
+                    .write_artifact(
+                        "annotated_png",
+                        "image/png",
+                        &annotated_bytes,
+                        Some(&s.session_id),
+                        Some(&s.generation_id),
+                        Some(op_id),
+                    )
+                    .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
+                Ok((
+                    format!("captured annotated PNG artifact {} (golden baselines unmodified)", art.artifact_id),
+                    json!({
+                        "artifact": art,
+                        "captureClass": "annotated_debug_overlay",
+                        "goldenModified": false,
+                        "boundsCount": coh.bounds.len(),
+                        "highlightId": hl_id,
+                    }),
+                    vec![],
+                ))
+            }
+            "diagnostics.query" => {
+                let s = self.session.lock().clone();
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                self.sync_expired_interventions(&ctx);
+                let sid = p.get("sessionId").and_then(Value::as_str).unwrap_or(&s.session_id);
+                let filter_op = p.get("operationId").and_then(Value::as_str);
+                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let events = self
+                    .evidence
+                    .query_events(Some(sid), filter_op, None, limit.clamp(1, 500))
+                    .map_err(|e| ("STORE_ERROR", e, true))?;
+                let snap = self.host.coherent_observation();
+                let mut scene_diags = Vec::new();
+                for (&nid, node) in snap.rendered_scene.nodes() {
+                    let _ = cavetto_scene_mutation::contract::parse_layout_and_visual(
+                        nid,
+                        None,
+                        &node.attrs,
+                        &mut scene_diags,
+                    );
+                }
+                let active_ivs = self.evidence.list_interventions(Some(sid), Some("active"), 100).unwrap_or_default();
+                let active_hooks = self.test_control.list_hooks();
+                Ok((
+                    format!("unified diagnostics projection: {} events, {} scene_diags", events.len(), scene_diags.len()),
+                    json!({
+                        "sessionId": sid,
+                        "sceneRevision": snap.rendered_scene_revision,
+                        "eventCount": events.len(),
+                        "events": events,
+                        "sceneDiagnostics": scene_diags,
+                        "activeInterventions": active_ivs,
+                        "activeHooks": active_hooks,
+                        "flightStatus": self.diagnostics.flight_status(),
+                    }),
+                    vec![],
+                ))
+            }
+            "perf.record.start" => {
+                let lvl = match p.get("level").and_then(Value::as_str) {
+                    Some("off") => Some(PerfInstrumentationLevel::Off),
+                    Some("deep") => Some(PerfInstrumentationLevel::Deep),
+                    Some("lightweight") => Some(PerfInstrumentationLevel::Lightweight),
+                    _ => None,
+                };
+                let res = self.diagnostics.start_perf_recording(lvl);
+                Ok(("started perf recording".into(), res, vec![]))
+            }
+            "perf.snapshot" => {
+                let coh = self.host.coherent_observation();
+                let stats = self.host.render_stats().unwrap_or_else(|_| json!({}));
+                let snap = self.diagnostics.capture_perf_snapshot(&coh.rendered_scene, &coh.bounds, stats, &[]);
+                Ok((
+                    format!("captured perf snapshot '{}'", snap.snapshot_id),
+                    serde_json::to_value(snap).unwrap(),
+                    vec![],
+                ))
+            }
+            "perf.record.stop" => {
+                let coh = self.host.coherent_observation();
+                let stats = self.host.render_stats().unwrap_or_else(|_| json!({}));
+                let snap = self.diagnostics.stop_perf_recording(&coh.rendered_scene, &coh.bounds, stats);
+                Ok((
+                    format!("stopped perf recording -> snapshot '{}'", snap.snapshot_id),
+                    serde_json::to_value(snap).unwrap(),
+                    vec![],
+                ))
+            }
+            "perf.diff" => {
+                let base = p.get("baselineId").or_else(|| p.get("baseline")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing baselineId".into(), false))?;
+                let curr = p.get("currentId").or_else(|| p.get("current")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing currentId".into(), false))?;
+                let diff = self.diagnostics.diff_snapshots(base, curr)
+                    .map_err(|e| ("NOT_FOUND", e, false))?;
+                Ok((format!("perf diff {base} -> {curr}"), diff, vec![]))
+            }
+            "flight.configure" => {
+                let cap = p.get("capacity").and_then(Value::as_u64).map(|v| v as usize);
+                let clear = p.get("clear").and_then(Value::as_bool).unwrap_or(false);
+                let res = self.diagnostics.configure_flight(cap, clear);
+                Ok(("configured flight recorder".into(), res, vec![]))
+            }
+            "flight.status" => {
+                Ok(("flight recorder status".into(), self.diagnostics.flight_status(), vec![]))
+            }
+            "flight.dump" => {
+                let s = self.session.lock().clone();
+                let res = self
+                    .diagnostics
+                    .dump_flight(&self.evidence, &s.session_id, &s.generation_id, op_id)
+                    .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
+                Ok(("dumped flight recorder artifact".into(), res, vec![]))
+            }
+
+            // ── Tier 4 (P3) R4, R6/DT6, R7/DT7: Stress/Soak, Gestures, Shrinking, Fuzz & 6-Platform Matrix ──
+            "stress.run" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let workers = p.get("workers").and_then(Value::as_u64).unwrap_or(2).clamp(1, 32) as usize;
+                let iterations = p.get("iterations").and_then(Value::as_u64).unwrap_or(20).clamp(1, 10_000) as usize;
+                let steps = p
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_else(|| vec![json!({ "method": "ui.observe", "params": {} })]);
+                let capture_first_failure = p.get("captureFirstFailure").and_then(Value::as_bool).unwrap_or(true);
+                let rt_arc = self
+                    .self_weak
+                    .upgrade()
+                    .ok_or(("INTERNAL_ERROR", "runtime weak ref unavailable".into(), false))?;
+
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let mut fault_ports = Vec::new();
+                if let Some(faults) = p.get("compoundFaults").and_then(Value::as_array) {
+                    for (idx, f) in faults.iter().enumerate() {
+                        if let Some(port_id) = f.get("portId").and_then(Value::as_str) {
+                            let ov_id = format!("stress-flt-{idx}");
+                            let _ = self.test_control.install_override(
+                                &ctx,
+                                DependencyOverride {
+                                    port_id: port_id.to_string(),
+                                    provider_id: format!("stress:{port_id}"),
+                                    provider_kind: ProviderKind::Fake,
+                                    override_id: ov_id,
+                                    spied: true,
+                                    scope: "scenario".into(),
+                                    stub_response: None,
+                                    fault: Some(FaultRule {
+                                        profile_id: format!("stress-prof-{idx}"),
+                                        delay_ms: f.get("delayMs").and_then(Value::as_u64).unwrap_or(0),
+                                        remaining_failures: f.get("failures").and_then(Value::as_u64).unwrap_or(1) as u32,
+                                        error_code: f.get("errorCode").and_then(Value::as_str).unwrap_or("ESTRESS").into(),
+                                        error_message: f.get("errorMessage").and_then(Value::as_str).unwrap_or("injected stress fault").into(),
+                                    }),
+                                    call_count: 0,
+                                    handler_js: None,
+                                    fake_state: Value::Null,
+                                    scripted_responses: vec![],
+                                },
+                            );
+                            fault_ports.push(port_id.to_string());
+                        }
+                    }
+                }
+
+                let t0 = std::time::Instant::now();
+                let mut handles = Vec::with_capacity(workers);
+                for w in 0..workers {
+                    let rt_w = Arc::clone(&rt_arc);
+                    let steps_w = steps.clone();
+                    let principal_w = req.principal_id.clone();
+                    let lease_w = req.lease_epoch;
+                    let op_w = op_id.to_string();
+                    handles.push(std::thread::spawn(move || {
+                        let mut samples_ms = Vec::new();
+                        let mut total_ops = 0usize;
+                        let mut failures = 0usize;
+                        let mut first_fail: Option<Value> = None;
+                        for it in 0..iterations {
+                            for (si, st) in steps_w.iter().enumerate() {
+                                let method = st.get("method").and_then(Value::as_str).unwrap_or("ui.observe");
+                                let params = st.get("params").cloned().unwrap_or_else(|| json!({}));
+                                let s0 = std::time::Instant::now();
+                                let res = rt_w.handle_request(RuntimeRequest {
+                                    request_id: format!("{op_w}-w{w}-i{it}-s{si}"),
+                                    principal_id: principal_w.clone(),
+                                    lease_epoch: lease_w,
+                                    method: method.to_string(),
+                                    params,
+                                });
+                                let dt = s0.elapsed().as_secs_f64() * 1000.0;
+                                samples_ms.push(dt);
+                                total_ops += 1;
+                                if res.get("ok") != Some(&json!(true)) {
+                                    failures += 1;
+                                    if first_fail.is_none() && capture_first_failure {
+                                        first_fail = Some(json!({
+                                            "worker": w,
+                                            "iteration": it,
+                                            "stepIndex": si,
+                                            "method": method,
+                                            "error": res.get("error"),
+                                        }));
+                                    }
+                                }
+                            }
+                        }
+                        (samples_ms, total_ops, failures, first_fail)
+                    }));
+                }
+
+                let mut all_samples = Vec::new();
+                let mut total_ops = 0usize;
+                let mut failures = 0usize;
+                let mut first_failure: Option<Value> = None;
+                for h in handles {
+                    if let Ok((smp, ops, fails, ff)) = h.join() {
+                        all_samples.extend(smp);
+                        total_ops += ops;
+                        failures += fails;
+                        if first_failure.is_none() {
+                            first_failure = ff;
+                        }
+                    }
+                }
+                let elapsed_secs = t0.elapsed().as_secs_f64().max(0.000_001);
+                for fp in &fault_ports {
+                    let _ = self.test_control.remove_override(&ctx, fp);
+                }
+                let coh = self.host.coherent_observation();
+                let stats = self.host.render_stats().unwrap_or_else(|_| json!({}));
+                let recovery_perf = self
+                    .diagnostics
+                    .capture_perf_snapshot(&coh.rendered_scene, &coh.bounds, stats, &all_samples);
+                Ok((
+                    format!(
+                        "stress finished: {} ops ({} workers), failures={}, throughput={:.1} ops/s",
+                        total_ops,
+                        workers,
+                        failures,
+                        (total_ops as f64) / elapsed_secs
+                    ),
+                    json!({
+                        "workers": workers,
+                        "iterations": iterations,
+                        "totalOps": total_ops,
+                        "failures": failures,
+                        "throughputOpsPerSec": (total_ops as f64) / elapsed_secs,
+                        "elapsedMs": elapsed_secs * 1000.0,
+                        "firstFailure": first_failure,
+                        "compoundFaultsCleaned": fault_ports,
+                        "recoverySnapshot": recovery_perf,
+                        "t4_gpu_present_latency_ms": Value::Null,
+                    }),
+                    vec![],
+                ))
+            }
+            "gesture.trajectory" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let spec: GestureStepSpec = serde_json::from_value(p.clone())
+                    .map_err(|e| ("INVALID_ARGUMENT", format!("invalid gesture spec: {e}"), false))?;
+                if spec.kind == "pinch" || spec.kind == "multitouch" {
+                    return Err((
+                        "UNSUPPORTED_CAPABILITY",
+                        format!("gesture '{}' multitouch is unsupported on current desktop/headless GPUI target", spec.kind),
+                        false,
+                    ));
+                }
+                let steps = expand_gesture_steps(&spec);
+                let mut receipts = Vec::with_capacity(steps.len());
+                let step_sleep = if spec.duration_ms > 0 && steps.len() > 1 {
+                    spec.duration_ms / (steps.len() as u64)
+                } else {
+                    0
+                };
+                for (idx, (kind, payload)) in steps.into_iter().enumerate() {
+                    if step_sleep > 0 && idx > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(step_sleep));
+                    }
+                    let req_in = HostInputRequest {
+                        action: kind.clone(),
+                        target_id: payload.get("targetId").and_then(Value::as_str).map(str::to_string),
+                        point: payload.get("point").and_then(Value::as_array).and_then(|a| {
+                            Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32])
+                        }),
+                        anchor: InputAnchor::Center,
+                        offset: None,
+                        value: payload.get("value").cloned(),
+                        click_count: None,
+                        modifiers: None,
+                        scroll_delta: None,
+                        allow_ambiguous: true,
+                    };
+                    let out = self.host.dispatch_host_input(&req_in)
+                        .map_err(|e| ("GESTURE_FAILED", e, false))?;
+                    receipts.push(json!({
+                        "stepIndex": idx,
+                        "kind": kind,
+                        "frameId": out.frame_id,
+                        "sceneRevision": out.scene_revision,
+                        "monotonicNs": out.monotonic_ns,
+                    }));
+                }
+                if self.recording.is_recording() {
+                    let ctx = s.execution_context(Some(op_id.to_string()));
+                    let _ = self.recording.append_entry(
+                        &ctx,
+                        InputFamily::HostInput,
+                        ReplayPolicy::Deterministic,
+                        "agent",
+                        Some(json!({ "gesture": spec.kind })),
+                        json!({ "op": "gesture.trajectory", "spec": spec }),
+                        None,
+                        None,
+                    );
+                }
+                Ok((
+                    format!("dispatched {} gesture trajectory steps ({})", receipts.len(), spec.kind),
+                    json!({
+                        "gesture": spec.kind,
+                        "stepCount": receipts.len(),
+                        "multitouchSupported": false,
+                        "receipts": receipts,
+                    }),
+                    vec![],
+                ))
+            }
+            "fuzz.explore" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let seed = p.get("seed").and_then(Value::as_u64).unwrap_or(0x5EED_CAFE);
+                let steps_count = p.get("steps").and_then(Value::as_u64).unwrap_or(20).clamp(1, 500) as usize;
+                let coh = self.host.coherent_observation();
+                let target_ids: Vec<String> = p
+                    .get("targetIds")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .unwrap_or_else(|| {
+                        coh.rendered_scene
+                            .nodes()
+                            .values()
+                            .filter_map(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs))
+                            .collect()
+                    });
+                let mut prng = SeededPrng::new(seed);
+                let mut trace = Vec::new();
+                let mut first_failure: Option<Value> = None;
+                for idx in 0..steps_count {
+                    let tid = if target_ids.is_empty() {
+                        None
+                    } else {
+                        Some(target_ids[prng.choose_idx(target_ids.len())].clone())
+                    };
+                    let step_req = if let Some(ref target) = tid {
+                        json!({ "method": "host.input", "params": { "action": "click", "targetId": target } })
+                    } else {
+                        json!({ "method": "ui.observe", "params": {} })
+                    };
+                    let res = self.handle_request(RuntimeRequest {
+                        request_id: format!("{op_id}-fuzz-{idx}"),
+                        principal_id: req.principal_id.clone(),
+                        lease_epoch: req.lease_epoch,
+                        method: step_req["method"].as_str().unwrap().to_string(),
+                        params: step_req["params"].clone(),
+                    });
+                    trace.push(step_req.clone());
+                    if res.get("ok") != Some(&json!(true)) {
+                        first_failure = Some(json!({
+                            "stepIndex": idx,
+                            "step": step_req,
+                            "error": res.get("error"),
+                        }));
+                        break;
+                    }
+                }
+                Ok((
+                    format!("fuzz explored {} steps with seed {seed}", trace.len()),
+                    json!({
+                        "seed": seed,
+                        "executedSteps": trace.len(),
+                        "trace": trace,
+                        "firstFailure": first_failure,
+                    }),
+                    vec![],
+                ))
+            }
+            "replay.shrink" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let steps = p
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .ok_or(("INVALID_ARGUMENT", "missing steps array".into(), false))?;
+                let failure_code = p.get("failureCode").and_then(Value::as_str).map(str::to_string);
+                let require_all = p.get("requireMethod").and_then(Value::as_str).map(str::to_string);
+                let (minimal, evals) = ddmin_shrink(steps, |cand| {
+                    if let Some(ref req_m) = require_all {
+                        return cand.iter().any(|s| s.get("method").and_then(Value::as_str) == Some(req_m.as_str()));
+                    }
+                    for (idx, st) in cand.iter().enumerate() {
+                        let method = st.get("method").and_then(Value::as_str).unwrap_or("");
+                        let params = st.get("params").cloned().unwrap_or_else(|| json!({}));
+                        let res = self.handle_request(RuntimeRequest {
+                            request_id: format!("{op_id}-sh-{idx}"),
+                            principal_id: req.principal_id.clone(),
+                            lease_epoch: req.lease_epoch,
+                            method: method.to_string(),
+                            params,
+                        });
+                        if res.get("ok") != Some(&json!(true)) {
+                            if let Some(ref expected_code) = failure_code {
+                                if res["error"]["code"].as_str() == Some(expected_code.as_str()) {
+                                    return true;
+                                }
+                            } else {
+                                return true;
+                            }
+                        }
+                    }
+                    false
+                });
+                Ok((
+                    format!("shrunk {} steps -> {} steps in {} oracle evaluations", steps.len(), minimal.len(), evals),
+                    json!({
+                        "originalLength": steps.len(),
+                        "minimalLength": minimal.len(),
+                        "evaluations": evals,
+                        "minimalSteps": minimal,
+                    }),
+                    vec![],
+                ))
+            }
+            "platform.matrix" => {
+                let sess = self.session.lock().clone();
+                let desc = self.host.target_descriptor();
+                let current_os = std::env::consts::OS;
+                let has_offscreen_render = cfg!(any(target_os = "linux", target_os = "macos", target_os = "windows"));
+                let matrix = json!({
+                    "activeTarget": {
+                        "os": current_os,
+                        "arch": std::env::consts::ARCH,
+                        "framework": sess.framework,
+                        "buildProfile": sess.build_profile,
+                        "l0_l4_tiers": {
+                            "L0_observation_trace": true,
+                            "L1_typed_intervention": true,
+                            "L2_eval_hooks_fakes": true,
+                            "L3_breakpoint_pause": desc.scope_debug_supported,
+                            "L4_paused_frame_eval": desc.scope_debug_supported && desc.source_breakpoints_supported,
+                        },
+                        "gpuRenderer": self.host.gpu_renderer_name(),
+                        "t4_gpu_present_latency_ms": Value::Null,
+                    },
+                    "platforms": [
+                        { "platform": "linux", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "linux", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "linux", "multitouch": false },
+                        { "platform": "macos", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "macos", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "macos", "multitouch": false },
+                        { "platform": "windows", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "windows", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "windows", "multitouch": false },
+                        { "platform": "web", "hostInput": true, "offscreenRender": "canvas_readback", "windowCapture": "canvas_readback", "l4Eval": "wasm_scope_debug", "multitouch": false },
+                        { "platform": "ios", "hostInput": true, "offscreenRender": "host_xcuitest", "windowCapture": true, "l4Eval": false, "multitouch": "platform_delegated" },
+                        { "platform": "android", "hostInput": true, "offscreenRender": "host_adb", "windowCapture": true, "l4Eval": false, "multitouch": "platform_delegated" }
+                    ]
+                });
+                Ok(("6-platform L0-L4 capability acceptance matrix".into(), matrix, vec![]))
+            }
+
             other => Err(("METHOD_NOT_FOUND", format!("unknown runtime method '{other}'"), false)),
         }
     }
@@ -2041,46 +4448,211 @@ impl DevRuntimeCore {
             PersistenceClass::Critical,
             1,
         );
-        self.evidence.submit(start_ev)?;
+        let start_ack = self.evidence.submit(start_ev)?;
+        let start_committed = matches!(start_ack, cavetto_evidence_store::CommitAck::Committed { .. });
 
-        for step in &def.steps {
+        let mut step_receipts = Vec::with_capacity(def.steps.len());
+        let mut aborted_steps = false;
+        for (idx, step) in def.steps.iter().enumerate() {
+            if aborted_steps {
+                break;
+            }
             match step.action.as_str() {
-                "click" | "type" | "toggle" => {
-                    let _ = self.host.dispatch_ui_action(
-                        step.target_id.as_deref(),
-                        None,
-                        &step.action,
-                        step.value.as_ref(),
-                    )?;
+                "click" | "double_click" | "input" | "type" | "toggle" | "change" | "dismiss"
+                | "pointer_down" | "pointer_move" | "pointer_up" | "key_down" | "scroll" => {
+                    let res = if step.route.as_deref() == Some("framework_invoke") {
+                        match step.target_id.as_deref() {
+                            Some(tid) => self.host.invoke_framework_action(
+                                tid,
+                                &step.action,
+                                step.value.as_ref(),
+                            ),
+                            None => Err("framework_invoke scenario step requires target_id".into()),
+                        }
+                    } else {
+                        let req = crate::protocol::HostInputRequest {
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            anchor: step.anchor.unwrap_or_default(),
+                            offset: step.offset,
+                            action: step.action.clone(),
+                            value: step.value.clone(),
+                            click_count: if step.action == "double_click" { Some(2) } else { None },
+                            modifiers: None,
+                            scroll_delta: None,
+                            allow_ambiguous: false,
+                        };
+                        self.host.dispatch_host_input(&req)
+                    };
+                    match res {
+                        Ok(outcome) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: outcome.resolved_point.or(step.point),
+                                status: "completed".into(),
+                                message: Some(format!(
+                                    "route={} node={:?} listener={} frame={:?} rev={}",
+                                    outcome.route,
+                                    outcome.routed_node_id,
+                                    outcome.listener_invoked,
+                                    outcome.frame_id,
+                                    outcome.scene_revision
+                                )),
+                            });
+                        }
+                        Err(e) => {
+                            let is_unsup = e.starts_with("UNSUPPORTED");
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if is_unsup { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "navigate" => {
                     let route = step.target_id.as_deref().unwrap_or("/");
-                    self.test_control
-                        .navigate(&ctx, route, json!({}), RouteEntryMode::TestEntry)?;
+                    match self.test_control.navigate(&ctx, route, json!({}), RouteEntryMode::TestEntry) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: Some(route.to_string()),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: Some(route.to_string()),
+                                point: step.point,
+                                status: "failed".into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "clock_mode" => {
                     let mode = step.value.as_ref().and_then(Value::as_str).unwrap_or("deterministic_test");
                     self.test_control
                         .record_clock_intervention(&ctx, "scenario.clock_mode", Some(mode), &json!({"mode": mode}))?;
-                    let _ = self.host.motion_clock_set_mode(mode)?;
+                    match self.host.motion_clock_set_mode(mode) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "clock_advance" => {
                     let ms = step.value.as_ref().and_then(Value::as_f64).unwrap_or(16.667);
                     self.test_control
                         .record_clock_intervention(&ctx, "scenario.clock_advance", None, &json!({"deltaMs": ms}))?;
-                    let _ = self.host.motion_clock_advance(ms)?;
+                    match self.host.motion_clock_advance(ms) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "clock_step" => {
                     let dt = step.value.as_ref().and_then(Value::as_f64);
-                    let _ = self.host.motion_clock_step_frame(dt)?;
+                    match self.host.motion_clock_step_frame(dt) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
                 "trajectory" => {
-                    let steps = step.value.clone().unwrap_or_else(|| json!([]));
+                    let steps_val = step.value.clone().unwrap_or_else(|| json!([]));
                     self.test_control
-                        .record_trajectory_intervention(&ctx, "scenario.trajectory", &steps)?;
-                    let _ = self.host.motion_replay_trajectory(&steps)?;
+                        .record_trajectory_intervention(&ctx, "scenario.trajectory", &steps_val)?;
+                    match self.host.motion_replay_trajectory(&steps_val) {
+                        Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                            step_index: idx,
+                            action: step.action.clone(),
+                            target_id: step.target_id.clone(),
+                            point: step.point,
+                            status: "completed".into(),
+                            message: None,
+                        }),
+                        Err(e) => {
+                            step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                                step_index: idx,
+                                action: step.action.clone(),
+                                target_id: step.target_id.clone(),
+                                point: step.point,
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
+                                message: Some(e),
+                            });
+                            aborted_steps = true;
+                        }
+                    }
                 }
-                _ => {}
+                unknown => {
+                    step_receipts.push(crate::scenario::ScenarioStepReceipt {
+                        step_index: idx,
+                        action: unknown.to_string(),
+                        target_id: step.target_id.clone(),
+                        point: step.point,
+                        status: "unsupported".into(),
+                        message: Some(format!("unsupported scenario step action '{unknown}'")),
+                    });
+                    aborted_steps = true;
+                }
             }
         }
 
@@ -2166,13 +4738,15 @@ impl DevRuntimeCore {
             }
         }
 
+        let flush_ok = self.evidence.flush().is_ok();
         let health = self.evidence.health();
-        let committed = !health.storage_degraded;
+        let committed = start_committed && flush_ok && !health.storage_degraded && health.failed_writes == 0;
         let res = finalize_scenario_result(
             &def.scenario_id,
             &def.scenario_version,
             &run_id,
             started_at,
+            step_receipts,
             assertion_results,
             committed,
             Some(health.last_committed_store_sequence),
@@ -2194,12 +4768,176 @@ impl DevRuntimeCore {
             PersistenceClass::Critical,
             2,
         );
-        self.evidence.submit(term_ev)?;
+        let term_ack = self.evidence.submit(term_ev)?;
+        let _ = self.evidence.flush();
+        if !matches!(term_ack, cavetto_evidence_store::CommitAck::Committed { .. }) && def.required_for_pass {
+            let mut failed_res = res;
+            failed_res.outcome = crate::scenario::ScenarioOutcome::Inconclusive;
+            failed_res.evidence.status = crate::scenario::EvidenceStatusKind::Failed;
+            return Ok(failed_res);
+        }
         Ok(res)
     }
 }
 
-fn collect_matches(el: &GcpElement, crit: &QueryCriteria, out: &mut Vec<GcpElement>) {
+fn find_gcp_element_by_id<'a>(el: &'a GcpElement, target_id: &str) -> Option<&'a GcpElement> {
+    if el.id == target_id {
+        return Some(el);
+    }
+    for c in &el.children {
+        if let Some(found) = find_gcp_element_by_id(c, target_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn project_gcp_element(
+    el: &GcpElement,
+    depth: usize,
+    max_depth: Option<usize>,
+    detail: &str,
+    offset: usize,
+    limit: Option<usize>,
+    truncated: &mut bool,
+) -> GcpElement {
+    let mut out = el.clone();
+    if detail == "summary" {
+        out.actions.clear();
+    }
+    if max_depth.is_some_and(|md| depth >= md) {
+        if !out.children.is_empty() {
+            *truncated = true;
+            out.children.clear();
+        }
+        return out;
+    }
+    let slice_start = if depth == 0 { offset } else { 0 };
+    let slice_limit = if depth == 0 { limit } else { None };
+    let total_children = out.children.len();
+    if slice_start > 0 || slice_limit.is_some_and(|l| total_children.saturating_sub(slice_start) > l) {
+        *truncated = true;
+    }
+    out.children = el
+        .children
+        .iter()
+        .skip(slice_start)
+        .take(slice_limit.unwrap_or(usize::MAX))
+        .map(|c| project_gcp_element(c, depth + 1, max_depth, detail, 0, None, truncated))
+        .collect();
+    out
+}
+
+fn count_gcp_nodes(el: &GcpElement) -> usize {
+    1 + el.children.iter().map(count_gcp_nodes).sum::<usize>()
+}
+
+fn flatten_gcp_signatures(el: &GcpElement, out: &mut BTreeMap<String, FlatNodeSignature>) {
+    out.insert(
+        el.id.clone(),
+        FlatNodeSignature {
+            id: el.id.clone(),
+            role: el.role.clone(),
+            name: el.name.clone(),
+            value: el.value.clone(),
+            parent_id: el.parent_id.clone(),
+            visible: el.states.visible,
+            enabled: el.states.enabled,
+            bounds: el.bounds.clone(),
+        },
+    );
+    for c in &el.children {
+        flatten_gcp_signatures(c, out);
+    }
+}
+
+fn bounds_moved(a: Option<&BoundsRect>, b: Option<&BoundsRect>) -> bool {
+    match (a, b) {
+        (None, None) => false,
+        (Some(_), None) | (None, Some(_)) => true,
+        (Some(ba), Some(bb)) => {
+            (ba.x - bb.x).abs() > 0.5
+                || (ba.y - bb.y).abs() > 0.5
+                || (ba.width - bb.width).abs() > 0.5
+                || (ba.height - bb.height).abs() > 0.5
+        }
+    }
+}
+
+fn compute_observation_diff(
+    prev: &BTreeMap<String, FlatNodeSignature>,
+    curr: &BTreeMap<String, FlatNodeSignature>,
+) -> Value {
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut moved = Vec::new();
+    let mut changed = Vec::new();
+
+    for (id, c) in curr {
+        match prev.get(id) {
+            None => added.push(json!({
+                "id": id,
+                "role": c.role,
+                "name": c.name,
+                "bounds": c.bounds,
+            })),
+            Some(p) => {
+                if p.parent_id != c.parent_id || bounds_moved(p.bounds.as_ref(), c.bounds.as_ref()) {
+                    moved.push(json!({
+                        "id": id,
+                        "fromParent": p.parent_id,
+                        "toParent": c.parent_id,
+                        "fromBounds": p.bounds,
+                        "toBounds": c.bounds,
+                    }));
+                }
+                if p.role != c.role
+                    || p.name != c.name
+                    || p.value != c.value
+                    || p.visible != c.visible
+                    || p.enabled != c.enabled
+                {
+                    changed.push(json!({
+                        "id": id,
+                        "roleChanged": p.role != c.role,
+                        "nameBefore": p.name,
+                        "nameAfter": c.name,
+                        "valueBefore": p.value,
+                        "valueAfter": c.value,
+                        "visibleBefore": p.visible,
+                        "visibleAfter": c.visible,
+                        "enabledBefore": p.enabled,
+                        "enabledAfter": c.enabled,
+                    }));
+                }
+            }
+        }
+    }
+    for (id, p) in prev {
+        if !curr.contains_key(id) {
+            removed.push(json!({
+                "id": id,
+                "role": p.role,
+                "name": p.name,
+            }));
+        }
+    }
+    let identical = added.is_empty() && removed.is_empty() && moved.is_empty() && changed.is_empty();
+    json!({
+        "added": added,
+        "removed": removed,
+        "moved": moved,
+        "changed": changed,
+        "identical": identical,
+    })
+}
+
+fn collect_matches(
+    el: &GcpElement,
+    crit: &QueryCriteria,
+    depth: usize,
+    out: &mut Vec<GcpElement>,
+) {
     let mut ok = true;
     if let Some(ref id) = crit.id {
         if &el.id != id {
@@ -2230,13 +4968,53 @@ fn collect_matches(el: &GcpElement, crit: &QueryCriteria, out: &mut Vec<GcpEleme
     if ok && crit_has_filter(crit) {
         out.push(el.clone());
     }
+    if crit.max_depth.is_some_and(|md| depth >= md) {
+        return;
+    }
     for c in &el.children {
-        collect_matches(c, crit, out);
+        collect_matches(c, crit, depth + 1, out);
     }
 }
 
 fn crit_has_filter(c: &QueryCriteria) -> bool {
     c.id.is_some() || c.role.is_some() || c.name.is_some() || c.text.is_some() || c.test_id.is_some()
+}
+
+fn extract_bundle_bytes(p: &Value) -> Result<Option<Vec<u8>>, String> {
+    use base64::Engine as _;
+    if let Some(b64) = p
+        .get("bundleBytesBase64")
+        .or_else(|| p.get("bundleBase64"))
+        .and_then(Value::as_str)
+    {
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("invalid bundleBytesBase64: {e}"))?;
+        return Ok(Some(decoded));
+    }
+    if let Some(path) = p.get("bundlePath").and_then(Value::as_str) {
+        let bytes = std::fs::read(path).map_err(|e| format!("read bundlePath '{path}': {e}"))?;
+        return Ok(Some(bytes));
+    }
+    Ok(None)
+}
+
+fn extract_png_bytes(
+    p: &Value,
+    b64_key: &str,
+    path_key: &str,
+    fallback_render: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    if let Some(b64) = p.get(b64_key).and_then(Value::as_str) {
+        return base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("invalid {b64_key}: {e}"));
+    }
+    if let Some(path) = p.get(path_key).and_then(Value::as_str) {
+        return std::fs::read(path).map_err(|e| format!("read {path_key} '{path}': {e}"));
+    }
+    fallback_render()
 }
 
 pub fn export_bundle_to_dir(
@@ -2299,7 +5077,17 @@ mod tests {
             self.scene.lock().clone()
         }
         fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> {
-            BTreeMap::new()
+            BTreeMap::from([(
+                2,
+                BoundsRect {
+                    x: 20.0,
+                    y: 20.0,
+                    width: 120.0,
+                    height: 40.0,
+                    coordinate_space: "window".into(),
+                    scale_factor: Some(1.0),
+                },
+            )])
         }
         fn focused_node(&self) -> Option<u64> {
             Some(2)
@@ -2310,17 +5098,102 @@ mod tests {
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
             Ok(vec![0x89, 0x50, 0x4E, 0x47])
         }
-        fn dispatch_ui_action(
+        fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+            let mut sc = self.scene.lock();
+            let bounds = self.layout_bounds();
+            let (resolved_point, hit_nid) = if let Some(ref tid) = req.target_id {
+                let nid = sc
+                    .find_by_public_id(tid)
+                    .ok_or_else(|| format!("target '{tid}' not found"))?;
+                let b = bounds
+                    .get(&nid)
+                    .ok_or_else(|| format!("ELEMENT_NOT_LAID_OUT: '{tid}' has no layout bounds"))?;
+                if b.width <= 0.0 || b.height <= 0.0 {
+                    return Err(format!("ELEMENT_NOT_LAID_OUT: '{tid}' has non-positive bounds"));
+                }
+                let (ax, ay) = match req.anchor {
+                    InputAnchor::Center => (b.x + b.width * 0.5, b.y + b.height * 0.5),
+                    InputAnchor::TopLeft => (b.x + 1.0, b.y + 1.0),
+                    InputAnchor::Top => (b.x + b.width * 0.5, b.y + 1.0),
+                    InputAnchor::TopRight => (b.x + b.width - 1.0, b.y + 1.0),
+                    InputAnchor::Left => (b.x + 1.0, b.y + b.height * 0.5),
+                    InputAnchor::Right => (b.x + b.width - 1.0, b.y + b.height * 0.5),
+                    InputAnchor::BottomLeft => (b.x + 1.0, b.y + b.height - 1.0),
+                    InputAnchor::Bottom => (b.x + b.width * 0.5, b.y + b.height - 1.0),
+                    InputAnchor::BottomRight => (b.x + b.width - 1.0, b.y + b.height - 1.0),
+                };
+                let [ox, oy] = req.offset.unwrap_or([0.0, 0.0]);
+                (Some([ax + ox, ay + oy]), Some(nid))
+            } else if let Some([x, y]) = req.point {
+                let hit = bounds
+                    .into_iter()
+                    .find(|(_, b)| x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
+                    .map(|(id, _)| id);
+                (Some([x, y]), hit)
+            } else {
+                (None, self.focused_node())
+            };
+
+            let mut c = self.clicks.lock();
+            if let Some(nid) = hit_nid {
+                *c += 1;
+                sc.apply_batch(
+                    json!([["text", 5, format!("saved-{}", *c)]])
+                        .as_array()
+                        .unwrap(),
+                )?;
+                let rev = sc.revision();
+                let public_id = sc
+                    .node(nid)
+                    .and_then(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs));
+                Ok(HostInputOutcome {
+                    route: "host_input".into(),
+                    requested_target: req.target_id.clone(),
+                    resolved_point,
+                    routed_node_id: Some(nid),
+                    routed_public_id: public_id,
+                    event_dispatched: true,
+                    listener_invoked: true,
+                    focus_node_id: Some(nid),
+                    framework_flushed: true,
+                    scene_committed: true,
+                    scene_revision: rev,
+                    frame_id: Some(format!("frame-{}", *c)),
+                    frame_changed: true,
+                    monotonic_ns: (*c).saturating_mul(1_000_000),
+                    sequence: *c,
+                })
+            } else {
+                let rev = sc.revision();
+                Ok(HostInputOutcome {
+                    route: "host_input".into(),
+                    requested_target: req.target_id.clone(),
+                    resolved_point,
+                    routed_node_id: None,
+                    routed_public_id: None,
+                    event_dispatched: true,
+                    listener_invoked: false,
+                    focus_node_id: self.focused_node(),
+                    framework_flushed: false,
+                    scene_committed: false,
+                    scene_revision: rev,
+                    frame_id: Some(format!("frame-{}", (*c).max(1))),
+                    frame_changed: false,
+                    monotonic_ns: (*c).max(1).saturating_mul(1_000_000),
+                    sequence: *c,
+                })
+            }
+        }
+        fn invoke_framework_action(
             &self,
-            target_id: Option<&str>,
-            _point: Option<[f32; 2]>,
+            target_id: &str,
             _action: &str,
             _value: Option<&Value>,
-        ) -> Result<(u64, String, u64), String> {
+        ) -> Result<HostInputOutcome, String> {
             let mut sc = self.scene.lock();
-            let nid = target_id
-                .and_then(|id| sc.find_by_public_id(id))
-                .ok_or_else(|| "target not found".to_string())?;
+            let nid = sc
+                .find_by_public_id(target_id)
+                .ok_or_else(|| format!("target '{target_id}' not found"))?;
             let mut c = self.clicks.lock();
             *c += 1;
             sc.apply_batch(
@@ -2328,7 +5201,24 @@ mod tests {
                     .as_array()
                     .unwrap(),
             )?;
-            Ok((nid, format!("frame-{}", *c), sc.revision()))
+            let rev = sc.revision();
+            Ok(HostInputOutcome {
+                route: "framework_invoke".into(),
+                requested_target: Some(target_id.to_string()),
+                resolved_point: None,
+                routed_node_id: Some(nid),
+                routed_public_id: Some(target_id.to_string()),
+                event_dispatched: false,
+                listener_invoked: true,
+                focus_node_id: Some(nid),
+                framework_flushed: true,
+                scene_committed: true,
+                scene_revision: rev,
+                frame_id: Some(format!("frame-{}", *c)),
+                frame_changed: true,
+                monotonic_ns: (*c).saturating_mul(1_000_000),
+                sequence: *c,
+            })
         }
         fn trigger_hot_reload(&self) -> Result<u64, String> {
             Ok(self.scene.lock().revision())
@@ -2423,9 +5313,32 @@ mod tests {
         fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
             Ok(json!({ "storeId": store_id, "dispatched": action, "rev": 2 }))
         }
+        fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {
+            if self.supports_debug {
+                Ok(())
+            } else {
+                Err("UNSUPPORTED_CAPABILITY: debug disabled on MockHost".into())
+            }
+        }
+        fn dispatch_state_edit(&self, _provider_id: &str, _field: &str, value: &Value) -> Result<Value, String> {
+            Ok(value.clone())
+        }
+        fn install_host_override(&self, kind: &str, _config: &Value) -> Result<Value, String> {
+            Ok(json!({ "applied": true, "simulated": true, "kind": kind }))
+        }
+        fn remove_host_override(&self, _id: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn open_replay_target(
+            &self,
+            manifest: &Value,
+            _artifact_bytes: Option<&[u8]>,
+        ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
+            Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
+        }
     }
 
-    fn make_runtime(supports_debug: bool) -> (TempDir, DevRuntimeCore) {
+    fn make_runtime(supports_debug: bool) -> (TempDir, Arc<DevRuntimeCore>) {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(
             SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts"))
@@ -2470,7 +5383,7 @@ mod tests {
             request_id: "req-3".into(),
             principal_id: "cli-agent".into(),
             lease_epoch: Some(epoch),
-            method: "ui.act".into(),
+            method: "host.input".into(),
             params: json!({ "targetId": "save-btn", "action": "click" }),
         });
         assert_eq!(act["ok"], true);
@@ -2576,6 +5489,9 @@ mod tests {
                         error_message: "transient network fault".into(),
                     }),
                     call_count: 0,
+                    handler_js: None,
+                    fake_state: Value::Null,
+                    scripted_responses: vec![],
                 },
             )
             .unwrap();
@@ -3058,7 +5974,7 @@ mod tests {
             request_id: "rec-tap".into(),
             principal_id: "rec-agent".into(),
             lease_epoch: Some(epoch),
-            method: "ui.act".into(),
+            method: "host.input".into(),
             params: json!({ "targetId": "save-btn", "action": "click" }),
         });
         assert_eq!(tap["ok"], true);
@@ -3312,5 +6228,1740 @@ mod tests {
         assert_eq!(perm_sync["ok"], true);
         assert_eq!(perm_sync["data"]["observation"]["capability_id"], "clipboard");
     }
+
+    struct MinimalNoopHost;
+    impl HostDriver for MinimalNoopHost {
+        fn snapshot_scene(&self) -> Scene { Scene::default() }
+        fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> { BTreeMap::new() }
+        fn focused_node(&self) -> Option<u64> { None }
+        fn frame_id(&self) -> Option<String> { None }
+        fn capture_frame_png(&self) -> Result<Vec<u8>, String> { Err("UNSUPPORTED".into()) }
+        fn trigger_hot_reload(&self) -> Result<u64, String> { Err("UNSUPPORTED".into()) }
+        fn target_descriptor(&self) -> DebugTargetDescriptor {
+            DebugTargetDescriptor {
+                session_id: "min".into(),
+                generation_id: "gen-1".into(),
+                process_instance_id: "proc-min".into(),
+                framework: "solid".into(),
+                hermes_engine_digest: "none".into(),
+                bytecode_version: "0".into(),
+                build_profile: "debug".into(),
+                scope_debug_supported: false,
+                source_breakpoints_supported: false,
+            }
+        }
+        fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> { Err("UNSUPPORTED".into()) }
+        fn step_or_continue_debugger(&self, _: &str) -> Result<(), String> { Err("UNSUPPORTED".into()) }
+    }
+
+    #[test]
+    fn r1_1_through_r1_5_and_dt0_7_regressions() {
+        // R1.5: Minimal HostDriver defaults reject unimplemented breakpoint, state edit, override, and replay
+        let dir_min = TempDir::new().unwrap();
+        let store_min = Arc::new(SqliteEvidenceStore::open(dir_min.path().join("ev.sqlite"), dir_min.path().join("arts")).unwrap());
+        let perms_min = Arc::new(DynamicPermissionEngine::new(None, Some(store_min.clone())).unwrap());
+        let net_min = Arc::new(NetworkGateway::new(perms_min.clone(), Some(store_min.clone())).unwrap());
+        let cap_min = Arc::new(LinuxHostBackend::new(dir_min.path().join("app"), perms_min.clone()).unwrap());
+        let rt_min = DevRuntimeCore::new(
+            SessionState::new("cavetto", "linux-x64", "min", "solid", "debug"),
+            store_min, perms_min, net_min, cap_min, Arc::new(MinimalNoopHost),
+        );
+        let min_lease = rt_min.handle_request(RuntimeRequest {
+            request_id: "min-l".into(),
+            principal_id: "min-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let min_ep = min_lease["data"]["lease_epoch"].as_u64().unwrap();
+        assert_eq!(rt_min.handle_request(RuntimeRequest {
+            request_id: "min-bp".into(), principal_id: "min-agent".into(), lease_epoch: Some(min_ep),
+            method: "debug.breakpoints.set".into(), params: json!({ "file": "app.js", "line": 10 }),
+        })["ok"], false);
+        assert_eq!(rt_min.handle_request(RuntimeRequest {
+            request_id: "min-ov".into(), principal_id: "min-agent".into(), lease_epoch: Some(min_ep),
+            method: "mock.install".into(), params: json!({ "override_id": "ov1", "port_id": "net" }),
+        })["ok"], false);
+
+        // Full runtime for R1.1, R1.2, DT0.7, R1.3, R1.4
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "r1-l".into(), principal_id: "r1-agent".into(), lease_epoch: None,
+            method: "session.lease.acquire".into(), params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // R1.1: Missing passed/runId/label rejected; failed step cannot be finished as passed
+        let ts = rt.handle_request(RuntimeRequest {
+            request_id: "r11-start".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.start".into(), params: json!({ "suiteId": "r1", "testName": "fail-stays-failed" }),
+        });
+        let run_id = ts["data"]["run"]["run_id"].as_str().unwrap().to_string();
+        let sb = rt.handle_request(RuntimeRequest {
+            request_id: "r11-sb".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.step_begin".into(), params: json!({ "runId": run_id, "label": "failing step" }),
+        });
+        let step_id = sb["data"]["step"]["step_id"].as_str().unwrap().to_string();
+        // Missing `passed` boolean must fail with INVALID_ARGUMENT (never default to true)
+        assert_eq!(rt.handle_request(RuntimeRequest {
+            request_id: "r11-se-missing".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.step_end".into(), params: json!({ "runId": run_id, "stepId": step_id, "status": "passed" }),
+        })["ok"], false);
+        assert_eq!(rt.handle_request(RuntimeRequest {
+            request_id: "r11-se-fail".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.step_end".into(), params: json!({ "runId": run_id, "stepId": step_id, "passed": false }),
+        })["ok"], true);
+        // Attempt to finish failed run with passed=true must fail!
+        assert_eq!(rt.handle_request(RuntimeRequest {
+            request_id: "r11-fin-lie".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.finish".into(), params: json!({ "runId": run_id, "passed": true }),
+        })["ok"], false);
+        assert_eq!(rt.handle_request(RuntimeRequest {
+            request_id: "r11-fin-ok".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "test.finish".into(), params: json!({ "runId": run_id, "passed": false }),
+        })["ok"], true);
+
+        // R1.2 & DT0.7: Unknown Scenario action cannot pass; coordinate-only ScenarioStep.point works
+        let unknown_sc = rt.handle_request(RuntimeRequest {
+            request_id: "r12-unk".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "scenario.run".into(),
+            params: json!({
+                "scenario": {
+                    "scenario_id": "unknown-action-neg",
+                    "scenario_version": "0.1.0",
+                    "description": "unknown action must not pass",
+                    "lifecycle_policy": "reset_fixture",
+                    "steps": [{ "action": "nonexistent_action", "target_id": "save-btn" }],
+                    "assertions": [{ "assertion_id": "a1", "target_id": "save-btn", "kind": "element_exists", "expected": true }]
+                }
+            }),
+        });
+        assert_eq!(unknown_sc["ok"], true);
+        assert_eq!(unknown_sc["data"]["outcome"], "unsupported");
+
+        let point_sc = rt.handle_request(RuntimeRequest {
+            request_id: "dt07-pt".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "scenario.run".into(),
+            params: json!({
+                "scenario": {
+                    "scenario_id": "point-only-pos",
+                    "scenario_version": "0.1.0",
+                    "description": "coordinate-only step hits save-btn bounds",
+                    "lifecycle_policy": "reset_fixture",
+                    "steps": [{ "action": "click", "point": [50.0, 35.0] }],
+                    "assertions": [{ "assertion_id": "a1", "target_id": "status", "kind": "text_equals", "expected": "saved-1" }]
+                }
+            }),
+        });
+        assert_eq!(point_sc["ok"], true);
+        assert_eq!(point_sc["data"]["outcome"], "passed");
+
+        // R1.3: Coverage rejects nonexistent, failed-run, and executeOnly refs
+        let cov_fake = rt.handle_request(RuntimeRequest {
+            request_id: "r13-fake".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-TST-007", "behaviorId": "b.fake", "state": "evidenced",
+                "evidenceRefs": ["rec://does-not-exist"]
+            }),
+        });
+        assert_eq!(cov_fake["data"]["coverage"]["state"], "inconclusive");
+        let cov_failed_run = rt.handle_request(RuntimeRequest {
+            request_id: "r13-failrun".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-TST-007", "behaviorId": "b.failrun", "state": "evidenced",
+                "evidenceRefs": [format!("test://{run_id}")]
+            }),
+        });
+        assert_eq!(cov_failed_run["data"]["coverage"]["state"], "inconclusive");
+        let cov_exec_only = rt.handle_request(RuntimeRequest {
+            request_id: "r13-exec".into(), principal_id: "r1-agent".into(), lease_epoch: Some(epoch),
+            method: "coverage.record".into(),
+            params: json!({
+                "featureId": "FTR-TST-007", "behaviorId": "b.exec", "state": "evidenced",
+                "evidenceRefs": [format!("test://{}", point_sc["data"]["runId"].as_str().unwrap())],
+                "metadata": { "executeOnly": true }
+            }),
+        });
+        assert_eq!(cov_exec_only["data"]["coverage"]["state"], "executed");
+
+        // R1.4: InMemoryReplayTarget does not copy expected_state_hash / expected_scene_rev
+        let mut rep_t = crate::recording::InMemoryReplayTarget::new(&json!({ "artifact_digest": "d1" }));
+        let out = rep_t.apply_entry(&crate::recording::RecordingEntry {
+            rec_seq: 1,
+            family: crate::recording::InputFamily::HostInput,
+            replay_policy: crate::recording::ReplayPolicy::Deterministic,
+            origin_actor: "agent".into(),
+            intervention_ref: None,
+            payload: json!({ "action": "click", "targetId": "save-btn", "state_hash": "spoofed", "scene_revision": 999 }),
+            expected_state_hash: Some("spoofed".into()),
+            expected_scene_rev: Some(999),
+            timestamp_utc: "2026-12-10T00:00:00Z".into(),
+        }).unwrap();
+        assert_ne!(out.state_hash.as_deref(), Some("spoofed"));
+        assert_ne!(out.scene_revision, Some(999));
+    }
+
+    #[test]
+    fn slice2_host_input_framework_invoke_and_ui_wait() {
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s2-l".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. Clean-break: legacy ui.act is gone
+        let legacy = rt.handle_request(RuntimeRequest {
+            request_id: "s2-legacy".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "ui.act".into(),
+            params: json!({ "targetId": "save-btn", "action": "click" }),
+        });
+        assert_eq!(legacy["ok"], false);
+        assert_eq!(legacy["error"]["code"], "METHOD_NOT_FOUND");
+
+        // 2. Unknown host.input action rejected cleanly
+        let unk = rt.handle_request(RuntimeRequest {
+            request_id: "s2-unk".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "host.input".into(),
+            params: json!({ "targetId": "save-btn", "action": "bogus_gesture" }),
+        });
+        assert_eq!(unk["ok"], false);
+        assert_eq!(unk["error"]["code"], "INVALID_ARGUMENT");
+
+        // 3. host.input on blank point reports eventDispatched=true, listenerInvoked=false, and NotRequired downstream stages
+        let blank = rt.handle_request(RuntimeRequest {
+            request_id: "s2-blank".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "host.input".into(),
+            params: json!({ "point": [5.0, 5.0], "action": "click" }),
+        });
+        assert_eq!(blank["ok"], true);
+        assert_eq!(blank["data"]["outcome"]["eventDispatched"], true);
+        assert_eq!(blank["data"]["outcome"]["listenerInvoked"], false);
+        assert_eq!(blank["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"], "complete");
+        assert_eq!(blank["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"], "not_required");
+        assert_eq!(blank["data"]["receipt"]["stages"]["SceneCommitComplete"]["status"], "not_required");
+        assert_eq!(blank["data"]["receipt"]["stages"]["FrameComplete"]["status"], "not_required");
+
+        // 4. framework.invoke marks HostDispatchComplete as NotRequired and executes listener directly
+        let inv = rt.handle_request(RuntimeRequest {
+            request_id: "s2-inv".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "framework.invoke".into(),
+            params: json!({ "targetId": "save-btn", "action": "click" }),
+        });
+        assert_eq!(inv["ok"], true);
+        assert_eq!(inv["data"]["outcome"]["route"], "framework_invoke");
+        assert_eq!(inv["data"]["outcome"]["eventDispatched"], false);
+        assert_eq!(inv["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"], "not_required");
+        assert_eq!(inv["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"], "complete");
+        assert_eq!(inv["data"]["receipt"]["stages"]["FrameComplete"]["status"], "complete");
+
+        // 5. ui.wait barrier: satisfied immediately when target exists + laid out, and times out cleanly when unreachable
+        let w_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s2-w-ok".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: None,
+            method: "ui.wait".into(),
+            params: json!({ "id": "save-btn", "state": "enabled", "ready": true, "timeoutMs": 200 }),
+        });
+        assert_eq!(w_ok["ok"], true);
+        assert_eq!(w_ok["data"]["satisfied"], true);
+
+        let w_to = rt.handle_request(RuntimeRequest {
+            request_id: "s2-w-to".into(),
+            principal_id: "s2-agent".into(),
+            lease_epoch: None,
+            method: "ui.wait".into(),
+            params: json!({ "id": "never-exists", "state": "exists", "timeoutMs": 30 }),
+        });
+        assert_eq!(w_to["ok"], false);
+        assert_eq!(w_to["error"]["code"], "WAIT_TIMEOUT");
+    }
+
+    #[test]
+    fn slice3_coherent_observation_bounded_query_diff_clocks_and_trace() {
+        struct CoherentLagHost {
+            logical: Mutex<Scene>,
+            rendered: Mutex<Scene>,
+            bounds: Mutex<BTreeMap<u64, BoundsRect>>,
+            frame_seq: Mutex<u64>,
+        }
+
+        impl HostDriver for CoherentLagHost {
+            fn snapshot_scene(&self) -> Scene {
+                self.logical.lock().clone()
+            }
+            fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> {
+                self.bounds.lock().clone()
+            }
+            fn focused_node(&self) -> Option<u64> {
+                None
+            }
+            fn frame_id(&self) -> Option<String> {
+                Some(format!("frame-{}", *self.frame_seq.lock()))
+            }
+            fn coherent_observation(&self) -> CoherentHostSnapshot {
+                let logical = self.logical.lock().clone();
+                let rendered = self.rendered.lock().clone();
+                let bounds = self.bounds.lock().clone();
+                let fseq = *self.frame_seq.lock();
+                let lrev = logical.revision();
+                let rrev = rendered.revision();
+                CoherentHostSnapshot {
+                    logical_scene: logical,
+                    rendered_scene: rendered,
+                    bounds: bounds.clone(),
+                    focused_node: None,
+                    window_id: "main-window".into(),
+                    logical_scene_revision: lrev,
+                    rendered_scene_revision: rrev,
+                    frame_seq: fseq,
+                    frame_id: Some(format!("frame-{fseq}")),
+                    bounds_consistent: lrev == rrev && !bounds.is_empty(),
+                }
+            }
+            fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
+                Err("unsupported".into())
+            }
+            fn trigger_hot_reload(&self) -> Result<u64, String> {
+                Ok(1)
+            }
+            fn target_descriptor(&self) -> DebugTargetDescriptor {
+                DebugTargetDescriptor {
+                    session_id: "sess-s3".into(),
+                    generation_id: "gen-1".into(),
+                    process_instance_id: "p-s3".into(),
+                    framework: "solid".into(),
+                    hermes_engine_digest: "sha256-test".into(),
+                    bytecode_version: "99".into(),
+                    build_profile: "debug".into(),
+                    scope_debug_supported: false,
+                    source_breakpoints_supported: false,
+                }
+            }
+            fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+                Ok(None)
+            }
+            fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let rect = |x: f32, y: f32, width: f32, height: f32| BoundsRect {
+            x,
+            y,
+            width,
+            height,
+            coordinate_space: "window".into(),
+            scale_factor: Some(1.0),
+        };
+
+        let mut s1 = Scene::default();
+        s1.apply_batch(
+            json!([
+                ["create", 1, "fragment", "", ""],
+                ["create", 10, "element", "column", ""],
+                ["attr", 10, "id", "root"],
+                ["insert", 1, 10, null],
+                ["create", 2, "element", "button", ""],
+                ["attr", 2, "id", "btn-a"],
+                ["attr", 2, "name", "Alpha"],
+                ["create", 3, "element", "button", ""],
+                ["attr", 3, "id", "btn-b"],
+                ["attr", 3, "name", "Beta"],
+                ["insert", 10, 2, null],
+                ["insert", 10, 3, null]
+            ])
+            .as_array()
+            .unwrap(),
+        )
+        .unwrap();
+
+        let mut b1 = BTreeMap::new();
+        b1.insert(10, rect(0.0, 0.0, 800.0, 600.0));
+        b1.insert(2, rect(10.0, 10.0, 100.0, 32.0));
+        b1.insert(3, rect(120.0, 10.0, 100.0, 32.0));
+
+        let host = Arc::new(CoherentLagHost {
+            logical: Mutex::new(s1.clone()),
+            rendered: Mutex::new(s1.clone()),
+            bounds: Mutex::new(b1),
+            frame_seq: Mutex::new(1),
+        });
+
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s3", "solid", "debug");
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+
+        let obs1 = rt.handle_request(RuntimeRequest {
+            request_id: "s3-obs1".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.observe".into(),
+            params: json!({}),
+        });
+        assert_eq!(obs1["ok"], true, "obs1 failed: {obs1:?}");
+        let obs1_id = obs1["data"]["observation"]["observation_id"].as_str().unwrap().to_string();
+        assert_eq!(obs1["data"]["observation"]["bounds_consistent"], true);
+        assert_eq!(obs1["data"]["observation"]["clock_domain"], "runtime-mono");
+        let mono1 = obs1["data"]["observation"]["monotonic_ns"].as_u64().unwrap();
+
+        // Advance logical scene WITHOUT updating rendered scene yet -> torn/lagging state must be reported truthfully!
+        {
+            let mut l = host.logical.lock();
+            l.apply_batch(
+                json!([
+                    ["attr", 2, "name", "Alpha Updated"],
+                    ["create", 4, "element", "label", ""],
+                    ["attr", 4, "id", "lbl-c"],
+                    ["attr", 4, "name", "Gamma"],
+                    ["insert", 10, 4, null],
+                    ["remove", 10, 3]
+                ])
+                .as_array()
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let obs_lag = rt.handle_request(RuntimeRequest {
+            request_id: "s3-obslag".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.observe".into(),
+            params: json!({}),
+        });
+        assert_eq!(obs_lag["data"]["observation"]["bounds_consistent"], false);
+        assert!(obs_lag["data"]["observation"]["logical_scene_revision"].as_u64().unwrap() > obs_lag["data"]["observation"]["rendered_scene_revision"].as_u64().unwrap());
+
+        // Now paint catches up with updated bounds for btn-a (moved) and lbl-c (added), btn-b (removed)
+        {
+            let l = host.logical.lock().clone();
+            *host.rendered.lock() = l;
+            let mut b = host.bounds.lock();
+            b.remove(&3);
+            b.insert(2, rect(40.0, 10.0, 100.0, 32.0));
+            b.insert(4, rect(10.0, 60.0, 120.0, 24.0));
+            *host.frame_seq.lock() = 2;
+        }
+        let obs2 = rt.handle_request(RuntimeRequest {
+            request_id: "s3-obs2".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.observe".into(),
+            params: json!({ "rootId": "root", "sinceObservationId": obs1_id, "maxDepth": 1, "detail": "summary", "offset": 0, "limit": 1 }),
+        });
+        assert_eq!(obs2["ok"], true);
+        assert_eq!(obs2["data"]["observation"]["bounds_consistent"], true);
+        assert_eq!(obs2["data"]["observation"]["truncated"], true);
+        let mono2 = obs2["data"]["observation"]["monotonic_ns"].as_u64().unwrap();
+        assert!(mono2 > mono1, "monotonic_ns must strictly advance cleanly");
+        assert_eq!(obs2["data"]["diff"]["added"].as_array().unwrap().len(), 1);
+        assert_eq!(obs2["data"]["diff"]["removed"].as_array().unwrap().len(), 1);
+        assert_eq!(obs2["data"]["diff"]["moved"].as_array().unwrap().len(), 1);
+        assert_eq!(obs2["data"]["diff"]["changed"].as_array().unwrap().len(), 1);
+
+        let obs2_id = obs2["data"]["observation"]["observation_id"].as_str().unwrap().to_string();
+        let diff_res = rt.handle_request(RuntimeRequest {
+            request_id: "s3-diff".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.diff".into(),
+            params: json!({ "fromObservationId": obs1_id, "toObservationId": obs2_id }),
+        });
+        assert_eq!(diff_res["ok"], true);
+        assert_eq!(diff_res["data"]["diff"]["added"][0]["id"], "lbl-c");
+        assert_eq!(diff_res["data"]["diff"]["removed"][0]["id"], "btn-b");
+
+        // Bounded ui.query with detail="summary", offset, limit
+        let q_res = rt.handle_request(RuntimeRequest {
+            request_id: "s3-q".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.query".into(),
+            params: json!({ "rootId": "root", "role": "button", "allow_ambiguous": true, "detail": "summary", "limit": 1 }),
+        });
+        assert_eq!(q_res["ok"], true);
+        assert_eq!(q_res["data"]["matches"].as_array().unwrap().len(), 1);
+
+        // Emit trace records via test_run & query with afterSeq + level + operationId
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s3-l".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let tr_start = rt.handle_request(RuntimeRequest {
+            request_id: "s3-ts".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "test.start".into(),
+            params: json!({ "suiteId": "s3", "testName": "trace-filter" }),
+        });
+        assert_eq!(tr_start["ok"], true);
+
+        let all_tr = rt.handle_request(RuntimeRequest {
+            request_id: "s3-tq1".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "trace.query".into(),
+            params: json!({ "level": "lifecycle", "limit": 20 }),
+        });
+        assert_eq!(all_tr["ok"], true);
+        let evs = all_tr["data"]["events"].as_array().unwrap();
+        assert!(!evs.is_empty());
+        // Verify real monotonic_ns (not synthetic seq 1, 2, ...)
+        let first_mono = evs[0]["envelope"]["occurred_at"]["monotonic_ns"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(first_mono > 0);
+        let first_seq = evs[0]["store_sequence"].as_u64().unwrap();
+        let after_tr = rt.handle_request(RuntimeRequest {
+            request_id: "s3-tq2".into(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "trace.query".into(),
+            params: json!({ "afterSeq": first_seq, "limit": 20 }),
+        });
+        assert_eq!(after_tr["ok"], true);
+        for ev in after_tr["data"]["events"].as_array().unwrap() {
+            assert!(ev["store_sequence"].as_u64().unwrap() > first_seq);
+        }
+    }
+
+    #[test]
+    fn slice4_r1_8_through_r1_9_intervention_rollback_revoke_digest_and_ttl() {
+        use base64::Engine as _;
+        struct FaultyRevokeHost {
+            inner: MockHost,
+            fail_revoke: Mutex<bool>,
+            fail_reload: Mutex<bool>,
+            edited_secret: Mutex<Value>,
+        }
+        impl HostDriver for FaultyRevokeHost {
+            fn snapshot_scene(&self) -> Scene {
+                self.inner.snapshot_scene()
+            }
+            fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> {
+                self.inner.layout_bounds()
+            }
+            fn focused_node(&self) -> Option<u64> {
+                self.inner.focused_node()
+            }
+            fn frame_id(&self) -> Option<String> {
+                self.inner.frame_id()
+            }
+            fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
+                self.inner.capture_frame_png()
+            }
+            fn trigger_hot_reload(&self) -> Result<u64, String> {
+                if *self.fail_reload.lock() {
+                    return Err("host reload failed cleanly".into());
+                }
+                self.inner.trigger_hot_reload()
+            }
+            fn target_descriptor(&self) -> DebugTargetDescriptor {
+                self.inner.target_descriptor()
+            }
+            fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+                self.inner.trigger_debugger_pause()
+            }
+            fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
+                self.inner.step_or_continue_debugger(action)
+            }
+            fn dispatch_state_edit(&self, _pid: &str, _field: &str, value: &Value) -> Result<Value, String> {
+                *self.edited_secret.lock() = value.clone();
+                Ok(value.clone())
+            }
+            fn install_host_override(&self, kind: &str, cfg: &Value) -> Result<Value, String> {
+                self.inner.install_host_override(kind, cfg)
+            }
+            fn remove_host_override(&self, _id: &str) -> Result<(), String> {
+                if *self.fail_revoke.lock() {
+                    return Err("simulated bridge disconnect".into());
+                }
+                Ok(())
+            }
+        }
+
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s4", "solid", "debug");
+        let host = Arc::new(FaultyRevokeHost {
+            inner: MockHost::new(true),
+            fail_revoke: Mutex::new(false),
+            fail_reload: Mutex::new(false),
+            edited_secret: Mutex::new(json!("orig-secret-123")),
+        });
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s4-l".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. R1.8: Redacted field edit + safe rollback NEVER restores "[REDACTED]"
+        let reg = rt.handle_request(RuntimeRequest {
+            request_id: "s4-reg".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.register_provider".into(),
+            params: json!({
+                "providerId": "auth.store",
+                "ownerKind": "application_provider",
+                "fields": [{ "field_name": "apiKey", "field_type": "string", "writable": true, "redacted": true }],
+                "values": { "apiKey": "orig-secret-123" }
+            }),
+        });
+        assert_eq!(reg["ok"], true);
+
+        let edit = rt.handle_request(RuntimeRequest {
+            request_id: "s4-edit".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.edit".into(),
+            params: json!({ "providerId": "auth.store", "field": "apiKey", "value": "temp-secret-456", "reason": "rotate test" }),
+        });
+        assert_eq!(edit["ok"], true);
+        assert_eq!(edit["data"]["intervention"]["before_value"], "[REDACTED]");
+        assert_eq!(edit["data"]["intervention"]["readback_value"], "[REDACTED]");
+        assert_eq!(*host.edited_secret.lock(), json!("temp-secret-456"));
+
+        let iv_id = edit["data"]["intervention"]["intervention_id"].as_str().unwrap().to_string();
+        let rb = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rb".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.rollback".into(),
+            params: json!({ "interventionId": iv_id }),
+        });
+        assert_eq!(rb["ok"], true);
+        assert_eq!(rb["data"]["intervention"]["readback_value"], "[REDACTED]");
+        assert_eq!(*host.edited_secret.lock(), json!("orig-secret-123"), "must restore raw secret, never [REDACTED]");
+
+        // Pre-redacted initial value cannot invent or overwrite with "[REDACTED]" on rollback
+        let reg2 = rt.handle_request(RuntimeRequest {
+            request_id: "s4-reg2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.register_provider".into(),
+            params: json!({
+                "providerId": "auth.opaque",
+                "ownerKind": "application_provider",
+                "fields": [{ "field_name": "token", "field_type": "string", "writable": true, "redacted": true }],
+                "values": { "token": "[REDACTED]" }
+            }),
+        });
+        assert_eq!(reg2["ok"], true);
+        let edit2 = rt.handle_request(RuntimeRequest {
+            request_id: "s4-edit2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "state.edit".into(),
+            params: json!({ "providerId": "auth.opaque", "field": "token", "value": "new-tok", "reason": "test" }),
+        });
+        let iv2_id = edit2["data"]["intervention"]["intervention_id"].as_str().unwrap().to_string();
+        let rb2 = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rb2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.rollback".into(),
+            params: json!({ "interventionId": iv2_id }),
+        });
+        assert_eq!(rb2["ok"], false);
+        assert_eq!(rb2["error"]["code"], "UNSUPPORTED_ROLLBACK");
+        assert_eq!(*host.edited_secret.lock(), json!("new-tok"));
+
+        // 2. R1.8: Failed revoke keeps override & intervention visibly active
+        let mock_res = rt.handle_request(RuntimeRequest {
+            request_id: "s4-m1".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "mock.install".into(),
+            params: json!({
+                "override_id": "ov-persist",
+                "port_id": "billing.api",
+                "provider_id": "fake.billing",
+                "provider_kind": "fake",
+                "reason": "verify failed revoke visibility"
+            }),
+        });
+        assert_eq!(mock_res["ok"], true);
+        let mock_iv = mock_res["data"]["intervention"]["intervention_id"].as_str().unwrap().to_string();
+
+        *host.fail_revoke.lock() = true;
+        let bad_rev = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rev-fail".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.revoke".into(),
+            params: json!({ "interventionId": mock_iv }),
+        });
+        assert_eq!(bad_rev["ok"], false);
+        assert_eq!(bad_rev["error"]["code"], "REVOKE_FAILED");
+
+        let mocks_still = rt.handle_request(RuntimeRequest {
+            request_id: "s4-mlist".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "mock.list".into(),
+            params: json!({}),
+        });
+        assert!(mocks_still["data"]["overrides"].as_array().unwrap().iter().any(|o| o["override_id"] == "ov-persist"));
+        let iv_insp = rt.handle_request(RuntimeRequest {
+            request_id: "s4-iv-insp".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "intervention.inspect".into(),
+            params: json!({ "interventionId": mock_iv }),
+        });
+        assert_eq!(iv_insp["data"]["intervention"]["status"], "active");
+
+        *host.fail_revoke.lock() = false;
+        let ok_rev = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rev-ok".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "intervention.revoke".into(),
+            params: json!({ "interventionId": mock_iv }),
+        });
+        assert_eq!(ok_rev["ok"], true);
+
+        // 3. R1.8: TTL=0 stale mock automatically clears from mock.list
+        let ttl_res = rt.handle_request(RuntimeRequest {
+            request_id: "s4-m-ttl".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "mock.install".into(),
+            params: json!({
+                "override_id": "ov-ttl0",
+                "port_id": "ttl.port",
+                "provider_id": "stub.ttl",
+                "provider_kind": "stub",
+                "ttlSeconds": 0,
+                "reason": "ttl expiry sync"
+            }),
+        });
+        assert_eq!(ttl_res["ok"], true);
+        let list_after_ttl = rt.handle_request(RuntimeRequest {
+            request_id: "s4-mlist2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "mock.list".into(),
+            params: json!({}),
+        });
+        assert!(!list_after_ttl["data"]["overrides"].as_array().unwrap().iter().any(|o| o["override_id"] == "ov-ttl0"));
+
+        // 4. R1.9: app.update.validate NEVER commits identity, and wrong bundle digest / failed reload cannot commit identity
+        let status_before = rt.handle_request(RuntimeRequest {
+            request_id: "s4-ust0".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "app.update.status".into(),
+            params: json!({}),
+        });
+        let init_rev = status_before["data"]["active_code_revision"].as_str().unwrap().to_string();
+
+        let payload = b"actual-hbc-payload-bytes";
+        let real_digest = ArtifactManifest::compute_digest(payload);
+        let b64_payload = base64::engine::general_purpose::STANDARD.encode(payload);
+
+        let val_mismatch = rt.handle_request(RuntimeRequest {
+            request_id: "s4-uval-bad".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.validate".into(),
+            params: json!({
+                "manifest": {
+                    "artifact_id": "app-s4:debug",
+                    "artifact_digest": "00000000deadbeef",
+                    "code_revision": "rev-never-commit",
+                    "framework": "solid",
+                    "hermes_bytecode_version": 99
+                },
+                "bundleBytesBase64": b64_payload
+            }),
+        });
+        assert_eq!(val_mismatch["ok"], false);
+        assert_eq!(val_mismatch["error"]["code"], "ARTIFACT_INVALID");
+
+        let val_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s4-uval-ok".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.validate".into(),
+            params: json!({
+                "manifest": {
+                    "artifact_id": "app-s4:debug",
+                    "artifact_digest": format!("sha256:{real_digest}"),
+                    "code_revision": "rev-validated-only",
+                    "framework": "solid",
+                    "hermes_bytecode_version": 99
+                },
+                "bundleBytesBase64": b64_payload
+            }),
+        });
+        assert_eq!(val_ok["ok"], true);
+        let status_after_val = rt.handle_request(RuntimeRequest {
+            request_id: "s4-ust1".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "app.update.status".into(),
+            params: json!({}),
+        });
+        assert_eq!(status_after_val["data"]["active_code_revision"], init_rev, "app.update.validate must NOT commit active identity");
+
+        // Failed host reload leaves active_code_revision and generation unchanged
+        *host.fail_reload.lock() = true;
+        let rel_fail = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rel-fail".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.reload".into(),
+            params: json!({
+                "manifest": {
+                    "artifact_id": "app-s4:debug",
+                    "artifact_digest": real_digest,
+                    "code_revision": "rev-failed-reload",
+                    "framework": "solid",
+                    "hermes_bytecode_version": 99
+                },
+                "bundleBytesBase64": b64_payload
+            }),
+        });
+        assert_eq!(rel_fail["ok"], false);
+        let status_after_fail = rt.handle_request(RuntimeRequest {
+            request_id: "s4-ust2".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "app.update.status".into(),
+            params: json!({}),
+        });
+        assert_eq!(status_after_fail["data"]["active_code_revision"], init_rev);
+
+        // Clean reload with verified payload digest commits identity
+        *host.fail_reload.lock() = false;
+        let rel_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s4-rel-ok".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.reload".into(),
+            params: json!({
+                "manifest": {
+                    "artifact_id": "app-s4:debug",
+                    "artifact_digest": real_digest,
+                    "code_revision": "rev-committed-1",
+                    "framework": "solid",
+                    "hermes_bytecode_version": 99
+                },
+                "bundleBytesBase64": b64_payload
+            }),
+        });
+        assert_eq!(rel_ok["ok"], true);
+        let status_after_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s4-ust3".into(),
+            principal_id: "s4-agent".into(),
+            lease_epoch: None,
+            method: "app.update.status".into(),
+            params: json!({}),
+        });
+        assert_eq!(status_after_ok["data"]["active_code_revision"], "rev-committed-1");
+    }
+
+    #[test]
+    fn slice5_capture_render_and_golden_workflow() {
+        use image::{Rgba, RgbaImage};
+        use std::sync::Mutex as StdMutex;
+
+        struct VisualMockHost {
+            inner: MockHost,
+            png: StdMutex<Vec<u8>>,
+        }
+        impl VisualMockHost {
+            fn make_png(rgba: [u8; 4], w: u32, h: u32) -> Vec<u8> {
+                let mut img = RgbaImage::from_pixel(w, h, Rgba(rgba));
+                if w >= 8 && h >= 8 {
+                    img.put_pixel(2, 2, Rgba([255, 255, 255, 255]));
+                }
+                encode_rgba_png(&img).unwrap()
+            }
+        }
+        impl HostDriver for VisualMockHost {
+            fn snapshot_scene(&self) -> Scene {
+                self.inner.snapshot_scene()
+            }
+            fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> {
+                self.inner.layout_bounds()
+            }
+            fn focused_node(&self) -> Option<u64> {
+                self.inner.focused_node()
+            }
+            fn frame_id(&self) -> Option<String> {
+                Some("frame-vis".into())
+            }
+            fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
+                Ok(self.png.lock().unwrap().clone())
+            }
+            fn capture_render_png(
+                &self,
+                _width: Option<u32>,
+                _height: Option<u32>,
+                _scale_factor: Option<f32>,
+            ) -> Result<Vec<u8>, String> {
+                Ok(self.png.lock().unwrap().clone())
+            }
+            fn gpu_renderer_name(&self) -> String {
+                "mock-wgpu-headless".into()
+            }
+            fn trigger_hot_reload(&self) -> Result<u64, String> {
+                self.inner.trigger_hot_reload()
+            }
+            fn target_descriptor(&self) -> DebugTargetDescriptor {
+                self.inner.target_descriptor()
+            }
+            fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+                self.inner.trigger_debugger_pause()
+            }
+            fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
+                self.inner.step_or_continue_debugger(action)
+            }
+        }
+
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("artifacts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s5", "solid", "debug");
+        let expected_png = VisualMockHost::make_png([30, 120, 220, 255], 32, 32);
+        let broken_png = VisualMockHost::make_png([240, 20, 20, 255], 32, 32);
+        let host = Arc::new(VisualMockHost {
+            inner: MockHost::new(true),
+            png: StdMutex::new(expected_png.clone()),
+        });
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s5-lease".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. capture.render produces valid PNG artifact & metadata
+        let cap = rt.handle_request(RuntimeRequest {
+            request_id: "s5-cap".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "capture.render".into(),
+            params: json!({ "width": 32, "height": 32, "scaleFactor": 1.0 }),
+        });
+        assert_eq!(cap["ok"], true, "capture.render failed: {cap:?}");
+        assert_eq!(cap["data"]["width"], 32);
+        assert_eq!(cap["data"]["height"], 32);
+        assert_eq!(cap["data"]["gpuRenderer"], "mock-wgpu-headless");
+
+        // 2. golden.compare passes on identical PNG
+        let gdir = dir.path().join("golden");
+        std::fs::create_dir_all(&gdir).unwrap();
+        std::fs::write(gdir.join("card.png"), &expected_png).unwrap();
+        let manifest_path = gdir.join("manifest.json");
+        let manifest = GoldenManifest {
+            schema: "cavetto.golden.manifest.v1".into(),
+            suite_id: "unit-s5".into(),
+            profile: VisualProfile {
+                os: std::env::consts::OS.to_string(),
+                gpu_renderer: Some("mock-wgpu-headless".into()),
+                width: 32,
+                height: 32,
+                scale_factor: 1.0,
+            },
+            entries: vec![GoldenManifestEntry {
+                name: "card".into(),
+                png_file: "card.png".into(),
+                max_channel_diff: 0,
+                max_mismatch_ratio: 0.0,
+                profile: None,
+            }],
+        };
+        std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+
+        let cmp_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s5-cmp-ok".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "golden.compare".into(),
+            params: json!({
+                "manifestPath": manifest_path,
+                "entryName": "card",
+            }),
+        });
+        assert_eq!(cmp_ok["ok"], true);
+        assert_eq!(cmp_ok["data"]["outcome"]["matched"], true);
+
+        // 3. golden.compare detects VISUAL_REGRESSION and saves actual + diff artifacts
+        *host.png.lock().unwrap() = broken_png.clone();
+        let cmp_fail = rt.handle_request(RuntimeRequest {
+            request_id: "s5-cmp-fail".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "golden.compare".into(),
+            params: json!({
+                "manifestPath": manifest_path,
+                "entryName": "card",
+            }),
+        });
+        assert_eq!(cmp_fail["ok"], false);
+        assert_eq!(cmp_fail["error"]["code"], "VISUAL_REGRESSION");
+        let msg = cmp_fail["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("actualArtifact=Some(") && msg.contains("diffArtifact=Some("), "expected artifact refs in error: {msg}");
+
+        // 4. golden.diff works directly between arbitrary PNGs and emits diffArtifact
+        let exp_file = gdir.join("card.png");
+        let act_file = gdir.join("broken.png");
+        std::fs::write(&act_file, &broken_png).unwrap();
+        let diff_res = rt.handle_request(RuntimeRequest {
+            request_id: "s5-diff".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "golden.diff".into(),
+            params: json!({
+                "expectedPath": exp_file,
+                "actualPath": act_file,
+            }),
+        });
+        assert_eq!(diff_res["ok"], true);
+        assert_eq!(diff_res["data"]["outcome"]["matched"], false);
+        assert!(diff_res["data"]["diffArtifact"]["relative_key"].as_str().is_some());
+
+        // 5. PROFILE_MISMATCH rejected cleanly
+        let wrong_res = VisualMockHost::make_png([30, 120, 220, 255], 64, 32);
+        *host.png.lock().unwrap() = wrong_res;
+        let cmp_prof = rt.handle_request(RuntimeRequest {
+            request_id: "s5-cmp-prof".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "golden.compare".into(),
+            params: json!({
+                "manifestPath": manifest_path,
+                "entryName": "card",
+            }),
+        });
+        assert_eq!(cmp_prof["ok"], false);
+        assert_eq!(cmp_prof["error"]["code"], "PROFILE_MISMATCH");
+
+        // 6. golden.update updates baseline PNG & future compare matches
+        *host.png.lock().unwrap() = broken_png;
+        let upd = rt.handle_request(RuntimeRequest {
+            request_id: "s5-upd".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "golden.update".into(),
+            params: json!({
+                "manifestPath": manifest_path,
+                "entryName": "card",
+            }),
+        });
+        assert_eq!(upd["ok"], true, "golden.update failed: {upd:?}");
+        let cmp_after_upd = rt.handle_request(RuntimeRequest {
+            request_id: "s5-cmp-after".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "golden.compare".into(),
+            params: json!({
+                "manifestPath": manifest_path,
+                "entryName": "card",
+            }),
+        });
+        assert_eq!(cmp_after_upd["ok"], true);
+        assert_eq!(cmp_after_upd["data"]["outcome"]["matched"], true);
+    }
+
+    #[test]
+    fn slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s6", "solid", "debug");
+        let host = Arc::new(MockHost::new(true));
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host.clone());
+
+        // 1. Observer denied on dev.eval
+        let denied = rt.handle_request(RuntimeRequest {
+            request_id: "s6-denied".into(),
+            principal_id: "obs-agent".into(),
+            lease_epoch: None,
+            method: "dev.eval".into(),
+            params: json!({ "source": "1+1" }),
+        });
+        assert_eq!(denied["ok"], false);
+        assert_eq!(denied["error"]["code"], "PERMISSION_DENIED");
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s6-lease".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 2. Budget & stale revision checks on dev.eval
+        let over_budget = rt.handle_request(RuntimeRequest {
+            request_id: "s6-budget".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.eval".into(),
+            params: json!({ "source": "1234567890", "budget": { "maxSourceBytes": 5 } }),
+        });
+        assert_eq!(over_budget["error"]["code"], "BUDGET_EXCEEDED");
+
+        let stale_rev = rt.handle_request(RuntimeRequest {
+            request_id: "s6-stale-rev".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.eval".into(),
+            params: json!({ "source": "2+2", "expectedCodeRevision": "rev-nonexistent" }),
+        });
+        assert_eq!(stale_rev["error"]["code"], "REVISION_MISMATCH");
+
+        let eval_ok = rt.handle_request(RuntimeRequest {
+            request_id: "s6-eval-ok".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.eval".into(),
+            params: json!({ "source": "2+2", "reason": "open dev probe" }),
+        });
+        assert_eq!(eval_ok["ok"], true, "dev.eval failed: {eval_ok:?}");
+        assert_eq!(eval_ok["data"]["intervention"]["kind"], "dev_eval");
+
+        // 3. Dynamic Hook install/list/remove
+        let hk_in = rt.handle_request(RuntimeRequest {
+            request_id: "s6-hk-in".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.hook.install".into(),
+            params: json!({
+                "hookId": "hk-save",
+                "targetFn": "__cavettoMatchedStep",
+                "conditionExpr": "args.length >= 0",
+                "family": "intervention"
+            }),
+        });
+        assert_eq!(hk_in["ok"], true);
+        assert_eq!(hk_in["data"]["hostWrapped"], true);
+
+        let hk_ls = rt.handle_request(RuntimeRequest {
+            request_id: "s6-hk-ls".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: None,
+            method: "dev.hook.list".into(),
+            params: json!({}),
+        });
+        assert_eq!(hk_ls["data"]["hooks"].as_array().unwrap().len(), 1);
+
+        // 4. Dynamic Stateful Fake install + call execution + removal
+        let fk_in = rt.handle_request(RuntimeRequest {
+            request_id: "s6-fk-in".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.fake.install".into(),
+            params: json!({
+                "overrideId": "fk-sync",
+                "portId": "settings.cloud",
+                "scriptedResponses": [{ "step": 1 }, { "step": 2 }],
+                "handlerJs": "function(arg){ return { ok: true }; }"
+            }),
+        });
+        assert_eq!(fk_in["ok"], true);
+        let ctx = rt.session_snapshot().execution_context(None);
+        let r1 = rt.test_control.execute_dependency_port(&ctx, "settings.cloud", json!({}), |_| unreachable!()).unwrap();
+        let r2 = rt.test_control.execute_dependency_port(&ctx, "settings.cloud", json!({}), |_| unreachable!()).unwrap();
+        assert_eq!(r1["step"], 1);
+        assert_eq!(r2["step"], 2);
+
+        let fk_rm = rt.handle_request(RuntimeRequest {
+            request_id: "s6-fk-rm".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "dev.fake.remove".into(),
+            params: json!({ "overrideId": "settings.cloud" }),
+        });
+        assert_eq!(fk_rm["ok"], true);
+
+        // 5. Real Babel->esbuild chained sourcemap (.jsx) & bidirectional lookup
+        let dist_map = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/settings-solid.debug.js.map");
+        if dist_map.exists() {
+            let load_map = rt.handle_request(RuntimeRequest {
+                request_id: "s6-map".into(),
+                principal_id: "s6-agent".into(),
+                lease_epoch: None,
+                method: "debug.sourcemap.load".into(),
+                params: json!({
+                    "mapPath": dist_map,
+                    "ownership": [{
+                        "instance_id": "c-1",
+                        "component_name": "SettingsApp",
+                        "parent_instance_id": null,
+                        "node_ids": [1, 2],
+                        "source_file": "../apps/settings-solid/App.jsx",
+                        "source_line": 12,
+                        "source_column": 4
+                    }]
+                }),
+            });
+            assert_eq!(load_map["ok"], true);
+            let sources = load_map["data"]["sources"].as_array().unwrap();
+            assert!(
+                sources.iter().any(|s| s.as_str().unwrap_or("").ends_with("apps/settings-solid/App.jsx")),
+                "expected chained .jsx source in dist/settings-solid.debug.js.map: {sources:?}"
+            );
+
+            let by_src = rt.handle_request(RuntimeRequest {
+                request_id: "s6-src".into(),
+                principal_id: "s6-agent".into(),
+                lease_epoch: None,
+                method: "source.lookup".into(),
+                params: json!({ "sourceFile": "App.jsx", "line": 12 }),
+            });
+            assert_eq!(by_src["data"]["status"], "resolved");
+            assert_eq!(by_src["data"]["sceneNodes"].as_array().unwrap().len() >= 1, true);
+        }
+
+        // 6. R2.4 Full reload clears active dev hooks & sourcemaps cleanly
+        let rel = rt.handle_request(RuntimeRequest {
+            request_id: "s6-reload".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "app.update.reload".into(),
+            params: json!({ "reason": "r2_reload_recovery" }),
+        });
+        assert_eq!(rel["ok"], true);
+        assert_eq!(rel["data"]["cleared_dev_hooks"], json!(["hk-save"]));
+        let hk_after = rt.handle_request(RuntimeRequest {
+            request_id: "s6-hk-after".into(),
+            principal_id: "s6-agent".into(),
+            lease_epoch: None,
+            method: "dev.hook.list".into(),
+            params: json!({}),
+        });
+        assert_eq!(hk_after["data"]["hooks"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn slice7_tier3_r3_long_jobs_budgets_cursors_paging_and_batch() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s7", "solid", "debug");
+        let host = Arc::new(MockHost::new(true));
+        let rt = DevRuntimeCore::new(sess, store.clone(), perms, net, caps, host);
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s7-lease".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. Configurable budgets
+        let upd_b = rt.handle_request(RuntimeRequest {
+            request_id: "s7-bset".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "runtime.budgets.set".into(),
+            params: json!({ "maxSteps": 40, "maxOutputBytes": 64 }),
+        });
+        assert_eq!(upd_b["ok"], true);
+        assert_eq!(upd_b["data"]["max_steps"], 40);
+
+        // 2. Long background job survives transport timeout WITHOUT canceling and recovers terminal result on reconnect
+        let sub = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-sub".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.submit".into(),
+            params: json!({
+                "kind": "delay_probe",
+                "idempotencyKey": "key-probe-1",
+                "stepsCount": 4,
+                "stepDelayMs": 60,
+            }),
+        });
+        assert_eq!(sub["ok"], true, "job.submit failed: {sub:?}");
+        let job_id = sub["data"]["job"]["job_id"].as_str().unwrap().to_string();
+
+        // Idempotency dedup vs conflict
+        let dup = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-dup".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.submit".into(),
+            params: json!({
+                "kind": "delay_probe",
+                "idempotencyKey": "key-probe-1",
+                "stepsCount": 4,
+                "stepDelayMs": 60,
+            }),
+        });
+        assert_eq!(dup["data"]["deduplicated"], true);
+        assert_eq!(dup["data"]["job"]["job_id"], job_id);
+
+        let conflict = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-conf".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.submit".into(),
+            params: json!({
+                "kind": "delay_probe",
+                "idempotencyKey": "key-probe-1",
+                "stepsCount": 9,
+                "stepDelayMs": 60,
+            }),
+        });
+        assert_eq!(conflict["error"]["code"], "IDEMPOTENCY_CONFLICT");
+
+        // Short transport wait expires with timedOut=true while job keeps running!
+        let short_wait = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-wait1".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "job.wait".into(),
+            params: json!({ "jobId": job_id, "timeoutMs": 30 }),
+        });
+        assert_eq!(short_wait["data"]["timedOut"], true);
+
+        // Reconnect / second wait recovers completed terminal outcome
+        let final_wait = rt.handle_request(RuntimeRequest {
+            request_id: "s7-j-wait2".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "job.wait".into(),
+            params: json!({ "jobId": job_id, "timeoutMs": 3000 }),
+        });
+        assert_eq!(final_wait["data"]["timedOut"], false);
+        assert_eq!(final_wait["data"]["job"]["status"], "completed");
+        assert_eq!(final_wait["data"]["job"]["completed_steps"], 4);
+
+        // 3. Cooperative job.cancel preserves partial step receipts
+        let csub = rt.handle_request(RuntimeRequest {
+            request_id: "s7-c-sub".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.submit".into(),
+            params: json!({
+                "kind": "delay_probe",
+                "stepsCount": 20,
+                "stepDelayMs": 40,
+            }),
+        });
+        let cjob_id = csub["data"]["job"]["job_id"].as_str().unwrap().to_string();
+        std::thread::sleep(std::time::Duration::from_millis(55));
+        let cancel_res = rt.handle_request(RuntimeRequest {
+            request_id: "s7-c-req".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "job.cancel".into(),
+            params: json!({ "jobId": cjob_id }),
+        });
+        assert_eq!(cancel_res["ok"], true);
+        let cwait = rt.handle_request(RuntimeRequest {
+            request_id: "s7-c-wait".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "job.wait".into(),
+            params: json!({ "jobId": cjob_id, "timeoutMs": 2000 }),
+        });
+        assert_eq!(cwait["data"]["job"]["status"], "canceled");
+        assert!(cwait["data"]["job"]["completed_steps"].as_u64().unwrap() < 20);
+
+        // 4. DT5.1 operation.batch stops on error without silent retry and keeps ordered step receipts
+        let batch_res = rt.handle_request(RuntimeRequest {
+            request_id: "s7-batch".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "operation.batch".into(),
+            params: json!({
+                "stopOnError": true,
+                "steps": [
+                    { "method": "ui.observe", "params": {} },
+                    { "method": "nonexistent.step", "params": {} },
+                    { "method": "ui.observe", "params": {} },
+                ]
+            }),
+        });
+        assert_eq!(batch_res["ok"], true);
+        assert_eq!(batch_res["data"]["allOk"], false);
+        assert_eq!(batch_res["data"]["executedSteps"], 2);
+        assert_eq!(batch_res["data"]["receipts"][0]["ok"], true);
+        assert_eq!(batch_res["data"]["receipts"][1]["ok"], false);
+
+        // 5. Paged artifact reads + SHA-256 verification
+        let payload = vec![b'A'; 150];
+        let art = store.write_artifact("paged_test", "application/octet-stream", &payload, Some("s7"), None, None).unwrap();
+        let page1 = rt.handle_request(RuntimeRequest {
+            request_id: "s7-p1".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "evidence.artifact.read".into(),
+            params: json!({ "relativeKey": art.relative_key, "offset": 0, "limit": 100 }),
+        });
+        assert_eq!(page1["data"]["chunkBytes"], 100);
+        assert_eq!(page1["data"]["totalBytes"], 150);
+        assert_eq!(page1["data"]["hasMore"], true);
+        assert_eq!(page1["data"]["nextOffset"], 100);
+        let page2 = rt.handle_request(RuntimeRequest {
+            request_id: "s7-p2".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "evidence.artifact.read".into(),
+            params: json!({ "relativeKey": art.relative_key, "offset": 100, "limit": 100 }),
+        });
+        assert_eq!(page2["data"]["chunkBytes"], 50);
+        assert_eq!(page2["data"]["hasMore"], false);
+
+        // 6. Cursor subscription incremental read & unsubscribe
+        let cur = rt.handle_request(RuntimeRequest {
+            request_id: "s7-cur-sub".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "cursor.subscribe".into(),
+            params: json!({ "eventNamePrefix": "operation.", "afterSeq": 0 }),
+        });
+        let cur_id = cur["data"]["cursor"]["cursor_id"].as_str().unwrap().to_string();
+        let cur_r1 = rt.handle_request(RuntimeRequest {
+            request_id: "s7-cur-r1".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "cursor.read".into(),
+            params: json!({ "cursorId": cur_id, "limit": 10 }),
+        });
+        assert!(cur_r1["data"]["count"].as_u64().unwrap() >= 2);
+        let cur_r2 = rt.handle_request(RuntimeRequest {
+            request_id: "s7-cur-r2".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "cursor.read".into(),
+            params: json!({ "cursorId": cur_id, "limit": 10 }),
+        });
+        assert_eq!(cur_r2["data"]["count"], 0, "incremental read after watermark should return 0 new events");
+        let cur_un = rt.handle_request(RuntimeRequest {
+            request_id: "s7-cur-un".into(),
+            principal_id: "s7-agent".into(),
+            lease_epoch: None,
+            method: "cursor.unsubscribe".into(),
+            params: json!({ "cursorId": cur_id }),
+        });
+        assert_eq!(cur_un["data"]["removed"], true);
+    }
+
+    #[test]
+    fn slice8_tier3_r5_inspector_hit_test_annotated_perf_and_flight() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s8", "solid", "debug");
+        let host = Arc::new(MockHost::new(true));
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host);
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s8-lease".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. Deep UI Inspector
+        let insp = rt.handle_request(RuntimeRequest {
+            request_id: "s8-insp".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "ui.inspect_node".into(),
+            params: json!({ "publicId": "save-btn" }),
+        });
+        assert_eq!(insp["ok"], true, "inspect_node failed: {insp:?}");
+        assert_eq!(insp["data"]["boxModel"]["boundsAvailable"], true);
+
+        // 2. Read-only hit_test_inspect dispatches ZERO events
+        let evs_before = rt.handle_request(RuntimeRequest {
+            request_id: "s8-tr1".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "trace.query".into(),
+            params: json!({}),
+        })["data"]["events"].as_array().unwrap().len();
+        let hit = rt.handle_request(RuntimeRequest {
+            request_id: "s8-hit".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "ui.hit_test_inspect".into(),
+            params: json!({ "x": 50.0, "y": 50.0, "expectedTargetId": "save-btn" }),
+        });
+        assert_eq!(hit["ok"], true);
+        assert_eq!(hit["data"]["eventsDispatched"], false);
+        assert_eq!(hit["data"]["expectedMatched"], true);
+        let evs_after = rt.handle_request(RuntimeRequest {
+            request_id: "s8-tr2".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "trace.query".into(),
+            params: json!({}),
+        })["data"]["events"].as_array().unwrap().len();
+        assert_eq!(evs_before, evs_after, "read-only hit_test_inspect must not emit input events");
+
+        // 3. capture.annotated produces annotated overlay PNG without altering Goldens
+        let base_png = encode_rgba_png(&image::RgbaImage::from_pixel(320, 240, image::Rgba([20, 20, 20, 255]))).unwrap();
+        use base64::Engine as _;
+        let base_b64 = base64::engine::general_purpose::STANDARD.encode(&base_png);
+        let ann = rt.handle_request(RuntimeRequest {
+            request_id: "s8-ann".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "capture.annotated".into(),
+            params: json!({
+                "basePngBase64": base_b64,
+                "highlightId": "save-btn",
+                "x": 50.0,
+                "y": 50.0
+            }),
+        });
+        assert_eq!(ann["ok"], true, "capture.annotated failed: {ann:?}");
+        assert_eq!(ann["data"]["goldenModified"], false);
+        assert_eq!(ann["data"]["captureClass"], "annotated_debug_overlay");
+
+        // 4. Unified diagnostics.query
+        let diag = rt.handle_request(RuntimeRequest {
+            request_id: "s8-diag".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "diagnostics.query".into(),
+            params: json!({ "limit": 20 }),
+        });
+        assert_eq!(diag["ok"], true);
+        assert!(diag["data"]["flightStatus"]["buffered"].as_u64().unwrap() >= 3);
+
+        // 5. Perf snapshot / recording / diff with strictly null T4 metrics
+        let p_base = rt.handle_request(RuntimeRequest {
+            request_id: "s8-pbase".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "perf.snapshot".into(),
+            params: json!({}),
+        });
+        assert_eq!(p_base["data"]["t4_gpu_present_latency_ms"], Value::Null);
+        assert_eq!(p_base["data"]["gpu_present_latency_ms"], Value::Null);
+        assert_eq!(p_base["data"]["end_to_end_latency_ms"], Value::Null);
+        let base_id = p_base["data"]["snapshot_id"].as_str().unwrap().to_string();
+
+        let p_start = rt.handle_request(RuntimeRequest {
+            request_id: "s8-pstart".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "perf.record.start".into(),
+            params: json!({ "level": "lightweight" }),
+        });
+        assert_eq!(p_start["data"]["recording"], true);
+
+        let _ = rt.handle_request(RuntimeRequest {
+            request_id: "s8-act".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "host.input".into(),
+            params: json!({ "action": "click", "targetId": "save-btn" }),
+        });
+        let p_stop = rt.handle_request(RuntimeRequest {
+            request_id: "s8-pstop".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "perf.record.stop".into(),
+            params: json!({}),
+        });
+        assert_eq!(p_stop["data"]["t4_gpu_present_latency_ms"], Value::Null);
+        let curr_id = p_stop["data"]["snapshot_id"].as_str().unwrap().to_string();
+
+        let p_diff = rt.handle_request(RuntimeRequest {
+            request_id: "s8-pdiff".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "perf.diff".into(),
+            params: json!({ "baselineId": base_id, "currentId": curr_id }),
+        });
+        assert_eq!(p_diff["ok"], true);
+        assert_eq!(p_diff["data"]["t4_gpu_present_latency_ms"], Value::Null);
+
+        // 6. Flight Recorder configure & dump artifact
+        let fl_cfg = rt.handle_request(RuntimeRequest {
+            request_id: "s8-fcfg".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "flight.configure".into(),
+            params: json!({ "capacity": 64 }),
+        });
+        assert_eq!(fl_cfg["data"]["capacity"], 64);
+        let fl_dump = rt.handle_request(RuntimeRequest {
+            request_id: "s8-fdump".into(),
+            principal_id: "s8-agent".into(),
+            lease_epoch: None,
+            method: "flight.dump".into(),
+            params: json!({}),
+        });
+        assert_eq!(fl_dump["ok"], true);
+        assert!(fl_dump["data"]["count"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn slice9_tier4_r4_r6_r7_stress_gesture_fuzz_shrink_and_matrix() {
+        let dir = TempDir::new().unwrap();
+        let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
+        let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+        let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+        let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+        let sess = SessionState::new("cavetto", "linux-x64", "app-s9", "solid", "debug");
+        let host = Arc::new(MockHost::new(true));
+        let rt = DevRuntimeCore::new(sess, store, perms, net, caps, host);
+
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "s9-lease".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({ "role": "controller" }),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+
+        // 1. R4 multi-worker stress run + compound faults + clean recovery + null T4
+        let st = rt.handle_request(RuntimeRequest {
+            request_id: "s9-stress".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "stress.run".into(),
+            params: json!({
+                "workers": 3,
+                "iterations": 8,
+                "compoundFaults": [{ "portId": "sync.port", "failures": 2, "errorCode": "EFAULT" }],
+                "steps": [
+                    { "method": "ui.observe", "params": {} },
+                    { "method": "host.input", "params": { "action": "click", "targetId": "save-btn" } }
+                ]
+            }),
+        });
+        assert_eq!(st["ok"], true, "stress.run failed: {st:?}");
+        assert_eq!(st["data"]["totalOps"], 48);
+        assert_eq!(st["data"]["failures"], 0);
+        assert_eq!(st["data"]["t4_gpu_present_latency_ms"], Value::Null);
+        assert!(rt.test_control.overrides().is_empty(), "compound fault override must be cleaned after stress run");
+
+        // 2. DT6 gesture.trajectory (swipe supported, pinch honestly unsupported)
+        let gest = rt.handle_request(RuntimeRequest {
+            request_id: "s9-gest".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "gesture.trajectory".into(),
+            params: json!({
+                "kind": "swipe",
+                "targetId": "save-btn",
+                "start": [30.0, 35.0],
+                "end": [110.0, 35.0],
+                "steps": 3
+            }),
+        });
+        assert_eq!(gest["ok"], true, "gesture.trajectory failed: {gest:?}");
+        assert_eq!(gest["data"]["stepCount"], 4);
+        assert_eq!(gest["data"]["multitouchSupported"], false);
+
+        let pinch = rt.handle_request(RuntimeRequest {
+            request_id: "s9-pinch".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "gesture.trajectory".into(),
+            params: json!({
+                "kind": "pinch",
+                "start": [30.0, 35.0],
+                "steps": 2
+            }),
+        });
+        assert_eq!(pinch["ok"], false);
+        assert_eq!(pinch["error"]["code"], "UNSUPPORTED_CAPABILITY");
+
+        // 3. R6.4 Seeded deterministic fuzz exploration + R6.3 replay.shrink counterexample minimization
+        let fuzz = rt.handle_request(RuntimeRequest {
+            request_id: "s9-fuzz".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "fuzz.explore".into(),
+            params: json!({ "seed": 2026, "steps": 6, "targetIds": ["save-btn"] }),
+        });
+        assert_eq!(fuzz["ok"], true);
+        assert_eq!(fuzz["data"]["executedSteps"], 6);
+
+        let shrunk = rt.handle_request(RuntimeRequest {
+            request_id: "s9-shrink".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: Some(epoch),
+            method: "replay.shrink".into(),
+            params: json!({
+                "failureCode": "METHOD_NOT_FOUND",
+                "steps": [
+                    { "method": "ui.observe", "params": {} },
+                    { "method": "ui.observe", "params": {} },
+                    { "method": "bad.failing.step", "params": {} },
+                    { "method": "ui.observe", "params": {} },
+                ]
+            }),
+        });
+        assert_eq!(shrunk["ok"], true);
+        assert_eq!(shrunk["data"]["minimalLength"], 1);
+        assert_eq!(shrunk["data"]["minimalSteps"][0]["method"], "bad.failing.step");
+
+        // 4. R7 / DT7 6-Platform L0-L4 Capability Acceptance Matrix
+        let mat = rt.handle_request(RuntimeRequest {
+            request_id: "s9-mat".into(),
+            principal_id: "s9-agent".into(),
+            lease_epoch: None,
+            method: "platform.matrix".into(),
+            params: json!({}),
+        });
+        assert_eq!(mat["ok"], true);
+        assert_eq!(mat["data"]["activeTarget"]["t4_gpu_present_latency_ms"], Value::Null);
+        assert_eq!(mat["data"]["platforms"].as_array().unwrap().len(), 6);
+    }
 }
+
 

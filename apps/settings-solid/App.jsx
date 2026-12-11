@@ -125,13 +125,13 @@ export default function App() {
       padding={16}
       gap={12}
     >
-      <row id="header-bar" justify="between" align="center" gap={8}>
-        <column gap={2}>
-          <Typography id="app-title" variant="h2">Cavetto Settings & Capability Console</Typography>
+      <column id="header-bar" gap={8}>
+        <row justify="between" align="center" gap={8}>
+          <Typography id="app-title" variant="h2">Cavetto Console</Typography>
           <Badge id="status-badge" theme={theme()} variant={saveState() === "fault" ? "destructive" : "default"}>
             {`status:${saveState()} retries:${retryCount()}`}
           </Badge>
-        </column>
+        </row>
         <ButtonGroup id="header-actions">
           <Button
             id="theme-toggle-btn"
@@ -156,7 +156,7 @@ export default function App() {
             Reset Profile
           </Button>
         </ButtonGroup>
-      </row>
+      </column>
 
       <Separator id="header-sep" />
 

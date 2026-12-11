@@ -65,10 +65,17 @@ pub fn mcp_tools_manifest() -> Value {
         ("session.lease.acquire", "Acquire or inspect Observer/Controller/Owner session lease"),
         ("app.status", "Inspect active application identity, framework, App Generation, and Preview URL"),
         ("app.reload", "Reload active application bundle and advance App Generation cleanly"),
-        ("ui.observe", "Capture current GCP 0.1 semantic snapshot, revision, bounds, and diagnostics"),
-        ("ui.query", "Query rendered UI elements by id, role, name, or text"),
-        ("ui.act", "Dispatch real GPUI host UI action (click/type/toggle) with stage-aware receipt"),
+        ("ui.observe", "Capture current coherent ObservationSnapshot + bounded GCP 0.1 tree and optional diff"),
+        ("ui.diff", "Compute structural/layout delta between two ObservationSnapshots"),
+        ("ui.query", "Query UI elements by id, role, name, or text with bounded rootId/maxDepth/detail/offset/limit"),
+        ("host.input", "Dispatch real GPUI host input (click/double_click/type/scroll/pointer/key_down) at targetId or coordinates with stage-aware receipt"),
+        ("framework.invoke", "Explicitly invoke target framework event handler by targetId (bypasses host input; marks HostDispatchComplete not_required)"),
+        ("ui.wait", "Event-driven Runtime wait barrier (id/state/text/ready/minSceneRevision/afterFrameSeq/operationId)"),
         ("ui.capture_frame", "Capture real window/GPUI PNG frame artifact if supported"),
+        ("capture.render", "Render committed Scene offscreen via GPUI WGPU readback to PNG artifact"),
+        ("golden.compare", "Compare rendered frame or PNG against golden manifest entry and persist actual/diff PNG artifacts on mismatch"),
+        ("golden.diff", "Compute RGBA pixel diff PNG artifact between expected and actual PNG inputs"),
+        ("golden.update", "Update golden PNG baseline entry (Controller lease required)"),
         ("evidence.artifact.read", "Read base64-encoded bytes of a recorded Evidence Artifact by relativeKey"),
         ("inspect.catalog", "List registered application and framework inspection modules"),
         ("inspect.read", "Read bounded DebugValue summary of a registered module"),
@@ -82,6 +89,14 @@ pub fn mcp_tools_manifest() -> Value {
         ("debug.step_out", "Step out of current paused Hermes frame"),
         ("debug.continue", "Resume execution of paused Hermes VM"),
         ("debug.breakpoints.set", "Set breakpoint bound to active generation"),
+        ("dev.eval", "Execute open target-app JS in development session with configurable budgets and intervention provenance (Controller required)"),
+        ("dev.hook.install", "Install dynamic target JS or lifecycle hook with condition/onMatch capture (Controller required)"),
+        ("dev.hook.remove", "Remove dynamic dev hook and restore original target function wrapper (Controller required)"),
+        ("dev.hook.list", "List active dynamic dev hooks and invocation counts"),
+        ("dev.fake.install", "Install dynamic stateful Fake or scripted response override on dependency port (Controller required)"),
+        ("dev.fake.remove", "Remove stateful Fake override and revoke intervention receipt (Controller required)"),
+        ("debug.sourcemap.load", "Load SourceMap v3 (.map) and sync Solid 2.0 component ownership for source lookup"),
+        ("source.lookup", "Bidirectional lookup between Scene nodeId/publicId and original .jsx source location"),
         ("trace.query", "Query correlated Evidence Store events and spans"),
         ("test_control.fixture.load", "Load scoped D4 Fixture with critical persistence provenance"),
         ("test_control.override.install", "Install D4 DependencyOverride / FaultProfile"),
@@ -140,6 +155,17 @@ pub fn mcp_tools_manifest() -> Value {
         ("app.update.module", "Apply __cavettoHmr eval_source module patch or safely escalate to Full Reload"),
         ("app.update.receipts", "List persisted AppUpdateReceipts"),
         ("app.update.eval_bench", "Measure eval_source micro-latency on current host"),
+        ("runtime.budgets.get", "Read configurable development execution, concurrency, memory, step, and output budgets"),
+        ("runtime.budgets.set", "Update development execution, concurrency, memory, step, and output budgets (Controller required)"),
+        ("operation.batch", "Execute inspectable ordered step batch on shared Runtime without silent retry"),
+        ("job.submit", "Submit background long job (batch or delay_probe) surviving transport timeout and reconnect"),
+        ("job.status", "Inspect background job progress, receipts, and terminal result"),
+        ("job.list", "List active and recent background jobs"),
+        ("job.cancel", "Request cooperative cancellation of background job keeping partial receipts"),
+        ("job.wait", "Wait bounded timeoutMs for job terminal result (returns timedOut without canceling job)"),
+        ("cursor.subscribe", "Subscribe incremental Evidence event cursor across reconnects"),
+        ("cursor.read", "Read incremental event slice after cursor sequence watermark"),
+        ("cursor.unsubscribe", "Unsubscribe and drop Evidence event cursor"),
         ("record.start", "Start Determinism Boundary segment recording"),
         ("record.stop", "Stop active recording, flush segments & SHA-256 digests"),
         ("record.list", "List recorded Determinism Boundary sessions"),
@@ -156,6 +182,22 @@ pub fn mcp_tools_manifest() -> Value {
         ("coverage.report", "Generate project/feature coverage report"),
         ("coverage.gaps", "List prioritized uncovered/partially verified coverage gaps"),
         ("coverage.explain", "Explain verification provenance and evidence_refs for target feature/behavior"),
+        ("ui.inspect_node", "Inspect resolved node boxModel, styles, stateFlags, ancestors, and source location"),
+        ("ui.hit_test_inspect", "Read-only point hit-test inspection returning candidate list without dispatching clicks"),
+        ("capture.annotated", "Capture non-destructive debug overlay PNG artifact with layout bounds and crosshair"),
+        ("diagnostics.query", "Unified correlated diagnostics projection over Evidence Store, Scene, Interventions, and Flight Recorder"),
+        ("perf.record.start", "Start perf step timing sample recording with configurable instrumentation level"),
+        ("perf.snapshot", "Capture current scene/resource/step-percentile PerfSnapshot (T4 kept strictly null)"),
+        ("perf.record.stop", "Stop perf recording and persist summary PerfSnapshot"),
+        ("perf.diff", "Diff baseline vs current PerfSnapshot deltas"),
+        ("flight.configure", "Configure bounded Flight Recorder ring buffer capacity/clear"),
+        ("flight.status", "Inspect Flight Recorder ring usage and drop count"),
+        ("flight.dump", "Persist Flight Recorder ring buffer as JSON Evidence artifact"),
+        ("stress.run", "Execute concurrent multi-worker load/stress/compound-fault workload through shared Runtime (Controller required)"),
+        ("gesture.trajectory", "Dispatch timestamped pointer/swipe/drag/long_press/scroll gesture sequence through real Host input (Controller required)"),
+        ("fuzz.explore", "Run seeded deterministic random action explorer over active UI targets capturing failing trace (Controller required)"),
+        ("replay.shrink", "Minimize failing step sequence via delta-debugging into smallest reproducible regression (Controller required)"),
+        ("platform.matrix", "Report 6-platform L0-L4 capability matrix and honest unsupported flags"),
     ];
     let defs: Vec<Value> = tools
         .into_iter()
@@ -203,7 +245,8 @@ pub fn handle_mcp_jsonrpc(
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let requires_controller = matches!(
                 tool_name,
-                "ui.act"
+                "host.input"
+                    | "framework.invoke"
                     | "ui.trajectory"
                     | "app.reload"
                     | "app.update.validate"
@@ -604,8 +647,51 @@ mod tests {
         fn focused_node(&self) -> Option<u64> { None }
         fn frame_id(&self) -> Option<String> { Some("f1".into()) }
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> { Err("unsupported".into()) }
-        fn dispatch_ui_action(&self, _: Option<&str>, _: Option<[f32; 2]>, _: &str, _: Option<&Value>) -> Result<(u64, String, u64), String> {
-            Ok((2, "f2".into(), 2))
+        fn dispatch_host_input(
+            &self,
+            req: &cavetto_dev_runtime::protocol::HostInputRequest,
+        ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
+            Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+                route: "host_input".into(),
+                requested_target: req.target_id.clone(),
+                resolved_point: req.point.or(Some([10.0, 10.0])),
+                routed_node_id: Some(2),
+                routed_public_id: Some("b1".into()),
+                event_dispatched: true,
+                listener_invoked: true,
+                focus_node_id: Some(2),
+                framework_flushed: true,
+                scene_committed: true,
+                scene_revision: 2,
+                frame_id: Some("f2".into()),
+                frame_changed: true,
+                monotonic_ns: 1_000_000,
+                sequence: 1,
+            })
+        }
+        fn invoke_framework_action(
+            &self,
+            target_id: &str,
+            _action: &str,
+            _value: Option<&Value>,
+        ) -> Result<cavetto_dev_runtime::protocol::HostInputOutcome, String> {
+            Ok(cavetto_dev_runtime::protocol::HostInputOutcome {
+                route: "framework_invoke".into(),
+                requested_target: Some(target_id.to_string()),
+                resolved_point: None,
+                routed_node_id: Some(2),
+                routed_public_id: Some(target_id.to_string()),
+                event_dispatched: false,
+                listener_invoked: true,
+                focus_node_id: Some(2),
+                framework_flushed: true,
+                scene_committed: true,
+                scene_revision: 2,
+                frame_id: Some("f2".into()),
+                frame_changed: true,
+                monotonic_ns: 1_000_000,
+                sequence: 1,
+            })
         }
         fn trigger_hot_reload(&self) -> Result<u64, String> { Ok(1) }
         fn target_descriptor(&self) -> DebugTargetDescriptor {
@@ -625,10 +711,10 @@ mod tests {
         let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
         let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
         let cap = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
-        let rt = Arc::new(DevRuntimeCore::new(
+        let rt = DevRuntimeCore::new(
             SessionState::new("lab", "linux", "demo", "solid", "debug"),
             store, perms, net, cap, Arc::new(DummyHost),
-        ));
+        );
         (dir, rt)
     }
 
@@ -678,7 +764,7 @@ mod tests {
             .unwrap();
         assert_eq!(r403.status().as_u16(), 403);
 
-        // Observer can inspect, but CANNOT perform mutating ui.act
+        // Observer can inspect, but CANNOT perform mutating host.input
         let r_obs = client
             .post(&url)
             .header("Authorization", "Bearer obs-tok")
@@ -695,7 +781,7 @@ mod tests {
         let r_denied = client
             .post(&url)
             .header("Authorization", "Bearer obs-tok")
-            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui.act","arguments":{"targetId":"b1"}}}))
+            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"host.input","arguments":{"targetId":"b1","action":"click"}}}))
             .send()
             .await
             .unwrap()

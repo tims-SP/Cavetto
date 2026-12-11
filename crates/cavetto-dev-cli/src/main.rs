@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ReadyTarget {
@@ -69,7 +69,34 @@ enum Cmd {
     },
     Capabilities,
     Reload,
-    Observe,
+    Observe {
+        #[arg(long)]
+        root_id: Option<String>,
+        #[arg(long)]
+        max_depth: Option<usize>,
+        #[arg(long)]
+        detail: Option<String>,
+        #[arg(long)]
+        offset: Option<usize>,
+        #[arg(long)]
+        limit: Option<usize>,
+        #[arg(long)]
+        since_revision: Option<u64>,
+        #[arg(long)]
+        since_observation_id: Option<String>,
+        #[arg(long)]
+        snapshot_mode: Option<String>,
+    },
+    Diff {
+        #[arg(long)]
+        from_observation_id: Option<String>,
+        #[arg(long)]
+        from_revision: Option<u64>,
+        #[arg(long)]
+        to_observation_id: Option<String>,
+        #[arg(long)]
+        to_revision: Option<u64>,
+    },
     Query {
         #[arg(long)]
         id: Option<String>,
@@ -79,8 +106,31 @@ enum Cmd {
         text: Option<String>,
         #[arg(long)]
         allow_ambiguous: bool,
+        #[arg(long)]
+        root_id: Option<String>,
+        #[arg(long)]
+        max_depth: Option<usize>,
+        #[arg(long)]
+        detail: Option<String>,
+        #[arg(long)]
+        offset: Option<usize>,
+        #[arg(long)]
+        limit: Option<usize>,
     },
     Act {
+        target_id: Option<String>,
+        #[arg(long, default_value = "click")]
+        action: String,
+        #[arg(long)]
+        value: Option<String>,
+        #[arg(long)]
+        point: Option<String>,
+        #[arg(long)]
+        anchor: Option<String>,
+        #[arg(long)]
+        offset: Option<String>,
+    },
+    Invoke {
         target_id: String,
         #[arg(long, default_value = "click")]
         action: String,
@@ -93,13 +143,46 @@ enum Cmd {
         #[arg(long)]
         text: Option<String>,
         #[arg(long)]
+        state: Option<String>,
+        #[arg(long)]
         ready: bool,
+        #[arg(long)]
+        min_scene_revision: Option<u64>,
+        #[arg(long)]
+        after_frame_seq: Option<u64>,
         #[arg(long, default_value_t = 8000)]
         timeout_ms: u64,
     },
     Capture {
+        #[arg(long, default_value = "window")]
+        mode: String, // window | offscreen
+        #[arg(long)]
+        width: Option<u32>,
+        #[arg(long)]
+        height: Option<u32>,
+        #[arg(long)]
+        scale: Option<f32>,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    Golden {
+        sub: String, // compare | diff | update
+        #[arg(long)]
+        entry: Option<String>,
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        #[arg(long)]
+        actual: Option<PathBuf>,
+        #[arg(long)]
+        expected: Option<PathBuf>,
+        #[arg(long)]
+        out_diff: Option<PathBuf>,
+        #[arg(long)]
+        allow_mismatch: bool,
+        #[arg(long, default_value_t = 0)]
+        max_channel_diff: u8,
+        #[arg(long, default_value_t = 0.0)]
+        max_mismatch_ratio: f64,
     },
     Inspect {
         sub: String, // catalog | read | expand | history
@@ -113,11 +196,145 @@ enum Cmd {
         #[arg(long)]
         revision: Option<String>,
     },
+    Dev {
+        sub: String, // eval | hook-install | hook-remove | hook-list | fake-install | fake-remove
+        arg1: Option<String>,
+        arg2: Option<String>,
+        #[arg(long)]
+        target_fn: Option<String>,
+        #[arg(long)]
+        condition: Option<String>,
+        #[arg(long)]
+        handler_js: Option<String>,
+        #[arg(long)]
+        revision: Option<String>,
+    },
+    Source {
+        #[arg(long)]
+        node: Option<u64>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        line: Option<u32>,
+        #[arg(long)]
+        load_map: Option<PathBuf>,
+    },
+    Job {
+        sub: String, // submit | status | list | cancel | wait
+        id: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        idempotency_key: Option<String>,
+        #[arg(long, default_value_t = 5000)]
+        timeout_ms: u64,
+    },
+    Batch {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value_t = true)]
+        stop_on_error: bool,
+    },
+    Budgets {
+        sub: String, // get | set
+        #[arg(long)]
+        max_steps: Option<u64>,
+        #[arg(long)]
+        max_duration_ms: Option<u64>,
+        #[arg(long)]
+        max_output_bytes: Option<u64>,
+        #[arg(long)]
+        max_concurrency: Option<u64>,
+    },
+    Cursor {
+        sub: String, // subscribe | read | unsubscribe
+        id: Option<String>,
+        #[arg(long)]
+        prefix: Option<String>,
+        #[arg(long)]
+        after_seq: Option<u64>,
+        #[arg(long, default_value_t = 50)]
+        limit: u64,
+    },
+    InspectNode {
+        #[arg(long)]
+        node: Option<u64>,
+        #[arg(long)]
+        id: Option<String>,
+    },
+    HitTest {
+        x: f64,
+        y: f64,
+        #[arg(long)]
+        expected: Option<String>,
+    },
+    Diag {
+        #[arg(long)]
+        op: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: u64,
+    },
+    Perf {
+        sub: String, // snapshot | start | stop | diff
+        #[arg(long)]
+        baseline: Option<String>,
+        #[arg(long)]
+        current: Option<String>,
+        #[arg(long)]
+        level: Option<String>,
+    },
+    Flight {
+        sub: String, // status | configure | dump
+        #[arg(long)]
+        capacity: Option<u64>,
+        #[arg(long)]
+        clear: bool,
+    },
+    Stress {
+        #[arg(long, default_value_t = 2)]
+        workers: u64,
+        #[arg(long, default_value_t = 20)]
+        iterations: u64,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    Gesture {
+        kind: String, // tap | long_press | swipe | drag | scroll
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, default_value = "50,40")]
+        start: String,
+        #[arg(long)]
+        end: Option<String>,
+        #[arg(long, default_value_t = 4)]
+        steps: usize,
+    },
+    Fuzz {
+        #[arg(long, default_value_t = 1337)]
+        seed: u64,
+        #[arg(long, default_value_t = 20)]
+        steps: u64,
+    },
+    Shrink {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        failure_code: Option<String>,
+    },
+    Matrix,
     Trace {
         #[arg(long)]
         op: Option<String>,
         #[arg(long)]
         event: Option<String>,
+        #[arg(long)]
+        after_seq: Option<u64>,
+        #[arg(long)]
+        level: Option<String>,
+        #[arg(long)]
+        limit: Option<u64>,
     },
     Cap {
         sub: String, // list | grant | revoke | invoke
@@ -421,20 +638,33 @@ fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
 }
 
 fn main() {
-    let cli = Cli::parse();
-    match run(&cli) {
-        Ok(val) => {
-            if !matches!(cli.cmd, Cmd::McpStdio) {
-                println!("{}", serde_json::to_string_pretty(&val).unwrap());
+    let builder = std::thread::Builder::new()
+        .name("cavetto-dev-cli".to_string())
+        .stack_size(8 * 1024 * 1024);
+    let handle = builder
+        .spawn(|| {
+            let cli = Cli::parse();
+            match run(&cli) {
+                Ok(val) => {
+                    if !matches!(cli.cmd, Cmd::McpStdio) {
+                        println!("{}", serde_json::to_string_pretty(&val).unwrap());
+                    }
+                    if val.get("ok").and_then(Value::as_bool) == Some(false) {
+                        2
+                    } else {
+                        0
+                    }
+                }
+                Err(err) => {
+                    eprintln!("cavetto-dev error: {err}");
+                    1
+                }
             }
-            if val.get("ok").and_then(Value::as_bool) == Some(false) {
-                std::process::exit(2);
-            }
-        }
-        Err(err) => {
-            eprintln!("cavetto-dev error: {err}");
-            std::process::exit(1);
-        }
+        })
+        .expect("spawn cavetto-dev-cli thread");
+    let code = handle.join().unwrap_or(1);
+    if code != 0 {
+        std::process::exit(code);
     }
 }
 
@@ -487,12 +717,54 @@ fn run(cli: &Cli) -> Result<Value, String> {
             other => Err(format!("unknown app subcommand '{other}'")),
         },
         Cmd::Reload => rpc(cli, "app.reload", json!({})),
-        Cmd::Observe => rpc(cli, "ui.observe", json!({})),
+        Cmd::Observe {
+            root_id,
+            max_depth,
+            detail,
+            offset,
+            limit,
+            since_revision,
+            since_observation_id,
+            snapshot_mode,
+        } => rpc(
+            cli,
+            "ui.observe",
+            json!({
+                "rootId": root_id,
+                "maxDepth": max_depth,
+                "detail": detail,
+                "offset": offset,
+                "limit": limit,
+                "sinceRevision": since_revision,
+                "sinceObservationId": since_observation_id,
+                "snapshotMode": snapshot_mode
+            }),
+        ),
+        Cmd::Diff {
+            from_observation_id,
+            from_revision,
+            to_observation_id,
+            to_revision,
+        } => rpc(
+            cli,
+            "ui.diff",
+            json!({
+                "fromObservationId": from_observation_id,
+                "fromRevision": from_revision,
+                "toObservationId": to_observation_id,
+                "toRevision": to_revision
+            }),
+        ),
         Cmd::Query {
             id,
             role,
             text,
             allow_ambiguous,
+            root_id,
+            max_depth,
+            detail,
+            offset,
+            limit,
         } => rpc(
             cli,
             "ui.query",
@@ -500,10 +772,54 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "id": id,
                 "role": role,
                 "text": text,
-                "allow_ambiguous": allow_ambiguous
+                "allow_ambiguous": allow_ambiguous,
+                "rootId": root_id,
+                "maxDepth": max_depth,
+                "detail": detail,
+                "offset": offset,
+                "limit": limit
             }),
         ),
         Cmd::Act {
+            target_id,
+            action,
+            value,
+            point,
+            anchor,
+            offset,
+        } => {
+            let val = value
+                .as_deref()
+                .map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!(v)));
+            let parse_pair = |raw: &str, flag: &str| -> Result<[f32; 2], String> {
+                let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+                if parts.len() != 2 {
+                    return Err(format!("invalid --{flag} '{raw}', expected x,y"));
+                }
+                let x = parts[0]
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid --{flag} x '{}'", parts[0]))?;
+                let y = parts[1]
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid --{flag} y '{}'", parts[1]))?;
+                Ok([x, y])
+            };
+            let pt = point.as_deref().map(|p| parse_pair(p, "point")).transpose()?;
+            let off = offset.as_deref().map(|o| parse_pair(o, "offset")).transpose()?;
+            rpc(
+                cli,
+                "host.input",
+                json!({
+                    "targetId": target_id,
+                    "point": pt,
+                    "anchor": anchor.as_deref().unwrap_or("center"),
+                    "offset": off,
+                    "action": action,
+                    "value": val
+                }),
+            )
+        }
+        Cmd::Invoke {
             target_id,
             action,
             value,
@@ -513,7 +829,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 .map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!(v)));
             rpc(
                 cli,
-                "ui.act",
+                "framework.invoke",
                 json!({
                     "targetId": target_id,
                     "action": action,
@@ -524,77 +840,75 @@ fn run(cli: &Cli) -> Result<Value, String> {
         Cmd::Wait {
             id,
             text,
+            state,
             ready,
+            min_scene_revision,
+            after_frame_seq,
             timeout_ms,
         } => {
-            let start = Instant::now();
-            if *ready {
-                loop {
-                    if let Ok(obs) = rpc(cli, "ui.observe", json!({})) {
-                        let rev = obs["data"]["sceneRevision"].as_u64().unwrap_or(0);
-                        let nodes = obs["data"]["nodeCount"].as_u64().unwrap_or(0);
-                        if obs.get("ok").and_then(Value::as_bool) == Some(true) && rev >= 1 && nodes >= 1 {
-                            if let Some(target_id) = id.as_deref() {
-                                if let Ok(q) = rpc(cli, "ui.query", json!({ "id": target_id, "allow_ambiguous": true })) {
-                                    if let Some(el) = q["data"]["matches"].as_array().and_then(|a| a.first()) {
-                                        if el["bounds"]["width"].as_f64().unwrap_or(0.0) > 0.0 {
-                                            return Ok(json!({
-                                                "ok": true,
-                                                "ready": true,
-                                                "sceneRevision": rev,
-                                                "nodeCount": nodes,
-                                                "matched": el
-                                            }));
-                                        }
-                                    }
-                                }
-                            } else {
-                                return Ok(json!({
-                                    "ok": true,
-                                    "ready": true,
-                                    "sceneRevision": rev,
-                                    "nodeCount": nodes
-                                }));
-                            }
-                        }
-                    }
-                    if start.elapsed() >= Duration::from_millis(*timeout_ms) {
-                        return Err(format!("wait --ready timed out after {timeout_ms}ms"));
-                    }
-                    std::thread::sleep(Duration::from_millis(80));
-                }
+            if !*ready && id.is_none() && min_scene_revision.is_none() && after_frame_seq.is_none() {
+                return Err("wait requires --id <ID>, --ready, --min-scene-revision, or --after-frame-seq".to_string());
             }
-            let target_id = id
-                .as_deref()
-                .ok_or_else(|| "wait requires --id <ID> or --ready".to_string())?;
-            loop {
-                if let Ok(q) = rpc(cli, "ui.query", json!({ "id": target_id, "allow_ambiguous": true })) {
-                    let matched = q["data"]["matches"]
-                        .as_array()
-                        .and_then(|arr| arr.first())
-                        .cloned();
-                    if let Some(el) = matched {
-                        let ok = match text {
-                            Some(want) => {
-                                let name_hit = el["name"].as_str().is_some_and(|n| n.contains(want));
-                                let val_hit = el["value"].as_str().is_some_and(|v| v.contains(want));
-                                name_hit || val_hit
-                            }
-                            None => true,
-                        };
-                        if ok {
-                            break Ok(json!({ "ok": true, "matched": el }));
-                        }
-                    }
-                }
-                if start.elapsed() >= Duration::from_millis(*timeout_ms) {
-                    break Err(format!("wait timed out after {timeout_ms}ms for id='{target_id}'"));
-                }
-                std::thread::sleep(Duration::from_millis(50));
+            let res = rpc(
+                cli,
+                "ui.wait",
+                json!({
+                    "id": id,
+                    "text": text,
+                    "state": state,
+                    "ready": *ready,
+                    "minSceneRevision": min_scene_revision,
+                    "afterFrameSeq": after_frame_seq,
+                    "timeoutMs": timeout_ms,
+                }),
+            )?;
+            if res.get("ok").and_then(Value::as_bool) == Some(true) {
+                Ok(json!({
+                    "ok": true,
+                    "ready": res["data"]["ready"],
+                    "sceneRevision": res["data"]["sceneRevision"],
+                    "nodeCount": res["data"]["nodeCount"],
+                    "matched": res["data"]["matched"],
+                    "data": res["data"],
+                }))
+            } else {
+                let msg = res["error"]["message"]
+                    .as_str()
+                    .unwrap_or("wait timed out")
+                    .to_string();
+                Err(msg)
             }
         }
-        Cmd::Capture { out } => {
-            let mut res = rpc(cli, "ui.capture_frame", json!({}))?;
+        Cmd::Capture {
+            mode,
+            width,
+            height,
+            scale,
+            out,
+        } => {
+            let mut res = if mode == "offscreen" || mode == "render" {
+                rpc(
+                    cli,
+                    "capture.render",
+                    json!({
+                        "width": width,
+                        "height": height,
+                        "scaleFactor": scale,
+                    }),
+                )?
+            } else if mode == "annotated" {
+                rpc(
+                    cli,
+                    "capture.annotated",
+                    json!({
+                        "width": width,
+                        "height": height,
+                        "scaleFactor": scale,
+                    }),
+                )?
+            } else {
+                rpc(cli, "ui.capture_frame", json!({}))?
+            };
             if let Some(p) = out {
                 if let Some(rel_key) = res["data"]["artifact"]["relative_key"].as_str() {
                     let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
@@ -617,6 +931,66 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
             Ok(res)
         }
+        Cmd::Golden {
+            sub,
+            entry,
+            manifest,
+            actual,
+            expected,
+            out_diff,
+            allow_mismatch,
+            max_channel_diff,
+            max_mismatch_ratio,
+        } => {
+            let res = match sub.as_str() {
+                "compare" => rpc(
+                    cli,
+                    "golden.compare",
+                    json!({
+                        "manifestPath": manifest.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "entryName": entry,
+                        "actualPath": actual.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "allowMismatch": *allow_mismatch,
+                    }),
+                )?,
+                "diff" => rpc(
+                    cli,
+                    "golden.diff",
+                    json!({
+                        "expectedPath": expected.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "actualPath": actual.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "maxChannelDiff": *max_channel_diff,
+                        "maxMismatchRatio": *max_mismatch_ratio,
+                    }),
+                )?,
+                "update" => rpc(
+                    cli,
+                    "golden.update",
+                    json!({
+                        "manifestPath": manifest.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                        "entryName": entry,
+                        "actualPath": actual.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                    }),
+                )?,
+                other => return Err(format!("unknown golden subcommand '{other}' (expected compare|diff|update)")),
+            };
+            if let Some(p) = out_diff {
+                if let Some(rel_key) = res["data"]["diffArtifact"]["relative_key"].as_str() {
+                    let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
+                    if let Some(b64) = read_res["data"]["bytesBase64"].as_str() {
+                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                            if let Some(parent) = p.parent() {
+                                if !parent.as_os_str().is_empty() {
+                                    let _ = fs::create_dir_all(parent);
+                                }
+                            }
+                            fs::write(p, &bytes).map_err(|e| format!("write diff PNG '{}': {e}", p.display()))?;
+                        }
+                    }
+                }
+            }
+            Ok(res)
+        }
         Cmd::Inspect { sub, target } => match sub.as_str() {
             "catalog" => rpc(&cli, "inspect.catalog", json!({})),
             "read" => rpc(&cli, "inspect.read", json!({ "moduleId": target })),
@@ -624,6 +998,257 @@ fn run(cli: &Cli) -> Result<Value, String> {
             "history" => rpc(&cli, "inspect.history", json!({ "moduleId": target })),
             other => Err(format!("unknown inspect subcommand '{other}'")),
         },
+        Cmd::Dev {
+            sub,
+            arg1,
+            arg2,
+            target_fn,
+            condition,
+            handler_js,
+            revision,
+        } => match sub.as_str() {
+            "eval" => rpc(
+                &cli,
+                "dev.eval",
+                json!({
+                    "source": arg1.as_deref().unwrap_or(""),
+                    "expectedCodeRevision": revision,
+                }),
+            ),
+            "hook-list" => rpc(&cli, "dev.hook.list", json!({})),
+            "hook-install" => rpc(
+                &cli,
+                "dev.hook.install",
+                json!({
+                    "hookId": arg1,
+                    "targetFn": target_fn,
+                    "conditionExpr": condition,
+                    "onMatchJs": arg2,
+                }),
+            ),
+            "hook-remove" => rpc(&cli, "dev.hook.remove", json!({ "hookId": arg1 })),
+            "fake-install" => rpc(
+                &cli,
+                "dev.fake.install",
+                json!({
+                    "portId": arg1,
+                    "overrideId": arg2,
+                    "handlerJs": handler_js,
+                }),
+            ),
+            "fake-remove" => rpc(&cli, "dev.fake.remove", json!({ "overrideId": arg1 })),
+            other => Err(format!("unknown dev subcommand '{other}'")),
+        },
+        Cmd::Source {
+            node,
+            id,
+            file,
+            line,
+            load_map,
+        } => {
+            if let Some(mp) = load_map {
+                rpc(
+                    &cli,
+                    "debug.sourcemap.load",
+                    json!({ "mapPath": mp.to_string_lossy().into_owned() }),
+                )
+            } else {
+                rpc(
+                    &cli,
+                    "source.lookup",
+                    json!({
+                        "nodeId": node,
+                        "publicId": id,
+                        "sourceFile": file,
+                        "line": line,
+                    }),
+                )
+            }
+        }
+        Cmd::Job {
+            sub,
+            id,
+            file,
+            idempotency_key,
+            timeout_ms,
+        } => match sub.as_str() {
+            "list" => rpc(&cli, "job.list", json!({})),
+            "status" => rpc(&cli, "job.status", json!({ "jobId": id })),
+            "cancel" => rpc(&cli, "job.cancel", json!({ "jobId": id })),
+            "wait" => rpc(&cli, "job.wait", json!({ "jobId": id, "timeoutMs": timeout_ms })),
+            "submit" => {
+                let path = file.as_ref().ok_or("job submit requires --file <JSON>")?;
+                let txt = fs::read_to_string(path).map_err(|e| format!("read '{}': {e}", path.display()))?;
+                let mut val: Value = serde_json::from_str(&txt).map_err(|e| format!("parse '{}': {e}", path.display()))?;
+                if let (Some(k), Some(obj)) = (idempotency_key, val.as_object_mut()) {
+                    obj.insert("idempotencyKey".into(), json!(k));
+                }
+                rpc(&cli, "job.submit", val)
+            }
+            other => Err(format!("unknown job subcommand '{other}'")),
+        },
+        Cmd::Batch { file, stop_on_error } => {
+            let txt = fs::read_to_string(file).map_err(|e| format!("read '{}': {e}", file.display()))?;
+            let mut val: Value = serde_json::from_str(&txt).map_err(|e| format!("parse '{}': {e}", file.display()))?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.entry("stopOnError").or_insert_with(|| json!(*stop_on_error));
+            }
+            rpc(&cli, "operation.batch", val)
+        }
+        Cmd::Budgets {
+            sub,
+            max_steps,
+            max_duration_ms,
+            max_output_bytes,
+            max_concurrency,
+        } => match sub.as_str() {
+            "get" => rpc(&cli, "runtime.budgets.get", json!({})),
+            "set" => rpc(
+                &cli,
+                "runtime.budgets.set",
+                json!({
+                    "maxSteps": max_steps,
+                    "maxDurationMs": max_duration_ms,
+                    "maxOutputBytes": max_output_bytes,
+                    "maxConcurrency": max_concurrency,
+                }),
+            ),
+            other => Err(format!("unknown budgets subcommand '{other}'")),
+        },
+        Cmd::Cursor {
+            sub,
+            id,
+            prefix,
+            after_seq,
+            limit,
+        } => match sub.as_str() {
+            "subscribe" => rpc(
+                &cli,
+                "cursor.subscribe",
+                json!({
+                    "eventNamePrefix": prefix,
+                    "afterSeq": after_seq,
+                }),
+            ),
+            "read" => rpc(
+                &cli,
+                "cursor.read",
+                json!({
+                    "cursorId": id,
+                    "afterSeq": after_seq,
+                    "limit": limit,
+                }),
+            ),
+            "unsubscribe" => rpc(&cli, "cursor.unsubscribe", json!({ "cursorId": id })),
+            other => Err(format!("unknown cursor subcommand '{other}'")),
+        },
+        Cmd::InspectNode { node, id } => rpc(
+            &cli,
+            "ui.inspect_node",
+            json!({ "nodeId": node, "publicId": id }),
+        ),
+        Cmd::HitTest { x, y, expected } => rpc(
+            &cli,
+            "ui.hit_test_inspect",
+            json!({ "x": x, "y": y, "expectedTargetId": expected }),
+        ),
+        Cmd::Diag { op, limit } => rpc(
+            &cli,
+            "diagnostics.query",
+            json!({ "operationId": op, "limit": limit }),
+        ),
+        Cmd::Perf {
+            sub,
+            baseline,
+            current,
+            level,
+        } => match sub.as_str() {
+            "snapshot" => rpc(&cli, "perf.snapshot", json!({})),
+            "start" => rpc(&cli, "perf.record.start", json!({ "level": level })),
+            "stop" => rpc(&cli, "perf.record.stop", json!({})),
+            "diff" => rpc(
+                &cli,
+                "perf.diff",
+                json!({ "baselineId": baseline, "currentId": current }),
+            ),
+            other => Err(format!("unknown perf subcommand '{other}'")),
+        },
+        Cmd::Flight {
+            sub,
+            capacity,
+            clear,
+        } => match sub.as_str() {
+            "status" => rpc(&cli, "flight.status", json!({})),
+            "configure" => rpc(
+                &cli,
+                "flight.configure",
+                json!({ "capacity": capacity, "clear": clear }),
+            ),
+            "dump" => rpc(&cli, "flight.dump", json!({})),
+            other => Err(format!("unknown flight subcommand '{other}'")),
+        },
+        Cmd::Stress {
+            workers,
+            iterations,
+            file,
+        } => {
+            let mut body = if let Some(p) = file {
+                let txt = fs::read_to_string(p).map_err(|e| format!("read '{}': {e}", p.display()))?;
+                serde_json::from_str::<Value>(&txt).map_err(|e| format!("parse '{}': {e}", p.display()))?
+            } else {
+                json!({})
+            };
+            if let Some(obj) = body.as_object_mut() {
+                obj.entry("workers").or_insert_with(|| json!(*workers));
+                obj.entry("iterations").or_insert_with(|| json!(*iterations));
+            }
+            rpc(&cli, "stress.run", body)
+        }
+        Cmd::Gesture {
+            kind,
+            id,
+            start,
+            end,
+            steps,
+        } => {
+            let parse_xy = |raw: &str| -> Result<[f32; 2], String> {
+                let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+                if parts.len() != 2 {
+                    return Err(format!("invalid point '{raw}', expected x,y"));
+                }
+                Ok([
+                    parts[0].parse::<f32>().map_err(|_| format!("bad x '{}'", parts[0]))?,
+                    parts[1].parse::<f32>().map_err(|_| format!("bad y '{}'", parts[1]))?,
+                ])
+            };
+            let s_pt = parse_xy(start)?;
+            let e_pt = end.as_deref().map(parse_xy).transpose()?;
+            rpc(
+                &cli,
+                "gesture.trajectory",
+                json!({
+                    "kind": kind,
+                    "target_id": id,
+                    "start": s_pt,
+                    "end": e_pt,
+                    "steps": steps,
+                }),
+            )
+        }
+        Cmd::Fuzz { seed, steps } => rpc(
+            &cli,
+            "fuzz.explore",
+            json!({ "seed": seed, "steps": steps }),
+        ),
+        Cmd::Shrink { file, failure_code } => {
+            let txt = fs::read_to_string(file).map_err(|e| format!("read '{}': {e}", file.display()))?;
+            let mut body: Value = serde_json::from_str(&txt).map_err(|e| format!("parse '{}': {e}", file.display()))?;
+            if let (Some(fc), Some(obj)) = (failure_code, body.as_object_mut()) {
+                obj.insert("failureCode".into(), json!(fc));
+            }
+            rpc(&cli, "replay.shrink", body)
+        }
+        Cmd::Matrix => rpc(&cli, "platform.matrix", json!({})),
         Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
             "targets" => rpc(&cli, "debug.targets.list", json!({})),
             "pause" => rpc(&cli, "debug.pause", json!({})),
@@ -652,7 +1277,23 @@ fn run(cli: &Cli) -> Result<Value, String> {
             ),
             other => Err(format!("unknown debug subcommand '{other}'")),
         },
-        Cmd::Trace { op, event } => rpc(&cli, "trace.query", json!({ "operationId": op, "eventName": event })),
+        Cmd::Trace {
+            op,
+            event,
+            after_seq,
+            level,
+            limit,
+        } => rpc(
+            &cli,
+            "trace.query",
+            json!({
+                "operationId": op,
+                "eventName": event,
+                "afterSeq": after_seq,
+                "level": level,
+                "limit": limit
+            }),
+        ),
         Cmd::Cap {
             sub,
             id,
@@ -728,11 +1369,25 @@ fn run(cli: &Cli) -> Result<Value, String> {
             other => Err(format!("unknown intervention subcommand '{other}'")),
         },
         Cmd::Test { sub, arg1, arg2, arg3, status } => match sub.as_str() {
-            "start" => rpc(&cli, "test.start", json!({ "suiteName": arg1, "testName": arg2 })),
+            "start" => rpc(&cli, "test.start", json!({ "suiteId": arg1, "testName": arg2 })),
             "attempt" => rpc(&cli, "test.attempt", json!({ "runId": arg1 })),
-            "step-begin" => rpc(&cli, "test.step_begin", json!({ "runId": arg1, "attemptId": arg2, "name": arg3 })),
-            "step-end" => rpc(&cli, "test.step_end", json!({ "stepId": arg1, "status": status.as_deref().unwrap_or("passed") })),
-            "finish" => rpc(&cli, "test.finish", json!({ "runId": arg1, "status": status.as_deref().unwrap_or("passed") })),
+            "step-begin" => rpc(&cli, "test.step_begin", json!({ "runId": arg1, "label": arg2, "attemptId": arg3 })),
+            "step-end" => {
+                let passed = match status.as_deref() {
+                    Some("passed") | Some("true") | None => true,
+                    Some("failed") | Some("false") => false,
+                    Some(other) => return Err(format!("invalid test step-end status '{other}' (expected passed|failed)")),
+                };
+                rpc(&cli, "test.step_end", json!({ "runId": arg1, "stepId": arg2, "passed": passed }))
+            }
+            "finish" => {
+                let passed = match status.as_deref() {
+                    Some("passed") | Some("true") | None => true,
+                    Some("failed") | Some("false") => false,
+                    Some(other) => return Err(format!("invalid test finish status '{other}' (expected passed|failed)")),
+                };
+                rpc(&cli, "test.finish", json!({ "runId": arg1, "passed": passed }))
+            }
             "pause" => rpc(&cli, "test.pause", json!({ "runId": arg1 })),
             "resume" => rpc(&cli, "test.resume", json!({ "runId": arg1 })),
             "abort" => rpc(&cli, "test.abort", json!({ "runId": arg1 })),

@@ -6983,12 +6983,33 @@ pub mod compositor_tests {
     return True
 
 
+def patch_wgpu_context_headless(path: Path) -> bool:
+    if not path.exists():
+        return False
+    src = path.read_text(encoding="utf-8")
+    if "cavetto_headless_backends_v1" in src:
+        return False
+    old = "        let instance = Self::instance(None);"
+    new = """        // cavetto_headless_backends_v1: allow DX12 (Windows WARP), Metal (macOS), and Vulkan/GL (Linux) in headless rendering.
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY | wgpu::Backends::GL,
+            flags: wgpu::InstanceFlags::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            display: None,
+        });"""
+    src = replace_once(src, old, new, "wgpu_context.rs create_headless instance")
+    path.write_text(src, encoding="utf-8")
+    return True
+
+
 def patch_zed_compositor(zed_root: Path) -> bool:
     changed = False
     changed |= patch_gpui_scene(zed_root / "crates" / "gpui" / "src" / "scene.rs")
     changed |= patch_gpui_window(zed_root / "crates" / "gpui" / "src" / "window.rs")
     changed |= patch_wgsl_shaders(zed_root / "crates" / "gpui_wgpu" / "src" / "shaders.wgsl")
     changed |= patch_wgpu_renderer(zed_root / "crates" / "gpui_wgpu" / "src" / "wgpu_renderer.rs")
+    changed |= patch_wgpu_context_headless(zed_root / "crates" / "gpui_wgpu" / "src" / "wgpu_context.rs")
     changed |= patch_windows_build_rs(zed_root / "crates" / "gpui_windows" / "build.rs")
     changed |= patch_hlsl_shaders(zed_root / "crates" / "gpui_windows" / "src" / "shaders.hlsl")
     changed |= patch_directx_renderer(zed_root / "crates" / "gpui_windows" / "src" / "directx_renderer.rs")

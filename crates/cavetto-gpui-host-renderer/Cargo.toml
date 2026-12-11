@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[features]
+default = []
+headless-capture = ["gpui/test-support", "gpui_wgpu/test-support", "dep:gpui_wgpu", "dep:image"]
+
 [dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
 cavetto-motion = { path = "../cavetto-motion" }
@@ -18,6 +22,8 @@ base64 = "0.22"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["font-kit"] }
+gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["x11", "wayland"] }
@@ -25,6 +31,7 @@ gpui = { path = "../../.zed-source/crates/gpui", default-features = false, featu
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", features = ["test-support"] }
 gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu", features = ["test-support"] }
+cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }
 anyhow = "1"
 image = "0.25"
 

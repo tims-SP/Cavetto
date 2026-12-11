@@ -85,6 +85,47 @@
       "type": "string",
       "format": "date-time"
     },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "stepIndex",
+          "action",
+          "status"
+        ],
+        "properties": {
+          "stepIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "point": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "failed",
+              "unsupported"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "evidence": {
       "$ref": "./evidence-status.schema.json"
     }
@@ -103,6 +144,15 @@
       },
       "then": {
         "properties": {
+          "steps": {
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "completed"
+                }
+              }
+            }
+          },
           "assertions": {
             "items": {
               "properties": {

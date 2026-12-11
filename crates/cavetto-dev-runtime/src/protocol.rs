@@ -23,6 +23,110 @@ fn default_principal() -> String {
     "local-dev".to_string()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InputAnchor {
+    #[default]
+    Center,
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostInputRequest {
+    #[serde(rename = "targetId", default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub point: Option<[f32; 2]>,
+    #[serde(default)]
+    pub anchor: InputAnchor,
+    #[serde(default)]
+    pub offset: Option<[f32; 2]>,
+    pub action: String,
+    #[serde(default)]
+    pub value: Option<Value>,
+    #[serde(rename = "clickCount", default)]
+    pub click_count: Option<usize>,
+    #[serde(default)]
+    pub modifiers: Option<Value>,
+    #[serde(rename = "scrollDelta", default)]
+    pub scroll_delta: Option<[f32; 2]>,
+    #[serde(rename = "allowAmbiguous", default)]
+    pub allow_ambiguous: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostInputOutcome {
+    pub route: String, // "host_input" | "framework_invoke"
+    #[serde(rename = "requestedTarget")]
+    pub requested_target: Option<String>,
+    #[serde(rename = "resolvedPoint")]
+    pub resolved_point: Option<[f32; 2]>,
+    #[serde(rename = "routedNodeId")]
+    pub routed_node_id: Option<u64>,
+    #[serde(rename = "routedPublicId")]
+    pub routed_public_id: Option<String>,
+    #[serde(rename = "eventDispatched")]
+    pub event_dispatched: bool,
+    #[serde(rename = "listenerInvoked")]
+    pub listener_invoked: bool,
+    #[serde(rename = "focusNodeId")]
+    pub focus_node_id: Option<u64>,
+    #[serde(rename = "frameworkFlushed")]
+    pub framework_flushed: bool,
+    #[serde(rename = "sceneCommitted")]
+    pub scene_committed: bool,
+    #[serde(rename = "sceneRevision")]
+    pub scene_revision: u64,
+    #[serde(rename = "frameId")]
+    pub frame_id: Option<String>,
+    #[serde(rename = "frameChanged")]
+    pub frame_changed: bool,
+    #[serde(rename = "monotonicNs")]
+    pub monotonic_ns: u64,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WaitCondition {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>, // "exists" | "absent" | "enabled" | "disabled"
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(rename = "minSceneRevision", default)]
+    pub min_scene_revision: Option<u64>,
+    #[serde(rename = "afterFrameSeq", default)]
+    pub after_frame_seq: Option<u64>,
+    #[serde(rename = "operationId", default)]
+    pub operation_id: Option<String>,
+    #[serde(rename = "timeoutMs", default)]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CoherentHostSnapshot {
+    pub logical_scene: cavetto_scene_mutation::Scene,
+    pub rendered_scene: cavetto_scene_mutation::Scene,
+    pub bounds: std::collections::BTreeMap<u64, cavetto_scene_mutation::contract::BoundsRect>,
+    pub focused_node: Option<u64>,
+    pub window_id: String,
+    pub logical_scene_revision: u64,
+    pub rendered_scene_revision: u64,
+    pub frame_seq: u64,
+    pub frame_id: Option<String>,
+    pub bounds_consistent: bool,
+}
+
 /// Abstracts host interaction routing so `DevRuntimeCore` drives either a live
 /// GPUI Window + Hermes VM bridge OR headless unit test harness cleanly (`P9` kernel trait).
 pub trait HostDriver: Send + Sync {
@@ -30,19 +134,63 @@ pub trait HostDriver: Send + Sync {
     fn layout_bounds(&self) -> std::collections::BTreeMap<u64, cavetto_scene_mutation::contract::BoundsRect>;
     fn focused_node(&self) -> Option<u64>;
     fn frame_id(&self) -> Option<String>;
+    fn coherent_observation(&self) -> CoherentHostSnapshot {
+        let logical_scene = self.snapshot_scene();
+        let bounds = self.layout_bounds();
+        let focused_node = self.focused_node();
+        let frame_id = self.frame_id();
+        let frame_seq = frame_id
+            .as_deref()
+            .and_then(|s| s.rsplit('-').next())
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        let logical_rev = logical_scene.revision();
+        let bounds_consistent = logical_rev == 0 || !bounds.is_empty();
+        CoherentHostSnapshot {
+            rendered_scene: logical_scene.clone(),
+            logical_scene,
+            bounds,
+            focused_node,
+            window_id: "main-window".to_string(),
+            logical_scene_revision: logical_rev,
+            rendered_scene_revision: logical_rev,
+            frame_seq,
+            frame_id,
+            bounds_consistent,
+        }
+    }
     fn capture_frame_png(&self) -> Result<Vec<u8>, String>;
-    fn dispatch_ui_action(
+    fn capture_render_png(
         &self,
-        target_id: Option<&str>,
-        point: Option<[f32; 2]>,
-        action: &str,
-        value: Option<&Value>,
-    ) -> Result<(u64, String, u64), String>;
+        _width: Option<u32>,
+        _height: Option<u32>,
+        _scale_factor: Option<f32>,
+    ) -> Result<Vec<u8>, String> {
+        Err("UNSUPPORTED_CAPABILITY: capture.render offscreen GPU readback is not implemented by this host".into())
+    }
+    fn gpu_renderer_name(&self) -> String {
+        format!("{}-host", std::env::consts::OS)
+    }
+    fn dispatch_host_input(&self, _req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+        Err("UNSUPPORTED_CAPABILITY: host.input is not implemented by this host".into())
+    }
+    fn invoke_framework_action(
+        &self,
+        _target_id: &str,
+        _action: &str,
+        _value: Option<&Value>,
+    ) -> Result<HostInputOutcome, String> {
+        Err("UNSUPPORTED_CAPABILITY: framework.invoke is not implemented by this host".into())
+    }
+    fn wait_for_host_change(&self, max_wait: std::time::Duration) -> bool {
+        std::thread::sleep(max_wait.min(std::time::Duration::from_millis(20)));
+        false
+    }
     fn trigger_hot_reload(&self) -> Result<u64, String>;
     fn target_descriptor(&self) -> crate::debugger::DebugTargetDescriptor;
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String>;
     fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {
-        Ok(())
+        Err("UNSUPPORTED_CAPABILITY: debug.breakpoints.set is not implemented by this host".into())
     }
     fn poll_active_pause_frames(&self) -> Option<(String, Vec<Value>)> {
         None
@@ -84,17 +232,17 @@ pub trait HostDriver: Send + Sync {
     fn read_provider_fields(&self, _provider_id: Option<&str>) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: provider readback is not bridged on this host".into())
     }
-    fn dispatch_state_edit(&self, _provider_id: &str, _field: &str, value: &Value) -> Result<Value, String> {
-        Ok(value.clone())
+    fn dispatch_state_edit(&self, _provider_id: &str, _field: &str, _value: &Value) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: state.edit is not implemented by this host".into())
     }
     fn dispatch_store_action(&self, _store_id: &str, _action: &Value) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: state.dispatch is not implemented by this host".into())
     }
     fn install_host_override(&self, _kind: &str, _config: &Value) -> Result<Value, String> {
-        Ok(json_ack())
+        Err("UNSUPPORTED_CAPABILITY: host overrides are not implemented by this host".into())
     }
     fn remove_host_override(&self, _id: &str) -> Result<(), String> {
-        Ok(())
+        Err("UNSUPPORTED_CAPABILITY: host override removal is not implemented by this host".into())
     }
     fn hmr_supported(&self) -> bool {
         false
@@ -110,10 +258,10 @@ pub trait HostDriver: Send + Sync {
     }
     fn open_replay_target(
         &self,
-        manifest: &Value,
+        _manifest: &Value,
         _artifact_bytes: Option<&[u8]>,
     ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
-        Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
+        Err("UNSUPPORTED_CAPABILITY: replay target is not implemented by this host".into())
     }
     fn render_stats(&self) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: render.stats is not implemented by this host".into())
@@ -121,8 +269,4 @@ pub trait HostDriver: Send + Sync {
     fn set_render_blur_override(&self, _algorithm: &str) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: render.set_blur_override is not implemented by this host".into())
     }
-}
-
-fn json_ack() -> Value {
-    serde_json::json!({ "applied": true })
 }

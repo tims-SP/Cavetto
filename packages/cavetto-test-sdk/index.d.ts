@@ -26,7 +26,7 @@ export interface ScenarioSpec {
   scenario_id: string;
   scenario_version: string;
   description: string;
-  lifecycle_policy: "reset_fixture" | "preserve";
+  lifecycle_policy: "reuse_session" | "reset_fixture" | "restart_app" | "clear_persisted_state";
   steps: ScenarioStep[];
   assertions: ScenarioAssertion[];
   required_for_pass?: boolean;
@@ -84,11 +84,15 @@ export declare class CavettoTestSdkClient {
   acquireController(ttlSecs?: number, role?: LeaseRole): Promise<number>;
   status(): Promise<RuntimeResponse>;
   appStatus(): Promise<RuntimeResponse>;
-  observe(): Promise<RuntimeResponse>;
+  observe(opts?: Record<string, unknown>): Promise<RuntimeResponse>;
+  diff(opts?: Record<string, unknown>): Promise<RuntimeResponse>;
   query(criteria: Record<string, unknown>): Promise<RuntimeResponse>;
   act(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse>;
   actTimed(targetId: string, action?: string, value?: unknown): Promise<{ response: RuntimeResponse; rttUs: number }>;
-  waitForId(targetId: string, timeoutMs?: number, pollMs?: number): Promise<RuntimeResponse>;
+  actAt(point: [number, number], action?: string, value?: unknown): Promise<RuntimeResponse>;
+  invoke(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse>;
+  waitFor(cond: Record<string, unknown>): Promise<RuntimeResponse>;
+  waitForId(targetId: string, timeoutMs?: number, state?: string): Promise<RuntimeResponse>;
   reloadApp(): Promise<RuntimeResponse>;
   trace(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
   runScenario(scenario: ScenarioSpec): Promise<RuntimeResponse>;

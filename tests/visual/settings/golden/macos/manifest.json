@@ -1,0 +1,39 @@
+{
+  "schema": "cavetto.golden.manifest.v1",
+  "suite_id": "settings-minimal-v1",
+  "profile": {
+    "os": "macos",
+    "gpu_renderer": "macos-wgpu-headless",
+    "width": 320,
+    "height": 160,
+    "scale_factor": 1.0
+  },
+  "entries": [
+    {
+      "name": "button-card",
+      "png_file": "button-card.png",
+      "max_channel_diff": 2,
+      "max_mismatch_ratio": 0.002,
+      "profile": {
+        "os": "macos",
+        "gpu_renderer": "macos-wgpu-headless",
+        "width": 320,
+        "height": 160,
+        "scale_factor": 1.0
+      }
+    },
+    {
+      "name": "confirm-dialog",
+      "png_file": "confirm-dialog.png",
+      "max_channel_diff": 2,
+      "max_mismatch_ratio": 0.002,
+      "profile": {
+        "os": "macos",
+        "gpu_renderer": "macos-wgpu-headless",
+        "width": 360,
+        "height": 220,
+        "scale_factor": 1.0
+      }
+    }
+  ]
+}

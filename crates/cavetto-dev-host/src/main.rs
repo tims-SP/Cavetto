@@ -89,7 +89,7 @@ fn main() {
                     focus: true,
                     ..Default::default()
                 },
-                move |_, cx| cx.new(|cx| RootHostView::new(shared_w, js_tx_w, wake_rx_w, cx)),
+                move |window, cx| cx.new(|cx| RootHostView::new(shared_w, js_tx_w, wake_rx_w, window, cx)),
             )
             .expect("open GPUI window");
         let _ = wh.update(cx, |_, window, _| {

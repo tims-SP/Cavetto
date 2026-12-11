@@ -49,6 +49,12 @@ pub struct DependencyOverride {
     pub fault: Option<FaultRule>,
     #[serde(default)]
     pub call_count: u64,
+    #[serde(default)]
+    pub handler_js: Option<String>,
+    #[serde(default)]
+    pub fake_state: Value,
+    #[serde(default)]
+    pub scripted_responses: Vec<Value>,
 }
 
 fn default_override_scope() -> String {
@@ -166,7 +172,7 @@ impl TestControlEngine {
             record_kind: RecordKind::Event,
             event_name: event_name.to_string(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", seq),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: Some(Utc::now().to_rfc3339()),
             producer: ProducerInfo {
                 producer_id: "runtime.test_control".into(),
@@ -417,6 +423,57 @@ impl TestControlEngine {
         Some(json!({"hook_id": hook_id, "invocations": inv}))
     }
 
+    pub fn remove_hook(&self, ctx: &ExecutionContext, hook_id: &str) -> Result<bool, String> {
+        let (removed, seq) = {
+            let mut g = self.inner.lock();
+            g.seq += 1;
+            let seq = g.seq;
+            (g.hooks.remove(hook_id).is_some(), seq)
+        };
+        if removed {
+            self.emit_intervention_event(
+                ctx,
+                "test_control.hook.unregistered",
+                InterventionKind::Hook,
+                hook_id,
+                None,
+                "session",
+                &json!({"hook_id": hook_id}),
+                "removed",
+                seq,
+            )?;
+        }
+        Ok(removed)
+    }
+
+    pub fn list_hooks(&self) -> Vec<HookEntry> {
+        self.inner.lock().hooks.values().cloned().collect()
+    }
+
+    pub fn clear_hooks(&self, ctx: &ExecutionContext) -> Vec<String> {
+        let (ids, seq) = {
+            let mut g = self.inner.lock();
+            g.seq += 1;
+            let ids: Vec<String> = g.hooks.keys().cloned().collect();
+            g.hooks.clear();
+            (ids, g.seq)
+        };
+        for (i, id) in ids.iter().enumerate() {
+            let _ = self.emit_intervention_event(
+                ctx,
+                "test_control.hook.unregistered",
+                InterventionKind::Hook,
+                id,
+                None,
+                "generation_reload",
+                &json!({"reason": "app_reload"}),
+                "cleared_on_reload",
+                seq + i as u64,
+            );
+        }
+        ids
+    }
+
     /// Executes a registered dependency port (emitting exactly ONE `dependency_call` Span,
     /// firing `test_control.fault.triggered` only when a fault rule actually matches!).
     pub fn execute_dependency_port<F>(
@@ -481,6 +538,16 @@ impl TestControlEngine {
                         Some(prof_id.clone()),
                         Err(format!("{code}: {msg}")),
                     )
+                } else if !ov.scripted_responses.is_empty() {
+                    let idx = (call_idx.saturating_sub(1) as usize).min(ov.scripted_responses.len() - 1);
+                    (
+                        ov.provider_id.clone(),
+                        ov.provider_kind,
+                        Some(ov.override_id.clone()),
+                        spy_ids,
+                        None,
+                        Ok(ov.scripted_responses[idx].clone()),
+                    )
                 } else if let Some(ref stub) = ov.stub_response {
                     (
                         ov.provider_id.clone(),
@@ -489,6 +556,15 @@ impl TestControlEngine {
                         spy_ids,
                         None,
                         Ok(stub.clone()),
+                    )
+                } else if !ov.fake_state.is_null() {
+                    (
+                        ov.provider_id.clone(),
+                        ov.provider_kind,
+                        Some(ov.override_id.clone()),
+                        spy_ids,
+                        None,
+                        Ok(ov.fake_state.clone()),
                     )
                 } else {
                     (
@@ -519,7 +595,7 @@ impl TestControlEngine {
             record_kind: RecordKind::Span,
             event_name: "span.started".into(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", seq),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: None,
             producer: ProducerInfo {
                 producer_id: "runtime.test_control".into(),
@@ -571,7 +647,7 @@ impl TestControlEngine {
                 record_kind: RecordKind::Event,
                 event_name: "test_control.fault.triggered".into(),
                 payload_version: 1,
-                occurred_at: OccurredAt::now("runtime-mono", seq + 1),
+                occurred_at: OccurredAt::runtime_now(),
                 observed_at_utc: None,
                 producer: ProducerInfo {
                     producer_id: "runtime.test_control".into(),
@@ -614,7 +690,7 @@ impl TestControlEngine {
             record_kind: RecordKind::Span,
             event_name: "span.ended".into(),
             payload_version: 1,
-            occurred_at: OccurredAt::now("runtime-mono", seq + 2),
+            occurred_at: OccurredAt::runtime_now(),
             observed_at_utc: None,
             producer: ProducerInfo {
                 producer_id: "runtime.test_control".into(),

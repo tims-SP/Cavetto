@@ -9,6 +9,7 @@
 #include <hermes/DebuggerAPI.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -18,6 +19,8 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -268,14 +271,71 @@ class GpuiDebugObserver final : public facebook::hermes::debugger::EventObserver
 };
 #endif
 
+struct PendingTimer {
+  uint64_t id = 0;
+  uint64_t seq = 0;
+  std::chrono::steady_clock::time_point due;
+  double interval_ms = 0.0;
+  bool repeat = false;
+  bool cancelled = false;
+  std::shared_ptr<jsi::Function> cb;
+  std::vector<std::shared_ptr<jsi::Value>> args;
+};
+
 struct RuntimeHandle {
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
 #ifdef HERMES_ENABLE_DEBUGGER
   std::unique_ptr<GpuiDebugObserver> debug_observer;
 #endif
+  std::unordered_map<uint64_t, PendingTimer> timers;
+  uint64_t next_timer_id = 1;
+  uint64_t next_timer_seq = 1;
 };
 
-void install_base_runtime_shims(jsi::Runtime &runtime) {
+uint64_t schedule_timer_entry(
+    RuntimeHandle *handle,
+    jsi::Runtime &rt,
+    const jsi::Value *args,
+    size_t count,
+    bool repeat) {
+  if (!handle || count < 1 || !args[0].isObject() || !args[0].asObject(rt).isFunction(rt)) {
+    return 0;
+  }
+  double delay_ms = 0.0;
+  if (count >= 2 && args[1].isNumber()) {
+    delay_ms = args[1].asNumber();
+    if (!(delay_ms >= 0.0)) delay_ms = 0.0;
+  }
+  PendingTimer entry;
+  entry.id = handle->next_timer_id++;
+  entry.seq = handle->next_timer_seq++;
+  auto delay_us = static_cast<int64_t>(delay_ms * 1000.0);
+  entry.due = std::chrono::steady_clock::now() + std::chrono::microseconds(delay_us);
+  entry.interval_ms = delay_ms;
+  entry.repeat = repeat;
+  entry.cancelled = false;
+  entry.cb = std::make_shared<jsi::Function>(args[0].asObject(rt).asFunction(rt));
+  for (size_t i = 2; i < count; ++i) {
+    entry.args.push_back(std::make_shared<jsi::Value>(rt, args[i]));
+  }
+  const uint64_t tid = entry.id;
+  handle->timers.emplace(tid, std::move(entry));
+  return tid;
+}
+
+void cancel_timer_entry(RuntimeHandle *handle, const jsi::Value *args, size_t count) {
+  if (!handle || count < 1 || !args[0].isNumber()) return;
+  const double raw = args[0].asNumber();
+  if (!(raw > 0.0)) return;
+  const uint64_t tid = static_cast<uint64_t>(raw);
+  auto it = handle->timers.find(tid);
+  if (it != handle->timers.end()) {
+    it->second.cancelled = true;
+    handle->timers.erase(it);
+  }
+}
+
+void install_base_runtime_shims(RuntimeHandle *handle, jsi::Runtime &runtime) {
   if (runtime.global().getProperty(runtime, "console").isUndefined()) {
     auto console_obj = jsi::Object(runtime);
     for (const char *m : {"log", "info", "warn", "error", "debug"}) {
@@ -305,24 +365,37 @@ void install_base_runtime_shims(jsi::Runtime &runtime) {
     auto st_name = jsi::PropNameID::forUtf8(runtime, std::string("setTimeout"));
     auto st_fn = jsi::Function::createFromHostFunction(
         runtime, st_name, 1,
-        [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
-          if (count >= 1 && args[0].isObject() && args[0].asObject(rt).isFunction(rt)) {
-            auto promise_ctor = rt.global().getPropertyAsObject(rt, "Promise");
-            auto resolve = promise_ctor.getPropertyAsFunction(rt, "resolve");
-            auto p = resolve.callWithThis(rt, promise_ctor).asObject(rt);
-            auto then_fn = p.getPropertyAsFunction(rt, "then");
-            then_fn.callWithThis(rt, p, args[0]);
-          }
-          return jsi::Value(1);
+        [handle](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          const uint64_t tid = schedule_timer_entry(handle, rt, args, count, false);
+          return jsi::Value(static_cast<double>(tid));
         });
     runtime.global().setProperty(runtime, st_name, std::move(st_fn));
     auto ct_name = jsi::PropNameID::forUtf8(runtime, std::string("clearTimeout"));
     auto ct_fn = jsi::Function::createFromHostFunction(
         runtime, ct_name, 1,
-        [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) -> jsi::Value {
+        [handle](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          cancel_timer_entry(handle, args, count);
           return jsi::Value::undefined();
         });
     runtime.global().setProperty(runtime, ct_name, std::move(ct_fn));
+  }
+  if (runtime.global().getProperty(runtime, "setInterval").isUndefined()) {
+    auto si_name = jsi::PropNameID::forUtf8(runtime, std::string("setInterval"));
+    auto si_fn = jsi::Function::createFromHostFunction(
+        runtime, si_name, 1,
+        [handle](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          const uint64_t tid = schedule_timer_entry(handle, rt, args, count, true);
+          return jsi::Value(static_cast<double>(tid));
+        });
+    runtime.global().setProperty(runtime, si_name, std::move(si_fn));
+    auto ci_name = jsi::PropNameID::forUtf8(runtime, std::string("clearInterval"));
+    auto ci_fn = jsi::Function::createFromHostFunction(
+        runtime, ci_name, 1,
+        [handle](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) -> jsi::Value {
+          cancel_timer_entry(handle, args, count);
+          return jsi::Value::undefined();
+        });
+    runtime.global().setProperty(runtime, ci_name, std::move(ci_fn));
   }
   if (runtime.global().getProperty(runtime, "queueMicrotask").isUndefined()) {
     auto qm_name = jsi::PropNameID::forUtf8(runtime, std::string("queueMicrotask"));
@@ -379,6 +452,8 @@ void *cavetto_hermes_create_with_config(uint32_t init_heap_mb, uint32_t max_heap
 void cavetto_hermes_destroy(void *raw) {
   auto *handle = static_cast<RuntimeHandle *>(raw);
   if (!handle) return;
+  // Release all JSI Function/Value handles before tearing down HermesRuntime.
+  handle->timers.clear();
 #ifdef HERMES_ENABLE_DEBUGGER
   if (handle->debug_observer) {
     handle->debug_observer->shutdown();
@@ -387,6 +462,7 @@ void cavetto_hermes_destroy(void *raw) {
     }
   }
 #endif
+  handle->runtime.reset();
   delete handle;
 }
 
@@ -397,7 +473,7 @@ int cavetto_hermes_install_runtime_shims(void *raw, char **out_error) {
     return 1;
   }
   try {
-    install_base_runtime_shims(*handle->runtime);
+    install_base_runtime_shims(handle, *handle->runtime);
     return 0;
   } catch (const ::hermes::vm::JSOutOfMemoryError &) {
     set_error(out_error, "Hermes out of memory while installing runtime shims");
@@ -477,7 +553,7 @@ int cavetto_hermes_install_mutation_sink(void *raw, MutationCallback callback,
           });
       runtime.global().setProperty(runtime, raf_name, std::move(raf_fn));
     }
-    install_base_runtime_shims(runtime);
+    install_base_runtime_shims(handle, runtime);
 
     return 0;
   } catch (const ::hermes::vm::JSOutOfMemoryError &) {
@@ -843,6 +919,105 @@ int cavetto_hermes_collect_garbage(void *raw, char **out_json, char **out_error)
     }
     return 0;
   } catch (const std::exception &error) {
+    set_error(out_error, error.what());
+    return 1;
+  }
+}
+
+size_t cavetto_hermes_pending_timers_count(void *raw) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (!handle) return 0;
+  return handle->timers.size();
+}
+
+int cavetto_hermes_drain_timers(void *raw, uint64_t max_wait_ms, uint32_t *out_fired, char **out_error) {
+  auto *handle = static_cast<RuntimeHandle *>(raw);
+  if (handle == nullptr || handle->runtime == nullptr) {
+    set_error(out_error, "invalid drain_timers args");
+    return 1;
+  }
+  uint32_t fired = 0;
+  try {
+    jsi::Runtime &rt = *handle->runtime;
+    rt.drainMicrotasks();
+    const auto start = std::chrono::steady_clock::now();
+    const auto deadline = start + std::chrono::milliseconds(max_wait_ms);
+
+    while (!handle->timers.empty()) {
+      const auto now = std::chrono::steady_clock::now();
+      std::vector<uint64_t> due_ids;
+      auto next_due = std::chrono::steady_clock::time_point::max();
+      for (const auto &kv : handle->timers) {
+        if (kv.second.cancelled) continue;
+        if (kv.second.due <= now) {
+          due_ids.push_back(kv.first);
+        } else if (kv.second.due < next_due) {
+          next_due = kv.second.due;
+        }
+      }
+      if (due_ids.empty()) {
+        if (max_wait_ms == 0 || now >= deadline || next_due == std::chrono::steady_clock::time_point::max()) {
+          break;
+        }
+        const auto wake_at = next_due < deadline ? next_due : deadline;
+        std::this_thread::sleep_until(wake_at);
+        continue;
+      }
+      std::sort(due_ids.begin(), due_ids.end(), [handle](uint64_t a, uint64_t b) {
+        const auto &ta = handle->timers.at(a);
+        const auto &tb = handle->timers.at(b);
+        if (ta.due != tb.due) return ta.due < tb.due;
+        return ta.seq < tb.seq;
+      });
+      for (uint64_t tid : due_ids) {
+        auto it = handle->timers.find(tid);
+        if (it == handle->timers.end() || it->second.cancelled) {
+          continue;
+        }
+        auto cb = it->second.cb;
+        auto args_shared = it->second.args;
+        const bool repeat = it->second.repeat;
+        const double interval_ms = it->second.interval_ms;
+        if (repeat) {
+          const double clamped = interval_ms >= 1.0 ? interval_ms : 1.0;
+          it->second.due = std::chrono::steady_clock::now() +
+                           std::chrono::microseconds(static_cast<int64_t>(clamped * 1000.0));
+        } else {
+          handle->timers.erase(it);
+        }
+        std::vector<jsi::Value> call_args;
+        call_args.reserve(args_shared.size());
+        for (const auto &sp : args_shared) {
+          call_args.emplace_back(rt, *sp);
+        }
+        if (call_args.empty()) {
+          cb->call(rt);
+        } else {
+          cb->call(rt, static_cast<const jsi::Value *>(call_args.data()), call_args.size());
+        }
+        rt.drainMicrotasks();
+        fired += 1;
+      }
+    }
+    if (fired > 0) {
+      auto tick_prop = rt.global().getProperty(rt, "__cavettoTick");
+      if (tick_prop.isObject() && tick_prop.asObject(rt).isFunction(rt)) {
+        tick_prop.asObject(rt).asFunction(rt).call(rt);
+        rt.drainMicrotasks();
+      }
+    }
+    if (out_fired != nullptr) *out_fired = fired;
+    return 0;
+  } catch (const ::hermes::vm::JSOutOfMemoryError &) {
+    if (out_fired != nullptr) *out_fired = fired;
+    set_error(out_error, "Hermes out of memory while draining timers");
+    return 2;
+  } catch (const jsi::JSError &error) {
+    if (out_fired != nullptr) *out_fired = fired;
+    set_error(out_error, error.getMessage());
+    return 1;
+  } catch (const std::exception &error) {
+    if (out_fired != nullptr) *out_fired = fired;
     set_error(out_error, error.what());
     return 1;
   }

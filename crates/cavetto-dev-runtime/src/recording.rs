@@ -74,6 +74,7 @@ pub trait ReplayTargetSession: Send + Sync {
 pub struct InMemoryReplayTarget {
     bundle_digest: String,
     last_seq: u64,
+    sim_scene_rev: u64,
     state: Value,
     applied: Vec<Value>,
 }
@@ -87,31 +88,57 @@ impl InMemoryReplayTarget {
                 .unwrap_or("unknown")
                 .to_string(),
             last_seq: 0,
+            sim_scene_rev: 1,
             state: json!({ "artifact_digest": manifest.get("artifact_digest"), "events": 0 }),
             applied: Vec::new(),
         }
+    }
+
+    fn compute_hash(&self) -> String {
+        let mut h = Sha256::new();
+        let canonical = json!({
+            "bundle_digest": self.bundle_digest,
+            "sim_scene_rev": self.sim_scene_rev,
+            "applied": self.applied,
+        });
+        h.update(serde_json::to_string(&canonical).unwrap_or_default().as_bytes());
+        format!("{:x}", h.finalize())[..16].to_string()
     }
 }
 
 impl ReplayTargetSession for InMemoryReplayTarget {
     fn apply_entry(&mut self, entry: &RecordingEntry) -> Result<ReplayStepOutcome, String> {
+        if entry.replay_policy == ReplayPolicy::NonReplayable {
+            return Err(format!(
+                "UNSUPPORTED_REPLAY_BOUNDARY: entry {} has ReplayPolicy::NonReplayable",
+                entry.rec_seq
+            ));
+        }
+        if matches!(
+            entry.family,
+            InputFamily::AsyncCompletion | InputFamily::Randomness | InputFamily::TimerFired
+        ) && entry.payload.get("captured_outcome").is_none()
+            && entry.payload.get("value").is_none()
+            && entry.payload.get("result").is_none()
+            && !(entry.replay_policy == ReplayPolicy::CaptureResult && entry.payload.get("status").is_some())
+        {
+            return Err(format!(
+                "UNSUPPORTED_REPLAY_BOUNDARY: {:?} entry {} lacks deterministic captured payload",
+                entry.family, entry.rec_seq
+            ));
+        }
+
         self.last_seq = entry.rec_seq;
+        if matches!(entry.family, InputFamily::HostInput | InputFamily::TestControl) {
+            self.sim_scene_rev += 1;
+        }
         self.applied.push(json!({
             "rec_seq": entry.rec_seq,
             "family": entry.family,
             "payload": entry.payload,
         }));
-        let state_hash = entry
-            .payload
-            .get("state_hash")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| entry.expected_state_hash.clone());
-        let scene_revision = entry
-            .payload
-            .get("scene_revision")
-            .and_then(Value::as_u64)
-            .or(entry.expected_scene_rev);
+        let state_hash = Some(self.compute_hash());
+        let scene_revision = Some(self.sim_scene_rev);
         self.state = json!({
             "bundle_digest": self.bundle_digest,
             "last_seq": self.last_seq,

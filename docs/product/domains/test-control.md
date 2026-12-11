@@ -22,9 +22,9 @@ Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed 
 - `FTR-TST-003`: Registered and dynamically supplied Lifecycle, Observability and Intervention Hooks.
 - `FTR-TST-004`: Optional Application Route Provider distinguishing User Navigation, Deep Link, and Test Entry modes.
 
-### Motion Test Control (candidate capability)
-- Extend existing Scenario/Test Control with logical-time advances, frame-step synchronization, timestamped pointer/touch/scroll replay, and typed motion assertions.
-- Replay must pass through the real Host input and rendering path. Direct framework callback invocation is insufficient evidence for interactive motion.
+### Motion Test Control
+- `FTR-TST-006`: MotionDomain virtual-time and algorithm trajectory simulation; extend with actual timestamped Host input sequences for interactive replay (DT6). Motion-only simulation, direct framework invocation and actual Host input are distinct evidence categories.
+- Interactive motion acceptance uses actual Host input and rendering; algorithm-only trajectories prove only the motion model.
 - Reuse the shared Scenario IR and evidence rules. See [Cavetto Motion Architecture — Runtime & DevTools](../../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md).
 
 ### Scenario Authoring & Replay
@@ -33,6 +33,9 @@ Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed 
 ### Debug-First Test Run & Durable Test Suites
 - `FTR-TST-008`: Source-controlled, inspectable test execution using Test Run/Step identities, explicit barriers, failure evidence preservation, Agent pause/inspect/resume and regression promotion. Test SDK remains a client of the shared Rust Runtime; it is not a second test engine.
 - `FTR-TST-007`: Coverage, property/model-based generation, mutation and combinatorial tests, Agent-guided stress/soak/capacity exploration and first-failure diagnosis. Catalog records actual implementation status.
+
+### Visual Regression Testing
+- `FTR-TST-009`: Actual frame capture profile, source-controlled Golden PNG and manifest, Expected/Actual/Diff comparison, structural and animation assertions, failure artifacts and explicit baseline updates. See [Visual Regression Testing](../features/FTR-TST-009-visual-regression-testing.md) (DT3/DT4/DT6).
 
 ## 4. Authoritative Contracts & References
 

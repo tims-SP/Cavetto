@@ -1,7 +1,7 @@
 //! Fresh-VM deterministic replay target backed by an isolated `cavetto_hermes_bridge::SceneRuntime`
 //! (`FTR-DEV-007`) pinned to a dedicated OS worker thread (making the session handle `Send + Sync`).
 
-use cavetto_dev_runtime::recording::{InputFamily, RecordingEntry, ReplayStepOutcome, ReplayTargetSession};
+use cavetto_dev_runtime::recording::{InputFamily, RecordingEntry, ReplayPolicy, ReplayStepOutcome, ReplayTargetSession};
 use cavetto_hermes_bridge::SceneRuntime;
 use cavetto_scene_mutation::contract::{EventPhase, HostEvent};
 use parking_lot::Mutex;
@@ -169,10 +169,25 @@ impl ReplayVmActor {
                     Some(&serde_json::to_string(&entry.payload).unwrap_or_default()),
                 );
             }
-            InputFamily::StateCheckpoint
-            | InputFamily::AsyncCompletion
-            | InputFamily::Randomness
-            | InputFamily::TimerFired => {}
+            InputFamily::StateCheckpoint => {
+                if let Some(providers) = entry.payload.get("providers") {
+                    self.cached_providers = Some(providers.clone());
+                } else {
+                    return Err("UNSUPPORTED_REPLAY_BOUNDARY: state_checkpoint lacks reproducible snapshot".into());
+                }
+            }
+            InputFamily::AsyncCompletion | InputFamily::Randomness | InputFamily::TimerFired => {
+                if entry.payload.get("captured_outcome").is_none()
+                    && entry.payload.get("value").is_none()
+                    && entry.payload.get("result").is_none()
+                    && !(entry.replay_policy == ReplayPolicy::CaptureResult && entry.payload.get("status").is_some())
+                {
+                    return Err(format!(
+                        "UNSUPPORTED_REPLAY_BOUNDARY: {:?} entry {} has no captured deterministic outcome",
+                        entry.family, entry.rec_seq
+                    ));
+                }
+            }
         }
 
         if let Some(ov) = entry.payload.get("branch_override") {
@@ -190,17 +205,8 @@ impl ReplayVmActor {
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok());
 
-        let explicit_hash = entry
-            .payload
-            .get("state_hash")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let computed = explicit_hash.unwrap_or_else(|| self.compute_state_hash());
-        let rev = entry
-            .payload
-            .get("scene_revision")
-            .and_then(Value::as_u64)
-            .unwrap_or_else(|| self.runtime.scene().revision());
+        let computed = self.compute_state_hash();
+        let rev = self.runtime.scene().revision();
 
         Ok(ReplayStepOutcome {
             rec_seq: entry.rec_seq,
