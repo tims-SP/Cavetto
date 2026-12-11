@@ -55,6 +55,7 @@ jobs:
           s = json.load(open("tools/matrix_spec.json"))["hermes_engine"]
           assert s["vm_mode"] == "full" and s["bytecode_version"] == 99
           '
+          python3 tools/prepare_gpui_source.py --fetch --profile android
           cargo test -p cavetto-hermes-bridge --test conformance --locked
       - name: Stage verifiable Cavetto Hermes tarball + sha256
         shell: bash
