@@ -1,5 +1,7 @@
 # Cavetto DevTools Control Plane Architecture
 
+> Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+
 - **Status:** Accepted integration architecture; implementation and verification status are tracked by docs/product/catalog.json
 - **Version:** 0.3
 - **Scope:** Unified Agent/developer control plane over Cavetto Runtime, including live development, UI, inspection, debugging, Runtime Intervention, application update, Test Run/Step, Motion, Test Control, Scenario, Recording/Replay, Trace, Coverage and Evidence

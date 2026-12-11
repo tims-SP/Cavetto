@@ -1,5 +1,7 @@
 # Live Development & Runtime Intervention Design
 
+> Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+
 - **Status:** Accepted architecture; implementation and verification are tracked in `docs/product/catalog.json`
 - **Version:** 0.1
 - **Product scope:** Live application debugging, bounded runtime intervention, and application artifact updates
@@ -271,7 +273,7 @@ The current CLI command baseline remains the actual source in `crates/cavetto-de
 | L4 — Debugger variable-write feasibility | Audit the pinned Hermes DebuggerAPI and implement a focused proof only if safe | Exact engine/HBC test covers locals, closure bindings, immutable/optimized-out values and stale pause |
 | U0 — Artifact identity | Build manifest, module graph, sourcemap digest and source/build/HBC identity | Artifact mismatch rejected before activation |
 | U1 — Reliable Full Reload | Bind the current `session.hot_reload`/reload operation to exact Artifact identity and new App Generation receipt | Reload receipt reports artifact, generation change, frame and stale-handle invalidation |
-| U2 — Framework update contract | Define per-framework accept/dispose/state outcome and failure rules | Conformance contract shared by Svelte/Solid/Vue/React; unsupported paths explicit |
+| U2 — Framework update contract | Define per-framework accept/dispose/state outcome and failure rules | Conformance contract for the supported application framework; unsupported paths explicit |
 | U3 — Module HMR | Implement accepted module boundaries and revision tracking | Changed module updates without restarting VM only where adapter proof passes; failure escalates safely |
 | U4 — Live Function Edit research | Test pinned Hermes limits without exposing a general RPC | Capability report and benchmark; not a release blocker |
 | U5 — Update recovery | Verify failed partial updates and full-artifact recovery | No partial state reported as committed; irreversible effects explicitly identified |

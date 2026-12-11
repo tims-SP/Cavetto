@@ -19,7 +19,7 @@ Owns JavaScript VM lifecycle, bytecode compilation (`HBC v99`), the SolidJS 2.0 
 - `FTR-FRM-002`: Deterministic HBC `v99` bundle compilation from `HEAD` via `hermesc` and Node/esbuild build pipeline.
 
 ### Framework Adapters
-- `FTR-FRM-004`: SolidJS 2.0.5 universal renderer (`apps/solid`, `renderers/solid.js`) — sole authoritative UI framework per `SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md` (superseding deprecated `FTR-FRM-003`, `FTR-FRM-005`, `FTR-FRM-006`).
+- `FTR-FRM-004`: SolidJS 2.0.5 universal renderer (`apps/solid`, `renderers/solid.js`) — sole authoritative UI framework; the migration plan is historical (superseding deprecated `FTR-FRM-003`, `FTR-FRM-005`, `FTR-FRM-006`).
 
 ### JS-to-Rust Bridge
 - `FTR-FRM-007`: In-process JSI `cavettoEmit` host function and Web WASM bridge delivering serialized mutation batches to Rust.

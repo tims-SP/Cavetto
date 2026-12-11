@@ -1,5 +1,7 @@
 # G1 Donor Audit & Pinned Zed v1.30.2 Integration Matrix
 
+> Historical G1 donor audit, not a current interface contract.
+
 - **Feature:** `FTR-SCN-006` — GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (`G1–G6`)
 - **Pinned Base:** `zed-industries/zed` tag `v1.30.2`, commit `610ea4b8de1c6e887f03563f067278002f41256e`
 - **Donor Research Snapshots (reference only, never Cargo dependencies):**

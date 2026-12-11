@@ -19,7 +19,7 @@ The product is a live development and exploration environment, not a replacement
 
 ## 2. Correct system boundary
 
-There is one authoritative Rust/GPUI execution path and one shared Scene. Do not build duplicate product GUI drivers or Agent APIs. Third-party tools and justified optional integrations are allowed under AGENTS.md; native Dev-CLI acceptance remains independent.
+There is one authoritative Rust/GPUI execution path and one shared Scene. Do not build duplicate product GUI drivers or Agent APIs. Third-party tools and justified optional integrations are permitted for diagnosis and development; native Dev-CLI acceptance remains independent.
 
 GPUI owns platform abstraction, window lifecycle, layout, hit testing, focus, input dispatch and rendering. This project builds the missing bridge between the framework Scene and GPUI.
 
@@ -231,7 +231,7 @@ Core services:
 
 The Development Runtime services are part of this same Rust control boundary, not a second runtime. Their detailed data model, safety rules and acceptance gates are defined in [DEV_RUNTIME_DESIGN.md](./DEV_RUNTIME_DESIGN.md).
 
-The authorized Development Session exposes target-application JavaScript evaluation and live diagnostic mutation as specified in AGENTS.md and DEV_RUNTIME_DESIGN.md. Raw native pointers, arbitrary Rust closures and OS shell access are not part of this permission.
+The authorized Development Session exposes target-application JavaScript evaluation and live diagnostic mutation as specified in [DEV_RUNTIME_DESIGN.md](DEV_RUNTIME_DESIGN.md) and [LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md](LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md). Raw native pointers, arbitrary Rust closures and OS shell access are not part of this permission.
 
 ## 7. Dynamic Agent interaction
 

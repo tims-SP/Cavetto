@@ -1,10 +1,12 @@
 # Cavetto Hermes Runtime P0 Baseline Audit
 
+> Historical P0 inventory and audit; current engine maintenance and verification are tracked under DOM-FRM/FTR-FRM-*.
+
 - **Audit date:** 2026-12-09
 - **Audit target:** Read-only source snapshot of Cavetto main, its pinned Expo Ibex revision, and corresponding build/CI evidence
 - **Cavetto baseline:** `tims-SP/Cavetto@9d78a51c889037767e517977a684de4cd1896a2b`
 - **Working branch:** `plan/hermes-runtime-six-platform-p0`
-- **Status:** P0 inventory/audit complete; P1 Engine Sys not implemented
+- **Status:** Historical P0 inventory/audit at the recorded revision; see FTR-FRM-008/009 for current status
 - **Parent plan:** [Cavetto Hermes Runtime Maintenance Plan](HERMES_RUNTIME_MAINTENANCE_PLAN.md)
 
 ## 1. P0 conclusions

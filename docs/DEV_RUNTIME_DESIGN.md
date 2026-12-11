@@ -1,5 +1,7 @@
 # Cavetto Dev Runtime — Design
 
+> Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+
 - **Status:** Accepted Runtime design boundary; current implementation and verification status are tracked in docs/product/catalog.json
 - **Version:** 0.7
 - **D0 execution plan:** [Hermes Scope Debugger Execution Plan](./D0_HERMES_SCOPE_DEBUGGER_EXECUTION_PLAN.md)
@@ -40,7 +42,7 @@ The runtime is deterministic infrastructure, not an LLM, planner or autonomous A
 
 ### Tooling and architectural scope
 
-Cavetto owns its shared inspection, diagnostics, debugging and test-control runtime. External developer tools are allowed under AGENTS.md; independently verify native in-scope capabilities.
+Cavetto owns its shared inspection, diagnostics, debugging and test-control runtime. External developer tools are permitted; independently verify native in-scope capabilities.
 
 Do not build a parallel engine or adopt dependencies merely to bypass missing native capabilities; justified specialist integrations are permitted.
 

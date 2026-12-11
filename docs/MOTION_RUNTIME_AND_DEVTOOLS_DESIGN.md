@@ -1,6 +1,6 @@
 # Cavetto Motion Architecture — Runtime & DevTools
 
-- **Status:** M1–M7 core Runtime/Host/UIKit/DevTools execution implemented & verified across Native GPUI and isomorphic Web WASM (`crates/cavetto-motion`, `FTR-SCN-005`..`FTR-IFC-007`); [Design System P3 Motion](./design-system/MOTION.md) accepted; M0 baseline audited in [Host Capability & Presentation Audit](./HOST_CAPABILITY_AND_MOTION_AUDIT.md); extended four-axis authoring/build-toolchain IR extensions evolving in this specification
+- **Status:** Accepted design; actual implementation and verification are tracked in the product catalog.
 - **Scope:** Application-source Motion authoring and build integration; Motion execution in Cavetto Runtime; inspection, testing, diagnostics, and Agent iteration in Cavetto DevTools
 - **Design authority:** [Cavetto Design System](design-system/README.md), [Design Philosophy](design-system/PHILOSOPHY.md), and [P3 Motion Specification](design-system/MOTION.md)
 - **Product backlog:** [Motion Engine & DevTools Motion](product/feature-inbox.md) and [Product Catalog](product/catalog.json)
@@ -66,7 +66,7 @@ Application Project (Agent edits ordinary source files)
                          |
                          v
 Existing Project Build Toolchain
-  Svelte/Solid/Vue/React transforms + Motion Build Pass + JS/HBC + resource packaging
+  Application framework transforms + Motion Build Pass + JS/HBC + resource packaging
                          |
                          v
 One immutable Application Build Artifact
@@ -212,11 +212,11 @@ Motion Domain and Presentation Scene are Host coordination/presentation concepts
 9. A frame that was not actually rendered cannot be reported as a successful Host presentation.
 10. Unsupported platform or compositor capabilities fail explicitly or use a declared fallback; they must not be silently simulated by a different semantic operation.
 
-## 4. Existing repository baseline and gaps
+## 4. Historical initial source audit and gaps
 
-The initial source audit corresponds to the following Cavetto crate locations:
+The following table preserves pre-M0 observations, not current source or a new implementation queue. Consult the current source and catalog for remaining gaps.
 
-| Current source location | Observed baseline | Consequence |
+| Source location at audit | Observed historical baseline | Design consequence |
 |---|---|---|
 | `crates/cavetto-scene-mutation/src/contract.rs` | `AnimationCommand` has one track ID, action, string property, scalar `f32` from/to, duration, and optional easing. Actions are Start, Pause, Resume, Cancel, Finish. | Narrow command shape, not a typed multi-property model or complete transition graph. |
 | `crates/cavetto-gpui-host-renderer/src/host_state.rs` | `AnimationTrackRuntime` stores command, `started_at`, and paused state. | Stored track state does not prove the motion is sampled and applied to final rendered properties. |

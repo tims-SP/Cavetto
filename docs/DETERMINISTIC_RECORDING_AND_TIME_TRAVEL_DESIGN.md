@@ -1,6 +1,8 @@
 # Deterministic Recording & Time-Travel Debugging
 
-- **Status:** Accepted design; implementation not started
+> Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+
+- **Status:** Accepted design; actual implementation and verification are tracked in the product catalog.
 - **Version:** 0.1
 - **Authority:** Detailed contract for deterministic application recording, replay, and historical inspection
 - **Parent architecture:** [Cavetto DevTools Control Plane](./DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md)

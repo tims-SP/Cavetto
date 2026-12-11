@@ -23,7 +23,7 @@ Evidence history is stored in one local SQLite database per Project + Target Env
 
 Keep two testing responsibilities separate:
 
-1. **Framework-owned tests.** Svelte, Vue, React and Solid retain their own unit and component-testing ecosystems. This repository does not replace them or require their tests to run inside Hermes.
+1. **Framework-owned tests.** The supported application framework retains its own unit and component-testing ecosystem. This repository does not replace them or require their tests to run inside Hermes.
 2. **GPUI integration and live-application tests.** This repository verifies the shared framework-to-GPUI host contract and gives an external client a way to inspect and operate the actual running GPUI application. The future Test SDK is a client of the shared Rust Development Runtime protocol, not an in-Hermes component-test API.
 
 The Rust Development Runtime is the common execution/control core. CLI, MCP and Test SDK are access adapters over the same typed operations, authorization, synchronization, trace and receipts. They must not grow independent test engines.
@@ -36,8 +36,8 @@ Use the cheapest category that can prove the claim. A higher-level test does not
 |---|---|---|---|
 | Build and static checks | Source and artifacts are buildable for a declared configuration | JS bundle build, Rust compilation, HBC/package checks | Fast local feedback |
 | Unit and protocol tests | Mutation, Scene, parsers, adapters and data contracts behave correctly | Rust `cavetto-scene-mutation` tests, JS protocol tests, Python collector/verifier tests | Run for every relevant code change |
-| Framework/host conformance | A framework adapter emits the shared contract correctly | Svelte, Solid, Vue, React protocol and UIKit conformance coverage | Shared cases for each framework adapter |
-| Live runtime integration | Real Hermes executes HBC and its mutations reach the Rust Scene/GPUI render path | Six-platform × four-framework standard runtime and baseline workflows | Verify the VM/bridge/renderer integration |
+| Framework/host conformance | A framework adapter emits the shared contract correctly | Current application framework protocol and UI Kit conformance | Shared cases for each framework adapter |
+| Live runtime integration | Real Hermes executes HBC and its mutations reach the Rust Scene/GPUI render path | Six-platform supported-framework standard runtime and baseline workflows | Verify the VM/bridge/renderer integration |
 | Interactive GPUI E2E | A real GPUI host input reaches the rendered target, invokes the framework callback, commits state and produces the expected frame | `cavetto-gpui-host-renderer` + real host input path | Primary end-to-end behavior test |
 | Scenario regression | A declared behavior can be reset, replayed and independently asserted repeatedly | Trace/Scenario engine | Preserve discovered regressions |
 | Platform/performance acceptance | A pinned Release build/package runs and meets declared target-specific evidence gates | Release package acceptance & performance baseline workflows | Expensive release/platform gate |
@@ -274,18 +274,16 @@ The remote debugging contract permits authorized development expression evaluati
 | JS protocol | `tools/test-protocol.mjs` | Shared Scene protocol behavior and framework scene parity in the Node VM harness |
 | Rust mutation | `cargo test --manifest-path crates/cavetto-scene-mutation/Cargo.toml` | Mutation validation, scene behavior and transactional rollback |
 | Python tooling | `python3 -m unittest discover -s tools/tests -p 'test_*.py' -v` | Artifact parsing, collection and package-verification logic |
-| Native/Web/mobile matrix | `.github/workflows/cavetto-cross-platform-runtime.yml` & `cavetto-performance-suite.yml` | Six-platform × four-framework standard runtime E2E and Release performance baseline |
+| Native/Web/mobile matrix | `.github/workflows/cavetto-cross-platform-runtime.yml` & `cavetto-performance-suite.yml` | Six-platform supported-framework standard runtime E2E and Release performance baseline |
 | Screenshot checks | Platform image verifiers | Nonblank/expected-content checks, not full visual-regression diffs |
 
 The current `npm run ci` script runs build, protocol and Node smoke checks only. It does **not** invoke the Python test suite or the Rust `cavetto-scene-mutation` tests; the GitHub Actions build job invokes those separately. Do not treat `npm run ci` as the complete repository test suite.
 
 The Web workflow uses Playwright as a CI harness. External tools may assist independent cross-checks and diagnosis; native Dev-CLI capabilities must still pass their own tests. Avoid an unnecessary parallel product driver.
 
-### Not yet implemented
+### Current capability status
 
-- Pending architectural items are tracked dynamically in [`docs/product/catalog.json`](product/catalog.json) and [`docs/EXECUTION_STATUS.md`](EXECUTION_STATUS.md).
-
-The historical R01–R11 benchmark status is not evidence that later DevTools capabilities have passed. See [DEVTOOLS_IMPLEMENTATION_PLAN.md](./DEVTOOLS_IMPLEMENTATION_PLAN.md) for gate status.
+Consult the [product catalog](product/catalog.json), actual commands and target capabilities. Historical benchmark results are not later DevTools evidence.
 
 ### Existing workflows for heavier checks
 
@@ -293,12 +291,11 @@ Use the narrowest workflow that covers the changed boundary:
 
 | Workflow | Trigger / selection | Appropriate use | Important limit |
 |---|---|---|---|
-| `.github/workflows/cavetto-cross-platform-runtime.yml` | Push / PR / manual dispatch | Unified 6-platform × 4-framework standard runtime E2E & SDK replay verification | Virtualized CI runners; `T4` stays `null` |
+| `.github/workflows/cavetto-cross-platform-runtime.yml` | Push / PR / manual dispatch | Unified 6-platform supported-framework standard runtime E2E & SDK replay verification | Virtualized CI runners; `T4` stays `null` |
 | `.github/workflows/cavetto-performance-suite.yml` | Push to `main` / manual dispatch | 24 standalone Release package build, runtime & performance baseline gate | Virtualized CI runners; `T4` stays `null` |
-| `.github/workflows/hermes-rust-apply.yml` | Manual dispatch | Standalone Hermes-exported mutation batch apply benchmark | Excludes GPU rendering & presentation |
 | Historical R01–R11 workflows (retired) | `six-platform-matrix.yml`, `gpui-native-linux.yml`, `gpui-macos-real.yml`, `gpui-windows-real.yml`, `gpui-web-canvas.yml`, `gpui-platform-probes.yml` | Replaced by `cavetto-cross-platform-runtime.yml` & `cavetto-performance-suite.yml` | Retired in clean-break Cavetto migration |
 
-The D0 workflow `.github/workflows/hermes-scope-debugger.yml` is specified in the D0 execution plan but **does not exist yet** on this branch. Do not select a similarly named legacy Hermes workflow as a substitute for the planned receipt-verified debugger-enabled lean-VM test.
+The D0 plan is a historical feasibility procedure; check current debugger-enabled profiles and executable tests.
 
 ## 11. Local checks and CI interpretation
 

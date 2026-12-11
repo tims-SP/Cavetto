@@ -1,6 +1,6 @@
 # Cavetto Hermes Runtime: Self-Maintenance and Six-Platform Plan
 
-- **Status:** Accepted architecture direction; P0 audit complete; P1–P5 not implemented
+- **Status:** Accepted maintenance policy; historical P0–P5 sequencing retained. Current implementation and verification belong to FTR-FRM-008/009.
 - **Date:** 2026-12-09
 - **Authority:** [AGENTS.md](../AGENTS.md), [Cavetto Runtime Eval Design](CAVETTO_RUNTIME_EVAL_DESIGN.md), [Architecture Decision](ARCHITECTURE_DECISION.md)
 - **P0 evidence:** [Hermes Runtime P0 Baseline Audit](HERMES_RUNTIME_P0_BASELINE.md)

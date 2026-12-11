@@ -1,9 +1,9 @@
 # Cavetto UI Kit
 
-- **Status:** Planned
+- **Status:** Current UI Kit architecture; status in the product catalog.
 - **Product Domain:** `DOM-UIK`
 - **Authority:** Feature metadata is owned by [`docs/product/catalog.json`](../product/catalog.json); this document is the UI Kit architecture entry point.
-- **Scope:** An in-repository, GPUI-native component system adapted from shadcn/ui for the existing Hermes + GPUI four-framework runtime.
+- **Scope:** An in-repository, GPUI-native component system adapted from shadcn/ui for the current Cavetto application runtime.
 
 ## 1. Product Decision
 
@@ -20,10 +20,9 @@ The GPUI adaptation is not a browser-compatible port of shadcn. It is a native c
 
 The plan must respect the current repository state:
 
-- SolidJS is the primary production framework; Svelte is retained as a compatibility/comparison adapter.
-- Vue and React adapters are planned, not implemented.
+- Framework selection belongs to [DOM-FRM](../product/domains/framework-runtime.md).
 - The existing root build and six-platform benchmark pipeline are not the UI Kit build system.
-- `FTR-SCN-002` (real GPUI Host Renderer) and `FTR-INP-001` (real GPUI-to-Hermes event bridge) are accepted plans but are not implemented.
+- Real Host rendering and input are governed by the Host/Input contracts; verify the capability and target in the product catalog.
 - The current Scene is a framework-neutral retained host graph, not a browser DOM.
 - The UI Kit must not claim successful real GPUI rendering or interaction until those host capabilities are implemented and verified.
 
@@ -49,7 +48,7 @@ shadcn/ui upstream reference
                  +--> Tests, examples and registry
                               |
                               v
-             Solid / Svelte / React / Vue packages
+             Supported application framework package
                               |
                               v
                 Existing Framework Adapters
@@ -73,7 +72,7 @@ Ownership boundaries:
 | Upstream | Track shadcn/ui as a pinned reference, not as a runtime dependency |
 | Initial reference flavor | Base UI behavior + base-nova visual source, subject to pinning an exact upstream commit |
 | Component model | Preserve Root / Trigger / Content / Item composition where useful |
-| Framework model | Solid first, Svelte second; React and Vue after their adapters exist |
+| Framework model | Follow DOM-FRM; preserve native framework semantics |
 | Styling | Typed Design Tokens + Style Recipes + component slots/variants |
 | Tailwind | No Tailwind runtime and no general Tailwind compatibility commitment |
 | CSS | No general CSS parser, selector engine, cascade engine, or browser CSS runtime |
@@ -106,7 +105,7 @@ The first vertical slice is **Button → Input → Dialog**. These validate visu
 - Running arbitrary existing shadcn React/Vue/Svelte/Solid source unchanged.
 - Recreating the browser DOM, browser CSS engine, Radix/Base UI runtime, or browser event model.
 - Supporting arbitrary `className`, arbitrary CSS overrides, or every Tailwind utility.
-- Maintaining four unrelated component implementations with divergent behavior.
+- Maintaining unnecessary parallel framework implementations.
 - Building the component library into the existing benchmark bundle.
 - Implementing all planned components before the Host Renderer and real input path exist.
 

@@ -1,5 +1,7 @@
 # Host Capability & Presentation Audit (Rendering P0.1/P0.6 + Motion M0)
 
+> Historical M0/GPU feasibility snapshot; current renderer and Motion support are tracked in DOM-SCN and the catalog.
+
 - **Status:** Frozen M0 feasibility & Zed GPUI `v1.30.2` capability audit (`.zed-source` commit `610ea4b8de`)
 - **Scope:** Unified gate merging [Rendering Roadmap P0.1/P0.6](./RENDERING_CAPABILITY_ROADMAP.md), [Motion Architecture M0–M7](./MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md), and [Design System P3 Motion](./design-system/MOTION.md)
 - **Authoritative Host files:** [`contract.rs`](../crates/cavetto-scene-mutation/src/contract.rs), [`host_state.rs`](../crates/cavetto-gpui-host-renderer/src/host_state.rs), [`renderer.rs`](../crates/cavetto-gpui-host-renderer/src/renderer.rs)

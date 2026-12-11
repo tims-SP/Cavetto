@@ -7,12 +7,12 @@
 
 ## 1. Purpose
 
-Provide reproducible, same-SHA cross-platform performance measurement and strict acceptance gating (`G1–G5`) across Linux, Windows, macOS, Web/WASM, iOS Simulator, and Android AVD without fabricating unmeasured display-scanout (`T4`) metrics or conflating benchmark summaries with the future P1 Host Renderer.
+Provide reproducible, same-SHA cross-platform performance measurement and strict acceptance gating (`G1–G5`) across Linux, Windows, macOS, Web/WASM, iOS Simulator, and Android AVD without fabricating unmeasured display-scanout (`T4`) metrics or conflating benchmark summaries with the actual Host Renderer.
 
 ## 2. Actors & Scenarios
 
-- **Six-Platform CI Matrix (historical R01–R11 `.github/workflows/six-platform-matrix.yml`, superseded by `.github/workflows/cavetto-cross-platform-runtime.yml`)**: Builds Release packages from `HEAD` (`G1`), verifies binary/archive integrity (`G2`), runs live Svelte vs Solid Hermes benchmarks (`G3–G5`), and aggregates results via [`tools/collect_matrix.py`](../../../tools/collect_matrix.py).
-- **Performance & Architecture Reviewers**: Compare Svelte 5 (`53,215` natural ops) vs Solid (`47,137` natural ops) alongside equal-volume matched controls (`180` framework ops, `240` Rust-only ops) and burst saturation behavior.
+- **Six-Platform CI Matrix (historical R01–R11 `.github/workflows/six-platform-matrix.yml`, superseded by `.github/workflows/cavetto-cross-platform-runtime.yml`)**: Builds Release packages from `HEAD` (`G1`), verifies binary/archive integrity (`G2`), runs the current supported Hermes benchmark workloads (`G3–G5`), and aggregates results via [`tools/collect_matrix.py`](../../../tools/collect_matrix.py).
+- **Performance & Architecture Reviewers**: Historical comparisons include Svelte 5 (`53,215` natural ops) vs Solid (`47,137` natural ops) alongside equal-volume matched controls (`180` framework ops, `240` Rust-only ops) and burst saturation behavior.
 
 ## 3. Preconditions
 
@@ -25,7 +25,7 @@ Every live benchmark runner executes five explicitly separated measurement phase
 1. **Raw Framework Workload (`120/120` batches)**: Synchronized HBC-triggered framework callback updates preserving natural mutation counts.
 2. **Dynamic GPUI Window Workload (`8` steps)**: Counter, theme toggle, slide window, 1000-row keyed reorder, and collapse/expand via `dynamic_step.hbc`.
 3. **Matched Equal-Volume Controls**:
-   - `matched_framework_control`: `60 × 3 = 180` identical ops through Svelte/Solid custom renderers (`matched_step.hbc`).
+   - `matched_framework_control`: `60 × 3 = 180` identical ops through the supported application renderer (`matched_step.hbc`).
    - `matched_mutation_control`: `60 × 4 = 240` direct Rust `cavetto-scene-mutation` ops.
 4. **Split Stress Benchmarks**: `timed_burst` (`60` timer-driven 2 ms batches) vs `immediate_burst` (`120` zero-delay synchronous batches tracking `max_queue_depth`, `coalescing_rate`, and `dropped_or_overwritten == 0`).
 5. **Layered Latency Recording**: Records `T0→T1` (`t0_to_t1_scene_apply_us`), `T1→T2` (`t1_to_t2_queue_to_render_entry_us`), `T0→T2` (`t0_to_t2_jsi_to_render_entry_us`), `T2→T3` (`t2_to_t3_render_body_us`), and `T0→T3` (`t0_to_t3_jsi_to_render_complete_us`).
@@ -33,15 +33,15 @@ Every live benchmark runner executes five explicitly separated measurement phase
 ## 5. Inputs / Outputs
 
 - **Inputs**: Per-target JSON logs/artifacts from native, Web, iOS Simulator, and Android AVD runners plus verified package manifests.
-- **Outputs**: Validated `benchmarks/results/live-hermes.json` report containing `p50_us`, `p90_us`, `p95_us`, `p99_us`, `max_us`, `mean_us`, `stddev_us`, `outliers_gt_50ms`, and `null` `T4` fields across all `18` (`9 × 2`) live cells.
+- **Outputs**: Validated `benchmarks/results/live-hermes.json` report containing `p50_us`, `p90_us`, `p95_us`, `p99_us`, `max_us`, `mean_us`, `stddev_us`, `outliers_gt_50ms`, and `null` `T4` fields for required current workload/target cells. Historical reports retain their original cell counts.
 
 ## 6. Failure Semantics & Constraints
 
 - **Strict `T4=null` Enforcement**: [`tools/collect_matrix.py`](../../../tools/collect_matrix.py), [`tools/collect_standard_baseline.py`](../../../tools/collect_standard_baseline.py), and [`tools/collect_perf_baseline.py`](../../../tools/collect_perf_baseline.py) reject any cell reporting non-`null` `gpu_present_latency_ms`, `end_to_end_latency_ms`, or `t4_gpu_present_latency_ms`.
-- **Same-SHA & Anti-Falsification**: Rejects mismatched `GITHUB_SHA`, missing Svelte/Solid pairing, `live_hermes_vm != true`, `live_jsi_to_gpui != true`, fewer than `120` mutations/renders, non-Release builds, or malformed JSON.
+- **Same-SHA & Anti-Falsification**: Rejects mismatched `GITHUB_SHA`, missing required target/workload cells, `live_hermes_vm != true`, `live_jsi_to_gpui != true`, fewer than `120` mutations/renders, non-Release builds, or malformed JSON.
 - **Explicit Boundary**: The retired R01–R11 `BenchView` and `click.hbc` measured benchmark rendering and JS callback dispatch without claiming P1 Host Renderer (`FTR-SCN-002`) or P2 real GPUI input (`FTR-INP-001`).
 
 ## 7. Acceptance Criteria
 
-- `tools/collect_matrix.py` passes all `G1–G5` checks across `18/18` live cells and `19/19` Release packages for a single `HEAD` SHA.
+- The applicable current collectors pass required G1–G5 checks and exact target/workload/artifact inventory for a single HEAD SHA; see [Acceptance](../../ACCEPTANCE.md).
 - All active Python unit tests in `tools/tests/` (`test_verify_and_collect_matrix.py`, `test_collect_standard_baseline.py`, `test_collect_perf_baseline.py`) pass.

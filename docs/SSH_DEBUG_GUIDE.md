@@ -34,10 +34,12 @@ gh workflow run ssh-debug.yml --ref main \
 ### Parameter Reference
 - `runner`: `macos-15` | `ubuntu-24.04` | `ubuntu-24.04-arm` | `windows-latest`
 - `prep_mode`:
-  - `none` (~25–45 s startup): immediately installs Tailscale + starts `sshd` (best for quick OS/SSH diagnostics).
-  - `zed_hbc` (cached ~2–4 m): checks out `.zed-source` (`v1.30.2`), sets up Node 22 + Rust `1.98.1` with `Swatinem/rust-cache@v2`, patches Apple sources, builds JS bundles + native spike.
-  - `target_ready`: same as `zed_hbc`, plus adds `aarch64-apple-ios-sim` / `aarch64-apple-darwin` & pre-boots an iOS Simulator on `macos-15`, or installs X11/Wayland/Vulkan/Xvfb dev headers on Linux.
+  - `none`: starts SSH without project preparation. Prefer this when checkout, patching, dependency setup, HBC or any pre-build step might itself fail; reproduce that preparation over SSH so the failed environment remains available.
+  - `zed_hbc`: prepares the pinned GPUI source and Rust/Node environment, applies the Apple patches where applicable, builds JS and the `compile-hbc` binary before opening SSH. Use when these preparation steps are known to work and the failing step is later.
+  - `target_ready`: prepares target dependencies, HBC and the Dev CLI/Host before opening SSH; also pre-boots an available iOS simulator on macOS or installs Linux GUI dependencies. Use for live runtime diagnosis only when that build is expected to succeed.
 - `timeout_minutes`: `1`–`180` (default `45`).
+
+Preparation runs **before** Tailscale/sshd; if it fails, there is no live session to attach to. Select a less prepared mode rather than repeating the same failing dispatch. Use the failing branch/tag and verify its commit on the runner. See the actual workflow for current setup and target commands; use the same failing command and environment for independent verification.
 
 Check the run log until `Hold interactive SSH debug session` prints:
 

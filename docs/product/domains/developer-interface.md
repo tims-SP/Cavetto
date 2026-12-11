@@ -25,7 +25,7 @@ Owns the shared versioned Cavetto Dev Runtime protocol, cavetto-dev CLI, local/r
 - `FTR-IFC-005`: Ephemeral Tailscale + public-key-only `sshd` cloud runner debugging workflow (`.github/workflows/ssh-debug.yml`, runbook: [`SSH_DEBUG_GUIDE.md`](../../SSH_DEBUG_GUIDE.md)).
 
 ### Catalog & Traceability Tooling
-- `FTR-IFC-006`: Single-source-of-truth feature catalog validation (`schemas/docs/0.1/catalog.schema.json`, DAG/symmetry/path/link checks), read-only Markdown index generation, and CI drift gate (`tools/docs_catalog.py`).
+- `FTR-IFC-006`: Single-source-of-truth feature catalog validation (`schemas/docs/0.1/catalog.schema.json`, DAG/symmetry/path/link checks), read-only Markdown index generation, contract ownership and direct dependencies, bounded context/impact queries, and CI drift gate (`tools/docs_catalog.py`).
 
 ### Motion Developer Interface (candidate capability)
 - Add `cavetto-dev motion` as a command group over the existing Cavetto Dev Runtime protocol.

@@ -1,5 +1,7 @@
 # Android GPUI Backend Evaluation & Zed v1.30.2 Port Record
 
+> Historical porting decisions and evidence; current backend and acceptance are owned by DOM-PLT/DOM-SCN and current build configuration.
+
 Updated: 2026-12-09 UTC. Historical comparison baseline: Zed `v1.30.2` vs `gpui-mobile` commit `5fd54f455426`.
 
 **Current status:** The historical convergence-phase recommendation below was superseded by the completed Zed `v1.30.2` Android backend port. The current product/runtime path is `crates/cavetto-gpui-android-backend`; CI builds the Android packages and runs the Android 35 KVM AVD E2E suite. Physical ARM64 OEM-device QA remains open. The earlier `gpui-mobile` analysis is retained as historical rationale, not as the current backend decision.

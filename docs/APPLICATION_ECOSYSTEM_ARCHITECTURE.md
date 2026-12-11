@@ -1,6 +1,6 @@
 # Application Ecosystem Architecture
 
-- **Status:** Frozen / deferred post-Host-convergence; narrowed to first-party built-in app shared capabilities and bounded in-process `Surface`/`Operation` contracts (in-process third-party package manager & untrusted code hot-loading removed/deferred to separate VM/process isolation; unfreezing gated on freezing [`PLATFORM_CAPABILITY_INVENTORY.md`](./PLATFORM_CAPABILITY_INVENTORY.md) filesystem, credential, and background-task contracts)
+- **Status:** Current proposal / deferred implementation scope: first-party reusable capabilities and bounded Surface/Operation contracts first; untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
 - **Scope:** Application identity, feature contracts, provider-owned operations and surfaces, application data models, in-runtime data exchange, and composition inside one GPUI Runtime Program
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](./BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - **Related runtime boundaries:** [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Host-first Platform API](./PLATFORM_NATIVE_API_DESIGN.md), [Network Gateway](./NETWORK_GATEWAY_DESIGN.md), [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md), [Cavetto UI Kit](./ui-kit/README.md)

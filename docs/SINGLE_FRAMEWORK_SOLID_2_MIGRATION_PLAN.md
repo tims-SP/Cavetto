@@ -1,6 +1,8 @@
 # Single Framework & Solid 2.0 Migration Plan
 
-- **Status:** Research complete; compatibility proof and implementation not started
+> Historical migration plan (pre-migration baseline and gates retained). Current framework selection and status are in DOM-FRM and FTR-FRM-004.
+
+- **Status:** Historical migration record; current status in FTR-FRM-004.
 - **Owner:** `DOM-FRM` / `DOM-UIK` / `DOM-DEV`
 - **Target direction:** One first-party UI framework — SolidJS — over the existing framework-neutral Scene and GPUI Host
 - **Current baseline:** `solid-js@1.9.15`, `babel-preset-solid@1.9.10`, four framework adapters

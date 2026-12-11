@@ -1,6 +1,6 @@
 # GPUI Upstream Integration & Renderer Extension Plan
 
-- **Status:** Accepted planning baseline; implementation not started
+- **Status:** Accepted upstream maintenance policy; historical G0–G6 delivery gates retained. Current capability status belongs to FTR-SCN-006.
 - **Decision date:** 2026-12-09
 - **Owning domain:** `DOM-SCN` — Scene & Rendering
 - **Primary upstream:** [Zed GPUI `v1.30.2`](https://github.com/zed-industries/zed/tree/610ea4b8de1c6e887f03563f067278002f41256e)
@@ -106,7 +106,7 @@ Independent CI jobs will continue to fetch their own `.zed-source` directory. Th
 
 | Layer | Owns | Must not own |
 |---|---|---|
-| Framework adapters (Solid/Svelte/Vue/React) | Framework-specific reconciliation and component behavior. | GPUI renderer internals, GPU allocations, or platform-specific effect code. |
+| Application framework renderer | Framework-specific reconciliation and component behavior. | GPUI renderer internals, GPU allocations, or platform-specific effect code. |
 | `cavetto-scene-mutation` | Backend-neutral typed effect/transform descriptions, stable Scene identity, ordering, and diagnostics. | GPU textures, shader objects, render-target handles, or backend feature flags. |
 | `cavetto-motion` | Time, tracks, typed values, interruption, and effective animated presentation values. | A duplicate renderer or per-frame Mutation stream. |
 | `cavetto-gpui-host-renderer` | Maps Scene/Motion presentation semantics to GPUI hierarchy and reports unsupported properties. | Owning Metal, DirectX, WebGPU, or GLES resource allocation. |

@@ -3,7 +3,7 @@
 - **Status:** Supporting semantic contract; subordinate to [Agent-Native GUI Runtime Architecture](DEVTOOLS_ARCHITECTURE.md)
 - **Version:** 0.1
 - **Scope:** Framework-neutral semantic UI representation and observation data model
-- **Implementation status:** Proposed contract; not implemented as a complete Probe.
+- **Implementation evidence:** See FTR-SCN-004 and related features in the product catalog.
 
 The GCP remains useful for the semantic projection exposed by the in-process Rust Agent GUI Runtime. It does not define platform Drivers, a separate GUI runtime, a test runner or a required transport. The canonical architecture and implementation decisions live in DEVTOOLS_ARCHITECTURE.md.
 

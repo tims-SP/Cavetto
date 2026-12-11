@@ -537,7 +537,7 @@ These DB milestones are implementation slices within the existing Development Ru
 
 ### 12.1 First vertical-slice acceptance
 
-Create and use the **Settings / Retry / Capability Demo** (`apps/settings-svelte` and `apps/settings-solid`) and its two-stage test plan.
+Create and use the **Settings / Retry / Capability Demo** (current `apps/settings-solid` / `apps/settings-redux` as appropriate) and its two-stage test plan.
 
 1. Start a Development Runtime Session and record its app Generation.
 2. Load a declared Settings Fixture and activate a controllable Storage Provider.

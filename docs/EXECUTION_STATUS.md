@@ -1,5 +1,7 @@
 # Cavetto — R01–R11 Execution & Acceptance Status
 
+> Historical benchmark and package acceptance evidence. Current feature status belongs to the catalog; the listed workloads reflect their recorded revisions.
+
 Authoritative historical R01–R11 baseline: same-SHA CI run [`46936065076`](https://github.com/tims-SP/Cavetto/actions/runs/46936065076) on `main` commit `1b13e98988cbc82d3a6d31fa3131758e2b5a9b09` via retired `.github/workflows/six-platform-matrix.yml` (`10/10` jobs `success`, collected by [`tools/collect_matrix.py`](../tools/collect_matrix.py); superseded by [`.github/workflows/cavetto-cross-platform-runtime.yml`](../.github/workflows/cavetto-cross-platform-runtime.yml)). This file records R01–R11 benchmark history in Sections 1–3 and the active P9+ Standard 6-Platform Runtime Acceptance below.
 
 ## 1. Acceptance Gates (G1–G5)

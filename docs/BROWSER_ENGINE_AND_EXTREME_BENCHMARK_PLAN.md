@@ -1,5 +1,7 @@
 # Browser Engine Differential & Extreme Stress Benchmark
 
+> Historical initial benchmark design and workload inventory; current matrix and source define the supported workloads. Preserve benchmark comparability, not retired framework requirements.
+
 ## 1. Purpose
 
 Extend Cavetto's existing benchmark system to measure browser-engine differences, the cost of running the pinned Hermes VM as WebAssembly, and the actual capacity/failure boundaries of the complete Cavetto runtime.
@@ -341,7 +343,7 @@ Do not compare absolute timings from different hardware as pure engine differenc
 
 ### Browser automation boundary
 
-Follow repository AGENTS.md: do not add Playwright, CDP, WebDriver, Selenium, Appium, or DevTools bridges. Reuse existing browser-launch, OS-input, local HTTP result-reporting, and CLI mechanisms. A browser page may execute its workload and submit a structured result to the local collector. Real Safari must run in Safari on macOS; do not substitute Playwright WebKit.
+Independent diagnostic and automation tools are permitted; identify the measured mechanism and avoid substituting an automation result for a native acceptance claim. Reuse existing browser-launch, OS-input, local HTTP result-reporting, and CLI mechanisms. A browser page may execute its workload and submit a structured result to the local collector. Real Safari must run in Safari on macOS; do not substitute Playwright WebKit.
 
 ## 9. CI execution profiles
 

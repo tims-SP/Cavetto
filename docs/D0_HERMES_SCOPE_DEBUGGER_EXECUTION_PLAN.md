@@ -1,5 +1,7 @@
 # D0 — Hermes Scope Debugger Execution Plan
 
+> Historical/scoped D0 feasibility procedure, not the current DevTools roadmap or a restriction on independent diagnostic tools.
+
 - **Status:** Original implementation plan; current implementation and verification status is tracked by FTR-DEV-005 in docs/product/catalog.json
 - **Version:** 0.1
 - **Date:** 2026-12-03
@@ -282,7 +284,7 @@ Do not change `hermes-gpui-live-spike.yml` to always use the debug engine. The n
 
 Stop and report a concrete blocker if the lean archive lacks debugger symbols, the exact compiler cannot emit lexical metadata, local/closure values cannot be read, safe snapshot copying requires Rust re-entry or retained VM objects, or resume changes application semantics.
 
-Do not add AST instrumentation, third-party DevTools, CDP, browser automation, a second VM or a general debugger protocol to work around a D0 failure. Establish the exact missing capability and reassess the boundary first.
+D0 evidence must prove the specified Hermes scope-capture mechanism. External tools and alternative experiments may help diagnose failure but do not substitute for that proof. Establish the missing capability and reassess the method.
 
 ## 9. Out of scope
 
