@@ -221,7 +221,8 @@ jobs:
                   "-DANDROID_STL=c++_static",
                   "-DANDROID_PIE=True",
                   "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-                  "-DHERMES_IS_ANDROID=ON",
+                  "-DHERMES_IS_ANDROID=OFF",
+                  "-DHERMES_IS_MOBILE_BUILD=ON",
               ]
           else:
               raise ValueError(f"Unknown PLATFORM_KIND: {kind}")
