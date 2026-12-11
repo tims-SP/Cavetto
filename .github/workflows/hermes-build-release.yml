@@ -25,6 +25,9 @@ jobs:
           - rust_target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             archive: hermes-vanilla-x86_64-unknown-linux-gnu.tar.gz
+          - rust_target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            archive: hermes-vanilla-aarch64-unknown-linux-gnu.tar.gz
           - rust_target: aarch64-apple-darwin
             os: macos-15
             archive: hermes-vanilla-aarch64-apple-darwin.tar.gz
@@ -62,7 +65,7 @@ jobs:
           test -n "$inst"
           tar -czf "dist/hermes-release/${{ matrix.archive }}" -C "$inst" .
           python3 -c '
-          import hashlib, json, pathlib
+          import hashlib, pathlib
           p = pathlib.Path("dist/hermes-release/${{ matrix.archive }}")
           h = hashlib.sha256(p.read_bytes()).hexdigest()
           pathlib.Path(str(p) + ".sha256").write_text(f"{h}  {p.name}\n", encoding="utf-8")
@@ -71,6 +74,230 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cavetto-hermes-${{ matrix.rust_target }}
+          path: dist/hermes-release/
+          retention-days: 30
+
+  build-hermes-cross-matrix:
+    name: hermes-full-vm-${{ matrix.receipt_target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - receipt_target: x86_64-apple-darwin
+            os: macos-15
+            archive: hermes-vanilla-x86_64-apple-darwin.tar.gz
+            platform_kind: apple
+            apple_platform: macosx
+            apple_arch: x86_64
+          - receipt_target: aarch64-apple-ios
+            os: macos-15
+            archive: hermes-vanilla-aarch64-apple-ios.tar.gz
+            platform_kind: apple
+            apple_platform: iphoneos
+            apple_arch: arm64
+          - receipt_target: universal-apple-ios-simulator
+            os: macos-15
+            archive: hermes-vanilla-universal-apple-ios-simulator.tar.gz
+            platform_kind: apple
+            apple_platform: iphonesimulator
+            apple_arch: "arm64;x86_64"
+          - receipt_target: aarch64-linux-android
+            os: ubuntu-24.04
+            archive: hermes-vanilla-aarch64-linux-android.tar.gz
+            platform_kind: android
+            android_abi: arm64-v8a
+          - receipt_target: x86_64-linux-android
+            os: ubuntu-24.04
+            archive: hermes-vanilla-x86_64-linux-android.tar.gz
+            platform_kind: android
+            android_abi: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux CMake & Ninja
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 git
+      - name: Build Full Hermes VM cross-target from pinned facebook/hermes commit
+        shell: bash
+        env:
+          PLATFORM_KIND: ${{ matrix.platform_kind }}
+          RECEIPT_TARGET: ${{ matrix.receipt_target }}
+          ARCHIVE_NAME: ${{ matrix.archive }}
+          APPLE_PLATFORM: ${{ matrix.apple_platform || '' }}
+          APPLE_ARCH: ${{ matrix.apple_arch || '' }}
+          ANDROID_ABI_VAL: ${{ matrix.android_abi || '' }}
+        run: |
+          set -euo pipefail
+          python3 - << 'PYEOF'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import tarfile
+
+          spec = json.loads(pathlib.Path("tools/matrix_spec.json").read_text(encoding="utf-8"))["hermes_engine"]
+          commit = spec["source_commit"]
+          upstream_repo = spec["upstream_repo"]
+
+          src_dir = pathlib.Path("target/hermes-cross-src").resolve()
+          if not (src_dir / ".git").exists():
+              src_dir.mkdir(parents=True, exist_ok=True)
+              subprocess.run(["git", "-C", str(src_dir), "init"], check=True)
+              subprocess.run(["git", "-C", str(src_dir), "remote", "add", "origin", upstream_repo], check=True)
+              subprocess.run(["git", "-C", str(src_dir), "fetch", "--depth=1", "origin", commit], check=True)
+              subprocess.run(["git", "-C", str(src_dir), "checkout", "--force", commit], check=True)
+
+          has_ninja = shutil.which("ninja") is not None
+          gen_args = ["-GNinja"] if has_ninja else []
+
+          host_build = pathlib.Path("target/hermes-host-build").resolve()
+          subprocess.run(
+              ["cmake", "-S", str(src_dir), "-B", str(host_build), "-DCMAKE_BUILD_TYPE=Release", *gen_args],
+              check=True,
+          )
+          subprocess.run(
+              ["cmake", "--build", str(host_build), "--target", "hermesc", "--parallel"],
+              check=True,
+          )
+
+          def find_artifact(root: pathlib.Path, names: list[str]) -> pathlib.Path:
+              for p in root.rglob("*"):
+                  if p.is_file() and p.name in names:
+                      return p
+              raise FileNotFoundError(f"Could not find {names} under {root}")
+
+          hermesc_src = find_artifact(host_build, ["hermesc"])
+          import_host = host_build / "ImportHostCompilers.cmake"
+          if not import_host.is_file():
+              import_host = find_artifact(host_build, ["ImportHostCompilers.cmake"])
+
+          target_build = pathlib.Path("target/hermes-cross-build").resolve()
+          install_dir = pathlib.Path("target/hermes-cross-install").resolve()
+          shutil.rmtree(target_build, ignore_errors=True)
+          shutil.rmtree(install_dir, ignore_errors=True)
+
+          cmake_args = [
+              "cmake", "-S", str(src_dir), "-B", str(target_build),
+              "-DCMAKE_BUILD_TYPE=Release",
+              f"-DIMPORT_HOST_COMPILERS={import_host}",
+              "-DHERMESVM_EXCEPTION_ON_OOM=ON",
+              "-DHERMES_ENABLE_RTTI=ON",
+              "-DHERMES_ENABLE_DEBUGGER=OFF",
+              "-DHERMES_BUILD_SHARED_JSI=OFF",
+              "-DHERMES_ENABLE_TEST_SUITE=OFF",
+              "-DHERMES_ENABLE_INTL=OFF",
+              "-DHERMES_UNICODE_LITE=ON",
+              *gen_args,
+          ]
+
+          kind = os.environ["PLATFORM_KIND"]
+          if kind == "apple":
+              apple_platform = os.environ["APPLE_PLATFORM"]
+              apple_arch = os.environ["APPLE_ARCH"]
+              cmake_args += [
+                  f"-DHERMES_APPLE_TARGET_PLATFORM={apple_platform}",
+                  f"-DCMAKE_OSX_ARCHITECTURES={apple_arch}",
+                  "-DHERMES_ENABLE_BITCODE=OFF",
+                  "-DHERMES_BUILD_APPLE_FRAMEWORK=OFF",
+              ]
+              if apple_platform in ("iphoneos", "iphonesimulator"):
+                  cmake_args.append("-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0")
+          elif kind == "android":
+              ndk = os.environ.get("ANDROID_NDK_LATEST_HOME") or os.environ.get("ANDROID_NDK_HOME") or ""
+              if not ndk:
+                  ndks = sorted(pathlib.Path("/usr/local/lib/android/sdk/ndk").glob("*"))
+                  assert ndks, "Android NDK not found"
+                  ndk = str(ndks[-1])
+              cmake_args += [
+                  f"-DCMAKE_TOOLCHAIN_FILE={ndk}/build/cmake/android.toolchain.cmake",
+                  f"-DANDROID_ABI={os.environ['ANDROID_ABI_VAL']}",
+                  "-DANDROID_PLATFORM=android-24",
+                  "-DANDROID_STL=c++_static",
+                  "-DANDROID_PIE=True",
+                  "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                  "-DHERMES_IS_ANDROID=ON",
+              ]
+          else:
+              raise ValueError(f"Unknown PLATFORM_KIND: {kind}")
+
+          subprocess.run(cmake_args, check=True)
+          subprocess.run(
+              ["cmake", "--build", str(target_build), "--target", "hermesvm_a", "jsi", "--parallel"],
+              check=True,
+          )
+
+          (install_dir / "include/hermes").mkdir(parents=True, exist_ok=True)
+          (install_dir / "include/jsi").mkdir(parents=True, exist_ok=True)
+          (install_dir / "lib").mkdir(parents=True, exist_ok=True)
+          (install_dir / "bin").mkdir(parents=True, exist_ok=True)
+
+          shutil.copytree(src_dir / "API/hermes", install_dir / "include/hermes", dirs_exist_ok=True)
+          shutil.copytree(src_dir / "public/hermes/Public", install_dir / "include/hermes/Public", dirs_exist_ok=True)
+          shutil.copytree(src_dir / "API/jsi/jsi", install_dir / "include/jsi", dirs_exist_ok=True)
+
+          vm_src = find_artifact(target_build, ["libhermesvm_a.a"])
+          jsi_src = find_artifact(target_build, ["libjsi.a"])
+          shutil.copy2(vm_src, install_dir / "lib/libhermesvm_a.a")
+          shutil.copy2(jsi_src, install_dir / "lib/libjsi.a")
+          try:
+              boost_src = find_artifact(target_build, ["libboost_context.a"])
+              shutil.copy2(boost_src, install_dir / "lib/libboost_context.a")
+          except FileNotFoundError:
+              pass
+          shutil.copy2(hermesc_src, install_dir / "bin/hermesc")
+
+          def sha256_prefixed(p: pathlib.Path) -> str:
+              return "sha256-" + hashlib.sha256(p.read_bytes()).hexdigest()
+
+          vm_digest = sha256_prefixed(install_dir / "lib/libhermesvm_a.a")
+          jsi_digest = sha256_prefixed(install_dir / "lib/libjsi.a")
+          hermesc_digest = sha256_prefixed(install_dir / "bin/hermesc")
+
+          receipt = {
+              "schema": "cavetto/hermes-engine-receipt/1",
+              "upstream": {
+                  "artifact": "facebook/hermes",
+                  "sourceCommit": spec["source_commit"],
+                  "sourceRef": spec["source_ref"],
+                  "sourceVersion": spec["source_version"],
+              },
+              "target": os.environ["RECEIPT_TARGET"],
+              "profile": "release",
+              "bytecode": {"version": spec["bytecode_version"]},
+              "compiler": {"binary": "bin/hermesc", "digest": hermesc_digest},
+              "engine": {
+                  "binary": "lib/libhermesvm_a.a",
+                  "binaryDigest": vm_digest,
+                  "variant": "release",
+              },
+              "archives": [
+                  {"path": "lib/libhermesvm_a.a", "digest": vm_digest},
+                  {"path": "lib/libjsi.a", "digest": jsi_digest},
+              ],
+              "build": {"flags": [a for a in cmake_args if a.startswith("-D")]},
+          }
+          (install_dir / "cavetto-hermes-receipt.json").write_text(
+              json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
+          )
+
+          out_dir = pathlib.Path("dist/hermes-release").resolve()
+          out_dir.mkdir(parents=True, exist_ok=True)
+          archive_path = out_dir / os.environ["ARCHIVE_NAME"]
+          with tarfile.open(archive_path, "w:gz") as tf:
+              for item in sorted(install_dir.rglob("*")):
+                  tf.add(item, arcname=item.relative_to(install_dir))
+          h = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+          pathlib.Path(str(archive_path) + ".sha256").write_text(f"{h}  {archive_path.name}\n", encoding="utf-8")
+          print(f"PACKAGED:{archive_path.name}:{h}")
+          PYEOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cavetto-hermes-${{ matrix.receipt_target }}
           path: dist/hermes-release/
           retention-days: 30
 
@@ -99,10 +326,11 @@ jobs:
           path: dist/hermes-web-release/
           retention-days: 30
 
-  publish-hermes-release:
+  publish-cavetto-hermes-release:
     name: publish-cavetto-hermes-release
     needs:
       - build-hermes-native-matrix
+      - build-hermes-cross-matrix
       - build-hermes-emscripten-web
     if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
     runs-on: ubuntu-24.04
