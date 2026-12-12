@@ -1,5 +1,7 @@
 # DOM-FRM — Framework Runtime
 
+> **Accepted target:** [SpiderMonkey Runtime Design](../../SPIDERMONKEY_RUNTIME_DESIGN.md) and [migration plan](../../SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md), FTR-FRM-010. The descriptions of Hermes, HBC and JSI below describe the currently implemented baseline. Do not extend Hermes as the long-term engine or claim SpiderMonkey has inherited its verification.
+
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-FRM`)
 
 ## 1. Domain Boundary & Responsibilities
@@ -13,6 +15,9 @@ Owns JavaScript VM lifecycle, bytecode compilation (`HBC v99`), the SolidJS 2.0 
 - Does **not** normalize framework reactive internals into one synthetic state engine; Solid 2.0 keeps native reactivity (`DEVTOOLS_ARCHITECTURE.md`).
 
 ## 3. Capabilities
+
+### Selected runtime migration
+- `FTR-FRM-010`: SpiderMonkey six-platform target, device-local Stencil compilation/cache, isolated application Runtime/Realm, Rust Capability bridge, engine-level debugging and replacement of the existing Hermes execution chain. See the target design and migration plan above.
 
 ### VM & Bytecode Execution
 - `FTR-FRM-001`: Thread-affine Full Hermes VM (`cavetto-hermes-sys` full archive) and Emscripten Full WASM runtime lifecycle (`eval_hbc` + isolated `eval_source`).

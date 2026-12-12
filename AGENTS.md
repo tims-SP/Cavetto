@@ -9,6 +9,8 @@ Cavetto is a lightweight, extensible application environment spanning Windows, L
 - **Agent-first development:** make application behavior, state, interaction, errors and performance observable, controllable and verifiable. The development tools are both a product and the tools we use to build Cavetto.
 - **Engineering economics:** favor a correct, useful result, short feedback loops, low runtime and maintenance cost, and meaningful future evolution. Choose trade-offs appropriate to the problem, not a fixed global ranking.
 
+For JavaScript engine work, use the accepted [SpiderMonkey target architecture](docs/SPIDERMONKEY_RUNTIME_DESIGN.md) and [migration gates](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md). Existing Hermes evidence applies only to the current implementation; it does not verify the target.
+
 ## Engineering intent
 
 Treat code, tools, interfaces, architecture, documentation and workflows as changeable means. Use the best available method, including external tools, experiments and temporary diagnostics. When a method is slow, repetitive, blind or insufficient, investigate the cause and consider a better method rather than repeating it mechanically. If a reusable improvement to a tool or workflow materially helps the task, make and verify it in scope, then use it to solve the original problem. A one-off script may be cheaper; do not build infrastructure or abstractions merely to demonstrate initiative.

@@ -1,5 +1,7 @@
 # Cavetto GPUI Host Contract
 
+> **Runtime transition:** [SpiderMonkey target architecture](SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
+
 - **Status:** Proposed v0.1 contract for implementation planning
 - **Authority:** Subordinate to DEVTOOLS_ARCHITECTURE.md
 - **Consumers:** Current application renderer (see [DOM-FRM](product/domains/framework-runtime.md)); Rust Cavetto GPUI Host Renderer; Agent semantic projection

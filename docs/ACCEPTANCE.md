@@ -1,5 +1,7 @@
 # Acceptance Gates (G1–G5) & Verification Rules
 
+> **Engine transition:** FTR-FRM-010 selects [SpiderMonkey](SPIDERMONKEY_RUNTIME_DESIGN.md). The current Hermes-specific G1–G5 gates remain enforced until the actual replacement is integrated. [SM1–SM7](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) require explicit new-engine evidence; at integration update package/cache checks, engine identity and live JS → Rust Scene → GPUI criteria, without weakening same-SHA, actual workload/input/render or physical presentation requirements. Historical HBC/JSI flags cannot be relabeled as SpiderMonkey proof.
+
 The current target matrix, artifact inventory and exact gates are executable configuration, not duplicated here: [matrix spec](../tools/matrix_spec.json), [runtime workflow](../.github/workflows/cavetto-cross-platform-runtime.yml), [performance workflow](../.github/workflows/cavetto-performance-suite.yml), and their collectors. Framework choice belongs to [DOM-FRM](product/domains/framework-runtime.md). Historical benchmark runs are recorded in [EXECUTION_STATUS.md](EXECUTION_STATUS.md).
 
 Treat each acceptance gate independently; an earlier gate is not proof of a later gate. Never fill unmeasured fields: `gpu_present_latency_ms`, `end_to_end_latency_ms`, `t4_gpu_present_latency_ms` remain strictly `null` in the matrix/standard/performance baseline collectors. Physical display measurement requires separate, genuine hardware evidence. Virtualized CI does not establish physical-device support.

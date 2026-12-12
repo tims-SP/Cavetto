@@ -1,5 +1,7 @@
 # DOM-DEV — Development Runtime
 
+> **Engine transition:** SpiderMonkey Debugger API and a trusted Debugger Realm are the selected target implementation; see [Runtime design](../../SPIDERMONKEY_RUNTIME_DESIGN.md) and [migration SM5](../../SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md). Existing DevTools contracts remain authoritative; Hermes-specific descriptions/evidence below apply to the current backend only. Actual target eval, live intervention and development authorization remain intact.
+
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-DEV`)
 
 ## 1. Domain Boundary & Responsibilities

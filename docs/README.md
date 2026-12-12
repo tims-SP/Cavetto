@@ -19,6 +19,8 @@ Start with [AGENTS.md](../AGENTS.md) for project direction and [Development work
 
 ## 2. Core Architecture & Contracts
 
+**Selected JS engine direction:** [SpiderMonkey runtime architecture](SPIDERMONKEY_RUNTIME_DESIGN.md) and [migration/verification plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) (FTR-FRM-010). Hermes-specific references remain current-implementation or historical material until cutover; they do not define the future engine.
+
 | Document | Authority & Role |
 |---|---|
 | [`DEVTOOLS_ARCHITECTURE.md`](DEVTOOLS_ARCHITECTURE.md) | Top-level architecture for the application runtime and Agent-driven GUI development |

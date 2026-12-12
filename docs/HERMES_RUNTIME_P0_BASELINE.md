@@ -1,5 +1,7 @@
 # Cavetto Hermes Runtime P0 Baseline Audit
 
+> **Scope after engine selection:** this document applies only to the existing Hermes implementation and historical evidence. The accepted target is [SpiderMonkey](SPIDERMONKEY_RUNTIME_DESIGN.md); new engine work follows the [migration plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md). Do not pursue a second long-term Hermes roadmap. Necessary maintenance of the current implementation remains valid until replacement is verified.
+
 > Historical P0 inventory and audit; current engine maintenance and verification are tracked under DOM-FRM/FTR-FRM-*.
 
 - **Audit date:** 2026-12-09

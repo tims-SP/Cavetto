@@ -1,5 +1,7 @@
 # DOM-INP — Input & Event
 
+> **Runtime transition:** [SpiderMonkey target architecture](../../SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](../../SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
+
 - **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-INP`)
 
 ## 1. Domain Boundary & Responsibilities
