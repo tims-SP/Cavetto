@@ -153,7 +153,7 @@ if __name__ == "__main__":
     os.environ.pop("WAYLAND_DISPLAY", None)
     os.environ["SDL_AUDIODRIVER"] = "dummy"
     with tempfile.TemporaryDirectory() as work, process(
-        ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1280x900x24"],
+        ["Xvfb", "-noreset", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1280x900x24"],
         stdout=subprocess.PIPE, text=True,
     ) as xserver, ThreadingHTTPServer(("127.0.0.1", 0), Subtitles) as server:
         display = xserver.stdout.readline().strip()

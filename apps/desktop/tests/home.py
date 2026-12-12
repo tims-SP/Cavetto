@@ -38,13 +38,15 @@ def drive(binary, root):
             def badge(expected, y=172, x=305):
                 # Only sample the small fixed header rectangle. Test data and
                 # screenshots never enter the Shell inspection interface.
-                pixels = subprocess.check_output([
-                    "import", "-window", window, "-crop", f"40x30+{x}+{y}",
-                    "+repage", "-depth", "8", "rgb:-",
-                ])
-                assert len(pixels) == 40 * 30 * 3
-                count = pixels.count(bytes.fromhex("314939"))
-                assert (count > 100) == expected, (x, y, expected, count)
+                def rendered():
+                    pixels = subprocess.check_output([
+                        "import", "-window", window, "-crop", f"40x30+{x}+{y}",
+                        "+repage", "-depth", "8", "rgb:-",
+                    ], timeout=5)
+                    assert len(pixels) == 40 * 30 * 3
+                    return (pixels.count(bytes.fromhex("314939")) > 100) == expected
+
+                wait_for(rendered, f"count badge at {x},{y} did not reach {expected}")
 
             yield click, badge
             assert app.poll() is None
@@ -157,7 +159,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         os.environ["XDG_RUNTIME_DIR"] = root
         with process(
-            ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1280x900x24"],
+            ["Xvfb", "-noreset", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1280x900x24"],
             stdout=subprocess.PIPE, text=True,
         ) as server:
             os.environ["DISPLAY"] = ":" + server.stdout.readline().strip()

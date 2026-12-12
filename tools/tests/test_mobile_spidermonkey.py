@@ -187,6 +187,8 @@ class IosSystemFlowTest(unittest.TestCase):
             shutdown.assert_called_once_with(["xcrun", "simctl", "shutdown", self.created], check=False)
             self.assertEqual(command.call_args_list, [
                 call(["xcrun", "simctl", "bootstatus", self.created, "-b"], timeout=420),
+                call(["xcrun", "simctl", "shutdown", self.created], timeout=120),
+                call(["xcrun", "simctl", "bootstatus", self.created, "-b"], timeout=420),
                 call(["xcrun", "simctl", "delete", self.created]),
             ])
 
@@ -208,6 +210,28 @@ class IosSystemFlowTest(unittest.TestCase):
                        b"app.cavetto.devhost: 381\nother: 1"]:
             with self.assertRaisesRegex(RuntimeError, "launch"):
                 simulator_pid(result, PACKAGE)
+
+    def test_ios_launch_waits_for_simctl_and_rejects_reused_cold_pid(self):
+        from tools.e2e.foundation_mobile import TestDevice, PACKAGE
+        from types import SimpleNamespace
+
+        with patch.object(TestDevice, "execute", return_value=b"/test"):
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created))
+
+        def launch(argv, *, stdout, check, timeout, env):
+            self.assertEqual(argv, ["xcrun", "simctl", "launch", "--terminate-running-process",
+                                    self.created, PACKAGE])
+            self.assertTrue(check)
+            self.assertEqual(timeout, 180)
+            self.assertEqual(env["SIMCTL_CHILD_CAVETTO_FRAMEWORK"], "foundation")
+            stdout.write(b"app.cavetto.devhost: 381\n")
+
+        with patch("subprocess.run", side_effect=launch):
+            with device.launch():
+                self.assertEqual(device.pid, 381)
+            with self.assertRaisesRegex(RuntimeError, "reused"):
+                with device.launch():
+                    self.fail("Cold start must have a new process")
 
     def test_app_switch_cannot_hide_process_restart(self):
         from tools.e2e.foundation_mobile import TestDevice

@@ -70,6 +70,10 @@ def fresh_iphone():
         raise RuntimeError("Expected a new iPhone simulator ID")
     try:
         subprocess.check_call([*tool, "bootstatus", device, "-b"], timeout=420)
+        # First boot migrates the data volume. Start the measured launches
+        # from a subsequent boot of this private device, before installation.
+        subprocess.check_call([*tool, "shutdown", device], timeout=120)
+        subprocess.check_call([*tool, "bootstatus", device, "-b"], timeout=420)
         yield device
     finally:
         subprocess.run([*tool, "shutdown", device], check=False)
@@ -214,6 +218,12 @@ class TestDevice:
             self.platform = "ios-simulator"
 
     def execute(self, *args, **options):
+        if not self.android and args[0] == "launch":
+            # Wait for simctl itself, not EOF on a pipe a child may inherit.
+            with tempfile.TemporaryFile() as output:
+                subprocess.run([*self.tool, *args], stdout=output, check=True, timeout=180, **options)
+                output.seek(0)
+                return output.read()
         return subprocess.check_output([*self.tool, *args], timeout=180, **options)
 
     def empty(self):
@@ -270,8 +280,12 @@ class TestDevice:
             env = dict(os.environ, SIMCTL_CHILD_CAVETTO_FRAMEWORK="foundation",
                        SIMCTL_CHILD_CAVETTO_LISTEN=listen, SIMCTL_CHILD_CAVETTO_TLS="0",
                        SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN="local-dev-token")
+            previous = getattr(self, "pid", None)
             launch = self.execute("launch", "--terminate-running-process", self.udid, PACKAGE, env=env)
             self.pid = simulator_pid(launch, PACKAGE)
+            if previous == self.pid:
+                raise RuntimeError("Cold launch reused the running simulator process")
+            print(f"Simulator launched {PACKAGE} with PID {self.pid}", flush=True)
             yield "http://" + listen
 
     def verify_ios_lifecycle(self, query, until, title, out):

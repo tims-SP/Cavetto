@@ -81,15 +81,26 @@ def drive(binary, root, server):
                            item["content"]["File"]["relative"] == original.name for item in items)
             return False
 
+        def first_name():
+            # Exclude the kind, size and hover area outside the label. OPTIONS
+            # and file publication can both precede a visible directory refresh.
+            pixels = subprocess.check_output([
+                "import", "-window", window, "-crop", "180x28+280+212", "+repage",
+                "-depth", "8", "gray:-",
+            ], timeout=5)
+            return pixels if len(pixels) == 180 * 28 and max(pixels) - min(pixels) > 80 else None
+
+        local_name = wait_for(first_name, "Local.txt was not painted")
         click(313, 140)  # Connect the configured collection.
         wait_for(server.ready.is_set, "no WebDAV capability check")
-        time.sleep(0.3)
+        wait_for(lambda: first_name() not in (None, local_name), "Remote.txt was not painted")
         click(325, 226, 2)
         wait_for(server.preview.is_set, "no conditional preview request")
         click(975, 306)  # Download to the current local folder.
         wait_for(remote.is_file, "no published download")
         assert remote.read_bytes() == Collection.sample
         click(235, 140)
+        wait_for(lambda: first_name() == local_name, "local directory did not return")
         click(325, 226)
         click(979, 392)  # Send Local.txt to the Staging Board.
         wait_for(staged, "file did not reach Board")
@@ -104,7 +115,7 @@ def drive(binary, root, server):
 if __name__ == "__main__":
     os.environ.pop("WAYLAND_DISPLAY", None)
     with tempfile.TemporaryDirectory() as work, process(
-        ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1280x900x24"],
+        ["Xvfb", "-noreset", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1280x900x24"],
         stdout=subprocess.PIPE, text=True,
     ) as xserver, ThreadingHTTPServer(("127.0.0.1", 0), Collection) as server:
         display = xserver.stdout.readline().strip()

@@ -184,7 +184,7 @@ if __name__ == "__main__":
     os.environ.pop("WAYLAND_DISPLAY", None)
     with tempfile.TemporaryDirectory() as root:
         with process(
-            ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1450x1000x24"],
+            ["Xvfb", "-noreset", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1450x1000x24"],
             stdout=subprocess.PIPE,
             text=True,
         ) as server:

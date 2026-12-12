@@ -146,7 +146,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     os.environ.pop("WAYLAND_DISPLAY", None)
     with tempfile.TemporaryDirectory() as directory:
-        with process(["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1440x960x24"],
+        with process(["Xvfb", "-noreset", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1440x960x24"],
                      stdout=subprocess.PIPE, text=True) as server:
             os.environ["DISPLAY"] = ":" + server.stdout.readline().strip()
             run(args.binary.resolve(), Path(directory), args.capture)
