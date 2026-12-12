@@ -8,15 +8,22 @@ export ANDROID_NDK_HOME=$ANDROID_NDK_ROOT
 echo "$ANDROID_NDK_ROOT"
 export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
 export JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(which java)")")")
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 ls -l /dev/kvm
 sudo chmod 660 /dev/kvm
 sudo setfacl -m u:"$USER":rw /dev/kvm || sudo chgrp "$(id -gn)" /dev/kvm
 (
   set +o pipefail
   yes | sdkmanager 'system-images;android-35;google_apis;x86_64' >/dev/null
-  echo no | avdmanager create avd -n sm -k 'system-images;android-35;google_apis;x86_64'
-  emulator -avd sm -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >evidence/emulator.log 2>&1
+  echo no | avdmanager create avd -f -n sm -p "$ANDROID_AVD_HOME/sm.avd" -k 'system-images;android-35;google_apis;x86_64'
+  test -s "$ANDROID_AVD_HOME/sm.avd/config.ini"
+  printf 'avd.ini.encoding=UTF-8\npath=%s/sm.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/sm.ini"
+  emulator -list-avds
+  emulator -avd sm -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >evidence/emulator.log 2>&1
 ) &
+boot_pid=$!
 rustup toolchain install 1.100.1 --profile minimal
 rustup override set 1.100.1
 rustc -vV
@@ -35,7 +42,10 @@ for target in x86_64-linux-android aarch64-linux-android; do
   tail -10 "evidence/$target.log"
 done
 test -x target/x86_64-linux-android/release/sm-probe
-timeout 120 adb wait-for-device
+kill -0 "$boot_pid" || { tail -50 evidence/emulator.log; exit 1; }
+timeout 100 adb wait-for-device
+timeout 120 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+adb shell getprop ro.build.version.sdk
 adb shell getprop ro.product.cpu.abi
 adb push "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" /data/local/tmp/
 adb push target/x86_64-linux-android/release/sm-probe /data/local/tmp/
