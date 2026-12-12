@@ -5,7 +5,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [features]
-default = ["hermes"]
+default = ["spidermonkey"]
 hermes = ["dep:cavetto-hermes-bridge"]
 scope-debug = ["hermes", "cavetto-hermes-bridge/scope-debug"]
 spidermonkey = ["dep:cavetto-install", "dep:cavetto-core", "dep:cavetto-foundation"]

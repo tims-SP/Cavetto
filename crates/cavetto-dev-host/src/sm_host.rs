@@ -450,3 +450,189 @@ mod reload_tests {
         }
     }
 }
+
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod responsiveness {
+    use super::*;
+    use cavetto_gpui_host_renderer::HostStateTable;
+    use sha2::{Digest, Sha256};
+
+    fn bundle() -> RuntimeBundle {
+        let source = r#"
+            globalThis.received = [];
+            globalThis.__cavettoDispatchEvent = ([{value}]) => {
+                if (value.phase === 'cancel') throw Error('IR dispatch failed');
+                received.push([value.phase, value.position[0]]);
+            };
+            cavettoEmit(JSON.stringify([
+                ["create", 1, "fragment", "", ""],
+                ["create", 2, "element", "box", ""],
+                ["event", 2, "drag", true],
+                ["insert", 1, 2, null],
+                ["create", 3, "element", "label", ""],
+                ["insert", 2, 3, null]
+            ]));
+        "#;
+        let manifest = json!({
+            "artifact_id": "responsiveness",
+            "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes())),
+        });
+        RuntimeBundle::App(
+            Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap(),
+        )
+    }
+
+    // A process owns a single Core. Exercise the real owner, including fault
+    // recovery, in one test. Unlike Hermes, a throwing event retires this VM.
+    #[test]
+    fn inspector_stall_preserves_motion_order_jobs_and_atomic_publication() {
+        let root = std::env::temp_dir().join(format!("cavetto-ir-{}", uuid::Uuid::new_v4()));
+        let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
+        let (wake, rx) = async_channel::bounded(1);
+        let inspector = Arc::new(Mutex::new(None));
+        let (tx, _) = spawn(
+            bundle(),
+            root.clone(),
+            shared.clone(),
+            wake,
+            inspector.clone(),
+        )
+        .unwrap();
+        let timeout = Duration::from_secs(3);
+        let eval = |source: &str| {
+            let (reply, result) = mpsc::channel();
+            tx.send(JsCmd::EvalSource {
+                source: source.into(),
+                source_url: "ir-turn.js".into(),
+                reply,
+            })
+            .unwrap();
+            result
+        };
+        let initial = shared.0.lock().scene.clone();
+        let mut host = HostStateTable::new();
+        host.pointer_capture_node = Some(2);
+        let mut send = |phase: &str, position: u64, reply| {
+            let events = host.build_dispatch_chain(
+                &initial,
+                2,
+                "drag",
+                "test",
+                None,
+                None,
+                None,
+                Some(json!({"phase":phase,"position":[position,0]})),
+                None,
+            );
+            tx.send(JsCmd::DispatchEvents {
+                generation: 1,
+                events,
+                reply,
+            })
+            .unwrap();
+        };
+        let guard = inspector.lock();
+        send("start", 0, None);
+        for x in 1..=4096 {
+            send("move", x, None);
+        }
+        send("end", 4097, None);
+        assert_eq!(tx.telemetry()["coalesced_observations"], 4095);
+        assert!(tx.telemetry()["peak"].as_u64().unwrap() <= 3);
+        drop(guard);
+        let read = "JSON.stringify(received)";
+        assert_eq!(
+            eval(read).recv_timeout(timeout).unwrap().unwrap(),
+            r#"[["start",0],["move",4096],["end",4097]]"#
+        );
+
+        // The owner blocks on inspector publication, outside the paint lock.
+        // SpiderMonkey has no timer API. A nested job must complete before
+        // the next control turn, even with 16 queued behind the inspector.
+        let guard = inspector.lock();
+        let first = eval(
+            r#"
+            globalThis.fired = 0;
+            Promise.resolve().then(() => queueMicrotask(() => {
+                ++fired;
+                cavettoEmit(JSON.stringify([
+                    ["attr",2,"label","ready"], ["attr",3,"label","ready"]
+                ]));
+            }));
+            "scheduled"
+        "#,
+        );
+        let controls: Vec<_> = (0..16).map(|_| eval("JSON.stringify(fired)")).collect();
+        assert!(matches!(
+            first.recv_timeout(Duration::from_millis(20)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert!(shared
+            .0
+            .try_lock_for(Duration::from_millis(100))
+            .unwrap()
+            .scene
+            .same_snapshot(&initial));
+        drop(guard);
+        first.recv_timeout(timeout).unwrap().unwrap();
+        for result in controls {
+            assert_eq!(result.recv_timeout(timeout).unwrap().unwrap(), "1");
+        }
+        let committed = shared.0.lock().scene.clone();
+        assert_eq!(committed.node(2).unwrap().attrs["label"], "ready");
+        assert_eq!(committed.node(3).unwrap().attrs["label"], "ready");
+        assert_eq!(committed.revision(), initial.revision() + 1);
+        assert_eq!(rx.len(), 1);
+
+        // Use the current published revision, so the failure comes from the
+        // JS handler rather than the Core's stale-scene admission check.
+        let events = host.build_dispatch_chain(
+            &committed,
+            2,
+            "drag",
+            "test",
+            None,
+            None,
+            None,
+            Some(json!({"phase":"cancel","position":[4098,0]})),
+            None,
+        );
+        let (reply, result) = mpsc::channel();
+        tx.send(JsCmd::DispatchEvents {
+            generation: 1,
+            events,
+            reply: Some(reply),
+        })
+        .unwrap();
+        let error = result.recv_timeout(timeout).unwrap().unwrap_err();
+        assert!(error.contains("IR dispatch failed"), "{error}");
+        assert_eq!(shared.0.lock().failed_dispatches, 1);
+        assert!(eval(read).recv_timeout(timeout).unwrap().is_err());
+
+        let (reply, result) = mpsc::channel();
+        let (commit, prepared) = mpsc::sync_channel(0);
+        tx.send(JsCmd::HotReload {
+            bundle: bundle(),
+            new_gen: 2,
+            commit,
+            reply,
+        })
+        .unwrap();
+        wait_for_reload(prepared, result, timeout).unwrap();
+        assert_eq!(eval(read).recv_timeout(timeout).unwrap().unwrap(), "[]");
+        assert_eq!(shared.0.lock().generation, 2);
+        assert_eq!(tx.telemetry()["pending"], 0);
+        drop(tx);
+        let deadline = Instant::now() + timeout;
+        while Arc::strong_count(&shared) != 1 {
+            assert!(Instant::now() < deadline, "worker did not shut down");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if root.exists() {
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+}

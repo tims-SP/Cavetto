@@ -105,10 +105,10 @@ jobs:
       - name: Desktop engine and installation tests
         if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: |
-          cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host --no-default-features --features spidermonkey
+          cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host
           cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-foundation -p cavetto-core -p cavetto-scene-mutation
           cargo run --locked -p cavetto-foundation-host --example library
-          cargo test --locked -p cavetto-dev-host --lib --no-default-features --features spidermonkey sm_host
+          cargo test --locked -p cavetto-dev-host --lib --test responsiveness
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --all-features
           cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example debugger
           python crates/cavetto-spidermonkey/tests/debugger.py
@@ -140,7 +140,7 @@ jobs:
           echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $RUNNER_TEMP/wasi.tar.gz" | sha256sum --check
           tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
           export WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux"
-          cargo build --locked -p cavetto-dev-host --bin cavetto-web-bridge --no-default-features --features spidermonkey
+          cargo build --locked -p cavetto-dev-host --bin cavetto-web-bridge
           cargo build --locked -p cavetto-gpui-web-host --target wasm32-unknown-unknown --release
           wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
           bash tools/build-core-web.sh
@@ -167,7 +167,7 @@ jobs:
         if: matrix.target == 'ios-simulator'
         run: |
           rustup target add aarch64-apple-ios-sim
-          python tools/e2e/run-ios-e2e.py --engine spidermonkey --framework foundation --ios-system --profile debug --out-dir target/reports/ios
+          python tools/e2e/run-ios-e2e.py --ios-system --profile debug --out-dir target/reports/ios
       - uses: actions/setup-java@v4
         if: matrix.target == 'android-emulator'
         with:
@@ -190,7 +190,7 @@ jobs:
       - name: Android emulator product flow
         if: matrix.target == 'android-emulator'
         run: |
-          python tools/e2e/run-android-e2e.py --engine spidermonkey --framework foundation --profile debug --abi x86_64 --build-only
+          python tools/e2e/run-android-e2e.py --profile debug --abi x86_64 --build-only
           mkdir -p "$ANDROID_AVD_HOME"
           sha256sum platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk > target/reports/apk.txt
           printf 'no\n' | avdmanager create avd --name cavetto-core --package "system-images;android-35;google_apis;x86_64"
@@ -214,7 +214,7 @@ jobs:
           timeout 420s bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
-          python tools/e2e/run-android-e2e.py --engine spidermonkey --framework foundation --abi x86_64 --profile debug \
+          python tools/e2e/run-android-e2e.py --abi x86_64 --profile debug \
             --android-system --apk platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk --out-dir target/reports/android
       - name: Linux native workspace and isolated operating system inputs
         if: matrix.target == 'linux'

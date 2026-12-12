@@ -193,8 +193,9 @@ def run_framework(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="hermes")
-    ap.add_argument("--framework", default="solid", choices=["solid", "uikit", "foundation"])
+    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="spidermonkey")
+    ap.add_argument("--framework", choices=["solid", "uikit", "foundation"],
+                    help="Defaults to Foundation for SpiderMonkey and Solid for the Hermes suite")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--ios-system", action="store_true", help="Use a new disposable iPhone and test background/resume")
     ap.add_argument("--profile", default="release", choices=["debug", "release"])
@@ -205,6 +206,8 @@ def main() -> int:
     ap.add_argument("--out-dir", default="results/ios-e2e")
     ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
+    if args.framework is None:
+        args.framework = "foundation" if args.engine == "spidermonkey" and not args.all else "solid"
     if args.ios_system and args.framework != "foundation":
         ap.error("--ios-system requires --framework foundation")
     if args.framework == "foundation" and (args.engine != "spidermonkey" or args.all or args.tls):
@@ -237,10 +240,10 @@ def main() -> int:
             "cavetto-dev-host-ios",
             "--target",
             target_triple,
+            "--no-default-features", "--features", args.engine,
         ]
         if source_override:
-            cargo_cmd.extend(["--locked", "--config", source_override,
-                              "--no-default-features", "--features", "spidermonkey"])
+            cargo_cmd.extend(["--locked", "--config", source_override])
         if args.profile == "release":
             cargo_cmd.append("--release")
         cargo_cmd.append("--message-format=json-render-diagnostics")

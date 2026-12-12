@@ -19,6 +19,8 @@ The desktop build opens Reader, Board and Files in a shared window. The sample f
 
 The local Dev CLI can also [sign, install and restore a coordinated release](docs/product/features/FTR-ECO-004-signed-install.md). Run `python3 tools/e2e/run-foundation-cli.py --signed` after building the SpiderMonkey Host and Dev CLI to exercise the update and recovery flow.
 
+The desktop and Android Host crates select SpiderMonkey by default. The iOS and Android E2E runners default to the Foundation flow on a fresh test simulator. The [Hermes baseline workflow](.github/workflows/cavetto-cross-platform-runtime.yml) explicitly selects `--no-default-features --features hermes` on the Host and `--engine hermes` for mobile verification. Keep the HBC and JavaScript builds separate when comparing results.
+
 ### Browser development
 
 Install `wasm-bindgen-cli 0.2.130` and WASI SDK 35, and use a cross-origin isolated local page. The preview command serves the required headers. The browser runs GPUI for drawing and four independent SpiderMonkey WASI Workers for the application set.
@@ -29,7 +31,7 @@ python3 tools/prepare_gpui_source.py --fetch --profile android
 WASI_SDK_PATH=/path/to/wasi-sdk npm run dev:core:web -- --feed=/path/to/feed.xml
 ```
 
-Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
+The `npm run preview:web` shortcut also defaults to SpiderMonkey. Use `npm run preview:web -- --hermes` for the historical Worker. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
 
 ## Run the Linux applications
 

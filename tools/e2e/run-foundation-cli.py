@@ -94,6 +94,19 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert response["ok"], response
         return response.get("data", {})
 
+    engine_checks = []
+
+    def check_engine():
+        target = cli("engine", "--expect", "spidermonkey")
+        assert cli("debug", "targets")["targets"] == [target], target
+        assert target["engine"] == "spidermonkey" and target["framework"] == "foundation", target
+        assert target["engine_version"].startswith("JavaScript-C"), target
+        assert target["execution_mode"] == ("web-wasi-worker" if browser else "native-gpui"), target
+        assert "hermes_engine_digest" not in target and "bytecode_version" not in target
+        if browser:
+            assert target["engine_version"] == boots[-1]["engine"]
+        engine_checks.append({key: target[key] for key in ("engine", "engine_version", "execution_mode")})
+
     def query(name):
         data = cli("query", "--id", name)
         matches = data.get("matches", [])
@@ -183,7 +196,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             until(lambda: ready.exists() or process.poll() is not None, 30)
             assert ready.exists(), log_path.read_bytes()[offset:][-1000:].decode(errors="replace")
             epoch = cli("acquire", "--role", "controller")["lease_epoch"]
-            assert cli("debug", "targets")["targets"][0]["engine"] == "spidermonkey"
+            check_engine()
             node("reader", timeout=45)
             yield
 
@@ -229,7 +242,7 @@ def verify(args, env, root, browser=None, *, driver=None):
                 assert proof["engine"].startswith("JavaScript-C") and proof["instances"] == 4, proof
                 boots.append(proof)
                 epoch = cli("acquire", "--role", "controller")["lease_epoch"]
-                assert cli("debug", "targets")["targets"][0]["engine"] == "spidermonkey"
+                check_engine()
                 node("reader")
                 yield
             finally:
@@ -254,7 +267,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             until(ready_to_drive, args.device_ready_timeout)
             elapsed_ms = round((time.monotonic() - started_at) * 1000)
             epoch = cli("acquire", "--role", "controller")["lease_epoch"]
-            assert cli("debug", "targets")["targets"][0]["engine"] == "spidermonkey"
+            check_engine()
             matrix = read_matrix(cli, "android" if device.android else "ios",
                                  destination=out / f"matrix-{len(session.starts) + 1}.json")
             active_target = matrix["activeTarget"]
@@ -399,7 +412,7 @@ def verify(args, env, root, browser=None, *, driver=None):
                                        capture, read_file, receipt, until, no_files, damage_skin)
         assert len(targets) == 3 and all(t == targets[0] for t in targets)
         assert targets[0]["framework"] == "foundation"
-        report = {"engine":"spidermonkey", "platform":platform, "actions":trace,
+        report = {"engine":"spidermonkey", "engine_checks":engine_checks, "platform":platform, "actions":trace,
                   "profile":args.profile, "browser":args.browser if browser else None,
                   "boots":boots, "active_target":targets[0], "captures":snapshots,
                   "version":browser.browser.version if browser else None,
@@ -430,7 +443,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             indicator("reader")
             assert node("article-title")["name"] == title
             if args.motion_only:
-                report = {"engine":"spidermonkey", "platform":"web" if browser else "desktop",
+                report = {"engine":"spidermonkey", "engine_checks":engine_checks, "platform":"web" if browser else "desktop",
                           "browser":args.browser if browser else None, "os":sys.platform,
                           "version":browser.browser.version if browser else None, "boots":boots,
                           "active_target":active_target, "actions":trace, "captures":snapshots,
@@ -574,7 +587,7 @@ def verify(args, env, root, browser=None, *, driver=None):
         click("board-remove")
         assert not query("board-title")
         assert read_file(file) == preserved
-    report = {"platform":"web" if browser else "desktop", "engine": "spidermonkey", "title": title, "receipt": saved, "actions": trace,
+    report = {"platform":"web" if browser else "desktop", "engine_checks":engine_checks, "engine": "spidermonkey", "title": title, "receipt": saved, "actions": trace,
               "indicator_widths": indicators, "blank_captures": blank_frames, "profile": args.profile,
               "feed_sha256": hashlib.sha256(args.feed.read_bytes()).hexdigest(),
               "restarted": True, "reload": True, "cancelled": True, "conflict_preserved": True}

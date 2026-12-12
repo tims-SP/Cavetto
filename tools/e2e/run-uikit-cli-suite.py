@@ -551,41 +551,47 @@ def run_suite(args: argparse.Namespace) -> dict:
             act("showcase-shared-toggle-btn")
             wait_bounds(cli_bin, ready_file, token, "hero-detail")
 
-            # Tween Start -> Pause (stays paused!) -> Resume -> Finish -> Cancel
-            tween_w0 = wait_bounds(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
-            act("showcase-tween-start-btn", in_body=True)
-            time.sleep(0.35)
-            act("showcase-tween-pause-btn")
-            run_cli(cli_bin, ready_file, token, "wait", "--id", "showcase-tween-state-label", "--text", "pause")
-            time.sleep(0.30)
-            p1 = query_node(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
-            time.sleep(0.35)
-            p2 = query_node(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
-            assert abs(p2 - p1) < 6.0, f"Paused tween moved unexpectedly: p1={p1}, p2={p2}"
-            act("showcase-tween-resume-btn")
-            time.sleep(0.20)
-            act("showcase-tween-finish-btn")
-            tween_w_end = p2
-            deadline_tw = time.time() + 2.0
-            while time.time() < deadline_tw:
-                tween_w_end = query_node(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
-                if tween_w_end - tween_w0 > 100.0:
-                    break
-                time.sleep(0.08)
-            assert tween_w_end - tween_w0 > 80.0, f"Tween finish failed: w0={tween_w0}, end={tween_w_end}"
-            act("showcase-tween-cancel-btn")
-            tween_w_cancel = tween_w_end
-            deadline_cancel = time.time() + 2.0
-            while time.time() < deadline_cancel:
-                tween_w_cancel = query_node(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
-                if abs(tween_w_cancel - tween_w0) < 4.0:
-                    break
-                time.sleep(0.08)
-            assert abs(tween_w_cancel - tween_w0) < 4.0, f"Tween cancel failed to revert to w0={tween_w0}: {tween_w_cancel}"
-
-            # Virtual Clock + Trajectory Replay + MotionSpec Evaluation + Evidence Report (M3–M7)
+            # Finish and cancel are mutually exclusive terminal outcomes. Use
+            # two real starts and compare rendered widths on a fixed clock.
             clk_det = run_cli(cli_bin, ready_file, token, "clock", "mode", "deterministic_test")
             assert clk_det["ok"], f"clock mode deterministic_test failed: {clk_det}"
+
+            def tween_width(expected, advance_ms=0):
+                if advance_ms:
+                    frame = run_cli(cli_bin, ready_file, token, "clock", "advance", str(advance_ms))["data"]
+                    assert frame["presentation"]["frame_index"] == frame["clock"]["frame_index"], frame
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    width = bounds("showcase-tween-box")["width"]
+                    if abs(width - expected) <= 1:
+                        return width
+                    time.sleep(0.05)
+                raise AssertionError(f"Expected tween width {expected}, got {width}")
+
+            tween_w0 = tween_width(110)
+            act("showcase-tween-start-btn", in_body=True)
+            # Linear tween from 110 to 260 over 1200 ms, i.e. 1 px per 8 ms.
+            p1 = tween_width(150, 320)
+            act("showcase-tween-pause-btn")
+            run_cli(cli_bin, ready_file, token, "wait", "--id", "showcase-tween-state-label", "--text", "pause")
+            p2 = tween_width(p1, 640)
+            act("showcase-tween-resume-btn")
+            resumed = tween_width(180, 240)
+            act("showcase-tween-finish-btn")
+            tween_w_end = tween_width(260)
+            act("showcase-tween-cancel-btn")
+            late_cancel = tween_width(tween_w_end, 16)
+
+            act("showcase-tween-start-btn")
+            restarted = tween_width(155, 360)
+            act("showcase-tween-cancel-btn")
+            tween_w_cancel = tween_width(tween_w0, 16)
+            events = run_cli(cli_bin, ready_file, token, "motion", "trace", "256")["data"]["events"]
+            terminal_events = [e["kind"] for e in events if e["track_id"] == "showcase-tween-width"
+                               and e["kind"] in ("track_completed", "track_cancelled")]
+            assert terminal_events == ["track_completed", "track_cancelled"], terminal_events
+
+            # Virtual Clock + Trajectory Replay + MotionSpec Evaluation + Evidence Report (M3–M7)
             adv1 = run_cli(cli_bin, ready_file, token, "clock", "advance", "120")
             assert adv1["ok"], f"clock advance failed: {adv1}"
             step1 = run_cli(cli_bin, ready_file, token, "clock", "step")
@@ -670,7 +676,12 @@ def run_suite(args: argparse.Namespace) -> dict:
                     "shared_element_flip": True,
                     "virtual_clock_and_trajectory": True,
                     "motion_spec_report": rep_res["data"]["report"]["evaluation"],
-                    "tween_lifecycle": {"w0": tween_w0, "paused": [p1, p2], "finished": tween_w_end, "cancelled": tween_w_cancel},
+                    "tween_lifecycle": {
+                        "w0": tween_w0, "paused": [p1, p2], "resumed": resumed,
+                        "finished": tween_w_end, "late_cancel": late_cancel,
+                        "restarted": restarted, "cancelled": tween_w_cancel,
+                        "terminal_events": terminal_events,
+                    },
                     "transition_and_presence_remount": True,
                 },
                 "reload_generation": reload_res["data"]["new_generation"],

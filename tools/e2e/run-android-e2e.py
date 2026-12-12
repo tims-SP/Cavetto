@@ -253,8 +253,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--android-system", action="store_true", help="Run the Foundation emulator system input and lifecycle checks")
-    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="hermes")
-    ap.add_argument("--framework", default="solid", choices=["solid", "uikit", "foundation"])
+    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="spidermonkey")
+    ap.add_argument("--framework", choices=["solid", "uikit", "foundation"],
+                    help="Defaults to Foundation for SpiderMonkey and Solid for the Hermes suite")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
     ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs packaged into app-release.apk")
@@ -267,6 +268,8 @@ def main() -> int:
     ap.add_argument("--out-dir", default="results/android-e2e")
     ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
+    if args.framework is None:
+        args.framework = "foundation" if args.engine == "spidermonkey" and not args.all else "solid"
     if args.android_system and args.framework != "foundation":
         ap.error("--android-system requires --framework foundation")
     if args.framework == "foundation" and (args.engine != "spidermonkey" or args.all or args.tls):
@@ -302,12 +305,12 @@ def main() -> int:
         for a in pkg_abis:
             ndk_cmd.extend(["-t", a])
         ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "rustc", "-p", "cavetto-dev-host-android", "--lib"])
+        ndk_cmd.extend(["--no-default-features", "--features", args.engine])
         if args.engine == "spidermonkey":
             build_env["CXXSTDLIB"] = "c++_shared"
-            ndk_cmd.extend(["--no-default-features", "--features", "spidermonkey"])
         if args.profile == "release":
             ndk_cmd.append("--release")
-        # Catch unresolved Hermes/libc++ imports before Android loads the cdylib.
+        # Check engine and libc++ imports before Android loads the cdylib.
         ndk_cmd.extend(["--", "-Clink-arg=-Wl,--no-undefined"])
         subprocess.check_call(ndk_cmd, env=build_env)
         ndk_home = Path(os.environ["ANDROID_NDK_HOME"])

@@ -22,6 +22,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const params = new URLSearchParams(window.location.search);
 const requestedBundle = params.get("bundle") || "";
 const bridgeEngine = (await (await fetch("/bridge/state")).json()).engine;
+if (!["spidermonkey-worker", "hermes-worker"].includes(bridgeEngine)) {
+  throw new Error(`Unsupported Web runtime: ${bridgeEngine}`);
+}
 const spiderMonkey = bridgeEngine === "spidermonkey-worker";
 const bundleUrl = requestedBundle || (spiderMonkey ? "/bundle.js" : "/bundle.hbc");
 const sourceUrl = bundle => !bundle || bundle === "/bundle.js" ? "/bridge/source"

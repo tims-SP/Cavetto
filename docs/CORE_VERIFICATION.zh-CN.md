@@ -49,7 +49,7 @@ cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host --no-default-fea
 
 ## 交付范围
 
-`npm run dev`、`npm run dev:core` 和 `npm run dev:core:web` 都使用 SpiderMonkey。Linux 开发包的 `./start`、`./start web`、`./start motion` 分别进入本体、浏览器服务和动画实验。Android 开发包默认启动本体。Hermes 仍为现有分发构建的默认配置。两条开发路径并存期间，先用 Dev CLI 确认目标引擎。
+`npm run dev`、`npm run dev:core` 和 `npm run dev:core:web` 都使用 SpiderMonkey。Linux 开发包的 `./start`、`./start web`、`./start motion` 分别进入本体、浏览器服务和动画实验。Android 开发包默认启动本体。桌面和移动 Dev Host 的 Cargo 默认特性、Web 预览及移动验收入口均选用 SpiderMonkey。旧版分发工作流显式传入 Hermes 参数，保留 HBC 基线复验。两条开发路径并存期间，先用 Dev CLI 确认目标引擎。
 
 ## 运行本体
 

@@ -15,7 +15,9 @@ BUNDLES = [
 ]
 
 
-def build_all(out_dir: Path, release: bool = False, engine: str = "hermes") -> dict[str, str]:
+def build_all(out_dir: Path, release: bool = False, engine: str = "spidermonkey") -> dict[str, str]:
+    if engine not in ("spidermonkey", "hermes"):
+        raise ValueError(f"Unknown mobile engine: {engine}")
     out_dir.mkdir(parents=True, exist_ok=True)
     env_map: dict[str, str] = {}
     bundles = list(BUNDLES)
@@ -60,7 +62,7 @@ def build_all(out_dir: Path, release: bool = False, engine: str = "hermes") -> d
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="hermes")
+    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="spidermonkey")
     ap.add_argument("--out-dir", default="target/dev-hbc")
     ap.add_argument("--release", action="store_true")
     ap.add_argument("--github-env", action="store_true")

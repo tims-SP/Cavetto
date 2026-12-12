@@ -34,7 +34,7 @@ class MobileSourceTest(unittest.TestCase):
 
     def test_mobile_sources_are_complete_without_a_bytecode_compiler(self):
         with patch("subprocess.check_call") as compiler:
-            result = build_all(Path("build"), engine="spidermonkey")
+            result = build_all(Path("build"))
             compiler.assert_not_called()
         self.assertEqual(len(result), 13)
         self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed)
@@ -42,6 +42,10 @@ class MobileSourceTest(unittest.TestCase):
             for suffix in ("JS", "MANIFEST"):
                 path = Path(result[f"CAVETTO_DEV_{package}_{suffix}"])
                 self.assertTrue(path.is_absolute() and path.is_file())
+
+    def test_invalid_engine_cannot_select_a_compiler(self):
+        with self.assertRaisesRegex(ValueError, "Unknown mobile engine"):
+            build_all(Path("build"), engine="unknown")
 
     def test_mobile_sources_reject_modified_provider(self):
         Path("dist/file-manager.debug.js").write_text("changed")

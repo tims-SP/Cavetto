@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [features]
-default = ["hermes"]
+default = ["spidermonkey"]
 hermes = ["cavetto-dev-host/hermes"]
 spidermonkey = ["cavetto-dev-host/spidermonkey"]
 

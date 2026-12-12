@@ -115,7 +115,7 @@ def check_save(z, prefix, target, flow):
     return result
 
 
-def check_flow(z, target, name):
+def check_flow(z, target, name, require_identity=False):
     prefix = name + "/"
     flow = read(z, prefix + "report")
     active = flow["active_target"]
@@ -124,6 +124,17 @@ def check_flow(z, target, name):
     require(flow["physical_present_ms"] is None and len(flow["actions"]) == len(flow["cli_act_round_trip_ms"]),
             "unexpected physical display claim or incomplete timings")
     result = {"inputs": len(flow["actions"]), "screens": len(flow["captures"]), "arch": active["arch"]}
+    if require_identity or "engine_checks" in flow:
+        checks = flow.get("engine_checks", [])
+        expected = 3 if name.startswith("references-") else (5 if name.startswith("signed-") else 2)
+        require(len(checks) == expected, "missing Dev CLI engine checks")
+        require(all(c["engine"] == "spidermonkey" and c["engine_version"].startswith("JavaScript-C")
+                    and c["execution_mode"] == ("web-wasi-worker" if target == "web" else "native-gpui")
+                    and c == checks[0] for c in checks), "unexpected engine or changed identity")
+        if target == "web":
+            require(all(b["engine"] == checks[0]["engine_version"] for b in flow["boots"]),
+                    "CLI and Web Worker versions differ")
+        result.update(engine_version=checks[0]["engine_version"], verified_launches=len(checks))
     require(result["screens"] == (5 if name.startswith("references-") else (9 if target in MOBILE or name == "compact" else 12)),
             "missing screenshots")
     for stem, capture in flow["captures"].items():
@@ -144,7 +155,7 @@ def check_flow(z, target, name):
     return result
 
 
-def check_uikit(z, target):
+def check_uikit(z, target, require_identity=False):
     report = read(z, "uikit-cli-e2e-report")
     prefix = "uikit-cli-screenshots/"
     log = read(z, prefix + "inputs")
@@ -152,14 +163,23 @@ def check_uikit(z, target):
             and report["t4_gpu_present_latency_ms"] is None and len(report["captures"]) == 5
             and read(z, prefix + "matrix")["activeTarget"]["os"] == target, "UI Kit target")
     actions = log["actions"]
-    require(actions == report["routed_inputs"] and len(actions) == 52
+    tween = report["motion_verified"]["tween_lifecycle"]
+    split_terminals = require_identity or "terminal_events" in tween
+    if split_terminals:
+        expected = ["start", "pause", "resume", "finish", "cancel", "start", "cancel"]
+        buttons = [e["routedPublicId"] for e in actions if e["routedPublicId"].startswith("showcase-tween-")]
+        require(buttons == [f"showcase-tween-{op}-btn" for op in expected], "tween control order")
+        require(tween["terminal_events"] == ["track_completed", "track_cancelled"]
+                and abs(tween["paused"][0] - 150) <= 1 and abs(tween["resumed"] - 180) <= 1
+                and abs(tween["late_cancel"] - 260) <= 1 and abs(tween["restarted"] - 155) <= 1,
+                "tween completion and cancellation")
+    require(actions == report["routed_inputs"] and len(actions) == (54 if split_terminals else 52)
             and log["scrolls"] == report["scrolls"], "UI Kit input count")
     for event in actions:
         require(event["route"] == "host_input" and event["listenerInvoked"]
                 and event["routedPublicId"] == (event["requestedTarget"] or "showcase-dialog"),
                 "wrong action target")
     motion = report["motion_verified"]
-    tween = motion["tween_lifecycle"]
     require(motion["shared_element_flip"] and motion["virtual_clock_and_trajectory"]
             and motion["motion_spec_report"]["passed"] and motion["transition_and_presence_remount"]
             and abs(tween["paused"][0] - tween["paused"][1]) <= 1
@@ -195,7 +215,7 @@ def check_replay(z, target):
     return {"inputs": 34, "screens": 14, "recording_sha256": digest(recording)}
 
 
-def verify(path, expected_revision):
+def verify(path, expected_revision, *, require_identity=False):
     with zipfile.ZipFile(path) as z:
         require(len(z.namelist()) == len(set(z.namelist())), "duplicate archive entries")
         target = z.read("target.txt").decode().strip()
@@ -209,9 +229,9 @@ def verify(path, expected_revision):
         if target == "linux":
             names.append("compact")
         result = {"sha256": digest(path.read_bytes()), "revision": revision,
-                  "flows": {name: check_flow(z, target, name) for name in names}}
+                  "flows": {name: check_flow(z, target, name, require_identity) for name in names}}
         if target not in MOBILE:
-            result["uikit"] = check_uikit(z, target)
+            result["uikit"] = check_uikit(z, target, require_identity)
             result["host_replay"] = check_replay(z, target)
         return target, result
 
@@ -219,6 +239,7 @@ def verify(path, expected_revision):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True, help="Expected 40-character Git commit")
+    parser.add_argument("--require-identity", action="store_true", help="Require live Dev CLI version checks on every launch")
     parser.add_argument("--all", action="store_true", help="Require all six platforms in this run")
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
@@ -226,7 +247,7 @@ def main():
         parser.error("Supply a full Git commit SHA")
     reports = {}
     for path in args.files:
-        target, summary = verify(path, args.revision)
+        target, summary = verify(path, args.revision, require_identity=args.require_identity)
         require(target not in reports, f"duplicate target: {target}")
         reports[target] = summary
     if args.all:
