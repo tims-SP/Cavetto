@@ -43,7 +43,25 @@ permissions:
   actions: read
 
 jobs:
+  apple-check:
+    if: inputs.note == 'sm-apple-clean' && inputs.runner == 'macos-15'
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: sm-check
+        run: |
+          mkdir -p evidence
+          bash apple.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sm-apple
+          path: sm-check/evidence
   ssh-debug:
+    if: inputs.note != 'sm-apple-clean'
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 200
     steps:
