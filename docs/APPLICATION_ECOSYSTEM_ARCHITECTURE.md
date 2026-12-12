@@ -1,10 +1,16 @@
 # Application Ecosystem Architecture
 
-- **Status:** Current proposal / deferred implementation scope: first-party reusable capabilities and bounded Surface/Operation contracts first; untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
+The broader architecture remains a proposal. See [Reading desk](product/features/FTR-ECO-001-reading-desk.md) for the bounded first-party workflow. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
 - **Scope:** Application identity, feature contracts, provider-owned operations and surfaces, application data models, in-runtime data exchange, and composition inside one GPUI Runtime Program
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](./BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - **Related runtime boundaries:** [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Host-first Platform API](./PLATFORM_NATIVE_API_DESIGN.md), [Network Gateway](./NETWORK_GATEWAY_DESIGN.md), [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md), [Cavetto UI Kit](./ui-kit/README.md)
 - **Task/Event contract:** [Application Task & Event Delivery Design](./APPLICATION_TASK_EVENT_DESIGN.md)
+
+## Current implementation boundary
+
+[Core](../crates/cavetto-core/README.md) runs trusted Rust applications inside one process. It pins publisher and release identities, resolves declared operation versions, scopes execution and grants to live generations, and coordinates leases, presentation and local save tasks. [Reading desk](product/features/FTR-ECO-001-reading-desk.md) exercises the three-app local workflow. [Desktop](../apps/desktop/src/main.rs) binds six bundled applications to native GPUI views and a user-selected library. The two Hosts have separate state, input routes and acceptance evidence.
+
+The following sections describe the larger design. Desktop currently performs some filesystem, media and network operations in its own Rust modules. End-to-end mediation through the capability registry, independent JS runtimes, general provider composition and third-party isolation remain separate work.
 
 ## 1. Purpose
 
@@ -131,6 +137,8 @@ The logical identity model should include:
 Identifiers must remain stable within their defined identity scope. Runtime object addresses, JS object references, GPUI element pointers, and transient handle values are not durable identities.
 
 ## 4. Package installation, dependency declaration, and resolution
+
+The current [package format](../crates/cavetto-core/src/package.rs) carries a manifest and one opaque payload. The Host authenticates the envelope with an independent SHA-256 pin or a detached Ed25519 signature from a key scoped to the expected publisher. It supplies trusted implementation bindings. A [stopped provider migration](../crates/cavetto-core/src/migration.rs) may stage a bounded replacement for ordinary private business files. The first activation selects compatible code and data together. The local resolver checks exact operation versions and considers only explicitly permitted alternate providers. Required install and launch dependencies block their respective stages. On-demand resolution and permission checks happen separately. The [package tests](../crates/cavetto-core/tests/packages.rs) cover cycle rejection, failed activation, interrupted updates and revocation. The version ranges and download policy below describe future extensions.
 
 ### 4.1 Meaning of installation
 
@@ -399,7 +407,7 @@ Each provider Surface must have an explicit root and ownership boundary. Do not 
 
 The implementation should use Runtime-managed Surface instances and typed communication. The provider's framework adapter and state remain provider-owned. The Host composes the resulting roots through the shared GPUI rendering path.
 
-This direction is compatible with the project's framework-neutral Scene and GPUI Host Renderer architecture, but it does not imply that the full Host Renderer or Surface composition mechanism is already implemented.
+The [GPUI Host Renderer](../crates/cavetto-gpui-host-renderer/src/renderer.rs) renders committed Scenes. [Presentation](../crates/cavetto-core/src/presentation.rs) scopes local node identities and input to mounted roots. Reusable third-party Surface protocols and arbitrary nested composition require additional contracts.
 
 ## 8. Application Data Model System
 
@@ -606,6 +614,8 @@ The contract defines semantics; implementation chooses an efficient in-process r
 
 ## 10. Resource ownership and large-data performance
 
+The local [Exchange](../crates/cavetto-core/src/exchange.rs) stores inline articles or a temporary snapshot prepared by a provider. Readers pull up to 64 KiB per request. A lease is checked on every range and stops working after revocation, release or source replacement. The 16 MiB combined publication budget per owner excludes live media streaming and unbounded transfers. Desktop file references and the video player's own transfer path have separate limits.
+
 ### 10.1 Resource identity, handle, and lease
 
 Keep these concepts distinct:
@@ -662,7 +672,7 @@ Thresholds for inline values, chunk sizes, buffer budgets, cache sizes, and conc
 
 ### 10.5 UI and frame-time boundary
 
-Large data processing must not block the GPUI UI thread or Hermes owner thread.
+Large data processing must keep the GPUI UI thread and the application execution owner responsive.
 
 Media decode, image processing, and large transformations should use provider-owned workers/services and bounded delivery. Do not send video frames, decoded audio, or large binary payloads through ordinary Scene Mutation messages. Use the appropriate host rendering/media path and send only the required state/events through the UI contract.
 
@@ -792,7 +802,7 @@ This design adds application-level contracts; it does not replace existing Runti
 
 | Existing subsystem | Boundary and relationship |
 |---|---|
-| Rust + GPUI + Hermes | Remains the host execution foundation |
+| Rust + GPUI | Hosts trusted native applications and the JavaScript development path. The current JS engine is Hermes. [SpiderMonkey](SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted migration target |
 | Framework adapters and Shared Scene | Providers retain framework state; separate roots are composed by the Host |
 | Cavetto GPUI Host Renderer | Owns actual layout, input, focus, and rendering of composed UI roots |
 | UI Kit | Supplies host-owned primitives and design-system components; it is not the provider business UI |
@@ -912,7 +922,9 @@ The sequence validates the contracts before creating a broad platform ecosystem.
 
 ### Phase E — Vertical-slice proof
 
-Use the File Manager, Notes, Image Library, Video Player, and a minimal Consumer application to verify:
+Start with **Feed Reader → Staging Board → File Manager**, as defined in [Foundation Phase E](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md#phase-e--prove-a-narrow-vertical-slice). Check the saved bytes, matching receipt, rejection of stale references, conflicts, cancellation and restart. The implementation uses bounded article text and a provider-owned local destination.
+
+The earlier five-party scenario with File Manager, Notes, Image Library, Video Player and a minimal consumer remains a later stress case. Notes is a candidate. The broader scenario would additionally verify the following behaviors.
 
 1. package and Feature dependency resolution;
 2. provider-owned save/pick operation;
@@ -951,12 +963,12 @@ Production Automation must remain distinct from the Development Runtime Scenario
 - AI may compose declared provider capabilities but cannot bypass their contracts or permissions.
 - Host OS capabilities remain behind the existing Host Capability Registry.
 
-These are design directions consolidated from product discussion. They are not implementation claims and have not yet been promoted to accepted implementation contracts.
+Use the [product catalog](product/catalog.json) to distinguish accepted behavior from the additional design directions in this section.
 
 ### 17.2 Unresolved technical decisions
 
-- Exact manifest and contract schemas.
-- Exact Application Context and Hermes isolation strategy.
+- Public distribution schemas and interoperability beyond the local v1 package.
+- JS runtime isolation, execution limits and recovery across the [engine migration](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md).
 - Whether Features can be independently installed, and the package boundary for shared dependencies.
 - Exact Invocation Session state machine and concurrency/reentrancy policy.
 - Model Schema representation and compatible-version rules.

@@ -19,7 +19,7 @@ use cavetto_hermes_bridge::{
 use cavetto_dev_mcp::{build_loopback_tls_config, spawn_http_server, RemoteEndpointConfig};
 use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
 use cavetto_scene_mutation::Scene;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, RwLock};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -31,6 +31,8 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod js_queue;
+pub use js_queue::JsQueue;
 pub mod replay_target;
 
 pub mod mobile_bundles {
@@ -111,6 +113,34 @@ pub fn compile_bundle_to_hbc(bundle_path: &Path, profile: &str) -> Result<Vec<u8
     Ok(bytes)
 }
 
+// DebugControlHandle borrows a raw Hermes pointer. Let a control call finish
+// before destroying the VM, without blocking paint or holding the Scene lock.
+#[derive(Clone)]
+struct DebugAccess(Arc<RwLock<Option<DebugControlHandle>>>);
+
+impl DebugAccess {
+    fn with<T>(&self, call: impl FnOnce(&DebugControlHandle) -> T) -> Result<T, String> {
+        let current = self.0.read();
+        current.as_ref().map(call).ok_or_else(|| "retired Hermes debug handle".into())
+    }
+}
+
+// Scope the lease inside the lifetime of the worker's SceneRuntime. Replacing
+// it revokes old control calls, including callers that copied the old access.
+struct DebugLease(DebugAccess);
+
+impl DebugLease {
+    fn new(runtime: &SceneRuntime) -> Self {
+        Self(DebugAccess(Arc::new(RwLock::new(Some(runtime.debug_control_handle())))))
+    }
+}
+
+impl Drop for DebugLease {
+    fn drop(&mut self) {
+        self.0.0.write().take();
+    }
+}
+
 #[derive(Default)]
 pub struct SharedHostState {
     pub scene: Scene,
@@ -126,18 +156,89 @@ pub struct SharedHostState {
     pub painted_scene_rev: u64,
     pub painted_generation: u64,
     pub last_timing_rev: u64,
-    pub debug_ctrl: Option<DebugControlHandle>,
+    pub last_timing_dispatch: u64,
+    pub last_paint_gap_us: Option<u64>,
+    pub last_paint_at: Option<Instant>,
+    pub last_publish_wait_ns: u64,
+    pub last_publish_hold_ns: u64,
+    pub superseded_timings: u64,
+    pub stale_dispatches: u64,
+    pub failed_dispatches: u64,
+    pub failed_timer_polls: u64,
+    debug_ctrl: Option<DebugAccess>,
     pub js_dispatch_seq: u64,
     pub host_input_seq: u64,
     pub started_at: Option<Instant>,
     pub first_frame_ms: Option<f64>,
-    pub pending_render_at: Option<(Instant, u64, u64)>,
+    pub pending_render_at: Option<(Instant, u64, u64, u64)>,
     pub last_t0_to_t1_us: u64,
     pub last_t1_to_t2_us: u64,
     pub last_t2_to_t3_us: u64,
     pub last_t0_to_t3_us: u64,
     pub motion_rx: Option<async_channel::Receiver<MotionHostCmd>>,
     pub host_input_rx: Option<async_channel::Receiver<HostInputJob>>,
+}
+
+/// Only the complete revision and its metadata move under this lock. Both
+/// inspector callbacks and final reclamation can be much slower than publication.
+fn publish(
+    shared: &(Mutex<SharedHostState>, Condvar),
+    scene: &Scene,
+    update: impl FnOnce(&mut SharedHostState),
+) {
+    let before = Instant::now();
+    let mut state = shared.0.lock();
+    let acquired = Instant::now();
+    let retired = std::mem::replace(&mut state.scene, scene.clone());
+    update(&mut state);
+    state.last_publish_wait_ns = acquired.duration_since(before).as_nanos() as u64;
+    state.last_publish_hold_ns = acquired.elapsed().as_nanos() as u64;
+    drop(state);
+    shared.1.notify_all();
+    drop(retired);
+}
+
+impl SharedHostState {
+    fn time_dispatch(&mut self, start: Instant, elapsed_us: u64) {
+        self.js_dispatch_seq += 1;
+        let timing = (start, elapsed_us, self.scene.revision(), self.js_dispatch_seq);
+        if self.pending_render_at.replace(timing).is_some() {
+            self.superseded_timings += 1;
+        }
+    }
+
+    fn take_render_timing(&mut self) -> Option<(Instant, u64, u64)> {
+        let (start, duration, revision, dispatch) = self.pending_render_at.take()?;
+        if revision != self.scene.revision() {
+            self.superseded_timings += 1;
+            return None;
+        }
+        Some((start, duration, dispatch))
+    }
+
+    fn has_frame(&self, frame_before: u64, generation: u64, revision: u64) -> bool {
+        self.frame_seq > frame_before
+            && self.painted_scene.is_some()
+            && self.painted_generation == generation
+            && self.painted_scene_rev >= revision
+    }
+
+    fn has_action_timing(&self, dispatch_before: u64) -> bool {
+        self.js_dispatch_seq == dispatch_before + 1
+            && self.last_timing_dispatch == self.js_dispatch_seq
+            && self.last_timing_rev == self.painted_scene_rev
+    }
+
+    fn painted_input_scene(&self, generation: u64, named: bool) -> Result<Scene, String> {
+        if self.generation != generation || self.painted_generation != generation {
+            return Err("stale input generation or missing paint".into());
+        }
+        let visible = self.painted_scene.as_ref().ok_or("no painted input target")?;
+        if named && !visible.same_snapshot(&self.scene) {
+            return Err("named input target has a pending Scene update".into());
+        }
+        Ok(visible.clone())
+    }
 }
 
 pub struct HostDispatchResult {
@@ -151,6 +252,7 @@ pub struct HostDispatchResult {
 
 pub struct HostInputJob {
     pub req: HostInputRequest,
+    pub generation: u64,
     pub reply: Sender<Result<HostDispatchResult, String>>,
 }
 
@@ -204,6 +306,7 @@ fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
 
 pub enum JsCmd {
     DispatchEvents {
+        generation: u64,
         events: Vec<HostEvent>,
         reply: Option<Sender<Result<(), String>>>,
     },
@@ -257,7 +360,7 @@ pub enum JsCmd {
 
 pub struct LiveBridge {
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
-    pub js_tx: Sender<JsCmd>,
+    pub js_tx: JsQueue,
     pub motion_tx: async_channel::Sender<MotionHostCmd>,
     pub host_input_tx: async_channel::Sender<HostInputJob>,
     pub bundle_source: BundleSource,
@@ -293,8 +396,8 @@ impl LiveBridge {
         shared: Arc<(Mutex<SharedHostState>, Condvar)>,
         wake_tx: async_channel::Sender<()>,
         inspector: Arc<Mutex<Option<Arc<cavetto_dev_runtime::InspectorRegistry>>>>,
-    ) -> Result<Sender<JsCmd>, String> {
-        let (tx, rx) = mpsc::channel::<JsCmd>();
+    ) -> Result<JsQueue, String> {
+        let (tx, rx) = js_queue::channel();
         let (init_tx, init_rx) = mpsc::channel::<Result<(), String>>();
 
         std::thread::Builder::new()
@@ -312,67 +415,70 @@ impl LiveBridge {
                     let _ = init_tx.send(Err(e));
                     return;
                 }
+                let mut debug = DebugLease::new(&rt);
                 {
-                    let (lock, cv) = &*shared;
-                    let mut g = lock.lock();
-                    g.scene = rt.scene().clone();
-                    g.generation = 1;
-                    g.debug_ctrl = Some(rt.debug_control_handle());
                     let insp = inspector.lock().clone();
                     Self::sync_inspector_from_runtime(&mut rt, &insp, "gen-1");
-                    cv.notify_all();
+                    publish(&shared, rt.scene(), |g| {
+                        g.generation = 1;
+                        g.debug_ctrl = Some(debug.0.clone());
+                    });
                 }
                 let _ = wake_tx.try_send(());
                 let _ = init_tx.send(Ok(()));
 
                 let mut gen_num = 1u64;
+                let timer_interval = Duration::from_millis(5);
+                let mut timer_check = Instant::now() + timer_interval;
                 loop {
-                    let cmd_opt = if rt.pending_timers_count() > 0 {
-                        match rx.recv_timeout(Duration::from_millis(5)) {
-                            Ok(c) => Some(c),
-                            Err(mpsc::RecvTimeoutError::Timeout) => {
-                                if let Ok(fired) = rt.drain_timers(0) {
-                                    if fired > 0 {
-                                        let (lock, cv) = &*shared;
-                                        let mut g = lock.lock();
-                                        g.scene = rt.scene().clone();
-                                        g.js_dispatch_seq += 1;
-                                        let insp = inspector.lock().clone();
-                                        Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                        cv.notify_all();
-                                        let _ = wake_tx.try_send(());
-                                    }
-                                }
-                                continue;
+                    // Incoming work must not restart the timer wait on every
+                    // turn. Poll at the next deadline even when the queue is full.
+                    let cmd = if rt.pending_timers_count() > 0 {
+                        if Instant::now() >= timer_check {
+                            let fired = rt.drain_timers(0);
+                            if fired.is_err() {
+                                shared.0.lock().failed_timer_polls += 1;
+                            } else if matches!(fired, Ok(1..)) {
+                                let insp = inspector.lock().clone();
+                                Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
+                                publish(&shared, rt.scene(), |g| {
+                                    g.js_dispatch_seq += 1;
+                                });
+                                let _ = wake_tx.try_send(());
                             }
+                            timer_check = Instant::now() + timer_interval;
+                        }
+                        match rx.recv_timeout(timer_check.saturating_duration_since(Instant::now())) {
+                            Ok(c) => c,
+                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
                             Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         }
                     } else {
                         match rx.recv() {
-                            Ok(c) => Some(c),
+                            Ok(c) => c,
                             Err(_) => break,
                         }
                     };
-                    let Some(cmd) = cmd_opt else {
-                        continue;
-                    };
                     match cmd {
-                        JsCmd::DispatchEvents { events, reply } => {
+                        JsCmd::DispatchEvents { generation, events, reply } => {
+                            if generation != gen_num {
+                                shared.0.lock().stale_dispatches += 1;
+                                if let Some(r) = reply {
+                                    let _ = r.send(Err("stale input after reload".into()));
+                                }
+                                continue;
+                            }
                             let t0 = Instant::now();
                             let payload = serde_json::to_vec(&events).unwrap_or_else(|_| b"[]".to_vec());
                             let res = rt.dispatch_host_events(&payload);
                             let t0_to_t1 = t0.elapsed().as_micros() as u64;
                             {
-                                let (lock, cv) = &*shared;
-                                let mut g = lock.lock();
-                                g.scene = rt.scene().clone();
-                                let rev = g.scene.revision();
-                                g.js_dispatch_seq += 1;
-                                g.pending_render_at = Some((t0, t0_to_t1, rev));
-                                g.last_t0_to_t1_us = t0_to_t1;
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                cv.notify_all();
+                                publish(&shared, rt.scene(), |g| {
+                                    g.failed_dispatches += u64::from(res.is_err());
+                                    g.time_dispatch(t0, t0_to_t1);
+                                });
                             }
                             let _ = wake_tx.try_send(());
                             if let Some(r) = reply {
@@ -409,10 +515,7 @@ impl LiveBridge {
                                 let payload = serde_json::to_vec(&ev).unwrap_or_else(|_| b"[]".to_vec());
                                 let res = rt.dispatch_host_events(&payload);
                                 let out = res.map(|()| {
-                                    let (lock, cv) = &*shared;
-                                    let mut g = lock.lock();
-                                    g.scene = rt.scene().clone();
-                                    cv.notify_all();
+                                    publish(&shared, rt.scene(), |_| {});
                                     let _ = wake_tx.try_send(());
                                     true
                                 });
@@ -451,14 +554,9 @@ impl LiveBridge {
                                 Ok(_) => {
                                     let after_ops = rt.scene().operations();
                                     let op_delta = after_ops.saturating_sub(before_ops);
-                                    let (lock, cv) = &*shared;
-                                    let mut g = lock.lock();
-                                    g.scene = rt.scene().clone();
-                                    let rev = g.scene.revision();
-                                    g.js_dispatch_seq += 1;
-                                    g.pending_render_at = Some((t0, t0_to_t1, rev));
-                                    g.last_t0_to_t1_us = t0_to_t1;
-                                    cv.notify_all();
+                                    publish(&shared, rt.scene(), |g| {
+                                        g.time_dispatch(t0, t0_to_t1);
+                                    });
                                     let _ = wake_tx.try_send(());
                                     Ok((op_delta, t0_to_t1))
                                 }
@@ -471,45 +569,54 @@ impl LiveBridge {
                             new_gen,
                             reply,
                         } => {
-                            drop(rt);
-                            match SceneRuntime::new() {
-                                Ok(mut fresh) => {
-                                    fresh.bridge().set_debugger_hold_mode(hold_debug);
-                                    let res = fresh.eval_hbc(&bytecode);
-                                    rt = fresh;
-                                    match res {
-                                        Ok(_) => {
-                                            gen_num = new_gen;
-                                            let (lock, cv) = &*shared;
-                                            let mut g = lock.lock();
-                                            g.scene = rt.scene().clone();
-                                            g.bounds_by_node.clear();
-                                            g.local_bounds_by_node.clear();
-                                            g.transforms_by_node.clear();
-                                            g.focused_node = None;
-                                            g.painted_scene = None;
-                                            g.painted_bounds.clear();
-                                            g.painted_focused = None;
-                                            g.painted_scene_rev = 0;
-                                            g.last_timing_rev = 0;
-                                            g.generation = new_gen;
-                                            g.debug_ctrl = Some(rt.debug_control_handle());
-                                            let insp = inspector.lock().clone();
-                                            Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                            cv.notify_all();
-                                            let _ = wake_tx.try_send(());
-                                            let _ = reply.send(Ok(rt.scene().revision()));
-                                        }
-                                        Err(e) => {
-                                            let _ = reply.send(Err(e));
-                                        }
-                                    }
-                                }
+                            if new_gen != gen_num + 1 {
+                                let _ = reply.send(Err("stale reload request".into()));
+                                continue;
+                            }
+                            // Stage the replacement. Failed startup must leave the
+                            // published VM, debug access and visible Scene usable.
+                            let mut fresh = match SceneRuntime::new() {
+                                Ok(fresh) => fresh,
                                 Err(e) => {
                                     let _ = reply.send(Err(e));
-                                    break;
+                                    continue;
                                 }
+                            };
+                            fresh.bridge().set_debugger_hold_mode(hold_debug);
+                            if let Err(e) = fresh.eval_hbc(&bytecode) {
+                                let _ = reply.send(Err(e));
+                                continue;
                             }
+                            let insp = inspector.lock().clone();
+                            Self::sync_inspector_from_runtime(&mut fresh, &insp, &format!("gen-{new_gen}"));
+                            let next_debug = DebugLease::new(&fresh);
+                            let mut retired = None;
+                            publish(&shared, fresh.scene(), |g| {
+                                retired = Some((
+                                    std::mem::take(&mut g.bounds_by_node),
+                                    std::mem::take(&mut g.local_bounds_by_node),
+                                    std::mem::take(&mut g.transforms_by_node),
+                                    std::mem::take(&mut g.painted_bounds),
+                                    g.painted_scene.take(),
+                                ));
+                                g.focused_node = None;
+                                g.painted_focused = None;
+                                g.painted_scene_rev = 0;
+                                g.painted_generation = 0;
+                                g.last_timing_rev = 0;
+                                g.last_timing_dispatch = 0;
+                                g.last_paint_at = None;
+                                g.last_paint_gap_us = None;
+                                g.generation = new_gen;
+                                g.debug_ctrl = Some(next_debug.0.clone());
+                                g.pending_render_at = None;
+                            });
+                            let _ = wake_tx.try_send(());
+                            debug = next_debug;
+                            rt = fresh;
+                            gen_num = new_gen;
+                            drop(retired);
+                            let _ = reply.send(Ok(rt.scene().revision()));
                         }
                         JsCmd::ReadProviders { provider_id, reply } => {
                             let arg = provider_id.as_deref().map(|s| serde_json::to_string(s).unwrap_or_default());
@@ -530,13 +637,11 @@ impl LiveBridge {
                                 .call_global("__cavettoEditProvider", Some(&arg_s))
                                 .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()));
                             if out.is_ok() {
-                                let (lock, cv) = &*shared;
-                                let mut g = lock.lock();
-                                g.scene = rt.scene().clone();
-                                g.js_dispatch_seq += 1;
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                cv.notify_all();
+                                publish(&shared, rt.scene(), |g| {
+                                    g.js_dispatch_seq += 1;
+                                });
                                 let _ = wake_tx.try_send(());
                             }
                             let _ = reply.send(out);
@@ -552,13 +657,11 @@ impl LiveBridge {
                                 .call_global("__cavettoDispatchStoreAction", Some(&arg_s))
                                 .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()));
                             if out.is_ok() {
-                                let (lock, cv) = &*shared;
-                                let mut g = lock.lock();
-                                g.scene = rt.scene().clone();
-                                g.js_dispatch_seq += 1;
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                cv.notify_all();
+                                publish(&shared, rt.scene(), |g| {
+                                    g.js_dispatch_seq += 1;
+                                });
                                 let _ = wake_tx.try_send(());
                             }
                             let _ = reply.send(out);
@@ -591,13 +694,11 @@ impl LiveBridge {
                         } => {
                             let out = rt.eval_source(source.as_bytes(), &source_url);
                             if out.is_ok() {
-                                let (lock, cv) = &*shared;
-                                let mut g = lock.lock();
-                                g.scene = rt.scene().clone();
-                                g.js_dispatch_seq += 1;
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                cv.notify_all();
+                                publish(&shared, rt.scene(), |g| {
+                                    g.js_dispatch_seq += 1;
+                                });
                                 let _ = wake_tx.try_send(());
                             }
                             let _ = reply.send(out);
@@ -608,6 +709,7 @@ impl LiveBridge {
                         }
                     }
                 }
+                drop(debug);
             })
             .map_err(|e| format!("spawn hermes-js-worker: {e}"))?;
 
@@ -660,7 +762,9 @@ impl HostDriver for LiveBridge {
             g.focused_node
         };
         let bounds_consistent =
-            has_painted && rendered_rev == logical_rev && (logical_rev == 0 || !bounds.is_empty());
+            has_painted && g.painted_generation == g.generation
+                && rendered_scene.same_snapshot(&logical_scene)
+                && (logical_rev == 0 || !bounds.is_empty());
         cavetto_dev_runtime::CoherentHostSnapshot {
             logical_scene,
             rendered_scene,
@@ -714,15 +818,16 @@ impl HostDriver for LiveBridge {
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
-        let (frame_before, rev_before) = {
+        let (frame_before, rev_before, generation) = {
             let g = self.shared.0.lock();
-            (g.frame_seq, g.scene.revision())
+            (g.frame_seq, g.scene.revision(), g.generation)
         };
 
         let (reply_tx, reply_rx) = mpsc::channel();
         self.host_input_tx
             .send_blocking(HostInputJob {
                 req: req.clone(),
+                generation,
                 reply: reply_tx,
             })
             .map_err(|_| "GPUI host window unavailable for host.input".to_string())?;
@@ -761,6 +866,9 @@ impl HostDriver for LiveBridge {
                 }
             }
         }
+        if g.generation != generation {
+            return Err("input generation retired during dispatch".into());
+        }
         g.host_input_seq += 1;
         let seq = g.host_input_seq;
         let rev_after = g.scene.revision();
@@ -783,8 +891,8 @@ impl HostDriver for LiveBridge {
             framework_flushed,
             scene_committed,
             scene_revision: rev_after,
-            frame_id: Some(format!("frame-{frame_after}")),
-            frame_changed: frame_after > frame_before,
+            frame_id: g.painted_scene.as_ref().map(|_| format!("frame-{frame_after}")),
+            frame_changed: g.has_frame(frame_before, generation, rev_after),
             monotonic_ns,
             sequence: seq,
         })
@@ -796,7 +904,7 @@ impl HostDriver for LiveBridge {
         action: &str,
         value: Option<&Value>,
     ) -> Result<HostInputOutcome, String> {
-        let (scene, frame_before, rev_before, seq, monotonic_ns) = {
+        let (scene, generation, frame_before, rev_before, seq, monotonic_ns) = {
             let mut g = self.shared.0.lock();
             g.host_input_seq += 1;
             let seq = g.host_input_seq;
@@ -804,7 +912,7 @@ impl HostDriver for LiveBridge {
                 .started_at
                 .map(|s| s.elapsed().as_nanos() as u64)
                 .unwrap_or_else(|| seq.saturating_mul(1_000_000));
-            (g.scene.clone(), g.frame_seq, g.scene.revision(), seq, mono)
+            (g.scene.clone(), g.generation, g.frame_seq, g.scene.revision(), seq, mono)
         };
 
         let mut matches: Vec<u64> = scene
@@ -877,28 +985,33 @@ impl HostDriver for LiveBridge {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.js_tx
             .send(JsCmd::DispatchEvents {
+                generation,
                 events: chain,
                 reply: Some(reply_tx),
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         reply_rx
             .recv_timeout(Duration::from_secs(3))
             .map_err(|_| {
                 "framework.invoke JS dispatch timeout (runtime may be paused in debugger)".to_string()
             })??;
 
-        let scene_committed = {
+        let target_rev = {
             let g = self.shared.0.lock();
-            g.scene.revision() > rev_before
+            g.scene.revision()
         };
+        let scene_committed = target_rev > rev_before;
 
         let (lock, cv) = &*self.shared;
         let mut g = lock.lock();
         if scene_committed {
             let deadline = Instant::now() + Duration::from_millis(500);
-            while g.frame_seq == frame_before && Instant::now() < deadline {
+            while g.generation == generation && !g.has_frame(frame_before, generation, target_rev)
+                && Instant::now() < deadline {
                 cv.wait_until(&mut g, deadline);
             }
+        }
+        if g.generation != generation {
+            return Err("framework input generation retired during dispatch".into());
         }
         let rev_after = g.scene.revision();
         let frame_after = g.frame_seq;
@@ -914,8 +1027,8 @@ impl HostDriver for LiveBridge {
             framework_flushed: true,
             scene_committed,
             scene_revision: rev_after,
-            frame_id: Some(format!("frame-{frame_after}")),
-            frame_changed: frame_after > frame_before,
+            frame_id: g.painted_scene.as_ref().map(|_| format!("frame-{frame_after}")),
+            frame_changed: g.has_frame(frame_before, generation, rev_after),
             monotonic_ns,
             sequence: seq,
         })
@@ -954,8 +1067,7 @@ impl HostDriver for LiveBridge {
                 bytecode,
                 new_gen: next_gen,
                 reply: reply_tx,
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         let rev = reply_rx
             .recv_timeout(Duration::from_secs(10))
             .map_err(|_| "hot reload timed out".to_string())??;
@@ -970,6 +1082,9 @@ impl HostDriver for LiveBridge {
             if cv.wait_until(&mut g, deadline).timed_out() {
                 break;
             }
+        }
+        if !g.has_frame(frame_before, next_gen, rev) {
+            return Err("hot reload has no paint for the requested generation".into());
         }
         Ok(rev)
     }
@@ -992,12 +1107,15 @@ impl HostDriver for LiveBridge {
     }
 
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
-        let ctrl = self.shared.0.lock().debug_ctrl;
+        let (ctrl, generation) = {
+            let state = self.shared.0.lock();
+            (state.debug_ctrl.clone(), state.generation)
+        };
         let Some(ctrl) = ctrl else {
             return Ok(None);
         };
-        if !ctrl.is_paused() {
-            ctrl.trigger_async_pause();
+        if !ctrl.with(DebugControlHandle::is_paused)? {
+            ctrl.with(DebugControlHandle::trigger_async_pause)?;
             let probe = vec![
                 HostEvent {
                     event_id: 900_001,
@@ -1045,16 +1163,17 @@ impl HostDriver for LiveBridge {
                 },
             ];
             let _ = self.js_tx.send(JsCmd::DispatchEvents {
+                generation,
                 events: probe,
                 reply: None,
             });
             let start = Instant::now();
-            while !ctrl.is_paused() && start.elapsed() < Duration::from_millis(600) {
+            while !ctrl.with(DebugControlHandle::is_paused)? && start.elapsed() < Duration::from_millis(600) {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        if ctrl.is_paused() {
-            if let Some(snap) = ctrl.take_last_pause_json() {
+        if ctrl.with(DebugControlHandle::is_paused)? {
+            if let Some(snap) = ctrl.with(DebugControlHandle::take_last_pause_json)? {
                 if let Some(frames) = snap.get("frames").and_then(Value::as_array) {
                     return Ok(Some(frames.clone()));
                 }
@@ -1073,8 +1192,7 @@ impl HostDriver for LiveBridge {
                 file: file.to_string(),
                 line,
                 reply: tx,
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "set_breakpoint timed out".to_string())?
     }
@@ -1085,30 +1203,42 @@ impl HostDriver for LiveBridge {
             .0
             .lock()
             .debug_ctrl
+            .clone()
             .ok_or_else(|| "no active Hermes debug handle".to_string())?;
-        ctrl.resume(action)
+        ctrl.with(|raw| raw.resume(action))?
     }
 
     fn host_telemetry(&self) -> Value {
+        let rss = current_process_rss_kib();
         let g = self.shared.0.lock();
         json!({
             "first_frame_ms": g.first_frame_ms,
+            "last_paint_gap_us": g.last_paint_gap_us,
+            "last_publish_wait_ns": g.last_publish_wait_ns,
+            "last_publish_hold_ns": g.last_publish_hold_ns,
+            "superseded_timings": g.superseded_timings,
+            "stale_dispatches": g.stale_dispatches,
+            "failed_dispatches": g.failed_dispatches,
+            "failed_timer_polls": g.failed_timer_polls,
             "frame_seq": g.frame_seq,
             "js_dispatch_seq": g.js_dispatch_seq,
+            "js_queue": self.js_tx.telemetry(),
             "last_t0_to_t1_js_scene_us": g.last_t0_to_t1_us,
             "last_t1_to_t2_queue_wait_us": g.last_t1_to_t2_us,
             "last_t2_to_t3_render_body_us": g.last_t2_to_t3_us,
             "last_t0_to_t3_action_total_us": g.last_t0_to_t3_us,
-            "process_rss_kib": current_process_rss_kib(),
+            "process_rss_kib": rss,
             "t4_gpu_present_latency_ms": Value::Null
         })
     }
 
     fn run_matched_benchmark(&self, steps: usize) -> Result<Value, String> {
+        if steps == 0 {
+            return Err("benchmark needs at least one action".into());
+        }
         let (init_tx, init_rx) = mpsc::channel();
         self.js_tx
-            .send(JsCmd::RunMatchedInit { reply: init_tx })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            .send(JsCmd::RunMatchedInit { reply: init_tx })?;
         let has_matched = init_rx
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| "matched init timeout".to_string())??;
@@ -1136,15 +1266,17 @@ impl HostDriver for LiveBridge {
 
         let suite_start = Instant::now();
         for step in 1..=steps {
-            let frame_before = self.shared.0.lock().frame_seq;
+            let (frame_before, generation, dispatch_before) = {
+                let state = self.shared.0.lock();
+                (state.frame_seq, state.generation, state.js_dispatch_seq)
+            };
             if has_matched {
                 let (st_tx, st_rx) = mpsc::channel();
                 self.js_tx
                     .send(JsCmd::RunMatchedStep {
                         step_index: step,
                         reply: st_tx,
-                    })
-                    .map_err(|_| "hermes worker unavailable".to_string())?;
+                    })?;
                 let (op_delta, _) = st_rx
                     .recv_timeout(Duration::from_secs(5))
                     .map_err(|_| format!("matched step {step} JS timeout"))??;
@@ -1154,12 +1286,15 @@ impl HostDriver for LiveBridge {
                 let mut g = lock.lock();
                 let step_target_rev = g.scene.revision();
                 let deadline = Instant::now() + Duration::from_millis(500);
-                while (g.frame_seq == frame_before || g.painted_scene_rev < step_target_rev)
+                while (!g.has_frame(frame_before, generation, step_target_rev)
+                    || g.last_timing_dispatch <= dispatch_before)
                     && Instant::now() < deadline
                 {
                     cv.wait_until(&mut g, deadline);
                 }
-                if g.painted_scene_rev >= step_target_rev && g.last_timing_rev == g.painted_scene_rev {
+                if g.has_frame(frame_before, generation, step_target_rev)
+                    && g.has_action_timing(dispatch_before)
+                {
                     t0_t1_samples.push(g.last_t0_to_t1_us);
                     t1_t2_samples.push(g.last_t1_to_t2_us);
                     t2_t3_samples.push(g.last_t2_to_t3_us);
@@ -1185,8 +1320,8 @@ impl HostDriver for LiveBridge {
                 let rev_after = self.snapshot_scene().operations();
                 total_ops += rev_after.saturating_sub(rev_before);
                 let g = self.shared.0.lock();
-                if g.painted_scene_rev >= outcome.scene_revision
-                    && g.last_timing_rev == g.painted_scene_rev
+                if g.has_frame(frame_before, generation, outcome.scene_revision)
+                    && g.has_action_timing(dispatch_before)
                 {
                     t0_t1_samples.push(g.last_t0_to_t1_us);
                     t1_t2_samples.push(g.last_t1_to_t2_us);
@@ -1194,6 +1329,9 @@ impl HostDriver for LiveBridge {
                     t0_t3_samples.push(g.last_t0_to_t3_us);
                 }
             }
+        }
+        if t0_t3_samples.len() != steps {
+            return Err(format!("missing paint timing for {} of {steps} actions", steps - t0_t3_samples.len()));
         }
         let elapsed_ms = suite_start.elapsed().as_secs_f64() * 1000.0;
 
@@ -1222,7 +1360,7 @@ impl HostDriver for LiveBridge {
             "p99_us": percentile_us(&t0_t3_samples, 0.99),
             "max_us": t0_t3_samples.last().copied().unwrap_or(0),
             "mean_us": (mean_t0_t3 * 10.0).round() / 10.0,
-            "dropped_or_overwritten": 0,
+            "dropped_or_overwritten": steps - t0_t3_samples.len(),
             "process_rss_kib": current_process_rss_kib(),
             "t4_gpu_present_latency_ms": Value::Null
         }))
@@ -1331,8 +1469,7 @@ impl HostDriver for LiveBridge {
             .send(JsCmd::ReadProviders {
                 provider_id: provider_id.map(str::to_string),
                 reply: tx,
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "read_provider_fields timed out".to_string())?
     }
@@ -1345,8 +1482,7 @@ impl HostDriver for LiveBridge {
                 field: field.to_string(),
                 value: value.clone(),
                 reply: tx,
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         let val = rx
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| "dispatch_state_edit timed out".to_string())??;
@@ -1360,8 +1496,7 @@ impl HostDriver for LiveBridge {
                 store_id: store_id.to_string(),
                 action: action.clone(),
                 reply: tx,
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "dispatch_store_action timed out".to_string())?
     }
@@ -1373,8 +1508,7 @@ impl HostDriver for LiveBridge {
                 kind: kind.to_string(),
                 config: config.clone(),
                 reply: tx,
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "install_host_override timed out".to_string())?
     }
@@ -1385,8 +1519,7 @@ impl HostDriver for LiveBridge {
             .send(JsCmd::RemoveHostOverride {
                 id: id.to_string(),
                 reply: tx,
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "remove_host_override timed out".to_string())?
     }
@@ -1412,8 +1545,7 @@ impl HostDriver for LiveBridge {
                 source: source.to_string(),
                 source_url: source_url.to_string(),
                 reply: tx,
-            })
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            })?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "eval_source_in_scene timed out".to_string())?
     }
@@ -1424,8 +1556,9 @@ impl HostDriver for LiveBridge {
             .0
             .lock()
             .debug_ctrl
+            .clone()
             .ok_or_else(|| "no active Hermes debug handle".to_string())?;
-        ctrl.eval_in_frame(frame_index, expression)
+        ctrl.with(|raw| raw.eval_in_frame(frame_index, expression))?
     }
 
     fn open_replay_target(
@@ -1474,8 +1607,9 @@ impl HostDriver for LiveBridge {
 pub struct RootHostView {
     pub host_state: Rc<RefCell<HostStateTable>>,
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
-    pub js_tx: Sender<JsCmd>,
+    pub js_tx: JsQueue,
     active_capture: Rc<RefCell<Option<ActiveDispatchCapture>>>,
+    active_generation: u64,
 }
 
 fn parse_gpui_modifiers(val: Option<&Value>) -> Modifiers {
@@ -1505,7 +1639,7 @@ fn parse_gpui_modifiers(val: Option<&Value>) -> Modifiers {
 impl RootHostView {
     pub fn new(
         shared: Arc<(Mutex<SharedHostState>, Condvar)>,
-        js_tx: Sender<JsCmd>,
+        js_tx: JsQueue,
         wake_rx: async_channel::Receiver<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1519,6 +1653,7 @@ impl RootHostView {
             shared,
             js_tx,
             active_capture: Rc::new(RefCell::new(None)),
+            active_generation: 0,
         };
         cx.spawn(async move |this, cx| {
             while let Ok(()) = wake_rx.recv().await {
@@ -1750,16 +1885,7 @@ fn execute_host_input_on_window(
 ) {
     let req = &job.req;
     let result = (|| -> Result<HostDispatchResult, String> {
-        let (scene, bounds) = {
-            let g = shared.0.lock();
-            let hs_bounds = &host_state.borrow().bounds_by_node;
-            let effective_bounds = if hs_bounds.is_empty() {
-                g.bounds_by_node.clone()
-            } else {
-                hs_bounds.clone()
-            };
-            (g.scene.clone(), effective_bounds)
-        };
+        let scene = shared.0.lock().painted_input_scene(job.generation, req.target_id.is_some())?;
 
             let resolved_point: Option<[f32; 2]> = if let Some(ref tid) = req.target_id {
                 let matches: Vec<u64> = scene
@@ -1785,7 +1911,8 @@ fn execute_host_input_on_window(
                     ));
                 }
                 let nid = matches[0];
-                let b = bounds.get(&nid).ok_or_else(|| {
+                let hs = host_state.borrow();
+                let b = hs.bounds_by_node.get(&nid).ok_or_else(|| {
                     format!("ELEMENT_NOT_LAID_OUT: id='{tid}' has no layout bounds")
                 })?;
                 if b.width <= 0.0 || b.height <= 0.0 {
@@ -2030,13 +2157,19 @@ impl gpui::Render for RootHostView {
         let (scene, render_gen, pending_timing) = {
             let mut g = self.shared.0.lock();
             let sc = g.scene.clone();
-            let rev = sc.revision();
-            let pt = match g.pending_render_at {
-                Some((_, _, target_rev)) if rev >= target_rev => g.pending_render_at.take(),
-                _ => None,
-            };
+            let pt = g.take_render_timing();
             (sc, g.generation.max(1), pt)
         };
+        if self.active_generation != render_gen {
+            // A reloaded app can reuse all the previous local ids.
+            if self.active_generation != 0 {
+                let mut hs = self.host_state.borrow_mut();
+                let mut next = HostStateTable::with_environment(hs.environment.clone());
+                next.frame_seq = hs.frame_seq;
+                *hs = next;
+            }
+            self.active_generation = render_gen;
+        }
         let render_rev = scene.revision();
         let scene_painted = scene.clone();
         let tx = self.js_tx.clone();
@@ -2052,17 +2185,17 @@ impl gpui::Render for RootHostView {
                 }
                 cap.listener_invoked = true;
                 let (r_tx, r_rx) = mpsc::channel();
-                if tx
-                    .send(JsCmd::DispatchEvents {
-                        events: chain,
-                        reply: Some(r_tx),
-                    })
-                    .is_ok()
-                {
-                    cap.js_replies.push(r_rx);
+                if let Err(error) = tx.send(JsCmd::DispatchEvents {
+                    generation: render_gen,
+                    events: chain,
+                    reply: Some(r_tx.clone()),
+                }) {
+                    let _ = r_tx.send(Err(error));
                 }
+                cap.js_replies.push(r_rx);
             } else {
                 let _ = tx.send(JsCmd::DispatchEvents {
+                    generation: render_gen,
                     events: chain,
                     reply: None,
                 });
@@ -2086,14 +2219,26 @@ impl gpui::Render for RootHostView {
             move |_bounds: Bounds<_>, _, _window, _cx| {
                 let mut hs = hs_paint.borrow_mut();
                 hs.frame_seq += 1;
+                let bounds = hs.bounds_by_node.clone();
+                let painted_bounds = bounds.clone();
+                let local = hs.local_bounds_by_node.clone();
+                let transforms = hs.transforms_by_node.clone();
                 let (lock, cv) = &*shared_paint;
                 let mut g = lock.lock();
-                g.bounds_by_node = hs.bounds_by_node.clone();
-                g.local_bounds_by_node = hs.local_bounds_by_node.clone();
-                g.transforms_by_node = hs.transforms_by_node.clone();
+                if render_gen != g.generation {
+                    return;
+                }
+                let now = Instant::now();
+                g.last_paint_gap_us = g.last_paint_at.replace(now)
+                    .map(|prev| now.duration_since(prev).as_micros() as u64);
+                let retired = (
+                    std::mem::replace(&mut g.bounds_by_node, bounds),
+                    std::mem::replace(&mut g.local_bounds_by_node, local),
+                    std::mem::replace(&mut g.transforms_by_node, transforms),
+                    std::mem::replace(&mut g.painted_bounds, painted_bounds),
+                    g.painted_scene.replace(scene_painted.clone()),
+                );
                 g.focused_node = hs.focused_node;
-                g.painted_scene = Some(scene_painted.clone());
-                g.painted_bounds = hs.bounds_by_node.clone();
                 g.painted_focused = hs.focused_node;
                 g.frame_seq = hs.frame_seq;
                 g.painted_scene_rev = render_rev;
@@ -2104,8 +2249,9 @@ impl gpui::Render for RootHostView {
                             Some((started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0);
                     }
                 }
-                g.last_t2_to_t3_us = render_body_us;
-                if let Some((t0, t0_t1, _target_rev)) = pending_timing {
+                if let Some((t0, t0_t1, dispatch)) = pending_timing {
+                    g.last_timing_dispatch = dispatch;
+                    g.last_t2_to_t3_us = render_body_us;
                     let t0_t3 = t0.elapsed().as_micros() as u64;
                     let t1_t2 = render_entry
                         .duration_since(t0)
@@ -2116,7 +2262,9 @@ impl gpui::Render for RootHostView {
                     g.last_t0_to_t3_us = t0_t3;
                     g.last_timing_rev = render_rev;
                 }
+                drop(g);
                 cv.notify_all();
+                drop(retired);
             },
         )
         .absolute()
@@ -2133,7 +2281,7 @@ impl gpui::Render for RootHostView {
 
 pub struct HostRuntimeInit {
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
-    pub js_tx: Sender<JsCmd>,
+    pub js_tx: JsQueue,
     pub wake_rx: async_channel::Receiver<()>,
     pub rt_core: Arc<DevRuntimeCore>,
 }
@@ -2183,7 +2331,8 @@ pub fn start_dev_host(
     let (host_input_tx, host_input_rx) = async_channel::unbounded();
     init_state.host_input_rx = Some(host_input_rx);
     let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
-    let (wake_tx, wake_rx) = async_channel::unbounded();
+    // Wakes are level-triggered. Commands and Scene deltas are not coalesced.
+    let (wake_tx, wake_rx) = async_channel::bounded(1);
     let inspector_holder = Arc::new(Mutex::new(None));
 
     let hold_debug = profile == "debug" && HermesBridge::debugger_is_supported();
@@ -2339,5 +2488,45 @@ mod tests {
         let mut target2 = HermesReplayTarget::new(&manifest, Some(js_bundle)).expect("second fresh VM");
         let out2 = target2.apply_entry(&e1).expect("apply entry 1 on target2");
         assert_eq!(out1.state_hash, out2.state_hash);
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn unpainted_generation_and_superseded_timings_cannot_pass() {
+        let mut state = SharedHostState::default();
+        state.frame_seq = 7;
+        state.painted_generation = 3;
+        state.painted_scene_rev = 2;
+        state.generation = 3;
+        assert!(!state.has_frame(6, 3, 2));
+        assert!(state.painted_input_scene(3, false).is_err());
+        state.painted_scene = Some(state.scene.clone());
+        assert!(state.painted_input_scene(3, true).is_ok());
+        assert!(state.painted_input_scene(2, false).is_err());
+        assert!(!state.has_frame(7, 3, 2));
+        assert!(!state.has_frame(6, 4, 2));
+        assert!(!state.has_frame(6, 3, 3));
+        assert!(state.has_frame(6, 3, 2));
+        state.time_dispatch(Instant::now(), 1);
+        state.time_dispatch(Instant::now(), 2);
+        assert_eq!(state.superseded_timings, 1);
+        state.scene.apply_batch(&[json!(["create", 1, "fragment", "", ""])]).unwrap();
+        assert!(state.painted_input_scene(3, true).is_err());
+        assert!(state.painted_input_scene(3, false).is_ok());
+        assert_eq!(state.take_render_timing(), None);
+        assert_eq!(state.superseded_timings, 2);
+        state.time_dispatch(Instant::now(), 3);
+        assert_eq!(state.take_render_timing().unwrap().2, 3);
+        assert_eq!(state.take_render_timing(), None);
+        state.last_timing_dispatch = 3;
+        state.last_timing_rev = 2;
+        assert!(state.has_action_timing(2));
+        assert!(!state.has_action_timing(1));
+        state.js_dispatch_seq += 1;
+        assert!(!state.has_action_timing(2));
     }
 }

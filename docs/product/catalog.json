@@ -356,7 +356,11 @@
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-dev-host/src/lib.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs",
-        "crates/cavetto-dev-host-android/src/lib.rs"
+        "crates/cavetto-dev-host-android/src/lib.rs",
+        "crates/cavetto-gpui-host-renderer/examples/core_desktop.rs",
+        "crates/cavetto-gpui-host-renderer/src/drag.rs",
+        "crates/cavetto-gpui-host-renderer/src/viewport.rs",
+        "crates/cavetto-dev-host/src/js_queue.rs"
       ],
       "summary": "Rust GPUI v1.30.2 Framework Host Renderer with FocusHandle, ScrollHandle, input epoch guard, overlay snapshots, uniform_list, canvas, and live Xvfb/Wayland host (P1)."
     },
@@ -524,7 +528,9 @@
         "crates/cavetto-capability-gateway/src/network.rs",
         "crates/cavetto-capability-gateway/src/permission.rs",
         "crates/cavetto-capability-gateway/src/native_hosts.rs",
-        "crates/cavetto-capability-gateway/src/providers.rs"
+        "crates/cavetto-capability-gateway/src/providers.rs",
+        "crates/cavetto-capability-gateway/src/app_gateway.rs",
+        "crates/cavetto-capability-gateway/src/persistence.rs"
       ],
       "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2)."
     },
@@ -608,6 +614,70 @@
         "crates/cavetto-platform-core/src/permission.rs"
       ],
       "summary": "Platform-independent ProviderRegistry, four-dimensional state model (Support/Availability/Authorization/Observation), EnvironmentService atomic snapshots/streams, and OsPermissionProvider trait."
+    },
+    {
+      "id": "CMP-CAVETTO-CORE",
+      "name": "cavetto-core",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-ECO",
+      "source_paths": [
+        "crates/cavetto-core/Cargo.toml",
+        "crates/cavetto-core/src/exchange.rs",
+        "crates/cavetto-core/src/execution.rs",
+        "crates/cavetto-core/src/install.rs",
+        "crates/cavetto-core/src/lib.rs",
+        "crates/cavetto-core/src/migration.rs",
+        "crates/cavetto-core/src/package.rs",
+        "crates/cavetto-core/src/presentation.rs",
+        "crates/cavetto-core/src/tasks.rs"
+      ],
+      "summary": "Trusted package verification, dependency resolution, migration, isolated task queues, scoped operations and resources, save receipts and presentation ownership."
+    },
+    {
+      "id": "CMP-FOUNDATION",
+      "name": "Cavetto Reading desk applications",
+      "kind": "app",
+      "status": "existing",
+      "owner_domain": "DOM-ECO",
+      "source_paths": [
+        "apps/foundation/Cargo.toml",
+        "apps/foundation/src/feed.rs",
+        "apps/foundation/src/lib.rs"
+      ],
+      "summary": "Bundled Feed Reader, Staging Board and File Manager with two layout choices."
+    },
+    {
+      "id": "CMP-DESKTOP-WORKSPACE",
+      "name": "Cavetto Desktop",
+      "kind": "app",
+      "status": "existing",
+      "owner_domain": "DOM-ECO",
+      "source_paths": [
+        "apps/desktop/Cargo.toml",
+        "apps/desktop/src/board.rs",
+        "apps/desktop/src/books.rs",
+        "apps/desktop/src/books/parse.rs",
+        "apps/desktop/src/files.rs",
+        "apps/desktop/src/files/dav.rs",
+        "apps/desktop/src/files/local.rs",
+        "apps/desktop/src/files/tests.rs",
+        "apps/desktop/src/home.rs",
+        "apps/desktop/src/images.rs",
+        "apps/desktop/src/images/assets.rs",
+        "apps/desktop/src/input.rs",
+        "apps/desktop/src/inspect.rs",
+        "apps/desktop/src/library.rs",
+        "apps/desktop/src/main.rs",
+        "apps/desktop/src/news.rs",
+        "apps/desktop/src/remote.rs",
+        "apps/desktop/src/video.rs",
+        "apps/desktop/src/video/player.rs",
+        "apps/desktop/src/video/remote.rs",
+        "apps/desktop/src/widgets.rs",
+        "apps/desktop/src/video/cast.py"
+      ],
+      "summary": "Linux GPUI shell, six trusted applications, shared library, private state and explicit transfers."
     }
   ],
   "contracts": [
@@ -1476,7 +1546,9 @@
       ],
       "verified_by": [
         "crates/cavetto-scene-mutation/src/lib.rs",
-        "tools/test-protocol.mjs"
+        "tools/test-protocol.mjs",
+        "crates/cavetto-scene-mutation/tests/motion_gap.rs",
+        "crates/cavetto-scene-mutation/examples/publication.rs"
       ],
       "evidence": [
         "10 cargo tests in crates/cavetto-scene-mutation",
@@ -1515,7 +1587,8 @@
           "FTR-UIK-005",
           "FTR-UIK-006",
           "FTR-SCN-005",
-          "FTR-SCN-006"
+          "FTR-SCN-006",
+          "FTR-ECO-001"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -1537,7 +1610,8 @@
         "tools/e2e/run-uikit-cli-suite.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tools/e2e/run-ios-e2e.py",
-        "tools/e2e/run-android-e2e.py"
+        "tools/e2e/run-android-e2e.py",
+        "crates/cavetto-gpui-host-renderer/tests/responsiveness.rs"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (incl. NodeCategory::Image base64 data URI decoding & Motion M0 tracks)",
@@ -1759,7 +1833,8 @@
       "verified_by": [
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-hermes-bridge/src/lib.rs",
-        "tools/e2e/run-xvfb-e2e.py"
+        "tools/e2e/run-xvfb-e2e.py",
+        "crates/cavetto-dev-host/tests/responsiveness.rs"
       ],
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (thread-affine hermes-js-worker command queue & X11 click dispatch)"
@@ -3201,7 +3276,10 @@
         "tools/bench/run-ios-bench.py",
         "tools/bench/run-android-bench.py",
         "tests/ts/run-contract-and-parity.ts",
-        "tests/ts/run-runtime-suite.ts"
+        "tests/ts/run-runtime-suite.ts",
+        "tools/bench/run_motion_host.py",
+        "tools/tests/test_motion_host_baseline.py",
+        "crates/cavetto-gpui-host-renderer/examples/motion_host.rs"
       ],
       "evidence": [
         "Run 46936065076 (historical 10/10 jobs, 18/18 cells)",
@@ -3212,7 +3290,8 @@
         "GitHub Actions Run 47664606635 (5/5 jobs, 24/24 standalone Release packages across Linux/Web/macOS/iOS/Windows/Android x Solid/Svelte/Vue/React; T4=null)",
         "benchmarks/results/perf-baseline.json",
         "benchmarks/results/PERFORMANCE_REPORT.md",
-        "GitHub Actions Run 47732716122 (4/4 jobs, 84 records across Linux Chrome/Firefox/Native-Hermes and macOS-15 Chrome/Firefox/Safari/Native-Hermes x native-js/hermes-wasm-hbc x Solid/Svelte/Vue/React + T5 stress limits; T4=null)"
+        "GitHub Actions Run 47732716122 (4/4 jobs, 84 records across Linux Chrome/Firefox/Native-Hermes and macOS-15 Chrome/Firefox/Safari/Native-Hermes x native-js/hermes-wasm-hbc x Solid/Svelte/Vue/React + T5 stress limits; T4=null)",
+        "benchmarks/results/motion-host/README.md — local Linux Chromium and GPUI Host stages, 1,260 paint observations and 42 B4 clicks. No T4 measurement."
       ],
       "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference."
     },
@@ -3670,7 +3749,9 @@
         "enables": [
           "FTR-CAP-002",
           "FTR-CAP-003",
-          "FTR-CAP-004"
+          "FTR-CAP-004",
+          "FTR-ECO-001",
+          "FTR-ECO-002"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -3761,7 +3842,9 @@
           "FTR-OBS-002"
         ],
         "enables": [
-          "FTR-CAP-004"
+          "FTR-CAP-004",
+          "FTR-ECO-001",
+          "FTR-ECO-002"
         ],
         "conflicts_with": [],
         "supersedes": [],
@@ -3849,7 +3932,9 @@
         "tools/test-protocol.mjs",
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-uikit-cli-suite.py",
-        "tools/e2e/run-web-chrome-e2e.py"
+        "tools/e2e/run-web-chrome-e2e.py",
+        "crates/cavetto-motion/tests/continuity.rs",
+        "crates/cavetto-gpui-host-renderer/tests/motion_resync.rs"
       ],
       "evidence": [
         "cargo test -p cavetto-motion -p cavetto-scene-mutation -p cavetto-gpui-host-renderer (21 tests passed)",
@@ -4682,14 +4767,19 @@
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "tools/tests/test_prepare_gpui_source.py"
+        "tools/tests/test_prepare_gpui_source.py",
+        "crates/cavetto-gpui-host-renderer/tests/clip_hit.rs",
+        "crates/cavetto-gpui-host-renderer/examples/surface_effects.rs",
+        "tools/bench/run_surface_effects.py",
+        "tools/tests/test_surface_effects.py"
       ],
       "evidence": [
         "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p cavetto-gpui-host-renderer --test compositor_gpu (8/8 WGPU G2-G5 GPU pixel, dual-source Multiply/Screen, Auto/override blur, scroll backdrop, and Motion Transform2D interruption pass on Linux)",
         "cargo test --workspace on macOS & Windows CI (metal_g2_g5_compositor_and_blur_parity and dx11_g2_g5_compositor_and_blur_parity pass)",
         "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): all 6 platforms (linux, web, macos, ios, windows, android) + gate2-collect-standard-baseline-and-gate passed green including UIKit tab-compositor-btn + render.stats + render.set_blur_override",
         "python3 -m unittest discover -s tools/tests -v",
-        "docs/GPUI_DONOR_AUDIT_G1.md"
+        "docs/GPUI_DONOR_AUDIT_G1.md",
+        "benchmarks/surface-effects/README.md — Linux software Vulkan, pixel checks and X11 hits across layouts with four animated roots."
       ],
       "platforms": "Verified across all 6 platforms (`linux`, `web`, `macos`, `ios`, `windows`, `android`): Linux/Android/Web via `gpui_wgpu` (`shaders.wgsl` + `wgpu_renderer.rs`), macOS/iOS via `gpui_apple` Metal (`shaders.metal` + `metal_renderer.rs`, `metal_g2_g5_compositor_and_blur_parity`), and Windows via `gpui_windows` DirectX 11 (`shaders.hlsl` + `directx_renderer.rs`, `dx11_g2_g5_compositor_and_blur_parity`), with `RendererCapabilities::for_host_platform()` enabled and verified live."
     },
@@ -4854,6 +4944,111 @@
         "python3 tools/e2e/verify-devtools-convergence.py --profile debug (live host offscreen/annotated capture, golden.diff, inspect-node, hit-test, perf.snapshot with t4=null, dev.eval, and 6-platform matrix)"
       ],
       "platforms": "Per-OS headless WGPU Golden baselines verified on Linux (Lavapipe), macOS (Metal), and Windows (DX12 WARP) plus live host convergence E2E and Web canvas readback."
+    },
+    {
+      "id": "FTR-ECO-001",
+      "title": "Reading desk across three trusted applications",
+      "domain": "DOM-ECO",
+      "capability": "Provider-owned Surface & Composition",
+      "summary": "Collect an RSS item, save it through a provider-owned picker, verify the local receipt and restore independent activity after a layout change or restart.",
+      "complexity": "complex",
+      "status": {
+        "decision": "proposed",
+        "development": "implemented",
+        "verification": "partial"
+      },
+      "spec_path": "docs/product/features/FTR-ECO-001-reading-desk.md",
+      "phase_refs": [
+        "Phase E"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-CAP-001",
+          "FTR-CAP-003",
+          "FTR-SCN-002"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-ECO-002"
+        ]
+      },
+      "implemented_by": [
+        "CMP-CAVETTO-CORE",
+        "CMP-FOUNDATION",
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-HOST-RENDERER"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "verified_by": [
+        "crates/cavetto-core/tests/lifecycle.rs",
+        "crates/cavetto-capability-gateway/tests/app_gateway.rs",
+        "apps/foundation/tests/reading_desk.rs",
+        "tools/test_core_desktop.py",
+        "crates/cavetto-core/tests/packages.rs",
+        "crates/cavetto-gpui-host-renderer/examples/panel_cost.rs",
+        "tools/bench/run_panel_cost.py"
+      ],
+      "evidence": [
+        "benchmarks/panel-cost/README.md — controlled one- and twenty-placement diagnostics, eight isolated provider identities in the larger case."
+      ],
+      "platforms": "Linux desktop and headless tests with trusted bundled Rust applications. No JS engine, hardware or six-platform acceptance inferred."
+    },
+    {
+      "id": "FTR-ECO-002",
+      "title": "Desktop workspace and six bundled applications",
+      "domain": "DOM-ECO",
+      "capability": "Provider-owned Surface & Composition",
+      "summary": "Open independent applications, pin the board, exchange articles, excerpts, files and subtitles, and recover saved activity across layout and process changes.",
+      "complexity": "complex",
+      "status": {
+        "decision": "proposed",
+        "development": "implemented",
+        "verification": "partial"
+      },
+      "spec_path": "docs/product/features/FTR-ECO-002-desktop-workspace.md",
+      "phase_refs": [
+        "Phase E"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-CAP-001",
+          "FTR-CAP-003"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-ECO-001"
+        ]
+      },
+      "implemented_by": [
+        "CMP-DESKTOP-WORKSPACE",
+        "CMP-CAVETTO-CORE",
+        "CMP-CAPABILITY-GATEWAY"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-PLATFORM-NATIVE-API"
+      ],
+      "verified_by": [
+        "crates/cavetto-core/tests/packages.rs",
+        "apps/desktop/tests/files.py",
+        "apps/desktop/tests/home.py",
+        "apps/desktop/tests/inspect_desktop.py",
+        "apps/desktop/tests/libraries.py",
+        "apps/desktop/tests/video.py",
+        "apps/desktop/tests/workspace.py"
+      ],
+      "evidence": [
+        "Local GPUI on Linux with Xvfb and Mesa. The workspace, Home, inspection, Files, libraries and video test scripts verify application workflows using isolated fixtures."
+      ],
+      "platforms": "Linux with GPUI, Xvfb, Mesa and trusted Rust bindings. Playback needs mpv. Physical outputs and other platforms require separate verification."
     }
   ]
 }

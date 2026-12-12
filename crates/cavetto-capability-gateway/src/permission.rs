@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -125,7 +125,8 @@ impl DynamicPermissionEngine {
     ) -> Result<Self, String> {
         let mut grants = BTreeMap::new();
         if let Some(ref p) = grant_store_path {
-            if p.exists() {
+            Self::finish_revocation(p).map_err(|e| format!("recover grant revocation: {e}"))?;
+            if p.try_exists().map_err(|e| format!("inspect grant store: {e}"))? {
                 let raw = fs::read_to_string(p).map_err(|e| format!("read grant store: {e}"))?;
                 let parsed: PersistedGrantsFile =
                     serde_json::from_str(&raw).map_err(|e| format!("parse grant store: {e}"))?;
@@ -188,7 +189,24 @@ impl DynamicPermissionEngine {
             .collect()
     }
 
-    fn persist_grants(inner: &EngineInner) -> Result<(), String> {
+    pub(crate) fn revocation_path(path: &Path) -> PathBuf {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".revoking");
+        PathBuf::from(name)
+    }
+
+    // Only revocations publish a recovery record. Finish it before reading
+    // old grants or publishing a subsequent approval. Failure blocks startup.
+    fn finish_revocation(path: &Path) -> std::io::Result<()> {
+        let pending = Self::revocation_path(path);
+        if pending.try_exists()? {
+            fs::rename(pending, path)?;
+            crate::persistence::sync_parent(path)?;
+        }
+        Ok(())
+    }
+
+    fn persist_grants(inner: &EngineInner, revoking: bool) -> Result<(), String> {
         if let Some(ref p) = inner.grant_store_path {
             if let Some(parent) = p.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -196,8 +214,18 @@ impl DynamicPermissionEngine {
             let file = PersistedGrantsFile {
                 grants: inner.grants.clone(),
             };
-            fs::write(p, serde_json::to_string_pretty(&file).unwrap())
-                .map_err(|e| format!("write grant store: {e}"))?;
+            let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+            if revoking {
+                // Commit the entire replacement first. Even if the final
+                // rename fails, a restart cannot reload superseded grants.
+                crate::persistence::publish(&Self::revocation_path(p), &bytes)
+                    .map_err(|e| format!("stage grant revocation: {e}"))?;
+            }
+            Self::finish_revocation(p).map_err(|e| format!("apply grant revocation: {e}"))?;
+            if !revoking {
+                crate::persistence::publish(p, &bytes)
+                    .map_err(|e| format!("write grant store: {e}"))?;
+            }
         }
         Ok(())
     }
@@ -270,7 +298,13 @@ impl DynamicPermissionEngine {
                     reason: reason.clone(),
                 };
             }
-            if !desc.requires_permission {
+            let existing = g
+                .session_grants
+                .get(capability_id)
+                .or_else(|| g.grants.get(capability_id))
+                .cloned();
+
+            if !desc.requires_permission && existing.is_none() {
                 return PermissionDecision {
                     capability_id: capability_id.to_string(),
                     allowed: true,
@@ -281,7 +315,7 @@ impl DynamicPermissionEngine {
             }
 
             // OS user-mediated file picker selection satisfies single-selection consent without double-prompting.
-            if capability_id == "file.picker" && user_picked_path.is_some() {
+            if capability_id == "file.picker" && user_picked_path.is_some() && existing.is_none() {
                 return PermissionDecision {
                     capability_id: capability_id.to_string(),
                     allowed: true,
@@ -290,12 +324,6 @@ impl DynamicPermissionEngine {
                     reason: "OS user-mediated picker selection".into(),
                 };
             }
-
-            let existing = g
-                .session_grants
-                .get(capability_id)
-                .or_else(|| g.grants.get(capability_id))
-                .cloned();
 
             match existing {
                 Some(grant) if grant.state == PermissionState::Granted => {
@@ -445,8 +473,15 @@ impl DynamicPermissionEngine {
                     g.session_grants.insert(capability_id.to_string(), stored);
                 }
                 GrantScope::Persistent | GrantScope::HostLocked { .. } | GrantScope::UserPickedPath { .. } => {
-                    g.grants.insert(capability_id.to_string(), stored);
-                    Self::persist_grants(&g)?;
+                    let previous = g.grants.insert(capability_id.to_string(), stored);
+                    if let Err(e) = Self::persist_grants(&g, false) {
+                        g.grants.remove(capability_id);
+                        if let Some(old) = previous {
+                            g.grants.insert(capability_id.to_string(), old);
+                        }
+                        return Err(e);
+                    }
+                    g.session_grants.remove(capability_id);
                 }
             }
             g.audit_seq += 1;
@@ -504,6 +539,7 @@ impl DynamicPermissionEngine {
         let (terminated_handles, seq) = {
             let mut g = self.inner.lock();
             g.session_grants.remove(capability_id);
+            g.pending_prompts.retain(|p| p.capability_id != capability_id);
             let stored = StoredGrant {
                 capability_id: capability_id.to_string(),
                 state: next_state,
@@ -511,7 +547,6 @@ impl DynamicPermissionEngine {
                 updated_utc: Utc::now().to_rfc3339(),
             };
             g.grants.insert(capability_id.to_string(), stored);
-            Self::persist_grants(&g)?;
 
             let mut dropped = Vec::new();
             for handle in g.active_handles.values_mut() {
@@ -520,6 +555,7 @@ impl DynamicPermissionEngine {
                     dropped.push(handle.handle_id.clone());
                 }
             }
+            Self::persist_grants(&g, true)?;
             g.audit_seq += 1;
             (dropped, g.audit_seq)
         };
@@ -560,6 +596,10 @@ impl DynamicPermissionEngine {
             },
         );
         Ok(id)
+    }
+
+    pub(crate) fn forget_handle(&self, handle_id: &str) {
+        self.inner.lock().active_handles.remove(handle_id);
     }
 
     pub fn is_handle_active(&self, handle_id: &str) -> bool {

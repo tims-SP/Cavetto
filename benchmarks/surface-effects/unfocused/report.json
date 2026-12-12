@@ -1,0 +1,197 @@
+{
+  "utc": "2026-12-12T22:01:12.213187+00:00",
+  "base": "68883c612e0e376a99250b86dce7c29182477191",
+  "display": "Xvfb 1280x900x24, Mesa lavapipe Vulkan",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_quota": "400000 100000",
+  "profile": "debug",
+  "binary_sha256": "577b143ee61ed357ec00ca69cd30bc416429ae39cf0dc3c09d7174404d296f2f",
+  "sources": {
+    "tools/patch_zed_compositor.py": "9b5670a41c0485bf5927f13eb9656b32cf7bb40dacff656d0a1af8538c0244b9",
+    "tools/bench/run_surface_effects.py": "edd67084880536cd40016ef3f16ed7eddca0ef9482ff7ffc96ca61992123c5dd",
+    "crates/cavetto-gpui-host-renderer/src/renderer.rs": "e2d573aa342c1279a30f5bc290a7d11f2f4b9577ce3ad0961219b0be7365d372",
+    "crates/cavetto-gpui-host-renderer/src/host_state.rs": "b23c0ec0db0f334665be30d269163f0e4f1a794c8a060d41f65fba3a852ab63b",
+    "crates/cavetto-gpui-host-renderer/examples/surface_effects.rs": "990c48671a78ef1fd0dd88d549bb50d6f3378201e5456d220df06c1a27733e8c"
+  },
+  "backend": 1,
+  "t4_gpu_present_latency_ms": null,
+  "rounds": 3,
+  "warmup": 10,
+  "frames": 50,
+  "cases": {
+    "1-plain": {
+      "vm_hwm_kib": [
+        158672,
+        158244,
+        158212
+      ],
+      "paint_interval_us": {
+        "p50": 47980,
+        "p95": 50341,
+        "p100": 94470
+      },
+      "through_paint_us": {
+        "p50": 729,
+        "p95": 5734,
+        "p100": 37778
+      },
+      "frame_encode_ms": {
+        "p50": 1.304619,
+        "p95": 10.55127,
+        "p100": 27.199320999999998
+      },
+      "pool_bytes": {
+        "p50": 65536,
+        "p95": 65536,
+        "p100": 65536
+      },
+      "samples": 150,
+      "intervals_over_25ms": 150
+    },
+    "1-effects": {
+      "vm_hwm_kib": [
+        161444,
+        160912,
+        160540
+      ],
+      "paint_interval_us": {
+        "p50": 47985,
+        "p95": 48547,
+        "p100": 178298
+      },
+      "through_paint_us": {
+        "p50": 770,
+        "p95": 5098,
+        "p100": 29337
+      },
+      "frame_encode_ms": {
+        "p50": 2.742276,
+        "p95": 11.401069,
+        "p100": 73.518212
+      },
+      "pool_bytes": {
+        "p50": 1179648,
+        "p95": 1179648,
+        "p100": 1179648
+      },
+      "samples": 150,
+      "intervals_over_25ms": 150
+    },
+    "1-overlay": {
+      "vm_hwm_kib": [
+        161640,
+        161396,
+        161768
+      ],
+      "paint_interval_us": {
+        "p50": 47970,
+        "p95": 49924,
+        "p100": 175555
+      },
+      "through_paint_us": {
+        "p50": 955,
+        "p95": 4194,
+        "p100": 52486
+      },
+      "frame_encode_ms": {
+        "p50": 4.310909,
+        "p95": 13.636811,
+        "p100": 71.76709600000001
+      },
+      "pool_bytes": {
+        "p50": 1327104,
+        "p95": 1327104,
+        "p100": 1327104
+      },
+      "samples": 150,
+      "intervals_over_25ms": 150
+    },
+    "4-plain": {
+      "vm_hwm_kib": [
+        159092,
+        159064,
+        159032
+      ],
+      "paint_interval_us": {
+        "p50": 47929,
+        "p95": 51342,
+        "p100": 123630
+      },
+      "through_paint_us": {
+        "p50": 1903,
+        "p95": 10463,
+        "p100": 72162
+      },
+      "frame_encode_ms": {
+        "p50": 2.676949,
+        "p95": 13.033277,
+        "p100": 54.152849
+      },
+      "pool_bytes": {
+        "p50": 262144,
+        "p95": 262144,
+        "p100": 262144
+      },
+      "samples": 150,
+      "intervals_over_25ms": 150
+    },
+    "4-effects": {
+      "vm_hwm_kib": [
+        163560,
+        162588,
+        162924
+      ],
+      "paint_interval_us": {
+        "p50": 47981,
+        "p95": 62296,
+        "p100": 182005
+      },
+      "through_paint_us": {
+        "p50": 1874,
+        "p95": 12389,
+        "p100": 67149
+      },
+      "frame_encode_ms": {
+        "p50": 6.965775,
+        "p95": 28.537595,
+        "p100": 131.468558
+      },
+      "pool_bytes": {
+        "p50": 1474560,
+        "p95": 1474560,
+        "p100": 1474560
+      },
+      "samples": 150,
+      "intervals_over_25ms": 150
+    },
+    "4-overlay": {
+      "vm_hwm_kib": [
+        165324,
+        166172,
+        165752
+      ],
+      "paint_interval_us": {
+        "p50": 47990,
+        "p95": 49920,
+        "p100": 215296
+      },
+      "through_paint_us": {
+        "p50": 1953,
+        "p95": 2849,
+        "p100": 184669
+      },
+      "frame_encode_ms": {
+        "p50": 11.284431,
+        "p95": 24.859727000000003,
+        "p100": 84.89405
+      },
+      "pool_bytes": {
+        "p50": 1769472,
+        "p95": 1769472,
+        "p100": 1769472
+      },
+      "samples": 150,
+      "intervals_over_25ms": 150
+    }
+  }
+}

@@ -231,6 +231,9 @@ function runT56AnimConcurrency(trackCount, frames = 30) {
   for (let i = 0; i < trackCount; i++) {
     const n = makeNode("element", "row");
     setAttr(n, "id", "t56-n-" + i);
+    // An empty row otherwise has zero intrinsic height and paints no color.
+    setAttr(n, "height", 1);
+    setAttr(n, "background", "#3267ad");
     setAttr(n, "width", 100);
     setAttr(n, "opacity", 1.0);
     attach(box, n);

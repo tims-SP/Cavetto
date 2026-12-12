@@ -13,6 +13,17 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+/// A trimmed prefix makes even the surviving commands unsafe to replay.
+/// A cursor ahead of the producer instead indicates an older scene snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MotionGap {
+    pub cursor: u64,
+    pub first_available: u64,
+    pub latest: u64,
+}
+
+pub type MotionEvent<'a> = (u64, Option<u64>, &'a MotionOp);
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mutation {
     Create {
@@ -285,13 +296,21 @@ pub struct SceneNode {
     pub listeners: BTreeMap<String, ListenerRegistration>,
 }
 
+/// A complete immutable revision. Cloning for Host publication, paint or
+/// a callback only retains this revision. Mutations stage a private candidate.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
+    data: Arc<SceneData>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SceneData {
     nodes: BTreeMap<u64, Arc<SceneNode>>,
     root: Option<u64>,
     operations: usize,
     revision: u64,
     next_motion_seq: u64,
+    motion_policy: Option<cavetto_motion::ReduceMotionPolicy>,
     motion_log: Vec<(u64, Option<u64>, Arc<MotionOp>)>,
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
     motion_elements: BTreeSet<String>,
@@ -312,7 +331,7 @@ impl Scene {
             return Ok(());
         }
         // No half-applied visible batch on malformed bridge input.
-        let mut candidate = self.clone();
+        let mut candidate = (*self.data).clone();
         let mut removed_candidates: Vec<u64> = Vec::new();
         let mut needs_diag_recompute = false;
         for mutation in batch {
@@ -349,10 +368,18 @@ impl Scene {
         if needs_diag_recompute {
             candidate.recompute_diagnostics();
         }
-        *self = candidate;
+        self.data = Arc::new(candidate);
         Ok(())
     }
 
+    /// The revision number alone is local to one producer. Different roots
+    /// and different branches can both have revision 1.
+    pub fn same_snapshot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+}
+
+impl SceneData {
     fn push_motion_log(&mut self, node_id: Option<u64>, op: MotionOp) -> u64 {
         self.next_motion_seq += 1;
         let seq = self.next_motion_seq;
@@ -577,6 +604,9 @@ impl Scene {
                     }
                 }
                 match command {
+                    MotionOp::UpdateEnvironment { reduce_motion: Some(policy) } => {
+                        self.motion_policy = Some(*policy);
+                    }
                     MotionOp::RegisterIdentity { identity, .. } => {
                         self.motion_elements.insert(identity.element_id.clone());
                     }
@@ -654,59 +684,77 @@ impl Scene {
         self.diagnostics = diags;
     }
 
+}
+
+impl Scene {
     pub fn revision(&self) -> u64 {
-        self.revision
+        self.data.revision
     }
 
     pub fn operations(&self) -> usize {
-        self.operations
+        self.data.operations
     }
 
     pub fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.data.nodes.len()
     }
 
     pub fn root_id(&self) -> Option<u64> {
-        self.root
+        self.data.root
     }
 
     pub fn node(&self, id: u64) -> Option<&SceneNode> {
-        self.nodes.get(&id).map(Arc::as_ref)
+        self.data.nodes.get(&id).map(Arc::as_ref)
     }
 
     pub fn nodes(&self) -> &BTreeMap<u64, Arc<SceneNode>> {
-        &self.nodes
+        &self.data.nodes
     }
 
     pub fn diagnostics(&self) -> &[HostDiagnostic] {
-        &self.diagnostics
+        &self.data.diagnostics
     }
 
     pub fn motion_seq(&self) -> u64 {
-        self.next_motion_seq
+        self.data.next_motion_seq
     }
 
-    pub fn motion_events_since(&self, since_seq: u64) -> Vec<(u64, Option<u64>, &MotionOp)> {
-        self.motion_log
+    /// Accessibility policy survives compaction even if animations must be cancelled.
+    pub fn motion_policy(&self) -> Option<cavetto_motion::ReduceMotionPolicy> {
+        self.data.motion_policy
+    }
+
+    pub fn motion_events_since(&self, since_seq: u64) -> Result<Vec<MotionEvent<'_>>, MotionGap> {
+        let latest = self.motion_seq();
+        let log = &self.data.motion_log;
+        // The log appends exactly one command per sequence and trims prefixes.
+        let base = latest - log.len() as u64;
+        if !(base..=latest).contains(&since_seq) {
+            return Err(MotionGap {
+                cursor: since_seq,
+                first_available: base + 1,
+                latest,
+            });
+        }
+        Ok(log[(since_seq - base) as usize..]
             .iter()
-            .filter(|(seq, _, _)| *seq > since_seq)
             .map(|(seq, nid, op)| (*seq, *nid, op.as_ref()))
-            .collect()
+            .collect())
     }
 
     pub fn motion_tracks(&self) -> &BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)> {
-        &self.motion_tracks
+        &self.data.motion_tracks
     }
 
     pub fn has_listener(&self, id: u64, event: &str) -> bool {
-        self.nodes
+        self.data.nodes
             .get(&id)
             .and_then(|n| n.listeners.get(event))
             .is_some_and(|reg| reg.enabled)
     }
 
     pub fn text_content(&self, id: u64) -> String {
-        let Some(node) = self.nodes.get(&id) else {
+        let Some(node) = self.data.nodes.get(&id) else {
             return String::new();
         };
         if node.kind == "text" {
@@ -720,12 +768,12 @@ impl Scene {
     }
 
     pub fn find_by_public_id(&self, public_id: &str) -> Option<u64> {
-        let root = self.root?;
+        let root = self.data.root?;
         self.find_by_public_id_in(root, public_id)
     }
 
     fn find_by_public_id_in(&self, id: u64, public_id: &str) -> Option<u64> {
-        let node = self.nodes.get(&id)?;
+        let node = self.data.nodes.get(&id)?;
         if extract_public_id(&node.attrs).as_deref() == Some(public_id) {
             return Some(id);
         }
@@ -744,7 +792,7 @@ impl Scene {
         bounds_map: &BTreeMap<u64, BoundsRect>,
         focused_node: Option<u64>,
     ) -> Result<GcpElement, String> {
-        let node = self
+        let node = self.data
             .nodes
             .get(&id)
             .ok_or_else(|| format!("gcp missing node {id}"))?;
@@ -797,7 +845,7 @@ impl Scene {
         }
         let mut children = Vec::new();
         for &cid in &node.children {
-            if let Some(c) = self.nodes.get(&cid) {
+            if let Some(c) = self.data.nodes.get(&cid) {
                 if c.kind == "comment" {
                     continue;
                 }
@@ -811,7 +859,7 @@ impl Scene {
         }
         Ok(GcpElement {
             id: effective_id,
-            instance_id: Some(format!("scene:{}:rev:{}", node.id, self.revision)),
+            instance_id: Some(format!("scene:{}:rev:{}", node.id, self.data.revision)),
             parent_id: parent_public_id.map(str::to_string),
             role,
             name,
@@ -840,7 +888,7 @@ impl Scene {
         bounds_map: &BTreeMap<u64, BoundsRect>,
         focused_node: Option<u64>,
     ) -> Result<Value, String> {
-        let root_id = self.root.ok_or("no root fragment")?;
+        let root_id = self.data.root.ok_or("no root fragment")?;
         let root_el = self.to_gcp_element(root_id, None, bounds_map, focused_node)?;
         Ok(serde_json::json!({
             "protocolVersion": "0.1",
@@ -852,7 +900,7 @@ impl Scene {
                 "id": window_id,
                 "instanceId": window_instance_id
             },
-            "revision": self.revision,
+            "revision": self.data.revision,
             "eventStreamId": event_stream_id,
             "eventSequence": event_sequence,
             "capturedAtMonotonicNs": captured_at_monotonic_ns.to_string(),
@@ -861,7 +909,7 @@ impl Scene {
     }
 
     fn snapshot_node(&self, id: u64) -> Result<Value, String> {
-        let node = self
+        let node = self.data
             .nodes
             .get(&id)
             .ok_or_else(|| format!("snapshot missing {id}"))?;
@@ -892,7 +940,7 @@ impl Scene {
     }
 
     pub fn snapshot(&self) -> Result<Value, String> {
-        let id = self.root.ok_or("no root fragment")?;
+        let id = self.data.root.ok_or("no root fragment")?;
         self.snapshot_node(id)
     }
 }
@@ -1475,19 +1523,19 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        assert_eq!(scene.motion_events_since(0).len(), 1);
+        assert_eq!(scene.motion_events_since(0).unwrap().len(), 1);
 
         // Detaching plain row must not emit EvictElement
         scene
             .apply_batch(json!([["remove", 1, 2]]).as_array().unwrap())
             .unwrap();
-        assert_eq!(scene.motion_events_since(0).len(), 1);
+        assert_eq!(scene.motion_events_since(0).unwrap().len(), 1);
 
         // Detaching motion-registered card must emit EvictElement
         scene
             .apply_batch(json!([["remove", 1, 3]]).as_array().unwrap())
             .unwrap();
-        let events = scene.motion_events_since(0);
+        let events = scene.motion_events_since(0).unwrap();
         assert_eq!(events.len(), 2);
         assert!(matches!(
             events[1].2,

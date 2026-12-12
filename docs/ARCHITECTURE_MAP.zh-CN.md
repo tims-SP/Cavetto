@@ -1,11 +1,13 @@
 # Cavetto 架构流程与迭代指南
 
-**主干结论**　[main · 09101cb](https://github.com/tims-SP/Cavetto/commit/09101cb373805296a5c1703001e9eceed81394f0) 的应用路径仍是 Solid 2 → Hermes → Rust Scene → GPUI。当前开发宿主运行单应用。多应用 Core、用户可替换的 Shell、SpiderMonkey 迁移和响应性研究分属不同提案，均未进入这次核对的主干实现。
+**当前实现分两条路径。** 六平台开发宿主沿用 Solid 2 → Hermes → Rust Scene → GPUI。Linux 上的 [Desktop](../apps/desktop/src/main.rs) 和 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 通过 [Core](../crates/cavetto-core/README.md) 组合可信 Rust 应用。SpiderMonkey 已选定，产品迁移尚待验收。原始 [09101cb 快照](ARCHITECTURE_PR_REVIEW.zh-CN.md) 保留当时的 PR 状态。
+
+**本地验证入口**　[桌面操作和恢复](product/features/FTR-ECO-002-desktop-workspace.md) · [主页组件授权](../apps/desktop/HOME.md) · [IR01–IR20](RESPONSIVENESS_IMPLEMENTATION.md) · [单面板与 20 面板](../benchmarks/panel-cost/README.md) · [裁剪和合成](../benchmarks/surface-effects/README.md) · [B4 与 T5.6](../benchmarks/results/motion-host/README.md)。这些记录来自 Linux 软件渲染环境，T4 保持空值。
 
 **使用方法**　改功能时先定位状态的所有者，再沿事件与数据流查直接调用方。改公开契约时从第 09 节开始。所有图都能直接编辑 Markdown 中的 `mermaid` 文本。
 
 - **现有实现与验收**　[系统全景](#01-系统全景) · [点击到绘制](#02-一次点击如何变成一帧) · [动画与帧](#动画与帧的一致性) · [平台分叉](#03-六个平台在哪里分叉) · [能力与授权](#04-平台能力与授权) · [开发控制](#05-开发控制与证据) · [验收边界](#06-验收能证明到哪一步)
-- **候选方案与研究**　[Core 与替换边界](#07-候选架构与替换边界) · [迁移判断](#引擎迁移的验证顺序) · [实例与挂载](#应用实例与挂载的关系) · [多应用调度](#多应用调度与迟到结果) · [跨应用保存](#08-候选协作流程与生命周期)
+- **应用组合与研究**　[Core 与替换边界](#07-core-与架构替换边界) · [迁移判断](#引擎迁移的验证顺序) · [实例与挂载](#应用实例与挂载的关系) · [多应用调度](#多应用调度与迟到结果) · [跨应用保存](#08-跨应用保存与生命周期)
 - **开发与评审建议**　[改动判断与测试选择](#09-迭代与评审清单) · [历史依据](#10-追溯与维护)
 
 [核查记录与 PR #1–48 索引](ARCHITECTURE_PR_REVIEW.zh-CN.md) 保留了各分支的版本、证据与冲突分析。图中的连线表示交互或责任关系。查编译依赖时请看 [Cargo 工作区](../Cargo.toml) 和各模块清单。行为以归属域及其契约为准，状态查 [产品目录](product/catalog.json)。
@@ -38,7 +40,8 @@ flowchart TB
 
 - **业务状态**归应用，通用组件行为归 [UI Kit](product/domains/ui-kit.md)。框架适配归 [DOM-FRM](product/domains/framework-runtime.md)。组件通过 Host 原语表达界面，Rust 无需知道 Solid 的响应式实现。
 - **宿主与交互**由 [DOM-SCN](product/domains/scene-rendering.md) 和 [DOM-INP](product/domains/input-events.md) 分工。动画采样改变当前呈现，基础 Scene 不随每帧回写。
-- **组合入口**在 [start_dev_host](../crates/cavetto-dev-host/src/lib.rs)。它装配一份 Bundle、JS 工作线程、共享 Scene 和开发服务。产品级多应用协调仍是 [DOM-ECO](product/domains/application-ecosystem.md) 的设计问题。
+- **开发宿主**由 [start_dev_host](../crates/cavetto-dev-host/src/lib.rs) 装配一份 Bundle、JS 工作线程、共享 Scene 和开发服务。图 01–05 描述这条路径。
+- **应用组合**见第 07–08 节。[Desktop](../apps/desktop/src/main.rs) 按需创建六个应用的原生 GPUI 视图，[Reading desk](../crates/cavetto-gpui-host-renderer/examples/core_desktop.rs) 则把三个应用的 Scene 挂在同一窗口。两者各有独立的状态目录和验收范围。
 
 ## 02 一次点击如何变成一帧
 
@@ -62,7 +65,7 @@ sequenceDiagram
   else 解码或应用失败
     Scene-->>Worker: 返回错误，保留上次提交
   end
-  Worker->>Shared: 更新可见 Scene 副本
+  Worker->>Shared: 发布已提交的 Scene 快照
   Worker-->>Window: 唤醒 UI
   Shared-->>Window: 提供最新已提交的 Scene
   Window->>Window: 布局与绘制
@@ -96,7 +99,7 @@ flowchart TD
 
 - **实际路径**见 [HostStateTable](../crates/cavetto-gpui-host-renderer/src/host_state.rs) 的 `sync_with_scene`、`ingest_scene_motion_events` 和 [render_scene_tree](../crates/cavetto-gpui-host-renderer/src/renderer.rs)。实时动画无需每帧往返 JS，但仍依赖 GPUI 处理帧。
 - **读取时机**见 [LiveBridge::coherent_observation](../crates/cavetto-dev-host/src/lib.rs)。原生 `bounds_consistent` 要求已有绘制、逻辑版本与绘制版本相同，且版本为零或已有边界。它没有单独证明代次匹配，也不能区分同一版本内的多个动画帧。跨重载验证要再核对目标代次和帧。
-- **回归建议**。一个控件在移动中改变目标时，验证当前位置的真实点击，同时验证旧位置不再误触。再让消费者落后于 [Scene 指令日志](../crates/cavetto-scene-mutation/src/lib.rs) 的保留窗口，检查遗漏指令如何被发现或恢复。连续交付仍需实测。
+- **动画日志出现缺口时**，[Host](../crates/cavetto-gpui-host-renderer/src/host_state.rs) 记录缺失范围，取消无法连续恢复的动画，恢复当前运动偏好，再将游标移到最新序号。较旧的快照不会让游标倒退。参见[重同步测试](../crates/cavetto-gpui-host-renderer/tests/motion_resync.rs)。[浏览器批次回放](../tools/bench/run_motion_host.py) 单独测原生 Host，不能据此推断屏幕显示时间。
 
 ## 03 六个平台在哪里分叉
 
@@ -121,7 +124,7 @@ flowchart TB
   class WebWorker,WebScene,WebHost,Browser web
 ```
 
-- **构建**由 [Babel 与 esbuild 打包](../tools/build.mjs)、[HBC 编译](../crates/cavetto-hermes-bridge/src/bin/compile-hbc.rs) 和 [引擎构建配置](../tools/matrix_spec.json) 衔接。引擎版本、制品和支持的 CPU 以构建配置为准。
+- **构建**由 [Babel 与 esbuild 打包](../tools/build.mjs)、[HBC 编译](../crates/cavetto-hermes-bridge/src/bin/compile-hbc.rs) 和[引擎矩阵](../tools/matrix_spec.json) 衔接。原生 Full Hermes 默认使用项目托管的归档和分目标校验值。旧 `release_tag` 用于缓存。Windows ARM64 和 Android armeabi-v7a 仍缺已验证的 Full Hermes 目标。
 - **原生**的 [Android](../crates/cavetto-dev-host-android/src/lib.rs) 和 [iOS](../crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs) 复用开发宿主。[Android 后端](../crates/cavetto-gpui-android-backend/) 适配平台，通用语义留在 [共享渲染器](../crates/cavetto-gpui-host-renderer/src/renderer.rs)。
 - **Web** 的 [Worker](../platforms/web/cavetto-hermes-worker.js) 与 [浏览器桥](../platforms/web/cavetto-web-runtime.js) 交换批次和事件。[Web Host](../crates/cavetto-gpui-web-host/src/lib.rs) 执行提交及绘制。开发调试另经 [WebProxyHostDriver](../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs)，它不承担浏览器绘制。
 
@@ -148,7 +151,7 @@ flowchart TB
 
 - **平台判断**要分别核对 [Provider 报告](../crates/cavetto-capability-gateway/src/providers.rs) 的支持度、当前可用性与部署条件，[平台状态](../crates/cavetto-platform-core/src/state.rs) 的 OS 授权和环境新鲜度，以及应用授权。OS 许可不自动授予 Cavetto 应用权限。
 - **调用入口**分别为 `capability.invoke` 与 `capability.network.request`。[Provider 分派](../crates/cavetto-capability-gateway/src/providers.rs) 与 [网络请求](../crates/cavetto-capability-gateway/src/network.rs) 都调用 [权限引擎](../crates/cavetto-capability-gateway/src/permission.rs)。网络路径还要逐跳检查目标。对照 [平台 API](PLATFORM_NATIVE_API_DESIGN.md) 和 [网络契约](NETWORK_GATEWAY_DESIGN.md)。
-- **多应用隔离**仍需验证。当前授权表按 capability ID 查找，[ExecutionContext](../crates/cavetto-evidence-store/src/envelope.rs) 记录会话与代次。扩展到多应用前，用两个请求同一能力的应用验证独立授权。撤销 A 时，检查 A 的真实资源已释放、B 的独立授权仍然有效。句柄被标记为失效只是第一项证据。
+- **Core 的安装级授权**由 [AppGateway](../crates/cavetto-capability-gateway/src/app_gateway.rs) 为各安装分别保存，调用还要核验当前代次。[生命周期测试](../crates/cavetto-core/tests/lifecycle.rs) 通过两个应用访问同一存储键、重装和实际文件锁检查隔离及资源释放。可信 Rust 应用仍共享进程，Desktop 的部分文件、网络和媒体操作由应用模块直接执行。
 
 ## 05 开发控制与证据
 
@@ -202,15 +205,15 @@ flowchart TB
 - **性能结论**按 [验收标准](ACCEPTANCE.md) 解释基准阶段。T0 为桥入口，T1 为 Scene 提交，T2/T3 为 Render 进入和完成。开发宿主的事件耗时有不同起点。标准矩阵未测的 GPU Present 与端到端显示延迟保留 `null`。
 - **平台支持**需核对 [DOM-PLT](product/domains/platform-benchmark.md)、[运行工作流](../.github/workflows/cavetto-cross-platform-runtime.yml)、[性能工作流](../.github/workflows/cavetto-performance-suite.yml) 与 [包检查器](../tools/verify_package.py)。[标准基线](../benchmarks/results/standard-baseline.json) 记录的是 `c87e8fc`，不能替后续提交背书。
 
-## 07 候选架构与替换边界
+## 07 Core 与架构替换边界
 
-**评审视图，未合并。** [PR #48](https://github.com/tims-SP/Cavetto/pull/48) 将 Core 划为六项逻辑职责。连线表示需要协调的责任，实际请求只经过相关方。框内项目不预设 crate 数量、进程或线程拓扑。
+**职责与实际入口。** 下图沿用 [PR #48](https://github.com/tims-SP/Cavetto/pull/48) 的六项职责。[Core](../crates/cavetto-core/src/lib.rs) 已接入可信应用的安装、激活、授权、资源租约、任务和呈现。SDK、通用模型与跨设备运行仍有设计工作。
 
 ```mermaid
 flowchart TB
   Provider["App / Provider<br/>业务状态、数据、任务结果"] --> SDK["应用 SDK 与契约<br/>Solid、UI Kit、Feature、Host API"]
   Skin["Skin · 承担 Shell 角色<br/>首页、布局、导航策略"] --> SDK
-  subgraph Core["候选 Core · 协调职责"]
+  subgraph Core["Core · 协调职责"]
     direction LR
     AppCoord["Application · 激活与恢复<br/>Interoperability · 发现与调用"]
     Resources["Resource · 引用与租约<br/>Task/Event · 路由与订阅"]
@@ -231,13 +234,13 @@ flowchart TB
   class Execution,Services,UIHost host
 ```
 
-- [#44 UI 后端](https://github.com/tims-SP/Cavetto/pull/44) 保留未来替换的契约边界，GPUI 仍是当前后端。[#46 引擎](https://github.com/tims-SP/Cavetto/pull/46) 提议迁至 SpiderMonkey。先验证 iOS 无 JIT、Web Worker/WASM、调试和成本，再替换 Hermes 相关路径。
-- [#45 Shell](https://github.com/tims-SP/Cavetto/pull/45) 将首页交给可选应用。可信选择、恢复和同意界面归 Host。[#47 响应性研究](https://github.com/tims-SP/Cavetto/pull/47) 讨论提交、激活与呈现分离。Scene 复制成本需测量，不能预判瓶颈。
-- [#48 计划](https://github.com/tims-SP/Cavetto/blob/c45495a8eadcdec6802cbca46698fbe60d84f5d4/docs/CAVETTO_CORE_IMPLEMENTATION_PLAN.md) 的早期验证重点是两个应用独立激活、授权和重载，两个根在同一 Host 内正确命中。重叠的本地节点 ID 与旧代事件应有回归用例。DevTools 按目标附着，沿用图 05 的控制边界。
+- [#44 UI 后端](https://github.com/tims-SP/Cavetto/pull/44) 讨论未来替换的契约边界，当前使用 GPUI。[Host 契约](FRAMEWORK_HOST_CONTRACT.md) 已获接受，能力的实现状态仍按功能记录。
+- [#45 Shell](https://github.com/tims-SP/Cavetto/pull/45) 讨论用户可替换的首页。Desktop 支持侧栏、标签页和固定暂存板。它在下一帧回调检查视口尺寸和已加载的应用，再持久化选择。重启时可用 `--recover` 清除选择。Reading desk 支持并排与纵向布局。通用首页发布、可配置组件、真实输入探测和进程外自动恢复仍需单独验证。
+- [包导入](../crates/cavetto-core/src/package.rs) 通过独立 SHA-256 或受信发布者的 Ed25519 签名校验包，再核对版本和依赖。安装和启动按阶段检查必需依赖，按需调用再解析具体提供方。匹配契约后仍需授权。[安装记录](../crates/cavetto-core/src/install.rs) 保留前一版本，更新首次激活失败或进程中断时恢复兼容选择。[数据迁移](../crates/cavetto-core/src/migration.rs) 仅支持停机转换有界的应用私有文件。外部操作和用户文件不会因此回滚。
 
 ### 引擎迁移的验证顺序
 
-[#46 的迁移计划](https://github.com/tims-SP/Cavetto/blob/3333c3bbc31914132084741f6d06325eed3a1728/docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) 在分支内指定 SpiderMonkey 为目标。下图按验收问题归组。所有阶段都需新证据，不能沿用 Hermes 的通过记录。
+[#46](https://github.com/tims-SP/Cavetto/pull/46) 已确定 [SpiderMonkey 迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。[引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md) 验证了独立宿主中的部分执行与调试路径。真机 iOS 与 Android、Safari、相同负载的 Hermes 对照、Stencil 缓存和实际 Host 集成仍需新证据。
 
 ```mermaid
 flowchart TD
@@ -254,7 +257,7 @@ flowchart TD
   Gate -->|是| Replace["切换现行引擎，移除退役路径，保留原始证据"]
 ```
 
-执行引擎拥有 VM 对象、编译格式、作业与调试机制。Rust Host 继续负责能力、平台语义和实际 UI。即使引擎方案获批，也无需同时引入第二个 UI 后端。评审时把「选用哪种引擎」和「哪些目标已通过切换条件」分别记录。
+执行引擎拥有 VM 对象、编译格式、作业与调试机制。Rust Host 继续负责能力、平台语义和实际 UI。切换引擎无需同时引入第二个 UI 后端。评审时把「选用哪种引擎」和「哪些目标已通过切换条件」分别记录。
 
 ### 应用实例与挂载的关系
 
@@ -275,7 +278,7 @@ flowchart LR
 ```
 
 - **切换 Skin**。先验证候选首页能正常激活，再提交选择并释放旧挂载的捕获和订阅。失败时由 Host 恢复已知可用入口，其他应用与任务按自身策略继续。
-- **两个根出现相同节点号**。现有 [Host 状态表](../crates/cavetto-gpui-host-renderer/src/host_state.rs) 在表内使用本地节点号。新增多根时要按实际根、挂载与代次路由事件，验证焦点、拖动捕获与回调不会串到另一个根。
+- **两个根出现相同节点号时**，[Presentation](../crates/cavetto-core/src/presentation.rs) 先核对挂载、存活代次和版本，再解析节点与监听器。Reading desk 为各根保留独立的 [Host 状态表](../crates/cavetto-gpui-host-renderer/src/host_state.rs)。卸载时释放捕获并恢复有效焦点。
 - **重载或卸载**。拒绝旧代请求，核对句柄释放。业务任务的可恢复性由提供方声明。恢复历史记录与进程退出后继续执行需要分别证明。
 
 ### 多应用调度与迟到结果
@@ -298,11 +301,11 @@ flowchart TD
 
 实验应固定 A 的输入和 C 的内容，先测单独运行，再逐项加入 B 的干扰。在相同总预算下比较先到先服务和按应用公平分配。分别记录 JS 排队、共享服务等待、GPUI 帧耗时及内存，避免用一个总延迟推断原因。B 被暂停、请求超时和底层任务真正停止是三个不同状态。
 
-本图是研究案例。当前 [原生工作线程](../crates/cavetto-dev-host/src/lib.rs) 和 [Web 消息桥](../platforms/web/cavetto-web-runtime.js) 的单应用路径不能证明上述隔离。R6-C6 和 R6-C7 已梳理从输入到显示的帧链路与开发工具的证据边界。[R7 研究交接](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) 列出各领域的验证方法，20 个场景均待实测。
+本图仍是研究案例。[Core 执行线程](../crates/cavetto-core/src/execution.rs) 为每个 Rust 应用代次保留 16 个等待槽位。[回归测试](../crates/cavetto-core/tests/packages.rs) 让一个回调阻塞，同时验证另一应用继续执行、过期请求失效和新代次正常工作。被阻塞的本地代码仍可能继续运行。原生 JS 与 Web Worker 的隔离、真实调试暂停及公平调度需要各自取证。[#47 研究交接](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) 已完成，20 个场景须逐项查验。
 
-## 08 候选协作流程与生命周期
+## 08 跨应用保存与生命周期
 
-**评审示例，尚待实现与验证。** 用 [#48 的首个产品场景](https://github.com/tims-SP/Cavetto/blob/c45495a8eadcdec6802cbca46698fbe60d84f5d4/docs/CAVETTO_CORE_ARCHITECTURE.md) 检查跨应用权限。示例选择由暂存板发起保存，具体交互仍由提供方定义。
+**Reading desk 的实际流程。** [Foundation](../apps/foundation/src/lib.rs) 读取用户选定的本地 RSS，在暂存板保存文章引用，再由文件管理器写入新的文件。[Linux 窗口测试](../tools/test_core_desktop.py) 覆盖真实输入、冲突、取消与重启。
 
 ```mermaid
 sequenceDiagram
@@ -311,14 +314,15 @@ sequenceDiagram
   participant Core as Core 协调
   participant Files as 文件管理器
   participant Host as Host 与存储
-  Reader->>Board: 收集 Article 引用
+  Reader->>Core: 发布文章版本，授权 Collect v1
+  Core-->>Board: 发放有时限的读取租约
   Board->>Core: 请求保存资源
   Core->>Core: 核验版本、主体与范围
   alt 未授权或版本不兼容
     Core-->>Board: 返回原因，停止调用
   else 准入通过
     Core->>Files: 传递意图与有界资源引用
-    Files->>Host: 挂载文件管理器的目标选择界面
+    Files->>Host: 在文件管理器面板中选择文件名
     Host-->>Files: 用户选择结果
     alt 用户取消
       Files-->>Core: 返回取消结果，不启动写入
@@ -327,15 +331,17 @@ sequenceDiagram
       Host-->>Files: 实际结果、拒绝或冲突
       Files-->>Core: 提供方确认任务结果
     end
-    Core-->>Board: 路由最终回执
+    Core-->>Board: 返回任务结果或取消状态
   end
 ```
 
 - **授权分三层**，分别检查挂载 Surface、调用保存操作和访问目标存储的权限。资源引用不等于读写许可。拒绝或用户取消时停止相应步骤。调用者无需获取文件管理器的私有凭据。
 - **生命周期相互独立**。安装版本、运行实例及代次、Surface 挂载和业务 Task 可以分别变化。关闭视图要释放相关焦点、捕获和订阅。任务能否继续取决于提供方与平台约定，取消请求也要等提供方确认最终结果。
-- **验收时**用真实内容核对目的地，覆盖授权撤销、冲突和回执丢失。结果未知先查回执或目标，再按幂等约定重试。重连通过快照与游标恢复，遇缺口重新同步。参见 [应用生态](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) 与 [Task/Event](APPLICATION_TASK_EVENT_DESIGN.md)。
+- **结果核对**应查看实际文件和回执。[任务实现](../crates/cavetto-core/src/tasks.rs) 先返回快照，再合并推送后续进度。写入中断且缺少最终证据时，重启后按结果未知处理，先查目标再决定是否重试。[通用 Task/Event 设计](APPLICATION_TASK_EVENT_DESIGN.md) 的跨进程订阅和完整游标恢复仍需单独验证。
 
-**范围分歧**　主干的 [基础应用计划](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) 在 Phase E 指定上述三个应用，[生态架构第 16 节](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) 则列出文件管理器、笔记、图片库、视频播放器和最小消费应用。[#48](https://github.com/tims-SP/Cavetto/pull/48) 提议先验证三应用协作，再按证据扩大范围。该顺序仍待评审。
+**桌面调用路径。** Desktop 处理暂存板自有内容时调用 `Core::save_owned`。提供方需通过 Save v1 授权和文件选择检查。对于其他应用借出的内容，仍需原始所有者的委托。较大的资源可由 [Exchange](../crates/cavetto-core/src/exchange.rs) 先生成有界副本，再按租约分块读取。每次读取都重新检查授权。
+
+**两个产品入口的范围。** [基础应用计划](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) 和[生态架构第 16 节](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) 以三应用协作为最小验收。Desktop 另提供图片、视频和电子书等入口，文件管理器可以连接 WebDAV。桌面应用的共享目录、剪贴板和外部播放器不在 Reading desk 的验收范围内。笔记与音频播放器仍是候选。
 
 ## 09 迭代与评审清单
 
@@ -378,7 +384,7 @@ python3 tools/docs_catalog.py --check
 
 ## 10 追溯与维护
 
-**按决策追溯实现。** 本次以主干 `09101cb` 的 394 个跟踪文件与 620 条可达提交记录为范围，扫描 #1–48 的完整变更集，并重点复核入口、跨域调用、验收脚本和架构讨论。下表选出影响当前架构判断的变更。
+**按决策追溯实现。** 原始评审以 `09101cb` 的 394 个跟踪文件与 620 条可达提交为范围，扫描 #1–48 的完整变更集。下表保留当时的历史依据，当前行为以本文链接的源码和测试为准。
 
 | 依据 | 读图时的含义 |
 |---|---|
@@ -389,6 +395,6 @@ python3 tools/docs_catalog.py --check
 | [#31](https://github.com/tims-SP/Cavetto/pull/31) · [#32](https://github.com/tims-SP/Cavetto/pull/32) · [#33](https://github.com/tims-SP/Cavetto/pull/33) · [#35](https://github.com/tims-SP/Cavetto/pull/35) | 前两项关闭说明指向 #33。#35 保存该轮标准基线。开发工具和性能数据需按提交对应。 |
 | [#40](https://github.com/tims-SP/Cavetto/pull/40) · [#43](https://github.com/tims-SP/Cavetto/pull/43) | 原生预构建已切到项目自托管发布，Android 对齐 NDK。旧 Ibex 说明不能用作当前构建参数。 |
 
-**合并前核对**　截至上述快照，#44–48 均为文档或目录变更。#44 与 #45 共同修改生态域定义，#44 与 #46 共同修改 Host 契约及生成目录，#46 与 #48 共同修改文档导航。合并时保留各自归属，按 [产品目录](product/catalog.json) 核对契约状态，再重新生成只读视图。#46 的两个功能文档还需修正指向引擎设计与迁移计划的链接。
+**核对历史快照时**，[评审记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) 描述的是 #44–48 当时的分支状态。#46 的引擎决策和 #47 的研究已进入仓库。文档合并与产品验收分别记录，原评审中的待办需结合当前代码重新判断。
 
-**维护图源**时直接编辑正文中的 Mermaid。变更时复核相关入口和消费者，更新基线与对应连线，预览图形并运行目录检查。图 07–08 反映评审时点，提案合并后先核对最终契约，再按实际接入与验收范围移动边界。保留 [历史证据](../benchmarks/results/README.md) 的原始上下文。
+**维护图源**时直接编辑正文中的 Mermaid。变更时复核相关入口和消费者，更新基线与对应连线，预览图形并运行目录检查。图 07–08 区分 Linux 已实现路径和研究场景。保留 [历史证据](../benchmarks/results/README.md) 的原始上下文。
