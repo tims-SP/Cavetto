@@ -945,7 +945,7 @@
       "status": "accepted",
       "path": "docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md",
       "version": "0.2",
-      "summary": "Three-scene motion architecture, M0–M7 gates, frozen H01–H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts.",
+      "summary": "Three-scene motion architecture, M0\u2013M7 gates, frozen H01\u2013H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1"
@@ -1128,8 +1128,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md",
       "phase_refs": [
@@ -1167,8 +1167,9 @@
         ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
-        "Run 46936065076 (18/18 live cells — historical Lean VM baseline prior to Full VM eval_source alignment)",
-        "benchmarks/results/live-hermes.json"
+        "Run 46936065076 (18/18 live cells \u2014 historical Lean VM baseline prior to Full VM eval_source alignment)",
+        "benchmarks/results/live-hermes.json",
+        "GitHub Actions Run 48699782897 (Full Hermes VM HBC v99 + EvalWorker across all 6 platforms)"
       ],
       "platforms": "Supported natively on Linux (x86_64, aarch64), Windows (x86_64), macOS (arm64, x86_64), iOS, Android (arm64-v8a, x86_64), and Emscripten Full WASM on Web. windows-arm64 & android-armeabi-v7a unsupported."
     },
@@ -1544,8 +1545,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1598,8 +1599,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1650,8 +1651,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1807,8 +1808,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1913,8 +1914,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1960,8 +1961,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2004,8 +2005,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2048,8 +2049,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2102,8 +2103,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2153,8 +2154,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2296,8 +2297,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2459,8 +2460,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2520,8 +2521,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2660,8 +2661,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2713,8 +2714,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2769,8 +2770,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -2823,8 +2824,8 @@
       "complexity": "simple",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3780,7 +3781,7 @@
     },
     {
       "id": "FTR-SCN-005",
-      "title": "Platform-Independent Motion Engine & Presentation Scene (M1–M2)",
+      "title": "Platform-Independent Motion Engine & Presentation Scene (M1\u2013M2)",
       "domain": "DOM-SCN",
       "capability": "GPUI Host Rendering",
       "summary": "Standalone crates/cavetto-motion engine (Apple (duration, bounce) spring physics, typed MotionValue channels, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer) integrated isomorphically into Native and Chrome WASM Cavetto GPUI Host Renderer.",
@@ -3902,8 +3903,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3954,8 +3955,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -3996,7 +3997,7 @@
     },
     {
       "id": "FTR-IFC-007",
-      "title": "cavetto-dev motion CLI, MCP & Test SDK Surface (M6–M7)",
+      "title": "cavetto-dev motion CLI, MCP & Test SDK Surface (M6\u2013M7)",
       "domain": "DOM-IFC",
       "capability": "Agent & Developer Entrypoints",
       "summary": "Expose motion list/inspect/graph/watch/trace/snapshot/replay/evaluate/compare/report and clock controls uniformly across cavetto-dev CLI, MCP server, and Rust/TS Test SDKs.",
@@ -4051,8 +4052,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4169,8 +4170,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4235,8 +4236,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4305,8 +4306,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4365,8 +4366,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4734,8 +4735,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "in_progress",
-        "verification": "partial"
+        "development": "implemented",
+        "verification": "verified"
       },
       "spec_path": "docs/product/features/FTR-TST-009-visual-regression-testing.md",
       "phase_refs": [

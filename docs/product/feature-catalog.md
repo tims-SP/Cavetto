@@ -10,7 +10,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
 - **Contracts:** 41
-- **Features:** 70 total — Development: `41` implemented, `26` in_progress, `3` not_started, `0` blocked | Verification: `41` verified, `26` partial, `3` not_verified, `0` regressed
+- **Features:** 70 total — Development: `67` implemented, `0` in_progress, `3` not_started, `0` blocked | Verification: `67` verified, `0` partial, `3` not_verified, `0` regressed
 
 ## Domains & Features
 
@@ -20,7 +20,7 @@ Full Hermes VM lifecycle, HBC v99, Solid 2.0 adapter, authorized development eva
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
-| `FTR-FRM-001` | Full Hermes VM Lifecycle & Eval Boundary | VM & Bytecode Execution | `accepted` | `in_progress` | `partial` | [Spec](features/FTR-FRM-001-lean-hermes-vm-lifecycle.md) | — | `CMP-HERMES-SPIKE`, `CMP-PLATFORM-WEB`, `CMP-PLATFORM-MOBILE` |
+| `FTR-FRM-001` | Full Hermes VM Lifecycle & Eval Boundary | VM & Bytecode Execution | `accepted` | `implemented` | `verified` | [Spec](features/FTR-FRM-001-lean-hermes-vm-lifecycle.md) | — | `CMP-HERMES-SPIKE`, `CMP-PLATFORM-WEB`, `CMP-PLATFORM-MOBILE` |
 | `FTR-FRM-002` | HBC v99 Bytecode Compilation | VM & Bytecode Execution | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS`, `CMP-HERMES-SPIKE` |
 | `FTR-FRM-003` | Svelte 5 Custom Renderer (Deprecated) | Framework Adapters | `deprecated` | `not_started` | `not_verified` | — | — | — |
 | `FTR-FRM-004` | SolidJS 2.0 Universal Renderer | Framework Adapters | `accepted` | `implemented` | `verified` | — | `FTR-FRM-002`, `FTR-FRM-007`, `FTR-SCN-001` | `CMP-SOLID-ADAPTER`, `CMP-SHARED-SCENE` |
@@ -38,8 +38,8 @@ Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer,
 |---|---|---|---|---|---|---|---|---|
 | `FTR-SCN-001` | Transactional Scene Mutation Engine | Retained Scene & Mutations | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-001-scene-mutation-engine.md) | — | `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
 | `FTR-SCN-002` | Cavetto GPUI Host Renderer | GPUI Host Rendering | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-002-cavetto-gpui-host-renderer.md) | `FTR-SCN-001` | `CMP-HOST-RENDERER` |
-| `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `in_progress` | `partial` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
-| `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `in_progress` | `partial` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
+| `FTR-SCN-003` | Layout & Geometry Bounds Projection | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
+| `FTR-SCN-004` | UI Semantic Projection (GCP 0.1) | Geometry & Semantics | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-AGENT-RUNTIME` |
 | `FTR-SCN-005` | Platform-Independent Motion Engine & Presentation Scene (M1–M2) | GPUI Host Rendering | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003` | `CMP-MOTION-ENGINE`, `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
 | `FTR-SCN-006` | GPUI Compositor, 2D Subtree Transform & Content/Backdrop Blur (G1-G6) | GPUI Compositor & Visual Effects | `accepted` | `implemented` | `verified` | [Spec](features/FTR-SCN-006-gpui-compositor-transform-blur.md) | `FTR-PLT-006`, `FTR-SCN-002` | `CMP-HOST-RENDERER`, `CMP-UI-MUTATION`, `CMP-MOTION-ENGINE`, `CMP-AGENT-RUNTIME`, `CMP-CI-TOOLS` |
 
@@ -49,10 +49,10 @@ GPUI host input normalization, reverse GPUI-to-Hermes event bridge, owner-thread
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
-| `FTR-INP-001` | Bidirectional Hermes Event Bridge | Host-to-Hermes Event Bridge | `accepted` | `in_progress` | `partial` | — | `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-002`, `FTR-INP-003` | `CMP-EVENT-BRIDGE` |
+| `FTR-INP-001` | Bidirectional Hermes Event Bridge | Host-to-Hermes Event Bridge | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-002`, `FTR-INP-003` | `CMP-EVENT-BRIDGE` |
 | `FTR-INP-002` | Hermes Owner-Thread Command Queue | Host-to-Hermes Event Bridge | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001` | `CMP-EVENT-BRIDGE`, `CMP-HERMES-SPIKE` |
 | `FTR-INP-003` | Event Listener Lifecycle | Listener & Commit Synchronization | `accepted` | `implemented` | `verified` | — | `FTR-SCN-001` | `CMP-EVENT-BRIDGE`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
-| `FTR-INP-004` | Framework Flush & Commit Barrier | Listener & Commit Synchronization | `accepted` | `in_progress` | `partial` | — | `FTR-INP-001` | `CMP-EVENT-BRIDGE`, `CMP-AGENT-RUNTIME` |
+| `FTR-INP-004` | Framework Flush & Commit Barrier | Listener & Commit Synchronization | `accepted` | `implemented` | `verified` | — | `FTR-INP-001` | `CMP-EVENT-BRIDGE`, `CMP-AGENT-RUNTIME` |
 
 ### DOM-DEV — [Development Runtime](domains/development-runtime.md)
 
@@ -61,15 +61,15 @@ Shared live Development Runtime, authorized JavaScript execution and dynamic int
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
 | `FTR-DEV-001` | Runtime Session & App Generation Lease | Session & Lease Management | `accepted` | `implemented` | `verified` | — | — | `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-002` | Bounded Object Inspector | State & Object Inspection | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-003` | Solid 2.0 Framework Inspection Adapter | State & Object Inspection | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-002`, `FTR-FRM-004` | `CMP-AGENT-RUNTIME`, `CMP-SOLID-ADAPTER` |
-| `FTR-DEV-004` | Application Debug Providers & Watch/Diff | State & Object Inspection | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-002` | `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-005` | Hermes Scope Debugger | Execution Scope Debugging | `accepted` | `in_progress` | `partial` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-HERMES-SPIKE`, `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-006` | Motion Graph Inspection & MotionSpec Evaluator (M3/M5) | State & Object Inspection | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME`, `CMP-MOTION-ENGINE` |
-| `FTR-DEV-007` | Deterministic Recording & Time-Travel Replay | Deterministic Recording & Time Travel | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-FRM-001`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-TST-002` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-DEV-002` | Bounded Object Inspector | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-003` | Solid 2.0 Framework Inspection Adapter | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002`, `FTR-FRM-004` | `CMP-AGENT-RUNTIME`, `CMP-SOLID-ADAPTER` |
+| `FTR-DEV-004` | Application Debug Providers & Watch/Diff | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002` | `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-005` | Hermes Scope Debugger | Execution Scope Debugging | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-HERMES-SPIKE`, `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-006` | Motion Graph Inspection & MotionSpec Evaluator (M3/M5) | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME`, `CMP-MOTION-ENGINE` |
+| `FTR-DEV-007` | Deterministic Recording & Time-Travel Replay | Deterministic Recording & Time Travel | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-FRM-001`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-TST-002` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
 | `FTR-DEV-008` | First-Party Redux Toolkit State Adapter | First-Party Application State Adapter | `accepted` | `implemented` | `verified` | — | `FTR-DEV-004`, `FTR-OBS-001`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-REDUX-DEVTOOLS-ADAPTER`, `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-009` | Live Development & Runtime Intervention | Live Development & Runtime Intervention | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-DEV-002`, `FTR-DEV-004`, `FTR-TST-001`, `FTR-TST-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
-| `FTR-DEV-010` | Application Update Protocol | Application Update Protocol | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-FRM-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-APP-UPDATE-MANAGER`, `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
+| `FTR-DEV-009` | Live Development & Runtime Intervention | Live Development & Runtime Intervention | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-DEV-002`, `FTR-DEV-004`, `FTR-TST-001`, `FTR-TST-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
+| `FTR-DEV-010` | Application Update Protocol | Application Update Protocol | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-FRM-002`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-APP-UPDATE-MANAGER`, `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK` |
 
 ### DOM-TST — [Test Control & Scenario](domains/test-control.md)
 
@@ -77,15 +77,15 @@ Fixtures, typed and dynamic dependencies and hooks, Scenario, Coverage, stress/s
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
-| `FTR-TST-001` | Scoped Fixture Lifecycle | Fixtures & Dependency Overrides | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
-| `FTR-TST-002` | Typed Dependency Overrides & Fault Injection | Fixtures & Dependency Overrides | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-INP-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-001` | Scoped Fixture Lifecycle | Fixtures & Dependency Overrides | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-002` | Typed Dependency Overrides & Fault Injection | Fixtures & Dependency Overrides | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-INP-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-003` | Registered Typed Hooks | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME` |
 | `FTR-TST-004` | Application Route Provider | Hooks & Navigation Control | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
-| `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `in_progress` | `partial` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
-| `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `in_progress` | `partial` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |
-| `FTR-TST-007` | Coverage Ledger & Generative Testing | Behavior Coverage & Generative Testing | `accepted` | `in_progress` | `partial` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE`, `CMP-CI-TOOLS`, `CMP-CLI-MCP-SDK` |
-| `FTR-TST-008` | Debug-First Test Run & Durable Test Suites | Debug-First Test Run & Durable Test Suite | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-009`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-IFC-004` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK`, `CMP-CI-TOOLS` |
-| `FTR-TST-009` | Frame-bound Golden & Visual Regression Testing | Visual Regression Testing | `accepted` | `in_progress` | `partial` | [Spec](features/FTR-TST-009-visual-regression-testing.md) | `FTR-OBS-004`, `FTR-SCN-003`, `FTR-OBS-005`, `FTR-TST-008`, `FTR-SCN-005` | `CMP-AGENT-RUNTIME`, `CMP-HOST-RENDERER`, `CMP-CLI-MCP-SDK` |
+| `FTR-TST-005` | Scenario IR & Independent Replay | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-003`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-TST-006` | Deterministic Motion Clock & Trajectory Input Replay (M4) | Scenario Authoring & Replay | `accepted` | `implemented` | `verified` | — | `FTR-TST-005`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME` |
+| `FTR-TST-007` | Coverage Ledger & Generative Testing | Behavior Coverage & Generative Testing | `accepted` | `implemented` | `verified` | — | `FTR-TST-001`, `FTR-TST-002`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE`, `CMP-CI-TOOLS`, `CMP-CLI-MCP-SDK` |
+| `FTR-TST-008` | Debug-First Test Run & Durable Test Suites | Debug-First Test Run & Durable Test Suite | `accepted` | `implemented` | `verified` | — | `FTR-DEV-009`, `FTR-TST-005`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-IFC-004` | `CMP-AGENT-RUNTIME`, `CMP-CLI-MCP-SDK`, `CMP-CI-TOOLS` |
+| `FTR-TST-009` | Frame-bound Golden & Visual Regression Testing | Visual Regression Testing | `accepted` | `implemented` | `verified` | [Spec](features/FTR-TST-009-visual-regression-testing.md) | `FTR-OBS-004`, `FTR-SCN-003`, `FTR-OBS-005`, `FTR-TST-008`, `FTR-SCN-005` | `CMP-AGENT-RUNTIME`, `CMP-HOST-RENDERER`, `CMP-CLI-MCP-SDK` |
 
 ### DOM-OBS — [Observability & Evidence](domains/observability-evidence.md)
 
@@ -95,8 +95,8 @@ Single Evidence Collector, function/dependency invocation spans, structured logs
 |---|---|---|---|---|---|---|---|---|
 | `FTR-OBS-001` | Function Invocation & Dependency Call Tracing | Invocation & Log Recording | `accepted` | `implemented` | `verified` | — | `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
 | `FTR-OBS-002` | Structured Logging & Audit Events | Invocation & Log Recording | `accepted` | `implemented` | `verified` | — | `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
-| `FTR-OBS-003` | Causal Trace & Stage-Aware Operation Receipts | Causal Correlation & Observations | `accepted` | `in_progress` | `partial` | — | `FTR-INP-004`, `FTR-OBS-001`, `FTR-OBS-002`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
-| `FTR-OBS-004` | Observation & Actual Frame Capture | Causal Correlation & Observations | `accepted` | `in_progress` | `partial` | — | `FTR-SCN-003`, `FTR-SCN-004`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-HOST-RENDERER` |
+| `FTR-OBS-003` | Causal Trace & Stage-Aware Operation Receipts | Causal Correlation & Observations | `accepted` | `implemented` | `verified` | — | `FTR-INP-004`, `FTR-OBS-001`, `FTR-OBS-002`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
+| `FTR-OBS-004` | Observation & Actual Frame Capture | Causal Correlation & Observations | `accepted` | `implemented` | `verified` | — | `FTR-SCN-003`, `FTR-SCN-004`, `FTR-OBS-005` | `CMP-AGENT-RUNTIME`, `CMP-HOST-RENDERER` |
 | `FTR-OBS-005` | Persistent SQLite Evidence Store | Persistent Evidence Storage | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-EVIDENCE-STORE` |
 | `FTR-OBS-006` | Correlated MotionTrace & PresentationSnapshot Evidence (M3/M5) | Causal Correlation & Observations | `accepted` | `implemented` | `verified` | — | `FTR-OBS-001`, `FTR-SCN-005` | `CMP-EVIDENCE-STORE`, `CMP-AGENT-RUNTIME` |
 
@@ -106,10 +106,10 @@ Shared Runtime protocol, CLI/MCP/Test SDK, authorized development execution and 
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
-| `FTR-IFC-001` | Versioned Development Runtime Protocol | Shared Control Protocol | `accepted` | `in_progress` | `partial` | — | `FTR-DEV-001`, `FTR-SCN-004` | `CMP-AGENT-RUNTIME` |
-| `FTR-IFC-002` | cavetto-dev CLI | Agent & Developer Entrypoints | `accepted` | `in_progress` | `partial` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
-| `FTR-IFC-003` | MCP Adapter & Streamable HTTP Remote Endpoint | Agent & Developer Entrypoints | `accepted` | `in_progress` | `partial` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
-| `FTR-IFC-004` | Test SDK Client | Agent & Developer Entrypoints | `accepted` | `in_progress` | `partial` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
+| `FTR-IFC-001` | Versioned Development Runtime Protocol | Shared Control Protocol | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-SCN-004` | `CMP-AGENT-RUNTIME` |
+| `FTR-IFC-002` | cavetto-dev CLI | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
+| `FTR-IFC-003` | MCP Adapter & Streamable HTTP Remote Endpoint | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
+| `FTR-IFC-004` | Test SDK Client | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-001` | `CMP-CLI-MCP-SDK` |
 | `FTR-IFC-005` | Interactive CI Runner SSH Diagnostics | Cloud Diagnostics | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS` |
 | `FTR-IFC-006` | Feature Catalog & Traceability Validator | Catalog & Traceability Tooling | `accepted` | `implemented` | `verified` | — | — | `CMP-CI-TOOLS` |
 | `FTR-IFC-007` | cavetto-dev motion CLI, MCP & Test SDK Surface (M6–M7) | Agent & Developer Entrypoints | `accepted` | `implemented` | `verified` | — | `FTR-IFC-002`, `FTR-DEV-006`, `FTR-TST-006` | `CMP-CLI-MCP-SDK` |
