@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Cavetto test feed</title>
+    <item>
+      <title>First article</title>
+      <link>https://example.org/first</link>
+      <description><![CDATA[<p>A local RSS document. 测试文章。</p>]]></description>
+    </item>
+    <item>
+      <title>Second article</title>
+      <link>https://example.org/second</link>
+      <description>Another article for the reading queue.</description>
+    </item>
+  </channel>
+</rss>

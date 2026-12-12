@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""Drive real GPUI + SpiderMonkey from Dev CLI, then verify actual files."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit
+import xml.etree.ElementTree as ET
+
+
+@contextmanager
+def running(command, **kwargs):
+    proc = subprocess.Popen(command, **kwargs)
+    try:
+        yield proc
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def until(check, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.05)
+    raise TimeoutError(f"Condition not satisfied: {check}")
+
+
+def verify(args, env, root, browser=None):
+    web_listen = "127.0.0.1:0"
+    page = None
+    device = None
+    session = None
+    endpoint = None
+    if args.android_serial or args.ios_udid:
+        from foundation_mobile import MobileRun, TestDevice
+        device = TestDevice(args)
+        if device.android and (args.task or args.android_system):
+            if device.execute("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
+                raise RuntimeError("Use a fresh emulator for the Android system and contention checks")
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "report.json").unlink(missing_ok=True)
+    if device:
+        session = MobileRun(out, device.platform)
+    ready = root / "ready.json"
+    storage = root / "apps" / "foundation"
+    host_options = ["--data-dir", root]
+    library = "cavetto-foundation"
+    install = None
+    if args.signed:
+        from foundation_install import Installation
+        install = Installation(args.cli, root)
+        host_options = install.options
+        storage = install.registry / "data" / install.identity / "apps" / "foundation"
+        library += "-" + install.identity
+    bundle = "dist/shell.js" if args.profile == "release" else f"dist/shell.{args.profile}.js"
+    epoch = None
+    trace = []
+    snapshots = {}
+    active_target = None
+    system_flow = None
+    navigation = None
+    task_watch = None
+    input_times = []
+    boots = []
+    indicators = {}
+    blank_frames = {}
+
+    def cli(*command):
+        options = (["--endpoint", endpoint, "--token", "local-dev-token"] if device
+                   else ["--ready-file", ready])
+        if epoch:
+            options.extend(["--lease-epoch", str(epoch)])
+        proc = subprocess.run([args.cli, *options, *command], text=True,
+                              capture_output=True, timeout=45 if command == ("app", "reload") else 30, env=env)
+        if proc.returncode:
+            raise RuntimeError(f"{command}: {proc.stdout} {proc.stderr}")
+        response = json.loads(proc.stdout)
+        assert response["ok"], response
+        return response.get("data", {})
+
+    def query(name):
+        data = cli("query", "--id", name)
+        matches = data.get("matches", [])
+        return matches[0] if data["boundsConsistent"] and len(matches) == 1 else None
+
+    def node(name, timeout=10):
+        match = until(lambda: query(name), timeout)
+        bounds = match["bounds"]
+        assert bounds["width"] > 0 and bounds["height"] > 0, (name, bounds)
+        assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= args.width + 1, (name, bounds)
+        return match
+
+    def indicator(name):
+        def settled():
+            hit = query("indicator-" + name)
+            if hit and abs(hit["bounds"]["width"] - 34) <= 1:
+                return hit["bounds"]["width"]
+        indicators[name] = until(settled)
+
+    def click(name):
+        bounds = node(name)["bounds"]
+        assert bounds["y"] >= 0 and bounds["y"] + bounds["height"] <= args.height, (name, bounds)
+        started = time.monotonic()
+        result = cli("act", name, "--action", "click")["outcome"]
+        input_times.append(round(1000 * (time.monotonic() - started), 2))
+        assert result["routedPublicId"] == name and result["route"] == "host_input", result
+        assert result["listenerInvoked"] and result["sceneCommitted"], result
+        trace.append([name, result["sceneRevision"]])
+        if session:
+            session.routed(result, input_times[-1])
+
+    def capture(name):
+        path = out / (name + ".png")
+        if device:
+            metrics = device.screenshot(path)
+            snapshots[name] = {"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+                               "capture":"adb" if device.android else "simctl", **metrics}
+            session.captured(name, snapshots[name])
+            return
+        # A layout callback can precede the X11 swap. Inspect the real
+        # readback and retain the first blank frame if that happens.
+        def ready_frame():
+            data = cli("capture", "--out", str(path))
+            raw = path.read_bytes()
+            assert raw.startswith(b"\x89PNG")
+            assert data["artifact"]["sha256"] == hashlib.sha256(raw).hexdigest()
+            if len(raw) > 2000:
+                from PIL import Image, ImageStat
+                with Image.open(path) as image:
+                    dev = max(ImageStat.Stat(image.convert("RGB")).stddev)
+                if dev >= 1:
+                    artifact = data["artifact"]
+                    snapshots[name] = {"sha256":artifact["sha256"], "capture":"dev-cli",
+                                       "generation":artifact["generation_id"], "stddev":round(dev,2)}
+                    return True
+            if name not in blank_frames:
+                (out / ("blank-" + name + ".png")).write_bytes(raw)
+            blank_frames[name] = blank_frames.get(name, 0) + 1
+            return False
+        until(ready_frame, 8)
+
+    def receipt():
+        # An empty receipt has zero text height until a terminal outcome.
+        hit = query("file-receipt")
+        value = hit and hit.get("value")
+        result = json.loads(value) if value else None
+        if result:
+            bounds = hit["bounds"]
+            assert bounds["width"] > 0 and bounds["height"] > 0, bounds
+            assert 0 <= bounds["x"] <= args.width + 1 - bounds["width"], bounds
+        return result
+
+    @contextmanager
+    def desktop_host():
+        nonlocal epoch
+        epoch = None
+        ready.unlink(missing_ok=True)
+        log_path = out / "host.log"
+        offset = log_path.stat().st_size if log_path.exists() else 0
+        with log_path.open("a") as log, running([
+            args.host, "--feed", args.feed, "--framework", "foundation",
+            "--profile", args.profile, "--bundle", bundle,
+            "--listen", "127.0.0.1:0", "--ready-file", ready, *host_options,
+            "--width", str(args.width), "--height", str(args.height),
+        ], env=env, stdout=log, stderr=subprocess.STDOUT) as process:
+            until(lambda: ready.exists() or process.poll() is not None, 30)
+            assert ready.exists(), log_path.read_bytes()[offset:][-1000:].decode(errors="replace")
+            epoch = cli("acquire", "--role", "controller")["lease_epoch"]
+            assert cli("debug", "targets")["targets"][0]["engine"] == "spidermonkey"
+            node("reader", timeout=45)
+            yield
+
+    @contextmanager
+    def web_host():
+        nonlocal epoch, page, web_listen
+        epoch = None
+        ready.unlink(missing_ok=True)
+        log_path = out / "host.log"
+        offset = log_path.stat().st_size if log_path.exists() else 0
+        with log_path.open("a") as log, running([
+            args.web_bridge, "--feed", args.feed, "--framework", "foundation",
+            "--bundle", bundle, "--web-listen", web_listen,
+            "--ready-file", ready, *host_options,
+        ], env=env, stdout=log, stderr=subprocess.STDOUT) as process:
+            until(lambda: ready.exists() or process.poll() is not None, 30)
+            assert ready.exists(), log_path.read_bytes()[offset:][-1000:].decode(errors="replace")
+            url = json.loads(ready.read_text())["preview_url"]
+            web_listen = urlsplit(url).netloc
+            page = browser.new_page()
+            page.on("pageerror", lambda e: print("page error", e))
+            page.on("console", lambda m: print(m.text[:300]) if m.type == "error" else None)
+            try:
+                started = time.monotonic()
+                page.goto(url)
+                last_state = {}
+                def booted():
+                    nonlocal last_state
+                    live = page.evaluate("async () => (await fetch('/bridge/state')).json()")
+                    last_state = {k:live.get(k) for k in ("frameSeq","nodeCount","sceneRevision","paintedRevision")}
+                    if live.get("hostErrors"):
+                        raise RuntimeError(live["hostErrors"])
+                    proof = (live.get("browserReports") or {}).get("spiderMonkeyProof")
+                    if proof and live["nodeCount"] and live["frameSeq"]:
+                        return {**proof, "startup":live["browserReports"].get("spiderMonkeyBoot"),
+                                "toHostFrameMs":round((time.monotonic() - started) * 1000)}
+                    return None
+
+                try:
+                    proof = until(booted, 90)
+                except TimeoutError as error:
+                    raise TimeoutError(f"Web Host did not reach a usable frame. Last state {last_state}") from error
+                assert proof["engine"].startswith("JavaScript-C") and proof["instances"] == 4, proof
+                boots.append(proof)
+                epoch = cli("acquire", "--role", "controller")["lease_epoch"]
+                assert cli("debug", "targets")["targets"][0]["engine"] == "spidermonkey"
+                node("reader")
+                yield
+            finally:
+                page.close()
+
+    @contextmanager
+    def mobile_host():
+        nonlocal epoch, endpoint, active_target
+        from core_matrix import read_matrix
+        epoch = None
+
+        def ready_to_drive():
+            try:
+                return query("reader")
+            except (RuntimeError, subprocess.TimeoutExpired):
+                # Avoid saturating a forwarded device while the VM is starting.
+                time.sleep(1)
+                return None
+
+        started_at = time.monotonic()
+        with device.launch() as endpoint:
+            until(ready_to_drive, args.device_ready_timeout)
+            elapsed_ms = round((time.monotonic() - started_at) * 1000)
+            epoch = cli("acquire", "--role", "controller")["lease_epoch"]
+            assert cli("debug", "targets")["targets"][0]["engine"] == "spidermonkey"
+            matrix = read_matrix(cli, "android" if device.android else "ios",
+                                 destination=out / f"matrix-{len(session.starts) + 1}.json")
+            active_target = matrix["activeTarget"]
+            bounds = until(lambda: query("cavetto-shell"))["bounds"]
+            session.started(active_target, bounds, elapsed_ms)
+            args.width, args.height = bounds["width"], bounds["height"]
+            if not trace and not device.empty():
+                raise RuntimeError("Use a fresh test simulator. The existing library was left intact.")
+            yield
+
+    def idb_file(operation, path=None, data=None):
+        return page.evaluate("""async ([library, op, path, data]) => {
+          const db = await new Promise((resolve, reject) => {
+            const req = indexedDB.open(library);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+          try {
+            const result = await new Promise((resolve, reject) => {
+              const tx = db.transaction("files", op === "edit" ? "readwrite" : "readonly");
+              const table = tx.objectStore("files");
+              const req = op === "edit" ? table.put(new Uint8Array(data).buffer, path)
+                        : op === "count" ? table.count() : table.get(path);
+              tx.oncomplete = () => resolve(req.result);
+              tx.onabort = () => reject(tx.error);
+            });
+            return op === "read" ? Array.from(new Uint8Array(result)) : result;
+          } finally { db.close(); }
+        }""", [library, operation, path.relative_to(storage).as_posix() if path else None, data])
+
+    def read_file(path):
+        if device:
+            return device.read(path.relative_to(storage))
+        if not browser:
+            return path.read_bytes()
+        if boots[-1]["storage"] == "IndexedDB":
+            return bytes(idb_file("read", path))
+        data = page.evaluate("""async ([library, folder, name]) => {
+          const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+          const sub = await dir.getDirectoryHandle(folder);
+          const file = await (await sub.getFileHandle(name)).getFile();
+          return Array.from(new Uint8Array(await file.arrayBuffer()));
+        }""", [library, path.parent.name, path.name])
+        return bytes(data)
+
+    def edit_existing(path, content):
+        if not browser:
+            path.write_bytes(content)
+            return
+        if boots[-1]["storage"] == "IndexedDB":
+            idb_file("edit", path, list(content))
+            return
+        page.evaluate("""async ([library, folder, name, value]) => {
+          const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+          const sub = await dir.getDirectoryHandle(folder);
+          const stream = await (await sub.getFileHandle(name)).createWritable();
+          await stream.write(value);
+          await stream.close();
+        }""", [library, path.parent.name, path.name, content.decode()])
+
+    def interrupt_result():
+        # Remove only the completion field from this test library after an
+        # actual save. Native process-exit tests also cover both commit edges.
+        key = "last-save.json"
+        if not browser:
+            path = storage / key
+            record = json.loads(path.read_text())
+            assert record["result"] == saved
+            record["result"] = None
+            path.write_text(json.dumps(record))
+        elif boots[-1]["storage"] == "IndexedDB":
+            page.evaluate("""async ([library, key]) => {
+              const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open(library);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+              });
+              try {
+                await new Promise((resolve, reject) => {
+                  const tx = db.transaction("state", "readwrite");
+                  const table = tx.objectStore("state");
+                  const req = table.get(key);
+                  req.onsuccess = () => {
+                    if (req.result?.result?.status !== "saved") return tx.abort();
+                    table.put({...req.result, result:null}, key);
+                  };
+                  tx.oncomplete = resolve;
+                  tx.onabort = () => reject(tx.error || Error("No confirmed save"));
+                });
+              } finally { db.close(); }
+            }""", [library, key])
+        else:
+            page.evaluate("""async ([library, key]) => {
+              const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+              const handle = await dir.getFileHandle(key);
+              const value = JSON.parse(await (await handle.getFile()).text());
+              if (value.result?.status !== "saved") throw Error("No confirmed save");
+              const stream = await handle.createWritable();
+              await stream.write(JSON.stringify({...value, result:null}));
+              await stream.close();
+            }""", [library, key])
+
+    def no_files():
+        if device:
+            return device.no_files()
+        if not browser:
+            return not list(storage.rglob("*.txt"))
+        if boots[-1]["storage"] == "IndexedDB":
+            return idb_file("count") == 0
+        return page.evaluate("""async library => {
+          const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+          for (const folder of ['Documents', 'Archive']) {
+            const sub = await dir.getDirectoryHandle(folder);
+            for await (const name of sub.keys()) if (name.endsWith('.txt')) return false;
+          }
+          return true;
+        }""", library)
+
+    host = mobile_host if device else (web_host if browser else desktop_host)
+    if args.references:
+        from core_matrix import check_matrix
+        from foundation_references import invalid_selection, verify_references
+        args.feed = root / "reference-test.xml"
+        targets = []
+        platform = "web" if browser else {"darwin":"macos", "win32":"windows"}.get(sys.platform, sys.platform)
+
+        @contextmanager
+        def checked_host():
+            with host():
+                targets.append(check_matrix(args.cli, ready, platform,
+                               destination=out / f"matrix-{len(targets) + 1}.json")["activeTarget"])
+                yield
+
+        def damage_skin():
+            invalid_selection(page, library, storage, boots[-1]["storage"] if browser else None)
+
+        references = verify_references(checked_host, args.feed, storage, click, node, query,
+                                       capture, read_file, receipt, until, no_files, damage_skin)
+        assert len(targets) == 3 and all(t == targets[0] for t in targets)
+        assert targets[0]["framework"] == "foundation"
+        report = {"engine":"spidermonkey", "platform":platform, "actions":trace,
+                  "profile":args.profile, "browser":args.browser if browser else None,
+                  "boots":boots, "active_target":targets[0], "captures":snapshots,
+                  "version":browser.browser.version if browser else None,
+                  "physical_present_ms":None, "cli_act_round_trip_ms":input_times,
+                  "blank_captures":blank_frames, "references":references}
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print("CAVETTO_REFERENCE_PASS", json.dumps(references))
+        return
+
+    titles = [item.findtext("{*}title") for item in ET.parse(args.feed).iter()
+              if item.tag.split("}")[-1] in ("entry", "item")]
+    with host():
+        if not device:
+            from core_matrix import check_matrix
+            platform = "web" if browser else {"darwin":"macos", "win32":"windows"}.get(sys.platform, sys.platform)
+            active_target = check_matrix(args.cli, ready, platform, destination=out / "matrix.json")["activeTarget"]
+            assert active_target["framework"] == "foundation", active_target
+        if install:
+            install.confirmed(1)
+            install.command("uninstall", rejected="installation busy")
+        title = node("article-title")["name"]
+        first_page = node("article-body")["name"]
+        assert title == titles[0] and first_page
+        indicator("reader")
+        if args.motion or args.motion_only:
+            from foundation_motion import navigation as check_motion
+            navigation = check_motion(cli, click, query, until, capture, out)
+            indicator("reader")
+            assert node("article-title")["name"] == title
+            if args.motion_only:
+                report = {"engine":"spidermonkey", "platform":"web" if browser else "desktop",
+                          "browser":args.browser if browser else None, "os":sys.platform,
+                          "version":browser.browser.version if browser else None, "boots":boots,
+                          "active_target":active_target, "actions":trace, "captures":snapshots,
+                          "physical_present_ms":None, "cli_act_round_trip_ms":input_times,
+                          "blank_captures":blank_frames, "motion":navigation}
+                (out / "report.json").write_text(json.dumps(report, indent=2))
+                print("CAVETTO_NAVIGATION_PASS", [r["bounds"] for r in navigation["samples"]])
+                return
+        capture("01-reader")
+        if args.android_system:
+            system_flow = device.verify_android_lifecycle(query, until, titles, out)
+        click("article-next")
+        assert node("article-title")["name"] == titles[1]
+        if args.ios_system:
+            system_flow = device.verify_ios_lifecycle(query, until, titles[1], out)
+        click("article-prev")
+        if not node("article-page")["name"].endswith("/ 1"):
+            click("article-page")
+            assert node("article-body")["name"] != first_page
+        click("collect")
+        assert node("board-title")["name"] == title
+        indicator("board")
+        capture("02-board")
+        click("skin-switch")
+        assert node("board-title")["name"] == title
+        click("nav-reader")
+        node("article-body")
+        capture("03-sidebar")
+        click("nav-board")
+        click("save-as")
+        assert title in node("picker-title")["name"]
+        indicator("files")
+        capture("04-picker")
+        click("save-cancel")
+        assert no_files()
+        assert node("shell-status")["name"] == "Save cancelled"
+        click("save-as")
+        if args.task:
+            from foundation_task import cancel_and_retry
+            task_watch = cancel_and_retry(storage, page, library, click, query, until, capture, receipt, no_files,
+                                          device=device)
+        else:
+            click("save-documents")
+        saved = until(receipt)
+        assert saved["status"] == "saved", saved
+        file = storage / saved["file"]
+        assert file.parent == storage / "Documents"
+        contents = read_file(file)
+        assert hashlib.sha256(contents).hexdigest() == saved["sha256"]
+        assert len(contents) == saved["bytes"]
+        assert contents.decode().startswith(title + "\n") and first_page in contents.decode()
+        capture("05-saved")
+        if install:
+            interrupt_result()
+            assert cli("app", "reload")["new_generation"] == "gen-2"
+            click("nav-files")
+            assert until(receipt) == dict(saved, status="recovered")
+            assert read_file(file) == contents
+            capture("08-recovered")
+        # Only change the test file in a private temporary desktop/browser sandbox.
+        preserved = contents if device else b"existing user content"
+        if not device:
+            edit_existing(file, preserved)
+            if install:
+                assert cli("app", "reload")["new_generation"] == "gen-3"
+                click("nav-files")
+                assert until(receipt)["status"] == "unknown"
+                assert read_file(file) == preserved
+        click("nav-board")
+        click("save-as")
+        click("save-documents")
+        assert until(receipt)["status"] == "conflict"
+        assert read_file(file) == preserved
+        assert cli("app", "reload")["new_generation"] == ("gen-4" if install else "gen-2")
+        assert node("skin-switch")["name"] == ("Top tabs v1" if install else "Top tabs")
+        click("nav-board")
+        assert node("board-title")["name"] == title
+    if install:
+        install.reject_change()
+        install.stage(install.pack(2, fault=True))
+        try:
+            with host():
+                raise AssertionError("A broken signed release unexpectedly became ready")
+        except (AssertionError, RuntimeError) as error:
+            assert "trial-boot-failure" in str(error), error
+        assert install.status()["trial"]["version"] == 2
+        assert install.status()["active"]["version"] == 1
+        with host():
+            assert install.confirmed(1)["recovery"]
+            click("nav-files")
+            assert until(receipt)["status"] == "conflict"
+            assert node("skin-switch")["name"] == "Top tabs v1"
+            assert read_file(file) == preserved
+        v2 = install.pack(2)
+        install.stage(v2)
+        with host():
+            install.confirmed(2)
+            assert node("skin-switch")["name"] == "Top tabs v2"
+            click("nav-board")
+            assert node("board-title")["name"] == title
+            capture("06-updated")
+        install.command("rollback")
+        with host():
+            status = install.confirmed(1)
+            assert status["highest"]["version"] == 2
+            assert node("skin-switch")["name"] == "Top tabs v1"
+            assert read_file(file) == preserved
+            capture("07-rolled-back")
+        removed = install.command("uninstall")
+        assert removed["packages_removed"] == 3 and removed["data_policy"] == "retain"
+        retired = install.status()
+        assert retired["active"] is None
+        assert retired["grant_epoch"] == status["grant_epoch"] + 1
+        assert not list((install.registry / "releases").glob("*.cavetto"))
+        install.stage(v2)
+    with host():
+        if install:
+            restored = install.confirmed(2)
+            assert restored["grant_epoch"] == retired["grant_epoch"]
+        assert node("skin-switch")["name"] == ("Top tabs v2" if install else "Top tabs")
+        click("nav-board")
+        assert node("board-title")["name"] == title
+        click("save-as")
+        click("save-archive")
+        archive = until(receipt)
+        assert archive["status"] == "saved"
+        assert read_file(storage / archive["file"]) == contents
+        click("nav-board")
+        click("board-remove")
+        assert not query("board-title")
+        assert read_file(file) == preserved
+    report = {"platform":"web" if browser else "desktop", "engine": "spidermonkey", "title": title, "receipt": saved, "actions": trace,
+              "indicator_widths": indicators, "blank_captures": blank_frames, "profile": args.profile,
+              "feed_sha256": hashlib.sha256(args.feed.read_bytes()).hexdigest(),
+              "restarted": True, "reload": True, "cancelled": True, "conflict_preserved": True}
+    report.update(captures=snapshots, cli_act_round_trip_ms=input_times, physical_present_ms=None)
+    if task_watch:
+        report["task_watch"] = task_watch
+    if navigation:
+        report["motion"] = navigation
+    if not device:
+        report.update(active_target=active_target)
+        report.update(os=sys.platform, display="browser" if browser else ("Xvfb" if args.xvfb else "desktop"))
+    if install:
+        report.update(lifecycle=install.events, restore_verified=True, grant_epoch_rotated=True,
+                      save_recovery=["recovered", "unknown", "conflict"])
+    if device:
+        assert len(session.starts) == 2 and len(session.actions) == len(trace)
+        report.update(platform=device.platform, storage="app-private", file_verified=True,
+                      active_target=active_target, mobile_launches=session.starts)
+        if system_flow:
+            report["android_system" if device.android else "ios_system"] = system_flow
+    if browser:
+        report.update(browser=args.browser, version=browser.browser.version, boots=boots,
+                      storage=boots[-1]["storage"], file_verified=True)
+    (out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    print("CAVETTO_FOUNDATION_PASS", json.dumps(report, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--feed", type=Path, default=Path("tests/fixtures/foundation.xml"))
+    motion = parser.add_mutually_exclusive_group()
+    motion.add_argument("--motion", action="store_true", help="Also reverse Shell navigation at 90 ms")
+    motion.add_argument("--motion-only", action="store_true", help="Only check the Shell on desktop or Web")
+    parser.add_argument("--references", action="store_true",
+                        help="Use controlled test feeds to check changed articles and recovery across three starts")
+    parser.add_argument("--signed", action="store_true", help="Use a signed install, verify activation, failure, rollback and reinstall")
+    parser.add_argument("--profile", choices=["release", "debug", "dev"], default="release")
+    parser.add_argument("--out", type=Path, default=Path("target/reports/foundation"))
+    parser.add_argument("--task", action="store_true", help="Hold a real library lock, watch, cancel and retry a confirmed save")
+    parser.add_argument("--device-ready-timeout", type=int, default=180,
+                        help="Host seconds to observe the first mobile layout. Does not change the runtime deadlines.")
+    parser.add_argument("--ios-system", action="store_true", help="Check an app switch on a fresh iOS test simulator")
+    parser.add_argument("--android-system", action="store_true", help="Also tap, background, resume and rotate a fresh phone AVD")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--android-serial", help="Fresh test AVD with the debug APK installed")
+    target.add_argument("--ios-udid", help="Fresh iOS Simulator with the debug app installed")
+    target.add_argument("--web-bridge", help="Run the same browser flow and inspect OPFS")
+    parser.add_argument("--browser", choices=["chromium", "webkit", "firefox"], default="chromium")
+    parser.add_argument("--host", default="target/debug/cavetto-dev-host")
+    parser.add_argument("--cli", default="target/debug/cavetto-dev")
+    parser.add_argument("--width", type=int, default=880)
+    parser.add_argument("--height", type=int, default=680)
+    parser.add_argument("--xvfb", action=argparse.BooleanOptionalAction, default=sys.platform.startswith("linux"))
+    args = parser.parse_args()
+    if sys.platform == "win32":
+        args.host = shutil.which(args.host) or args.host
+        args.cli = shutil.which(args.cli) or args.cli
+    if args.references and (args.task or args.signed or args.motion or args.motion_only
+                            or args.android_serial or args.ios_udid):
+        parser.error("--references is a separate desktop or browser test")
+    if args.task and args.motion_only:
+        parser.error("--task requires a full run")
+    if args.motion_only and (args.signed or args.ios_udid or args.android_serial):
+        parser.error("--motion-only requires an unsigned desktop or browser test")
+    if args.ios_system and not args.ios_udid:
+        parser.error("--ios-system requires --ios-udid")
+    if args.android_system and not args.android_serial:
+        parser.error("--android-system requires --android-serial")
+    if args.signed and (args.android_serial or args.ios_udid or args.profile != "release"):
+        parser.error("--signed uses a desktop or Web Host and release sources")
+    if args.android_serial or args.ios_udid:
+        args.profile = "debug"
+        args.feed = Path(os.environ.get("CAVETTO_DEV_FEED_XML", "apps/foundation/welcome.xml"))
+        args.xvfb = False
+    with tempfile.TemporaryDirectory(prefix="cavetto-foundation-") as tmp:
+        if args.web_bridge:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as playwright:
+                options = {}
+                if args.browser == "chromium":
+                    options.update(executable_path=shutil.which("chromium"),
+                                   args=["--enable-unsafe-swiftshader"])
+                elif args.browser == "firefox":
+                    options.update(firefox_user_prefs={"webgl.force-enabled": True})
+                browser = playwright[args.browser].launch(**options)
+                try:
+                    verify(args, dict(os.environ), Path(tmp), browser.new_context(viewport={"width": args.width, "height": args.height}))
+                finally:
+                    browser.close()
+        elif args.xvfb:
+            with running(["Xvfb", "-displayfd", "1", "-screen", "0", f"{args.width}x{args.height}x24",
+                          "-nolisten", "tcp"], stdout=subprocess.PIPE, text=True) as server:
+                display = ":" + server.stdout.readline().strip()
+                verify(args, dict(os.environ, DISPLAY=display, XDG_RUNTIME_DIR=tmp), Path(tmp))
+        else:
+            verify(args, dict(os.environ), Path(tmp))

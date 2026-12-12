@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Systematic Cavetto DevCLI + Web Preview (79-Component UIKit + Motion) E2E Acceptance Suite.
+"""Systematic Cavetto DevCLI + GPUI Host (UIKit + Motion) E2E Acceptance Suite.
 
-Drives the live WebGL2 Chrome Preview (`cavetto-web-bridge` + `gpui_web`) exclusively
+Drives a native Dev Host or the live WebGL2 Chrome Preview (`cavetto-web-bridge` + `gpui_web`) exclusively
 through `cavetto-dev` CLI (`--ready-file`, `targets --prune`, `wait --ready`, cached
 `acquire`, `act`, `query`, `wait`, `capture --out`, `app status`, `app reload`,
-`cap list`, `trace`), plus real OS `xdotool` keyboard (`Tab`, `Escape`) events.
+`cap list`, `trace`), plus real OS keyboard (`Tab`, `Escape`) events.
 """
 
 import argparse
@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 from PIL import Image, ImageStat
 
@@ -105,21 +106,67 @@ def capture_and_verify_png(
     }
 
 
+def os_key(key: str, pid: int, env: dict) -> None:
+    """Use an isolated X server or the foreground Host on a desktop test runner."""
+    if key not in {"Tab", "Escape"}:
+        raise ValueError(key)
+    if sys.platform == "darwin":
+        code = 48 if key == "Tab" else 53
+        cmd = ["osascript", "-e", f'''tell application "System Events"
+            set activePid to unix id of first application process whose frontmost is true
+            if activePid is not {pid} then error "Cavetto Dev Host is not frontmost"
+            key code {code}
+        end tell''']
+    elif sys.platform == "win32":
+        name = "{TAB}" if key == "Tab" else "{ESC}"
+        script = """
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ActiveWindow {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint id);
+}
+'@
+[uint32]$owner = 0
+[void][ActiveWindow]::GetWindowThreadProcessId([ActiveWindow]::GetForegroundWindow(), [ref]$owner)
+""" + f"""
+if ($owner -ne {pid}) {{ throw "Cavetto Dev Host is not frontmost" }}
+[System.Windows.Forms.SendKeys]::SendWait('{name}')
+"""
+        cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+    else:
+        cmd = ["xdotool", "key", key]
+    subprocess.check_call(cmd, env=env, timeout=12)
+
+
 def run_suite(args: argparse.Namespace) -> dict:
     cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
-    bridge_bin = args.bridge_bin or ("target/release/cavetto-web-bridge" if Path("target/release/cavetto-web-bridge").exists() else "target/debug/cavetto-web-bridge")
+    native = args.native_host is not None
+    bridge_bin = args.native_host or args.bridge_bin or ("target/release/cavetto-web-bridge" if Path("target/release/cavetto-web-bridge").exists() else "target/debug/cavetto-web-bridge")
     bundle_path = Path("dist/uikit-showcase.debug.js")
+    if sys.platform == "win32":
+        cli_bin = shutil.which(cli_bin) or cli_bin
+        bridge_bin = shutil.which(bridge_bin) or bridge_bin
     assert Path(cli_bin).exists(), f"Missing {cli_bin}"
     assert Path(bridge_bin).exists(), f"Missing {bridge_bin}"
     assert bundle_path.exists(), f"Missing {bundle_path} (run node tools/build.mjs --all --profile=debug)"
-    assert Path("pkg/cavetto_gpui_web_host_bg.wasm").exists(), "Missing pkg/cavetto_gpui_web_host_bg.wasm"
-    chrome_bin = shutil.which("google-chrome") or "/usr/bin/google-chrome"
-    assert Path(chrome_bin).exists(), "Missing google-chrome"
-    assert shutil.which("xdotool") is not None, "Missing xdotool"
+    if not native:
+        assert Path("pkg/cavetto_gpui_web_host_bg.wasm").exists(), "Missing pkg/cavetto_gpui_web_host_bg.wasm"
+        chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or "/usr/bin/google-chrome"
+        assert Path(chrome_bin).exists(), "Missing google-chrome"
+    use_xvfb = sys.platform.startswith("linux")
+    if use_xvfb:
+        assert shutil.which("xdotool") is not None, "Missing xdotool"
+    elif not native:
+        raise RuntimeError("Chrome motion suite requires an isolated Linux display")
+    elif sys.platform not in ("darwin", "win32"):
+        raise RuntimeError("Unsupported desktop automation platform")
 
     screenshots_dir = Path(args.screenshots_dir)
     screenshots_dir.mkdir(parents=True, exist_ok=True)
-    display = find_free_display()
+    display = find_free_display() if use_xvfb else None
     token = "local-dev-token"
 
     with tempfile.TemporaryDirectory(prefix="cavetto-uikit-cli-", ignore_cleanup_errors=True) as td:
@@ -129,17 +176,20 @@ def run_suite(args: argparse.Namespace) -> dict:
         data_dir = td_path / "bridge-data"
 
         xvfb = subprocess.Popen(
-            ["Xvfb", display, "-screen", "0", "1280x860x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
+            ["Xvfb", display, "-screen", "0", "1280x1600x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-        )
-        env = dict(os.environ, DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1")
+        ) if use_xvfb else None
+        env = dict(os.environ)
+        if use_xvfb:
+            env.update(DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1")
 
         bridge_cmd = [
             bridge_bin,
             "--bundle", str(bundle_path),
             "--framework", "uikit",
-            "--web-root", str(Path.cwd()),
+            *(["--listen", "127.0.0.1:0", "--width", "1280", "--height", "1600"]
+              if native else ["--web-root", str(Path.cwd())]),
             "--data-dir", str(data_dir),
             "--token", token,
             "--ready-file", str(ready_file),
@@ -156,41 +206,63 @@ def run_suite(args: argparse.Namespace) -> dict:
             bufsize=1,
         )
         chrome_proc = None
+        browser_log = (screenshots_dir / "browser.log").open("w") if not native else None
         try:
+            prefix = "CAVETTO_DEV_HOST_READY:" if native else "CAVETTO_WEB_BRIDGE_READY:"
             ready = None
             deadline = time.time() + 20.0
             while time.time() < deadline:
                 line = bridge_proc.stdout.readline()
                 if not line:
                     if bridge_proc.poll() is not None:
-                        raise RuntimeError(f"cavetto-web-bridge exited early rc={bridge_proc.returncode}")
+                        raise RuntimeError(f"{bridge_bin} exited early rc={bridge_proc.returncode}")
                     continue
-                if line.startswith("CAVETTO_WEB_BRIDGE_READY:"):
-                    ready = json.loads(line[len("CAVETTO_WEB_BRIDGE_READY:"):])
+                if line.startswith(prefix):
+                    ready = json.loads(line[len(prefix):])
                     break
             assert ready and ready_file.exists(), "Timed out waiting for ready descriptor"
 
-            chrome_proc = subprocess.Popen(
-                [
-                    chrome_bin,
-                    "--no-sandbox",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--disable-dev-shm-usage",
-                    "--enable-webgl",
-                    "--ignore-gpu-blocklist",
-                    "--use-gl=angle",
-                    "--use-angle=swiftshader",
-                    "--enable-unsafe-swiftshader",
-                    f"--user-data-dir={user_data}",
-                    "--window-position=0,0",
-                    "--window-size=1280,860",
-                    f"--app={ready['web_url']}?backend=webgl",
-                ],
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            if not native:
+                chrome_proc = subprocess.Popen(
+                    [
+                        chrome_bin,
+                        "--no-sandbox",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        "--disable-dev-shm-usage",
+                        "--enable-webgl",
+                        "--ignore-gpu-blocklist",
+                        "--use-gl=angle",
+                        "--use-angle=swiftshader",
+                        "--enable-unsafe-swiftshader",
+                        f"--user-data-dir={user_data}",
+                        "--window-position=0,0",
+                        "--window-size=1280,1600",
+                        f"--app={ready['web_url']}?backend=webgl",
+                    ],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=browser_log,
+                )
+
+            # Let the browser finish WebGL and Worker startup before opening
+            # a blocking Dev Runtime wait. Verify the running WASM engine too.
+            proof = None
+            if not native:
+                deadline = time.monotonic() + 45
+                while time.monotonic() < deadline:
+                    with urllib.request.urlopen(ready["web_url"].rstrip("/") + "/bridge/state", timeout=5) as response:
+                        live = json.load(response)
+                    if live.get("hostErrors"):
+                        raise RuntimeError(live["hostErrors"])
+                    if live.get("nodeCount") and live.get("frameSeq") and (live.get("browserReports") or {}).get("workerBooted"):
+                        break
+                    time.sleep(0.15)
+                else:
+                    raise TimeoutError(f"Browser Host failed to boot: {live}")
+                if args.expect_engine == "spidermonkey":
+                    proof = live["browserReports"]["spiderMonkeyProof"]
+                    assert proof["engine"].startswith("JavaScript-C") and proof["nodes"] > 0, proof
 
             # 1. CLI wait --ready, targets --prune, app status, acquire (cached lease!)
             wait_res = run_cli(
@@ -207,6 +279,14 @@ def run_suite(args: argparse.Namespace) -> dict:
             acq_res = run_cli(cli_bin, ready_file, token, "acquire", "--role", "controller")
             assert acq_res["ok"] and acq_res["data"]["lease_epoch"] >= 1, f"acquire failed: {acq_res}"
 
+            target = run_cli(cli_bin, ready_file, token, "debug", "targets")["data"]["targets"][0]
+            if args.expect_engine:
+                assert target.get("engine") == args.expect_engine, target
+            if target.get("engine") == "spidermonkey":
+                from core_matrix import check_matrix
+                os_target = {"darwin":"macos", "win32":"windows"}.get(sys.platform, sys.platform)
+                check_matrix(cli_bin, ready_file, os_target if native else "web",
+                             destination=screenshots_dir / "matrix.json")
             captures = {}
 
             # 2. Base & Inputs (Avatar PNG + fallback, Slider track, Spinner, Skeleton, Inputs)
@@ -247,14 +327,14 @@ def run_suite(args: argparse.Namespace) -> dict:
                 wait_bounds(cli_bin, ready_file, token, nid)
             captures["collections_data"] = capture_and_verify_png(cli_bin, ready_file, token, screenshots_dir / "02-collections-data.png")
 
-            # 4. Overlays (all 10 interactive + X11 Escape dismissal!)
+            # 4. Overlays (all 10 interactive + OS Escape dismissal!)
             run_cli(cli_bin, ready_file, token, "act", "tab-overlays-btn", "--action", "click")
             wait_bounds(cli_bin, ready_file, token, "showcase-overlays-panel")
 
-            # Dialog + real X11 Escape dismissal + button close re-check
+            # Dialog + real OS Escape dismissal + button close re-check
             run_cli(cli_bin, ready_file, token, "act", "showcase-open-dialog-btn", "--action", "click")
             wait_bounds(cli_bin, ready_file, token, "showcase-dialog")
-            subprocess.check_call(["xdotool", "key", "Escape"], env=env)
+            os_key("Escape", bridge_proc.pid, env)
             wait_absent(cli_bin, ready_file, token, "showcase-dialog")
             run_cli(cli_bin, ready_file, token, "act", "showcase-open-dialog-btn", "--action", "click")
             wait_bounds(cli_bin, ready_file, token, "showcase-dialog")
@@ -433,7 +513,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             wait_bounds(cli_bin, ready_file, token, "showcase-presence-card")
 
             # Real OS Tab key focus traversal check
-            subprocess.check_call(["xdotool", "key", "Tab"], env=env)
+            os_key("Tab", bridge_proc.pid, env)
             time.sleep(0.1)
             captures["motion_lab"] = capture_and_verify_png(cli_bin, ready_file, token, screenshots_dir / "05-motion-lab.png")
 
@@ -450,6 +530,11 @@ def run_suite(args: argparse.Namespace) -> dict:
 
             report = {
                 "schema": "cavetto-uikit-cli-acceptance/v1",
+                "host": "native" if native else "web",
+                "os": sys.platform,
+                "display": "Xvfb" if use_xvfb else "desktop",
+                "engine": target.get("engine"),
+                "worker_proof": proof,
                 "uikit_components": 81,
                 "overlays_verified": 10,
                 "companions_verified": 10,
@@ -483,13 +568,19 @@ def run_suite(args: argparse.Namespace) -> dict:
                 bridge_proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 bridge_proc.kill()
-            xvfb.terminate()
+            if browser_log:
+                browser_log.close()
+            if xvfb is not None:
+                xvfb.terminate()
+                xvfb.wait(timeout=5)
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Cavetto DevCLI + Web Preview 79-Component UIKit & Motion Acceptance Suite")
+    ap = argparse.ArgumentParser(description="Cavetto DevCLI + GPUI Host UIKit & Motion Acceptance Suite")
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--bridge-bin", default=None)
+    ap.add_argument("--native-host", help="Drive this GPUI Dev Host directly instead of Chrome")
+    ap.add_argument("--expect-engine", help="Require this engine in the live debug target")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--screenshots-dir", default="target/reports/uikit-cli-screenshots")
     ap.add_argument("--out", default="target/reports/uikit-cli-e2e-report.json")

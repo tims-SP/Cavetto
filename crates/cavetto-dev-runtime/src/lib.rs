@@ -1569,7 +1569,7 @@ impl DevRuntimeCore {
                 if outcome == PauseRequestOutcome::Unsupported {
                     return Ok((
                         "debugger pause unsupported on current build profile".into(),
-                        json!({ "status": "unsupported", "reason": "Hermes debugger disabled or profile missing lexical scope" }),
+                        json!({ "status": "unsupported", "reason": "Debugger disabled or profile missing lexical scope" }),
                         vec![],
                     ));
                 }
@@ -2152,12 +2152,12 @@ impl DevRuntimeCore {
             "session.capabilities" => {
                 let target_desc = self.host.target_descriptor();
                 let inv = TargetCapabilityInventory::build(
-                    std::env::consts::OS,
+                    target_desc.platform(),
                     &target_desc.framework,
                     &target_desc.build_profile,
                     target_desc.scope_debug_supported,
                     self.host.hmr_supported(),
-                    true,
+                    self.host.replay_supported(),
                 );
                 Ok(("target capability inventory".into(), serde_json::to_value(&inv).unwrap(), vec![]))
             }
@@ -4375,34 +4375,48 @@ impl DevRuntimeCore {
             "platform.matrix" => {
                 let sess = self.session.lock().clone();
                 let desc = self.host.target_descriptor();
-                let current_os = std::env::consts::OS;
-                let has_offscreen_render = cfg!(any(target_os = "linux", target_os = "macos", target_os = "windows"));
+                let platform = desc.platform();
+                let frame_eval = desc.scope_debug_supported && desc.source_breakpoints_supported;
+                // Do not project the bridge's capabilities onto a different
+                // engine or platform. Null means no connected target here.
+                let platforms: Vec<_> = ["linux", "macos", "windows", "web", "ios", "android"]
+                    .iter().map(|&os| {
+                        if os != platform {
+                            return json!({"platform":os, "active":false, "hostInput":null,
+                                "offscreenRender":null, "windowCapture":null, "l4Eval":null, "multitouch":null});
+                        }
+                        let mobile = matches!(os, "ios" | "android");
+                        let render = match os {
+                            "web" => json!("canvas_readback"),
+                            "android" => json!("host_adb"),
+                            "ios" => json!("host_xcuitest"),
+                            _ => json!(true),
+                        };
+                        json!({"platform":os, "active":true, "hostInput":true,
+                            "offscreenRender":render, "windowCapture":if mobile { Value::Null } else { json!(true) },
+                            "l4Eval":frame_eval, "multitouch":if mobile { json!("platform_delegated") } else { json!(false) }})
+                    }).collect();
                 let matrix = json!({
                     "activeTarget": {
-                        "os": current_os,
-                        "arch": std::env::consts::ARCH,
+                        "os": platform,
+                        "arch": if desc.is_web() { "wasm32" } else { std::env::consts::ARCH },
+                        "engine": desc.engine,
                         "framework": sess.framework,
                         "buildProfile": sess.build_profile,
+                        "freshVmReplay": self.host.replay_supported(),
                         "l0_l4_tiers": {
                             "L0_observation_trace": true,
                             "L1_typed_intervention": true,
-                            "L2_eval_hooks_fakes": true,
+                            "L2_eval_hooks_fakes": !(desc.is_web() && desc.engine == "spidermonkey"),
                             "L3_breakpoint_pause": desc.scope_debug_supported,
-                            "L4_paused_frame_eval": desc.scope_debug_supported && desc.source_breakpoints_supported,
+                            "L4_paused_frame_eval": frame_eval,
                         },
                         "gpuRenderer": self.host.gpu_renderer_name(),
                         "t4_gpu_present_latency_ms": Value::Null,
                     },
-                    "platforms": [
-                        { "platform": "linux", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "linux", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "linux", "multitouch": false },
-                        { "platform": "macos", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "macos", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "macos", "multitouch": false },
-                        { "platform": "windows", "hostInput": true, "offscreenRender": has_offscreen_render && current_os == "windows", "windowCapture": true, "l4Eval": desc.scope_debug_supported && current_os == "windows", "multitouch": false },
-                        { "platform": "web", "hostInput": true, "offscreenRender": "canvas_readback", "windowCapture": "canvas_readback", "l4Eval": "wasm_scope_debug", "multitouch": false },
-                        { "platform": "ios", "hostInput": true, "offscreenRender": "host_xcuitest", "windowCapture": true, "l4Eval": false, "multitouch": "platform_delegated" },
-                        { "platform": "android", "hostInput": true, "offscreenRender": "host_adb", "windowCapture": true, "l4Eval": false, "multitouch": "platform_delegated" }
-                    ]
+                    "platforms": platforms
                 });
-                Ok(("6-platform L0-L4 capability acceptance matrix".into(), matrix, vec![]))
+                Ok(("Connected target capabilities. Other platforms are unmeasured.".into(), matrix, vec![]))
             }
 
             other => Err(("METHOD_NOT_FOUND", format!("unknown runtime method '{other}'"), false)),
@@ -5229,6 +5243,7 @@ mod tests {
                 generation_id: "gen".into(),
                 process_instance_id: "proc".into(),
                 framework: "solid".into(),
+                engine: "hermes".into(),
                 hermes_engine_digest: "sha256-test".into(),
                 bytecode_version: "99".into(),
                 build_profile: "debug".into(),
@@ -5329,6 +5344,10 @@ mod tests {
         fn remove_host_override(&self, _id: &str) -> Result<(), String> {
             Ok(())
         }
+        fn replay_supported(&self) -> bool {
+            true
+        }
+
         fn open_replay_target(
             &self,
             manifest: &Value,
@@ -6243,6 +6262,7 @@ mod tests {
                 generation_id: "gen-1".into(),
                 process_instance_id: "proc-min".into(),
                 framework: "solid".into(),
+                engine: "hermes".into(),
                 hermes_engine_digest: "none".into(),
                 bytecode_version: "0".into(),
                 build_profile: "debug".into(),
@@ -6544,6 +6564,7 @@ mod tests {
                     generation_id: "gen-1".into(),
                     process_instance_id: "p-s3".into(),
                     framework: "solid".into(),
+                    engine: "hermes".into(),
                     hermes_engine_digest: "sha256-test".into(),
                     bytecode_version: "99".into(),
                     build_profile: "debug".into(),
@@ -7960,7 +7981,11 @@ mod tests {
         });
         assert_eq!(mat["ok"], true);
         assert_eq!(mat["data"]["activeTarget"]["t4_gpu_present_latency_ms"], Value::Null);
-        assert_eq!(mat["data"]["platforms"].as_array().unwrap().len(), 6);
+        let rows = mat["data"]["platforms"].as_array().unwrap();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.iter().filter(|row| row["active"] == true).count(), 1);
+        assert!(rows.iter().filter(|row| row["active"] == false)
+            .all(|row| row["l4Eval"].is_null() && row["windowCapture"].is_null()));
     }
 }
 

@@ -1,7 +1,9 @@
 [workspace]
 resolver = "2"
-exclude = [".zed-source", ".ibex-source", ".gpui-mobile", ".gpui-mobile/example", "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"]
+exclude = ["crates/cavetto-core", ".zed-source", ".ibex-source", ".gpui-mobile", ".gpui-mobile/example", "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"]
 members = [
+    "crates/cavetto-foundation",
+    "crates/cavetto-install",
     "crates/cavetto-motion",
     "crates/cavetto-scene-mutation",
     "crates/cavetto-hermes-sys",
@@ -30,4 +32,3 @@ lto = false
 strip = "symbols"
 opt-level = 3
 codegen-units = 16
-

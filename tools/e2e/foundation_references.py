@@ -1,0 +1,133 @@
+"""Exercise last-known content, navigation cancellation and damaged Shell settings."""
+import hashlib
+import json
+
+
+def invalid_selection(page, library, storage, backend):
+    """Invalidate only the test library's existing selection, never a user path."""
+    if not page:
+        path = storage / "skin.json"
+        assert json.loads(path.read_text())["rail"] is True
+        path.write_text('{"rail":"broken"}')
+        return
+    page.evaluate("""async ([library, backend]) => {
+      const name = "skin.json";
+      const invalid = {rail:"broken"};
+      if (backend === "IndexedDB") {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open(library);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        try {
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("state", "readwrite");
+            const store = tx.objectStore("state");
+            const get = store.get(name);
+            get.onsuccess = () => {
+              if (get.result?.rail !== true) return tx.abort();
+              store.put(invalid, name);
+            };
+            tx.oncomplete = resolve;
+            tx.onabort = () => reject(tx.error || Error("No persisted Shell selection"));
+          });
+        } finally { db.close(); }
+      } else {
+        const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+        const file = await directory.getFileHandle(name);
+        if (JSON.parse(await (await file.getFile()).text()).rail !== true) throw Error("No persisted selection");
+        const stream = await file.createWritable();
+        await stream.write(JSON.stringify(invalid));
+        await stream.close();
+      }
+    }""", [library, backend])
+
+
+def verify_references(host, feed, storage, click, node, query, capture, read_file,
+                      receipt, until, no_files, damage_skin):
+    # Same title and link. Only the second paragraph changes.
+    title = "Project log"
+    link = "https://example.org/issue"
+    bodies = ["First entry. Original text.", "First entry. Revised text."]
+    texts = [(title + "\n" + link + "\n\n" + body + "\n").encode() for body in bodies]
+    digests = [hashlib.sha256(text).hexdigest() for text in texts]
+    files = [storage / "Documents" / ("article-" + digest[:16] + ".txt") for digest in digests]
+    saved = []
+
+    def import_copy(index):
+        feed.write_text(f"<rss><channel><item><title>{title}</title><link>{link}</link>"
+                        f"<description>{bodies[index]}</description></item></channel></rss>")
+
+    def check_reader(index):
+        assert node("article-title")["name"] == title
+        assert node("article-body")["name"] == bodies[index]
+
+    def save(index):
+        click("save-as")
+        assert title in node("picker-title")["name"]
+        click("save-documents")
+        result = until(receipt)
+        assert result == {"status":"saved", "sha256":digests[index], "bytes":len(texts[index]),
+                          "file":files[index].relative_to(storage).as_posix()}, result
+        assert read_file(files[index]) == texts[index]
+        saved.append(result)
+
+    import_copy(0)
+    with host():
+        check_reader(0)
+        click("collect")
+        click("nav-reader")
+        click("collect")
+        assert node("board-count")["name"].endswith("·  1")
+        click("save-as")
+        node("picker-title")
+        click("nav-reader")
+        click("nav-files")
+        assert not query("picker-title") and not query("save-documents")
+        assert until(receipt)["status"] == "cancelled" and no_files()
+        capture("ref-abandoned")
+        click("nav-board")
+        save(0)
+        click("skin-switch")
+        assert node("skin-switch")["name"] == "Top tabs"
+        capture("ref-original")
+        damage_skin()
+
+    import_copy(1)
+    with host():
+        check_reader(1)
+        assert node("skin-switch")["name"] == "Sidebar"
+        click("nav-board")
+        assert node("board-title")["name"] == "Article unavailable"
+        click("save-as")
+        assert node("shell-status")["name"] == "Source changed or missing. Reopen the article in Reader."
+        assert not query("picker-title") and not query("save-documents")
+        assert read_file(files[0]) == texts[0]
+        capture("ref-stale")
+        click("nav-reader")
+        click("collect")
+        assert node("board-count")["name"].endswith("·  2")
+        assert node("board-title")["name"] == title
+        save(1)
+        assert read_file(files[0]) == texts[0]
+        capture("ref-revised")
+
+    import_copy(0)
+    with host():
+        check_reader(0)
+        click("nav-board")
+        assert node("board-title")["name"] == "Article unavailable"
+        click("board-next")
+        assert node("board-title")["name"] == title
+        click("board-remove")
+        assert node("board-title")["name"] == "Article unavailable"
+        click("board-remove")
+        assert not query("board-title")
+        click("nav-files")
+        assert sorted(node("file-list")["name"].splitlines()) == sorted(r["file"] for r in saved)
+        for path, text in zip(files, texts):
+            assert read_file(path) == text
+        capture("ref-retained")
+    return {"receipts":saved, "same_title_and_link":True, "deduplicated":True,
+            "abandoned_picker":"cancelled", "invalid_skin":"default",
+            "stale_reference":"denied", "remaining_exports":2}

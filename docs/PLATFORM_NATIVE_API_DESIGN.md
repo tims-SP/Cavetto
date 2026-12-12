@@ -34,6 +34,8 @@ It works alongside—without replacing—the runtime's other bounded shared cont
 
 ## 3. Host API & Capability Registry model
 
+**Multi-application design requirement.** Resolve the calling App from trusted Runtime context before checking a grant. Partition grants, prompts, handles and revocation by subject or equivalent isolated storage. A selected shell receives no provider grants. See the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) for acceptance cases that remain to be verified.
+
 The execution host remains the source of truth for each capability's behavior, while the Rust `Capability Registry` and `Permission Engine` own registration, discovery, scope checking, and authorization state.
 
 ~~~text
@@ -114,7 +116,7 @@ This application-facing Capability & Permission subsystem does not replace or me
 
 An internal Capability grant enforces GPUI application policy, URL/path scopes, and audit admission. **It does not replace or imitate OS/browser authorization.**
 
-The native host/OS/browser remains responsible for OS-level prompting, one-time/limited grants, revocation, and entitlements. A Capability grant (`granted`) means the GPUI Runtime permits invoking the host backend; the OS may still deny or prompt at the OS boundary, and both states remain observable.
+The native host/OS/browser remains responsible for OS-level prompting, one-time/limited grants, revocation, and entitlements. A Capability grant (`granted`) means the Cavetto Runtime permits invoking the host backend; the OS may still deny or prompt at the OS boundary, and both states remain observable.
 
 ### 7.4 Lifecycle, background work, and cancellation boundary
 

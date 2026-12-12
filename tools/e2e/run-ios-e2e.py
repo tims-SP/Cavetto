@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 from PIL import Image, ImageStat
 
@@ -84,8 +85,6 @@ def package_ios_app(exe_path: Path, app_dir: Path, bundle_id: str, device: bool 
 
 
 def package_device_ipa(app_dir: Path, ipa_path: Path) -> Path:
-    import tempfile
-
     ipa_path = ipa_path.resolve()
     ipa_path.parent.mkdir(parents=True, exist_ok=True)
     if ipa_path.exists():
@@ -109,6 +108,7 @@ def run_framework(
     steps: int,
     out_dir: Path,
     suite_dir: Path,
+    engine: str,
 ) -> dict:
     port = free_port()
     token = "local-dev-token"
@@ -151,6 +151,8 @@ def run_framework(
             raise RuntimeError(f"cavetto-dev-host-ios ({framework}) failed readiness on iOS Simulator:\n{tail}")
 
         st = run_cli(cli_bin, endpoint, token, None, "status")
+        target = run_cli(cli_bin, endpoint, token, None, "debug", "targets")["data"]["targets"][0]
+        assert target["engine"] == engine, target
         db5 = st["data"]["storeHealth"]["db5_capability"]
         assert db5["backend"] == "mobile_sandbox_sqlite", f"Expected mobile_sandbox_sqlite DB5 on iOS, got {db5}"
 
@@ -191,8 +193,10 @@ def run_framework(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--framework", default="solid", choices=["solid", "uikit"])
+    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="hermes")
+    ap.add_argument("--framework", default="solid", choices=["solid", "uikit", "foundation"])
     ap.add_argument("--tls", action="store_true")
+    ap.add_argument("--ios-system", action="store_true", help="Use a new disposable iPhone and test background/resume")
     ap.add_argument("--profile", default="release", choices=["debug", "release"])
     ap.add_argument("--build-device-ipa", default=None, help="Also build aarch64-apple-ios TrollStore .ipa at this path")
     ap.add_argument("--steps", type=int, default=15)
@@ -201,6 +205,10 @@ def main() -> int:
     ap.add_argument("--out-dir", default="results/ios-e2e")
     ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
+    if args.ios_system and args.framework != "foundation":
+        ap.error("--ios-system requires --framework foundation")
+    if args.framework == "foundation" and (args.engine != "spidermonkey" or args.all or args.tls):
+        ap.error("Use --framework foundation with --engine spidermonkey on a fresh test simulator, without --all or --tls")
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -208,18 +216,18 @@ def main() -> int:
     suite_dir.mkdir(parents=True, exist_ok=True)
     cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
 
-    hbc_out = subprocess.check_output(
-        ["python3", "tools/build_mobile_hbc.py", "--out-dir", "target/dev-hbc"],
+    bundle_env = subprocess.check_output(
+        [sys.executable, "tools/build_mobile_hbc.py", "--out-dir", "target/dev-hbc", "--engine", args.engine],
         text=True,
     )
     build_env = os.environ.copy()
     build_env.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "16.0")
-    for line in hbc_out.splitlines():
+    for line in bundle_env.splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
             build_env[k.strip()] = v.strip()
 
-    def build_target_exe(target_triple: str) -> Path:
+    def build_target_exe(target_triple: str, source_override: str | None) -> Path:
         cargo_cmd = [
             "cargo",
             "build",
@@ -230,15 +238,21 @@ def main() -> int:
             "--target",
             target_triple,
         ]
+        if source_override:
+            cargo_cmd.extend(["--locked", "--config", source_override,
+                              "--no-default-features", "--features", "spidermonkey"])
         if args.profile == "release":
             cargo_cmd.append("--release")
         cargo_cmd.append("--message-format=json-render-diagnostics")
         msg_out = subprocess.check_output(cargo_cmd, env=build_env, text=True)
         found = None
+        mozjs_out = None
         for line in msg_out.splitlines():
             if not line.strip().startswith("{"):
                 continue
             ev = json.loads(line)
+            if ev.get("reason") == "build-script-executed" and "mozjs_sys" in ev["package_id"]:
+                mozjs_out = Path(ev["out_dir"])
             if (
                 ev.get("reason") == "compiler-artifact"
                 and ev.get("target", {}).get("name") == "cavetto-dev-host-ios"
@@ -246,27 +260,48 @@ def main() -> int:
             ):
                 found = Path(ev["executable"])
         assert found and found.is_file(), f"Failed locating compiled cavetto-dev-host-ios binary for {target_triple}"
+        if source_override:
+            if not mozjs_out:
+                raise RuntimeError("Missing mozjs_sys Cargo build script output")
+            ios_spidermonkey.verify_build(found, mozjs_out, target_triple,
+                                          out_dir / f"{target_triple}-build.json")
         return found
 
     bundle_id = "app.cavetto.devhost"
-    if args.build_device_ipa:
-        dev_exe = build_target_exe("aarch64-apple-ios")
-        dev_app_dir = Path("target/ios-dev-app-device/CavettoDevHost.app")
-        package_ios_app(dev_exe, dev_app_dir, bundle_id, device=True)
-        ipa_path = package_device_ipa(dev_app_dir, Path(args.build_device_ipa))
-        print(f"IOS_DEV_IPA_BUILT:{ipa_path}:bytes={ipa_path.stat().st_size}")
+    with tempfile.TemporaryDirectory(prefix="cavetto-ios-build-") as scratch:
+        source_override = None
+        if args.engine == "spidermonkey":
+            import ios_spidermonkey
+            source_override = ios_spidermonkey.prepare(Path(scratch))
+            build_env = ios_spidermonkey.target_environment(build_env)
+        if args.build_device_ipa:
+            dev_exe = build_target_exe("aarch64-apple-ios", source_override)
+            dev_app_dir = Path("target/ios-dev-app-device/CavettoDevHost.app")
+            package_ios_app(dev_exe, dev_app_dir, bundle_id, device=True)
+            ipa_path = package_device_ipa(dev_app_dir, Path(args.build_device_ipa))
+            print(f"IOS_DEV_IPA_BUILT:{ipa_path}:bytes={ipa_path.stat().st_size}")
 
-    exe_path = build_target_exe("aarch64-apple-ios-sim")
+        exe_path = build_target_exe("aarch64-apple-ios-sim", source_override)
     app_dir = Path("target/ios-dev-app/CavettoDevHost.app")
     package_ios_app(exe_path, app_dir, bundle_id, device=False)
 
+    if args.framework == "foundation":
+        from contextlib import nullcontext
+        from foundation_mobile import fresh_iphone
+        device = fresh_iphone() if args.ios_system else nullcontext(find_booted_or_available_iphone())
+        with device as udid:
+            subprocess.check_call(["xcrun", "simctl", "install", udid, str(app_dir)])
+            return subprocess.call([
+                sys.executable, "tools/e2e/run-foundation-cli.py", "--ios-udid", udid,
+                "--cli", cli_bin, "--motion", "--out", str(out_dir / "foundation"),
+                *(["--ios-system", "--task"] if args.ios_system else []),
+            ])
     udid = find_booted_or_available_iphone()
     subprocess.check_call(["xcrun", "simctl", "install", udid, str(app_dir)])
-
     frameworks = ("solid", "uikit") if args.all else (args.framework,)
     for fw in frameworks:
         rep = args.replays if fw == "solid" else 3
-        res = run_framework(udid, bundle_id, cli_bin, fw, args.tls, rep, args.steps, out_dir, suite_dir)
+        res = run_framework(udid, bundle_id, cli_bin, fw, args.tls, rep, args.steps, out_dir, suite_dir, args.engine)
         print("IOS_E2E_PASS:" + json.dumps(res))
     return 0
 

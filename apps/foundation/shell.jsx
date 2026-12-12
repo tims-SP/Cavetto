@@ -1,0 +1,35 @@
+import { start, Action } from "./app.jsx";
+import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
+
+function Destination(props) {
+  const active = () => props.selected === props.name;
+  return (
+    <column align="center" gap={4}>
+      <Action id={`nav-${props.name}`} primary={active()} onClick={() => props.request(props.name)}>
+        {props.children}
+      </Action>
+      <Animated id={`indicator-${props.name}`} prop="width" width={0} height={3}
+        radius={2} background="#278476" value={active() ? 34 : 0} duration={180} easing="ease_out" />
+    </column>
+  );
+}
+
+start({rail: false, selected: "reader"}, (state, request) => (
+  <column id="cavetto-shell" background="#F3F6F4" width="full" height="full" padding={16} gap={16}>
+    <row align="center" justify="between" gap={12}>
+      <label fontSize={23} color="#145E52" fontWeight="bold">Cavetto</label>
+      <Action id="skin-switch" onClick={() => request("switch_skin")}>
+        {state().rail ? "Top tabs" : "Sidebar"}
+      </Action>
+    </row>
+    <panel id="shell-layout" direction={state().rail ? "row" : "column"} gap={14}>
+      <panel id="shell-nav" flexShrink={0} direction={state().rail ? "column" : "row"} gap={6}>
+        <Destination name="reader" selected={state().selected} request={request}>Reader</Destination>
+        <Destination name="board" selected={state().selected} request={request}>Board</Destination>
+        <Destination name="files" selected={state().selected} request={request}>Files</Destination>
+      </panel>
+      <column id="app-surface" minWidth={0} flex={state().rail ? 1 : undefined} width={state().rail ? 0 : "full"} padding={20} gap={10} background="#FFFFFF" radius={12} />
+    </panel>
+    <label id="shell-status" fontSize={13} color="#30564F">{state().status || "Ready"}</label>
+  </column>
+));

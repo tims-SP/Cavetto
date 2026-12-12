@@ -159,11 +159,11 @@ class TestPrepareGpuiSource(unittest.TestCase):
         )
         self.assertEqual(
             pgs.resolve_patch_ids(manifest, ["base"]),
-            ["compositor"],
+            ["segmenter", "compositor"],
         )
         self.assertEqual(
             pgs.resolve_patch_ids(manifest, ["all-runtime"]),
-            ["compositor", "android", "macos-ci"],
+            ["segmenter", "compositor", "android", "macos-ci"],
         )
 
     def test_rejects_wrong_commit_sha(self):
@@ -234,6 +234,18 @@ class TestPrepareGpuiSource(unittest.TestCase):
                 repo_root=REPO_ROOT,
             )
             self.assertTrue(res3["verify_only"])
+
+    def test_segmenter_source_pin(self):
+        import patch_zed_segmenter as segmenter
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Cargo.toml"
+            path.write_text(segmenter.ORIGINAL + ' default-features = false }')
+            segmenter.patch(path)
+            segmenter.patch(path)
+            self.assertEqual(path.read_text(), segmenter.PINNED + ' default-features = false }')
+            path.write_text("unknown dependency")
+            with self.assertRaises(RuntimeError):
+                segmenter.patch(path)
 
     def test_compositor_postcondition_and_marker_idempotence(self):
         import patch_zed_compositor as pzc

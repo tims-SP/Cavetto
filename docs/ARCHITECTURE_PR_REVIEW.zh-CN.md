@@ -1,5 +1,7 @@
 # Cavetto 架构核查与 PR 评审记录
 
+> 以下为 [#49](https://github.com/tims-SP/Cavetto/pull/49) 对应的历史评审。以 #48 为主线实现的代码、运行方式和逐项验收进度见[本体运行与验收](CORE_VERIFICATION.zh-CN.md)。
+
 **核查快照**　2026-12-12 UTC · [main 09101cb](https://github.com/tims-SP/Cavetto/commit/09101cb373805296a5c1703001e9eceed81394f0) · PR #1–48。主干有 620 条可达提交、394 个跟踪文件。[与上一提交 caa65ac 对比](https://github.com/tims-SP/Cavetto/compare/caa65ac486a665d41239f23844fe1918a46da97d...09101cb373805296a5c1703001e9eceed81394f0) 仅新增架构可演进原则，未修改业务代码。本文的验证范围是仓库结构、变更、文档和协议，未重跑六平台运行或硬件性能测试。
 
 [返回架构流程与迭代指南](ARCHITECTURE_MAP.zh-CN.md) · [完整 PR 索引](#完整-pr-索引)

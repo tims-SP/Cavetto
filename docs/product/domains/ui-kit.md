@@ -6,7 +6,7 @@
 
 Owns the in-repository GPUI-native component system adapted from shadcn/ui: upstream reference provenance, Design Tokens, Themes, Style Recipes, component contracts, framework component implementations, component tests, and registry/distribution metadata.
 
-The domain consumes GPUI Host capabilities. It does not own a second rendering runtime.
+The domain consumes Host capabilities implemented by GPUI today. It does not own a second rendering runtime or require another backend implementation. See [UI Backend Architecture](../../UI_BACKEND_ARCHITECTURE.md).
 
 ## 2. Explicit Non-Goals
 

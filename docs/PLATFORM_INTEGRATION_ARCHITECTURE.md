@@ -75,6 +75,8 @@ The shared core standardizes provider discovery, feature declarations, state and
 
 The diagram shows logical responsibilities, not a requirement to create one Crate for every box. Existing crates remain the implementation owners where their responsibilities already match these boundaries.
 
+UI backend selection is a separate architectural concern from platform/provider selection. A UI Host may reuse toolkit-native window/input/rendering facilities and existing Providers, with one explicit owner per responsibility. UI backend identity, graphics path and actual device/OS availability are distinct from permission authorization. The [UI Backend Architecture](UI_BACKEND_ARCHITECTURE.md) reserves this distinction without adding a second platform abstraction, provider system or current backend.
+
 ### 2.1 Four distinct planes
 
 | Plane | Responsibility | Primary owner |
@@ -259,6 +261,8 @@ Every published observation includes, as appropriate:
 Do not compare monotonic timestamps from unrelated clock domains without an explicit conversion basis. Sensitive payload values should not be copied into logs or Evidence by default; record metadata and redacted summaries unless the owning contract explicitly permits more.
 
 ## 6. Platform Environment Service
+
+The [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) consumes environment changes through ordinary application APIs. Platform providers report facts and supported input. The selected home owns the layout and navigation response.
 
 ### 6.1 Responsibility
 

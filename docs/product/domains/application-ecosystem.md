@@ -1,6 +1,6 @@
 # DOM-ECO — In-Program Application Ecosystem
 
-- **Status:** Current proposal / deferred implementation scope: first-party reusable capabilities and bounded Surface/Operation contracts first; untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
+- **Status:** Development has started on [FTR-ECO-001](../features/FTR-ECO-001-article-save.md) for trusted built-in applications and [FTR-ECO-002](../features/FTR-ECO-002-signed-install.md) for signed updates and recovery. Wider ecosystem proposals remain separate. Untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - **Technical architecture:** [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
@@ -8,7 +8,9 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the logical application ecosystem hosted inside one GPUI Runtime Program.
+Owns the logical application ecosystem hosted inside one Cavetto Runtime Program (GPUI UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../UI_BACKEND_ARCHITECTURE.md).
+
+The [Shell and Skin proposal](../../APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in DOM-CAP and input routing remains in DOM-INP.
 
 The domain covers:
 - Application, Publisher, Package, Package Source, Package Release, Installation, and Application Instance identity;
@@ -67,7 +69,7 @@ Feature IDs will be assigned only after each behavior has an independent scope a
 
 - Provider-owned Operations and interactive Surfaces.
 - Embeddable Components and independent logical UI roots.
-- Surface lifecycle and GPUI Host composition.
+- Surface lifecycle and active Host composition (GPUI today).
 - Composition Blueprint and AI-assisted temporary/saved compositions.
 
 ## 4. Authoritative References
@@ -76,7 +78,7 @@ Feature IDs will be assigned only after each behavior has an independent scope a
 - [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 - [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
 - [Host-first Platform API & Capability Authorization](../../PLATFORM_NATIVE_API_DESIGN.md)
-- [Cavetto GPUI Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
+- [Cavetto Framework Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
 - [Cavetto UI Kit Architecture](../../ui-kit/README.md)
 - [Development Runtime Design](../../DEV_RUNTIME_DESIGN.md)
 

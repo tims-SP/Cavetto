@@ -1,0 +1,356 @@
+{
+  "date_utc": "2026-12-12",
+  "base": "caa65ac486a665d41239f23844fe1918a46da97d",
+  "architecture_pr": 48,
+  "architecture_head": "c45495a",
+  "scope": "k07-local",
+  "build": "local worktree, release JS, development Hosts, debug mobile sources",
+  "engine": "JavaScript-C153.9.0",
+  "hardware_presentation_ms": null,
+  "limitations": [
+    "Software rendering",
+    "No device acceptance",
+    "No hardware present measurement",
+    "One in-memory save snapshot per Workspace",
+    "No replay or remote cancellation"
+  ],
+  "targets": {
+    "native": {
+      "platform": "desktop",
+      "os": "linux",
+      "task_watch": {
+        "waiting": {
+          "id": 1,
+          "revision": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "totalBytes": 1174
+        },
+        "reattached": {
+          "id": 1,
+          "revision": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "totalBytes": 1174
+        },
+        "cancelled": {
+          "id": 1,
+          "revision": 3,
+          "phase": "finished",
+          "preparedBytes": 0,
+          "totalBytes": 1174
+        },
+        "retry": {
+          "id": 2,
+          "revision": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "totalBytes": 1174
+        },
+        "finished": {
+          "id": 2,
+          "revision": 6,
+          "phase": "finished",
+          "preparedBytes": 1174,
+          "totalBytes": 1174
+        }
+      },
+      "save_recovery": [
+        "recovered",
+        "unknown",
+        "conflict"
+      ],
+      "blank_captures": {},
+      "inputs": 35,
+      "screenshots": 12,
+      "storage": "private-directory",
+      "browser_version": null,
+      "observed_boot_ms": [],
+      "first_frame_versions": [
+        1,
+        1,
+        2,
+        1,
+        2
+      ]
+    },
+    "web-chromium": {
+      "platform": "web",
+      "os": "linux",
+      "task_watch": {
+        "waiting": {
+          "id": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "reattached": {
+          "id": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "cancelled": {
+          "id": 1,
+          "phase": "finished",
+          "preparedBytes": 0,
+          "revision": 3,
+          "totalBytes": 1174
+        },
+        "retry": {
+          "id": 2,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "finished": {
+          "id": 2,
+          "phase": "finished",
+          "preparedBytes": 1174,
+          "revision": 5,
+          "totalBytes": 1174
+        }
+      },
+      "save_recovery": [
+        "recovered",
+        "unknown",
+        "conflict"
+      ],
+      "blank_captures": {},
+      "inputs": 35,
+      "screenshots": 12,
+      "storage": "OPFS",
+      "browser_version": "156.0.8078.79",
+      "observed_boot_ms": [
+        17088,
+        11316,
+        12310,
+        11896,
+        10707
+      ],
+      "first_frame_versions": [
+        1,
+        1,
+        2,
+        1,
+        2
+      ]
+    },
+    "web-firefox": {
+      "platform": "web",
+      "os": "linux",
+      "task_watch": {
+        "waiting": {
+          "id": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "reattached": {
+          "id": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "cancelled": {
+          "id": 1,
+          "phase": "finished",
+          "preparedBytes": 0,
+          "revision": 3,
+          "totalBytes": 1174
+        },
+        "retry": {
+          "id": 2,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "finished": {
+          "id": 2,
+          "phase": "finished",
+          "preparedBytes": 1174,
+          "revision": 5,
+          "totalBytes": 1174
+        }
+      },
+      "save_recovery": [
+        "recovered",
+        "unknown",
+        "conflict"
+      ],
+      "blank_captures": {},
+      "inputs": 35,
+      "screenshots": 12,
+      "storage": "OPFS",
+      "browser_version": "153.0",
+      "observed_boot_ms": [
+        19823,
+        17479,
+        17413,
+        16899,
+        16156
+      ],
+      "first_frame_versions": [
+        1,
+        1,
+        2,
+        1,
+        2
+      ]
+    },
+    "web-webkit": {
+      "platform": "web",
+      "os": "linux",
+      "task_watch": {
+        "waiting": {
+          "id": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "reattached": {
+          "id": 1,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "cancelled": {
+          "id": 1,
+          "phase": "finished",
+          "preparedBytes": 0,
+          "revision": 3,
+          "totalBytes": 1174
+        },
+        "retry": {
+          "id": 2,
+          "phase": "waiting",
+          "preparedBytes": 0,
+          "revision": 1,
+          "totalBytes": 1174
+        },
+        "finished": {
+          "id": 2,
+          "phase": "finished",
+          "preparedBytes": 1174,
+          "revision": 5,
+          "totalBytes": 1174
+        }
+      },
+      "save_recovery": [
+        "recovered",
+        "unknown",
+        "conflict"
+      ],
+      "blank_captures": {},
+      "inputs": 35,
+      "screenshots": 12,
+      "storage": "IndexedDB",
+      "browser_version": "26.5",
+      "observed_boot_ms": [
+        36513,
+        29380,
+        33688,
+        40122,
+        27479
+      ],
+      "first_frame_versions": [
+        1,
+        1,
+        2,
+        1,
+        2
+      ]
+    }
+  },
+  "receipt": {
+    "bytes": 1174,
+    "file": "Documents/article-257fee929404f991.txt",
+    "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+    "status": "saved"
+  },
+  "android_packages": {
+    "arm64-v8a": {
+      "apk": "Cavetto-arm64-dev.apk",
+      "abis": [
+        "arm64-v8a"
+      ],
+      "app_src_sha256": {
+        "shell": "b6427a8a1f6e359ec48d3d528907826ced3821bb0cd5e986e2cf8c3c284700c6",
+        "feed-reader": "9a6d943caa3263f8df8fb546006b371ed450a3c5724342f02cbd1b4ea3f7c203",
+        "staging-board": "2ac85a5eb007719922d82c22352519aeb18a3a6842cc627d88bda1f309106da1",
+        "file-manager": "68a0cca3d88ee5f2cf9cbe79dd2f4e2298b17e4bd86b6a61702882f53808e0ad"
+      },
+      "v3_signature": true,
+      "page_alignment_kib": 16,
+      "new_matrix": true,
+      "last_save_journal": true,
+      "android_ui_tested": false,
+      "embedded_source_ranges": {
+        "shell": [
+          7551744,
+          1807157
+        ],
+        "feed-reader": [
+          9361260,
+          1753628
+        ],
+        "staging-board": [
+          11117255,
+          1754498
+        ],
+        "file-manager": [
+          12874116,
+          1761208
+        ]
+      }
+    },
+    "x86_64": {
+      "apk": "Cavetto-x86_64-dev.apk",
+      "abis": [
+        "x86_64"
+      ],
+      "app_src_sha256": {
+        "shell": "b6427a8a1f6e359ec48d3d528907826ced3821bb0cd5e986e2cf8c3c284700c6",
+        "feed-reader": "9a6d943caa3263f8df8fb546006b371ed450a3c5724342f02cbd1b4ea3f7c203",
+        "staging-board": "2ac85a5eb007719922d82c22352519aeb18a3a6842cc627d88bda1f309106da1",
+        "file-manager": "68a0cca3d88ee5f2cf9cbe79dd2f4e2298b17e4bd86b6a61702882f53808e0ad"
+      },
+      "v3_signature": true,
+      "page_alignment_kib": 16,
+      "new_matrix": true,
+      "last_save_journal": true,
+      "android_ui_tested": false,
+      "embedded_source_ranges": {
+        "shell": [
+          7585115,
+          1807157
+        ],
+        "feed-reader": [
+          9394631,
+          1753628
+        ],
+        "staging-board": [
+          11150626,
+          1754498
+        ],
+        "file-manager": [
+          12907487,
+          1761208
+        ]
+      }
+    }
+  },
+  "downloads": {
+    "Cavetto-Linux-x86_64-dev.tar.gz": "29c20a00dba6057cc49850a34dc9aa5cc5ab96de1747982eeda072d4234c1732",
+    "Cavetto-arm64-dev.apk": "118b5682ec7cc5dfd68b3595a512f35d708c2f86049f8e8d5f02f1dfa911dba8",
+    "Cavetto-x86_64-dev.apk": "d27dabe39c9450ded446164fdafbe2961ab9ee78067fee2028f8ebca601d8c2a"
+  }
+}

@@ -1,12 +1,41 @@
-# Cavetto — Cross-Platform Hermes + GPUI Runtime & DevTools
+# Cavetto — Cross-Platform Runtime, GPUI & DevTools
 
 Project direction and engineering entry point: [AGENTS.md](AGENTS.md). Current product decisions, implementation and verification: [product catalog](docs/product/catalog.json).
 
-Cavetto aligns official GPUI targets onto Zed `v1.30.2` with a SolidJS 2.0 single-framework UI runtime (`@solidjs/universal` + `@solidjs/babel-plugin`), runs native Hermes via `cavetto-hermes-sys` / `cavetto-hermes-bridge` and browser Hermes in WASM, uses typed `Mutation` enum with transactional batch rollback (`crates/cavetto-scene-mutation`), integrates official Zed `gpui_ios` and `crates/cavetto-gpui-android-backend`, builds Release OS × CPU architecture packages across all six platforms via unified CI workflows (`.github/workflows/cavetto-cross-platform-runtime.yml`, `.github/workflows/cavetto-performance-suite.yml`), and enforces acceptance gates (`tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_standard_baseline.py`, `tools/collect_perf_baseline.py`).
+[Cavetto Core](docs/CAVETTO_CORE_ARCHITECTURE.md) development follows PR #48 with [SpiderMonkey](docs/SPIDERMONKEY_RUNTIME_DESIGN.md) as the target engine. See the [integration notes, runnable checks and remaining gates](docs/CORE_VERIFICATION.zh-CN.md). Run `npm ci && npm run test:core` to exercise two application instances without GPUI or Hermes.
+
+The packaged baseline aligns official GPUI targets onto Zed `v1.30.2` with a SolidJS 2.0 single-framework UI runtime (`@solidjs/universal` + `@solidjs/babel-plugin`), runs native Hermes via `cavetto-hermes-sys` / `cavetto-hermes-bridge` and browser Hermes in WASM, uses typed `Mutation` enum with transactional batch rollback (`crates/cavetto-scene-mutation`), integrates official Zed `gpui_ios` and `crates/cavetto-gpui-android-backend`, builds Release OS × CPU architecture packages across all six platforms via unified CI workflows (`.github/workflows/cavetto-cross-platform-runtime.yml`, `.github/workflows/cavetto-performance-suite.yml`), and enforces acceptance gates (`tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_standard_baseline.py`, `tools/collect_perf_baseline.py`).
 
 [Cavetto 架构流程与迭代指南](docs/ARCHITECTURE_MAP.zh-CN.md) · Mermaid flows for the runtime, platform boundaries, proposals and PR review (中文).
 
-## Current implemented scope
+## Run the SpiderMonkey development build
+
+With Rust, Node and the [platform prerequisites](docs/DEVELOPMENT_WORKFLOWS.md) installed, run the following from the project root.
+
+```sh
+npm ci
+npm run dev
+# Or supply a local RSS or Atom document
+npm run dev:core -- --feed /path/to/feed.xml
+```
+
+The desktop build opens Reader, Board and Files in a shared window. The sample feed lives in [apps/foundation/welcome.xml](apps/foundation/welcome.xml). Saved files are under `.cavetto/core/apps/foundation/{Documents,Archive}` by default. Use `--data-dir` to choose a different library. Use `target/debug/cavetto-dev --ready-file .cavetto/runtime-ready.json debug targets` to check the running engine. The [Web Worker, mobile build and acceptance guide](docs/CORE_VERIFICATION.zh-CN.md) lists the current coverage and prerequisites.
+
+The local Dev CLI can also [sign, install and restore a coordinated release](docs/product/features/FTR-ECO-002-signed-install.md). Run `python3 tools/e2e/run-foundation-cli.py --signed` after building the SpiderMonkey Host and Dev CLI to exercise the update and recovery flow.
+
+### Browser development
+
+Prepare GPUI as above, install `wasm-bindgen-cli 0.2.130` and WASI SDK 35, and use a cross-origin isolated local page. The preview command serves the required headers. The browser runs GPUI for drawing and four independent SpiderMonkey WASI Workers for the application set.
+
+```sh
+rustup target add wasm32-unknown-unknown wasm32-wasip1
+python3 tools/prepare_gpui_source.py --fetch --profile android
+WASI_SDK_PATH=/path/to/wasi-sdk npm run dev:core:web -- --feed=/path/to/feed.xml
+```
+
+Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
+
+## Packaged baseline
 
 - **Framework**: SolidJS 2.0.5 universal renderer ([`apps/solid`](apps/solid), [`renderers/solid.js`](renderers/solid.js)) and the 81-component Solid Cavetto UI Kit, compiled to HBC (`v99`) from `HEAD` on every CI run (see [`docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md`](docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md); historical multi-framework benchmark evidence is preserved in `benchmarks/results/`).
 - **Native & Web Hermes**: `expo/ibex` (`24cd0ae8cdd20106bed04cd3a4a2378d1dd81995` v5 + `hermes-vanilla-d412d3bd8512-v7` for Android `x86_64`, upstream Hermes `d412d3bd851278712c20cca25d094e32641a0465`) using `cavetto-hermes-sys` natively and Emscripten WASM in Chromium.

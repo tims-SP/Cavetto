@@ -1,18 +1,20 @@
-# Cavetto GPUI Host Contract
+# Cavetto Framework Host Contract — GPUI Implementation
 
 > **Runtime transition:** [SpiderMonkey target architecture](SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
 
-- **Status:** Proposed v0.1 contract for implementation planning
-- **Authority:** Subordinate to DEVTOOLS_ARCHITECTURE.md
+- **Status:** Accepted v0.1 contract; concrete capability status belongs to the product catalog.
+- **Authority:** [Runtime architecture](DEVTOOLS_ARCHITECTURE.md); long-term backend boundary in [UI Backend Architecture](UI_BACKEND_ARCHITECTURE.md). This contract owns the concrete retained Scene/Host behavior.
 - **Consumers:** Current application renderer (see [DOM-FRM](product/domains/framework-runtime.md)); Rust Cavetto GPUI Host Renderer; Agent semantic projection
 - **Purpose:** Define the common retained UI model that the supported application renderer can render through the Host
+
+This specification defines the portable semantic meaning and its current GPUI mapping together. GPUI-specific element types, layout and OS integration describe the sole supported implementation, not a permanent requirement for every future UI backend. No new adapter interfaces or changes to current wire semantics follow solely from the reservation.
 
 ## 1. Contract principles
 
 1. The Scene is a project-owned retained UI model, not a browser DOM.
 2. Frameworks retain their own component, reactive, lifecycle and event semantics.
 3. Adapters translate framework renderer operations into Scene mutations.
-4. Rust renders committed Scene revisions through GPUI. It must not render a hand-picked benchmark summary.
+4. The selected Host renders committed Scene revisions through its actual UI execution path (GPUI today). It must not render a hand-picked benchmark summary.
 5. The Host Contract describes supported UI primitives and properties. It does not promise full HTML/CSS compatibility.
 6. The application renderer uses the same shared Scene and Host Renderer.
 7. Agent-facing identity and semantics are explicit; internal numeric node IDs are implementation details.
@@ -105,7 +107,7 @@ Initial layout properties:
 | overflow | visible, hidden, scroll |
 | clip | boolean |
 
-Length parsing must be explicit and limited to the Host Contract. Initial numeric values are GPUI logical pixels. Unsupported units are diagnostics, not silently reinterpreted values.
+Length parsing must be explicit and limited to the Host Contract. Initial numeric values are Cavetto logical pixels, mapped to GPUI logical pixels by the current Host. Unsupported units are diagnostics, not silently reinterpreted values.
 
 ### 4.3 Visual properties
 
@@ -152,6 +154,8 @@ Each successful commit increments a monotonic Scene revision. The Host Renderer 
 The current mutation protocol has only an event-enabled boolean. The implementation must extend it carefully to represent event registration lifecycle and avoid stale callbacks after listener removal or node disposal. The exact wire encoding is an implementation decision, but it must be versioned and tested.
 
 ## 6. Event contract
+
+**Proposed multi-root extension.** For the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md), qualify local node IDs by live root when dispatch crosses Scene boundaries. Route capture, focus and events to the owning instance and invalidate stale targets on detach. Single-Scene tests do not establish this behavior.
 
 ### 6.1 Event sources
 
@@ -219,7 +223,7 @@ The Host Renderer must not:
 
 ## 8. Geometry and coordinate model
 
-Agent-facing bounds use window-logical coordinates, with origin at the GPUI content area's top-left. The observation includes scale factor and window dimensions.
+Agent-facing bounds use window-logical coordinates, with origin at the Window content area's top-left (GPUI content area today). The observation includes scale factor and window dimensions.
 
 Every geometry result includes:
 - Scene revision;
@@ -291,7 +295,7 @@ P0 locks the following directional resolutions (leaving exact internal Rust stru
 - **Extended Intermediate Node & Mutation primitives (for the application renderer and Cavetto UI Kit):** Extend `Scene` / `Mutation` cleanly from the start to support:
   1. **Semantic Overlay / Portal & Exit Retention:** `overlay_scope` / `anchor_ref` presentation intent (escaping parent `clip` without exposing raw browser `z-index`), plus visual exit retention so logically removed nodes can complete exit animations as render-only snapshots without firing stale framework callbacks;
   2. **Typed `StyleRecipe` / `ThemeTokens` & Host Interaction States:** support state-specific recipe maps (`normal` / `hover` / `pressed` / `focused` / `disabled`) resolved inside GPUI without per-hover JSI round trips or a browser CSS/Tailwind runtime;
-  3. **Independent Animation Track commands:** drive GPUI animations via typed track commands without emitting per-frame `Scene` mutations;
+  3. **Independent Animation Track commands:** drive the shared Motion Runtime via typed track commands; apply effective values in GPUI without emitting per-frame `Scene` mutations (see [Motion architecture](MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md));
   4. **`CustomPaint` / Native `Surface` node:** host canvas/chart painting (`FTR-UIK-006`) and opaque native hardware media/camera preview textures (`CAP2`) without serializing pixel frames over JS/JSON;
   5. **Windowed `VirtualList`:** promote windowed/virtualized list rendering (GPUI `UniformList` or windowed viewport) alongside standard `list` so `Data Table` and large lists scale without breaking 1,000-row keyed reorder conformance.
 - **Event model & listener lifecycle:** Use **Target + Bubble** dispatch (with `Capture` phase reserved in the protocol enum, `stopPropagation` / `preventDefault`, and pointer capture for Slider/Resizable). Upgrade `Mutation::Event` to carry versioned listener/generation metadata so unmounted nodes and replaced closures never fire stale callbacks. React commit-phase buffering and Vue `<Teleport>`/`patchProp` differences are absorbed in their JS adapters with zero framework branches in Rust.

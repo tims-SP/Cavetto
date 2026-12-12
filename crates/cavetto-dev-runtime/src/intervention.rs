@@ -158,7 +158,7 @@ impl TargetCapabilityInventory {
                 CapabilitySupportEntry {
                     capability: "fresh_vm_replay".into(),
                     supported: replay_supported,
-                    notes: "Isolated fresh Hermes SceneRuntime replay & divergence inspection".into(),
+                    notes: "Isolated fresh SceneRuntime replay & divergence inspection".into(),
                 },
                 CapabilitySupportEntry {
                     capability: "test_run_step".into(),

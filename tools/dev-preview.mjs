@@ -10,12 +10,20 @@ import fs from "node:fs";
 import path from "node:path";
 
 const args = process.argv.slice(2);
-const target = args.find((a) => a.startsWith("--target="))?.split("=")[1] || "uikit-showcase";
+const spiderMonkey = args.includes("--spidermonkey");
+const target = args.find(a => a.startsWith("--target="))?.slice(9) || (spiderMonkey ? "shell" : "uikit-showcase");
+const foundation = spiderMonkey && target === "shell";
+const feed = args.find(a => a.startsWith("--feed="))?.slice(7) || "apps/foundation/welcome.xml";
+const installation = args.find(a => a.startsWith("--installation="))?.slice("--installation=".length);
+const publisher = args.find(a => a.startsWith("--publisher-key="))?.slice("--publisher-key=".length);
+if (args.some(a => /^--(installation|publisher-key)(=|$)/.test(a)) && (!foundation || !installation || !publisher)) {
+  throw Error("Use --installation=DIR and --publisher-key=FILE together with the SpiderMonkey Foundation target");
+}
 const rebuildWasm = args.includes("--rebuild-wasm");
-const noWatch = args.includes("--no-watch");
+const noWatch = !!installation || args.includes("--no-watch");
 const tls = args.includes("--tls");
-const framework = "solid";
-const bundlePath = `dist/${target}.debug.js`;
+const framework = foundation ? "foundation" : "solid";
+const bundlePath = installation ? "dist/shell.js" : `dist/${target}.debug.js`;
 const readyFile = path.resolve(".cavetto/runtime-ready.json");
 
 function runOrFail(cmd, cmdArgs, extraEnv = {}) {
@@ -46,7 +54,9 @@ if (rebuildWasm || !fs.existsSync("pkg/cavetto_gpui_web_host_bg.wasm")) {
 
 const hermesWasmDir = "target/hermes-wasm-debug";
 const rebuildHermesWasm = args.includes("--rebuild-hermes-wasm");
-if (
+if (spiderMonkey) {
+  runOrFail("bash", ["tools/build-core-web.sh"]);
+} else if (
   rebuildHermesWasm ||
   !fs.existsSync(path.join(hermesWasmDir, "hermes.wasm")) ||
   !fs.existsSync(path.join(hermesWasmDir, "hermes.js"))
@@ -62,23 +72,22 @@ if (
   ]);
 }
 
-// 2. Ensure debug JS bundles exist (compiled to debug HBC v99 on serve)
-console.log(`[Cavetto Web Preview] Building debug JS bundles (primary: ${target})...`);
-runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
+// 2. Ensure debug JS bundles and source manifests exist
+if (!installation) {
+  console.log(`[Cavetto Web Preview] Building debug JS bundles (primary: ${target})...`);
+  runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
+}
 
 // 3. Ensure `cavetto-web-bridge` & `cavetto-dev` binaries exist
-const bridgeBin = fs.existsSync("target/release/cavetto-web-bridge")
-  ? "target/release/cavetto-web-bridge"
-  : "target/debug/cavetto-web-bridge";
-const cliBin = fs.existsSync("target/release/cavetto-dev")
-  ? "target/release/cavetto-dev"
-  : "target/debug/cavetto-dev";
-
-if (!fs.existsSync(bridgeBin) || !fs.existsSync(cliBin)) {
-  console.log("[Cavetto Web Preview] Building cavetto-web-bridge and cavetto-dev...");
-  runOrFail("cargo", ["build", "-p", "cavetto-dev-host", "--bin", "cavetto-web-bridge"], buildEnv);
-  runOrFail("cargo", ["build", "-p", "cavetto-dev-cli"], buildEnv);
-}
+// Cargo checks the selected features even when a binary of the same name
+// already exists from a different engine build.
+const buildDir = path.join(process.env.CARGO_TARGET_DIR || "target", "debug");
+const ext = process.platform === "win32" ? ".exe" : "";
+const bridgeBin = path.join(buildDir, "cavetto-web-bridge" + ext);
+const cliBin = path.join(buildDir, "cavetto-dev" + ext);
+const engineFlags = spiderMonkey ? ["--no-default-features", "--features", "spidermonkey"] : [];
+runOrFail("cargo", ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-web-bridge", ...engineFlags], buildEnv);
+runOrFail("cargo", ["build", "--locked", "-p", "cavetto-dev-cli"], buildEnv);
 
 fs.mkdirSync(path.dirname(readyFile), { recursive: true });
 const bridgeArgs = [
@@ -86,8 +95,9 @@ const bridgeArgs = [
   bundlePath,
   "--framework",
   framework,
-  "--hermes-wasm-dir",
-  hermesWasmDir,
+  ...(spiderMonkey ? [] : ["--hermes-wasm-dir", hermesWasmDir]),
+  ...(foundation ? ["--feed", feed, "--web-listen", "127.0.0.1:8788"] : []),
+  ...(installation ? ["--installation", installation, "--publisher-key", publisher] : []),
   "--ready-file",
   readyFile,
 ];
@@ -106,7 +116,7 @@ bridgeProc.stdout.on("data", (chunk) => {
       console.log("");
       console.log("=== Cavetto Web Preview Ready ===");
       console.log(`Preview URL  : ${readyInfo.web_url}`);
-      console.log(`Engine       : Hermes WASM Worker (HBC v99, Debugger=${readyInfo.hermes_debug_available})`);
+      console.log(spiderMonkey ? "SpiderMonkey WASI Worker" : `Hermes WASM Worker (HBC v99, Debugger=${readyInfo.hermes_debug_available})`);
       console.log(`RPC Endpoint : ${readyInfo.rpc_endpoint}`);
       console.log(`Ready File   : ${readyFile}`);
       console.log(`CLI Examples :`);

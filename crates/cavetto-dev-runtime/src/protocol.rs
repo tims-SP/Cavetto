@@ -256,6 +256,9 @@ pub trait HostDriver: Send + Sync {
     fn poll_recording_events(&self) -> Vec<Value> {
         Vec::new()
     }
+    fn replay_supported(&self) -> bool {
+        false
+    }
     fn open_replay_target(
         &self,
         _manifest: &Value,

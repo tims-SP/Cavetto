@@ -13,14 +13,14 @@ This document defines how Cavetto will continue consuming Zed GPUI and selective
 
 ## 1. Objective
 
-Maintain one reproducible GPUI implementation baseline while allowing Cavetto to adopt narrowly scoped rendering capabilities from upstream research projects.
+Maintain one reproducible GPUI implementation baseline while allowing Cavetto to adopt narrowly scoped rendering capabilities from upstream research projects. This is the source policy for the current sole UI backend, not a permanent restriction on Cavetto Runtime. The [UI backend architecture](UI_BACKEND_ARCHITECTURE.md) only reserves future backend choice; this GPUI pin, patch flow and acceptance remain unchanged.
 
 The target outcome is:
 
 1. Zed GPUI remains the only GPUI implementation compiled by the Cavetto workspace.
 2. Cavetto-owned changes to the pinned source are explicit, ordered, reviewable, repeatable, and verified.
 3. GPUI-CE and Sonora are treated as source-level references. Their useful designs or code may be transplanted selectively after dependency, licensing, backend, and test audits.
-4. The resulting renderer exposes one backend-neutral semantic contract across Linux, Windows, macOS, Web, iOS, and Android.
+4. The resulting GPUI renderer exposes consistent Cavetto semantics across its supported Linux, Windows, macOS, Web, iOS, and Android paths. These are platform/graphics paths within GPUI, not separate Cavetto UI backend implementations.
 5. Layer compositing, 2D subtree transforms, content blur, and backdrop blur are implemented on shared rendering foundations rather than as isolated component-specific hacks.
 6. Existing Host Renderer, Scene, Motion, input, and six-platform acceptance baselines remain intact unless a separately reviewed change proves an existing contract insufficient.
 

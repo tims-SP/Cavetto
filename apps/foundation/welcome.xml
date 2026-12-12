@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Cavetto Library</title>
+    <item>
+      <title>Save a story for later</title>
+      <description>Select Add to board to keep a reference to this article. Open Save as to choose Documents or Archive. Cavetto checks the saved file and leaves existing files untouched.</description>
+    </item>
+    <item>
+      <title>Bring your own reading list</title>
+      <description>Open Cavetto with a local RSS or Atom file using the --feed option. Switch between top tabs and the sidebar as you read. Your saved files and board stay in your library folder.</description>
+    </item>
+  </channel>
+</rss>

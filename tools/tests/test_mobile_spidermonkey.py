@@ -1,0 +1,238 @@
+import hashlib
+import json
+import os
+import shutil
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools.build_mobile_hbc import build_all
+
+
+class MobileSourceTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        cwd = Path.cwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(base)
+        self.feed = base / "feed.xml"
+        self.feed.write_text("<feed/>")
+        env = patch.dict(os.environ, CAVETTO_DEV_FEED_XML=str(self.feed))
+        env.start()
+        self.addCleanup(env.stop)
+        Path("dist").mkdir()
+        for app in ("shell", "feed-reader", "file-manager", "staging-board",
+                    "settings-solid", "uikit-showcase"):
+            source = Path(f"dist/{app}.debug.js")
+            source.write_text(f"// {app}")
+            manifest = {"artifact_id": app + ":debug",
+                        "artifact_digest": hashlib.sha256(source.read_bytes()).hexdigest()}
+            Path(str(source) + ".manifest.json").write_text(json.dumps(manifest))
+
+    def test_mobile_sources_are_complete_without_a_bytecode_compiler(self):
+        with patch("subprocess.check_call") as compiler:
+            result = build_all(Path("build"), engine="spidermonkey")
+            compiler.assert_not_called()
+        self.assertEqual(len(result), 13)
+        self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed)
+        for package in ("SOLID", "UIKIT", "SHELL", "READER", "FILES", "BOARD"):
+            for suffix in ("JS", "MANIFEST"):
+                path = Path(result[f"CAVETTO_DEV_{package}_{suffix}"])
+                self.assertTrue(path.is_absolute() and path.is_file())
+
+    def test_mobile_sources_reject_modified_provider(self):
+        Path("dist/file-manager.debug.js").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            build_all(Path("build"), engine="spidermonkey")
+
+
+class AndroidSystemFlowTest(unittest.TestCase):
+    def test_uses_active_density_and_node_center(self):
+        from tools.e2e.foundation_mobile import tap_point
+        bounds = {"x":10, "y":120, "width":48, "height":32}
+        self.assertEqual(tap_point(bounds, "Physical density: 320\nOverride density: 240\n"), (51,204))
+        self.assertEqual(tap_point(bounds, "Physical density: 120"), (34,136))
+        with self.assertRaises(ValueError):
+            tap_point(bounds, "")
+        with self.assertRaises(ValueError):
+            tap_point(dict(bounds,x=-20), "Physical density: 480")
+
+    def test_only_restore_known_rotation_states(self):
+        from tools.e2e.foundation_mobile import rotation_state
+        self.assertEqual(rotation_state("free\n"), ["free"])
+        self.assertEqual(rotation_state("lock 0\r\n"), ["lock", "0"])
+        for item in ["", "lock", "lock 6", "unavailable"]:
+            with self.assertRaises(ValueError):
+                rotation_state(item)
+
+    def test_real_device_is_excluded_from_emulator_controls(self):
+        from tools.e2e.foundation_mobile import TestDevice
+        from types import SimpleNamespace
+        device = TestDevice(SimpleNamespace(android_serial="test"))
+        with patch.object(device, "execute", return_value=b"0\n") as adb:
+            with self.assertRaisesRegex(RuntimeError, "emulator"):
+                device.verify_android_lifecycle(None, None, [], None)
+            adb.assert_called_once_with("shell", "getprop", "ro.kernel.qemu")
+
+
+class MobileSessionTest(unittest.TestCase):
+    def test_preserve_routed_actions_across_termination_and_reject_backend_switch(self):
+        from tools.e2e.foundation_mobile import MobileRun
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = MobileRun(root, "android")
+            target = {"os":"android", "arch":"x86_64", "engine":"spidermonkey"}
+            bounds = {"width":384, "height":779}
+            session.started(target, bounds, 120)
+            session.routed({"routedPublicId":"collect", "route":"host_input", "sceneRevision":5}, 25)
+            session.captured("reader", {"capture":"adb", "sha256":"test"})
+            with self.assertRaisesRegex(ValueError, "changed"):
+                session.started(dict(target, arch="aarch64"), bounds, 123)
+            partial = json.loads((root / "mobile-session.json").read_text())
+            self.assertEqual(len(partial["starts"]), 1)
+            self.assertEqual(partial["routed_inputs"][0]["id"], "collect")
+            self.assertEqual(partial["screens"]["reader"]["capture"], "adb")
+            self.assertIsNone(partial["physical_present_ms"])
+            session.started(target, bounds, 200)
+            self.assertEqual(len(session.starts), 2)
+            self.assertFalse((root / "report.json").exists())
+
+    def test_matrix_only_accepts_the_requested_mobile_target(self):
+        from tools.e2e.core_matrix import read_matrix
+        for platform in ["android", "ios"]:
+            matrix = {"activeTarget":{"os":platform, "engine":"spidermonkey", "arch":"aarch64",
+                       "buildProfile":"debug", "framework":"foundation", "freshVmReplay":False,
+                       "l0_l4_tiers":{"L4_paused_frame_eval":False}, "t4_gpu_present_latency_ms":None},
+                      "platforms":[{"platform":os, "active":os == platform, "hostInput":None,
+                          "offscreenRender":None, "windowCapture":None, "l4Eval":None,
+                          "multitouch":"platform_delegated" if os == platform else None}
+                          for os in ("windows", "macos", "linux", "web", "android", "ios")]}
+            responses = {"matrix":matrix, "capabilities":{"target_os":platform, "capabilities":[
+                {"capability":"debugger_eval_in_frame","supported":False},
+                {"capability":"fresh_vm_replay","supported":False}]}}
+            read_matrix(responses.__getitem__, platform)
+            with self.assertRaises(AssertionError):
+                read_matrix(responses.__getitem__, "linux")
+            matrix["activeTarget"]["framework"] = "solid"
+            with self.assertRaises(AssertionError):
+                read_matrix(responses.__getitem__, platform)
+
+
+class IosSystemFlowTest(unittest.TestCase):
+    existing = "A78786F9-F8CF-421D-8BD9-0EDD9D0026C1"
+    created = "7A06EC2F-E9CF-45F2-9DC2-B009F0F9D793"
+    kind = "com.apple.CoreSimulator.SimDeviceType.iPhone-15"
+    runtime = "com.apple.CoreSimulator.SimRuntime.iOS-18-10"
+
+    def profiles(self):
+        entry = {"deviceTypeIdentifier": self.kind, "udid": self.existing, "isAvailable": True}
+        return {"devices": {
+            self.runtime: [entry],
+            self.runtime.replace("18-10", "18-9"): [entry],
+            self.runtime.replace("18-10", "19-0"): [
+                dict(entry, isAvailable=False),
+                dict(entry, deviceTypeIdentifier=self.kind.replace("iPhone", "iPad")),
+            ],
+            self.runtime.replace("iOS", "tvOS"): [entry],
+        }}
+
+    def test_select_compatible_iphone_numerically(self):
+        from tools.e2e.foundation_mobile import simulator_profile
+        self.assertEqual(simulator_profile(self.profiles()), (self.kind, self.runtime))
+        entry = self.profiles()["devices"][self.runtime]
+        with self.assertRaisesRegex(RuntimeError, "iOS 16"):
+            simulator_profile({"devices": {self.runtime.replace("18-10", "15-7"): entry}})
+
+    def test_only_new_simulator_is_deleted_on_failure(self):
+        from tools.e2e.foundation_mobile import fresh_iphone
+        from unittest.mock import call
+        with patch("subprocess.check_output", side_effect=[json.dumps(self.profiles()), self.created]), \
+             patch("subprocess.check_call") as command, patch("subprocess.run") as shutdown:
+            with self.assertRaisesRegex(RuntimeError, "test failed"):
+                with fresh_iphone() as udid:
+                    self.assertEqual(udid, self.created)
+                    raise RuntimeError("test failed")
+            shutdown.assert_called_once_with(["xcrun", "simctl", "shutdown", self.created], check=False)
+            self.assertEqual(command.call_args_list, [
+                call(["xcrun", "simctl", "bootstatus", self.created, "-b"], timeout=420),
+                call(["xcrun", "simctl", "delete", self.created]),
+            ])
+
+    def test_refuse_reused_or_invalid_simulator_identity(self):
+        from tools.e2e.foundation_mobile import fresh_iphone
+        for device in [self.existing.lower(), "-" * 36, "booted"]:
+            with patch("subprocess.check_output", side_effect=[json.dumps(self.profiles()), device]), \
+                 patch("subprocess.check_call") as command, patch("subprocess.run") as shutdown:
+                with self.assertRaisesRegex(RuntimeError, "simulator ID"):
+                    with fresh_iphone():
+                        self.fail("Unexpected Simulator access")
+                command.assert_not_called()
+                shutdown.assert_not_called()
+
+    def test_pid_is_specific_to_expected_bundle(self):
+        from tools.e2e.foundation_mobile import simulator_pid, PACKAGE
+        self.assertEqual(simulator_pid(b"app.cavetto.devhost: 381\n", PACKAGE), 381)
+        for result in [b"com.apple.Preferences: 381", b"app.cavetto.devhost: 0",
+                       b"app.cavetto.devhost: 381\nother: 1"]:
+            with self.assertRaisesRegex(RuntimeError, "launch"):
+                simulator_pid(result, PACKAGE)
+
+    def test_app_switch_cannot_hide_process_restart(self):
+        from tools.e2e.foundation_mobile import TestDevice
+        from types import SimpleNamespace
+        with patch.object(TestDevice, "execute", return_value=b"/test"):
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created))
+        device.pid = 381
+        with patch.object(device, "screenshot"), \
+             patch.object(device, "execute", side_effect=[b"com.apple.Preferences: 77", b"app.cavetto.devhost: 382"]):
+            with self.assertRaisesRegex(RuntimeError, "process restart"):
+                device.verify_ios_lifecycle(None, lambda check, timeout: 23, "sample", Path("."))
+
+    def test_frame_comparison_ignores_status_bar_and_refuses_resizing(self):
+        from tools.e2e.foundation_mobile import screen_difference
+        from PIL import Image
+        import io
+
+        def sample(size, value, status):
+            result = io.BytesIO()
+            pixels = Image.new("RGB", size, (value, 0, 0))
+            pixels.paste((status, 0, 0), (0, 0, size[0], size[1] // 10))
+            pixels.save(result, format="PNG")
+            return result
+
+        self.assertEqual(screen_difference(sample((20, 40), 10, 0), sample((20, 40), 10, 255)), 0)
+        self.assertEqual(screen_difference(sample((20, 40), 10, 0), sample((20, 40), 62, 255)), 52)
+        with self.assertRaisesRegex(ValueError, "viewport"):
+            screen_difference(sample((20, 40), 10, 0), sample((40, 20), 10, 0))
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("flock"), "needs flock")
+class MobileContentionTest(unittest.TestCase):
+    def test_lock_released_after_success_and_assertion_failure(self):
+        import fcntl
+        from tools.e2e.foundation_mobile import writer_process, writer_script
+        with tempfile.TemporaryDirectory(prefix="test library '") as directory:
+            root = Path(directory)
+            command = ["sh", "-c", writer_script(root)]
+            with (root / ".save.lock").open("a+b") as client:
+                with writer_process(command, timeout=3):
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(client, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    with self.assertRaisesRegex(RuntimeError, "Could not"):
+                        with writer_process(command, timeout=3):
+                            self.fail("Concurrent lock granted")
+                with self.assertRaisesRegex(RuntimeError, "test failed"):
+                    with writer_process(command, timeout=3):
+                        raise RuntimeError("test failed")
+                fcntl.flock(client, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_reject_non_emulator_before_locking(self):
+        from tools.e2e.foundation_mobile import TestDevice
+        from types import SimpleNamespace
+        device = TestDevice(SimpleNamespace(android_serial="test"))
+        with patch.object(device, "execute", return_value=b"0\n"):
+            with self.assertRaisesRegex(RuntimeError, "emulator"):
+                device.hold_writer()

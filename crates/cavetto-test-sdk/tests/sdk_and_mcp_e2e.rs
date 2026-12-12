@@ -160,6 +160,7 @@ impl HostDriver for SdkMockHost {
             generation_id: "gen-1".into(),
             process_instance_id: "proc-sdk".into(),
             framework: "solid".into(),
+            engine: "hermes".into(),
             hermes_engine_digest: "sha256-sdk-test".into(),
             bytecode_version: "99".into(),
             build_profile: "debug".into(),

@@ -14,7 +14,7 @@ The two codebases have different purposes:
 - **Upstream reference:** pinned, read-only evidence used to understand and selectively track shadcn changes.
 - **GPUI adaptation:** project-owned components, design tokens, component recipes, contracts, tests, and registry data implemented against this repository's Host Runtime.
 
-The GPUI adaptation is not a browser-compatible port of shadcn. It is a native component system that preserves familiar component concepts where they remain useful.
+The GPUI adaptation is not a browser-compatible port of shadcn. It is a native component system that preserves familiar component concepts where they remain useful. Component semantics and the concrete Host implementation remain distinct under the [UI backend architecture](../UI_BACKEND_ARCHITECTURE.md). The UI Kit targets GPUI today; this does not require a second implementation or a lowest-common-denominator component API.
 
 ## 2. Current Repository Constraints
 

@@ -85,6 +85,8 @@ Relevant source references:
 
 ## 3. Architectural direction
 
+The [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) assigns home layout and navigation choices to the selected App. Remote input, focus dispatch, packaging and device verification remain platform work. A TV-style Skin alone does not change this plan’s status.
+
 ### 3.1 Shared focus model in the GPUI Host
 
 Directional focus is a Host/UI interaction concern, not a second renderer and not an OS capability API.

@@ -18,11 +18,27 @@ pub struct DebugTargetDescriptor {
     pub generation_id: String,
     pub process_instance_id: String,
     pub framework: String,
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hermes_engine_digest: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bytecode_version: String,
     pub build_profile: String,
     pub scope_debug_supported: bool,
     pub source_breakpoints_supported: bool,
+}
+
+impl DebugTargetDescriptor {
+    /// A Web bridge runs on the developer's machine. The application itself
+    /// executes in a browser, independently of the bridge OS and architecture.
+    pub(crate) fn is_web(&self) -> bool {
+        self.build_profile.starts_with("web-")
+    }
+
+    pub(crate) fn platform(&self) -> &'static str {
+        if self.is_web() { "web" } else { std::env::consts::OS }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

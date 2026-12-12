@@ -7,7 +7,7 @@
 
 ## 1. Purpose and interpretation
 
-This document records platform capability areas integrated into or evaluated for the GPUI Runtime `Capability Registry` and `Dynamic Permission Framework`.
+This document records platform capability areas integrated into or evaluated for the Cavetto Runtime `Capability Registry` and `Dynamic Permission Framework`.
 
 Under the Linux-first full-stack execution plan, capabilities available on the active host (such as the `Cavetto Network Gateway`, application/file storage, secure credentials, clipboard, notifications, OS/shell integration, and environment/platform health) are registered in the `Capability Registry`, governed by the dynamic permission engine, and backed by genuine Linux host APIs. Capabilities requiring hardware or OS services absent on a target (such as camera, microphone, BLE, NFC, or biometrics on a headless Linux VM) MUST still be modeled cleanly in the registry and explicitly report `unsupported` with factual diagnostics—never mocked as fake successes.
 

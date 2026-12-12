@@ -132,6 +132,8 @@ The Task contract also declares whether multiple active Tasks for the same logic
 
 ## 4. Task lifetime and caller disconnection
 
+Under the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md), removing a placement ends its view subscriptions. Apply the declared Task lifetime independently when the shell switches or the provider view disappears.
+
 Task execution lifetime and subscription lifetime are separate.
 
 A subscriber disconnecting means only that it stopped receiving notifications. It does not implicitly cancel the Task. Cancellation requires an explicit cancellation request or an explicit provider-declared policy.
@@ -319,7 +321,7 @@ A provider can publish events through the Runtime's typed internal interface. Co
 
 ### 9.2 In-process first
 
-Applications inside one GPUI Runtime Program use Runtime-managed in-process contracts. In the initial architecture:
+Applications inside one Cavetto Runtime Program use Runtime-managed in-process contracts. In the initial architecture:
 
 - When the CLI launches a headless Cavetto invocation, the process initializes the shared Application Core and uses in-process Rust channels/dispatcher for Task and Event delivery.
 - The CLI entry does not initialize GPUI Window, Renderer, or GUI Surfaces unless the invoked Operation explicitly requires a Surface.

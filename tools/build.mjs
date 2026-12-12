@@ -42,6 +42,8 @@ const baselineTargets = [
   ["solid", "apps/solid/main.jsx", [solidPlugin]],
 ];
 const demoTargets = [
+  ...["shell", "feed-reader", "staging-board", "file-manager"].map(name =>
+    [name, `apps/foundation/${name}.jsx`, [solidPlugin]]),
   ["settings-solid", "apps/settings-solid/main.jsx", [solidPlugin]],
   ["settings-redux", "apps/settings-redux/main.jsx", [solidPlugin]],
   ["uikit-showcase", "apps/uikit-showcase/main.jsx", [solidPlugin]],

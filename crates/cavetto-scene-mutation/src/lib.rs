@@ -3,6 +3,8 @@
 //! (`["create", id, kind, name, data]`, ...) and strict tagged JSON objects
 //! (`{"op":"create", ...}`) into [`Mutation`] before applying batches transactionally.
 pub mod contract;
+mod surface;
+pub use surface::WebSurfaces;
 
 use contract::{
     extract_public_id, parse_layout_and_visual, BoundsRect, DiagnosticCode, DiagnosticSeverity,

@@ -1,0 +1,1728 @@
+{
+  "date_utc": "2026-12-12",
+  "base": "caa65ac486a665d41239f23844fe1918a46da97d",
+  "architecture_pr": 48,
+  "architecture_head": "c45495a",
+  "engine": "JavaScript-C153.9.0",
+  "build": "local uncommitted worktree, release JS sources, development native binaries",
+  "hardware_presentation_ms": null,
+  "limitations": [
+    "Software rendering on Linux",
+    "Local file feed input",
+    "First-party test publisher only. No production release or six-target acceptance"
+  ],
+  "foundation": {
+    "foundation": {
+      "platform": "desktop",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "status": "saved",
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "bytes": 1174
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 33.0
+      },
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "inputs": 20
+    },
+    "foundation-narrow": {
+      "platform": "desktop",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "status": "saved",
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "bytes": 1174
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 34.0
+      },
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "inputs": 20
+    },
+    "foundation-web": {
+      "platform": "web",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "bytes": 1174,
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "status": "saved"
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 34.0
+      },
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "browser": "chromium",
+      "version": "156.0.8078.79",
+      "storage": "OPFS",
+      "file_verified": true,
+      "inputs": 20,
+      "workers": 4
+    },
+    "foundation-web-firefox": {
+      "platform": "web",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "bytes": 1174,
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "status": "saved"
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 34.0
+      },
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "browser": "firefox",
+      "version": "153.0",
+      "storage": "OPFS",
+      "file_verified": true,
+      "inputs": 20,
+      "workers": 4
+    },
+    "foundation-web-webkit": {
+      "platform": "web",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "bytes": 1174,
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "status": "saved"
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 34.0
+      },
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "browser": "webkit",
+      "version": "26.5",
+      "storage": "IndexedDB",
+      "file_verified": true,
+      "inputs": 20,
+      "workers": 4
+    }
+  },
+  "uikit": {
+    "native": {
+      "host": "native",
+      "engine": "spidermonkey",
+      "worker_proof": null,
+      "uikit_components": 81,
+      "overlays_verified": 10,
+      "companions_verified": 10,
+      "motion_verified": {
+        "animated_spring_before": 120.0,
+        "animated_spring_samples": [
+          170.0,
+          238.0
+        ],
+        "m0_spring_before": 96.0,
+        "m0_spring_samples": [
+          96.0,
+          187.0
+        ],
+        "m0_spring_after": 187.0,
+        "shared_element_flip": true,
+        "virtual_clock_and_trajectory": true,
+        "motion_spec_report": {
+          "failed_assertions": 0,
+          "passed": true,
+          "results": [
+            {
+              "detail": "conflict_count=0, expect_conflict=false",
+              "family": "conflict",
+              "index": 0,
+              "passed": true
+            },
+            {
+              "detail": "session 'showcase-hero' status=completed proxy=Some(\"live_proxy\")",
+              "family": "shared_transition",
+              "index": 1,
+              "passed": true
+            },
+            {
+              "detail": "active=0/16, dropped=0",
+              "family": "budget",
+              "index": 2,
+              "passed": true
+            }
+          ],
+          "spec_id": "uikit-motion-acceptance",
+          "total_assertions": 3
+        },
+        "tween_lifecycle": {
+          "w0": 110.0,
+          "paused": [
+            174.0,
+            174.0
+          ],
+          "finished": 260.0,
+          "cancelled": 110.0
+        },
+        "transition_and_presence_remount": true
+      },
+      "reload_generation": "gen-2",
+      "trace_event_count": 100,
+      "t4_gpu_present_latency_ms": null
+    },
+    "web": {
+      "host": "web",
+      "engine": "spidermonkey",
+      "worker_proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 191,
+        "revision": 1
+      },
+      "uikit_components": 81,
+      "overlays_verified": 10,
+      "companions_verified": 10,
+      "motion_verified": {
+        "animated_spring_before": 120.0,
+        "animated_spring_samples": [
+          126.0,
+          225.0
+        ],
+        "m0_spring_before": 96.0,
+        "m0_spring_samples": [
+          209.0
+        ],
+        "m0_spring_after": 209.0,
+        "shared_element_flip": true,
+        "virtual_clock_and_trajectory": true,
+        "motion_spec_report": {
+          "failed_assertions": 0,
+          "passed": true,
+          "results": [
+            {
+              "detail": "conflict_count=0, expect_conflict=false",
+              "family": "conflict",
+              "index": 0,
+              "passed": true
+            },
+            {
+              "detail": "session 'showcase-hero' status=completed proxy=Some(\"live_proxy\")",
+              "family": "shared_transition",
+              "index": 1,
+              "passed": true
+            },
+            {
+              "detail": "active=0/16, dropped=0",
+              "family": "budget",
+              "index": 2,
+              "passed": true
+            }
+          ],
+          "spec_id": "uikit-motion-acceptance",
+          "total_assertions": 3
+        },
+        "tween_lifecycle": {
+          "w0": 110.0,
+          "paused": [
+            166.0,
+            166.0
+          ],
+          "finished": 260.0,
+          "cancelled": 110.0
+        },
+        "transition_and_presence_remount": true
+      },
+      "reload_generation": "gen-2",
+      "trace_event_count": 100,
+      "t4_gpu_present_latency_ms": null
+    }
+  },
+  "navigation": {
+    "native": {
+      "actions": [
+        [
+          "nav-board",
+          2
+        ],
+        [
+          "nav-reader",
+          3
+        ]
+      ],
+      "samples": [
+        {
+          "now_us": 876715,
+          "frame": 7,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 12.85700225830078,
+            "reader": 21.14299774169922
+          },
+          "bounds": {
+            "reader": 21.0,
+            "board": 13.0
+          }
+        },
+        {
+          "now_us": 921716,
+          "frame": 10,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 23.278274536132812,
+            "reader": 10.721725463867188
+          },
+          "bounds": {
+            "reader": 11.0,
+            "board": 23.0
+          }
+        },
+        {
+          "now_us": 966717,
+          "frame": 13,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 14.475662231445312,
+            "reader": 19.524337768554688
+          },
+          "bounds": {
+            "reader": 20.0,
+            "board": 14.0
+          }
+        },
+        {
+          "now_us": 1011718,
+          "frame": 16,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 7.34068489074707,
+            "reader": 26.65931510925293
+          },
+          "bounds": {
+            "reader": 27.0,
+            "board": 7.0
+          }
+        },
+        {
+          "now_us": 1101720,
+          "frame": 22,
+          "delta_ms": 90,
+          "resolved": {
+            "board": 0.0,
+            "reader": 34.0
+          },
+          "bounds": {
+            "reader": 34.0,
+            "board": 0.0
+          }
+        }
+      ],
+      "captures": {
+        "motion-turn": {
+          "sha256": "cb9e198fa28eb29b73df57c8db1e420df29dc229edb871a6fa61ebc2c3d42fa4",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 22.39
+        },
+        "motion-reverse": {
+          "sha256": "323ad2fa71330ae15de914a969bb13295f451a06e5eaa0b0b88a85244bf78e5d",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 30.11
+        }
+      },
+      "physical_present_ms": null
+    },
+    "chromium": {
+      "actions": [
+        [
+          "nav-board",
+          2
+        ],
+        [
+          "nav-reader",
+          3
+        ]
+      ],
+      "samples": [
+        {
+          "now_us": 10318371,
+          "frame": 9,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 12.85700225830078,
+            "reader": 21.14299774169922
+          },
+          "bounds": {
+            "reader": 21.0,
+            "board": 13.0
+          }
+        },
+        {
+          "now_us": 10363372,
+          "frame": 12,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 23.278274536132812,
+            "reader": 10.721725463867188
+          },
+          "bounds": {
+            "reader": 11.0,
+            "board": 23.0
+          }
+        },
+        {
+          "now_us": 10408373,
+          "frame": 15,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 14.475662231445312,
+            "reader": 19.524337768554688
+          },
+          "bounds": {
+            "reader": 20.0,
+            "board": 14.0
+          }
+        },
+        {
+          "now_us": 10453374,
+          "frame": 18,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 7.34068489074707,
+            "reader": 26.65931510925293
+          },
+          "bounds": {
+            "reader": 27.0,
+            "board": 7.0
+          }
+        },
+        {
+          "now_us": 10543376,
+          "frame": 24,
+          "delta_ms": 90,
+          "resolved": {
+            "board": 0,
+            "reader": 34
+          },
+          "bounds": {
+            "reader": 34.0,
+            "board": 0.0
+          }
+        }
+      ],
+      "captures": {
+        "motion-turn": {
+          "sha256": "d41ba254feac148bd49e96003d337045e09bb3091bcd7d0c46a855334db53373",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 18.83
+        },
+        "motion-reverse": {
+          "sha256": "df74707ad7a1cd55950e9c70db045c1bec48c2c2e0b7fd37baf5a64f8ad71068",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 27.32
+        }
+      },
+      "physical_present_ms": null
+    },
+    "firefox": {
+      "actions": [
+        [
+          "nav-board",
+          2
+        ],
+        [
+          "nav-reader",
+          3
+        ]
+      ],
+      "samples": [
+        {
+          "now_us": 8324741,
+          "frame": 9,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 12.85700225830078,
+            "reader": 21.14299774169922
+          },
+          "bounds": {
+            "reader": 21.0,
+            "board": 13.0
+          }
+        },
+        {
+          "now_us": 8369742,
+          "frame": 12,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 23.278274536132812,
+            "reader": 10.721725463867188
+          },
+          "bounds": {
+            "reader": 11.0,
+            "board": 23.0
+          }
+        },
+        {
+          "now_us": 8414743,
+          "frame": 15,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 14.475662231445312,
+            "reader": 19.524337768554688
+          },
+          "bounds": {
+            "reader": 20.0,
+            "board": 14.0
+          }
+        },
+        {
+          "now_us": 8459744,
+          "frame": 18,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 7.34068489074707,
+            "reader": 26.65931510925293
+          },
+          "bounds": {
+            "reader": 27.0,
+            "board": 7.0
+          }
+        },
+        {
+          "now_us": 8549746,
+          "frame": 24,
+          "delta_ms": 90,
+          "resolved": {
+            "board": 0,
+            "reader": 34
+          },
+          "bounds": {
+            "reader": 34.0,
+            "board": 0.0
+          }
+        }
+      ],
+      "captures": {
+        "motion-turn": {
+          "sha256": "04ba5b050dc173e619060276a775f53d11b4b815e568ea75d03023f34500bf8a",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 18.83
+        },
+        "motion-reverse": {
+          "sha256": "47454f3fe26321a42025f62c051cb6ae038111879ed63af12573811b6cc69c4f",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 27.32
+        }
+      },
+      "physical_present_ms": null
+    },
+    "webkit": {
+      "actions": [
+        [
+          "nav-board",
+          2
+        ],
+        [
+          "nav-reader",
+          3
+        ]
+      ],
+      "samples": [
+        {
+          "now_us": 20052021,
+          "frame": 9,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 12.85700225830078,
+            "reader": 21.14299774169922
+          },
+          "bounds": {
+            "reader": 21.0,
+            "board": 13.0
+          }
+        },
+        {
+          "now_us": 20097022,
+          "frame": 12,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 23.278274536132812,
+            "reader": 10.721725463867188
+          },
+          "bounds": {
+            "reader": 11.0,
+            "board": 23.0
+          }
+        },
+        {
+          "now_us": 20142023,
+          "frame": 15,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 14.475662231445312,
+            "reader": 19.524337768554688
+          },
+          "bounds": {
+            "reader": 20.0,
+            "board": 14.0
+          }
+        },
+        {
+          "now_us": 20187024,
+          "frame": 18,
+          "delta_ms": 45,
+          "resolved": {
+            "board": 7.34068489074707,
+            "reader": 26.65931510925293
+          },
+          "bounds": {
+            "reader": 27.0,
+            "board": 7.0
+          }
+        },
+        {
+          "now_us": 20277026,
+          "frame": 24,
+          "delta_ms": 90,
+          "resolved": {
+            "board": 0,
+            "reader": 34
+          },
+          "bounds": {
+            "reader": 34.0,
+            "board": 0.0
+          }
+        }
+      ],
+      "captures": {
+        "motion-turn": {
+          "sha256": "807b6431e21153fb653c52c721ff78098ce7a564b5bc1f56d8b4fdfa9cb04fdf",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 18.83
+        },
+        "motion-reverse": {
+          "sha256": "13d8a04e681c3fdb237e6f33c4f141d6f1a1c07f2842192a8edd523ccefeb795",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 27.32
+        }
+      },
+      "physical_present_ms": null
+    }
+  },
+  "short_subscription": {
+    "inputs": 25,
+    "receipt": {
+      "bytes": 79,
+      "file": "Documents/article-b10d88e87da15b18.txt",
+      "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+      "status": "saved"
+    },
+    "browser": "chromium"
+  },
+  "combined_web": {
+    "inputs": 26,
+    "receipt": {
+      "bytes": 1174,
+      "file": "Documents/article-257fee929404f991.txt",
+      "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+      "status": "saved"
+    },
+    "boots": 5,
+    "save_recovery": [
+      "recovered",
+      "unknown",
+      "conflict"
+    ],
+    "browser": "chromium",
+    "captures": {
+      "motion-turn": {
+        "sha256": "d41ba254feac148bd49e96003d337045e09bb3091bcd7d0c46a855334db53373",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 18.83
+      },
+      "motion-reverse": {
+        "sha256": "ef8d7c8b9f0104b111363d0eb94bd4ed4156a9164160afa705dc744f375603d3",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 32.43
+      },
+      "01-reader": {
+        "sha256": "bd495aa3e49a36231ac6ecca216fe320d45fb2053024a42a3f31b13135eb84e7",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 32.43
+      },
+      "02-board": {
+        "sha256": "8335784ce5231c9e30a9d2e20840bc99079652018dbaccca8a219f905636dc8a",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 25.16
+      },
+      "03-sidebar": {
+        "sha256": "f956024baec20d5910cd71d38debfecd5506cde28d22740a86a6162507bba626",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 32.38
+      },
+      "04-picker": {
+        "sha256": "8a6f80f83fc9a9a992d0659c62be514d081eeafdb2059b09f3ab9e90020c3bae",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 25.96
+      },
+      "05-saved": {
+        "sha256": "64997c28771a01429875def35462e5a97c7c73f9f6d2a2d85007406b698ba7f6",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 20.95
+      },
+      "08-recovered": {
+        "sha256": "a22ac26f1eef0266342cb913444b653a48925c666735a251ed98307f01271164",
+        "capture": "dev-cli",
+        "generation": "gen-2",
+        "stddev": 21.48
+      },
+      "06-updated": {
+        "sha256": "74efdcd9ddfb343980a633d64f457a95ad407b88935ac8ee146e7ea0bcfe7047",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 25.24
+      },
+      "07-rolled-back": {
+        "sha256": "a56258b1eb5cb5eabcdee8bd926f72130a1c5b2af1bb68bd434ca05f322ba305",
+        "capture": "dev-cli",
+        "generation": "gen-1",
+        "stddev": 32.2
+      }
+    },
+    "physical_present_ms": null
+  },
+  "signed_installations": {
+    "signed-native": {
+      "platform": "desktop",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "status": "saved",
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "bytes": 1174
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 34.0
+      },
+      "blank_captures": {},
+      "profile": "release",
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "restore_verified": true,
+      "grant_epoch_rotated": true,
+      "save_recovery": [
+        "recovered",
+        "unknown",
+        "conflict"
+      ],
+      "inputs": 24,
+      "confirmed_frames": [
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": "previous trial stopped before first frame"
+        },
+        {
+          "operation": "first_frame",
+          "version": 2,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 2,
+          "recovery": null
+        }
+      ],
+      "uninstalled_packages": 3
+    },
+    "signed-web": {
+      "platform": "web",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "bytes": 1174,
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "status": "saved"
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 34.0
+      },
+      "blank_captures": {},
+      "profile": "release",
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "restore_verified": true,
+      "grant_epoch_rotated": true,
+      "save_recovery": [
+        "recovered",
+        "unknown",
+        "conflict"
+      ],
+      "browser": "chromium",
+      "version": "156.0.8078.79",
+      "storage": "OPFS",
+      "file_verified": true,
+      "inputs": 24,
+      "confirmed_frames": [
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": "previous trial stopped before first frame"
+        },
+        {
+          "operation": "first_frame",
+          "version": 2,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 2,
+          "recovery": null
+        }
+      ],
+      "uninstalled_packages": 3
+    },
+    "signed-web-firefox": {
+      "platform": "web",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "bytes": 1174,
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "status": "saved"
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 34.0
+      },
+      "blank_captures": {},
+      "profile": "release",
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "os": "linux",
+      "display": "browser",
+      "restore_verified": true,
+      "grant_epoch_rotated": true,
+      "save_recovery": [
+        "recovered",
+        "unknown",
+        "conflict"
+      ],
+      "browser": "firefox",
+      "version": "153.0",
+      "storage": "OPFS",
+      "file_verified": true,
+      "inputs": 24,
+      "confirmed_frames": [
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": "previous trial stopped before first frame"
+        },
+        {
+          "operation": "first_frame",
+          "version": 2,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 2,
+          "recovery": null
+        }
+      ],
+      "uninstalled_packages": 3
+    },
+    "signed-web-webkit": {
+      "platform": "web",
+      "engine": "spidermonkey",
+      "title": "Announcing Rust 1.100.1",
+      "receipt": {
+        "bytes": 1174,
+        "file": "Documents/article-257fee929404f991.txt",
+        "sha256": "257fee929404f99139f8dbca08ffc9fd429a06165a6eb2bece1a63a9e3b5ee02",
+        "status": "saved"
+      },
+      "indicator_widths": {
+        "reader": 34.0,
+        "board": 34.0,
+        "files": 34.0
+      },
+      "blank_captures": {},
+      "profile": "release",
+      "feed_sha256": "e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88",
+      "restarted": true,
+      "reload": true,
+      "cancelled": true,
+      "conflict_preserved": true,
+      "captures": {
+        "01-reader": {
+          "sha256": "a40e2eb6babd25e6bb2eb1655b060f4b59396719cde7c97e8163e015d273bee3",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 32.26
+        },
+        "02-board": {
+          "sha256": "a9940ce67ee35fea642fd1788d69098be5b69bbe08f9d0fb258ea005a495e681",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 25.16
+        },
+        "03-sidebar": {
+          "sha256": "a1efa81e4b2f5c9926371c3b174a9eeb57993e3d651d9493b42a9f2052bfc94d",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 32.38
+        },
+        "04-picker": {
+          "sha256": "4c9562f2792ef0c0eb75828dd9adec08cd8c3f331357caaebd698042391b9920",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 26.07
+        },
+        "05-saved": {
+          "sha256": "a56e43d4bdfae45e9c02938db53988c56b3fb7caf55fe7728a3e6d17a5de698e",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 21.09
+        },
+        "08-recovered": {
+          "sha256": "50d8378dc67293b27044a060f1accc2a01191dacf4e1c8adf065cc685f52e03c",
+          "capture": "dev-cli",
+          "generation": "gen-2",
+          "stddev": 21.61
+        },
+        "06-updated": {
+          "sha256": "703f384044dd1c5237172418ec33a71cb33ec4f48de9326c7683477c738dca44",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 25.24
+        },
+        "07-rolled-back": {
+          "sha256": "5a64f8b57008910174c08943ef38981214a69d3be4d9c398234a2280c6fd97d9",
+          "capture": "dev-cli",
+          "generation": "gen-1",
+          "stddev": 32.2
+        }
+      },
+      "cli_act_round_trip_ms": [
+        2154.85,
+        1129.99,
+        1497.72,
+        2531.37,
+        1664.38,
+        1344.59,
+        1176.21,
+        2371.61,
+        1003.6,
+        1275.54,
+        1271.2,
+        1156.28,
+        1388.39,
+        2632.61,
+        2488.09,
+        1621.04,
+        1260.4,
+        1660.19,
+        2637.75,
+        2329.89,
+        2788.58,
+        2108.27,
+        1360.71,
+        2072.31
+      ],
+      "physical_present_ms": null,
+      "active_target": {
+        "arch": "wasm32",
+        "buildProfile": "web-wasi-release",
+        "engine": "spidermonkey",
+        "framework": "foundation",
+        "freshVmReplay": false,
+        "gpuRenderer": "web-webgl2-canvas",
+        "l0_l4_tiers": {
+          "L0_observation_trace": true,
+          "L1_typed_intervention": true,
+          "L2_eval_hooks_fakes": false,
+          "L3_breakpoint_pause": false,
+          "L4_paused_frame_eval": false
+        },
+        "os": "web",
+        "t4_gpu_present_latency_ms": null
+      },
+      "os": "linux",
+      "display": "browser",
+      "restore_verified": true,
+      "grant_epoch_rotated": true,
+      "save_recovery": [
+        "recovered",
+        "unknown",
+        "conflict"
+      ],
+      "browser": "webkit",
+      "version": "26.5",
+      "storage": "IndexedDB",
+      "file_verified": true,
+      "inputs": 24,
+      "confirmed_frames": [
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": "previous trial stopped before first frame"
+        },
+        {
+          "operation": "first_frame",
+          "version": 2,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 1,
+          "recovery": null
+        },
+        {
+          "operation": "first_frame",
+          "version": 2,
+          "recovery": null
+        }
+      ],
+      "uninstalled_packages": 3,
+      "observed_boot_ms": [
+        39900,
+        29496,
+        41068,
+        31784,
+        30602
+      ]
+    }
+  },
+  "core-debugger": {
+    "native": {
+      "os": "linux",
+      "runs": [
+        [
+          {
+            "reason": "breakpoint",
+            "token": 1,
+            "url": "board.js",
+            "name": "collect",
+            "line": 3,
+            "column": 3,
+            "next": 7,
+            "evaluated": 8
+          },
+          {
+            "reason": "breakpoint",
+            "token": 1,
+            "url": "board.js",
+            "name": "collect",
+            "line": 3,
+            "column": 3,
+            "next": 7,
+            "evaluated": 8,
+            "error": "stale pause"
+          },
+          {
+            "reason": "breakpoint",
+            "token": 1,
+            "url": "board.js",
+            "name": "collect",
+            "line": 3,
+            "column": 3,
+            "next": 12,
+            "evaluated": 13
+          },
+          {
+            "reason": "step",
+            "token": 2,
+            "url": "board.js",
+            "name": "collect",
+            "line": 4,
+            "column": 3,
+            "next": 24,
+            "evaluated": 25
+          },
+          {
+            "engine": "JavaScript-C153.9.0",
+            "returned": 24
+          }
+        ],
+        [
+          {
+            "reason": "breakpoint",
+            "token": 1,
+            "url": "board.js",
+            "name": "collect",
+            "line": 3,
+            "column": 3,
+            "next": 7,
+            "evaluated": 8
+          },
+          {
+            "engine": "JavaScript-C153.9.0",
+            "returned": 14
+          }
+        ]
+      ]
+    },
+    "chromium": {
+      "version": "156.0.8078.79",
+      "runs": [
+        {
+          "rows": [
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8
+            },
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8,
+              "error": "stale pause"
+            },
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 12,
+              "evaluated": 13
+            },
+            {
+              "reason": "step",
+              "token": 2,
+              "url": "board.js",
+              "name": "collect",
+              "line": 4,
+              "column": 3,
+              "next": 24,
+              "evaluated": 25
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "returned": 24
+            }
+          ],
+          "sibling": [
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Light Mode",
+              "nodes": 82,
+              "revision": 1
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Dark Mode",
+              "nodes": 82,
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "rows": [
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "returned": 14
+            }
+          ],
+          "sibling": [
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Light Mode",
+              "nodes": 82,
+              "revision": 1
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Dark Mode",
+              "nodes": 82,
+              "revision": 2
+            }
+          ]
+        }
+      ]
+    },
+    "firefox": {
+      "version": "153.0",
+      "runs": [
+        {
+          "rows": [
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8
+            },
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8,
+              "error": "stale pause"
+            },
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 12,
+              "evaluated": 13
+            },
+            {
+              "reason": "step",
+              "token": 2,
+              "url": "board.js",
+              "name": "collect",
+              "line": 4,
+              "column": 3,
+              "next": 24,
+              "evaluated": 25
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "returned": 24
+            }
+          ],
+          "sibling": [
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Light Mode",
+              "nodes": 82,
+              "revision": 1
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Dark Mode",
+              "nodes": 82,
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "rows": [
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "returned": 14
+            }
+          ],
+          "sibling": [
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Light Mode",
+              "nodes": 82,
+              "revision": 1
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Dark Mode",
+              "nodes": 82,
+              "revision": 2
+            }
+          ]
+        }
+      ]
+    },
+    "webkit": {
+      "version": "26.5",
+      "runs": [
+        {
+          "rows": [
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8
+            },
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8,
+              "error": "stale pause"
+            },
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 12,
+              "evaluated": 13
+            },
+            {
+              "reason": "step",
+              "token": 2,
+              "url": "board.js",
+              "name": "collect",
+              "line": 4,
+              "column": 3,
+              "next": 24,
+              "evaluated": 25
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "returned": 24
+            }
+          ],
+          "sibling": [
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Light Mode",
+              "nodes": 82,
+              "revision": 1
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Dark Mode",
+              "nodes": 82,
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "rows": [
+            {
+              "reason": "breakpoint",
+              "token": 1,
+              "url": "board.js",
+              "name": "collect",
+              "line": 3,
+              "column": 3,
+              "next": 7,
+              "evaluated": 8
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "returned": 14
+            }
+          ],
+          "sibling": [
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Light Mode",
+              "nodes": 82,
+              "revision": 1
+            },
+            {
+              "engine": "JavaScript-C153.9.0",
+              "label": "Dark Mode",
+              "nodes": 82,
+              "revision": 2
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "sm-matrix-native": {
+    "activeTarget": {
+      "arch": "x86_64",
+      "buildProfile": "release",
+      "engine": "spidermonkey",
+      "framework": "foundation",
+      "freshVmReplay": false,
+      "gpuRenderer": "linux-wgpu-headless",
+      "l0_l4_tiers": {
+        "L0_observation_trace": true,
+        "L1_typed_intervention": true,
+        "L2_eval_hooks_fakes": true,
+        "L3_breakpoint_pause": false,
+        "L4_paused_frame_eval": false
+      },
+      "os": "linux",
+      "t4_gpu_present_latency_ms": null
+    },
+    "platforms": [
+      {
+        "active": true,
+        "hostInput": true,
+        "l4Eval": false,
+        "multitouch": false,
+        "offscreenRender": true,
+        "platform": "linux",
+        "windowCapture": true
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "macos",
+        "windowCapture": null
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "windows",
+        "windowCapture": null
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "web",
+        "windowCapture": null
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "ios",
+        "windowCapture": null
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "android",
+        "windowCapture": null
+      }
+    ]
+  },
+  "sm-matrix-web": {
+    "activeTarget": {
+      "arch": "wasm32",
+      "buildProfile": "web-wasi-release",
+      "engine": "spidermonkey",
+      "framework": "foundation",
+      "freshVmReplay": false,
+      "gpuRenderer": "web-webgl2-canvas",
+      "l0_l4_tiers": {
+        "L0_observation_trace": true,
+        "L1_typed_intervention": true,
+        "L2_eval_hooks_fakes": false,
+        "L3_breakpoint_pause": false,
+        "L4_paused_frame_eval": false
+      },
+      "os": "web",
+      "t4_gpu_present_latency_ms": null
+    },
+    "platforms": [
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "linux",
+        "windowCapture": null
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "macos",
+        "windowCapture": null
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "windows",
+        "windowCapture": null
+      },
+      {
+        "active": true,
+        "hostInput": true,
+        "l4Eval": false,
+        "multitouch": false,
+        "offscreenRender": "canvas_readback",
+        "platform": "web",
+        "windowCapture": true
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "ios",
+        "windowCapture": null
+      },
+      {
+        "active": false,
+        "hostInput": null,
+        "l4Eval": null,
+        "multitouch": null,
+        "offscreenRender": null,
+        "platform": "android",
+        "windowCapture": null
+      }
+    ]
+  },
+  "debug_web": {
+    "platform": "web",
+    "engine": "spidermonkey",
+    "title": "Save a story for later",
+    "receipt": {
+      "bytes": 194,
+      "file": "Documents/article-8930efcadf1d4e1c.txt",
+      "sha256": "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df",
+      "status": "saved"
+    },
+    "indicator_widths": {
+      "reader": 34.0,
+      "board": 34.0,
+      "files": 34.0
+    },
+    "profile": "debug",
+    "feed_sha256": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "restarted": true,
+    "reload": true,
+    "cancelled": true,
+    "conflict_preserved": true,
+    "browser": "chromium",
+    "version": "156.0.8078.79",
+    "storage": "OPFS",
+    "file_verified": true
+  },
+  "android": {
+    "abi": "x86_64",
+    "sdk": 35,
+    "runtime": "headless",
+    "receipt": {
+      "bytes": 194,
+      "file": "Documents/article-8930efcadf1d4e1c.txt",
+      "sha256": "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df",
+      "status": "saved"
+    },
+    "gpui_verified": false
+  },
+  "android_packages": {
+    "arm64-v8a": {
+      "apk": "Cavetto-arm64-dev.apk",
+      "abis": [
+        "arm64-v8a"
+      ],
+      "app_src_sha256": {
+        "shell": "b6427a8a1f6e359ec48d3d528907826ced3821bb0cd5e986e2cf8c3c284700c6",
+        "feed-reader": "9a6d943caa3263f8df8fb546006b371ed450a3c5724342f02cbd1b4ea3f7c203",
+        "staging-board": "2ac85a5eb007719922d82c22352519aeb18a3a6842cc627d88bda1f309106da1",
+        "file-manager": "d5ad9ecc1f7a0e3abac26d0bd429e7915b958c35be64b05e137639a2a2cb939a"
+      },
+      "v3_signature": true,
+      "page_alignment_kib": 16,
+      "new_matrix": true,
+      "last_save_journal": true,
+      "android_ui_tested": false,
+      "embedded_source_ranges": {
+        "shell": [
+          7551616,
+          1807157
+        ],
+        "feed-reader": [
+          9361132,
+          1753628
+        ],
+        "staging-board": [
+          11117127,
+          1754498
+        ],
+        "file-manager": [
+          12873988,
+          1756987
+        ]
+      }
+    },
+    "x86_64": {
+      "apk": "Cavetto-x86_64-dev.apk",
+      "abis": [
+        "x86_64"
+      ],
+      "app_src_sha256": {
+        "shell": "b6427a8a1f6e359ec48d3d528907826ced3821bb0cd5e986e2cf8c3c284700c6",
+        "feed-reader": "9a6d943caa3263f8df8fb546006b371ed450a3c5724342f02cbd1b4ea3f7c203",
+        "staging-board": "2ac85a5eb007719922d82c22352519aeb18a3a6842cc627d88bda1f309106da1",
+        "file-manager": "d5ad9ecc1f7a0e3abac26d0bd429e7915b958c35be64b05e137639a2a2cb939a"
+      },
+      "v3_signature": true,
+      "page_alignment_kib": 16,
+      "new_matrix": true,
+      "last_save_journal": true,
+      "android_ui_tested": false,
+      "embedded_source_ranges": {
+        "shell": [
+          7585115,
+          1807157
+        ],
+        "feed-reader": [
+          9394631,
+          1753628
+        ],
+        "staging-board": [
+          11150626,
+          1754498
+        ],
+        "file-manager": [
+          12907487,
+          1756987
+        ]
+      }
+    }
+  },
+  "downloads": {
+    "Cavetto-Linux-x86_64-dev.tar.gz": "8035a51e0280fb0b7ac75442defe7689329972e9056ab0c97d7e6e32ea3405f4",
+    "Cavetto-arm64-dev.apk": "462d6ddc7f252984c41f50d5798db86d9a38b4fdb67d0f955c06033a2ae3e62c",
+    "Cavetto-x86_64-dev.apk": "e3a980c20f40270e9e54ee9ebca0b1a87bf850fd138bb406a36571d184977601"
+  }
+}

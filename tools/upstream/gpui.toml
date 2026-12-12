@@ -5,12 +5,24 @@ commit = "610ea4b8de1c6e887f03563f067278002f41256e"
 checkout_dir = ".zed-source"
 
 [profiles]
-base = ["compositor"]
-android = ["compositor", "android"]
-macos-ci = ["compositor", "macos-ci"]
-apple-present = ["compositor", "apple-present"]
-all-runtime = ["compositor", "android", "macos-ci"]
-all-measurement = ["compositor", "android", "macos-ci", "apple-present"]
+base = ["segmenter", "compositor"]
+android = ["segmenter", "compositor", "android"]
+macos-ci = ["segmenter", "compositor", "macos-ci"]
+apple-present = ["segmenter", "compositor", "apple-present"]
+all-runtime = ["segmenter", "compositor", "android", "macos-ci"]
+all-measurement = ["segmenter", "compositor", "android", "macos-ci", "apple-present"]
+
+[[patches]]
+id = "segmenter"
+role = "dependency-resolution"
+target_sha = "610ea4b8de1c6e887f03563f067278002f41256e"
+script = "tools/patch_zed_segmenter.py"
+target_arg = "Cargo.toml"
+purpose = "Keep GPUI's ICU4X 2.4 line segmenter independent of SpiderMonkey's ICU4X 2.1"
+affected_files = ["Cargo.toml"]
+postconditions = [
+  { path = "Cargo.toml", contains = "031d9e89f6a3fd26a14491e090729d46094328fd" },
+]
 
 [[patches]]
 id = "compositor"

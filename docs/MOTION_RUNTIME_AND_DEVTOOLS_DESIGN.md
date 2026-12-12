@@ -184,7 +184,7 @@ The Presentation Scene exists so that an element, subtree, or page surface can r
 
 The proposed `cavetto-motion` remains platform-independent. It must not depend on GPUI, Hermes, a particular UI framework, Dev Runtime, CLI, or MCP. It defines the model and evaluates motion values. The GPUI integration owns node discovery, coordinate/renderer integration, proxy presentation, and final application of those values.
 
-Motion Domain and Presentation Scene are Host coordination/presentation concepts. They must not force GPUI-specific types into the platform-independent motion core.
+Motion Domain and Presentation Scene are Host coordination/presentation concepts. They must not force GPUI-specific types into the platform-independent motion core. Under the [UI backend architecture reservation](UI_BACKEND_ARCHITECTURE.md), any future backend must use the same authoritative Motion semantics, time/evaluation ownership and observation contract. Its selected capability profile governs effective presentation support, rather than OS identity alone. The current GPUI-specific capability mapping remains valid for the sole current backend; no extraction of that mapping is scheduled until needed.
 
 ### 3.3 Execution flow
 

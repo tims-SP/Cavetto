@@ -21,7 +21,7 @@
       "id": "DOM-SCN",
       "slug": "scene-rendering",
       "name": "Scene & Rendering",
-      "summary": "Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer, layout geometry bounds, and semantic projection.",
+      "summary": "Retained Scene graph, transactional mutation engine, Motion, actual UI Host rendering (GPUI today), geometry and semantic projection; owns the long-term UI backend reservation.",
       "doc_path": "docs/product/domains/scene-rendering.md",
       "capabilities": [
         "Retained Scene & Mutations",
@@ -34,7 +34,7 @@
       "id": "DOM-INP",
       "slug": "input-events",
       "name": "Input & Event",
-      "summary": "GPUI host input normalization, reverse GPUI-to-Hermes event bridge, owner-thread command queue, listener lifecycle, and flush barriers.",
+      "summary": "Real Host input normalization and reverse Host-to-Hermes event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.",
       "doc_path": "docs/product/domains/input-events.md",
       "capabilities": [
         "Host-to-Hermes Event Bridge",
@@ -142,7 +142,7 @@
       "id": "DOM-ECO",
       "slug": "application-ecosystem",
       "name": "In-Program Application Ecosystem",
-      "summary": "Logical Applications hosted by one GPUI Runtime Program: package dependencies, Feature invocation, provider-owned Operations and Surfaces, semantic data models, resource exchange, and application composition.",
+      "summary": "Logical Applications hosted by one Cavetto Runtime Program: package dependencies, Feature invocation, provider-owned Operations and Surfaces, semantic data models, resource exchange, and application composition.",
       "doc_path": "docs/product/domains/application-ecosystem.md",
       "capabilities": [
         "Application Identity & Dependencies",
@@ -608,19 +608,93 @@
         "crates/cavetto-platform-core/src/permission.rs"
       ],
       "summary": "Platform-independent ProviderRegistry, four-dimensional state model (Support/Availability/Authorization/Observation), EnvironmentService atomic snapshots/streams, and OsPermissionProvider trait."
+    },
+    {
+      "id": "CMP-CAVETTO-CORE",
+      "name": "Cavetto Core and SpiderMonkey embedding",
+      "kind": "runtime",
+      "status": "existing",
+      "owner_domain": "DOM-FRM",
+      "source_paths": [
+        "crates/cavetto-core/Cargo.toml",
+        "crates/cavetto-core/src/bootstrap.js",
+        "crates/cavetto-core/src/devtools.js",
+        "crates/cavetto-core/src/lib.rs",
+        "crates/cavetto-core/src/native.rs",
+        "crates/cavetto-core/src/spidermonkey/worker.rs",
+        "crates/cavetto-core/src/spidermonkey.rs",
+        "crates/cavetto-dev-host/src/sm_host.rs",
+        "crates/cavetto-core/examples/web.rs",
+        "platforms/web/cavetto-wasi.js",
+        "platforms/web/cavetto-spidermonkey-worker.js",
+        "platforms/web/cavetto-spidermonkey.js",
+        "tools/build-core-web.sh"
+      ],
+      "summary": "Runs trusted JS source in thread-owned SpiderMonkey contexts, delivers input to transactional Scenes and supports a dedicated WASI Worker."
+    },
+    {
+      "id": "CMP-FOUNDATION-APPS",
+      "name": "Bundled Shell, Reader, Board and Files",
+      "kind": "runtime",
+      "status": "existing",
+      "owner_domain": "DOM-ECO",
+      "source_paths": [
+        "crates/cavetto-foundation/Cargo.toml",
+        "crates/cavetto-foundation/src/lib.rs",
+        "crates/cavetto-foundation/src/storage.rs",
+        "crates/cavetto-scene-mutation/src/surface.rs",
+        "platforms/web/cavetto-foundation.js",
+        "tools/dev-core.mjs",
+        "apps/foundation/app.jsx",
+        "apps/foundation/feed-reader.jsx",
+        "apps/foundation/file-manager.jsx",
+        "apps/foundation/shell.jsx",
+        "apps/foundation/staging-board.jsx",
+        "apps/foundation/welcome.xml"
+      ],
+      "summary": "Trusted article import, scoped Surface mounting, durable Board references, provider-owned picker and create-only local text export."
+    },
+    {
+      "id": "CMP-CAVETTO-INSTALL",
+      "name": "Signed Foundation installation registry",
+      "kind": "runtime",
+      "status": "existing",
+      "owner_domain": "DOM-ECO",
+      "source_paths": [
+        "crates/cavetto-install/Cargo.toml",
+        "crates/cavetto-install/src/lib.rs",
+        "crates/cavetto-install/src/registry.rs",
+        "crates/cavetto-dev-cli/src/release.rs",
+        "crates/cavetto-dev-host/src/main.rs",
+        "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs"
+      ],
+      "summary": "Local Ed25519 signing and verification, immutable release selection and recovery after interrupted activation."
     }
   ],
   "contracts": [
     {
+      "id": "CTR-UI-BACKEND-ARCH",
+      "name": "Cavetto UI Backend Architecture Reservation",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/UI_BACKEND_ARCHITECTURE.md",
+      "version": "0.1",
+      "summary": "Long-term UI Host extension boundary and delegated execution, capability and observation ownership; GPUI remains sole supported backend, no second implementation scheduled.",
+      "owner_domain": "DOM-SCN",
+      "depends_on": []
+    },
+    {
       "id": "CTR-HOST-CONTRACT-0.1",
-      "name": "Cavetto GPUI Host Contract",
+      "name": "Cavetto Framework Host Contract — GPUI Implementation",
       "kind": "spec",
       "status": "accepted",
       "path": "docs/FRAMEWORK_HOST_CONTRACT.md",
       "version": "0.1",
-      "summary": "Host primitives, typed properties, layout/geometry coordinates, and event contract.",
+      "summary": "Portable Host semantics, typed properties, layout/geometry coordinates and event contract; current GPUI mapping.",
       "owner_domain": "DOM-SCN",
-      "depends_on": []
+      "depends_on": [
+        "CTR-UI-BACKEND-ARCH"
+      ]
     },
     {
       "id": "CTR-GCP-0.1",
@@ -698,7 +772,8 @@
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1",
-        "CTR-RUNTIME-EVAL"
+        "CTR-RUNTIME-EVAL",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -890,7 +965,8 @@
       "summary": "Host ownership and requirements for layout, overlays, focus, input, collections, animation and presentation.",
       "owner_domain": "DOM-UIK",
       "depends_on": [
-        "CTR-HOST-CONTRACT-0.1"
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -937,7 +1013,9 @@
       "version": "0.1",
       "summary": "Proposed in-program application identity and dependencies, Feature and Model contracts, provider-owned Operations and Surfaces, Resource exchange, and AI-assisted composition.",
       "owner_domain": "DOM-ECO",
-      "depends_on": []
+      "depends_on": [
+        "CTR-UI-BACKEND-ARCH"
+      ]
     },
     {
       "id": "CTR-MOTION-ARCH",
@@ -949,7 +1027,8 @@
       "summary": "Three-scene motion architecture, M0–M7 gates, frozen H01–H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
-        "CTR-HOST-CONTRACT-0.1"
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -1039,7 +1118,8 @@
       "summary": "Immutable Artifact activation, Full Reload, framework Refresh/Module HMR transactions, Code/Module Revisions, source-map identity and update recovery.",
       "owner_domain": "DOM-DEV",
       "depends_on": [
-        "CTR-LIVE-DEV-0.1"
+        "CTR-LIVE-DEV-0.1",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -1088,7 +1168,9 @@
       "version": "0.1",
       "summary": "Canonical Zed GPUI v1.30.2 commit pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan.",
       "owner_domain": "DOM-SCN",
-      "depends_on": []
+      "depends_on": [
+        "CTR-UI-BACKEND-ARCH"
+      ]
     },
     {
       "id": "CTR-PLATFORM-INTEGRATION-ARCH",
@@ -1100,7 +1182,8 @@
       "summary": "Typed domain Providers, Environment Service snapshots/bounded delivery, and OS Permission Provider integration with Capability Registry.",
       "owner_domain": "DOM-CAP",
       "depends_on": [
-        "CTR-PLATFORM-NATIVE-API"
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -4547,8 +4630,8 @@
       "complexity": "complex",
       "status": {
         "decision": "accepted",
-        "development": "not_started",
-        "verification": "not_verified"
+        "development": "in_progress",
+        "verification": "partial"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4563,7 +4646,9 @@
       ],
       "relations": {
         "depends_on": [],
-        "enables": [],
+        "enables": [
+          "FTR-ECO-001"
+        ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
@@ -4576,16 +4661,32 @@
           "FTR-PLT-004"
         ]
       },
-      "implemented_by": [],
+      "implemented_by": [
+        "CMP-CAVETTO-CORE"
+      ],
       "contracts": [
         "CTR-SPIDERMONKEY-RUNTIME",
         "CTR-RUNTIME-EVAL",
         "CTR-HOST-CONTRACT-0.1",
         "CTR-DEV-RUNTIME-DESIGN"
       ],
-      "verified_by": [],
-      "evidence": [],
-      "platforms": "Target Windows, Linux, macOS, Android, iOS and Web. No Cavetto SpiderMonkey platform acceptance yet; modern iOS device and browser WASM debugging are high-risk gates."
+      "verified_by": [
+        "crates/cavetto-core/tests/runtime.rs",
+        "crates/cavetto-core/examples/settings.rs",
+        "crates/cavetto-core/tests/browser.py",
+        "tools/e2e/run-uikit-cli-suite.py",
+        "tools/test-core-debugger.sh",
+        "crates/cavetto-core/examples/debugger.rs",
+        "crates/cavetto-core/examples/debugger/target.js",
+        "crates/cavetto-core/examples/debugger/inspector.js",
+        "crates/cavetto-core/tests/debugger.py",
+        "crates/cavetto-core/tests/debugger-worker.js",
+        "tools/e2e/core_matrix.py"
+      ],
+      "evidence": [
+        "docs/CORE_VERIFICATION.zh-CN.md"
+      ],
+      "platforms": "Linux x86_64 GPUI and GPUI Web in Chromium, Firefox and WebKit. Android cross-compilation and x86_64 headless example. Mobile GUI, Windows, macOS and release acceptance remain open."
     },
     {
       "id": "FTR-PLT-006",
@@ -4854,6 +4955,108 @@
         "python3 tools/e2e/verify-devtools-convergence.py --profile debug (live host offscreen/annotated capture, golden.diff, inspect-node, hit-test, perf.snapshot with t4=null, dev.eval, and 6-platform matrix)"
       ],
       "platforms": "Per-OS headless WGPU Golden baselines verified on Linux (Lavapipe), macOS (Metal), and Windows (DX12 WARP) plus live host convergence E2E and Web canvas readback."
+    },
+    {
+      "id": "FTR-ECO-001",
+      "title": "Read, collect and save a local feed article",
+      "domain": "DOM-ECO",
+      "capability": "Provider-owned Surface & Composition",
+      "summary": "Read local RSS or Atom, collect a reference, observe or cancel a confirmed save in Files and verify the resulting bytes.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "in_progress",
+        "verification": "partial"
+      },
+      "spec_path": "docs/product/features/FTR-ECO-001-article-save.md",
+      "phase_refs": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-FRM-010"
+        ],
+        "enables": [
+          "FTR-ECO-002"
+        ],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-FOUNDATION-APPS",
+        "CMP-CAVETTO-CORE"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH",
+        "CTR-HOST-CONTRACT-0.1"
+      ],
+      "verified_by": [
+        "tools/e2e/run-foundation-cli.py",
+        "tools/e2e/foundation_mobile.py",
+        "tools/e2e/foundation_task.py",
+        "tools/e2e/foundation_motion.py",
+        "crates/cavetto-foundation/src/task.rs",
+        "crates/cavetto-foundation/examples/library.rs",
+        "tools/tests/test_mobile_spidermonkey.py",
+        "crates/cavetto-foundation/src/storage.rs",
+        "crates/cavetto-scene-mutation/src/surface.rs"
+      ],
+      "evidence": [
+        "docs/CORE_VERIFICATION.zh-CN.md"
+      ],
+      "platforms": "Verified on Linux GPUI and Linux browsers using GPUI Web. Native mobile and other desktops require independent end-to-end evidence."
+    },
+    {
+      "id": "FTR-ECO-002",
+      "title": "Install and restore a signed Foundation release",
+      "domain": "DOM-ECO",
+      "capability": "Application Identity & Dependencies",
+      "summary": "Stage, verify and activate coordinated trusted applications, roll back and reinstall without losing exported files.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "in_progress",
+        "verification": "partial"
+      },
+      "spec_path": "docs/product/features/FTR-ECO-002-signed-install.md",
+      "phase_refs": [
+        "C1",
+        "C4",
+        "K02",
+        "K10",
+        "K11"
+      ],
+      "relations": {
+        "depends_on": [
+          "FTR-ECO-001"
+        ],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": []
+      },
+      "implemented_by": [
+        "CMP-CAVETTO-INSTALL",
+        "CMP-FOUNDATION-APPS"
+      ],
+      "contracts": [
+        "CTR-APP-ECOSYSTEM-ARCH"
+      ],
+      "verified_by": [
+        "crates/cavetto-install/src/tests.rs",
+        "tools/e2e/foundation_install.py",
+        "tools/verify_core_evidence.py",
+        "tools/e2e/run-foundation-cli.py"
+      ],
+      "evidence": [
+        "docs/CORE_VERIFICATION.zh-CN.md"
+      ],
+      "platforms": "Linux desktop and local GPUI Web bridge. Mobile distribution and other desktop targets remain unverified."
     }
   ]
 }

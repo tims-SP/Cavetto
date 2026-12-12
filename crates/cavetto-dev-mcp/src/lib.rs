@@ -697,7 +697,7 @@ mod tests {
         fn target_descriptor(&self) -> DebugTargetDescriptor {
             DebugTargetDescriptor {
                 session_id: "s".into(), generation_id: "g".into(), process_instance_id: "p".into(),
-                framework: "solid".into(), hermes_engine_digest: "d".into(), bytecode_version: "99".into(),
+                framework: "solid".into(), engine: "hermes".into(), hermes_engine_digest: "d".into(), bytecode_version: "99".into(),
                 build_profile: "debug".into(), scope_debug_supported: false, source_breakpoints_supported: false,
             }
         }
