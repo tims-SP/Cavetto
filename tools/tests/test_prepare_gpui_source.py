@@ -150,7 +150,61 @@ postconditions = [
     )
 
 
+# The first Cavetto compositor retained the upstream depth code in a dead
+# function. Its presence there cannot be used to validate the active encoder.
+_METAL_WITHOUT_BATCH_DEPTH = """// cavetto_compositor_v1
+pub struct MetalCompositorStats {}
+    fn encode_scene_into_target() {
+        let mut path_tile_cursor = 0;
+        for batch in scene.batches() {
+            match batch {
+                PrimitiveBatch::Quads(range) => {
+                    self.draw_quads(range, instance_bindings, &command_encoder);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn draw_primitives_to_texture() {
+        let depth = quad_depth(quad_cursor, depth_scale) as f64;
+    }
+"""
+
+
 class TestPrepareGpuiSource(unittest.TestCase):
+    def test_metal_compositor_restores_batch_depth_on_existing_checkout(self):
+        import patch_zed_compositor as pzc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "crates/gpui_apple/src/metal_renderer.rs"
+            path.parent.mkdir(parents=True)
+            path.write_text(_METAL_WITHOUT_BATCH_DEPTH)
+            manifest = pgs.load_manifest(pgs.DEFAULT_MANIFEST)
+            patch = next(p for p in manifest["patches"] if p["id"] == "compositor")
+            metal = dict(patch, postconditions=[
+                c for c in patch["postconditions"] if c["path"].endswith("metal_renderer.rs")
+            ])
+            with self.assertRaisesRegex(RuntimeError, "postcondition failed"):
+                pgs.verify_postconditions(root, metal)
+            self.assertTrue(pzc.patch_metal_renderer(path))
+            pgs.verify_postconditions(root, metal)
+            result = path.read_text()
+            encoder, tail = result.split("    fn draw_primitives_to_texture(")
+            self.assertEqual(tail, _METAL_WITHOUT_BATCH_DEPTH.split("    fn draw_primitives_to_texture(")[1])
+            self.assertIn("quad_depth(scene_quad_cursor, depth_scale)", encoder)
+            self.assertIn("(depth, depth)", encoder)
+            self.assertLess(encoder.index("for batch in"), encoder.index("setViewport"))
+            self.assertLess(encoder.index("setViewport"), encoder.index("match batch"))
+            self.assertLess(encoder.index("scene_quad_cursor +="), encoder.index("self.draw_quads"))
+            self.assertFalse(pzc.patch_metal_renderer(path))
+            self.assertEqual(path.read_text(), result)
+            path.write_text(_METAL_WITHOUT_BATCH_DEPTH.replace("self.draw_quads", "unexpected"))
+            with self.assertRaisesRegex(ValueError, "Metal scene quad cursor"):
+                pzc.patch_metal_renderer(path)
+
+
     def test_canonical_manifest_is_pinned_to_v1_30_2_sha(self):
         manifest = pgs.load_manifest(REPO_ROOT / "tools" / "upstream" / "gpui.toml")
         self.assertEqual(manifest["tag"], "v1.30.2")
@@ -309,7 +363,7 @@ postconditions = [
                 "crates/gpui/src/window.rs": f"// {pzc.MARKER}\npub fn paint_compositor_layer() {{}}\npub fn with_element_transform() {{}}\n",
                 "crates/gpui_wgpu/src/shaders.wgsl": f"// {pzc.MARKER}\nfn vs_compositor() {{}}\n",
                 "crates/gpui_wgpu/src/wgpu_renderer.rs": f"// {pzc.MARKER}\npub struct WgpuCompositorStats {{}}\n",
-                "crates/gpui_apple/src/metal_renderer.rs": f"// {pzc.MARKER}\n",
+                "crates/gpui_apple/src/metal_renderer.rs": pzc._metal_batch_depth(_METAL_WITHOUT_BATCH_DEPTH),
                 "crates/gpui_windows/src/directx_renderer.rs": f"// {pzc.MARKER}\n",
             }
             for rel, body in marked_files.items():

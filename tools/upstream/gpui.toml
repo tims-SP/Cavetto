@@ -54,6 +54,8 @@ postconditions = [
   { path = "crates/gpui_windows/src/directx_renderer.rs", contains = "pub struct Dx11CompositorStats" },
   { path = "crates/gpui_apple/src/shaders.metal", contains = "compositor_vertex(" },
   { path = "crates/gpui_apple/src/metal_renderer.rs", contains = "pub struct MetalCompositorStats" },
+  { path = "crates/gpui_apple/src/metal_renderer.rs", contains = "let depth = quad_depth(scene_quad_cursor, depth_scale) as f64;" },
+  { path = "crates/gpui_apple/src/metal_renderer.rs", contains = "scene_quad_cursor += range.len() as u32;" },
 ]
 
 [[patches]]

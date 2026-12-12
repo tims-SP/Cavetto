@@ -74,6 +74,7 @@ def verify(args, env, root, browser=None):
     active_target = None
     system_flow = None
     navigation = None
+    ink = None
     task_watch = None
     input_times = []
     boots = []
@@ -433,7 +434,12 @@ def verify(args, env, root, browser=None):
                 (out / "report.json").write_text(json.dumps(report, indent=2))
                 print("CAVETTO_NAVIGATION_PASS", [r["bounds"] for r in navigation["samples"]])
                 return
+        from foundation_pixels import reader_pixels
+        text_layout = {name:node(name)["bounds"] for name in
+                       ("indicator-reader", "article-title", "article-body")}
         capture("01-reader")
+        ink = reader_pixels(out / "01-reader.png", text_layout)
+        (out / "reader-pixels.json").write_text(json.dumps({"layout":text_layout, **ink}, indent=2) + "\n")
         if args.android_system:
             system_flow = device.verify_android_lifecycle(query, until, titles, out)
         click("article-next")
@@ -560,7 +566,8 @@ def verify(args, env, root, browser=None):
               "indicator_widths": indicators, "blank_captures": blank_frames, "profile": args.profile,
               "feed_sha256": hashlib.sha256(args.feed.read_bytes()).hexdigest(),
               "restarted": True, "reload": True, "cancelled": True, "conflict_preserved": True}
-    report.update(captures=snapshots, cli_act_round_trip_ms=input_times, physical_present_ms=None)
+    report.update(captures=snapshots, cli_act_round_trip_ms=input_times, physical_present_ms=None,
+                  reader_pixels=ink)
     if task_watch:
         report["task_watch"] = task_watch
     if navigation:

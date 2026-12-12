@@ -1707,6 +1707,12 @@ fn render_overlay_scope(
         .shadow_lg()
         .track_focus(&overlay_fh);
 
+    if spec.modal && spec.dismiss_on_outside {
+        // Keep pointer presses inside the modal from reaching the backdrop.
+        // Child controls still receive their own press before this bubbles.
+        content = content.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    }
+
     if spec.dismiss_on_escape {
         let sc_esc = scene.clone();
         let hs_esc = host_state.clone();

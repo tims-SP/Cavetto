@@ -5612,12 +5612,62 @@ fragment float4 compositor_fragment(
     return True
 
 
+def _metal_batch_depth(src: str) -> str:
+    # Only patch the active encoder. The old, unreachable GPUI renderer
+    # retained below it already sets the viewport for each batch.
+    start = src.index("    fn encode_scene_into_target(")
+    end = src.index("    fn draw_primitives_to_texture(", start)
+    scene = replace_once(
+        src[start:end],
+        """        let mut path_tile_cursor = 0;
+        for batch in scene.batches() {
+            match batch {""",
+        """        let mut scene_quad_cursor: u32 = 0;
+        let mut path_tile_cursor = 0;
+        for batch in scene.batches() {
+            // Preserve GPUI's opaque-quad depth prepass. Sprites and paths
+            // output z=0, which fails Greater even against the clear depth.
+            let (znear, zfar) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
+                (0.0, 1.0)
+            } else {
+                let depth = quad_depth(scene_quad_cursor, depth_scale) as f64;
+                (depth, depth)
+            };
+            command_encoder.setViewport(MTLViewport {
+                originX: 0.0,
+                originY: 0.0,
+                width: i32::from(viewport_size.width) as f64,
+                height: i32::from(viewport_size.height) as f64,
+                znear,
+                zfar,
+            });
+
+            match batch {""",
+        "Metal scene batch depth",
+    )
+    scene = replace_once(
+        scene,
+        """                PrimitiveBatch::Quads(range) => {
+                    self.draw_quads(range, instance_bindings, &command_encoder);""",
+        """                PrimitiveBatch::Quads(range) => {
+                    scene_quad_cursor += range.len() as u32;
+                    self.draw_quads(range, instance_bindings, &command_encoder);""",
+        "Metal scene quad cursor",
+    )
+    return src[:start] + scene + src[end:]
+
+
 def patch_metal_renderer(path: Path) -> bool:
     if not path.is_file():
         return False
     src = path.read_text(encoding="utf-8")
     if MARKER in src:
-        return False
+        # Repair existing v1 checkouts without reapplying the full compositor.
+        updated = _metal_batch_depth(src)
+        if updated == src:
+            return False
+        path.write_text(updated, encoding="utf-8")
+        return True
 
     src = replace_once(
         src,
@@ -6978,7 +7028,7 @@ pub mod compositor_tests {
     }
 }
 """
-    src = src + metal_tests
+    src = _metal_batch_depth(src + metal_tests)
     path.write_text(src, encoding="utf-8")
     return True
 

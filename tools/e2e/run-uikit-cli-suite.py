@@ -84,6 +84,20 @@ def wait_absent(
     raise AssertionError(f"Expected node id='{node_id}' to unmount within {timeout}s")
 
 
+def scroll_to_reveal(viewport, bounds):
+    """Return a logical wheel delta placing a clipped input at the viewport center."""
+    x = bounds["x"] + bounds["width"] / 2
+    y = bounds["y"] + bounds["height"] / 2
+    if not viewport["x"] <= x < viewport["x"] + viewport["width"]:
+        raise AssertionError(f"Outside horizontal viewport: {bounds} vs {viewport}")
+    # The hit test can clip the last pixel at the status bar. Reveal the
+    # entire button, including targets whose center is just inside the clip.
+    if (viewport["y"] <= bounds["y"] and
+            bounds["y"] + bounds["height"] <= viewport["y"] + viewport["height"]):
+        return 0
+    return viewport["y"] + viewport["height"] / 2 - y
+
+
 def capture_and_verify_png(
     cli_bin: str,
     ready_file: Path,
@@ -167,6 +181,7 @@ def run_suite(args: argparse.Namespace) -> dict:
     screenshots_dir = Path(args.screenshots_dir)
     screenshots_dir.mkdir(parents=True, exist_ok=True)
     display = find_free_display() if use_xvfb else None
+    display_height = args.native_height if native else 1600
     token = "local-dev-token"
 
     with tempfile.TemporaryDirectory(prefix="cavetto-uikit-cli-", ignore_cleanup_errors=True) as td:
@@ -176,7 +191,7 @@ def run_suite(args: argparse.Namespace) -> dict:
         data_dir = td_path / "bridge-data"
 
         xvfb = subprocess.Popen(
-            ["Xvfb", display, "-screen", "0", "1280x1600x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
+            ["Xvfb", display, "-screen", "0", f"1280x{display_height}x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ) if use_xvfb else None
@@ -188,7 +203,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             bridge_bin,
             "--bundle", str(bundle_path),
             "--framework", "uikit",
-            *(["--listen", "127.0.0.1:0", "--width", "1280", "--height", "1600"]
+            *(["--listen", "127.0.0.1:0", "--width", "1280", "--height", str(args.native_height)]
               if native else ["--web-root", str(Path.cwd())]),
             "--data-dir", str(data_dir),
             "--token", token,
@@ -265,8 +280,20 @@ def run_suite(args: argparse.Namespace) -> dict:
                     assert proof["engine"].startswith("JavaScript-C") and proof["nodes"] > 0, proof
 
             # 1. CLI wait --ready, targets --prune, app status, acquire (cached lease!)
+            # Keep each RPC under the CLI's 15 s transport deadline. Cold
+            # desktop graphics setup can consume most of the 25 s ready budget.
+            ready_deadline = time.monotonic() + 25
+            if native:
+                while time.monotonic() < ready_deadline:
+                    q = run_cli(cli_bin, ready_file, token, "query", "--id", "uikit-showcase-root")["data"]
+                    if q["boundsConsistent"] and any(m.get("bounds") for m in q["matches"]):
+                        break
+                    time.sleep(.15)
+                else:
+                    raise TimeoutError("No rendered UI Kit root in 25 s")
+            ready_ms = max(1, int((ready_deadline - time.monotonic()) * 1000))
             wait_res = run_cli(
-                cli_bin, ready_file, token, "wait", "--ready", "--id", "uikit-showcase-root", "--timeout-ms", "25000", timeout=35.0
+                cli_bin, ready_file, token, "wait", "--ready", "--id", "uikit-showcase-root", "--timeout-ms", str(ready_ms)
             )
             assert wait_res["ok"] and wait_res.get("ready") is True, f"wait --ready failed: {wait_res}"
 
@@ -288,6 +315,55 @@ def run_suite(args: argparse.Namespace) -> dict:
                 check_matrix(cli_bin, ready_file, os_target if native else "web",
                              destination=screenshots_dir / "matrix.json")
             captures = {}
+            # GPUI's bounds probe is itself a scroll child. Preserve its original
+            # aperture and send wheel events to a fixed point *inside* it.
+            viewport = wait_bounds(cli_bin, ready_file, token, "showcase-scroll-body")["bounds"]
+            center = [viewport[axis] + viewport[dim] / 2 for axis, dim in (("x", "width"), ("y", "height"))]
+            wheel = td_path / "wheel.json"
+            routed = []
+            scrolls = []
+
+            def bounds(name):
+                return query_node(cli_bin, ready_file, token, name)["bounds"]
+
+            def scroll(dy, name, before):
+                params = {"action":"scroll", "point":center, "scrollDelta":[0, dy]}
+                wheel.write_text(json.dumps({"steps":[{"method":"host.input", "params":params}]}))
+                result = run_cli(cli_bin, ready_file, token, "batch", "--file", str(wheel), "--stop-on-error")["data"]
+                assert result["allOk"] and result["executedSteps"] == 1, result
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    after = bounds(name)
+                    if (after["y"] - before["y"]) * dy > 0:
+                        scrolls.append({"id":name, "point":center, "dy":dy,
+                                        "before":before, "after":after})
+                        return after
+                    time.sleep(.05)
+                raise AssertionError(f"No rendered scroll toward {name}: {before}, delta {dy}")
+
+            def act(name, action="click", *options, in_body=False, point=None):
+                if name.startswith("tab-"):
+                    # Restore the scroll origin while the old panel is mounted.
+                    body = bounds("showcase-scroll-body")
+                    offset = viewport["y"] - body["y"]
+                    if offset > 1:
+                        restored = scroll(offset + 1, "showcase-scroll-body", body)
+                        assert abs(restored["y"] - viewport["y"]) <= 1, restored
+                if in_body:
+                    current = bounds(name)
+                    delta = scroll_to_reveal(viewport, current)
+                    if delta:
+                        current = scroll(delta, name, current)
+                        assert not scroll_to_reveal(viewport, current), (name, current, viewport)
+                locator = [name] if point is None else ["--point", point]
+                outcome = run_cli(cli_bin, ready_file, token, "act", *locator, "--action", action, *options)["data"]["outcome"]
+                routed.append({k:outcome.get(k) for k in ("requestedTarget", "route", "resolvedPoint",
+                               "routedPublicId", "listenerInvoked", "sceneRevision", "frameId")})
+                (screenshots_dir / "inputs.json").write_text(json.dumps({
+                    "viewport":viewport, "scrolls":scrolls, "actions":routed,
+                }, indent=2) + "\n")
+                assert outcome["route"] == "host_input" and outcome["eventDispatched"], outcome
+                assert outcome["routedPublicId"] == name and outcome["listenerInvoked"], outcome
 
             # 2. Base & Inputs (Avatar PNG + fallback, Slider track, Spinner, Skeleton, Inputs)
             base_ids = [
@@ -302,18 +378,18 @@ def run_suite(args: argparse.Namespace) -> dict:
             for nid in base_ids:
                 wait_bounds(cli_bin, ready_file, token, nid)
 
-            run_cli(cli_bin, ready_file, token, "act", "showcase-slider-inc", "--action", "click")
+            act("showcase-slider-inc", in_body=True)
             time.sleep(0.1)
             slider_node = query_node(cli_bin, ready_file, token, "showcase-slider")
             assert float(slider_node.get("value", 0)) == 70, f"Expected slider value 70, got {slider_node}"
 
-            run_cli(cli_bin, ready_file, token, "act", "showcase-input", "--action", "type", "--value", "Cavetto-CLI-79")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-checkbox", "--action", "click")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-switch", "--action", "click")
+            act("showcase-input", "type", "--value", "Cavetto-CLI-79", in_body=True)
+            act("showcase-checkbox", in_body=True)
+            act("showcase-switch", in_body=True)
             captures["base_inputs"] = capture_and_verify_png(cli_bin, ready_file, token, screenshots_dir / "01-base-inputs.png")
 
             # 3. Collections & Data (all 24 components incl. VirtualList & CustomPaint Chart)
-            run_cli(cli_bin, ready_file, token, "act", "tab-collections-btn", "--action", "click")
+            act("tab-collections-btn")
             wait_bounds(cli_bin, ready_file, token, "showcase-collections-panel")
             collection_ids = [
                 "showcase-menubar", "showcase-navmenu", "showcase-sidebar", "showcase-collapsible",
@@ -328,17 +404,25 @@ def run_suite(args: argparse.Namespace) -> dict:
             captures["collections_data"] = capture_and_verify_png(cli_bin, ready_file, token, screenshots_dir / "02-collections-data.png")
 
             # 4. Overlays (all 10 interactive + OS Escape dismissal!)
-            run_cli(cli_bin, ready_file, token, "act", "tab-overlays-btn", "--action", "click")
+            act("tab-overlays-btn")
             wait_bounds(cli_bin, ready_file, token, "showcase-overlays-panel")
 
             # Dialog + real OS Escape dismissal + button close re-check
-            run_cli(cli_bin, ready_file, token, "act", "showcase-open-dialog-btn", "--action", "click")
+            act("showcase-open-dialog-btn")
             wait_bounds(cli_bin, ready_file, token, "showcase-dialog")
             os_key("Escape", bridge_proc.pid, env)
             wait_absent(cli_bin, ready_file, token, "showcase-dialog")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-open-dialog-btn", "--action", "click")
+            act("showcase-open-dialog-btn")
             wait_bounds(cli_bin, ready_file, token, "showcase-dialog")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-close-dialog-btn", "--action", "click")
+            act("showcase-close-dialog-btn")
+            wait_absent(cli_bin, ready_file, token, "showcase-dialog")
+
+            # A click on the backdrop should still dismiss. The previous click
+            # on the button must have reached that button, not this listener.
+            act("showcase-open-dialog-btn")
+            dialog = wait_bounds(cli_bin, ready_file, token, "showcase-dialog")["bounds"]
+            assert dialog["x"] > 5 or dialog["y"] > 5, dialog
+            act("showcase-dialog", point="5,5")
             wait_absent(cli_bin, ready_file, token, "showcase-dialog")
 
             overlay_flows = [
@@ -352,20 +436,20 @@ def run_suite(args: argparse.Namespace) -> dict:
                 ("showcase-open-toast-btn", "showcase-toast", "showcase-close-toast-btn"),
             ]
             for open_btn, overlay_id, close_btn in overlay_flows:
-                run_cli(cli_bin, ready_file, token, "act", open_btn, "--action", "click")
+                act(open_btn)
                 wait_bounds(cli_bin, ready_file, token, overlay_id)
-                run_cli(cli_bin, ready_file, token, "act", close_btn, "--action", "click")
+                act(close_btn)
                 wait_absent(cli_bin, ready_file, token, overlay_id)
 
             # Capture Sheet while open, then close
-            run_cli(cli_bin, ready_file, token, "act", "showcase-open-sheet-btn", "--action", "click")
+            act("showcase-open-sheet-btn")
             wait_bounds(cli_bin, ready_file, token, "showcase-sheet")
             captures["overlays_sheet"] = capture_and_verify_png(cli_bin, ready_file, token, screenshots_dir / "03-overlays-sheet.png")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-close-sheet-btn", "--action", "click")
+            act("showcase-close-sheet-btn")
             wait_absent(cli_bin, ready_file, token, "showcase-sheet")
 
             # 5. Desktop & Mobile Companions (10/10)
-            run_cli(cli_bin, ready_file, token, "act", "tab-desktop-btn", "--action", "click")
+            act("tab-desktop-btn")
             wait_bounds(cli_bin, ready_file, token, "showcase-desktop-mobile-panel")
             for nid in [
                 "showcase-toolbar", "showcase-splitpane", "showcase-treeview",
@@ -373,25 +457,25 @@ def run_suite(args: argparse.Namespace) -> dict:
             ]:
                 wait_bounds(cli_bin, ready_file, token, nid)
 
-            run_cli(cli_bin, ready_file, token, "act", "tool-measure-btn", "--action", "click")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-splitpane-grow-btn", "--action", "click")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-treeview-item-host_state", "--action", "click")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-topbar-back", "--action", "click")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-bottomtabbar-feed", "--action", "click")
+            act("tool-measure-btn", in_body=True)
+            act("showcase-splitpane-grow-btn", in_body=True)
+            act("showcase-treeview-item-host_state", in_body=True)
+            act("showcase-topbar-back", in_body=True)
+            act("showcase-bottomtabbar-feed", in_body=True)
 
-            run_cli(cli_bin, ready_file, token, "act", "showcase-open-actionsheet-btn", "--action", "click")
+            act("showcase-open-actionsheet-btn", in_body=True)
             wait_bounds(cli_bin, ready_file, token, "showcase-actionsheet")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-actionsheet-export", "--action", "click")
+            act("showcase-actionsheet-export")
             wait_absent(cli_bin, ready_file, token, "showcase-actionsheet")
 
-            run_cli(cli_bin, ready_file, token, "act", "showcase-open-bottomsheet-btn", "--action", "click")
+            act("showcase-open-bottomsheet-btn", in_body=True)
             wait_bounds(cli_bin, ready_file, token, "showcase-bottomsheet")
             captures["desktop_mobile"] = capture_and_verify_png(cli_bin, ready_file, token, screenshots_dir / "04-desktop-mobile.png")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-bottomsheet-close", "--action", "click")
+            act("showcase-bottomsheet-close")
             wait_absent(cli_bin, ready_file, token, "showcase-bottomsheet")
 
             # 6. Motion Lab (Animated Spring, m0-spring-box, Tween Start/Pause/Resume/Finish, Transition, SharedElement & Virtual Clock M1–M7)
-            run_cli(cli_bin, ready_file, token, "act", "tab-motion-btn", "--action", "click")
+            act("tab-motion-btn")
             wait_bounds(cli_bin, ready_file, token, "showcase-motion-panel")
             wait_bounds(cli_bin, ready_file, token, "p0-surface-card")
             wait_bounds(cli_bin, ready_file, token, "p0-vector-canvas")
@@ -399,7 +483,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             wait_bounds(cli_bin, ready_file, token, "hero-thumb")
 
             anim_before = wait_bounds(cli_bin, ready_file, token, "showcase-animated-box")["bounds"]["width"]
-            run_cli(cli_bin, ready_file, token, "act", "showcase-animated-toggle-btn", "--action", "click")
+            act("showcase-animated-toggle-btn")
             anim_samples = []
             anim_after = anim_before
             deadline_an = time.time() + 2.5
@@ -412,7 +496,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             assert anim_after - anim_before > 60.0, f"Animated spring box failed to expand: before={anim_before}, samples={anim_samples}"
 
             spring_before = wait_bounds(cli_bin, ready_file, token, "m0-spring-box")["bounds"]["width"]
-            run_cli(cli_bin, ready_file, token, "act", "m0-spring-toggle-btn", "--action", "click")
+            act("m0-spring-toggle-btn")
             spring_samples = []
             spring_after = spring_before
             deadline_sp = time.time() + 2.5
@@ -425,23 +509,23 @@ def run_suite(args: argparse.Namespace) -> dict:
             assert spring_after - spring_before > 60.0, f"m0-spring-box retarget failed: {spring_before} -> {spring_samples}"
 
             # SharedElement FLIP toggle (hero-thumb -> hero-detail)
-            run_cli(cli_bin, ready_file, token, "act", "showcase-shared-toggle-btn", "--action", "click")
+            act("showcase-shared-toggle-btn")
             wait_bounds(cli_bin, ready_file, token, "hero-detail")
 
             # Tween Start -> Pause (stays paused!) -> Resume -> Finish -> Cancel
             tween_w0 = wait_bounds(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
-            run_cli(cli_bin, ready_file, token, "act", "showcase-tween-start-btn", "--action", "click")
+            act("showcase-tween-start-btn", in_body=True)
             time.sleep(0.35)
-            run_cli(cli_bin, ready_file, token, "act", "showcase-tween-pause-btn", "--action", "click")
+            act("showcase-tween-pause-btn")
             run_cli(cli_bin, ready_file, token, "wait", "--id", "showcase-tween-state-label", "--text", "pause")
             time.sleep(0.30)
             p1 = query_node(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
             time.sleep(0.35)
             p2 = query_node(cli_bin, ready_file, token, "showcase-tween-box")["bounds"]["width"]
             assert abs(p2 - p1) < 6.0, f"Paused tween moved unexpectedly: p1={p1}, p2={p2}"
-            run_cli(cli_bin, ready_file, token, "act", "showcase-tween-resume-btn", "--action", "click")
+            act("showcase-tween-resume-btn")
             time.sleep(0.20)
-            run_cli(cli_bin, ready_file, token, "act", "showcase-tween-finish-btn", "--action", "click")
+            act("showcase-tween-finish-btn")
             tween_w_end = p2
             deadline_tw = time.time() + 2.0
             while time.time() < deadline_tw:
@@ -450,7 +534,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                     break
                 time.sleep(0.08)
             assert tween_w_end - tween_w0 > 80.0, f"Tween finish failed: w0={tween_w0}, end={tween_w_end}"
-            run_cli(cli_bin, ready_file, token, "act", "showcase-tween-cancel-btn", "--action", "click")
+            act("showcase-tween-cancel-btn")
             tween_w_cancel = tween_w_end
             deadline_cancel = time.time() + 2.0
             while time.time() < deadline_cancel:
@@ -503,12 +587,12 @@ def run_suite(args: argparse.Namespace) -> dict:
             assert clk_live["ok"], f"clock mode live_debug failed: {clk_live}"
 
             # Transition & AnimatedPresence exit/enter
-            run_cli(cli_bin, ready_file, token, "act", "showcase-transition-toggle-btn", "--action", "click")
+            act("showcase-transition-toggle-btn")
             wait_absent(cli_bin, ready_file, token, "showcase-transition-card")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-presence-toggle-btn", "--action", "click")
+            act("showcase-presence-toggle-btn")
             wait_absent(cli_bin, ready_file, token, "showcase-presence-card")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-transition-toggle-btn", "--action", "click")
-            run_cli(cli_bin, ready_file, token, "act", "showcase-presence-toggle-btn", "--action", "click")
+            act("showcase-transition-toggle-btn")
+            act("showcase-presence-toggle-btn")
             wait_bounds(cli_bin, ready_file, token, "showcase-transition-card")
             wait_bounds(cli_bin, ready_file, token, "showcase-presence-card")
 
@@ -553,6 +637,9 @@ def run_suite(args: argparse.Namespace) -> dict:
                 "reload_generation": reload_res["data"]["new_generation"],
                 "trace_event_count": len(tr["data"]["events"]),
                 "captures": captures,
+                "viewport": viewport,
+                "routed_inputs": routed,
+                "scrolls": scrolls,
                 "t4_gpu_present_latency_ms": None,
             }
             return report
@@ -580,6 +667,8 @@ def main() -> int:
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--bridge-bin", default=None)
     ap.add_argument("--native-host", help="Drive this GPUI Dev Host directly instead of Chrome")
+    ap.add_argument("--native-height", type=int, default=1600,
+                    help="Request this logical window height, e.g. 768 to exercise scrolling")
     ap.add_argument("--expect-engine", help="Require this engine in the live debug target")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--screenshots-dir", default="target/reports/uikit-cli-screenshots")
