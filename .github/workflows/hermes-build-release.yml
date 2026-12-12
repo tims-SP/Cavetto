@@ -41,6 +41,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: '1.98.1'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
       - name: Install Linux CMake & Ninja
         if: runner.os == 'Linux'
         run: |
@@ -209,6 +211,11 @@ jobs:
               if apple_platform in ("iphoneos", "iphonesimulator"):
                   cmake_args.append("-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0")
           elif kind == "android":
+              hermes_cpp = src_dir / "API/hermes/hermes.cpp"
+              cpp_txt = hermes_cpp.read_text(encoding="utf-8")
+              cpp_txt = cpp_txt.replace("#include <fbjni/fbjni.h>", "// fbjni omitted for static Rust/JSI build")
+              cpp_txt = cpp_txt.replace("const facebook::jni::ThreadScope scope;", "// no JavaVM in static Rust/JSI build")
+              hermes_cpp.write_text(cpp_txt, encoding="utf-8")
               ndk = os.environ.get("ANDROID_NDK_LATEST_HOME") or os.environ.get("ANDROID_NDK_HOME") or ""
               if not ndk:
                   ndks = sorted(pathlib.Path("/usr/local/lib/android/sdk/ndk").glob("*"))
