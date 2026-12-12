@@ -123,6 +123,11 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 git
+      - uses: android-actions/setup-android@v4
+        if: matrix.platform_kind == 'android'
+      - name: Install pinned Android NDK
+        if: matrix.platform_kind == 'android'
+        run: python3 tools/prepare_android_ndk.py
       - name: Build Full Hermes VM cross-target from pinned facebook/hermes commit
         shell: bash
         env:
@@ -216,11 +221,7 @@ jobs:
               cpp_txt = cpp_txt.replace("#include <fbjni/fbjni.h>", "// fbjni omitted for static Rust/JSI build")
               cpp_txt = cpp_txt.replace("const facebook::jni::ThreadScope scope;", "// no JavaVM in static Rust/JSI build")
               hermes_cpp.write_text(cpp_txt, encoding="utf-8")
-              ndk = os.environ.get("ANDROID_NDK_LATEST_HOME") or os.environ.get("ANDROID_NDK_HOME") or ""
-              if not ndk:
-                  ndks = sorted(pathlib.Path("/usr/local/lib/android/sdk/ndk").glob("*"))
-                  assert ndks, "Android NDK not found"
-                  ndk = str(ndks[-1])
+              ndk = os.environ["ANDROID_NDK_HOME"]
               cmake_args += [
                   f"-DCMAKE_TOOLCHAIN_FILE={ndk}/build/cmake/android.toolchain.cmake",
                   f"-DANDROID_ABI={os.environ['ANDROID_ABI_VAL']}",

@@ -44,7 +44,7 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
         "31",
         "-o",
         str(flavor_jni),
-        "build",
+        "rustc",
         "-p",
         "cavetto-bench-android",
         "--lib",
@@ -52,6 +52,9 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
         "--no-default-features",
         "--features",
         f"fw-{fw}",
+        # Catch unresolved Hermes/libc++ imports before Android loads the cdylib.
+        "--",
+        "-Clink-arg=-Wl,--no-undefined",
     ])
     subprocess.check_call(ndk_cmd, env=env)
     ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
