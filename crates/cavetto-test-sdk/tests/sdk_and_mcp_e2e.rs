@@ -160,8 +160,10 @@ impl HostDriver for SdkMockHost {
             generation_id: "gen-1".into(),
             process_instance_id: "proc-sdk".into(),
             framework: "solid".into(),
-            hermes_engine_digest: "sha256-sdk-test".into(),
-            bytecode_version: "99".into(),
+            engine: cavetto_dev_runtime::EngineIdentity::Hermes {
+                hermes_engine_digest: "sha256-sdk-test".into(),
+                bytecode_version: "99".into(),
+            },
             build_profile: "debug".into(),
             scope_debug_supported: true,
             source_breakpoints_supported: true,

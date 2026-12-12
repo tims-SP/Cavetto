@@ -25,6 +25,13 @@ pub struct ModuleDigestEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactFormat {
+    Hbc,
+    SourceJs,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactManifest {
     pub artifact_id: String,
     pub artifact_digest: String,
@@ -32,8 +39,10 @@ pub struct ArtifactManifest {
     pub framework: String,
     #[serde(default = "default_profile")]
     pub build_profile: String,
-    #[serde(default = "default_hbc_ver")]
-    pub hermes_bytecode_version: u32,
+    #[serde(default = "default_format")]
+    pub artifact_format: ArtifactFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hermes_bytecode_version: Option<u32>,
     #[serde(default)]
     pub sourcemap_digest: Option<String>,
     #[serde(default)]
@@ -44,8 +53,8 @@ fn default_profile() -> String {
     "debug".to_string()
 }
 
-fn default_hbc_ver() -> u32 {
-    99
+fn default_format() -> ArtifactFormat {
+    ArtifactFormat::Hbc
 }
 
 impl ArtifactManifest {
@@ -59,11 +68,14 @@ impl ArtifactManifest {
         if self.code_revision.trim().is_empty() {
             return Err("ARTIFACT_INVALID: code_revision must be non-empty".into());
         }
-        if self.hermes_bytecode_version != 99 {
-            return Err(format!(
-                "ARTIFACT_MISMATCH: expected HBC bytecode version 99, got {}",
-                self.hermes_bytecode_version
-            ));
+        match (&self.artifact_format, self.hermes_bytecode_version) {
+            (ArtifactFormat::Hbc, Some(v)) if v != 99 => {
+                return Err(format!("ARTIFACT_MISMATCH: expected HBC bytecode version 99, got {v}"));
+            }
+            (ArtifactFormat::SourceJs, Some(_)) => {
+                return Err("ARTIFACT_MISMATCH: source_js cannot declare an HBC version".into());
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -161,10 +173,29 @@ impl UpdateManager {
 
     pub fn validate_manifest(
         &self,
-        manifest: ArtifactManifest,
+        mut manifest: ArtifactManifest,
+        target: &crate::DebugTargetDescriptor,
         payload_bytes: Option<&[u8]>,
     ) -> Result<ArtifactManifest, String> {
         manifest.validate()?;
+        match (&target.engine, &manifest.artifact_format) {
+            (crate::EngineIdentity::Hermes { bytecode_version, .. }, ArtifactFormat::Hbc) => {
+                let v = manifest.hermes_bytecode_version.get_or_insert(99);
+                if bytecode_version != &v.to_string() {
+                    return Err("ARTIFACT_MISMATCH: HBC version differs from target".into());
+                }
+            }
+            (crate::EngineIdentity::SpiderMonkey { .. }, ArtifactFormat::SourceJs) => {
+                if manifest.framework != target.framework || manifest.build_profile != target.build_profile {
+                    return Err("ARTIFACT_MISMATCH: source framework or profile differs from target".into());
+                }
+                let bytes = payload_bytes.ok_or("source_js requires bundle bytes")?;
+                if std::str::from_utf8(bytes).map_err(|_| "source_js must be UTF-8")?.trim().is_empty() {
+                    return Err("source_js must be nonempty".into());
+                }
+            }
+            _ => return Err(format!("ARTIFACT_MISMATCH: incompatible artifact for {}", target.engine.name())),
+        }
         if let Some(bytes) = payload_bytes {
             manifest.verify_digest(bytes)?;
         }

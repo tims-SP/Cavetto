@@ -22,9 +22,44 @@ Recorded during Web Preview (`cavetto-web-bridge` + `gpui_web`) and Host integra
 7. **Startup `SCENE_EMPTY` exit status during readiness polling & stale target files:**
    - *Fix:* Added `cavetto-dev wait --ready [--id <ID>]` to poll until `ui.observe` returns `sceneRevision >= 1` and `nodeCount >= 1` (and optional positive `BoundsRect`), plus `cavetto-dev targets --prune` to clean dead PID descriptors.
 
-## Open CLI Ergonomics Improvements (Backlog)
+## SpiderMonkey and Linux CLI acceptance
 
-1. **Human-readable `--format table|compact` mode:** Adding an opt-in `--pretty` / `--compact` summary mode (keeping JSON as default) for faster manual terminal debugging.
-2. **Bundle switching over RPC (`app.update`):** Switching active app bundles over RPC (`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md §7.2–7.4`) rather than `?bundle=...` query overrides.
-3. **Browser connection liveness in `session.status` / `app.status`:** Surface `browser_connected: bool` explicitly in `cavetto-web-bridge` status for faster pre-flight diagnostics when no browser tab is attached.
-4. **Build-launcher `--bin` Cargo flag pitfall (Fixed in `tools/dev-preview.mjs`):** Kept as build script invariant (`-p cavetto-dev-host --bins` separate from `-p cavetto-dev-cli`).
+The Linux acceptance target connects the real `cavetto-dev` binary to the existing Rust HTTP Runtime, Controller lease, SQLite evidence store and Scene. A native SpiderMonkey process owns one application global for the active generation. This is a headless development Host. The desktop GPUI Host and Web Bridge still report Hermes. See the [migration gates](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md).
+
+### Reproduce
+
+On Linux install Rust, a C++17 compiler, pkg-config, the Debian `libmozjs-128-dev` package and the repository's Node toolchain. Verify that `pkg-config --modversion mozjs-128` resolves the same library used at runtime. From the repository root run
+
+```sh
+npm ci
+python3 tools/e2e/run-spidermonkey-cli.py
+```
+
+The runner builds Settings Solid in debug mode, compiles the worker and builds the CLI and MCP example from the repository crates in a temporary Cargo workspace seeded with the root lockfile. It needs no Zed checkout. The default Cargo output directory is `target/dev-cli`. It isolates discovery in a temporary runtime directory, creates a random token and stops the server on completion.
+
+For interactive use, set the same private `CAVETTO_DEV_RUNTIME_TOKEN` in two shells and use the same runtime directory. In the first shell run `python3 tools/e2e/run-spidermonkey-cli.py --serve`. Press Enter to stop it. In the second shell run
+
+```sh
+node tools/build.mjs --target=settings-solid --profile=debug
+cli=target/dev-cli/debug/cavetto-dev
+"$cli" targets --format table
+"$cli" --target spidermonkey engine --expect spidermonkey
+"$cli" --target spidermonkey acquire
+"$cli" --target spidermonkey app update-validate --source-file dist/settings-solid.debug.js
+"$cli" --target spidermonkey app update-reload --source-file dist/settings-solid.debug.js
+"$cli" --target spidermonkey dev eval --expect-engine spidermonkey "__cavettoAppDrive('tab','data'); __cavettoTick()"
+"$cli" --target spidermonkey query --id audit-table --format compact
+```
+
+### Behavior and limits
+
+- `targets` reads startup metadata. `engine`, `doctor`, `status`, `capabilities` and `debug targets` read the connected Host. An engine selector must identify one target. Use its session ID if several match. Keep the default JSON for automation or use `--format compact` for one line. `--format table` renders field paths and values for a terminal.
+- `dev eval --file probe.js --source-url test://probe.js --revision REV --expect-engine spidermonkey` uses the live application. The Runtime checks lease, engine and revision before execution. `--max-output-bytes` limits the returned evaluation data. Ordinary evaluation can mutate the running application even if the script later throws.
+- `app update-validate` verifies compatibility, UTF-8 and SHA-256 without executing the program. `--source-file` uses the adjacent `.manifest.json` when present. Rebuild stale manifests. Standalone scripts receive a computed digest and default to that digest as their revision. `--revision` can set an explicit revision. The existing `--file` option takes a JSON RPC payload.
+- `app update-reload` starts a candidate worker with the verified bytes. Only successful startup and Scene mutations replace the active worker and advance the generation. `app reload` re-executes the current bundle. Check `app update-status` and `app update-receipts` for identity and history. The worker's five-second alarm terminates runaway execution. If live eval exhausts that limit, use `app reload` to recreate the application.
+- The example supports trusted development scripts, standard JS, Promise job draining and `cavettoEmit`. It provides no GPU presentation, OS input, paused-frame debugging, module HMR or fresh-VM replay. The development process boundary is not a production sandbox.
+- Web Bridge status includes `data.telemetry.browser_connected` when a browser has polled in the last five seconds. This is a liveness hint. The existing launcher continues building the Host bins separately from the CLI.
+
+### Local result
+
+On 2026-12-12, Debian Linux x86-64 with native SpiderMonkey `JavaScript-C128.14.0` passed 54 CLI calls. These covered discovery, authentication, Controller fencing, live UTF-8 evaluation, Promise completion, revision mismatch, intervention evidence, digest and format checks, real Settings Solid tab changes observed through the Rust Scene, failed candidate preservation on syntax error, exception and timeout, and repeat reload. The focused Rust workspace passed 60 tests and `npm run ci` passed. This run covers the Linux control plane. It leaves Web liveness, GPUI rendering, engine debugger integration and six-platform cutover to their own acceptance runs.

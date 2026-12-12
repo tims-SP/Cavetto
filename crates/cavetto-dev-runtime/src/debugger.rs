@@ -1,4 +1,4 @@
-//! RD0–RD5: Target-side Hermes Pause Controller, Lease Watchdog, and Stale Pause Guard.
+//! RD0–RD5: Target-side Pause Controller, Lease Watchdog, and Stale Pause Guard.
 
 use chrono::{DateTime, Duration, Utc};
 use cavetto_evidence_store::{
@@ -12,14 +12,37 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Reported by the attached Host, never inferred from staged files or the client.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "engine", rename_all = "lowercase")]
+pub enum EngineIdentity {
+    Hermes {
+        hermes_engine_digest: String,
+        bytecode_version: String,
+    },
+    SpiderMonkey {
+        engine_version: String,
+        execution_mode: String,
+    },
+}
+
+impl EngineIdentity {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Hermes { .. } => "hermes",
+            Self::SpiderMonkey { .. } => "spidermonkey",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DebugTargetDescriptor {
     pub session_id: String,
     pub generation_id: String,
     pub process_instance_id: String,
     pub framework: String,
-    pub hermes_engine_digest: String,
-    pub bytecode_version: String,
+    #[serde(flatten)]
+    pub engine: EngineIdentity,
     pub build_profile: String,
     pub scope_debug_supported: bool,
     pub source_breakpoints_supported: bool,

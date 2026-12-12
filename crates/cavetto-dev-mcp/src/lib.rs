@@ -81,13 +81,13 @@ pub fn mcp_tools_manifest() -> Value {
         ("inspect.read", "Read bounded DebugValue summary of a registered module"),
         ("inspect.expand", "Lazily expand generation-scoped object handle with pagination & redaction"),
         ("inspect.history", "Read bounded change tracking history"),
-        ("debug.targets.list", "List reachable debug targets and Hermes capabilities"),
-        ("debug.pause", "Request asynchronous Hermes pause at safe VM boundary"),
+        ("debug.targets.list", "List reachable debug targets and engine capabilities"),
+        ("debug.pause", "Request asynchronous pause at safe VM boundary"),
         ("debug.stack", "Inspect call stack, lexical scopes, and bounded locals for active pause_id"),
-        ("debug.step_over", "Step over in paused Hermes frame"),
-        ("debug.step_into", "Step into in paused Hermes frame"),
-        ("debug.step_out", "Step out of current paused Hermes frame"),
-        ("debug.continue", "Resume execution of paused Hermes VM"),
+        ("debug.step_over", "Step over in paused JS frame"),
+        ("debug.step_into", "Step into in paused JS frame"),
+        ("debug.step_out", "Step out of current paused JS frame"),
+        ("debug.continue", "Resume execution of paused JS VM"),
         ("debug.breakpoints.set", "Set breakpoint bound to active generation"),
         ("dev.eval", "Execute open target-app JS in development session with configurable budgets and intervention provenance (Controller required)"),
         ("dev.hook.install", "Install dynamic target JS or lifecycle hook with condition/onMatch capture (Controller required)"),
@@ -697,7 +697,11 @@ mod tests {
         fn target_descriptor(&self) -> DebugTargetDescriptor {
             DebugTargetDescriptor {
                 session_id: "s".into(), generation_id: "g".into(), process_instance_id: "p".into(),
-                framework: "solid".into(), hermes_engine_digest: "d".into(), bytecode_version: "99".into(),
+                framework: "solid".into(),
+                engine: cavetto_dev_runtime::EngineIdentity::Hermes {
+                    hermes_engine_digest: "d".into(),
+                    bytecode_version: "99".into(),
+                },
                 build_profile: "debug".into(), scope_debug_supported: false, source_breakpoints_supported: false,
             }
         }

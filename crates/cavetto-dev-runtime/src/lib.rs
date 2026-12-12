@@ -149,6 +149,7 @@ pub struct DevRuntimeCore {
     pub diagnostics: Arc<DiagnosticsAndPerfEngine>,
     self_weak: std::sync::Weak<DevRuntimeCore>,
     host: Arc<dyn HostDriver>,
+    code_change: Mutex<()>,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
 }
@@ -197,6 +198,7 @@ impl DevRuntimeCore {
             diagnostics,
             self_weak: weak.clone(),
             host,
+            code_change: Mutex::new(()),
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
         })
@@ -204,6 +206,10 @@ impl DevRuntimeCore {
 
     pub fn session_snapshot(&self) -> SessionState {
         self.session.lock().clone()
+    }
+
+    pub fn engine_name(&self) -> &'static str {
+        self.host.target_descriptor().engine.name()
     }
 
     pub fn evidence_store(&self) -> &Arc<dyn EvidenceStoreBackend> {
@@ -347,6 +353,7 @@ impl DevRuntimeCore {
                 ))
             }
             "app.reload" | "app.update.reload" => {
+                let _guard = self.code_change.lock();
                 let (old_gen, sess_snapshot) = {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -358,22 +365,30 @@ impl DevRuntimeCore {
                 let bytes_digest = payload_bytes
                     .as_deref()
                     .map(ArtifactManifest::compute_digest);
+                let target = self.host.target_descriptor();
                 let manifest: Option<ArtifactManifest> = match p.get("manifest") {
                     Some(m_val) if !m_val.is_null() => {
                         let parsed: ArtifactManifest = serde_json::from_value(m_val.clone())
                             .map_err(|e| ("ARTIFACT_INVALID", format!("invalid manifest: {e}"), false))?;
                         let checked = self
                             .update_manager
-                            .validate_manifest(parsed, payload_bytes.as_deref())
+                            .validate_manifest(parsed, &target, payload_bytes.as_deref())
                             .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
                         Some(checked)
                     }
                     _ => None,
                 };
-                let new_rev = self
-                    .host
-                    .trigger_hot_reload()
-                    .map_err(|e| ("HOST_ERROR", e, false))?;
+                let new_rev = match (&target.engine, &manifest, &payload_bytes) {
+                    (EngineIdentity::SpiderMonkey { .. }, Some(m), Some(bytes)) => {
+                        let source = std::str::from_utf8(bytes)
+                            .map_err(|e| ("ARTIFACT_INVALID", e.to_string(), false))?;
+                        self.host.reload_source(source, &m.artifact_id)
+                    }
+                    (EngineIdentity::SpiderMonkey { .. }, None, Some(_)) => {
+                        return Err(("ARTIFACT_INVALID", "source reload requires a manifest".into(), false));
+                    }
+                    _ => self.host.trigger_hot_reload(),
+                }.map_err(|e| ("HOST_ERROR", e, false))?;
                 let (old_g, new_g) = {
                     let mut s = self.session.lock();
                     s.advance_generation()
@@ -419,6 +434,14 @@ impl DevRuntimeCore {
                         }
                     }
                 }
+                // Re-running the same source resets the generation, not its content identity.
+                let manifest = manifest.or_else(|| {
+                    if matches!(target.engine, EngineIdentity::SpiderMonkey { .. }) {
+                        self.update_manager.status(self.host.hmr_supported()).active_artifact
+                    } else {
+                        None
+                    }
+                });
                 let reason = p.get("reason").and_then(Value::as_str).unwrap_or("reliable_full_reload");
                 let receipt = self
                     .update_manager
@@ -1549,7 +1572,7 @@ impl DevRuntimeCore {
                 Ok((format!("{} change record(s)", hist.len()), json!({ "history": hist }), vec![]))
             }
 
-            // ── Hermes Scope Debugger (D0/D8/RD0-RD5) ───────────────────
+            // ── Scope Debugger (D0/D8/RD0-RD5) ───────────────────
             "debug.targets.list" => {
                 self.sync_host_debugger_pause();
                 let desc = self.host.target_descriptor();
@@ -1569,7 +1592,7 @@ impl DevRuntimeCore {
                 if outcome == PauseRequestOutcome::Unsupported {
                     return Ok((
                         "debugger pause unsupported on current build profile".into(),
-                        json!({ "status": "unsupported", "reason": "Hermes debugger disabled or profile missing lexical scope" }),
+                        json!({ "status": "unsupported", "reason": "target debugger disabled or profile missing lexical scope" }),
                         vec![],
                     ));
                 }
@@ -2153,11 +2176,9 @@ impl DevRuntimeCore {
                 let target_desc = self.host.target_descriptor();
                 let inv = TargetCapabilityInventory::build(
                     std::env::consts::OS,
-                    &target_desc.framework,
-                    &target_desc.build_profile,
-                    target_desc.scope_debug_supported,
+                    target_desc,
                     self.host.hmr_supported(),
-                    true,
+                    self.host.live_capabilities(),
                 );
                 Ok(("target capability inventory".into(), serde_json::to_value(&inv).unwrap(), vec![]))
             }
@@ -2711,7 +2732,7 @@ impl DevRuntimeCore {
                 Ok((format!("inspected test run '{run_id}'"), serde_json::to_value(&detail).unwrap(), vec![]))
             }
 
-            // ── Hermes L4 Paused-Frame Variable Write / Eval ─────────────
+            // ── L4 Paused-Frame Variable Write / Eval ─────────────
             "debug.eval_frame" => {
                 let s = {
                     let g = self.session.lock();
@@ -2775,12 +2796,19 @@ impl DevRuntimeCore {
 
             // ── R2 Open Dev Execution, Hooks, Fakes & DT4 Source Lookup ────────
             "dev.eval" => {
+                let _guard = self.code_change.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     g.clone()
                 };
+                let engine = self.host.target_descriptor().engine;
+                if let Some(expected) = p.get("expectedEngine").and_then(Value::as_str) {
+                    if expected != engine.name() {
+                        return Err(("ENGINE_MISMATCH", format!("expected {expected}, connected to {}", engine.name()), false));
+                    }
+                }
                 let source = p
                     .get("source")
                     .or_else(|| p.get("expression"))
@@ -2900,6 +2928,7 @@ impl DevRuntimeCore {
                 Ok((
                     format!("dev.eval executed ({source_url})"),
                     json!({
+                        "engine": engine.name(),
                         "result": parsed,
                         "truncated": truncated,
                         "originalBytes": original_bytes,
@@ -3189,7 +3218,7 @@ impl DevRuntimeCore {
                     .map_err(|e| ("ARTIFACT_INVALID", format!("invalid artifact manifest: {e}"), false))?;
                 let validated = self
                     .update_manager
-                    .validate_manifest(manifest, payload_bytes.as_deref())
+                    .validate_manifest(manifest, &self.host.target_descriptor(), payload_bytes.as_deref())
                     .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
                 let computed_digest = payload_bytes
                     .as_deref()
@@ -3201,6 +3230,7 @@ impl DevRuntimeCore {
                 ))
             }
             "app.update.module" => {
+                let _guard = self.code_change.lock();
                 let (old_gen, sess_snapshot) = {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3306,7 +3336,12 @@ impl DevRuntimeCore {
                 if let Some(obj) = meta.as_object_mut() {
                     obj.entry("framework").or_insert(json!(td.framework));
                     obj.entry("build_profile").or_insert(json!(td.build_profile));
-                    obj.entry("bytecode_version").or_insert(json!(td.bytecode_version));
+                    for key in ["engine", "engine_version", "execution_mode", "hermes_engine_digest", "bytecode_version"] {
+                        obj.remove(key);
+                    }
+                    if let Value::Object(identity) = json!(td.engine) {
+                        obj.extend(identity);
+                    }
                     obj.entry("active_interventions").or_insert(json!(self.intervention.active_intervention_ids(&s.session_id)));
                 }
                 let ctx = s.execution_context(Some(op_id.to_string()));
@@ -5229,8 +5264,10 @@ mod tests {
                 generation_id: "gen".into(),
                 process_instance_id: "proc".into(),
                 framework: "solid".into(),
-                hermes_engine_digest: "sha256-test".into(),
-                bytecode_version: "99".into(),
+                engine: crate::EngineIdentity::Hermes {
+                    hermes_engine_digest: "sha256-test".into(),
+                    bytecode_version: "99".into(),
+                },
                 build_profile: "debug".into(),
                 scope_debug_supported: self.supports_debug,
                 source_breakpoints_supported: self.supports_debug,
@@ -5351,6 +5388,42 @@ mod tests {
         let host = Arc::new(MockHost::new(supports_debug));
         let rt = DevRuntimeCore::new(sess, store, perms, net, cap_be, host);
         (dir, rt)
+    }
+
+    #[test]
+    fn hermes_identity_and_server_side_engine_guards() {
+        let (_dir, rt) = make_runtime(false);
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: format!("engine-{method}"),
+            principal_id: "dev".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        let status = call("session.status", json!({}));
+        let target = &status["data"]["target"];
+        assert_eq!(target["engine"], "hermes");
+        assert_eq!(target["bytecode_version"], "99");
+        assert_eq!(target["hermes_engine_digest"], "sha256-test");
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let blocked = call("dev.eval", json!({"expectedEngine":"spidermonkey","source":"1"}));
+        assert_eq!(blocked["error"]["code"], "ENGINE_MISMATCH");
+        let allowed = call("dev.eval", json!({"expectedEngine":"hermes","source":"1"}));
+        assert_eq!(allowed["data"]["engine"], "hermes");
+        let bundle = json!({
+            "manifest": {
+                "artifact_id":"example.js", "artifact_format":"source_js",
+                "artifact_digest": ArtifactManifest::compute_digest(b"42"),
+                "code_revision":"next", "framework":"solid", "build_profile":"debug",
+            },
+            "bundleBase64":"NDI=",
+        });
+        for method in ["app.update.validate", "app.update.reload"] {
+            let rejected = call(method, bundle.clone());
+            assert_eq!(rejected["error"]["code"], "ARTIFACT_INVALID");
+            assert!(rejected["error"]["message"].as_str().unwrap().contains("incompatible artifact"));
+        }
+        assert_eq!(rt.session_snapshot().generation_id, "gen-1");
     }
 
     #[test]
@@ -6243,8 +6316,10 @@ mod tests {
                 generation_id: "gen-1".into(),
                 process_instance_id: "proc-min".into(),
                 framework: "solid".into(),
-                hermes_engine_digest: "none".into(),
-                bytecode_version: "0".into(),
+                engine: crate::EngineIdentity::Hermes {
+                    hermes_engine_digest: "none".into(),
+                    bytecode_version: "0".into(),
+                },
                 build_profile: "debug".into(),
                 scope_debug_supported: false,
                 source_breakpoints_supported: false,
@@ -6544,8 +6619,10 @@ mod tests {
                     generation_id: "gen-1".into(),
                     process_instance_id: "p-s3".into(),
                     framework: "solid".into(),
-                    hermes_engine_digest: "sha256-test".into(),
-                    bytecode_version: "99".into(),
+                    engine: crate::EngineIdentity::Hermes {
+                        hermes_engine_digest: "sha256-test".into(),
+                        bytecode_version: "99".into(),
+                    },
                     build_profile: "debug".into(),
                     scope_debug_supported: false,
                     source_breakpoints_supported: false,

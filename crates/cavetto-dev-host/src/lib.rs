@@ -981,8 +981,10 @@ impl HostDriver for LiveBridge {
             generation_id: format!("gen-{gen}"),
             process_instance_id: self.process_id.clone(),
             framework: self.framework.clone(),
-            hermes_engine_digest: ENGINE_DIGEST.to_string(),
-            bytecode_version: BYTECODE_VERSION.to_string(),
+            engine: cavetto_dev_runtime::EngineIdentity::Hermes {
+                hermes_engine_digest: ENGINE_DIGEST.to_string(),
+                bytecode_version: BYTECODE_VERSION.to_string(),
+            },
             build_profile: self.profile.clone(),
             scope_debug_supported: HermesBridge::debugger_is_supported(),
             source_breakpoints_supported: HermesBridge::debugger_is_supported(),
@@ -1387,6 +1389,16 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "hermes worker unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "remove_host_override timed out".to_string())?
+    }
+
+    fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
+        cavetto_dev_runtime::LiveHostCapabilities {
+            eval: true,
+            source_reload: false,
+            provider_edit: true,
+            store_dispatch: true,
+            replay: true,
+        }
     }
 
     fn hmr_supported(&self) -> bool {
@@ -2242,6 +2254,7 @@ pub fn start_dev_host(
             let sess_snap = rt_server.session_snapshot();
             let ready_desc = cavetto_dev_runtime::RuntimeReadyDescriptor::from_session(
                 &sess_snap,
+                rt_server.engine_name(),
                 &rpc_ep,
                 None,
                 use_tls,
