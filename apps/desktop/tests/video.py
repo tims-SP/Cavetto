@@ -3,6 +3,8 @@ import json
 import os
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,6 +57,21 @@ def decoded_player(reason):
 
     wait_for(color_frame, "no decoded frame in the player window", timeout=60)
     return player
+
+
+def configure_xvfb_player(root):
+    # mpv may replace its initial X window while probing GPU outputs. Force
+    # native X11 only for this private Xvfb session so the captured window
+    # still belongs to the decoder when video and subtitle frames arrive.
+    executable = shutil.which("mpv")
+    if not executable:
+        raise RuntimeError("video test requires mpv with X11 output")
+    directory = root / "bin"
+    directory.mkdir()
+    wrapper = directory / "mpv"
+    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(str(Path(executable).resolve()))} --vo=x11 "$@"\n')
+    wrapper.chmod(0o700)
+    os.environ["PATH"] = os.pathsep.join((str(directory), os.environ["PATH"]))
 
 
 def exercise(binary, root, server):
@@ -144,6 +161,7 @@ if __name__ == "__main__":
             raise RuntimeError("missing private X display")
         os.environ["DISPLAY"] = f":{display}"
         os.environ["XDG_RUNTIME_DIR"] = work
+        configure_xvfb_player(Path(work))
         os.environ.pop("CAVETTO_WEBDAV_USER", None)
         os.environ.pop("CAVETTO_WEBDAV_PASSWORD", None)
         os.environ["CAVETTO_WEBDAV_URL"] = f"http://127.0.0.1:{server.server_port}/dav/"
