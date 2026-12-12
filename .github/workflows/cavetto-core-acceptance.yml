@@ -3,26 +3,49 @@ on:
   push:
     branches: [codex/core-spidermonkey-48]
   workflow_dispatch:
+    inputs:
+      targets:
+        description: 'Comma-separated platforms. Leave empty for all six.'
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - id: targets
+        shell: python
+        run: |
+          import json, os, pathlib
+          event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          selected = event.get("inputs", {}).get("targets", "")
+          if "head_commit" in event:
+              for line in (event["head_commit"] or {}).get("message", "").splitlines():
+                  if line.startswith("Core-Targets:"):
+                      selected = line.partition(":")[2].strip()
+          runners = {"linux":"ubuntu-24.04", "web":"ubuntu-24.04", "windows":"windows-latest",
+                     "macos":"macos-15", "ios-simulator":"macos-15", "android-emulator":"ubuntu-24.04"}
+          targets = set(name.strip() for name in selected.split(",")) if selected else set(runners)
+          if targets - runners.keys():
+              raise ValueError("Unknown Core target")
+          # Keep the Android path dependency in the locked GPUI graph on every OS.
+          entries = [{"target":name, "runner":runner,
+                      "profile":"all-runtime" if runner.startswith("macos") else "android"}
+                     for name, runner in runners.items() if name in targets]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as result:
+              print("matrix=" + json.dumps({"include":entries}), file=result)
   target:
+    needs: select
     name: ${{ matrix.target }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # The locked gpui_platform dependency graph includes the cfg(android)
-          # path even when building a different target.
-          - {target: linux, runner: ubuntu-24.04, profile: android}
-          - {target: web, runner: ubuntu-24.04, profile: android}
-          - {target: windows, runner: windows-latest, profile: android}
-          - {target: macos, runner: macos-15, profile: all-runtime}
-          - {target: ios-simulator, runner: macos-15, profile: all-runtime}
-          - {target: android-emulator, runner: ubuntu-24.04, profile: android}
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -135,6 +158,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v4
+        if: matrix.target == 'android-emulator'
       - uses: gradle/actions/setup-gradle@v4
         if: matrix.target == 'android-emulator'
         with:
@@ -145,11 +170,14 @@ jobs:
           rustup target add x86_64-linux-android
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
           python tools/prepare_android_ndk.py
+          echo "ANDROID_AVD_HOME=$RUNNER_TEMP/cavetto-avd" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
       - name: Android emulator product flow
         if: matrix.target == 'android-emulator'
         run: |
           python tools/e2e/run-android-e2e.py --engine spidermonkey --framework foundation --profile debug --abi x86_64 --build-only
+          mkdir -p "$ANDROID_AVD_HOME"
+          sha256sum platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk > target/reports/apk.txt
           printf 'no\n' | avdmanager create avd --name cavetto-core --package "system-images;android-35;google_apis;x86_64"
           cat >> "${ANDROID_AVD_HOME:-$HOME/.android/avd}/cavetto-core.avd/config.ini" <<'CFG'
           hw.lcd.width=1080
@@ -161,9 +189,16 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd cavetto-core -no-window -no-audio -no-boot-anim \
             -accel on -gpu swiftshader_indirect -cores 2 -no-snapshot -no-metrics > "$RUNNER_TEMP/avd.log" 2>&1 &
           emu=$!
-          trap 'kill "$emu" 2>/dev/null || true' EXIT
+          function finish_emulator() {
+            timeout 30s adb logcat -d -t 400 -v time 'AndroidRuntime:E' 'cavetto-rust:I' 'libc:F' 'DEBUG:F' '*:S' \
+              | grep -Eiv 'token|credential|secret|password|dev_host_ready' > target/reports/android-log.txt || true
+            kill "$emu" 2>/dev/null || true
+          }
+          trap finish_emulator EXIT
           timeout 300s adb wait-for-device
           timeout 420s bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           python tools/e2e/run-android-e2e.py --engine spidermonkey --framework foundation --abi x86_64 --profile debug \
             --android-system --apk platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk --out-dir target/reports/android
       - name: Retain target evidence even if a later assertion failed
