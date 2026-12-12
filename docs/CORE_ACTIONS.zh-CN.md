@@ -2,6 +2,81 @@
 
 本次以 [#48 的 C0–C6 计划](CAVETTO_CORE_IMPLEMENTATION_PLAN.md) 为主线，在 [独立分支](https://github.com/tims-SP/Cavetto/tree/codex/core-spidermonkey-48) 开发。先前的[PR 关系](CORE_VERIFICATION.zh-CN.md#pr-关系与实现范围)、[本地验证方法](CORE_VERIFICATION.zh-CN.md)和[移动系统测试方法](CORE_MOBILE_VERIFICATION.zh-CN.md)保留原始测试上下文。历史 PR 评审索引来自 #49。
 
+## 主干更新后的开发版
+
+已将 #48 的本体流程与主干 [`662f363`](https://github.com/tims-SP/Cavetto/commit/662f363f8fb4d523d141d201b8008d5411a5272b) 中的 #50 调试工具、Host 响应性改动和原生工作区集成。默认的桌面、移动端与 Web 开发入口使用 SpiderMonkey。[本次验收](https://github.com/tims-SP/Cavetto/actions/runs/49040846158) 的六个平台均使用同一提交，六份验收 ZIP 与开发包均已核对 GitHub 提供的 SHA-256。可在[验收摘要](evidence/core-integrated.json)核对平台、引擎版本、校验值和作业编号。
+
+| 目标 | 版本 | Dev CLI 输入 | 画面 | 核对引擎的启动次数 | 开发包 | 验收证据 |
+|---|---|---:|---:|---:|---|---|
+| [Linux](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/job/150846647243) | [`25a4d04`](https://github.com/tims-SP/Cavetto/commit/25a4d04feafe5861e495abb25c4507be88dfc505) | 173 | 46 | 10 | [下载](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16645496838) | [原始 ZIP](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16644909679) |
+| [Windows](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/job/150846647281) | [`25a4d04`](https://github.com/tims-SP/Cavetto/commit/25a4d04feafe5861e495abb25c4507be88dfc505) | 143 | 37 | 8 | [下载](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16645766746) | [原始 ZIP](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16645951110) |
+| [macOS](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/job/150846647273) | [`25a4d04`](https://github.com/tims-SP/Cavetto/commit/25a4d04feafe5861e495abb25c4507be88dfc505) | 143 | 37 | 8 | [下载](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16646115857) | [原始 ZIP](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16645193446) |
+| [Android 模拟器](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/job/150846647249) | [`25a4d04`](https://github.com/tims-SP/Cavetto/commit/25a4d04feafe5861e495abb25c4507be88dfc505) | 30 | 9 | 2 | [下载](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16644419673) | [原始 ZIP](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16645331209) |
+| [iOS 模拟器](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/job/150846647228) | [`25a4d04`](https://github.com/tims-SP/Cavetto/commit/25a4d04feafe5861e495abb25c4507be88dfc505) | 30 | 9 | 2 | [下载](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16645384758) | [原始 ZIP](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16645588286) |
+| [Web](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/job/150846647232) | [`25a4d04`](https://github.com/tims-SP/Cavetto/commit/25a4d04feafe5861e495abb25c4507be88dfc505) | 253 | 71 | 24 | [下载](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16646155483) | [原始 ZIP](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/artifacts/16645467178) |
+| 合计 | | 772 | 209 | 54 | | |
+
+Foundation 业务用例每次启动成功后，`cavetto-dev engine --expect spidermonkey` 与 `debug targets` 报告同一目标，实测版本为 JavaScript-C153.9.0。Web 还比对浏览器 Worker 报告。启动次数不含回放、组件窗口和故障注入时未能启动的候选版本。输入次数不含独立的系统按键、系统切换与原生工作区测试。
+
+签名版的升级、故障恢复、回滚、保留数据卸载与重装覆盖三个桌面系统和 Chromium、Firefox、WebKit。三个浏览器的保存后端依次为 OPFS、OPFS、IndexedDB。移动端验证内嵌应用的两次启动、订阅、暂存、选择位置、等待与取消、保存重试、冲突和文件回读。每个移动端读回 194 字节。Android 还通过 adb 点击、切后台并旋转。iOS 在 Simulator 上切换到设置再返回，产品界面操作由 Dev CLI 驱动。
+
+### 移动端启动测量
+
+| 测试设备 | 首次启动到 Reader 可查询 | 第 2 次启动到 Reader 可查询 | 两次独立的动画查询耗时 |
+|---|---:|---:|---:|
+| Android 35 x86_64 模拟器 | 6.475 秒 | 5.669 秒 | 3.843、3.814 秒 |
+| iOS 18.5 ARM64 模拟器 | 182.446 秒 | 4.062 秒 | 0.380、0.321 秒 |
+
+两次启动均为冷启动。计时从测试程序请求启动开始，包含系统启动命令、进程初始化和探针访问。动画查询在 Reader 可查询后单独计时，四次均未超时。[iOS 作业](https://github.com/tims-SP/Cavetto/actions/runs/49040846158/job/150846647228) 的两次冷启动进程号分别为 34414 和 39333。首次耗时异常长，与第二次相差约 178 秒。单次运行无法将这段时间归因于模拟器、启动命令或应用自身，仍需后续定位和真机测试。
+
+### 动画与输入响应
+
+三种桌面系统与 Chromium 各执行 54 次 UI Kit 输入，覆盖 10 组浮层、共享元素、弹簧、重新挂载和动画时间线。六个平台均验证 180 毫秒的导航过渡在 90 毫秒处连续反向。实测反向时刻和后续采样见各包的 `motion.json`。
+
+| 动作 | 宽度（逻辑像素） |
+|---|---:|
+| 从 110 开始运行 320 毫秒 | 150 |
+| 暂停后再推进 640 毫秒 | 150 |
+| 恢复后推进 240 毫秒 | 180 |
+| 结束后再取消 | 260 |
+| 重新播放 360 毫秒 | 155 |
+| 在运行中取消 | 110 |
+
+Linux 作业还在 GPUI 测试窗口核对了 JavaScript 忙碌期间的文字输入与滚动。分别让 SpiderMonkey 忙碌 100 毫秒和 500 毫秒，要求输入生效、首条可见记录前移，且测量区间完整落在实际 JS 执行区间内。两次从模拟点击到本地文字生效的耗时分别为 5.886 和 5.018 毫秒。详见 Linux 证据包中的 `overlap.txt`。独立的 Linux 原生工作区验证了六组窗口流程。视频在私有 Xvfb 中调用真实 mpv 并指定 X11 输出，检查解码画面、字幕、暂停、进度保存、跨进程续播、队列切换与清空。
+
+### 集成期间的失败与修复
+
+- [首轮集成](https://github.com/tims-SP/Cavetto/actions/runs/49035039299) 中，Linux、macOS 和 Web 在已完成的动画收到取消后保持 260，旧测试期待 110。现分别播放两次以验证主干的单一终态约定和播放中取消。Windows 另修正了仅在 Unix 使用的模块导入。
+- [默认引擎切换](https://github.com/tims-SP/Cavetto/actions/runs/49036045576) 后，Linux 出现测试结束时引擎清理问题。关闭时等待运行时所有者退出。共享元素的测试改为同时挂载源和目标，检查中间宽度并保留截图。
+- [移动端首次复测](https://github.com/tims-SP/Cavetto/actions/runs/49037694627) 时，Android 能读取布局，但切换动画时钟超时。现在先执行只读的 `motion snapshot`，仅在读操作超时时有限重试。iOS 曾在 `simctl launch` 等待 180 秒后超时。该轮 Linux 抓取已销毁的 mpv 窗口时阻塞，保留日志后终止了该过期作业。
+- [Linux 和浏览器复测](https://github.com/tims-SP/Cavetto/actions/runs/49039192818) 加入 Noto CJK 与浏览器字体回退，防止测试文章中的中文显示为连续空框。该作业的 Linux 播放器抓帧仍遇到失效窗口，随后对 Xvfb 使用固定 X11 输出并保留抓帧超时检查。应用默认的视频输出设置未变。
+- [移动端与 Linux 再次验证](https://github.com/tims-SP/Cavetto/actions/runs/49038775546) 中，iOS 模拟器首次启动命令再次超时。现在只重启本次创建的测试模拟器，用文件收集 `simctl` 的进程号，分别要求冷启动更换进程和后台返回保留进程。Linux 的 [X11 复验](https://github.com/tims-SP/Cavetto/actions/runs/49040152195) 跑通了六项原生操作。高负载下的本地追加验证还暴露了文件列表与工作区刷新竞态。现将取消按钮放在保存进度旁边，保持下方文件名与保存按钮位置稳定，测试等列表名称绘制后再点击，并在应用重启间保留私有的 X Server。
+
+### 本地复核
+
+Linux 的本地编译版和 Chromium 156 各执行了 34 次签名流程输入、12 张截图和 5 次引擎检查，分别从本地文件系统与 OPFS 读回同一份 79 字节文件。测试会故意在候选版本中触发 `trial-boot-failure`，随后验证原版本恢复。单独的 #50 Linux 调试探针完成 54 次 CLI 调用，使用系统 mozjs 128。该探针不计入上表。
+
+本地的 95 项 Python 测试与 39 项原生桌面 Rust 测试通过。后者含需要 ffmpeg、mpv 及 HTTPS 的两项显式测试。使用仓库指定的 DejaVu 配置复核了渲染参考图，保留原有基准。Dev Runtime、CLI、MCP、GPUI 渲染器合计 52 项通过，另行通过 1 项 Vulkan 缩略图压力测试。工作区的六项原生窗口流程用同一二进制复验。文件列表曾在与 Web 构建并发时抓帧超时。停止并发编译后重跑六组并限制 ImageMagick 线程，全部通过。
+
+从带空格的临时目录解压并启动 Linux 包，Foundation 和 UI Kit 两个窗口分别通过 Dev CLI 报告引擎身份，并核验了文章标题和组件栏的有效宽度。独立工作区在固定等待 6 秒时曾抓到空白画面，改为核对标题栏已绘制，另一次运行在窗口出现 8.71 秒后测得有效画面，尺寸为 1200 × 800。此时间来自软件渲染环境的单次采样。Web 开发包也在独立目录启动，验证了跨来源隔离响应头、两个 WebAssembly 模块摘要和 Chromium 中四个 SpiderMonkey 实例的首帧。
+
+### 如何复查
+
+从证据总包根目录运行。将 `REPO` 改为对应的源码目录，Python 需安装 Pillow。以下命令只选取上表中的作业。证据总包也保留了此前失败或取消的运行。
+
+```sh
+REPO=/path/to/Cavetto
+python3 "$REPO/tools/verify_core_targets.py" --require-identity --all --revision 25a4d04feafe5861e495abb25c4507be88dfc505 \
+  actions/49040846158/core-linux-25a4d04feafe5861e495abb25c4507be88dfc505.zip \
+  actions/49040846158/core-windows-25a4d04feafe5861e495abb25c4507be88dfc505.zip \
+  actions/49040846158/core-macos-25a4d04feafe5861e495abb25c4507be88dfc505.zip \
+  actions/49040846158/core-android-emulator-25a4d04feafe5861e495abb25c4507be88dfc505.zip \
+  actions/49040846158/core-ios-simulator-25a4d04feafe5861e495abb25c4507be88dfc505.zip \
+  actions/49040846158/core-web-25a4d04feafe5861e495abb25c4507be88dfc505.zip
+```
+
+以上是可信开发环境的结果。移动端为模拟器，未做真机签名、功耗、物理屏幕呈现延迟或商店发布验证。原生 Rust 工作区单独在 Linux 运行。移动端签名分发、完整 VM 快照回放和真实应用的暂停帧调试仍需后续验证。
+
 ## 首次六端验收
 
 [运行 49032319243](https://github.com/tims-SP/Cavetto/actions/runs/49032319243) 的 6 个目标均通过。检出的提交是 [`ebc9701`](https://github.com/tims-SP/Cavetto/commit/ebc970199894ac73ac6b83320485661923244258)，基线为 `68883c6`。6 份 ZIP 与 GitHub 提供的 SHA-256 一致。[结构化结果](evidence/core-actions.json)包含作业、开发包与证据编号、摘要和计数。
@@ -42,7 +117,7 @@
 | Android | 在全新 x86_64 模拟器中安装开发 APK。测试使用 API 35，数据位于应用私有目录。 |
 | iOS | 解开 tar.gz，在安装了对应运行环境的 Apple Silicon Mac 上用 `xcrun simctl install <测试模拟器的UDID> CavettoDevHost.app` 安装，用 `xcrun simctl launch <测试模拟器的UDID> app.cavetto.devhost` 启动。 |
 
-桌面和 Web 均可传入本地 RSS 或 Atom XML 路径，移动包使用内嵌示例。打开 Reader，点击 Add to board，在 Board 点击 Save as…，在 Files 选择 Documents 或 Archive。关闭重开后检查文件清单。删除暂存引用会保留已保存的文件。再次保存到已有位置会报告冲突。Sidebar 和 Top tabs 可切换导航布局。桌面的 motion 启动器打开组件与动画实验。云工作区提供的 Linux 合并包使用 `./start`、`./start web` 和 `./start motion`。
+桌面和 Web 均可传入本地 RSS 或 Atom XML 路径，移动包使用内嵌示例。打开 Reader，点击 Add to board，在 Board 点击 Save as…，在 Files 选择 Documents 或 Archive。关闭重开后检查文件清单。删除暂存引用会保留已保存的文件。再次保存到已有位置会报告冲突。Sidebar 和 Top tabs 可切换导航布局。桌面的 motion 启动器打开组件与动画实验。首次验收的 Linux 合并包使用 `./start`、`./start web` 和 `./start motion`。
 
 ## 首次失败与复验方法
 

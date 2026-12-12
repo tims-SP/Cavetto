@@ -1,0 +1,562 @@
+{
+  "revision": "25a4d04feafe5861e495abb25c4507be88dfc505",
+  "run": 49040846158,
+  "repository": "tims-SP/Cavetto",
+  "base": "662f363f8fb4d523d141d201b8008d5411a5272b",
+  "scope": "Development Core, Foundation and Dev CLI",
+  "engine": "spidermonkey",
+  "targets": {
+    "android-emulator": {
+      "status": "success",
+      "job": 150846647249,
+      "run": 49040846158,
+      "revision": "25a4d04feafe5861e495abb25c4507be88dfc505",
+      "archive": 16645331209,
+      "sha256": "4668f8b29c34bc8ab92f444169edcdda77e3a37b612cd175781a7c4cddd1289a",
+      "development": 16644419673,
+      "development_zip_sha256": "455397db8523c93a96f577dee4e76910bbe8a096287b16cbe69565291095f80e",
+      "development_expires_at": "2026-12-26T23:41:44Z",
+      "flows": {
+        "android/foundation": {
+          "inputs": 30,
+          "screens": 9,
+          "arch": "x86_64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 2,
+          "reader_ink": [
+            4971,
+            16650
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-8930efcadf1d4e1c.txt",
+            "sha256": "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df",
+            "bytes": 194
+          },
+          "system": {
+            "input": "adb input tap",
+            "points": [
+              {
+                "id": "article-next",
+                "x": 450,
+                "y": 536
+              },
+              {
+                "id": "article-prev",
+                "x": 163,
+                "y": 530
+              }
+            ],
+            "background_resume": "same process",
+            "portrait_width": 411.4285583496094,
+            "landscape_width": 868.5714111328125,
+            "orientation_restored": true
+          }
+        }
+      },
+      "counts": {
+        "inputs": 30,
+        "screens": 9
+      },
+      "apk_sha256": "0d8fbaef86942956d27d5d51107050849ac8d3938d08c6f13e437736750e53cc",
+      "launch_to_probe_ms": [
+        6475,
+        5669
+      ],
+      "motion_timeouts": [
+        0,
+        0
+      ],
+      "motion_probe_ms": [
+        3843,
+        3814
+      ],
+      "development_filename": "Cavetto-android-emulator-dev.apk",
+      "development_sha256": "0d8fbaef86942956d27d5d51107050849ac8d3938d08c6f13e437736750e53cc",
+      "development_bytes": 176729201
+    },
+    "ios-simulator": {
+      "status": "success",
+      "job": 150846647228,
+      "run": 49040846158,
+      "revision": "25a4d04feafe5861e495abb25c4507be88dfc505",
+      "archive": 16645588286,
+      "sha256": "c09f668266db816679e5234bf2cc70de3c266cd528b0718b6d3880e895771d81",
+      "development": 16645384758,
+      "development_zip_sha256": "e3d6dcdc99319e49c1bbe0aa57f6715b32bb559ba1c54218308ced09f563414c",
+      "development_expires_at": "2026-12-26T23:57:01Z",
+      "flows": {
+        "ios/foundation": {
+          "inputs": 30,
+          "screens": 9,
+          "arch": "aarch64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 2,
+          "reader_ink": [
+            4382,
+            8653
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-8930efcadf1d4e1c.txt",
+            "sha256": "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df",
+            "bytes": 194
+          },
+          "system": {
+            "input": "Dev CLI host_input",
+            "background_resume": "same process",
+            "away_mean_delta": 21.32,
+            "resumed_mean_delta": 0.0
+          }
+        }
+      },
+      "counts": {
+        "inputs": 30,
+        "screens": 9
+      },
+      "xcode": [
+        "Xcode 16.4",
+        "Build version 16F6",
+        "18.5"
+      ],
+      "launch_to_probe_ms": [
+        182446,
+        4062
+      ],
+      "motion_timeouts": [
+        0,
+        0
+      ],
+      "motion_probe_ms": [
+        380,
+        321
+      ],
+      "development_filename": "Cavetto-ios-simulator-dev.tar.gz",
+      "development_sha256": "a5992ea6e2e72f931de9b0d58781cfff4206a6c5eb48c2ad48d0ae1a0ef6ebf2",
+      "development_bytes": 43465628
+    },
+    "linux": {
+      "status": "success",
+      "job": 150846647243,
+      "run": 49040846158,
+      "revision": "25a4d04feafe5861e495abb25c4507be88dfc505",
+      "archive": 16644909679,
+      "sha256": "3d5d84ca7be32369e7b837f06e9141004b9d0cdee10399d54fc3954e3695a9ce",
+      "development": 16645496838,
+      "development_zip_sha256": "c40bff6515e5a8dc20edc8dd5fa3f0010110e7403112cecbfa1e0ff87b070c28",
+      "development_expires_at": "2026-12-26T23:44:34Z",
+      "flows": {
+        "signed-native": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "x86_64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 5,
+          "reader_ink": [
+            253,
+            87
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "bytes": 79
+          },
+          "cjk_box_check": "passed"
+        },
+        "references-native": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "x86_64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 3
+        },
+        "compact": {
+          "inputs": 30,
+          "screens": 9,
+          "arch": "x86_64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 2,
+          "reader_ink": [
+            446,
+            436
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-8930efcadf1d4e1c.txt",
+            "sha256": "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df",
+            "bytes": 194
+          }
+        }
+      },
+      "uikit": {
+        "inputs": 54,
+        "scrolls": 4,
+        "overlays": 10,
+        "screens": 6,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            150.0,
+            150.0
+          ],
+          "resumed": 180.0,
+          "finished": 260.0,
+          "late_cancel": 260.0,
+          "restarted": 155.0,
+          "cancelled": 110.0,
+          "terminal_events": [
+            "track_completed",
+            "track_cancelled"
+          ]
+        }
+      },
+      "host_replay": {
+        "inputs": 34,
+        "screens": 14,
+        "recording_sha256": "898eb4f48f37323f319492d1ef68c112d5b5b2c37f6368bd99023ac62a4a7ea8"
+      },
+      "counts": {
+        "inputs": 173,
+        "screens": 46
+      },
+      "input_overlap": [
+        "IR01/02 JS interval [1797118911441, 1797118911541], test window 1797118911457..1797118911464, GPUI local input 5886 us, first visible 0 -> 2",
+        "IR01/02 JS interval [1797118911692, 1797118912192], test window 1797118911707..1797118911713, GPUI local input 5018 us, first visible 2 -> 4"
+      ],
+      "workspace": [
+        "workspace",
+        "home",
+        "inspect_desktop",
+        "files",
+        "libraries",
+        "video"
+      ],
+      "development_filename": "Cavetto-linux-dev.tar.gz",
+      "development_sha256": "21f7e14c83b04dc1db31bf1be9824195b59658cca43275986910e5c07c37e79f",
+      "development_bytes": 101757630
+    },
+    "macos": {
+      "status": "success",
+      "job": 150846647273,
+      "run": 49040846158,
+      "revision": "25a4d04feafe5861e495abb25c4507be88dfc505",
+      "archive": 16645193446,
+      "sha256": "87c93199ad56441998041d71902712eebdcb8d62f62782bec3cb60cd3bbc0f11",
+      "development": 16646115857,
+      "development_zip_sha256": "bdebb326154ddaf51efd5fa67e465420e56dfbc444cfbe02bccfd12687835723",
+      "development_expires_at": "2026-12-26T23:49:54Z",
+      "flows": {
+        "signed-native": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "aarch64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 5,
+          "reader_ink": [
+            617,
+            375
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "bytes": 79
+          },
+          "cjk_box_check": "passed"
+        },
+        "references-native": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "aarch64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 3
+        }
+      },
+      "uikit": {
+        "inputs": 54,
+        "scrolls": 4,
+        "overlays": 10,
+        "screens": 6,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            150.0,
+            150.0
+          ],
+          "resumed": 180.0,
+          "finished": 260.0,
+          "late_cancel": 260.0,
+          "restarted": 155.0,
+          "cancelled": 110.0,
+          "terminal_events": [
+            "track_completed",
+            "track_cancelled"
+          ]
+        }
+      },
+      "host_replay": {
+        "inputs": 34,
+        "screens": 14,
+        "recording_sha256": "3e49fa8c23351dce5b53396c94c436367edf75ff31ad84fff9f69e2f829f341e"
+      },
+      "counts": {
+        "inputs": 143,
+        "screens": 37
+      },
+      "xcode": [
+        "Xcode 16.4",
+        "Build version 16F6"
+      ],
+      "development_filename": "Cavetto-macos-dev.tar.gz",
+      "development_sha256": "ebc374f31cf766682a51a15dc585bc708d9e92aebe7d8cd9b1d1411ce61b13f4",
+      "development_bytes": 58303487
+    },
+    "web": {
+      "status": "success",
+      "job": 150846647232,
+      "run": 49040846158,
+      "revision": "25a4d04feafe5861e495abb25c4507be88dfc505",
+      "archive": 16645467178,
+      "sha256": "7c8d7dbd9886a838675f1ccefe9f0756ca5e875d6fb059f512df336f6c6d9306",
+      "development": 16646155483,
+      "development_zip_sha256": "26664e514c5a9bcacc51d204f33154f36354fde84ab9702af03ea1cf787887a2",
+      "development_expires_at": "2026-12-26T23:52:09Z",
+      "flows": {
+        "signed-chromium": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "wasm32",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 5,
+          "reader_ink": [
+            192,
+            216
+          ],
+          "receipt": {
+            "bytes": 79,
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "status": "saved"
+          },
+          "version": "158.0.8127.0",
+          "host_frame_ms": [
+            2912,
+            2014,
+            2036,
+            2074,
+            2020
+          ],
+          "cjk_box_check": "passed"
+        },
+        "references-chromium": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "wasm32",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 3,
+          "version": "158.0.8127.0",
+          "host_frame_ms": [
+            2153,
+            1785,
+            1810
+          ]
+        },
+        "signed-firefox": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "wasm32",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 5,
+          "reader_ink": [
+            192,
+            197
+          ],
+          "receipt": {
+            "bytes": 79,
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "status": "saved"
+          },
+          "version": "153.0",
+          "host_frame_ms": [
+            3997,
+            2554,
+            2478,
+            2631,
+            2485
+          ],
+          "cjk_box_check": "passed"
+        },
+        "references-firefox": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "wasm32",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 3,
+          "version": "153.0",
+          "host_frame_ms": [
+            2977,
+            2579,
+            2544
+          ]
+        },
+        "signed-webkit": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "wasm32",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 5,
+          "reader_ink": [
+            192,
+            200
+          ],
+          "receipt": {
+            "bytes": 79,
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "status": "saved"
+          },
+          "version": "26.5",
+          "host_frame_ms": [
+            4851,
+            4285,
+            4050,
+            4052,
+            4230
+          ],
+          "cjk_box_check": "passed"
+        },
+        "references-webkit": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "wasm32",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 3,
+          "version": "26.5",
+          "host_frame_ms": [
+            4184,
+            4144,
+            4108
+          ]
+        }
+      },
+      "uikit": {
+        "inputs": 54,
+        "scrolls": 0,
+        "overlays": 10,
+        "screens": 6,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            150.0,
+            150.0
+          ],
+          "resumed": 180.0,
+          "finished": 260.0,
+          "late_cancel": 260.0,
+          "restarted": 155.0,
+          "cancelled": 110.0,
+          "terminal_events": [
+            "track_completed",
+            "track_cancelled"
+          ]
+        }
+      },
+      "host_replay": {
+        "inputs": 34,
+        "screens": 14,
+        "recording_sha256": "289adeea62290afb02609466d33b066c61403400e3aa0205c74800550f459933"
+      },
+      "counts": {
+        "inputs": 253,
+        "screens": 71
+      },
+      "storage": {
+        "signed-chromium": "OPFS",
+        "signed-firefox": "OPFS",
+        "signed-webkit": "IndexedDB"
+      },
+      "development_filename": "Cavetto-web-dev.tar.gz",
+      "development_sha256": "2a4b1f4cfd5b9c18edaf969a2d68b0defab5f690978c35ca7f9b8ccb18725e9c",
+      "development_bytes": 38455680
+    },
+    "windows": {
+      "status": "success",
+      "job": 150846647281,
+      "run": 49040846158,
+      "revision": "25a4d04feafe5861e495abb25c4507be88dfc505",
+      "archive": 16645951110,
+      "sha256": "6739352c9056e5b088a6a1d79d4e7e009e86653b781bd504457e4f79799cb01b",
+      "development": 16645766746,
+      "development_zip_sha256": "12cdd9056dde0cdc36da18d55213dda86939070938c6aba639db2bdd4971566a",
+      "development_expires_at": "2026-12-26T23:48:57Z",
+      "flows": {
+        "signed-native": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "x86_64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 5,
+          "reader_ink": [
+            478,
+            166
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "bytes": 79
+          },
+          "cjk_box_check": "passed"
+        },
+        "references-native": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "x86_64",
+          "engine_version": "JavaScript-C153.9.0",
+          "verified_launches": 3
+        }
+      },
+      "uikit": {
+        "inputs": 54,
+        "scrolls": 4,
+        "overlays": 10,
+        "screens": 6,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            150.0,
+            150.0
+          ],
+          "resumed": 180.0,
+          "finished": 260.0,
+          "late_cancel": 260.0,
+          "restarted": 155.0,
+          "cancelled": 110.0,
+          "terminal_events": [
+            "track_completed",
+            "track_cancelled"
+          ]
+        }
+      },
+      "host_replay": {
+        "inputs": 34,
+        "screens": 14,
+        "recording_sha256": "79d2384bc46a25b2c68eeb796d329e0d27ef33fae3351ec5c3eeb5b15c6dd26c"
+      },
+      "counts": {
+        "inputs": 143,
+        "screens": 37
+      },
+      "development_filename": "Cavetto-windows-dev.zip",
+      "development_sha256": "0a2f3bc459bcd00a090c761366feb227419b635501044be2dc4554334cd9f5d0",
+      "development_bytes": 42349746
+    }
+  },
+  "physical_present_ms": null,
+  "counts": {
+    "inputs": 772,
+    "screens": 209
+  }
+}

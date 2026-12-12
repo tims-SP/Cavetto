@@ -17,6 +17,20 @@
 
 后续主干合并点 [`662f363`](https://github.com/tims-SP/Cavetto/commit/662f363f8fb4d523d141d201b8008d5411a5272b) 引入原生多应用 Core 和六个 Linux 桌面应用。原生 Core 在 `crates/cavetto-core`，SpiderMonkey 引擎在 `crates/cavetto-spidermonkey`。两个应用入口及运行边界见[使用说明](../README.md)。
 
+## 合入主干后的 K01–K14 核对
+
+原生 Rust 工作区使用 [Core](../crates/cavetto-core/README.md) 和 [Rust 应用库](../apps/foundation/src)。默认开发宿主运行 [SpiderMonkey](../crates/cavetto-spidermonkey/src) 和 [Foundation Host](../crates/cavetto-foundation/src)。前者的生命周期单测不能证明后者已经接入同一套发布和授权机制。下表把可复查行为与仍待验证的范围分开。各平台输入、文件摘要、画面及失败记录见[集成验收](CORE_ACTIONS.zh-CN.md)。
+
+| #48 验收点 | 已实现或测得的行为 | 仍需验证或扩展的范围 |
+|---|---|---|
+| K01、K08 启动与外观 | 侧栏、顶部标签与选择恢复。保存等待时可以切换布局、离开 Files 再返回。无效布局回到默认值。[原生工作区测试](../apps/foundation/tests/reading_desk.rs)另测不可用外观与导出恢复。 | 独立安装外观、撤销单一挂载授权与跨进程继续任意任务。 |
+| K02、K03 安装和隔离 | Shell、Reader、Board、Files 在各自的 SpiderMonkey 实例执行。桌面和本地 Web 桥对可信来源进行签名、版本、接口和内容校验。[主干 Core 测试](../crates/cavetto-core/tests/packages.rs)另测依赖、发布者和授权。 | 将原生 Core 的动态提供方选择、权限协商接入所有 JS 入口。 |
+| K04、K05 界面与意图 | Shell 组合当前提供方，点击真实按钮，文件管理器显示位置选择器。原生桌面还测试侧挂暂存板、提供方切换和授权恢复。 | 任意多根界面的跨根焦点、捕获和独立撤权。 |
+| K06、K07 引用与任务 | 导入 RSS 或 Atom、暂存文章引用、拒绝过期内容、观察并重新连接保存任务、取消、重试、冲突和读回。原生桌面另测 WebDAV 的条件请求、预览、下载和确认上传。 | 移动端和 Web 的远程目的地、远程结果未知时的核验、通用多任务恢复。 |
+| K09–K11 故障与升级 | 桌面和 Web 桥验证损坏版本、激活失败、回滚、保留数据卸载与重装。原生 Core 另测[旧代次失效](../crates/cavetto-core/tests/lifecycle.rs)、资源租约、迁移中止和日志损坏。 | 移动端签名升级、系统撤权、跨格式业务数据恢复与不受信任的第三方应用隔离。 |
+| K12、K13 调试与运行 | `engine --expect spidermonkey` 与调试目标核对。桌面和 Chromium 验证真实 Host 输入回放。Android 通过 adb 操作和旋转，iOS 验证应用切换。 | 真机全流程、生产签名、应用暂停帧调试和完整 VM 快照。 |
+| K14 响应性 | Linux 的 100 和 500 毫秒 JS 忙碌期间，GPUI 完成输入并滚动。六平台验证导航反向。另测真实合成、缩略图压力、过期输入和拖动事件合并。 | 屏幕物理呈现、真机温升与功耗、长期资源预算。 |
+
 ## 引擎与可复查命令
 
 从仓库根目录运行。Linux x86_64，Rust 1.100.1，`mozjs 0.29.1`、`mozjs_sys 153.9.0-0`，引擎实测版本 `JavaScript-C153.9.0`。两个 Cargo 工作区都锁定依赖。GPUI 使用固定的 Zed 版本和 ICU4X 2.4.0 上游发布修订，避免与 SpiderMonkey 依赖的 ICU4X 2.1 冲突。
