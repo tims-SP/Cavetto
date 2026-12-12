@@ -19,6 +19,8 @@ Start with [AGENTS.md](../AGENTS.md) for project direction and [Development work
 
 ## 2. Core Architecture & Contracts
 
+Proposed product baseline: [Cavetto Core Architecture (R9)](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md). These are review proposals, not implemented features or replacements for owning contracts.
+
 | Document | Authority & Role |
 |---|---|
 | [`DEVTOOLS_ARCHITECTURE.md`](DEVTOOLS_ARCHITECTURE.md) | Top-level architecture for the application runtime and Agent-driven GUI development |
