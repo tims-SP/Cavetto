@@ -205,7 +205,7 @@ On-demand resolution should be the default for optional and infrequently used fe
 8. Install the package into the current Runtime Program.
 9. Verify publisher and artifact integrity.
 10. Register the installed application's Features and re-run dependency resolution.
-11. Request invocation permission separately when the consumer first uses the Feature.
+11. Evaluate the requested use separately from installation. For a provider-owned view, check mount admission. For direct calls or data access, check the consumer against the published contract. Prompt only when policy requires consent that has not already been given.
 
 Installing an application does not automatically authorize another application to invoke every one of its Features.
 
@@ -394,6 +394,8 @@ The consumer/composition host controls the surrounding layout and supplies only 
 The GPUI Host owns actual rendering, layout, focus, input dispatch, and window lifecycle.
 
 ### 7.5 Isolated UI roots
+
+For embedded views, dispatch user input directly to the owning provider. Private handlers can remain private. Direct consumer calls use declared interfaces and independent authorization. A placement can be removed without terminating an unrelated provider Task.
 
 Each provider Surface must have an explicit root and ownership boundary. Do not directly share framework component instances, JavaScript object references, callback closures, or GPUI Element pointers across applications.
 
@@ -771,6 +773,8 @@ The AI does not directly call arbitrary internal functions or bypass provider co
 A saved composition may become a Mini App or Personal App profile. It does not require a new underlying application runtime.
 
 ## 13. Application profiles and personal software
+
+An Application can also declare eligibility for the user-selected shell role. This role can coexist with other profiles and grants no implicit business or native access. See the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) for selection, recovery and widget composition.
 
 Mini App should be a lightweight product/interaction profile of an Application, not a separate technical runtime or a synonym for a plugin.
 

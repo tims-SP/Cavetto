@@ -110,6 +110,8 @@ Provider discovery, ranking, conflict resolution, and fallback behavior require 
 
 ## 5. First-party built-in foundation applications
 
+The proposed official home is a replaceable Cavetto App using the same discovery, launch and composition contracts as third-party Skins. Use first-party panels such as recent files and an RSS list to validate the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md).
+
 The following six applications are the currently accepted first group. They are first-party products and reusable capability providers at the same time.
 
 ### 5.1 Image Library

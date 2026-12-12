@@ -151,6 +151,8 @@ The current mutation protocol has only an event-enabled boolean. The implementat
 
 ## 6. Event contract
 
+**Proposed multi-root extension.** For the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md), qualify local node IDs by live root when dispatch crosses Scene boundaries. Route capture, focus and events to the owning instance and invalidate stale targets on detach. Single-Scene tests do not establish this behavior.
+
 ### 6.1 Event sources
 
 Events originate from GPUI host elements after normal GPUI hit testing, focus and event routing. The host event is mapped to a Scene node ID and normalized before it crosses into Hermes.

@@ -260,6 +260,8 @@ Do not compare monotonic timestamps from unrelated clock domains without an expl
 
 ## 6. Platform Environment Service
 
+The [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) consumes environment changes through ordinary application APIs. Platform providers report facts and supported input. The selected home owns the layout and navigation response.
+
 ### 6.1 Responsibility
 
 The Environment Service publishes read-only facts needed by trusted Runtime consumers and, where permitted, by applications. It owns:
