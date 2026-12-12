@@ -38,7 +38,11 @@ class IosSpiderMonkeyBuildTest(unittest.TestCase):
         source.write_text('@depends(target)\ndef has_apple_fast_wx(target):\n    return target.kernel == "Darwin"')
         build = self.root / "build.rs"
         build.write_text("let mut cmd = Command::new(&make);")
+        bindings = self.root / "src/lib.rs"
+        bindings.parent.mkdir()
+        bindings.write_text("#![allow(unnecessary_transmutes)]")
         ios.patch_source(self.root)
+        self.assertIn("unpredictable_function_pointer_comparisons", bindings.read_text())
         self.assertIn("if not jit_enabled:\n        return False", source.read_text())
         self.assertIn('cmd.env_remove("IPHONEOS_DEPLOYMENT_TARGET")', build.read_text())
         with self.assertRaisesRegex(ValueError, "Unexpected"):
