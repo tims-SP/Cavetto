@@ -15,6 +15,8 @@ Treat code, tools, interfaces, architecture, documentation and workflows as chan
 
 Cavetto is in active development. When replacing an internal design, prefer one correct current implementation and update its actual consumers, tests and contracts; remove obsolete paths instead of maintaining speculative legacy compatibility. Preserve required external contracts, user data and valuable historical evidence. Current explicit user direction can change accepted design; research alone does not authorize unrelated implementation or a changed public/security contract.
 
+**Architectural evolvability:** Apply the Open–Closed Principle strategically. Design code, dependencies, libraries, modules, and architectural subsystems to be extensible, removable, replaceable, and refactorable with minimal impact on unrelated parts of the system. Contain implementation-specific assumptions within their owning boundaries. No internal implementation or architectural decision is permanent. Achieve replaceability without speculative abstractions, unnecessary compatibility layers, or unjustified performance and maintenance costs.
+
 ## Where to work
 
 | Area | Entry point |
