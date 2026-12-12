@@ -159,6 +159,9 @@ fn main() {
                 move |window, cx| cx.new(|cx| RootHostView::new(shared_w, js_tx_w, wake_rx_w, window, cx)),
             )
             .expect("open GPUI window");
+        // A focused window can still belong to a background application on macOS.
+        #[cfg(target_os = "macos")]
+        cx.activate(true);
         let _ = wh.update(cx, |_, window, _| {
             window.set_window_title("cavetto-dev-host");
             eprintln!("cavetto-dev-host: opened window bounds={:?}", window.bounds());

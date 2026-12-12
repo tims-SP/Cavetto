@@ -39,7 +39,7 @@ def until(check, timeout=10):
     raise TimeoutError(f"Condition not satisfied: {check}")
 
 
-def verify(args, env, root, browser=None):
+def verify(args, env, root, browser=None, *, driver=None):
     web_listen = "127.0.0.1:0"
     page = None
     device = None
@@ -124,6 +124,7 @@ def verify(args, env, root, browser=None):
         trace.append([name, result["sceneRevision"]])
         if session:
             session.routed(result, input_times[-1])
+        return result
 
     def capture(name):
         path = out / (name + ".png")
@@ -365,14 +366,18 @@ def verify(args, env, root, browser=None):
             return idb_file("count") == 0
         return page.evaluate("""async library => {
           const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
-          for (const folder of ['Documents', 'Archive']) {
-            const sub = await dir.getDirectoryHandle(folder);
+          // Before Files first mounts, one or both folders may not yet exist.
+          for await (const [folder, sub] of dir.entries()) {
+            if (!['Documents', 'Archive'].includes(folder)) continue;
             for await (const name of sub.keys()) if (name.endsWith('.txt')) return false;
           }
           return true;
         }""", library)
 
     host = mobile_host if device else (web_host if browser else desktop_host)
+    if driver is not None:
+        return driver(host=host, cli=cli, click=click, capture=capture, read_file=read_file,
+                      no_files=no_files, storage=storage, snapshots=snapshots, boots=boots)
     if args.references:
         from core_matrix import check_matrix
         from foundation_references import invalid_selection, verify_references
@@ -458,6 +463,13 @@ def verify(args, env, root, browser=None):
         assert node("board-title")["name"] == title
         click("nav-reader")
         node("article-body")
+        # This button is visible on first load but may be clipped by the narrower
+        # provider viewport after the layout change. Check the actual sidebar.
+        if args.feed == Path("apps/foundation/welcome.xml"):
+            surface, button = (node(key)["bounds"] for key in ("app-surface", "collect"))
+            for axis, dimension in (("x", "width"), ("y", "height")):
+                assert (surface[axis] <= button[axis] and button[axis] + button[dimension]
+                        <= surface[axis] + surface[dimension] + 1), (button, surface)
         capture("03-sidebar")
         click("nav-board")
         click("save-as")

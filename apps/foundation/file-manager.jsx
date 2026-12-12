@@ -39,7 +39,7 @@ start({files: []}, (state, request) => (
     </Show>
     <Show when={state().picker}>
       <label id="picker-title" color="#234239">{`Save “${state().picker}” in`}</label>
-      <row gap={8}>
+      <row flexWrap={true} gap={8}>
         <Action id="save-documents" primary onClick={() => request("documents")}>Documents</Action>
         <Action id="save-archive" onClick={() => request("archive")}>Archive</Action>
         <Action id="save-cancel" onClick={() => request("cancel")}>Cancel</Action>

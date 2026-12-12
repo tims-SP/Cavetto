@@ -1391,6 +1391,7 @@ mod tests {
                     ["create", 1, "fragment", "", ""],
                     ["create", 2, "element", "panel", ""],
                     ["attr", 2, "id", "hero-panel"],
+                    ["attr", 2, "flexWrap", true],
                     ["attr", 2, "gradient", {"angle": 135, "colors": ["#272926", "#829D89"]}],
                     ["attr", 2, "boxShadow", {"color": "rgba(0,0,0,0.4)", "offsetY": 8, "blurRadius": 20}],
                     ["attr", 2, "textRenderingMode", "grayscale"],
@@ -1428,8 +1429,9 @@ mod tests {
 
         let n2 = scene.node(2).unwrap();
         let mut diags = Vec::new();
-        let (_layout, visual, _overlay, _recipe) =
+        let (layout, visual, _overlay, _recipe) =
             parse_layout_and_visual(2, Some("hero-panel"), &n2.attrs, &mut diags);
+        assert_eq!(layout.flex_wrap, Some(true));
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
         assert!(visual.gradient.is_some());
         assert_eq!(visual.box_shadow.as_ref().map(|v| v.len()), Some(1));

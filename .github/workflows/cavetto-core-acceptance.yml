@@ -106,7 +106,7 @@ jobs:
         if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: |
           cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host --no-default-features --features spidermonkey
-          cargo test --locked -p cavetto-install -p cavetto-foundation
+          cargo test --locked -p cavetto-install -p cavetto-foundation -p cavetto-scene-mutation
           cargo run --locked -p cavetto-foundation --example library
           cargo test --locked -p cavetto-dev-host --lib --no-default-features --features spidermonkey sm_host
           cargo test --locked --manifest-path crates/cavetto-core/Cargo.toml --all-features
@@ -117,13 +117,22 @@ jobs:
         run: |
           python tools/e2e/run-foundation-cli.py --task --motion --signed --out target/reports/signed-native
           python tools/e2e/run-foundation-cli.py --references --out target/reports/references-native
+      - name: Small desktop window and sidebar visibility
+        if: matrix.target == 'linux'
+        run: |
+          python tools/e2e/run-foundation-cli.py --width 320 --height 568 --profile debug \
+            --feed apps/foundation/welcome.xml --task --motion --out target/reports/compact
+      - name: Record and replay real Host inputs
+        if: matrix.target == 'linux' || matrix.target == 'macos' || matrix.target == 'windows'
+        run: python tools/e2e/run-foundation-replay.py --out target/reports/host-replay
       - name: Desktop motion and OS keyboard
         if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: python tools/e2e/run-uikit-cli-suite.py --native-host target/debug/cavetto-dev-host --native-height 700 --expect-engine spidermonkey
       - name: Web engines and debugger Workers
         if: matrix.target == 'web'
         run: |
-          python -m pip install playwright
+          # Match the three browser revisions exercised locally.
+          python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium firefox webkit
           rustup target add wasm32-unknown-unknown wasm32-wasip1
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
@@ -140,12 +149,18 @@ jobs:
         if: matrix.target == 'web'
         run: |
           failed=0
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          # Headless Firefox still needs an X display for Mesa's WebGL backend.
           for browser in chromium firefox webkit; do
-            python tools/e2e/run-foundation-cli.py --task --motion --signed --web-bridge target/debug/cavetto-web-bridge \
+            echo "Checking $browser"
+            xvfb-run -a python tools/e2e/run-foundation-cli.py --task --motion --signed --web-bridge target/debug/cavetto-web-bridge \
               --browser "$browser" --out "target/reports/signed-$browser" || failed=1
-            python tools/e2e/run-foundation-cli.py --references --web-bridge target/debug/cavetto-web-bridge \
+            xvfb-run -a python tools/e2e/run-foundation-cli.py --references --web-bridge target/debug/cavetto-web-bridge \
               --browser "$browser" --out "target/reports/references-$browser" || failed=1
           done
+          xvfb-run -a python tools/e2e/run-foundation-replay.py --web-bridge target/debug/cavetto-web-bridge \
+            --browser chromium --out target/reports/host-replay || failed=1
           python tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-bridge --expect-engine spidermonkey || failed=1
           exit "$failed"
       - name: iOS Simulator product flow

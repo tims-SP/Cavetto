@@ -124,29 +124,55 @@ def os_key(key: str, pid: int, env: dict) -> None:
     """Use an isolated X server or the foreground Host on a desktop test runner."""
     if key not in {"Tab", "Escape"}:
         raise ValueError(key)
+    if type(pid) is not int or pid <= 0:
+        raise ValueError("Expected a live Dev Host PID")
     if sys.platform == "darwin":
         code = 48 if key == "Tab" else 53
+        # A launched GPUI window can have keyboard focus within its app
+        # while Finder is still the frontmost application. Keep activation,
+        # verification and the keystroke in the same System Events script.
         cmd = ["osascript", "-e", f'''tell application "System Events"
+            set hostProcess to first application process whose unix id is {pid}
+            if not (frontmost of hostProcess) then set frontmost of hostProcess to true
+            repeat 50 times
+                if frontmost of hostProcess then exit repeat
+                delay 0.1
+            end repeat
             set activePid to unix id of first application process whose frontmost is true
-            if activePid is not {pid} then error "Cavetto Dev Host is not frontmost"
+            if activePid is not {pid} then error ("Expected Cavetto Dev Host PID {pid}, frontmost PID " & activePid)
             key code {code}
         end tell''']
     elif sys.platform == "win32":
         name = "{TAB}" if key == "Tab" else "{ESC}"
         script = """
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class ActiveWindow {
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint id);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint id);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    public static uint Owner() {
+        uint id;
+        GetWindowThreadProcessId(GetForegroundWindow(), out id);
+        return id;
+    }
 }
 '@
-[uint32]$owner = 0
-[void][ActiveWindow]::GetWindowThreadProcessId([ActiveWindow]::GetForegroundWindow(), [ref]$owner)
 """ + f"""
-if ($owner -ne {pid}) {{ throw "Cavetto Dev Host is not frontmost" }}
+$target = Get-Process -Id {pid}
+$timer = [Diagnostics.Stopwatch]::StartNew()
+while ([ActiveWindow]::Owner() -ne {pid} -and $timer.ElapsedMilliseconds -lt 5000) {{
+    $target.Refresh()
+    if ($target.HasExited) {{ throw "Cavetto Dev Host PID {pid} exited" }}
+    $window = $target.MainWindowHandle
+    if ($window -ne [IntPtr]::Zero) {{ [void][ActiveWindow]::SetForegroundWindow($window) }}
+    Start-Sleep -Milliseconds 100
+}}
+$owner = [ActiveWindow]::Owner()
+if ($owner -ne {pid}) {{ throw "Expected Cavetto Dev Host PID {pid}, foreground PID $owner" }}
 [System.Windows.Forms.SendKeys]::SendWait('{name}')
 """
         cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]

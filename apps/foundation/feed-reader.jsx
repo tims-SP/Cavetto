@@ -11,16 +11,16 @@ start({articles: []}, (state, request) => {
     if (n) { setIndex((index() + delta + n) % n); setPage(0); }
   };
   return (
-    <column id="reader" gap={14} minWidth={0}>
+    <column id="reader" gap={10} minWidth={0}>
       <Heading>Feed reader</Heading>
-      <row align="center" gap={8}>
+      <row flexWrap={true} align="center" gap={8}>
         <Action id="article-prev" onClick={() => move(-1)}>Previous</Action>
         <label color="#46655F">{`${index()+1} / ${state().articles.length}`}</label>
         <Action id="article-next" onClick={() => move(1)}>Next</Action>
       </row>
       <label id="article-title" fontSize={22} fontWeight="bold" color="#173C35">{article()?.title || ""}</label>
       <label id="article-body" width="full" fontSize={15} color="#273E39">{pages()[page()]}</label>
-      <row align="center" gap={8}>
+      <row flexWrap={true} align="center" gap={8}>
         <Action id="article-page" onClick={() => setPage((page()+1) % pages().length)}>
           {`Page ${page()+1} / ${pages().length}`}
         </Action>

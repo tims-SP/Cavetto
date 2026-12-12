@@ -15,20 +15,20 @@ function Destination(props) {
 }
 
 start({rail: false, selected: "reader"}, (state, request) => (
-  <column id="cavetto-shell" background="#F3F6F4" width="full" height="full" padding={16} gap={16}>
+  <column id="cavetto-shell" background="#F3F6F4" width="full" height="full" padding={12} gap={12}>
     <row align="center" justify="between" gap={12}>
       <label fontSize={23} color="#145E52" fontWeight="bold">Cavetto</label>
       <Action id="skin-switch" onClick={() => request("switch_skin")}>
         {state().rail ? "Top tabs" : "Sidebar"}
       </Action>
     </row>
-    <panel id="shell-layout" direction={state().rail ? "row" : "column"} gap={14}>
+    <panel id="shell-layout" direction={state().rail ? "row" : "column"} gap={10} flexShrink={1} minHeight={0}>
       <panel id="shell-nav" flexShrink={0} direction={state().rail ? "column" : "row"} gap={6}>
         <Destination name="reader" selected={state().selected} request={request}>Reader</Destination>
         <Destination name="board" selected={state().selected} request={request}>Board</Destination>
         <Destination name="files" selected={state().selected} request={request}>Files</Destination>
       </panel>
-      <column id="app-surface" minWidth={0} flex={state().rail ? 1 : undefined} width={state().rail ? 0 : "full"} padding={20} gap={10} background="#FFFFFF" radius={12} />
+      <column id="app-surface" minWidth={0} flex={state().rail ? 1 : undefined} width={state().rail ? 0 : "full"} padding={state().rail ? 10 : 14} gap={10} overflow="scroll" minHeight={0} background="#FFFFFF" radius={12} />
     </panel>
     <label id="shell-status" fontSize={13} color="#30564F">{state().status || "Ready"}</label>
   </column>

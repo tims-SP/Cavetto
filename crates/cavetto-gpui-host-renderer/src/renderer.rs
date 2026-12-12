@@ -981,6 +981,9 @@ fn render_node(
     if let Some(fg) = layout.flex_grow {
         box_el.style().flex_grow = Some(fg.max(0.0));
     }
+    if layout.flex_wrap == Some(true) {
+        box_el = box_el.flex_wrap();
+    }
     if let Some(fs) = layout.flex_shrink {
         box_el.style().flex_shrink = Some(fs.max(0.0));
     }
