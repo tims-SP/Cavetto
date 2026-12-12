@@ -3,6 +3,7 @@
 - **Status:** Current proposal / deferred implementation scope: first-party reusable capabilities and bounded Surface/Operation contracts first; untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
 - **Scope:** Application identity, feature contracts, provider-owned operations and surfaces, application data models, in-runtime data exchange, and composition inside one GPUI Runtime Program
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](./BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+- **Cross-domain baseline proposal:** [Cavetto Core Architecture](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md); proposed responsibility alignment, not an implementation claim.
 - **Related runtime boundaries:** [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Host-first Platform API](./PLATFORM_NATIVE_API_DESIGN.md), [Network Gateway](./NETWORK_GATEWAY_DESIGN.md), [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md), [Cavetto UI Kit](./ui-kit/README.md)
 - **Task/Event contract:** [Application Task & Event Delivery Design](./APPLICATION_TASK_EVENT_DESIGN.md)
 
@@ -912,7 +913,7 @@ The sequence validates the contracts before creating a broad platform ecosystem.
 
 ### Phase E — Vertical-slice proof
 
-Use the File Manager, Notes, Image Library, Video Player, and a minimal Consumer application to verify:
+Use **File Manager + Staging Board + Feed Reader** for the first narrow vertical slice, as specified in [Foundation Apps Phase E](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md#phase-e--prove-a-narrow-vertical-slice). The following capabilities are the broader validation inventory; extend with Image Library, Video Player and other approved scenarios when the slice exposes a need. Notes and generic consumer examples are not additional first-slice product requirements. Verify applicable behaviors:
 
 1. package and Feature dependency resolution;
 2. provider-owned save/pick operation;
