@@ -11,7 +11,9 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 sed -i.bak 's/mozjs="=0.29.1"/mozjs={version="=0.29.1", default-features=false, features=["intl","libz-sys"]}/' Cargo.toml
 export MOZJS_FROM_SOURCE=1
 export TARGET_CC=clang TARGET_CXX=clang++ TARGET_AR=ar
-unset IPHONEOS_DEPLOYMENT_TARGET SDKROOT
+unset SDKROOT
+python3 ios-source.py
+export IPHONEOS_DEPLOYMENT_TARGET=16.0
 export HOST_CFLAGS="-mmacosx-version-min=14.0"
 export HOST_CXXFLAGS="-mmacosx-version-min=14.0"
 export TARGET_CFLAGS="-mios-version-min=16.0"
@@ -25,6 +27,8 @@ test_ios() {
     find "target/$target" -name nsinstall_real -exec xcrun vtool -show-build {} \; || true
     return 1
   }
+  shasum -a 256 "target/$target/release/sm-probe" | tee "evidence/$target.sha256"
+  find "target/$target" -name js-confdefs.h -exec grep -E "JS_CODEGEN|JS_USE_APPLE_FAST_WX|PORTABLE_BASELINE" {} \; | tee "evidence/$target-defines.txt"
   file "target/$target/release/sm-probe"
   xcrun vtool -show-build "target/$target/release/sm-probe" | tee "evidence/$target-build.txt"
 }

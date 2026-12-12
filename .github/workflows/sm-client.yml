@@ -1,4 +1,4 @@
-name: SSH client for iOS JITless build
+name: SSH client for iOS JITless link and run
 on:
   push:
     branches: [experiment/sm-mobile-3333c3b]
