@@ -246,6 +246,13 @@ fn input_and_scroll_during_real_js_stalls() {
             source_url:"ir-stall.js".into(),
             reply,
         }).unwrap();
+        // The last keystroke can still be queued when the next trial starts.
+        // Wait for this eval to leave the FIFO before measuring JS overlap.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while tx.telemetry()["pending"] != 0 {
+            assert!(Instant::now() < deadline, "JS stall was never dequeued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         std::thread::sleep(Duration::from_millis(15));
         let before = wall();
         let start = Instant::now();

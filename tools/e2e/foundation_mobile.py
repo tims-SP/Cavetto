@@ -5,6 +5,7 @@ import json
 import shlex
 import socket
 import threading
+import time
 import tempfile
 import uuid
 import subprocess
@@ -161,6 +162,30 @@ class MobileRun:
         if bounds["width"] <= 0 or bounds["height"] <= 0:
             raise ValueError("Missing mobile Shell layout")
         self.starts.append({"target":target, "shell":bounds, "launch_to_probe_ms":elapsed_ms})
+        self.save()
+
+    def wait_for_motion(self, cli, until, timeout):
+        # A scene query reads shared state. A snapshot also crosses the GPUI
+        # event loop, which can still be busy submitting its first device frame.
+        start = self.starts[-1]
+        start["motion_timeouts"] = 0
+        before = time.monotonic()
+
+        def probe():
+            try:
+                data = cli("motion", "snapshot")
+            except RuntimeError as error:
+                if "motion.snapshot timed out" not in str(error):
+                    raise
+                start["motion_timeouts"] += 1
+                self.save()
+                return False
+            if not isinstance(data.get("presentation"), dict) or not isinstance(data.get("snapshot"), dict):
+                raise ValueError("Missing mobile motion snapshot")
+            return True
+
+        until(probe, timeout)
+        start["motion_probe_ms"] = round((time.monotonic() - before) * 1000)
         self.save()
 
     def routed(self, outcome, latency):

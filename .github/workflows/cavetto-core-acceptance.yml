@@ -219,6 +219,12 @@ jobs:
       - name: Linux native workspace and isolated operating system inputs
         if: matrix.target == 'linux'
         run: |
+          # Verify both the 100 ms and 500 ms input overlap probes on an idle runner.
+          fonts=$(mktemp)
+          printf '%s\n' '<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir></fontconfig>' >"$fonts"
+          FONTCONFIG_FILE="$fonts" cargo test --locked -p cavetto-dev-host --test responsiveness \
+            input_and_scroll_during_real_js_stalls -- --ignored --nocapture --test-threads=1 | grep 'IR01/02 JS interval' | tee target/reports/overlap.txt
+          test "$(wc -l < target/reports/overlap.txt)" -eq 2
           sudo apt-get install -y --no-install-recommends mpv ffmpeg
           cargo build --locked -p cavetto-desktop
           cargo test --locked -p cavetto-desktop

@@ -10,6 +10,7 @@ use std::sync::{mpsc, Arc, Mutex};
 #[derive(Default, Debug, Clone)]
 pub struct Status {
     pub loaded: bool,
+    playback_started: bool,
     pub done: Option<String>,
     pub error: Option<String>,
     props: Value,
@@ -18,6 +19,17 @@ pub struct Status {
 impl Status {
     pub fn seconds(&self) -> f64 {
         self.props["time-pos"].as_f64().unwrap_or_default()
+    }
+
+    /// file-loaded can precede the initial seek and the first time-pos.
+    /// Never overwrite a saved position with the UI's loading placeholder.
+    pub fn checkpoint_position(&self) -> Option<f64> {
+        if !self.loaded || !self.playback_started {
+            return None;
+        }
+        self.props["time-pos"]
+            .as_f64()
+            .filter(|p| p.is_finite() && *p >= 0.)
     }
 
     pub fn prop(&self, name: &str) -> &Value {
@@ -47,6 +59,7 @@ impl Status {
         }
         match data["event"].as_str() {
             Some("file-loaded") => self.loaded = true,
+            Some("playback-restart") => self.playback_started = true,
             Some("end-file") => self.done = data["reason"].as_str().map(String::from),
             Some("property-change") if !data["data"].is_null() || data["name"] != "time-pos" => {
                 if let Some(name) = data["name"].as_str() {
@@ -199,6 +212,24 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn loading_cannot_replace_a_checkpoint_but_seeking_to_zero_can() {
+        let mut status = Status::default();
+        let position = |value| json!({"event":"property-change", "name":"time-pos", "data":value});
+        status.update(position(Value::Null));
+        status.update(json!({"event":"file-loaded"}));
+        assert_eq!(status.checkpoint_position(), None);
+        status.update(position(json!(0.0)));
+        assert_eq!(status.checkpoint_position(), None);
+        status.update(position(json!(4.0)));
+        status.update(json!({"event":"playback-restart"}));
+        assert_eq!(status.checkpoint_position(), Some(4.0));
+        status.update(position(Value::Null));
+        assert_eq!(status.checkpoint_position(), Some(4.0));
+        status.update(position(json!(0.0)));
+        assert_eq!(status.checkpoint_position(), Some(0.0));
     }
 
     #[test]

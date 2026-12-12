@@ -83,6 +83,31 @@ class AndroidSystemFlowTest(unittest.TestCase):
 
 
 class MobileSessionTest(unittest.TestCase):
+    def test_only_read_only_motion_probe_retries_a_busy_first_frame(self):
+        from tools.e2e.foundation_mobile import MobileRun
+        from unittest.mock import Mock, call
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = MobileRun(root, "android")
+            session.started({}, {"width":384, "height":779}, 120)
+            cli = Mock(side_effect=[RuntimeError("motion.snapshot timed out"),
+                                    {"snapshot":{}, "presentation":{}}])
+
+            def until(probe, timeout):
+                self.assertFalse(probe())
+                partial = json.loads((root / "mobile-session.json").read_text())
+                self.assertEqual(partial["starts"][0]["motion_timeouts"], 1)
+                self.assertTrue(probe())
+
+            session.wait_for_motion(cli, until, 30)
+            self.assertEqual(cli.call_args_list, [call("motion", "snapshot")] * 2)
+            self.assertGreaterEqual(session.starts[0]["motion_probe_ms"], 0)
+            for error in ["controller rejected", "clock.set_mode timed out"]:
+                cli = Mock(side_effect=RuntimeError(error))
+                with self.assertRaisesRegex(RuntimeError, error):
+                    session.wait_for_motion(cli, until, 30)
+                cli.assert_called_once_with("motion", "snapshot")
+
     def test_preserve_routed_actions_across_termination_and_reject_backend_switch(self):
         from tools.e2e.foundation_mobile import MobileRun
         with tempfile.TemporaryDirectory() as tmp:

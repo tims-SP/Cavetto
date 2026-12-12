@@ -273,6 +273,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             active_target = matrix["activeTarget"]
             bounds = until(lambda: query("cavetto-shell"))["bounds"]
             session.started(active_target, bounds, elapsed_ms)
+            session.wait_for_motion(cli, until, min(30, args.device_ready_timeout))
             args.width, args.height = bounds["width"], bounds["height"]
             if not trace and not device.empty():
                 raise RuntimeError("Use a fresh test simulator. The existing library was left intact.")

@@ -49,7 +49,7 @@ def decoded_player(reason):
         # Require visible multicolour testsrc2 pixels, not a title or a black window.
         pixels = subprocess.check_output([
             "import", "-window", player, "-resize", "64x36!", "-depth", "8", "rgb:-",
-        ])
+        ], timeout=5)
         return sum(max(rgb) - min(rgb) > 80 for rgb in
                    zip(pixels[::3], pixels[1::3], pixels[2::3])) > 500
 
@@ -103,7 +103,7 @@ def exercise(binary, root, server):
                 def bottom():
                     return subprocess.check_output([
                         "import", "-window", player, "-crop", "480x48+0+222", "-depth", "8", "rgb:-",
-                    ])
+                    ], timeout=5)
 
                 before = bottom()
                 time.sleep(0.25)
@@ -120,8 +120,12 @@ def exercise(binary, root, server):
             else:
                 click(331, 478)  # The two entries and resume position come from the prior process.
                 decoded_player("queue did not restart playback")
-                wait_for(lambda: playlist().get("queue") == ["second.mp4"], "no advance at EOF")
-                wait_for(lambda: playlist().get("queue") == [], "second clip never finished")
+                # Software rendering in Xvfb can take longer than the clip duration.
+                wait_for(lambda: playlist().get("queue") == ["second.mp4"],
+                         "no advance at EOF", timeout=60)
+                decoded_player("second clip did not open")
+                wait_for(lambda: playlist().get("queue") == [],
+                         "second clip never finished", timeout=60)
                 if playlist()["progress"]:
                     raise RuntimeError("completion did not clear the resume marker")
             if app.poll() is not None:
