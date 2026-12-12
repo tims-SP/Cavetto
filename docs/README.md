@@ -45,10 +45,9 @@ Start with [AGENTS.md](../AGENTS.md) for project direction and [Development work
 | [`DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md`](DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md) | Determinism boundary, Recording journal, fresh-VM Replay, logical time-travel cursors, divergence and branch replay |
 | [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md) | Coverage Ledger, first-party Redux Toolkit adapter, property/model testing, mutation and combinatorial testing, Agent-guided gap closure |
 
-
 ## Research Workstreams (non-normative)
 
-- [Cavetto Responsiveness Architecture Research](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md) — independent theoretical workstream for Scene publication, interaction, content preparation, execution scheduling, frame pacing and DevTools evidence; GPUI remains intact.
+- [Cavetto Responsiveness Architecture Research](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md) — R6-C1 through R6-C7 and the [R7 handoff](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) cover Scene publication, interaction, content preparation, scheduling, frame pacing and DevTools evidence.
 
 ## 3. Execution Plans, Iteration Guides & Historical Evidence
 

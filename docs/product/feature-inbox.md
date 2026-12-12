@@ -13,10 +13,9 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 
 Upper-layer candidates outside the Runtime eval contract: TypeScript compiler/analysis tooling, resource download/cache and file picker, application packaging/distribution. Scope and acceptance belong to their respective domains, not the eval boundary.
 
-
 ### Responsiveness Architecture Research (cross-domain, research only)
 
-See [Cavetto Responsiveness Architecture Research](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md). The R6-C1–C7 workstream consolidates Windows Phone, Firefox APZ, Chromium and iOS reference mechanisms; it compares Scene storage/publication, high-frequency interaction, Motion, bounded content preparation, multi-App scheduling, frame pacing and DevTools evidence. Cavetto-owned code may be redesigned; GPUI stays an intact backend unless a necessary capability gap is demonstrated. SpiderMonkey migration remains a separate proposal. No new FTR IDs, runtime work, verification claims or active implementation milestone are authorized by this research entry.
+See [Cavetto Responsiveness Architecture Research](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md). R6-C1 through R6-C7 and the [R7 handoff](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) are complete. The handoff maps 13 findings and 20 future scenarios to proposed comparisons. GPUI remains intact and SpiderMonkey migration stays separate. No new FTR IDs, implementation milestone or performance claims follow from this research.
 
 ### GPUI Rendering & Visual Effects (DOM-SCN)
 
