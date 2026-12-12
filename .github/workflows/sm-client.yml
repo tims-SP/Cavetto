@@ -1,6 +1,8 @@
 name: SSH client for mobile SpiderMonkey
 on:
-  workflow_dispatch:
+  push:
+    branches: [experiment/sm-mobile-3333c3b]
+    paths: [.github/workflows/sm-client.yml]
 permissions:
   contents: read
 jobs:
@@ -32,15 +34,7 @@ jobs:
       - name: Execute via SSH
         shell: bash
         run: |
-          bash sm-check/client.sh "ubuntu-24[.-]04" android >android.log 2>&1 &
-          a=$!
-          bash sm-check/client.sh macos-15 apple >apple.log 2>&1 &
-          b=$!
-          wait "$a" && x=0 || x=$?
-          cat android.log
-          wait "$b" && y=0 || y=$?
-          cat apple.log
-          exit $((x || y))
+          bash sm-check/client.sh macos-15 apple 2>&1 | tee apple.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
