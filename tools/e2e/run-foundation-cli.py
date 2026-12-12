@@ -457,7 +457,8 @@ def verify(args, env, root, browser=None, *, driver=None):
         text_layout = {name:node(name)["bounds"] for name in
                        ("indicator-reader", "article-title", "article-body")}
         capture("01-reader")
-        ink = reader_pixels(out / "01-reader.png", text_layout)
+        ink = reader_pixels(out / "01-reader.png", text_layout,
+                            check_cjk=first_page.strip() == "A local RSS document. 测试文章。")
         (out / "reader-pixels.json").write_text(json.dumps({"layout":text_layout, **ink}, indent=2) + "\n")
         if args.android_system:
             system_flow = device.verify_android_lifecycle(query, until, titles, out)

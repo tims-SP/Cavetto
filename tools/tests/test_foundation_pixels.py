@@ -2,10 +2,21 @@ import tempfile
 import unittest
 from pathlib import Path
 from PIL import Image, ImageDraw
-from tools.e2e.foundation_pixels import reader_pixels
+from tools.e2e.foundation_pixels import check_article_suffix, reader_pixels
 
 
 class ReaderPixelTest(unittest.TestCase):
+    def test_reject_repeated_missing_glyphs_even_when_the_title_and_body_have_ink(self):
+        for pitch in (7, 9):
+            patch = Image.new("RGB", (220, 24), "white")
+            draw = ImageDraw.Draw(patch)
+            draw.text((0, 4), "Article", fill="#273e39")
+            check_article_suffix(patch, 1)
+            for x in range(60, 60 + 5 * pitch, pitch):
+                draw.rectangle((x, 6, x + 7, 18), outline="#273e39")
+            with self.assertRaisesRegex(ValueError, "CJK"):
+                check_article_suffix(patch, 1)
+
     def test_require_visible_text_in_both_registered_regions(self):
         bounds = {
             "indicator-reader":{"x":10, "y":10, "width":34, "height":3},

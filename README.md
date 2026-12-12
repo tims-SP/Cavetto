@@ -33,6 +33,8 @@ WASI_SDK_PATH=/path/to/wasi-sdk npm run dev:core:web -- --feed=/path/to/feed.xml
 
 The `npm run preview:web` shortcut also defaults to SpiderMonkey. Use `npm run preview:web -- --hermes` for the historical Worker. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
 
+For Chinese, Japanese or Korean articles, install fonts covering those characters on the machine displaying the window or browser. On Ubuntu, install `fonts-noto-cjk`. Web uses the browser's fonts for missing horizontal CJK glyphs.
+
 ## Run the Linux applications
 
 Prepare the pinned GPUI checkout with the [Linux build dependencies](.github/workflows/cavetto-cross-platform-runtime.yml). The Android patch profile matches the workspace lockfile.

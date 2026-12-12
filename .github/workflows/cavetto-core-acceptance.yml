@@ -93,7 +93,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build libx11-dev \
             libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libfontconfig1-dev libfreetype6-dev libasound2-dev libpulse0 \
+            libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev libpulse0 \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool imagemagick
       - name: Build trusted sources and Dev CLI
         run: |
@@ -229,9 +229,12 @@ jobs:
           cargo build --locked -p cavetto-desktop
           cargo test --locked -p cavetto-desktop
           export XDG_RUNTIME_DIR="$(mktemp -d)"
-          python -B apps/desktop/tests/workspace.py target/debug/cavetto-desktop --capture target/reports/workspace.png
-          for flow in home inspect_desktop files libraries video; do
-            python -B "apps/desktop/tests/$flow.py" target/debug/cavetto-desktop
+          for flow in workspace home inspect_desktop files libraries video; do
+            args=()
+            if [[ "$flow" == workspace ]]; then args+=(--capture target/reports/workspace.png); fi
+            echo "Starting $flow" | tee -a target/reports/workspace.txt
+            timeout --kill-after=10s 300s python -B "apps/desktop/tests/$flow.py" target/debug/cavetto-desktop "${args[@]}"
+            echo "Passed $flow" | tee -a target/reports/workspace.txt
           done
       - name: Package the accepted development build
         run: |

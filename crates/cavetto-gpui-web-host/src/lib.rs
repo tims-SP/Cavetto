@@ -137,9 +137,11 @@ mod wasm_host {
         let w = if width > 100.0 { width } else { 1280.0 };
         let h = if height > 100.0 { height } else { 800.0 };
 
-        let platform = Rc::new(gpui_web::WebPlatform::new_with_backend(
+        let platform = Rc::new(gpui_web::WebPlatform::new_with_backend_and_font_fallback(
             false,
             requested_backend(),
+            // The bundled Latin face cannot shape CJK article text.
+            gpui_web::CanvasFontFallback::EmojiAndCjk,
         ));
         let handle = gpui::Application::with_platform(platform).run_embedded(move |cx: &mut App| {
             let _ = cx.text_system().add_fonts(vec![Cow::Borrowed(include_bytes!(
