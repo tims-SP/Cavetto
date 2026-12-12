@@ -2,7 +2,7 @@
 
 > **Runtime transition:** [SpiderMonkey target architecture](SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
 
-- **Status:** Proposed v0.1 contract for implementation planning
+- **Accepted v0.1** under [`CTR-HOST-CONTRACT-0.1`](product/catalog.json). The [feature catalog](product/feature-catalog.md) tracks which capabilities have been implemented and verified on each applicable path.
 - **Authority:** Subordinate to DEVTOOLS_ARCHITECTURE.md
 - **Consumers:** Current application renderer (see [DOM-FRM](product/domains/framework-runtime.md)); Rust Cavetto GPUI Host Renderer; Agent semantic projection
 - **Purpose:** Define the common retained UI model that the supported application renderer can render through the Host
@@ -27,7 +27,7 @@ The current Scene mutation model supports:
 - arbitrary JSON attribute values;
 - JS-side event listener closures retained in Hermes.
 
-This is a useful base, but it is not yet a complete Host Contract. In particular, it does not currently define:
+The mutation format covers structural changes. The following sections extend it with Host behavior. See the [typed Scene contract](../crates/cavetto-scene-mutation/src/contract.rs) and [renderer](../crates/cavetto-gpui-host-renderer/src/renderer.rs) for the corresponding implementation.
 - accepted element names and their GPUI meaning;
 - typed layout/style properties;
 - stable public IDs versus internal numeric IDs;
@@ -37,6 +37,8 @@ This is a useful base, but it is not yet a complete Host Contract. In particular
 - actual layout bounds and frame association.
 
 ## 3. Host node categories
+
+Each mounted Scene has its own local node IDs. The [Reading desk example](product/features/FTR-ECO-001-reading-desk.md) keeps per-mount renderer state and validates the mount, revision and listener against the live provider. A local node ID alone cannot identify a target across roots.
 
 The Host Renderer maps supported Scene element names into a small set of GPUI host primitives.
 
@@ -294,7 +296,7 @@ P0 locks the following directional resolutions (leaving exact internal Rust stru
   3. **Independent Animation Track commands:** drive GPUI animations via typed track commands without emitting per-frame `Scene` mutations;
   4. **`CustomPaint` / Native `Surface` node:** host canvas/chart painting (`FTR-UIK-006`) and opaque native hardware media/camera preview textures (`CAP2`) without serializing pixel frames over JS/JSON;
   5. **Windowed `VirtualList`:** promote windowed/virtualized list rendering (GPUI `UniformList` or windowed viewport) alongside standard `list` so `Data Table` and large lists scale without breaking 1,000-row keyed reorder conformance.
-- **Event model & listener lifecycle:** Use **Target + Bubble** dispatch (with `Capture` phase reserved in the protocol enum, `stopPropagation` / `preventDefault`, and pointer capture for Slider/Resizable). Upgrade `Mutation::Event` to carry versioned listener/generation metadata so unmounted nodes and replaced closures never fire stale callbacks. React commit-phase buffering and Vue `<Teleport>`/`patchProp` differences are absorbed in their JS adapters with zero framework branches in Rust.
+- **Event model & listener lifecycle:** Use **Target + Bubble** dispatch (with `Capture` phase reserved in the protocol enum, `stopPropagation` / `preventDefault`, and pointer capture for Slider/Resizable). Upgrade `Mutation::Event` to carry versioned listener/generation metadata so unmounted nodes and replaced closures never fire stale callbacks. The active [Solid adapter](../renderers/solid.js) owns framework-specific behavior. React, Vue and Svelte adapters are deprecated under the [single-framework decision](SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md).
 - **Dual JSI Channel:** Retain JSON mutation batches for `G1–G5` benchmark parity while permitting typed binary / JSI `ArrayBuffer` channels for high-frequency events, animation ticks, and capability streams.
 - **Text input / IME boundary:** `input` and `textarea` use GPUI `FocusHandle` + `EntityInputHandler` (cursor, selection, backspace, text insertion, basic IME commit).
 - **Conformance:** Verify the supported application framework and Button → Input → Dialog behavior on the real Host; see [DOM-FRM](product/domains/framework-runtime.md).

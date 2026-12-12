@@ -1,0 +1,4 @@
+# Keep the measured Motion baseline visible alongside the tracked CI reports.
+!results/
+results/*
+!results/motion-host/

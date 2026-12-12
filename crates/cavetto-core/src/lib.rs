@@ -1,0 +1,396 @@
+//! Trusted, in-process host for bundled Cavetto applications.
+//!
+//! Only the composition root owns Core. Bind a Subject when creating an execution
+//! context. Never resolve a caller from application-supplied names or JSON.
+pub mod exchange;
+pub mod execution;
+pub mod install;
+pub mod migration;
+pub mod package;
+pub mod presentation;
+pub mod tasks;
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use uuid::Uuid;
+
+use cavetto_capability_gateway::AppGateway;
+use exchange::Exchange;
+use install::{DataPolicy, InstallStore, Release};
+use package::Manifest;
+use presentation::Presentation;
+use tasks::Tasks;
+
+#[derive(Clone, Debug)]
+pub struct Subject {
+    app: String,
+    installation: String,
+    instance: String,
+    generation: String,
+    version: u64,
+    live: Weak<()>,
+}
+
+fn fresh_id() -> String {
+    Uuid::new_v4().to_string()
+}
+
+impl Subject {
+    pub fn app(&self) -> &str {
+        &self.app
+    }
+    pub fn installation(&self) -> &str {
+        &self.installation
+    }
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+    pub fn generation(&self) -> &str {
+        &self.generation
+    }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+    pub fn is_live(&self) -> bool {
+        self.live.strong_count() != 0
+    }
+
+    #[cfg(test)]
+    fn test(app: &str) -> Self {
+        static LIVE: std::sync::LazyLock<Arc<()>> = std::sync::LazyLock::new(Arc::default);
+        Self {
+            app: app.into(),
+            installation: app.into(),
+            instance: fresh_id(),
+            generation: fresh_id(),
+            version: 1,
+            live: Arc::downgrade(&LIVE),
+        }
+    }
+}
+
+// A host-generated UUID identifies a single incarnation globally. Liveness
+// must never participate in a map key or change its ordering during cleanup.
+impl PartialEq for Subject {
+    fn eq(&self, other: &Self) -> bool {
+        self.generation == other.generation
+    }
+}
+impl Eq for Subject {}
+impl Ord for Subject {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.generation.cmp(&other.generation)
+    }
+}
+impl PartialOrd for Subject {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Hash for Subject {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.generation.hash(state)
+    }
+}
+
+struct Running {
+    subject: Subject,
+    lifetime: Arc<()>,
+    gateway: Arc<AppGateway>,
+    manifest: Option<Manifest>,
+    owner: execution::Owner,
+}
+
+/// Host control plane. This slice runs one live instance per installation.
+/// Closing a presentation alone does not retire its provider.
+pub struct Core {
+    running: BTreeMap<String, Running>,
+    exchange: Exchange,
+    tasks: Tasks,
+    presentation: Presentation,
+    // Keep the exclusive installation lock until all execution owners are gone.
+    store: InstallStore,
+}
+
+impl Core {
+    pub fn open(root: &Path) -> Result<Self, String> {
+        // Keep private data, grants and task receipts under one private
+        // directory. The host owns the permissions of pre-existing paths.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(root)
+                .map_err(|e| e.to_string())?;
+        }
+        let store = InstallStore::open(root)?;
+        Ok(Self {
+            running: BTreeMap::new(),
+            exchange: Exchange::default(),
+            tasks: Tasks::open(&root.join("tasks"))?,
+            presentation: Presentation::open(&root.join("presentation"))?,
+            store,
+        })
+    }
+
+    /// Host-only diagnostics for entries isolated during startup. The original
+    /// files are left in place for offline repair before the next open.
+    pub fn recovery_issues(&self) -> Vec<&str> {
+        self.store
+            .recovery_issues()
+            .chain(self.tasks.recovery_issues().iter().map(String::as_str))
+            .collect()
+    }
+
+    /// The caller supplies an independently authenticated release tuple.
+    /// No app code runs during installation. A successful update ends the old
+    /// generation; the host must bind the new release before dispatch resumes.
+    pub fn install(
+        &mut self,
+        app: &str,
+        publisher: &str,
+        version: u64,
+        schema: u32,
+        artifact: &[u8],
+        expected_sha256: &str,
+    ) -> Result<(), String> {
+        let result = self
+            .store
+            .install(app, publisher, version, schema, artifact, expected_sha256);
+        self.reconcile(app);
+        result
+    }
+
+    pub fn rollback(&mut self, app: &str) -> Result<(), String> {
+        let result = self.store.rollback(app);
+        self.reconcile(app);
+        result
+    }
+
+    // A disk error after rename may already have changed the selection.
+    fn reconcile(&mut self, app: &str) {
+        if let Some(active) = self.running.get(app) {
+            if !self.store.active(app).is_ok_and(|r| {
+                r.installation == active.subject.installation && r.version == active.subject.version
+            }) {
+                self.close(app);
+            }
+        }
+    }
+
+    pub fn uninstall(&mut self, app: &str, policy: DataPolicy) -> Result<(), String> {
+        self.close(app);
+        self.store.uninstall(app, policy)
+    }
+
+    /// Withdraw this installation and reject every known version on reimport.
+    /// Newer releases still require the pinned publisher and an independent pin.
+    pub fn revoke_package(&mut self, app: &str, policy: DataPolicy) -> Result<(), String> {
+        self.close(app);
+        self.store.remove(app, policy, true)
+    }
+
+    /// The trusted execution owner binds the verified bytes to its supported
+    /// implementation. Unknown or incompatible releases never get a subject.
+    /// Keep validation side-effect free until activation returns successfully.
+    /// The installation lock or backend initialization can still fail.
+    pub fn activate(
+        &mut self,
+        app: &str,
+        bind: impl FnOnce(&install::Release) -> Result<(), String>,
+    ) -> Result<Subject, String> {
+        if self.running.contains_key(app) {
+            return Err("app is already active".into());
+        }
+        let trial = self.store.begin_activation(app)?;
+        let result = self.prepare(app, bind).and_then(|(release, manifest)| {
+            let subject = self.launch(release, manifest, fresh_id())?;
+            if trial {
+                self.store.confirm_activation(app)?;
+            }
+            Ok(subject)
+        });
+        if trial {
+            if let Err(failure) = result {
+                self.close(app);
+                return match self.rollback(app) {
+                    Ok(()) => Err(format!(
+                        "update failed ({failure}), previous release restored"
+                    )),
+                    Err(e) => Err(format!("update failed ({failure}), recovery required: {e}")),
+                };
+            }
+        }
+        result
+    }
+
+    fn prepare(
+        &self,
+        app: &str,
+        bind: impl FnOnce(&Release) -> Result<(), String>,
+    ) -> Result<(Release, Option<Manifest>), String> {
+        let release = self.store.active(app)?;
+        let manifest = self.store.manifest(app)?;
+        if let Some(m) = &manifest {
+            self.check_launch(m)?;
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bind(&release)))
+            .map_err(|_| "application binding panicked")??;
+        Ok((release, manifest))
+    }
+
+    pub fn reload(
+        &mut self,
+        who: &Subject,
+        bind: impl FnOnce(&install::Release) -> Result<(), String>,
+    ) -> Result<Subject, String> {
+        self.gateway(who)?;
+        let (release, manifest) = self.prepare(who.app(), bind)?;
+        self.close(who.app());
+        self.launch(release, manifest, who.instance.clone())
+    }
+
+    fn launch(
+        &mut self,
+        release: Release,
+        manifest: Option<Manifest>,
+        instance: String,
+    ) -> Result<Subject, String> {
+        let lifetime = Arc::new(());
+        let subject = Subject {
+            app: release.app,
+            installation: release.installation,
+            instance,
+            generation: fresh_id(),
+            version: release.version,
+            live: Arc::downgrade(&lifetime),
+        };
+        let gateway = Arc::new(AppGateway::open_scoped(
+            &self.store.data_dir(subject.app())?,
+            subject.installation(),
+            subject.generation(),
+        )?);
+        let owner = execution::Owner::start(
+            subject.clone(),
+            gateway.clone(),
+            manifest.as_ref().map(|m| m.capabilities.clone()),
+        )?;
+        if let Some(m) = &manifest {
+            for feature in &m.provides {
+                self.exchange
+                    .register(&subject, feature.operation, feature.version)?;
+            }
+        }
+        self.running.insert(
+            subject.app.clone(),
+            Running {
+                subject: subject.clone(),
+                lifetime,
+                gateway,
+                owner,
+                manifest,
+            },
+        );
+        Ok(subject)
+    }
+
+    pub fn subject(&self, app: &str) -> Result<Subject, String> {
+        self.running
+            .get(app)
+            .map(|a| a.subject.clone())
+            .ok_or_else(|| format!("{app} is not active"))
+    }
+
+    /// Trusted control path. App calls only receive the bound invoke operation.
+    pub fn gateway(&self, subject: &Subject) -> Result<&AppGateway, String> {
+        self.running
+            .get(subject.app())
+            .filter(|a| &a.subject == subject)
+            .map(|a| a.gateway.as_ref())
+            .ok_or_else(|| "foreign or retired generation".into())
+    }
+
+    /// Host-only private provider storage. Do not send this path to clients.
+    pub fn data_dir(&self, owner: &Subject) -> Result<PathBuf, String> {
+        self.gateway(owner)?;
+        self.store.business_dir(owner.app())
+    }
+
+    /// The Host supplies the confirmed destination and bytes already owned by
+    /// the caller. A borrowed resource must follow the owner's delegation path.
+    pub fn save_owned(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<tasks::TaskId, String> {
+        self.gateway(caller)?;
+        self.gateway(provider)?;
+        if self.running[caller.app()].manifest.is_some()
+            && self.resolve_dependency(caller, exchange::Operation::Save, 1)? != *provider
+        {
+            return Err("caller selected another save provider".into());
+        }
+        if self.running[provider.app()]
+            .manifest
+            .as_ref()
+            .is_some_and(|manifest| !manifest.capabilities.iter().any(|id| id == "file.picker"))
+        {
+            return Err("provider did not declare file.picker".into());
+        }
+        self.exchange
+            .authorize(caller, provider, exchange::Operation::Save)?;
+        if !tasks::valid_name(name) || !root.is_dir() {
+            return Err("invalid save destination".into());
+        }
+        let directory = root.canonicalize().map_err(|e| e.to_string())?;
+        self.gateway(provider)?
+            .picked_file(provider.generation(), &directory.join(name))?;
+        self.tasks.save(caller, provider, &directory, name, bytes)
+    }
+
+    pub fn exchange(&mut self) -> &mut Exchange {
+        &mut self.exchange
+    }
+    pub fn presentation(&mut self) -> &mut Presentation {
+        &mut self.presentation
+    }
+    pub fn tasks(&mut self) -> &mut Tasks {
+        &mut self.tasks
+    }
+
+    pub fn close(&mut self, app: &str) -> bool {
+        let Some(Running {
+            subject,
+            lifetime,
+            gateway,
+            owner,
+            ..
+        }) = self.running.remove(app)
+        else {
+            return false;
+        };
+        drop(lifetime);
+        drop(owner);
+        self.presentation.retire(&subject);
+        self.exchange.retire(&subject);
+        self.tasks.retire(&subject);
+        gateway.shutdown();
+        true
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        while let Some(app) = self.running.keys().next().cloned() {
+            self.close(&app);
+        }
+    }
+}

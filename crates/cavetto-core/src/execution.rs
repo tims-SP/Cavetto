@@ -1,0 +1,172 @@
+//! One serial owner per live generation. Only trusted, cooperative Rust work
+//! runs here. A stalled callback cannot hold another application's queue.
+use crate::{Core, Subject};
+use cavetto_capability_gateway::AppGateway;
+use serde_json::Value;
+use std::collections::VecDeque;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::Duration;
+
+/// Pending callbacks per generation, excluding the callback already executing.
+pub const QUEUE_LIMIT: usize = 16;
+
+pub struct Execution {
+    subject: Subject,
+    gateway: Arc<AppGateway>,
+    capabilities: Option<Vec<String>>,
+}
+
+impl Execution {
+    pub fn subject(&self) -> &Subject {
+        &self.subject
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.subject.is_live()
+    }
+
+    /// Manifest declarations constrain admission, they never grant permission.
+    pub fn invoke(&self, capability: &str, action: &str, args: &Value) -> Result<Value, String> {
+        if !self.is_live() {
+            return Err("retired generation".into());
+        }
+        if self
+            .capabilities
+            .as_ref()
+            .is_some_and(|ids| !ids.iter().any(|id| id == capability))
+        {
+            return Err("capability not declared by this release".into());
+        }
+        self.gateway
+            .invoke(self.subject.generation(), capability, action, args)
+    }
+}
+
+/// A one-shot reply. The Host can poll from the UI or wait off the UI thread.
+/// A timeout never implies cancellation or reversal of an external effect.
+pub struct Pending<T> {
+    owner: Subject,
+    receiver: mpsc::Receiver<Result<T, String>>,
+}
+
+impl<T> Pending<T> {
+    fn check(&self) -> Result<(), String> {
+        self.owner
+            .is_live()
+            .then_some(())
+            .ok_or_else(|| "retired generation".into())
+    }
+
+    pub fn try_take(&self) -> Result<Option<T>, String> {
+        self.check()?;
+        match self.receiver.try_recv() {
+            Ok(result) => {
+                self.check()?;
+                result.map(Some)
+            }
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err("execution reply unavailable".into()),
+        }
+    }
+
+    pub fn wait(self, timeout: Duration) -> Result<T, String> {
+        self.check()?;
+        let reply = self.receiver.recv_timeout(timeout);
+        self.check()?;
+        reply.map_err(|e| e.to_string())?
+    }
+}
+
+type Job = Box<dyn FnOnce(&Execution) + Send>;
+
+#[derive(Default)]
+struct Queue {
+    // None closes admission and drops queued work even if a callback stalls.
+    jobs: Mutex<Option<VecDeque<Job>>>,
+    wake: Condvar,
+}
+
+pub(crate) struct Owner {
+    queue: Arc<Queue>,
+}
+
+impl Owner {
+    pub(crate) fn start(
+        subject: Subject,
+        gateway: Arc<AppGateway>,
+        capabilities: Option<Vec<String>>,
+    ) -> Result<Self, String> {
+        let queue = Arc::new(Queue {
+            jobs: Mutex::new(Some(VecDeque::new())),
+            wake: Condvar::new(),
+        });
+        let worker = queue.clone();
+        let context = Execution {
+            subject,
+            gateway,
+            capabilities,
+        };
+        std::thread::Builder::new()
+            .name(format!("cavetto-{}", context.subject.app()))
+            .spawn(move || loop {
+                let mut jobs = worker.jobs.lock().unwrap();
+                let job = loop {
+                    let Some(open) = jobs.as_mut() else { return };
+                    if let Some(job) = open.pop_front() {
+                        break job;
+                    }
+                    jobs = worker.wake.wait(jobs).unwrap();
+                };
+                drop(jobs);
+                if context.is_live() {
+                    job(&context);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self { queue })
+    }
+
+    fn enqueue(&self, job: Job) -> Result<(), String> {
+        let mut jobs = self.queue.jobs.lock().unwrap();
+        let open = jobs.as_mut().ok_or("execution owner closed")?;
+        if open.len() >= QUEUE_LIMIT {
+            return Err("application queue full".into());
+        }
+        open.push_back(job);
+        self.queue.wake.notify_one();
+        Ok(())
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        let queued = self.queue.jobs.lock().unwrap().take();
+        self.queue.wake.notify_one();
+        drop(queued);
+    }
+}
+
+impl Core {
+    pub fn dispatch<T: Send + 'static>(
+        &self,
+        subject: &Subject,
+        callback: impl FnOnce(&Execution) -> Result<T, String> + Send + 'static,
+    ) -> Result<Pending<T>, String> {
+        let running = self
+            .running
+            .get(subject.app())
+            .filter(|r| r.subject == *subject)
+            .ok_or("foreign or retired generation")?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        running.owner.enqueue(Box::new(move |ctx| {
+            let result = catch_unwind(AssertUnwindSafe(|| callback(ctx)))
+                .unwrap_or_else(|_| Err("application callback panicked".into()));
+            let _ = sender.send(result);
+        }))?;
+        Ok(Pending {
+            owner: subject.clone(),
+            receiver,
+        })
+    }
+}

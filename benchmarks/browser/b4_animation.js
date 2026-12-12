@@ -6,6 +6,7 @@ import {
   attach,
   detach,
   emitMotion,
+  emitSharedTransition,
   flush,
   makeNode,
   resetScene,
@@ -125,7 +126,7 @@ globalThis.__cavettoB4Run = function (opts = {}) {
       if (animNodes[1] && (frameIdx === 0 || frameIdx === 20 || frameIdx === 45 || frameIdx === 70)) {
         const prevTarget = springTarget;
         if (frameIdx > 0) {
-          springTarget = springTarget === 200 ? 40 : 220;
+          springTarget = springTarget > 40 ? 40 : 220;
         }
         emitMotion(animNodes[1], {
           trackId: "spring-retarget",
@@ -167,6 +168,17 @@ globalThis.__cavettoB4Run = function (opts = {}) {
             easing: "ease-in-out",
           });
         }
+      }
+
+      // The first committed frame supplies layout bounds. Reverse the live
+      // shared session while its independent property tracks keep animating.
+      if ((frameIdx === 15 || frameIdx === 30) && heroA && heroB) {
+        const [from, to] = frameIdx === 15 ? [heroA, heroB] : [heroB, heroA];
+        emitSharedTransition({
+          sessionId: "b4-hero", sharedId: "b4-shared",
+          sourceElementId: from.attrs.id, targetElementId: to.attrs.id,
+          proxyKind: "live_proxy", spring: "smooth",
+        });
       }
 
       // 4. Mid-flight cancellation & component destruction + large tree pressure

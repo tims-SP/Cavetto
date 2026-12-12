@@ -2,6 +2,9 @@
 resolver = "2"
 exclude = [".zed-source", ".ibex-source", ".gpui-mobile", ".gpui-mobile/example", "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"]
 members = [
+    "apps/desktop",
+    "apps/foundation",
+    "crates/cavetto-core",
     "crates/cavetto-motion",
     "crates/cavetto-scene-mutation",
     "crates/cavetto-hermes-sys",

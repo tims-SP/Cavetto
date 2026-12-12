@@ -1,6 +1,6 @@
 # DOM-ECO — In-Program Application Ecosystem
 
-- **Status:** Current proposal / deferred implementation scope: first-party reusable capabilities and bounded Surface/Operation contracts first; untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
+The broader architecture remains a proposal. See [Reading desk](../features/FTR-ECO-001-reading-desk.md) for three provider Scenes and [Desktop workspace](../features/FTR-ECO-002-desktop-workspace.md) for six trusted Linux applications. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
 - **Technical architecture:** [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
@@ -35,7 +35,7 @@ Application A and Application B are logical applications hosted by the same Runt
 
 ## 3. Capability Areas
 
-Feature IDs will be assigned only after each behavior has an independent scope and acceptance criteria.
+[Reading desk](../features/FTR-ECO-001-reading-desk.md) defines a local three-application workflow and its acceptance criteria. [Desktop workspace](../features/FTR-ECO-002-desktop-workspace.md) adds independent activities and cross-application operations. Broader capabilities require independent scope before promotion.
 
 ### Application Identity & Dependencies
 
