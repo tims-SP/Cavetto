@@ -132,6 +132,8 @@ The Task contract also declares whether multiple active Tasks for the same logic
 
 ## 4. Task lifetime and caller disconnection
 
+Under the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md), removing a placement ends its view subscriptions. Apply the declared Task lifetime independently when the shell switches or the provider view disappears.
+
 Task execution lifetime and subscription lifetime are separate.
 
 A subscriber disconnecting means only that it stopped receiving notifications. It does not implicitly cancel the Task. Cancellation requires an explicit cancellation request or an explicit provider-declared policy.

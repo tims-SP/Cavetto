@@ -55,6 +55,8 @@ See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.m
 - *Resource & Task Exchange*: Resource ID/Handle/Lease, ownership, bounded streams, backpressure, cancellation, quotas, Task progress, and Artifact results.
 - *Provider-owned Surface & Composition*: provider-owned interactive workflows, Surfaces/Embeddable Components, private backend ownership, independent UI roots, and bounded composition.
 
+- *Replaceable application shell*: select and restore a home App, launch and return, compose provider views and recover from a failed selection. Verify owner-scoped grants and multi-root routing before enabling shared hosting. See [Shell and Skin acceptance](../APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md#7-delivery-and-acceptance).
+
 Do not promote every term into an independent Feature. Promote only behavior with a distinct owner, contract, dependency boundary, and acceptance criteria.
 
 ### Platform & Focus Candidates

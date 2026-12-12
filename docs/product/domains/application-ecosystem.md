@@ -8,6 +8,8 @@
 
 ## 1. Domain Boundary & Responsibilities
 
+The [Shell and Skin proposal](../../APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in DOM-CAP and input routing remains in DOM-INP.
+
 Owns the logical application ecosystem hosted inside one GPUI Runtime Program.
 
 The domain covers:
