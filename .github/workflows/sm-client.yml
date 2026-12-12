@@ -1,0 +1,52 @@
+name: SSH client for mobile SpiderMonkey
+on:
+  push:
+    branches: [experiment/sm-mobile-3333c3b]
+permissions:
+  contents: read
+jobs:
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create one-job client identity
+        run: ssh-keygen -q -t ed25519 -N '' -C sm-client -f "$RUNNER_TEMP/sm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-key
+          path: ${{ runner.temp }}/sm.pub
+          retention-days: 1
+      - id: key
+        env:
+          TS_API_KEY: ${{ secrets.TS_API_KEY }}
+        run: |
+          key="$(curl -fsS -u "$TS_API_KEY:" https://api.tailscale.com/api/v2/tailnet/-/keys -H 'Content-Type: application/json' -d '{"capabilities":{"devices":{"create":{"reusable":false,"ephemeral":true,"preauthorized":true}}},"expirySeconds":3600,"description":"gh-actions-ssh-debug"}' | jq -er .key)"
+          echo "::add-mask::$key"
+          echo "auth=$key" >> "$GITHUB_OUTPUT"
+      - uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ steps.key.outputs.auth }}
+          hostname: sm-client-${{ github.run_id }}
+      - name: Execute via SSH
+        shell: bash
+        run: |
+          bash sm-check/client.sh "ubuntu-24[.-]04" android >android.log 2>&1 &
+          a=$!
+          bash sm-check/client.sh macos-15 apple >apple.log 2>&1 &
+          b=$!
+          wait "$a" && x=0 || x=$?
+          cat android.log
+          wait "$b" && y=0 || y=$?
+          cat apple.log
+          exit $((x || y))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-results
+          path: |
+            android.log
+            apple.log
+            *.tgz
