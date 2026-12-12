@@ -1,0 +1,64 @@
+name: SpiderMonkey probe
+on:
+  push:
+    branches: [experiment/sm-3333c3b]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: sm-check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Servo mozjs probe
+        run: |
+          git rev-parse HEAD
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup override set 1.100.1
+          rustc -vV
+          bash prepare.sh
+          cargo build --release --locked
+      - name: Execute JIT and JITless
+        run: |
+          set -eo pipefail
+          target/release/sm-probe | tee jit.txt
+          target/release/sm-probe --no-jit | tee off.txt
+          grep -q 'ION_ENABLE=1' jit.txt
+          grep -q 'ION_ENABLE=0' off.txt
+          if [ "$RUNNER_OS" != Windows ]; then python3 native.py; fi
+      - name: Browser Workers
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          rustup target add wasm32-wasip1
+          curl -fLsS --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz -o sdk.tgz
+          echo '52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c  sdk.tgz' | sha256sum -c -
+          tar xf sdk.tgz
+          export WASI_SDK_PATH="$PWD/wasi-sdk-25.0-x86_64-linux"
+          bash build-web.sh
+          sha256sum engine.wasm
+          npm ci
+          python3 -m venv venv
+          source venv/bin/activate
+          pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium firefox webkit
+          python web.py
+          python summarize.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sm-${{ matrix.os }}
+          path: |
+            sm-check/*.txt
+            sm-check/native.json
+            sm-check/*-runs.json

@@ -1,0 +1,11 @@
+[package]
+name="sm-probe"
+version="0.1.0"
+edition="2021"
+[dependencies]
+mozjs="=0.29.1"
+
+[patch.crates-io]
+mozjs={path="mozjs-0.29.1"}
+
+[workspace]
