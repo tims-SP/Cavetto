@@ -32,7 +32,7 @@ The runtime is deterministic infrastructure, not an LLM, planner or autonomous A
 1. There is one Rust-owned runtime core and one operation model.
 2. CLI, MCP and Test SDK are adapters over that core and its versioned protocol. They do not implement separate GUI, state or test engines.
 3. Frameworks retain their own rendering, reactivity, lifecycle and event semantics. The runtime normalizes inspection results; it does not replace framework internals with one synthetic reactive system.
-4. The GPUI Host Renderer remains the only path for real UI rendering and input. Inspection or test control must not bypass it to manufacture UI outcomes.
+4. The active Host Renderer (GPUI today) remains the only authoritative path for real UI rendering and input. Inspection or test control must not bypass it to manufacture UI outcomes. The existing HostDriver is a development interaction/observation boundary, not a production UI backend ABI; [UI Backend Architecture](UI_BACKEND_ARCHITECTURE.md) reserves future implementations while keeping shared DevTools and real backend provenance.
 5. State inspection is read-only by default. Fixture preparation, dependency replacement and UI actions are distinct operations with distinct provenance.
 6. All interventions are scoped, permission-checked and traceable. Typed interventions are preferred for repeatability; authorized development JavaScript execution may carry arbitrary source or expressions.
 7. Debug and test features are opt-in development capabilities. Release builds do not expose their control surface.

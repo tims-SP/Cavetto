@@ -1,7 +1,7 @@
 # Built-in Foundation Applications & Open Application Ecosystem Plan
 
 - **Status:** Current proposal / deferred implementation scope: first-party reusable capabilities and bounded Surface/Operation contracts first; untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
-- **Scope:** First-party built-in applications, reusable application implementations, and application-to-application composition inside the GPUI Runtime
+- **Scope:** First-party built-in applications, reusable application implementations, and application-to-application composition inside the Cavetto Runtime
 - **Related architecture:** [Host-first Platform API & Capability Authorization](./PLATFORM_NATIVE_API_DESIGN.md), [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Cavetto UI Kit](./ui-kit/README.md)
 
 ## 1. Goal
@@ -68,7 +68,7 @@ The exact distribution mechanism (source copy, package dependency, generated pro
 
 ### 3.3 Invoke provider-owned runtime capabilities
 
-An application may invoke an interface or capability that remains owned and executed by another logical application inside the same GPUI Runtime Program. Application A and Application B are not separate operating-system applications or processes in this model. The Runtime resolves the provider and dispatches typed in-process operations through the Application API Broker.
+An application may invoke an interface or capability that remains owned and executed by another logical application inside the same Cavetto Runtime Program. Application A and Application B are not separate operating-system applications or processes in this model. The Runtime resolves the provider and dispatches typed in-process operations through the Application API Broker.
 
 Runtime invocation is different from incorporating reusable implementation:
 
@@ -234,7 +234,7 @@ Do not promote candidates merely to increase the application count:
 
 ## 7. Application composition and data exchange inside the Runtime
 
-Application integration is an internal capability of one GPUI Runtime Program. Application A and Application B are logical applications hosted by that program. Their calls use Runtime-managed in-process dispatch and typed contracts. The design does not depend on OS-level cross-application IPC, native app identities, or separate OS application installation.
+Application integration is an internal capability of one Cavetto Runtime Program. Application A and Application B are logical applications hosted by that program. Their calls use Runtime-managed in-process dispatch and typed contracts. The design does not depend on OS-level cross-application IPC, native app identities, or separate OS application installation.
 
 The detailed normative proposal is in [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). This product plan records the important product-level consequences:
 
@@ -264,7 +264,7 @@ The relationship is bidirectional: each application may both consume and selecti
 
 ### 7.2 No platform IPC dependency for internal application calls
 
-Do not introduce Windows App Services, macOS XPC, iOS App Extensions, Android Intents/Binder, Linux D-Bus, browser MessagePort, or other OS cross-application mechanisms as the common transport between applications hosted by the GPUI Runtime.
+Do not introduce Windows App Services, macOS XPC, iOS App Extensions, Android Intents/Binder, Linux D-Bus, browser MessagePort, or other OS cross-application mechanisms as the common transport between applications hosted by the Cavetto Runtime.
 
 Those mechanisms solve a different problem: communication between external OS processes or applications. They are outside this internal ecosystem design. A provider may still use platform-specific Host Capability implementations to access external files, networks, credentials, devices, or services; those host operations remain separate from internal application invocation.
 
@@ -303,7 +303,7 @@ The sequence reduces uncertainty before expanding the built-in product portfolio
 
 ### Phase A — Freeze the ecosystem model
 
-- Freeze Application/Publisher/Package identity and Feature-level dependency declarations inside the GPUI Runtime Program.
+- Freeze Application/Publisher/Package identity and Feature-level dependency declarations inside the Cavetto Runtime Program.
 - Define Feature Contract, Model Contract, provider-owned Operations, and Invocation Sessions.
 - Keep application calls in-process; do not add OS IPC or native external-app identity mappings.
 
@@ -354,7 +354,7 @@ Use the vertical-slice evidence to refine the contracts before expanding the oth
 - First-party built-in foundation applications are complete, directly usable products and optional ecosystem providers.
 - Low-level development APIs and drawing capabilities remain open.
 - Developers may independently build, reuse editable implementations, invoke provider-owned runtime capabilities, or combine these approaches.
-- Applications inside the GPUI Runtime Program may selectively expose Features, provider-owned Operations, Surfaces/Components, Models, Events, Resources, Tasks, and Workflows.
+- Applications inside the Cavetto Runtime Program may selectively expose Features, provider-owned Operations, Surfaces/Components, Models, Events, Resources, Tasks, and Workflows.
 - Multiple providers may coexist; caller choice is preserved.
 - The first accepted application group contains the six applications in Section 5.
 

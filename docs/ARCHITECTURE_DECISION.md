@@ -24,6 +24,10 @@ Evidence Baseline:
 
 ---
 
+### 1.1 UI backend evolution (2026-12-12)
+
+The decisions above define the current GPUI implementation and its platform/graphics paths; they do not make GPUI the permanent identity of Cavetto Runtime. [UI Backend Architecture](UI_BACKEND_ARCHITECTURE.md) is the accepted reservation for future backend choice. Keep Solid, Hermes, Scene/Mutation and the current verified GPUI paths; reuse the selected toolkit's execution pipeline rather than require a duplicate universal GUI engine. This is an architecture constraint only: no second backend, speculative interface extraction, runtime plug-in ABI or new platform matrix is scheduled. Historical measurements below remain GPUI-specific.
+
 ## 2. Detailed Architectural Rationale
 
 ### 2.1 Why Solid Over Svelte for Production GPUI + Hermes

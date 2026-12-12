@@ -1,7 +1,7 @@
 # Cavetto Network Gateway Design
 
 - **Status:** Accepted architecture; registered under unified `Capability Registry` & `Dynamic Permission Framework`
-- **Authority:** Application-layer HTTP/HTTPS egress boundary for TS/JS running in the GPUI Runtime
+- **Authority:** Application-layer HTTP/HTTPS egress boundary for TS/JS running in the Cavetto Runtime
 - **Scope:** Native GPUI targets and Web/WASM browser target
 - **Related decision:** [Host-First Platform API & Capability Authorization Design](./PLATFORM_NATIVE_API_DESIGN.md)
 

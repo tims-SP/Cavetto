@@ -114,7 +114,7 @@ This application-facing Capability & Permission subsystem does not replace or me
 
 An internal Capability grant enforces GPUI application policy, URL/path scopes, and audit admission. **It does not replace or imitate OS/browser authorization.**
 
-The native host/OS/browser remains responsible for OS-level prompting, one-time/limited grants, revocation, and entitlements. A Capability grant (`granted`) means the GPUI Runtime permits invoking the host backend; the OS may still deny or prompt at the OS boundary, and both states remain observable.
+The native host/OS/browser remains responsible for OS-level prompting, one-time/limited grants, revocation, and entitlements. A Capability grant (`granted`) means the Cavetto Runtime permits invoking the host backend; the OS may still deny or prompt at the OS boundary, and both states remain observable.
 
 ### 7.4 Lifecycle, background work, and cancellation boundary
 
