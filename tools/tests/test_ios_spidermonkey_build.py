@@ -40,9 +40,12 @@ class IosSpiderMonkeyBuildTest(unittest.TestCase):
         build.write_text("let mut cmd = Command::new(&make);")
         bindings = self.root / "src/lib.rs"
         bindings.parent.mkdir()
-        bindings.write_text("#![allow(unnecessary_transmutes)]")
+        generated = (bindings, bindings.with_name("glue.rs"))
+        for module in generated:
+            module.write_text("#![allow(unnecessary_transmutes)]")
         ios.patch_source(self.root)
-        self.assertIn("unpredictable_function_pointer_comparisons", bindings.read_text())
+        for module in generated:
+            self.assertIn("unpredictable_function_pointer_comparisons", module.read_text())
         self.assertIn("if not jit_enabled:\n        return False", source.read_text())
         self.assertIn('cmd.env_remove("IPHONEOS_DEPLOYMENT_TARGET")', build.read_text())
         with self.assertRaisesRegex(ValueError, "Unexpected"):

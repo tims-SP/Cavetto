@@ -30,9 +30,10 @@ def patch_source(source: Path) -> None:
            '@depends(target, "--enable-jit")\ndef has_apple_fast_wx(target, jit_enabled):\n'
            '    if not jit_enabled:\n        return False\n    return target.kernel')
     # Cargo treats the local override as a first-party crate. Keep the exception
-    # for bindgen's derived PartialEq confined to its generated JSAPI module.
-    change("src/lib.rs", "#![allow(unnecessary_transmutes)]",
-           "#![allow(unnecessary_transmutes, unpredictable_function_pointer_comparisons)]")
+    # for bindgen's derived PartialEq confined to both generated modules.
+    for file in ("src/lib.rs", "src/glue.rs"):
+        change(file, "#![allow(unnecessary_transmutes)]",
+               "#![allow(unnecessary_transmutes, unpredictable_function_pointer_comparisons)]")
     # make also compiles host tools that run on macOS during the build.
     change("build.rs", 'let mut cmd = Command::new(&make);',
            'let mut cmd = Command::new(&make);\n    cmd.env_remove("IPHONEOS_DEPLOYMENT_TARGET");')
