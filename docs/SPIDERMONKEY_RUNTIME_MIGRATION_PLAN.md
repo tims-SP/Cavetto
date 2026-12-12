@@ -4,6 +4,8 @@ The accepted target is defined in [Runtime design](SPIDERMONKEY_RUNTIME_DESIGN.m
 
 Baseline for this decision: Cavetto main caa65ac486a665d41239f23844fe1918a46da97d. Existing Hermes build/version/config and historical evidence remain intact. PR #44 (UI backend) and #45 (Shell/Skin) are separate decisions; reconcile shared documentation on merge, without changing their scope.
 
+The [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) cover isolated parts of SM0–SM3 and SM5. They leave the product gates open.
+
 ## Execution order
 
 | Gate | Problem and action | Observable exit evidence |

@@ -1,6 +1,6 @@
 # FTR-FRM-001 — Full Hermes VM Lifecycle & Eval Boundary
 
-> **Runtime transition:** [SpiderMonkey target architecture](../../../SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](../../../SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
+> **Runtime transition:** [SpiderMonkey target architecture](../../SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](../../SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
 
 - **Catalog Record (SSOT):** [`catalog.json`](../catalog.json) (`FTR-FRM-001`)
 - **Domain:** [`Framework Runtime`](../domains/framework-runtime.md)

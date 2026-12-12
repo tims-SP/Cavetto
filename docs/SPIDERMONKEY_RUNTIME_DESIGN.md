@@ -17,12 +17,14 @@ The purpose is controlled execution, portability, useful performance and Agent-f
 
 Prefer maintained Mozilla SpiderMonkey and Servo [mozjs](https://github.com/servo/mozjs) Rust bindings. Use the current supported upstream version that passes the gates; pin exact engine revision, binding revision, toolchain, features, ABI and build receipts in the actual build configuration. Use the same engine source revision across platforms wherever feasible; report and justify a necessary divergence before accepting it. Prefer upstream fixes or narrowly tested patches, not wholesale forks. Do not invent a second version authority for existing matrix tooling.
 
+See the [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) for standalone execution, build limitations and reproducible samples.
+
 | Target | Execution direction | Evidence boundary |
 |---|---|---|
-| Windows / Linux / macOS | Native SpiderMonkey, JIT where permitted | Native builds exist upstream; Cavetto embedding not verified |
-| Android | Native SpiderMonkey / NDK, JIT where permitted | Upstream binding build exists; Cavetto device integration not verified |
+| Windows / Linux / macOS | Native SpiderMonkey, JIT where permitted | Standalone Rust host ran on all three desktop systems. Product integration pending. |
+| Android | Native SpiderMonkey / NDK, JIT where permitted | x86_64 emulator ran the probe. ARM64 built. Device verification pending. |
 | iOS | Native JITless, evaluate Portable Baseline Interpreter (PBL) | Modern ARM64 and ordinary signed physical-device execution unresolved |
-| Web | SpiderMonkey WASM, prefer WASI P1 first; PBL if supported | Upstream WASI/Worker examples exist; Cavetto browser embedding and debugger not verified |
+| Web | SpiderMonkey WASM, prefer WASI P1 first; PBL if supported | Linux Workers executed JS and debugger callbacks. Safari and Cavetto integration pending. |
 
 Do not globally disable JIT to match iOS. On iOS do not depend on debugger-granted executable memory, runtime native machine-code generation/execution or unauthorized entitlements. Compilation to interpreted Stencil/bytecode is distinct from native AOT/JIT. A simulator is not a physical-device or distribution proof.
 
