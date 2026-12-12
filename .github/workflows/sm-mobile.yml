@@ -2,7 +2,7 @@ name: SpiderMonkey clean mobile build
 on:
   push:
     branches: [experiment/sm-mobile-3333c3b]
-    paths: [sm-check/**]
+    paths: [sm-check/android.sh]
 permissions:
   contents: read
 jobs:

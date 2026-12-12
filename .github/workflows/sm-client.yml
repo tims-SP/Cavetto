@@ -1,4 +1,4 @@
-name: SSH client for mobile SpiderMonkey
+name: SSH client for iOS JITless build
 on:
   push:
     branches: [experiment/sm-mobile-3333c3b]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   client:
     runs-on: ubuntu-24.04
-    timeout-minutes: 27
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
