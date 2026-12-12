@@ -4,6 +4,8 @@ Project direction and engineering entry point: [AGENTS.md](AGENTS.md). Current p
 
 Cavetto aligns official GPUI targets onto Zed `v1.30.2` with a SolidJS 2.0 single-framework UI runtime (`@solidjs/universal` + `@solidjs/babel-plugin`), runs native Hermes via `cavetto-hermes-sys` / `cavetto-hermes-bridge` and browser Hermes in WASM, uses typed `Mutation` enum with transactional batch rollback (`crates/cavetto-scene-mutation`), integrates official Zed `gpui_ios` and `crates/cavetto-gpui-android-backend`, builds Release OS × CPU architecture packages across all six platforms via unified CI workflows (`.github/workflows/cavetto-cross-platform-runtime.yml`, `.github/workflows/cavetto-performance-suite.yml`), and enforces acceptance gates (`tools/matrix_spec.json`, `tools/verify_package.py`, `tools/collect_standard_baseline.py`, `tools/collect_perf_baseline.py`).
 
+[Cavetto 架构流程与迭代指南](docs/ARCHITECTURE_MAP.zh-CN.md) · Mermaid flows for the runtime, platform boundaries, proposals and PR review (中文).
+
 ## Current implemented scope
 
 - **Framework**: SolidJS 2.0.5 universal renderer ([`apps/solid`](apps/solid), [`renderers/solid.js`](renderers/solid.js)) and the 81-component Solid Cavetto UI Kit, compiled to HBC (`v99`) from `HEAD` on every CI run (see [`docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md`](docs/SINGLE_FRAMEWORK_SOLID_2_MIGRATION_PLAN.md); historical multi-framework benchmark evidence is preserved in `benchmarks/results/`).

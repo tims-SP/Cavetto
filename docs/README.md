@@ -4,6 +4,8 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 
 Start with [AGENTS.md](../AGENTS.md) for project direction and [Development workflows](DEVELOPMENT_WORKFLOWS.md) for tool selection. For current design, use the [product guide](product/README.md) and catalog ownership/dependency queries. The map below is navigation, not another status register. Historical plans and reports do not govern current behavior.
 
+[Cavetto 架构流程与迭代指南](ARCHITECTURE_MAP.zh-CN.md) · [PR #1–48 核查记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) — Mermaid flows and review snapshot (中文).
+
 ## Project Identity & Naming (Normative)
 
 - [Cavetto Project Naming and Clean-Break Rename Plan](PROJECT_NAMING_AND_REBRANDING_PLAN.md) — canonical product vocabulary, Cavetto-owned identifier rules, crate/package/platform/CI/documentation rename map, upstream GPUI allowlist, and rename acceptance criteria. Read this before adding or renaming project-owned identifiers.
