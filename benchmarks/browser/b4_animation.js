@@ -87,9 +87,7 @@ globalThis.__cavettoB4Run = function (opts = {}) {
   inputEventsHandled = 0;
   lastInputLatenciesMs = [];
 
-  // Damped spring state for interruption & retargeting
-  let springPos = 0;
-  let springVel = 0;
+  // Damped spring state for interruption & retargeting via cavetto-motion
   let springTarget = 200;
   const stiffness = 180;
   const damping = 18;
@@ -115,7 +113,6 @@ globalThis.__cavettoB4Run = function (opts = {}) {
       }
       prevTs = ts;
 
-      const dtSec = Math.min(0.05, dtMs / 1000.0);
       // 1. Property & transform updates
       const phase = (frameIdx % 60) / 60.0;
       for (let i = 0; i < Math.min(24, animNodes.length); i++) {
@@ -124,15 +121,20 @@ globalThis.__cavettoB4Run = function (opts = {}) {
         setAttr(animNodes[i], "opacity", 0.5 + 0.5 * Math.cos(phase * Math.PI + i * 0.1));
       }
 
-      // 2. Spring interruption & mid-flight retargeting
-      if (frameIdx === 20 || frameIdx === 45 || frameIdx === 70) {
-        springTarget = springTarget === 200 ? 40 : 220;
-      }
-      const force = -stiffness * (springPos - springTarget) - damping * springVel;
-      springVel += force * dtSec;
-      springPos += springVel * dtSec;
-      if (animNodes[1]) {
-        setAttr(animNodes[1], "width", Math.max(20, Math.round(springPos)));
+      // 2. Spring interruption & mid-flight retargeting (via cavetto-motion)
+      if (animNodes[1] && (frameIdx === 0 || frameIdx === 20 || frameIdx === 45 || frameIdx === 70)) {
+        const prevTarget = springTarget;
+        if (frameIdx > 0) {
+          springTarget = springTarget === 200 ? 40 : 220;
+        }
+        emitMotion(animNodes[1], {
+          trackId: "spring-retarget",
+          channel: "width",
+          from: frameIdx === 0 ? 40 : prevTarget,
+          to: springTarget,
+          spring: { stiffness, damping, mass: 1.0 },
+          interruption: "retarget_preserve_velocity",
+        });
       }
 
       // 3. Timeline & Stagger tracks + Hero shared element transition
