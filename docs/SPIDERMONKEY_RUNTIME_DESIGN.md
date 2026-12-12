@@ -23,7 +23,7 @@ See the [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) for standa
 |---|---|---|
 | Windows / Linux / macOS | Native SpiderMonkey, JIT where permitted | Standalone Rust host ran on all three desktop systems. Product integration pending. |
 | Android | Native SpiderMonkey / NDK, JIT where permitted | x86_64 emulator ran the probe. ARM64 built. Device verification pending. |
-| iOS | Native JITless, evaluate Portable Baseline Interpreter (PBL) | Modern ARM64 and ordinary signed physical-device execution unresolved |
+| iOS | Native JITless, evaluate Portable Baseline Interpreter (PBL) | Patched ARM64 device and simulator builds linked. Simulator ran JITless with PBL off. Signed device execution pending. |
 | Web | SpiderMonkey WASM, prefer WASI P1 first; PBL if supported | Linux Workers executed JS and debugger callbacks. Safari and Cavetto integration pending. |
 
 Do not globally disable JIT to match iOS. On iOS do not depend on debugger-granted executable memory, runtime native machine-code generation/execution or unauthorized entitlements. Compilation to interpreted Stencil/bytecode is distinct from native AOT/JIT. A simulator is not a physical-device or distribution proof.

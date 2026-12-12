@@ -2,7 +2,7 @@
 
 **2026-12-12 UTC · [PR #46](https://github.com/tims-SP/Cavetto/pull/46) · FTR-FRM-010**
 
-The standalone Rust host ran JavaScript on Windows, Linux, macOS, the Android emulator and three Linux browser engines. The largest performance concern in this workload was the cost of enabling Portable Baseline (PBL) in Firefox and WebKit. Keep both configurations in the Web experiment until application workloads explain the difference.
+The standalone Rust host ran JavaScript on Windows, Linux, macOS, the Android emulator, the iOS simulator and three Linux browser engines. The largest performance concern in this workload was the cost of enabling Portable Baseline (PBL) in Firefox and WebKit. Keep both configurations in the Web experiment until application workloads explain the difference.
 
 These experiments cover parts of SM0–SM3 and SM5 in the [migration plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md). They do not exercise the Cavetto Host, input, Scene, rendering, capability enforcement, remote DevTools transport or Stencil cache. Keep Hermes and G1–G5 in place. Product development and verification remain tracked in the [catalog](product/catalog.json).
 
@@ -23,6 +23,7 @@ The [probe source](https://github.com/tims-SP/Cavetto/tree/209c452fc72d2b89489fb
 | Windows x64 MSVC | One functional run per native mode | [Windows job](https://github.com/tims-SP/Cavetto/actions/runs/49000021576/job/150714252104) |
 | macOS ARM64 | Native JIT on and off, 30 processes per mode | [SSH runner](https://github.com/tims-SP/Cavetto/actions/runs/49000370412), [client artifacts](https://github.com/tims-SP/Cavetto/actions/runs/49000325358), [scripts](https://github.com/tims-SP/Cavetto/tree/015c3398c17fd16d6c69358c629c8f18e89307a2/sm-check) |
 | Android API 35 | Linked x86_64 and aarch64 with NDK 30.0.16248370. Ran both modes on an x86_64 emulator only | [Passing job](https://github.com/tims-SP/Cavetto/actions/runs/49001291949/job/150718415745), [script](https://github.com/tims-SP/Cavetto/blob/1181c340dcab7ba70eaed1811f27811ee0df60a3/sm-check/android.sh) |
+| iOS ARM64 | Built device and simulator Mach-O executables from patched source. Executed on the iPhone 16 Pro simulator only, with JIT and PBL off | [Passing client](https://github.com/tims-SP/Cavetto/actions/runs/49003613084/job/150725896436), [SSH runner](https://github.com/tims-SP/Cavetto/actions/runs/49004101384) |
 | Web | Chromium 151.0.7922.34, Firefox 153.0 and WebKit 26.5 on Linux. Three Workers per browser and PBL setting | [Worker job](https://github.com/tims-SP/Cavetto/actions/runs/49000021576/job/150714251824), [driver](https://github.com/tims-SP/Cavetto/blob/209c452fc72d2b89489fb22de16892c8eb845fee/sm-check/web.py) |
 
 Read the individual jobs and receipts. The first matrix was cancelled after the three linked jobs passed because its macOS job remained queued. The macOS measurements come from the subsequent SSH experiment. Its client reported failure for mobile builds after saving the successful macOS records. A successful SSH session alone only confirms the session lifecycle.
@@ -32,6 +33,13 @@ Read the individual jobs and receipts. The first matrix was cancelled after the 
 The [first source build](https://github.com/tims-SP/Cavetto/actions/runs/49000325358) selected a missing cross-GCC. [Selecting Clang](https://github.com/tims-SP/Cavetto/actions/runs/49001205141) reached header export but mixed host and target settings. [Separating the toolchains](https://github.com/tims-SP/Cavetto/actions/runs/49001706763) produced macOS host tools and reached final linkage for both iOS targets. The linker still required two `be_memory_inline_jit_restrict_*` symbols with JIT disabled. The device link also lacked `___chkstk_darwin`. Its deployment target was 10.0 while C++ objects used 16.0.
 
 The [isolated source patch](https://github.com/tims-SP/Cavetto/blob/2133ab6e269db0e69e8e5947aa7f03a9f704034a/sm-check/ios-source.py) gates the Apple JIT configuration on JIT being enabled and keeps the iOS deployment environment out of the macOS make process. The [build script](https://github.com/tims-SP/Cavetto/blob/2133ab6e269db0e69e8e5947aa7f03a9f704034a/sm-check/apple.sh) targets iOS 16.0 with Xcode. See the [SSH session](https://github.com/tims-SP/Cavetto/actions/runs/49004101384) and [client results](https://github.com/tims-SP/Cavetto/actions/runs/49003613084).
+
+Both ARM64 builds linked with Xcode 16.4, SDK 18.5 and minimum iOS 16.0. Both emitted `JS_CODEGEN_NONE=1`. The iPhone 16 Pro simulator ran the command-line probe via `simctl spawn`. It reported zero for Ion, Baseline JIT, Baseline Interpreter and PBL, passed all 11 checksums and completed the Promise, debugger, GC and shutdown checks. The device binary was built only. Ordinary signed physical-device execution, distribution, PBL on iOS and adoption of the source patch remain open.
+
+| Mach-O platform | SHA-256 |
+|---|---|
+| IOSSIMULATOR | `80a1ba5d1c6f68ed97618bf6c1e6b03e755284c80fe4c8b2900cc6ddf6e2ddcc` |
+| IOS | `0ad1c1311bfd2036d38b7a83d2faa920165ef1a8c7314d358b591babd39f375c` |
 
 ## Workload and results
 
@@ -49,7 +57,7 @@ The [workload](https://github.com/tims-SP/Cavetto/blob/209c452fc72d2b89489fb22de
 | Firefox | 516 | 224 |
 | WebKit | 110 | 16 |
 
-The [per-instance samples](evidence/spidermonkey-2026-12-12.csv) retain all 11 rounds in microseconds. Discard round 0 for the table, take the median of rounds 1–10 within each instance, then the median across instances per target and mode. The native runner rotates modes. The Worker sequence is on, off, off, on, on, off. Single-process Windows and Android results are suitable for functional checks only.
+The [per-instance samples](evidence/spidermonkey-2026-12-12.csv) retain all 11 rounds in microseconds. Discard round 0 for the table, take the median of rounds 1–10 within each instance, then the median across instances per target and mode. The native runner rotates modes. The Worker sequence is on, off, off, on, on, off. Single-process Windows, Android and iOS results are suitable for functional checks only.
 
 CPU time and peak RSS cover the whole native process. The CSV converts Darwin bytes and Linux KiB to bytes. Web memory is the final linear memory capacity. Explicit GC time is a single forced collection. Empty fields mean unavailable. This small sample cannot characterize tail latency, mobile energy use or full application performance. Linux WebKit does not cover Safari. A matched Hermes benchmark remains open.
 
