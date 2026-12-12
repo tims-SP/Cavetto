@@ -1,5 +1,7 @@
 # Cavetto 移动端与文章引用复验
 
+GitHub 上的 Android 及 iOS 构建、系统检查和首次失败单列于[跨平台验收与运行包](CORE_ACTIONS.zh-CN.md)。
+
 本轮沿用 [K07 本地保存版本](CORE_VERIFICATION.zh-CN.md#k07-本地保存任务增量) 的应用、SpiderMonkey、GPUI 和 Dev CLI。脚本变更用于连接目标、驱动业务和记录失败。对应 [#48 交付计划](CAVETTO_CORE_IMPLEMENTATION_PLAN.md) 的 K01、K05–K08 和 K13。每个目标独立记录。Linux 桌面窄窗口和浏览器不能作为移动系统通过依据。
 
 ## 文章引用与布局恢复
@@ -49,5 +51,5 @@ python3 tools/e2e/run-ios-e2e.py --engine spidermonkey --framework foundation \
 两个系统脚本都启用 `--motion` 和 `--task`。移动端用系统截图，Dev CLI 核对引擎、应用、命中节点和场景修订，系统侧另读沙盒中的真实文件。每次冷启动保存一份矩阵。每次输入成功后以原子替换写入 `mobile-session.json`，使后续失败不抹去前序记录。仅完整通过后才生成 `report.json`。
 
 - Android 使用全新竖屏可调试 AVD，系统模式检查模拟器身份及已有安装。通过 `adb input tap` 按真实布局中心点击，按 HOME、重回前台并检查进程与文章，锁定横屏和竖屏后恢复原旋转设置。竞争写入者使用 `run-as` 和系统 `flock` 临时占用真实保存锁。未确认目标为模拟器前不会启动该组控制。
-- iOS 使用 Xcode 当前可用的 iOS 16 或更新 iPhone 配置，新建一次性 Simulator。切到系统设置后再回到原进程，比较去掉状态栏的两次画面差异和文章标题。保存竞争依赖 macOS 与 Simulator 共享的数据容器和 `flock`。只关闭和删除本次创建的模拟器。此处没有实际运行 Xcode、iOS Simulator 或真机。后台切换和脚本单元测试不能代替系统触摸。
+- iOS 使用 Xcode 当前可用的 iOS 16 或更新 iPhone 配置，新建一次性 Simulator。切到系统设置后再回到原进程，比较去掉状态栏的两次画面差异和文章标题。保存竞争依赖 macOS 与 Simulator 共享的数据容器和 `flock`。只关闭和删除本次创建的模拟器。本地 Linux 工作区没有 Xcode，Apple 构建在 GitHub 上运行。后台切换和脚本单元测试不能代替系统触摸。
 - Android 和 iOS 的开发包仍使用内嵌应用包。签名业务包安装更新、系统撤权、真实后台任务、真机手势与物理呈现均需另行验证。

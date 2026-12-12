@@ -1,0 +1,251 @@
+{
+  "utc": "2026-12-12T21:50:41.298084+00:00",
+  "base": "68883c612e0e376a99250b86dce7c29182477191",
+  "profile": "bench-release",
+  "binary_sha256": "1e6638f28af78232299c1508503a84866a6c812c0e8dbbc22ce92900ed0256a3",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "display": "Xvfb 1280\u00d7900, GPUI 800\u00d7720, Mesa lavapipe Vulkan",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cpu_quota": "400000 100000",
+  "rounds": 7,
+  "warmups": 10,
+  "native_clicks_per_b4": 6,
+  "t4_gpu_present_latency_ms": null,
+  "sources": {
+    "shared/scene.js": "6be3bdd1e395c1e99f8aba0cee9acc982977c94c21ed06884b76446d84a3ff3f",
+    "benchmarks/browser/b4_animation.js": "e46403851799037cc77040531d4b2f78e7ac44ac313f29f452be02ae3831362e",
+    "benchmarks/browser/t5_stress.js": "fb6df4c855891999241460d61cfb84c97fc08e58fddfd2215a7d33f4f65829ab",
+    "tools/bench/run_motion_host.py": "d1022cffa80e7a9edd8eeaa011a96e886450b4f38125ddd885270263b17ddf9a",
+    "crates/cavetto-motion/src/domain.rs": "9728c1255575a531a7ff599b2ecb7862040bf8003ae1a3708153c9ae7f7cb85b",
+    "crates/cavetto-scene-mutation/src/lib.rs": "b6b6b623cbd38e6f5ca67cdabec04efc173d158a7f558d106ae28c2701197bca",
+    "crates/cavetto-gpui-host-renderer/src/host_state.rs": "fcc6eb959ef794c1d6f9d1943b1a9af16f9d24708af6a5cc7bb53417f3a52776",
+    "crates/cavetto-gpui-host-renderer/src/renderer.rs": "ccea7fcf32d3207b9515d74e6d723e6e246e47fd80c39c4805ca5c7fb2044339",
+    "crates/cavetto-gpui-host-renderer/examples/motion_host.rs": "ff334489d15d8dda8ae6cc8f61718f10a54ad999c857cab472ef0ab702edbb7e"
+  },
+  "cases": {
+    "B4": {
+      "trace_sha256": "a4c50f5fe87890ff043fb2180e58095e7c60c43990dc60fdd2d9f8ce25dc51b3",
+      "browser": {
+        "proof": {
+          "engine": "native-js",
+          "inHermesRuntime": false
+        },
+        "frames_executed": 90,
+        "total_mutation_ops": 4217,
+        "cancelled_midflight": 1,
+        "input_events_handled": 0,
+        "input_to_update_ms": null,
+        "frame_delta_ms": {
+          "samples": 89,
+          "min_ms": 16.5,
+          "p50_ms": 16.7,
+          "p90_ms": 16.7,
+          "p95_ms": 16.8,
+          "p99_ms": 16.8,
+          "max_ms": 16.8,
+          "mean_ms": 16.665
+        },
+        "js_work_ms": {
+          "samples": 90,
+          "min_ms": 0.01,
+          "p50_ms": 0.01,
+          "p90_ms": 0.2,
+          "p95_ms": 0.4,
+          "p99_ms": 0.5,
+          "max_ms": 0.7,
+          "mean_ms": 0.077
+        },
+        "missed_60hz_frames": 0,
+        "missed_120hz_frames": 89,
+        "t4_gpu_present_latency_ms": null
+      },
+      "host": {
+        "mutation_us": {
+          "p50": 57,
+          "p90": 292,
+          "p95": 953,
+          "p99": 3154,
+          "n": 630,
+          "max": 16733
+        },
+        "tree_us": {
+          "p50": 176,
+          "p90": 343,
+          "p95": 914,
+          "p99": 3380,
+          "n": 630,
+          "max": 12602
+        },
+        "through_paint_us": {
+          "p50": 477,
+          "p90": 956,
+          "p95": 2701,
+          "p99": 9058,
+          "n": 630,
+          "max": 35630
+        },
+        "paint_interval_us": {
+          "p50": 15993,
+          "p90": 16345,
+          "p95": 17345,
+          "p99": 33586,
+          "n": 623,
+          "max": 118210
+        },
+        "command_gaps": 0,
+        "trace_evictions": 0,
+        "over_60hz_period": 38,
+        "over_120hz_period": 613
+      }
+    },
+    "T5.6-100": {
+      "trace_sha256": "89484bb1cf3bf162538444b94dab2ec7420bd6c39a51d2ef6c694c7d38431f10",
+      "browser": {
+        "ok": true,
+        "track_count": 100,
+        "frames_executed": 30,
+        "frame_time_p95_ms": 16.7,
+        "missed_60hz": 0,
+        "missed_120hz": 29
+      },
+      "host": {
+        "mutation_us": {
+          "p50": 763,
+          "p90": 1928,
+          "p95": 4917,
+          "p99": 17636,
+          "n": 210,
+          "max": 25170
+        },
+        "tree_us": {
+          "p50": 877,
+          "p90": 1310,
+          "p95": 3819,
+          "p99": 9110,
+          "n": 210,
+          "max": 10035
+        },
+        "through_paint_us": {
+          "p50": 2279,
+          "p90": 3882,
+          "p95": 10540,
+          "p99": 30288,
+          "n": 210,
+          "max": 31545
+        },
+        "paint_interval_us": {
+          "p50": 47964,
+          "p90": 48933,
+          "p95": 51390,
+          "p99": 69477,
+          "n": 203,
+          "max": 81119
+        },
+        "command_gaps": 0,
+        "trace_evictions": 53935,
+        "over_60hz_period": 196,
+        "over_120hz_period": 196
+      }
+    },
+    "T5.6-500": {
+      "trace_sha256": "ca78fa1e44e3a1c441320bb372af36142d60b0ef3b169001a97d3eff8d8ee0ad",
+      "browser": {
+        "ok": true,
+        "track_count": 500,
+        "frames_executed": 30,
+        "frame_time_p95_ms": 16.7,
+        "missed_60hz": 0,
+        "missed_120hz": 29
+      },
+      "host": {
+        "mutation_us": {
+          "p50": 3549,
+          "p90": 5407,
+          "p95": 11294,
+          "p99": 19425,
+          "n": 210,
+          "max": 23232
+        },
+        "tree_us": {
+          "p50": 4107,
+          "p90": 5528,
+          "p95": 11522,
+          "p99": 21544,
+          "n": 210,
+          "max": 62822
+        },
+        "through_paint_us": {
+          "p50": 10417,
+          "p90": 15505,
+          "p95": 33189,
+          "p99": 51570,
+          "n": 210,
+          "max": 146652
+        },
+        "paint_interval_us": {
+          "p50": 48004,
+          "p90": 50500,
+          "p95": 58311,
+          "p99": 88017,
+          "n": 203,
+          "max": 205182
+        },
+        "command_gaps": 0,
+        "trace_evictions": 384335,
+        "over_60hz_period": 196,
+        "over_120hz_period": 196
+      }
+    },
+    "T5.6-1000": {
+      "trace_sha256": "4d6beccef2f3d7b2f58bd57aca57110f30d1e9c0b94cd5b7e84333529780c7f0",
+      "browser": {
+        "ok": true,
+        "track_count": 1000,
+        "frames_executed": 30,
+        "frame_time_p95_ms": 16.7,
+        "missed_60hz": 0,
+        "missed_120hz": 29
+      },
+      "host": {
+        "mutation_us": {
+          "p50": 6801,
+          "p90": 8346,
+          "p95": 14970,
+          "p99": 24374,
+          "n": 210,
+          "max": 38231
+        },
+        "tree_us": {
+          "p50": 8234,
+          "p90": 10328,
+          "p95": 14696,
+          "p99": 37483,
+          "n": 210,
+          "max": 49442
+        },
+        "through_paint_us": {
+          "p50": 21196,
+          "p90": 26741,
+          "p95": 36882,
+          "p99": 92294,
+          "n": 210,
+          "max": 106973
+        },
+        "paint_interval_us": {
+          "p50": 47962,
+          "p90": 51724,
+          "p95": 54811,
+          "p99": 105724,
+          "n": 203,
+          "max": 134028
+        },
+        "command_gaps": 0,
+        "trace_evictions": 797335,
+        "over_60hz_period": 202,
+        "over_120hz_period": 203
+      }
+    }
+  },
+  "chromium": "156.0.8078.79",
+  "samples_sha256": "9ea0ddd2221fde64fc3b6f4844c54d7352864c96e1ea049c4bcd5852cf52b914"
+}

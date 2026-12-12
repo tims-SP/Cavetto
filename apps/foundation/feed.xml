@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Field notes</title>
+    <link>https://example.org/notes</link>
+    <description>Local RSS sample for Cavetto</description>
+    <item>
+      <guid isPermaLink="false">estuary</guid>
+      <title>Along the estuary</title>
+      <description>The tide has turned. Three herons wait at the mouth of the creek.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">station</guid>
+      <title>The old station</title>
+      <description>On Sundays the platform becomes a market for local flowers and seeds.</description>
+    </item>
+  </channel>
+</rss>

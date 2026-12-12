@@ -1,0 +1,423 @@
+{
+  "utc": "2026-12-12T22:05:13.053127+00:00",
+  "base": "68883c612e0e376a99250b86dce7c29182477191",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "driver": "Mesa lavapipe Vulkan",
+  "cpu_quota": "400000 100000",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "binary_sha256": "15419c64a98dcede7f68d22fa9a9240d39f59b29fd758048e625752825aa8577",
+  "profile_directory": "debug",
+  "sources": {
+    "tools/bench/run_panel_cost.py": "f6ba03832b3420cf161a2176307ca3174c4f37f38aa3b2fcc87d6f2e44045098",
+    "crates/cavetto-gpui-host-renderer/examples/panel_cost.rs": "eb69a0af3ee5a44d8843d6bfe0ec7387d9fc8a99745657ffb1ec5fbe46425f1f",
+    "crates/cavetto-gpui-host-renderer/src/renderer.rs": "e2d573aa342c1279a30f5bc290a7d11f2f4b9577ce3ad0961219b0be7365d372",
+    "crates/cavetto-gpui-host-renderer/src/host_state.rs": "b23c0ec0db0f334665be30d269163f0e4f1a794c8a060d41f65fba3a852ab63b",
+    "crates/cavetto-core/src/lib.rs": "7914fdfc1669182aa39347bb559f90d1a23fb14b99c8354ea3a386f04f824c76",
+    "crates/cavetto-core/src/execution.rs": "3390d5659a4be7e27325c2af07445168150ff5b7018fc90d95e2cc87eac42ed6",
+    "crates/cavetto-core/src/presentation.rs": "8db7ebc65c813a6f79acb3781f776358fa22a0e1cf95e415db744196de248b8e",
+    "crates/cavetto-scene-mutation/src/lib.rs": "b6b6b623cbd38e6f5ca67cdabec04efc173d158a7f558d106ae28c2701197bca"
+  },
+  "rounds": 4,
+  "t4_gpu_present_latency_ms": null,
+  "cases": {
+    "single": {
+      "timings": {
+        "paint_interval_us": {
+          "n": 428,
+          "p50": 16008,
+          "p95": 18375,
+          "max": 114751
+        },
+        "update_us": {
+          "n": 432,
+          "p50": 100,
+          "p95": 167,
+          "max": 4901
+        },
+        "tree_us": {
+          "n": 432,
+          "p50": 237,
+          "p95": 361,
+          "max": 7724
+        },
+        "through_paint_us": {
+          "n": 432,
+          "p50": 1832,
+          "p95": 3067,
+          "max": 65305
+        },
+        "to_owner_us": {
+          "n": 48,
+          "p50": 96,
+          "p95": 1918,
+          "max": 3247
+        },
+        "to_commit_us": {
+          "n": 48,
+          "p50": 7076,
+          "p95": 13036,
+          "max": 15510
+        },
+        "to_paint_us": {
+          "n": 48,
+          "p50": 9139,
+          "p95": 15124,
+          "max": 24800
+        }
+      },
+      "visible_commits": 432,
+      "hidden_commits": 0,
+      "click_commits": 48,
+      "median_resources": {
+        "all_warmed": {
+          "instances": 1,
+          "workers": 1,
+          "mounted": 1,
+          "host_tables": 1,
+          "host_entries": 5,
+          "rss_kib": 174020,
+          "pss_kib": 144647,
+          "private_kib": 134996,
+          "threads": 37,
+          "open_fds": 23
+        },
+        "measured": {
+          "instances": 1,
+          "workers": 1,
+          "mounted": 1,
+          "host_tables": 1,
+          "host_entries": 5,
+          "rss_kib": 174364,
+          "pss_kib": 145071,
+          "private_kib": 135380,
+          "threads": 37,
+          "open_fds": 23
+        },
+        "detached": {
+          "instances": 1,
+          "workers": 1,
+          "mounted": 0,
+          "host_tables": 0,
+          "host_entries": 0,
+          "rss_kib": 174420,
+          "pss_kib": 145119,
+          "private_kib": 135428,
+          "threads": 37,
+          "open_fds": 23
+        },
+        "closed": {
+          "instances": 0,
+          "workers": 0,
+          "mounted": 0,
+          "host_tables": 0,
+          "host_entries": 0,
+          "rss_kib": 174420,
+          "pss_kib": 145119,
+          "private_kib": 135428,
+          "threads": 36,
+          "open_fds": 22
+        }
+      }
+    },
+    "all": {
+      "timings": {
+        "paint_interval_us": {
+          "n": 428,
+          "p50": 16004,
+          "p95": 32069,
+          "max": 172090
+        },
+        "update_us": {
+          "n": 432,
+          "p50": 252,
+          "p95": 375,
+          "max": 6868
+        },
+        "tree_us": {
+          "n": 432,
+          "p50": 861,
+          "p95": 1212,
+          "max": 36773
+        },
+        "through_paint_us": {
+          "n": 432,
+          "p50": 10002,
+          "p95": 12409,
+          "max": 93745
+        },
+        "to_owner_us": {
+          "n": 48,
+          "p50": 99,
+          "p95": 493,
+          "max": 4595
+        },
+        "to_commit_us": {
+          "n": 48,
+          "p50": 3367,
+          "p95": 15638,
+          "max": 18353
+        },
+        "to_paint_us": {
+          "n": 48,
+          "p50": 13253,
+          "p95": 36037,
+          "max": 96217
+        }
+      },
+      "visible_commits": 8640,
+      "hidden_commits": 0,
+      "click_commits": 48,
+      "median_resources": {
+        "all_warmed": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 20,
+          "host_tables": 20,
+          "host_entries": 100,
+          "rss_kib": 177924,
+          "pss_kib": 147925,
+          "private_kib": 138876,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "measured": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 20,
+          "host_tables": 20,
+          "host_entries": 100,
+          "rss_kib": 178476,
+          "pss_kib": 148545,
+          "private_kib": 139468,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "detached": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 0,
+          "host_tables": 0,
+          "host_entries": 0,
+          "rss_kib": 178520,
+          "pss_kib": 148573,
+          "private_kib": 139512,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "closed": {
+          "instances": 0,
+          "workers": 0,
+          "mounted": 0,
+          "host_tables": 0,
+          "host_entries": 0,
+          "rss_kib": 178520,
+          "pss_kib": 148573,
+          "private_kib": 139512,
+          "threads": 36,
+          "open_fds": 22
+        }
+      }
+    },
+    "hidden": {
+      "timings": {
+        "paint_interval_us": {
+          "n": 428,
+          "p50": 16042,
+          "p95": 32773,
+          "max": 138066
+        },
+        "update_us": {
+          "n": 432,
+          "p50": 285,
+          "p95": 489,
+          "max": 12002
+        },
+        "tree_us": {
+          "n": 432,
+          "p50": 632,
+          "p95": 1120,
+          "max": 35507
+        },
+        "through_paint_us": {
+          "n": 432,
+          "p50": 6786,
+          "p95": 12414,
+          "max": 70082
+        },
+        "to_owner_us": {
+          "n": 48,
+          "p50": 109,
+          "p95": 1708,
+          "max": 3043
+        },
+        "to_commit_us": {
+          "n": 48,
+          "p50": 5990,
+          "p95": 16773,
+          "max": 22389
+        },
+        "to_paint_us": {
+          "n": 48,
+          "p50": 13352,
+          "p95": 30185,
+          "max": 47259
+        }
+      },
+      "visible_commits": 5184,
+      "hidden_commits": 3456,
+      "click_commits": 48,
+      "median_resources": {
+        "all_warmed": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 20,
+          "host_tables": 20,
+          "host_entries": 100,
+          "rss_kib": 177332,
+          "pss_kib": 148051,
+          "private_kib": 138516,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "measured": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 20,
+          "host_tables": 20,
+          "host_entries": 100,
+          "rss_kib": 177872,
+          "pss_kib": 148462,
+          "private_kib": 138960,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "detached": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 0,
+          "host_tables": 0,
+          "host_entries": 0,
+          "rss_kib": 177872,
+          "pss_kib": 148462,
+          "private_kib": 138960,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "closed": {
+          "instances": 0,
+          "workers": 0,
+          "mounted": 0,
+          "host_tables": 0,
+          "host_entries": 0,
+          "rss_kib": 177872,
+          "pss_kib": 148462,
+          "private_kib": 138960,
+          "threads": 36,
+          "open_fds": 22
+        }
+      }
+    },
+    "suspended": {
+      "timings": {
+        "paint_interval_us": {
+          "n": 428,
+          "p50": 16068,
+          "p95": 35239,
+          "max": 200618
+        },
+        "update_us": {
+          "n": 432,
+          "p50": 221,
+          "p95": 421,
+          "max": 45761
+        },
+        "tree_us": {
+          "n": 432,
+          "p50": 683,
+          "p95": 1154,
+          "max": 79674
+        },
+        "through_paint_us": {
+          "n": 432,
+          "p50": 6964,
+          "p95": 13221,
+          "max": 110438
+        },
+        "to_owner_us": {
+          "n": 48,
+          "p50": 126,
+          "p95": 3006,
+          "max": 3354
+        },
+        "to_commit_us": {
+          "n": 48,
+          "p50": 6323,
+          "p95": 17961,
+          "max": 60330
+        },
+        "to_paint_us": {
+          "n": 48,
+          "p50": 13449,
+          "p95": 37601,
+          "max": 100649
+        }
+      },
+      "visible_commits": 5184,
+      "hidden_commits": 0,
+      "click_commits": 48,
+      "median_resources": {
+        "all_warmed": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 20,
+          "host_tables": 20,
+          "host_entries": 100,
+          "rss_kib": 177612,
+          "pss_kib": 147690,
+          "private_kib": 138604,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "measured": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 20,
+          "host_tables": 20,
+          "host_entries": 100,
+          "rss_kib": 177980,
+          "pss_kib": 148098,
+          "private_kib": 138972,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "detached": {
+          "instances": 8,
+          "workers": 8,
+          "mounted": 0,
+          "host_tables": 0,
+          "host_entries": 0,
+          "rss_kib": 177996,
+          "pss_kib": 148114,
+          "private_kib": 138988,
+          "threads": 44,
+          "open_fds": 30
+        },
+        "closed": {
+          "instances": 0,
+          "workers": 0,
+          "mounted": 0,
+          "host_tables": 0,
+          "host_entries": 0,
+          "rss_kib": 177996,
+          "pss_kib": 148114,
+          "private_kib": 138988,
+          "threads": 36,
+          "open_fds": 22
+        }
+      }
+    }
+  },
+  "frames_sha256": "3045dcb1f94b50516de4aea0acd7114907de247b1fd701ae029e5e0844557a48",
+  "clicks_sha256": "0a2a14ce64fe27d502f9327725066afbbead18003031b21fd0017f0bae2dd784",
+  "resources_sha256": "24b2d9a6e2a241802dbe3d2ce8ca3e3b661acf4496078dadd125e7bead197cbb"
+}

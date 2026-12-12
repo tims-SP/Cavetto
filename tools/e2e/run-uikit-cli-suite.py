@@ -98,6 +98,15 @@ def scroll_to_reveal(viewport, bounds):
     return viewport["y"] + viewport["height"] / 2 - y
 
 
+def restore_panel_scroll(panel, original_y, bounds, scroll):
+    """Restore a panel using its content position, even when a wheel delta was clamped."""
+    current = bounds(panel)
+    offset = original_y - current["y"]
+    if offset > 1:
+        current = scroll(offset + 1, panel, current)
+    assert abs(current["y"] - original_y) <= 1, (panel, current, original_y)
+
+
 def capture_and_verify_png(
     cli_bin: str,
     ready_file: Path,
@@ -341,8 +350,8 @@ def run_suite(args: argparse.Namespace) -> dict:
                 check_matrix(cli_bin, ready_file, os_target if native else "web",
                              destination=screenshots_dir / "matrix.json")
             captures = {}
-            # GPUI's bounds probe is itself a scroll child. Preserve its original
-            # aperture and send wheel events to a fixed point *inside* it.
+            # The scroll control's measured border box stays fixed. Wheel
+            # events target its center, but only the content moves.
             viewport = wait_bounds(cli_bin, ready_file, token, "showcase-scroll-body")["bounds"]
             center = [viewport[axis] + viewport[dim] / 2 for axis, dim in (("x", "width"), ("y", "height"))]
             wheel = td_path / "wheel.json"
@@ -367,18 +376,17 @@ def run_suite(args: argparse.Namespace) -> dict:
                     time.sleep(.05)
                 raise AssertionError(f"No rendered scroll toward {name}: {before}, delta {dy}")
 
+            panel = "showcase-base-panel"
+            original_y = None
+
             def act(name, action="click", *options, in_body=False, point=None):
-                if name.startswith("tab-"):
-                    # Restore the scroll origin while the old panel is mounted.
-                    body = bounds("showcase-scroll-body")
-                    offset = viewport["y"] - body["y"]
-                    if offset > 1:
-                        restored = scroll(offset + 1, "showcase-scroll-body", body)
-                        assert abs(restored["y"] - viewport["y"]) <= 1, restored
+                nonlocal original_y
                 if in_body:
                     current = bounds(name)
                     delta = scroll_to_reveal(viewport, current)
                     if delta:
+                        if original_y is None:
+                            original_y = bounds(panel)["y"]
                         current = scroll(delta, name, current)
                         assert not scroll_to_reveal(viewport, current), (name, current, viewport)
                 locator = [name] if point is None else ["--point", point]
@@ -390,6 +398,15 @@ def run_suite(args: argparse.Namespace) -> dict:
                 }, indent=2) + "\n")
                 assert outcome["route"] == "host_input" and outcome["eventDispatched"], outcome
                 assert outcome["routedPublicId"] == name and outcome["listenerInvoked"], outcome
+
+            def switch_panel(button, next_panel):
+                nonlocal panel, original_y
+                if original_y is not None:
+                    restore_panel_scroll(panel, original_y, bounds, scroll)
+                    original_y = None
+                act(button)
+                wait_bounds(cli_bin, ready_file, token, next_panel)
+                panel = next_panel
 
             # 2. Base & Inputs (Avatar PNG + fallback, Slider track, Spinner, Skeleton, Inputs)
             base_ids = [
@@ -415,8 +432,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             captures["base_inputs"] = capture_and_verify_png(cli_bin, ready_file, token, screenshots_dir / "01-base-inputs.png")
 
             # 3. Collections & Data (all 24 components incl. VirtualList & CustomPaint Chart)
-            act("tab-collections-btn")
-            wait_bounds(cli_bin, ready_file, token, "showcase-collections-panel")
+            switch_panel("tab-collections-btn", "showcase-collections-panel")
             collection_ids = [
                 "showcase-menubar", "showcase-navmenu", "showcase-sidebar", "showcase-collapsible",
                 "showcase-accordion", "showcase-tabs", "showcase-select", "showcase-combobox",
@@ -430,8 +446,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             captures["collections_data"] = capture_and_verify_png(cli_bin, ready_file, token, screenshots_dir / "02-collections-data.png")
 
             # 4. Overlays (all 10 interactive + OS Escape dismissal!)
-            act("tab-overlays-btn")
-            wait_bounds(cli_bin, ready_file, token, "showcase-overlays-panel")
+            switch_panel("tab-overlays-btn", "showcase-overlays-panel")
 
             # Dialog + real OS Escape dismissal + button close re-check
             act("showcase-open-dialog-btn")
@@ -475,8 +490,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             wait_absent(cli_bin, ready_file, token, "showcase-sheet")
 
             # 5. Desktop & Mobile Companions (10/10)
-            act("tab-desktop-btn")
-            wait_bounds(cli_bin, ready_file, token, "showcase-desktop-mobile-panel")
+            switch_panel("tab-desktop-btn", "showcase-desktop-mobile-panel")
             for nid in [
                 "showcase-toolbar", "showcase-splitpane", "showcase-treeview",
                 "showcase-safearea", "showcase-topbar", "showcase-bottomtabbar", "showcase-statusbar",
@@ -501,8 +515,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             wait_absent(cli_bin, ready_file, token, "showcase-bottomsheet")
 
             # 6. Motion Lab (Animated Spring, m0-spring-box, Tween Start/Pause/Resume/Finish, Transition, SharedElement & Virtual Clock M1–M7)
-            act("tab-motion-btn")
-            wait_bounds(cli_bin, ready_file, token, "showcase-motion-panel")
+            switch_panel("tab-motion-btn", "showcase-motion-panel")
             wait_bounds(cli_bin, ready_file, token, "p0-surface-card")
             wait_bounds(cli_bin, ready_file, token, "p0-vector-canvas")
             wait_bounds(cli_bin, ready_file, token, "showcase-motion-group")

@@ -47,6 +47,7 @@ postconditions = [
   { path = "crates/gpui/src/scene.rs", contains = "pub struct CompositorLayer" },
   { path = "crates/gpui/src/window.rs", contains = "pub fn paint_compositor_layer" },
   { path = "crates/gpui/src/window.rs", contains = "pub fn with_element_transform" },
+  { path = "crates/gpui/src/window.rs", contains = "pub struct HitboxClip" },
   { path = "crates/gpui_wgpu/src/shaders.wgsl", contains = "fn vs_compositor" },
   { path = "crates/gpui_wgpu/src/wgpu_renderer.rs", contains = "pub struct WgpuCompositorStats" },
   { path = "crates/gpui_wgpu/src/wgpu_context.rs", contains = "cavetto_headless_backends_v1" },

@@ -10,7 +10,7 @@
     "dev:core": "node tools/dev-core.mjs",
     "dev:core:web": "node tools/dev-preview.mjs --spidermonkey",
     "preview:web": "node tools/dev-preview.mjs",
-    "test:core": "node tools/build.mjs --all && cargo test --locked --manifest-path crates/cavetto-core/Cargo.toml --all-features && cargo run --locked --manifest-path crates/cavetto-core/Cargo.toml --example settings",
+    "test:core": "node tools/build.mjs --all && cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --all-features && cargo run --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example settings",
     "test:core:debugger": "bash tools/test-core-debugger.sh",
     "test:core:web": "bash tools/test-core-web.sh",
     "test:node": "node tools/verify-node.mjs",

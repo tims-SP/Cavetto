@@ -24,7 +24,6 @@ use cavetto_scene_mutation::{Scene, SceneNode};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 pub type EventDispatcherFn = Rc<dyn Fn(Vec<HostEvent>)>;
 
@@ -265,10 +264,7 @@ fn bounds_probe(
 ) -> AnyElement {
     canvas(
         move |bounds: Bounds<Pixels>, window: &mut Window, _cx: &mut App| {
-            let tf = window.element_transform();
-            host_state
-                .borrow_mut()
-                .record_bounds_with_transform(node_id, bounds, tf, window.scale_factor());
+            host_state.borrow_mut().record_prepaint_bounds(node_id, bounds, window);
         },
         |_, _, _, _| {},
     )
@@ -322,14 +318,19 @@ fn compute_gpui_transform(
     m.translate(point(px(-px_origin), px(-py_origin)).map(|p| p.scale(1.0)))
 }
 
-struct CompositorWrapperElement {
+// Record the actual control border box. An absolute canvas inside a
+// focused control reports its inset content box and changes target geometry
+// just by gaining a focus ring.
+struct MeasuredControl {
     inner: AnyElement,
-    visual: VisualProps,
+    node_id: u64,
+    host: Rc<RefCell<HostStateTable>>,
+    visual: Option<Box<VisualProps>>,
     clip_to_bounds: bool,
     blur_override: Option<BlurAlgorithmProp>,
 }
 
-impl Element for CompositorWrapperElement {
+impl Element for MeasuredControl {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -361,10 +362,16 @@ impl Element for CompositorWrapperElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let local_tf = compute_gpui_transform(bounds, self.visual.transform_2d);
-        window.with_element_transform(local_tf, |window| {
+        let mut record = |window: &mut Window| {
+            self.host.borrow_mut().record_prepaint_bounds(self.node_id, bounds, window);
             self.inner.prepaint(window, cx);
-        });
+        };
+        if let Some(visual) = &self.visual {
+            let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
+            window.with_element_transform(local_tf, record);
+        } else {
+            record(window);
+        }
     }
 
     fn paint(
@@ -377,33 +384,35 @@ impl Element for CompositorWrapperElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let local_tf = compute_gpui_transform(bounds, self.visual.transform_2d);
-        let rad = px(self.visual.radius.unwrap_or(0.0).max(0.0));
+        let Some(visual) = &self.visual else {
+            self.inner.paint(window, cx);
+            return;
+        };
+        let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
+        let rad = px(visual.radius.unwrap_or(0.0).max(0.0));
         let corner_radii = Corners {
             top_left: rad,
             top_right: rad,
             bottom_right: rad,
             bottom_left: rad,
         };
-        let effective_algo = self.blur_override.or(self.visual.blur_algorithm);
+        let effective_algo = self.blur_override.or(visual.blur_algorithm);
         let spec = CompositorLayerSpec {
             bounds,
             corner_radii,
-            opacity: self.visual.group_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
+            opacity: visual.group_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
             transform: local_tf,
-            content_blur_radius: px(self.visual.content_blur.unwrap_or(0.0).max(0.0)),
+            content_blur_radius: px(visual.content_blur.unwrap_or(0.0).max(0.0)),
             content_blur_algorithm: match effective_algo {
                 Some(BlurAlgorithmProp::Gaussian) => CompositorBlurAlgorithm::GaussianSeparable,
                 Some(BlurAlgorithmProp::DualKawase) => CompositorBlurAlgorithm::DualKawase,
                 None => CompositorBlurAlgorithm::Auto,
             },
-            backdrop_blur_radius: px(self.visual.backdrop_blur.unwrap_or(0.0).max(0.0)),
-            backdrop_tint: self
-                .visual
-                .backdrop_tint
+            backdrop_blur_radius: px(visual.backdrop_blur.unwrap_or(0.0).max(0.0)),
+            backdrop_tint: visual.backdrop_tint
                 .map(|c| gpui::Hsla::from(to_gpui_rgba(c)))
                 .unwrap_or_else(gpui::Hsla::transparent_black),
-            blend_mode: match self.visual.blend_mode {
+            blend_mode: match visual.blend_mode {
                 Some(BlendModeProp::Multiply) => CompositorBlendMode::Multiply,
                 Some(BlendModeProp::Screen) => CompositorBlendMode::Screen,
                 _ => CompositorBlendMode::Normal,
@@ -416,7 +425,8 @@ impl Element for CompositorWrapperElement {
     }
 }
 
-fn maybe_wrap_compositor(
+fn measured_control(
+    node_id: u64,
     el: AnyElement,
     visual: &VisualProps,
     clip_to_bounds: bool,
@@ -430,16 +440,13 @@ fn maybe_wrap_compositor(
             visual.blend_mode,
             Some(BlendModeProp::Multiply | BlendModeProp::Screen)
         );
-    if !needs_compositor {
-        return el;
-    }
     let hs = host_state.borrow();
-    if !hs.motion_domain.capabilities.supports_compositor_layers {
-        return el;
-    }
-    CompositorWrapperElement {
+    let composite = needs_compositor && hs.motion_domain.capabilities.supports_compositor_layers;
+    MeasuredControl {
+        node_id,
+        host: host_state.clone(),
         inner: el,
-        visual: visual.clone(),
+        visual: composite.then(|| Box::new(visual.clone())),
         clip_to_bounds,
         blur_override: hs.blur_algorithm_override,
     }
@@ -455,6 +462,7 @@ pub fn render_scene_tree(
     cx: &mut App,
 ) -> AnyElement {
     host_state.borrow_mut().sync_with_scene(scene, cx);
+    host_state.borrow_mut().begin_layout(scene);
 
     // Apply requested TextRenderingMode from root scene node (Rendering P0)
     if let Some(root_id) = scene.root_id() {
@@ -594,6 +602,15 @@ pub fn render_scene_tree(
         })
         .child(root_el);
 
+    if host_state.borrow().has_drags {
+        wrapper = wrapper.child(crate::drag::DragHandler {
+            host: host_state.clone(),
+            scene: scene.clone(),
+            window_id,
+            dispatch: dispatcher,
+        }.capture());
+    }
+
     // Deferred SharedElement / Lookahead FLIP PresentationProxy layer
     for proxy in motion_proxies {
         let proxy_el = div()
@@ -692,7 +709,7 @@ fn render_node(
         return render_custom_paint(node, &layout, host_state);
     }
     if cat == NodeCategory::Image {
-        return render_image_node(node, &layout, &visual, host_state);
+        return render_image_node(scene, node, &layout, &visual, host_state);
     }
     if let Some(overlay_spec) = overlay_opt {
         if !overlay_spec.open {
@@ -877,6 +894,21 @@ fn render_node(
     }
 
     let mut box_el = div().id(el_id).relative().flex();
+    if !disabled && !matches!(cat, NodeCategory::Input | NodeCategory::Textarea)
+        && node.listeners.contains_key("drag")
+    {
+        if let Some(origin) = host_state.borrow_mut().drag_position(node, &mut layout) {
+            let handler = crate::drag::DragHandler {
+                host: host_state.clone(),
+                scene: scene.clone(),
+                window_id: window_id.clone(),
+                dispatch: dispatcher.clone(),
+            };
+            box_el = box_el.on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+                handler.begin(node_id, origin, ev.position, window, cx);
+            });
+        }
+    }
     // Apply category defaults (Architectural Graphite P1 tokens)
     match cat {
         NodeCategory::Row => box_el = box_el.flex_row().gap_2().items_center(),
@@ -1204,7 +1236,7 @@ fn render_node(
             let hs_key = host_state.clone();
             let wid_key = window_id.clone();
             let disp_key = dispatcher.clone();
-            box_el = box_el.on_key_down(move |ev, _window, cx| {
+            box_el = box_el.on_key_down(move |ev, window, cx| {
                 let mut hs = hs_key.borrow_mut();
                 let entry = hs.ensure_entry(node_id, cx);
                 let mut changed = false;
@@ -1239,6 +1271,8 @@ fn render_node(
                         None,
                     );
                     drop(hs);
+                    // Show the local edit even if the JS worker is stalled.
+                    window.refresh();
                     if !chain.is_empty() {
                         disp_key(chain);
                     }
@@ -1352,8 +1386,7 @@ fn render_node(
     }
 
     let clip_to_bounds = matches!(layout.overflow, Some(OverflowProp::Hidden)) || layout.clip == Some(true);
-    box_el = box_el.child(bounds_probe(node_id, host_state.clone()));
-    maybe_wrap_compositor(box_el.into_any_element(), &visual, clip_to_bounds, &host_state)
+    measured_control(node_id, box_el.into_any_element(), &visual, clip_to_bounds, &host_state)
 }
 
 fn render_virtual_list(
@@ -1365,27 +1398,48 @@ fn render_virtual_list(
     _window: &mut Window,
     _cx: &mut App,
 ) -> AnyElement {
-    let children_ids = node.children.clone();
-    let count = children_ids.len();
-    let scene_clone = scene.clone();
+    let attr = |key| node.attrs.get(key).and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
+    let offset = attr("itemOffset").unwrap_or(0);
+    let count = attr("itemCount").unwrap_or_else(|| offset.saturating_add(node.children.len()));
+    let extra = attr("overscan").unwrap_or(0).min(64);
+    let height = node.attrs.get("itemHeight").and_then(Value::as_f64)
+        .map(|px| px as f32).filter(|px| px.is_finite() && *px >= 1.0)
+        .or_else(|| (count > node.children.len()).then_some(28.0));
+    let handle = host_state.borrow_mut().windows.entry(node.id).or_default().handle.clone();
+    let viewport = crate::viewport::Viewport {
+        scene: scene.clone(),
+        id: node.id,
+        offset,
+        extra,
+        host: host_state.clone(),
+        window_id: window_id.clone(),
+        dispatch: dispatcher.clone(),
+    };
+    let scene = scene.clone();
+    let id = node.id;
     let hs_outer = host_state.clone();
-    let list_id = SharedString::from(format!("virtual-list-{}", node.id));
+    let list_id = SharedString::from(format!("virtual-list-{id}"));
     let list = uniform_list(list_id, count, move |range, window, cx| {
-        range
-            .map(|ix| {
-                let cid = children_ids[ix];
-                render_node(
-                    &scene_clone,
-                    cid,
-                    hs_outer.clone(),
-                    window_id.clone(),
-                    dispatcher.clone(),
-                    window,
-                    cx,
-                )
-            })
-            .collect()
+        let children = &scene.node(id).unwrap().children;
+        range.map(|index| {
+            let item = index.checked_sub(offset).and_then(|ix| children.get(ix));
+            let Some(&cid) = item else {
+                // A missing binding occupies space but has no handler.
+                return div().w_full().h(px(height.unwrap_or(28.0))).into_any_element();
+            };
+            let row = render_node(
+                &scene, cid, hs_outer.clone(), window_id.clone(),
+                dispatcher.clone(), window, cx,
+            );
+            match height {
+                Some(h) => div().h(px(h)).w_full().overflow_hidden().child(row).into_any_element(),
+                None => row,
+            }
+        }).collect()
     })
+    .with_decoration(viewport)
+    .track_scroll(&handle)
     .size_full();
 
     div()
@@ -1412,8 +1466,7 @@ fn render_custom_paint(
     let hs = host_state.clone();
     let mut el = canvas(
         move |bounds, window, _| {
-            hs.borrow_mut()
-                .record_bounds(nid, bounds, window.scale_factor());
+            hs.borrow_mut().record_prepaint_bounds(nid, bounds, window);
             commands
         },
         move |bounds, cmds, window, cx| {
@@ -1529,7 +1582,7 @@ fn parse_object_fit(attrs: &serde_json::Map<String, Value>) -> ObjectFit {
     }
 }
 
-fn decode_data_uri_image(src: &str) -> Option<Image> {
+pub(crate) fn decode_data_uri_image(src: &str) -> Option<Image> {
     let rest = src.trim().strip_prefix("data:")?;
     let (meta, payload) = rest.split_once(',')?;
     if !meta.to_ascii_lowercase().contains(";base64") {
@@ -1556,6 +1609,7 @@ fn decode_data_uri_image(src: &str) -> Option<Image> {
 }
 
 fn render_image_node(
+    scene: &Scene,
     node: &SceneNode,
     layout: &cavetto_scene_mutation::contract::LayoutProps,
     visual: &VisualProps,
@@ -1626,7 +1680,7 @@ fn render_image_node(
     }
 
     let img_source: Option<ImageSource> = if src.starts_with("data:") {
-        decode_data_uri_image(src).map(|decoded| ImageSource::Image(Arc::new(decoded)))
+        host_state.borrow_mut().images.get(scene, node.id, src).map(ImageSource::Image)
     } else if !src.is_empty() {
         Some(ImageSource::from(SharedUri::from(src.to_string())))
     } else {
@@ -1760,7 +1814,6 @@ fn render_overlay_scope(
     let mut overlay_diags = Vec::new();
     let (ov_layout, ov_visual, _, _) =
         parse_layout_and_visual(node.id, None, &node.attrs, &mut overlay_diags);
-    content = content.child(bounds_probe(node.id, host_state.clone()));
     if let Some(bg) = ov_visual.background {
         content = content.bg(to_gpui_rgba(bg));
     }
@@ -1772,7 +1825,8 @@ fn render_overlay_scope(
     }
     let clip_overlay =
         matches!(ov_layout.overflow, Some(OverflowProp::Hidden)) || ov_layout.clip == Some(true);
-    let content_el = maybe_wrap_compositor(
+    let content_el = measured_control(
+        node.id,
         content.into_any_element(),
         &ov_visual,
         clip_overlay,

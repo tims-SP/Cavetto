@@ -149,6 +149,7 @@ pub struct DevRuntimeCore {
     pub diagnostics: Arc<DiagnosticsAndPerfEngine>,
     self_weak: std::sync::Weak<DevRuntimeCore>,
     host: Arc<dyn HostDriver>,
+    code_change: Mutex<()>,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
 }
@@ -197,6 +198,7 @@ impl DevRuntimeCore {
             diagnostics,
             self_weak: weak.clone(),
             host,
+            code_change: Mutex::new(()),
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
         })
@@ -204,6 +206,10 @@ impl DevRuntimeCore {
 
     pub fn session_snapshot(&self) -> SessionState {
         self.session.lock().clone()
+    }
+
+    pub fn engine_name(&self) -> &'static str {
+        self.host.target_descriptor().engine.name()
     }
 
     pub fn evidence_store(&self) -> &Arc<dyn EvidenceStoreBackend> {
@@ -233,6 +239,36 @@ impl DevRuntimeCore {
                 }
             }
         }
+    }
+
+    // The code_change lock serializes reloads. A failure waiting for paint can
+    // occur *after* the Host has committed the new VM. In that case invalidate
+    // the old handles and record the commit, but still return the Host error.
+    fn finish_host_reload(
+        &self,
+        before: &DebugTargetDescriptor,
+        session: &SessionState,
+        ctx: &cavetto_evidence_store::ExecutionContext,
+        outcome: &Result<u64, String>,
+    ) -> Result<(String, Vec<String>), String> {
+        if let Err(error) = outcome {
+            let after = self.host.target_descriptor();
+            if before.session_id != after.session_id
+                || before.process_instance_id != after.process_instance_id
+                || before.generation_id != session.generation_id
+                || after.generation_id != format!("gen-{}", session.generation_num + 1)
+            {
+                return Err(error.clone());
+            }
+        }
+        let (old, new) = self.session.lock().advance_generation();
+        debug_assert_eq!(old, session.generation_id);
+        self.inspector.teardown_generation(&old);
+        self.debugger.teardown_generation(&old);
+        self.permissions.teardown_generation(&old);
+        self.sources.clear_sourcemap();
+        self.observations.lock().clear();
+        Ok((new, self.test_control.clear_hooks(ctx)))
     }
 
     pub fn handle_request(&self, req: RuntimeRequest) -> Value {
@@ -347,46 +383,49 @@ impl DevRuntimeCore {
                 ))
             }
             "app.reload" | "app.update.reload" => {
-                let (old_gen, sess_snapshot) = {
+                let _guard = self.code_change.lock();
+                let sess_snapshot = {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                    (s.generation_id.clone(), s.clone())
+                    s.clone()
                 };
                 let payload_bytes = extract_bundle_bytes(p)
                     .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
                 let bytes_digest = payload_bytes
                     .as_deref()
                     .map(ArtifactManifest::compute_digest);
+                let target = self.host.target_descriptor();
                 let manifest: Option<ArtifactManifest> = match p.get("manifest") {
                     Some(m_val) if !m_val.is_null() => {
                         let parsed: ArtifactManifest = serde_json::from_value(m_val.clone())
                             .map_err(|e| ("ARTIFACT_INVALID", format!("invalid manifest: {e}"), false))?;
                         let checked = self
                             .update_manager
-                            .validate_manifest(parsed, payload_bytes.as_deref())
+                            .validate_manifest(parsed, &target, payload_bytes.as_deref())
                             .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
                         Some(checked)
                     }
                     _ => None,
                 };
-                let new_rev = self
-                    .host
-                    .trigger_hot_reload()
-                    .map_err(|e| ("HOST_ERROR", e, false))?;
-                let (old_g, new_g) = {
-                    let mut s = self.session.lock();
-                    s.advance_generation()
+                let reload = match (&target.engine, &manifest, &payload_bytes) {
+                    (EngineIdentity::SpiderMonkey { .. }, Some(m), Some(bytes)) => {
+                        let source = std::str::from_utf8(bytes)
+                            .map_err(|e| ("ARTIFACT_INVALID", e.to_string(), false))?;
+                        self.host.reload_source(source, &m.artifact_id)
+                    }
+                    (EngineIdentity::SpiderMonkey { .. }, None, Some(_)) => {
+                        return Err(("ARTIFACT_INVALID", "source reload requires a manifest".into(), false));
+                    }
+                    _ => self.host.trigger_hot_reload(),
                 };
-                debug_assert_eq!(old_gen, old_g);
-                self.inspector.teardown_generation(&old_g);
-                self.debugger.teardown_generation(&old_g);
-                self.permissions.teardown_generation(&old_g);
-                self.sources.clear_sourcemap();
+                let old_g = &sess_snapshot.generation_id;
                 let ctx = sess_snapshot.execution_context(Some(op_id.to_string()));
-                let cleared_dev_hooks = self.test_control.clear_hooks(&ctx);
+                let (new_g, cleared_dev_hooks) = self
+                    .finish_host_reload(&target, &sess_snapshot, &ctx, &reload)
+                    .map_err(|e| ("HOST_ERROR", e, false))?;
                 let mut restored_providers = Vec::new();
-                if let Some(arr) = p.get("restoreProviders").and_then(Value::as_array) {
+                if let (Ok(_), Some(arr)) = (&reload, p.get("restoreProviders").and_then(Value::as_array)) {
                     for item in arr {
                         if let (Some(pid), Some(field), Some(val)) = (
                             item.get("providerId").and_then(Value::as_str),
@@ -419,12 +458,24 @@ impl DevRuntimeCore {
                         }
                     }
                 }
-                let reason = p.get("reason").and_then(Value::as_str).unwrap_or("reliable_full_reload");
+                // Re-running the same source resets the generation, not its content identity.
+                let manifest = manifest.or_else(|| {
+                    if matches!(target.engine, EngineIdentity::SpiderMonkey { .. }) {
+                        self.update_manager.status(self.host.hmr_supported()).active_artifact
+                    } else {
+                        None
+                    }
+                });
+                let reason = if reload.is_err() {
+                    "committed_without_host_confirmation"
+                } else {
+                    p.get("reason").and_then(Value::as_str).unwrap_or("reliable_full_reload")
+                };
                 let receipt = self
                     .update_manager
                     .record_full_reload(
                         &ctx,
-                        &old_g,
+                        old_g,
                         &new_g,
                         manifest,
                         bytes_digest,
@@ -432,6 +483,7 @@ impl DevRuntimeCore {
                         reason,
                     )
                     .map_err(|e| ("STORE_ERROR", e, true))?;
+                let new_rev = reload.map_err(|e| ("HOST_ERROR", format!("committed {new_g}: {e}"), false))?;
                 Ok((
                     format!("app reload {old_g} -> {new_g} (scene rev {new_rev})"),
                     json!({
@@ -1549,7 +1601,7 @@ impl DevRuntimeCore {
                 Ok((format!("{} change record(s)", hist.len()), json!({ "history": hist }), vec![]))
             }
 
-            // ── Hermes Scope Debugger (D0/D8/RD0-RD5) ───────────────────
+            // ── Scope Debugger (D0/D8/RD0-RD5) ───────────────────
             "debug.targets.list" => {
                 self.sync_host_debugger_pause();
                 let desc = self.host.target_descriptor();
@@ -1569,7 +1621,7 @@ impl DevRuntimeCore {
                 if outcome == PauseRequestOutcome::Unsupported {
                     return Ok((
                         "debugger pause unsupported on current build profile".into(),
-                        json!({ "status": "unsupported", "reason": "Debugger disabled or profile missing lexical scope" }),
+                        json!({ "status": "unsupported", "reason": "target debugger disabled or profile missing lexical scope" }),
                         vec![],
                     ));
                 }
@@ -2153,11 +2205,9 @@ impl DevRuntimeCore {
                 let target_desc = self.host.target_descriptor();
                 let inv = TargetCapabilityInventory::build(
                     target_desc.platform(),
-                    &target_desc.framework,
-                    &target_desc.build_profile,
-                    target_desc.scope_debug_supported,
+                    target_desc,
                     self.host.hmr_supported(),
-                    self.host.replay_supported(),
+                    self.host.live_capabilities(),
                 );
                 Ok(("target capability inventory".into(), serde_json::to_value(&inv).unwrap(), vec![]))
             }
@@ -2711,7 +2761,7 @@ impl DevRuntimeCore {
                 Ok((format!("inspected test run '{run_id}'"), serde_json::to_value(&detail).unwrap(), vec![]))
             }
 
-            // ── Hermes L4 Paused-Frame Variable Write / Eval ─────────────
+            // ── L4 Paused-Frame Variable Write / Eval ─────────────
             "debug.eval_frame" => {
                 let s = {
                     let g = self.session.lock();
@@ -2775,12 +2825,19 @@ impl DevRuntimeCore {
 
             // ── R2 Open Dev Execution, Hooks, Fakes & DT4 Source Lookup ────────
             "dev.eval" => {
+                let _guard = self.code_change.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     g.clone()
                 };
+                let engine = self.host.target_descriptor().engine;
+                if let Some(expected) = p.get("expectedEngine").and_then(Value::as_str) {
+                    if expected != engine.name() {
+                        return Err(("ENGINE_MISMATCH", format!("expected {expected}, connected to {}", engine.name()), false));
+                    }
+                }
                 let source = p
                     .get("source")
                     .or_else(|| p.get("expression"))
@@ -2900,6 +2957,7 @@ impl DevRuntimeCore {
                 Ok((
                     format!("dev.eval executed ({source_url})"),
                     json!({
+                        "engine": engine.name(),
                         "result": parsed,
                         "truncated": truncated,
                         "originalBytes": original_bytes,
@@ -3189,7 +3247,7 @@ impl DevRuntimeCore {
                     .map_err(|e| ("ARTIFACT_INVALID", format!("invalid artifact manifest: {e}"), false))?;
                 let validated = self
                     .update_manager
-                    .validate_manifest(manifest, payload_bytes.as_deref())
+                    .validate_manifest(manifest, &self.host.target_descriptor(), payload_bytes.as_deref())
                     .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
                 let computed_digest = payload_bytes
                     .as_deref()
@@ -3201,11 +3259,12 @@ impl DevRuntimeCore {
                 ))
             }
             "app.update.module" => {
-                let (old_gen, sess_snapshot) = {
+                let _guard = self.code_change.lock();
+                let sess_snapshot = {
                     let s = self.session.lock();
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                    (s.generation_id.clone(), s.clone())
+                    s.clone()
                 };
                 let module_id = p.get("moduleId").or_else(|| p.get("module_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing moduleId".into(), false))?;
@@ -3219,6 +3278,7 @@ impl DevRuntimeCore {
                 let state_policy = p.get("statePolicy").or_else(|| p.get("state_policy")).and_then(Value::as_str).unwrap_or("preserve");
                 let vm_paused = self.debugger.has_active_pause();
                 let ctx = sess_snapshot.execution_context(Some(op_id.to_string()));
+                let mut confirmation_error = None;
                 let receipt = self.update_manager.apply_module_hmr(
                     &ctx,
                     module_id,
@@ -3231,18 +3291,16 @@ impl DevRuntimeCore {
                     self.host.hmr_supported(),
                     |src, url| self.host.eval_source_in_scene(src, url),
                     || {
-                        self.host.trigger_hot_reload()?;
-                        let (og, ng) = {
-                            let mut s = self.session.lock();
-                            s.advance_generation()
-                        };
-                        debug_assert_eq!(og, old_gen);
-                        self.inspector.teardown_generation(&og);
-                        self.debugger.teardown_generation(&og);
-                        self.permissions.teardown_generation(&og);
-                        Ok((og, ng))
+                        let target = self.host.target_descriptor();
+                        let reload = self.host.trigger_hot_reload();
+                        let (new, _) = self.finish_host_reload(&target, &sess_snapshot, &ctx, &reload)?;
+                        confirmation_error = reload.err().map(|e| format!("committed {new}: {e}"));
+                        Ok((sess_snapshot.generation_id.clone(), new))
                     },
                 ).map_err(|e| ("UPDATE_ERROR", e, false))?;
+                if let Some(error) = confirmation_error {
+                    return Err(("UPDATE_ERROR", error, false));
+                }
                 Ok((format!("module update '{}' -> {}", module_id, receipt.status), json!({ "receipt": receipt }), vec![]))
             }
             "app.update.receipts" => {
@@ -3306,7 +3364,12 @@ impl DevRuntimeCore {
                 if let Some(obj) = meta.as_object_mut() {
                     obj.entry("framework").or_insert(json!(td.framework));
                     obj.entry("build_profile").or_insert(json!(td.build_profile));
-                    obj.entry("bytecode_version").or_insert(json!(td.bytecode_version));
+                    for key in ["engine", "engine_version", "execution_mode", "hermes_engine_digest", "bytecode_version"] {
+                        obj.remove(key);
+                    }
+                    if let Value::Object(identity) = json!(td.engine) {
+                        obj.extend(identity);
+                    }
                     obj.entry("active_interventions").or_insert(json!(self.intervention.active_intervention_ids(&s.session_id)));
                 }
                 let ctx = s.execution_context(Some(op_id.to_string()));
@@ -4373,10 +4436,10 @@ impl DevRuntimeCore {
                 ))
             }
             "platform.matrix" => {
-                let sess = self.session.lock().clone();
                 let desc = self.host.target_descriptor();
+                let live = self.host.live_capabilities();
                 let platform = desc.platform();
-                let frame_eval = desc.scope_debug_supported && desc.source_breakpoints_supported;
+                let frame_eval = desc.frame_eval_supported();
                 // Do not project the bridge's capabilities onto a different
                 // engine or platform. Null means no connected target here.
                 let platforms: Vec<_> = ["linux", "macos", "windows", "web", "ios", "android"]
@@ -4384,6 +4447,10 @@ impl DevRuntimeCore {
                         if os != platform {
                             return json!({"platform":os, "active":false, "hostInput":null,
                                 "offscreenRender":null, "windowCapture":null, "l4Eval":null, "multitouch":null});
+                        }
+                        if !live.interactive {
+                            return json!({"platform":os, "active":true, "hostInput":false,
+                                "offscreenRender":false, "windowCapture":false, "l4Eval":frame_eval, "multitouch":false});
                         }
                         let mobile = matches!(os, "ios" | "android");
                         let render = match os {
@@ -4400,14 +4467,15 @@ impl DevRuntimeCore {
                     "activeTarget": {
                         "os": platform,
                         "arch": if desc.is_web() { "wasm32" } else { std::env::consts::ARCH },
-                        "engine": desc.engine,
-                        "framework": sess.framework,
-                        "buildProfile": sess.build_profile,
-                        "freshVmReplay": self.host.replay_supported(),
+                        "engine": desc.engine.name(),
+                        "framework": desc.framework,
+                        "buildProfile": desc.build_profile,
+                        "sourceReload": live.source_reload,
+                        "freshVmReplay": live.replay,
                         "l0_l4_tiers": {
                             "L0_observation_trace": true,
-                            "L1_typed_intervention": true,
-                            "L2_eval_hooks_fakes": !(desc.is_web() && desc.engine == "spidermonkey"),
+                            "L1_typed_intervention": live.provider_edit || live.store_dispatch,
+                            "L2_eval_hooks_fakes": live.eval,
                             "L3_breakpoint_pause": desc.scope_debug_supported,
                             "L4_paused_frame_eval": frame_eval,
                         },
@@ -5053,6 +5121,8 @@ mod tests {
         motion: Mutex<cavetto_motion::MotionDomain>,
         clicks: Mutex<u64>,
         supports_debug: bool,
+        generation: Mutex<u64>,
+        paint_confirmed: bool,
     }
 
     impl MockHost {
@@ -5082,6 +5152,8 @@ mod tests {
                 motion: Mutex::new(cavetto_motion::MotionDomain::default()),
                 clicks: Mutex::new(0),
                 supports_debug,
+                generation: Mutex::new(1),
+                paint_confirmed: true,
             }
         }
     }
@@ -5235,17 +5307,22 @@ mod tests {
             })
         }
         fn trigger_hot_reload(&self) -> Result<u64, String> {
+            *self.generation.lock() += 1;
+            if !self.paint_confirmed {
+                return Err("paint timed out".into());
+            }
             Ok(self.scene.lock().revision())
         }
         fn target_descriptor(&self) -> DebugTargetDescriptor {
             DebugTargetDescriptor {
                 session_id: "sess".into(),
-                generation_id: "gen".into(),
+                generation_id: format!("gen-{}", *self.generation.lock()),
                 process_instance_id: "proc".into(),
                 framework: "solid".into(),
-                engine: "hermes".into(),
-                hermes_engine_digest: "sha256-test".into(),
-                bytecode_version: "99".into(),
+                engine: crate::EngineIdentity::Hermes {
+                    hermes_engine_digest: "sha256-test".into(),
+                    bytecode_version: "99".into(),
+                },
                 build_profile: "debug".into(),
                 scope_debug_supported: self.supports_debug,
                 source_breakpoints_supported: self.supports_debug,
@@ -5344,8 +5421,15 @@ mod tests {
         fn remove_host_override(&self, _id: &str) -> Result<(), String> {
             Ok(())
         }
-        fn replay_supported(&self) -> bool {
-            true
+        fn live_capabilities(&self) -> LiveHostCapabilities {
+            LiveHostCapabilities {
+                interactive: true,
+                eval: true,
+                provider_edit: true,
+                store_dispatch: true,
+                replay: true,
+                ..Default::default()
+            }
         }
 
         fn open_replay_target(
@@ -5358,6 +5442,10 @@ mod tests {
     }
 
     fn make_runtime(supports_debug: bool) -> (TempDir, Arc<DevRuntimeCore>) {
+        make_runtime_with_host(Arc::new(MockHost::new(supports_debug)))
+    }
+
+    fn make_runtime_with_host(host: Arc<dyn HostDriver>) -> (TempDir, Arc<DevRuntimeCore>) {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(
             SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts"))
@@ -5367,9 +5455,88 @@ mod tests {
         let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
         let cap_be = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
         let sess = SessionState::new("cavetto", "linux-x64", "settings-demo", "solid", "debug");
-        let host = Arc::new(MockHost::new(supports_debug));
         let rt = DevRuntimeCore::new(sess, store, perms, net, cap_be, host);
         (dir, rt)
+    }
+
+    #[test]
+    fn committed_reload_without_paint_retires_old_handles_and_reports_failure() {
+        let mut host = MockHost::new(true);
+        host.paint_confirmed = false;
+        let (_dir, rt) = make_runtime_with_host(Arc::new(host));
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "dev".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({}))["ok"], true);
+        for (method, next, code) in [
+            ("app.reload", "gen-2", "HOST_ERROR"),
+            ("app.update.module", "gen-3", "UPDATE_ERROR"),
+        ] {
+            let pause = call("debug.pause", json!({}));
+            assert_eq!(pause["data"]["status"], "paused");
+            let obs = call("ui.observe", json!({}));
+            assert!(obs["data"]["observation"]["observation_id"].is_string());
+            let result = call(method, json!({
+                "moduleId": "app", "codeRevision": "next", "artifactDigest": "deadbeef",
+                "source": "42", "hmrAccepted": false,
+            }));
+            assert_eq!(result["error"]["code"], code);
+            assert!(result["error"]["message"].as_str().unwrap().contains("paint timed out"));
+            assert_eq!(rt.session_snapshot().generation_id, next);
+            assert_eq!(rt.host.target_descriptor().generation_id, next);
+            assert!(!rt.debugger.has_active_pause());
+            assert!(rt.observations.lock().is_empty());
+        }
+        let updates = call("app.update.receipts", json!({}));
+        let receipts = updates["data"]["receipts"].as_array().unwrap();
+        assert!(receipts.iter().any(|r| r["new_generation_id"] == "gen-2"
+            && r["details"]["reason"] == "committed_without_host_confirmation"));
+        assert!(receipts.iter().any(|r| r["new_generation_id"] == "gen-3"));
+    }
+
+    #[test]
+    fn hermes_identity_and_server_side_engine_guards() {
+        let (_dir, rt) = make_runtime(false);
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: format!("engine-{method}"),
+            principal_id: "dev".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        let status = call("session.status", json!({}));
+        let target = &status["data"]["target"];
+        assert_eq!(target["engine"], "hermes");
+        assert_eq!(target["bytecode_version"], "99");
+        assert_eq!(target["hermes_engine_digest"], "sha256-test");
+        let matrix = call("platform.matrix", json!({}));
+        let active = &matrix["data"]["activeTarget"];
+        assert_eq!(active["engine"], "hermes");
+        assert_eq!(active["freshVmReplay"], true);
+        assert_eq!(active["l0_l4_tiers"]["L2_eval_hooks_fakes"], true);
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let blocked = call("dev.eval", json!({"expectedEngine":"spidermonkey","source":"1"}));
+        assert_eq!(blocked["error"]["code"], "ENGINE_MISMATCH");
+        let allowed = call("dev.eval", json!({"expectedEngine":"hermes","source":"1"}));
+        assert_eq!(allowed["data"]["engine"], "hermes");
+        let bundle = json!({
+            "manifest": {
+                "artifact_id":"example.js", "artifact_format":"source_js",
+                "artifact_digest": ArtifactManifest::compute_digest(b"42"),
+                "code_revision":"next", "framework":"solid", "build_profile":"debug",
+            },
+            "bundleBase64":"NDI=",
+        });
+        for method in ["app.update.validate", "app.update.reload"] {
+            let rejected = call(method, bundle.clone());
+            assert_eq!(rejected["error"]["code"], "ARTIFACT_INVALID");
+            assert!(rejected["error"]["message"].as_str().unwrap().contains("incompatible artifact"));
+        }
+        assert_eq!(rt.session_snapshot().generation_id, "gen-1");
     }
 
     #[test]
@@ -6248,8 +6415,13 @@ mod tests {
         assert_eq!(perm_sync["data"]["observation"]["capability_id"], "clipboard");
     }
 
-    struct MinimalNoopHost;
+    struct MinimalNoopHost {
+        web: bool,
+    }
     impl HostDriver for MinimalNoopHost {
+        fn live_capabilities(&self) -> LiveHostCapabilities {
+            LiveHostCapabilities { interactive: self.web, ..Default::default() }
+        }
         fn snapshot_scene(&self) -> Scene { Scene::default() }
         fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> { BTreeMap::new() }
         fn focused_node(&self) -> Option<u64> { None }
@@ -6262,16 +6434,65 @@ mod tests {
                 generation_id: "gen-1".into(),
                 process_instance_id: "proc-min".into(),
                 framework: "solid".into(),
-                engine: "hermes".into(),
-                hermes_engine_digest: "none".into(),
-                bytecode_version: "0".into(),
-                build_profile: "debug".into(),
+                engine: EngineIdentity::SpiderMonkey {
+                    engine_version: "test".into(),
+                    execution_mode: if self.web { "wasm" } else { "native-headless" }.into(),
+                },
+                build_profile: if self.web { "web-wasi-debug" } else { "debug" }.into(),
                 scope_debug_supported: false,
                 source_breakpoints_supported: false,
             }
         }
         fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> { Err("UNSUPPORTED".into()) }
         fn step_or_continue_debugger(&self, _: &str) -> Result<(), String> { Err("UNSUPPORTED".into()) }
+    }
+
+    #[test]
+    fn spidermonkey_web_and_headless_capabilities_follow_the_attached_host() {
+        for web in [true, false] {
+            let (_dir, rt) = make_runtime_with_host(Arc::new(MinimalNoopHost { web }));
+            let read = |method: &str| rt.handle_request(RuntimeRequest {
+                request_id: String::new(),
+                principal_id: "observer".into(),
+                lease_epoch: None,
+                method: method.into(),
+                params: json!({}),
+            })["data"].clone();
+            let status = read("session.status");
+            let inventory = read("session.capabilities");
+            for target in [&status["target"], &inventory] {
+                assert_eq!(target["engine"], "spidermonkey");
+                assert_eq!(target["engine_version"], "test");
+                assert!(target.get("hermes_engine_digest").is_none());
+                assert!(target.get("bytecode_version").is_none());
+            }
+            let platform = if web { "web" } else { std::env::consts::OS };
+            let matrix = read("platform.matrix");
+            let active = &matrix["activeTarget"];
+            assert_eq!(inventory["target_os"], platform);
+            assert_eq!(active["os"], platform);
+            assert_eq!(active["engine"], inventory["engine"]);
+            assert_eq!(active["buildProfile"], inventory["build_profile"]);
+            assert_eq!(active["arch"], if web { "wasm32" } else { std::env::consts::ARCH });
+            assert_eq!(active["l0_l4_tiers"]["L1_typed_intervention"], false);
+            for (field, capability) in [
+                (&active["freshVmReplay"], "fresh_vm_replay"),
+                (&active["sourceReload"], "source_reload"),
+                (&active["l0_l4_tiers"]["L2_eval_hooks_fakes"], "dev_eval"),
+                (&active["l0_l4_tiers"]["L4_paused_frame_eval"], "debugger_eval_in_frame"),
+            ] {
+                let entry = inventory["capabilities"].as_array().unwrap().iter()
+                    .find(|entry| entry["capability"] == capability).unwrap();
+                assert_eq!(*field, false);
+                assert_eq!(*field, entry["supported"]);
+            }
+            let rows = matrix["platforms"].as_array().unwrap();
+            let row = rows.iter().find(|r| r["active"] == true).unwrap();
+            assert_eq!(row["platform"], platform);
+            assert_eq!(row["hostInput"], web);
+            assert_eq!(row["windowCapture"], web);
+            assert_eq!(row["offscreenRender"], if web { json!("canvas_readback") } else { json!(false) });
+        }
     }
 
     #[test]
@@ -6284,7 +6505,7 @@ mod tests {
         let cap_min = Arc::new(LinuxHostBackend::new(dir_min.path().join("app"), perms_min.clone()).unwrap());
         let rt_min = DevRuntimeCore::new(
             SessionState::new("cavetto", "linux-x64", "min", "solid", "debug"),
-            store_min, perms_min, net_min, cap_min, Arc::new(MinimalNoopHost),
+            store_min, perms_min, net_min, cap_min, Arc::new(MinimalNoopHost { web: false }),
         );
         let min_lease = rt_min.handle_request(RuntimeRequest {
             request_id: "min-l".into(),
@@ -6564,9 +6785,10 @@ mod tests {
                     generation_id: "gen-1".into(),
                     process_instance_id: "p-s3".into(),
                     framework: "solid".into(),
-                    engine: "hermes".into(),
-                    hermes_engine_digest: "sha256-test".into(),
-                    bytecode_version: "99".into(),
+                    engine: crate::EngineIdentity::Hermes {
+                        hermes_engine_digest: "sha256-test".into(),
+                        bytecode_version: "99".into(),
+                    },
                     build_profile: "debug".into(),
                     scope_debug_supported: false,
                     source_breakpoints_supported: false,
@@ -7077,6 +7299,7 @@ mod tests {
             }),
         });
         assert_eq!(rel_fail["ok"], false);
+        assert_eq!(rt.session_snapshot().generation_id, "gen-1");
         let status_after_fail = rt.handle_request(RuntimeRequest {
             request_id: "s4-ust2".into(),
             principal_id: "s4-agent".into(),

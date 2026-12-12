@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -72,11 +71,20 @@ fn dir_has_entries(path: &str) -> bool {
 }
 
 fn cmd_exists(bin: &str) -> bool {
-    Command::new("which")
-        .arg(bin)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            let Ok(meta) = fs::metadata(dir.join(bin)) else {
+                return false;
+            };
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                meta.is_file() && meta.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            meta.is_file()
+        })
+    })
 }
 
 fn monotonic_ns_approx() -> u64 {
@@ -84,6 +92,18 @@ fn monotonic_ns_approx() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0)
+}
+
+// A fresh installation starts empty. A malformed or unreadable store must
+// never be overwritten by treating it as a new one.
+fn read_app_map<V: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+) -> Result<BTreeMap<String, V>, String> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("parse app store: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(format!("read app store: {e}")),
+    }
 }
 
 struct LinuxStorageAppProvider {
@@ -136,10 +156,7 @@ impl DomainCapabilityProvider for LinuxStorageAppProvider {
         _picked_path: Option<&str>,
     ) -> Result<Value, String> {
         let store_path = self.app_storage_root.join("kv.json");
-        let mut map: BTreeMap<String, Value> = fs::read_to_string(&store_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut map: BTreeMap<String, Value> = read_app_map(&store_path)?;
         match action {
             "get" => {
                 let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
@@ -149,8 +166,8 @@ impl DomainCapabilityProvider for LinuxStorageAppProvider {
                 let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
                 let val = args.get("value").cloned().unwrap_or(Value::Null);
                 map.insert(key.to_string(), val);
-                fs::write(&store_path, serde_json::to_string_pretty(&map).unwrap())
-                    .map_err(|e| e.to_string())?;
+                let bytes = serde_json::to_vec_pretty(&map).map_err(|e| e.to_string())?;
+                crate::persistence::publish(&store_path, &bytes).map_err(|e| e.to_string())?;
                 Ok(json!({ "ok": true, "key": key }))
             }
             _ => Err(format!("unknown storage.app action '{action}'")),
@@ -279,10 +296,7 @@ impl DomainCapabilityProvider for LinuxCredentialsProvider {
         args: &Value,
         _picked_path: Option<&str>,
     ) -> Result<Value, String> {
-        let mut map: BTreeMap<String, String> = fs::read_to_string(&self.secrets_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut map: BTreeMap<String, String> = read_app_map(&self.secrets_file)?;
         match action {
             "get" => {
                 let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;

@@ -149,6 +149,10 @@ pub struct TransitionSession {
     pub ownership: InteractionOwnership,
     pub preset: SpringPreset,
     pub velocity: [f32; 4],
+    #[serde(default)]
+    pub initial_velocity: [f32; 4],
+    #[serde(default)]
+    pub capture_attempted: bool,
     pub progress: f32,
     pub started_at_us: u64,
     pub updated_at_us: u64,
@@ -658,9 +662,33 @@ impl MotionDomain {
     pub fn update_layout_snapshot(&mut self, snap: LayoutSnapshot) {
         let element_id = snap.element_id.clone();
         self.layout_snapshots.insert(element_id.clone(), snap.clone());
-        // If this element is target of an active SharedElement session, update its target snapshot
         for sess in self.sessions.values_mut() {
-            if sess.target_element_id == element_id && !matches!(sess.status, SessionStatus::Completed | SessionStatus::Evicted) {
+            if sess.status == SessionStatus::PendingCapture {
+                if sess.source_element_id == element_id {
+                    sess.source_snapshot = Some(snap.clone());
+                }
+                if sess.target_element_id == element_id {
+                    sess.target_snapshot = Some(snap.clone());
+                }
+                if let (Some(source), Some(_)) = (&sess.source_snapshot, &sess.target_snapshot) {
+                    sess.status = SessionStatus::Active;
+                    sess.started_at_us = self.clock.now_us;
+                    if let Some(proxy) = &mut sess.proxy {
+                        proxy.bounds = source.rect;
+                    }
+                }
+            } else if sess.target_element_id == element_id
+                && matches!(sess.status, SessionStatus::Active | SessionStatus::Settling | SessionStatus::Interrupting)
+            {
+                if sess.target_snapshot.as_ref().is_some_and(|target| target.rect != snap.rect) {
+                    // Rebase changed geometry at the last visible sample. Reusing the
+                    // original start and elapsed time would jump part way to the new target.
+                    if let (Some(src), Some(proxy)) = (&mut sess.source_snapshot, &sess.proxy) {
+                        src.rect = proxy.bounds;
+                        sess.initial_velocity = sess.velocity;
+                        sess.started_at_us = self.clock.now_us;
+                    }
+                }
                 sess.target_snapshot = Some(snap.clone());
                 sess.updated_at_us = self.clock.now_us;
             }
@@ -669,15 +697,50 @@ impl MotionDomain {
 
     /// H17: Virtualized list / recycle eviction safely cancels dependent tracks/sessions
     pub fn evict_virtualized_element(&mut self, element_id: &str, reason: &str) {
+        self.evict_motion(Some(element_id), reason);
+        self.resolve_frame_channels();
+    }
+
+    /// Missing dependent commands cannot be reconstructed from current track
+    /// descriptors (e.g. a lost pause/seek). Retire this presentation exactly
+    /// once, preserving the Host clock, scroll, input, layout and trace.
+    pub fn cancel_discontinuous_motion(&mut self, reason: String) {
+        self.evict_motion(None, &reason);
+        self.identities.clear();
+        self.tracks.clear();
+        self.groups.clear();
+        self.state_machines.clear();
+        self.sessions.clear();
+        self.resolved_channels.clear();
+        self.capability_reports.clear();
+        self.diagnostics.retain(|d| d.code != "MOTION_SEQUENCE_GAP");
+        self.diagnostics.push(make_diagnostic(
+            "MOTION_SEQUENCE_GAP",
+            DiagnosticSeverity::Warning,
+            String::new(),
+            None,
+            Vec::new(),
+            reason,
+            self.clock.now_us,
+        ));
+    }
+
+    fn evict_motion(&mut self, element_id: Option<&str>, reason: &str) {
         let now_us = self.clock.now_us;
         let is_virtualized_reason =
             reason.contains("virtualized") || reason.contains("scrolled");
-        if is_virtualized_reason {
+        if let Some(element_id) = element_id {
             self.layout_snapshots.remove(element_id);
+            self.identities.remove(element_id);
+            // Completed tracks still contribute their final value. Do not let
+            // that fill override the next occupant of a recycled identity.
+            self.tracks.retain(|_, t| {
+                t.state != TrackState::Completed || t.descriptor.identity.element_id != element_id
+            });
         }
 
         for track in self.tracks.values_mut() {
-            if track.descriptor.identity.element_id == element_id && track.state.is_active() {
+            if track.state.is_active() && element_id.is_none_or(|id| track.descriptor.identity.element_id == id) {
                 track.state = TrackState::Cancelled;
                 self.trace.push(MotionTraceEvent {
                     seq: 0,
@@ -685,21 +748,23 @@ impl MotionDomain {
                     frame_index: self.clock.frame_index,
                     kind: TraceEventKind::TrackCancelled,
                     track_id: Some(track.descriptor.track_id.clone()),
-                    element_id: Some(element_id.to_string()),
+                    element_id: Some(track.descriptor.identity.element_id.clone()),
                     channel: Some(track.descriptor.channel),
                     state: Some(TrackState::Cancelled),
                     value: Some(track.current_value.clone()),
                     velocity: track.current_velocity.clone(),
                     interruption_policy: None,
                     capability: Some(track.capability.clone()),
-                    message: Some(format!("virtualized eviction: {reason}")),
+                    message: Some(format!("eviction: {reason}")),
                 });
             }
         }
 
         for sess in self.sessions.values_mut() {
-            let matches_eviction = sess.target_element_id == element_id
-                || (is_virtualized_reason && sess.source_element_id == element_id);
+            let matches_eviction = element_id.is_none_or(|id| {
+                sess.target_element_id == id || (sess.source_element_id == id
+                    && (is_virtualized_reason || sess.proxy.as_ref().is_some_and(|p| p.kind == ProxyKind::LiveProxy)))
+            });
             if matches_eviction
                 && !matches!(sess.status, SessionStatus::Completed | SessionStatus::Cancelled | SessionStatus::Evicted)
             {
@@ -712,7 +777,7 @@ impl MotionDomain {
                     frame_index: self.clock.frame_index,
                     kind: TraceEventKind::SessionEvicted,
                     track_id: None,
-                    element_id: Some(element_id.to_string()),
+                    element_id: Some(element_id.unwrap_or(&sess.target_element_id).to_string()),
                     channel: None,
                     state: None,
                     value: None,
@@ -723,11 +788,25 @@ impl MotionDomain {
                 });
             }
         }
+    }
 
+    pub fn submit_track(&mut self, desc: MotionTrackDescriptor) -> Result<(), String> {
+        let result = self.stage_track(desc);
+        self.resolve_frame_channels();
+        result
+    }
+
+    /// Consecutive submissions are part of a single committed Scene. Preserve
+    /// retarget order and per-track diagnostics, but mix only the visible state.
+    pub fn submit_tracks(&mut self, tracks: impl IntoIterator<Item = MotionTrackDescriptor>) {
+        for track in tracks {
+            // Unsupported channels and invalid paths report diagnostics in stage_track.
+            let _ = self.stage_track(track);
+        }
         self.resolve_frame_channels();
     }
 
-    pub fn submit_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), String> {
+    fn stage_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), String> {
         let now_us = self.clock.now_us;
         self.identities
             .entry(desc.identity.element_id.clone())
@@ -819,20 +898,8 @@ impl MotionDomain {
             }
         }
 
-        // Check existing active track on same (element_id, channel) for interruption/retargeting (H10)
-        // Note: only intercept if Replace track exists or same track_id is retargeted; if two DISTINCT
-        // track_ids with CompositionRule::Replace are meant to run together, wait:
-        // If same track_id -> retarget with InterruptionPolicy; if DIFFERENT track_id and
-        // interruption == RetargetPreserveVelocity on active track -> preserve C0+C1 velocity unless
-        // caller explicitly allows concurrent replace conflict? Let's check:
-        // H10 retargets either the same track_id OR a new Replace track on same element+channel with matching track_id or same track_id retarget.
-        // Wait: How does H11 conflict test create conflict vs H10 retarget?
-        // In PropertyMixer: if two *distinct* Replace track_ids are active simultaneously on same element+channel with same priority -> conflict!
-        // Whereas retargeting the *same* `track_id` (or calling retarget) interrupts the previous track seamlessly preserving position & velocity!
-        // What if two different track_ids with DIFFERENT `track_id` target the same channel with Replace? Let's handle:
-        // - If `tracks.contains_key(&desc.track_id)` -> Retarget / interrupt cleanly preserving C0 + C1!
-        // - If another active Replace track exists with different `track_id` and `desc.interruption == InterruptionPolicy::Cancel` -> cancel old track.
-        // - Otherwise, both remain active in `tracks` so `PropertyMixer` detects `MOTION_PROPERTY_CONFLICT` (`H11`) unless one has `CompositionRule::Additive` or higher priority!
+        // A shared track id only transfers state between compatible channels.
+        // Concurrent distinct tracks are resolved by the PropertyMixer (H11).
         let mut inherited_from: Option<MotionValue> = None;
         let mut inherited_vel: Vec<f32> = desc.initial_velocity.clone();
         let mut prev_interrupts = 0u32;
@@ -840,23 +907,26 @@ impl MotionDomain {
         if let Some(prev) = self.tracks.get_mut(&desc.track_id) {
             if prev.state.is_active() {
                 prev.state = TrackState::Interrupted;
-                prev.interruption_count += 1;
-                prev_interrupts = prev.interruption_count;
-
-                match desc.interruption {
-                    InterruptionPolicy::RetargetPreserveVelocity
-                    | InterruptionPolicy::BlendAdditive
-                    | InterruptionPolicy::CrossFade => {
-                        inherited_from = Some(prev.current_value.clone());
-                        inherited_vel = prev.current_velocity.clone();
-                    }
-                    InterruptionPolicy::Snap => {
-                        inherited_from = Some(desc.to.clone());
-                        inherited_vel = vec![0.0; prev.current_velocity.len()];
-                    }
-                    InterruptionPolicy::Cancel => {
-                        inherited_from = Some(prev.current_value.clone());
-                        inherited_vel = vec![0.0; prev.current_velocity.len()];
+                let compatible = prev.descriptor.identity == desc.identity
+                    && prev.descriptor.channel == desc.channel
+                    && std::mem::discriminant(&prev.current_value) == std::mem::discriminant(&desc.from);
+                if compatible {
+                    prev_interrupts = prev.interruption_count.saturating_add(1);
+                    match desc.interruption {
+                        InterruptionPolicy::RetargetPreserveVelocity
+                        | InterruptionPolicy::BlendAdditive
+                        | InterruptionPolicy::CrossFade => {
+                            inherited_from = Some(prev.current_value.clone());
+                            inherited_vel = prev.current_velocity.clone();
+                        }
+                        InterruptionPolicy::Snap => {
+                            inherited_from = Some(desc.to.clone());
+                            inherited_vel = vec![0.0; prev.current_velocity.len()];
+                        }
+                        InterruptionPolicy::Cancel => {
+                            inherited_from = Some(prev.current_value.clone());
+                            inherited_vel = vec![0.0; prev.current_velocity.len()];
+                        }
                     }
                 }
 
@@ -873,10 +943,7 @@ impl MotionDomain {
                     velocity: prev.current_velocity.clone(),
                     interruption_policy: Some(desc.interruption),
                     capability: Some(capability.clone()),
-                    message: Some(format!(
-                        "retargeted '{}' preserving position & velocity",
-                        desc.track_id
-                    )),
+                    message: Some(format!("replaced '{}' (compatible: {compatible})", desc.track_id)),
                 });
             }
         } else if desc.interruption == InterruptionPolicy::Cancel {
@@ -961,15 +1028,23 @@ impl MotionDomain {
             message: None,
         });
 
-        self.resolve_frame_channels();
         Ok(())
     }
 
     pub fn control_track(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), String> {
+        self.stage_control(track_id, op)?;
+        self.resolve_frame_channels();
+        Ok(())
+    }
+
+    fn stage_control(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), String> {
         let now_us = self.clock.now_us;
         let Some(track) = self.tracks.get_mut(track_id) else {
             return Err(format!("unknown track_id '{track_id}'"));
         };
+        if track.state.is_terminal() {
+            return Ok(());
+        }
         match op {
             TrackControlOp::Pause => {
                 if matches!(track.state, TrackState::Running | TrackState::Pending) {
@@ -1030,7 +1105,6 @@ impl MotionDomain {
                 }
             }
         }
-        self.resolve_frame_channels();
         Ok(())
     }
 
@@ -1083,8 +1157,22 @@ impl MotionDomain {
         self.capability_reports
             .insert(shared_id.clone(), cap.clone());
 
-        let source_snapshot = self.layout_snapshots.get(&source_element_id).cloned();
+        let mut source_snapshot = self.layout_snapshots.get(&source_element_id).cloned();
         let target_snapshot = self.layout_snapshots.get(&target_element_id).cloned();
+        let mut initial_velocity = [0.0; 4];
+        if let Some(previous) = self.sessions.get(&session_id) {
+            let same_pair = (previous.source_element_id == source_element_id
+                && previous.target_element_id == target_element_id)
+                || (previous.source_element_id == target_element_id
+                    && previous.target_element_id == source_element_id);
+            if same_pair && previous.shared_id == shared_id && previous.status == SessionStatus::Active {
+                if let (Some(src), Some(proxy)) = (&mut source_snapshot, &previous.proxy) {
+                    src.rect = proxy.bounds;
+                    initial_velocity = previous.velocity;
+                }
+            }
+        }
+        let pending = source_snapshot.is_none() || target_snapshot.is_none();
 
         let initial_bounds = source_snapshot
             .as_ref()
@@ -1130,12 +1218,16 @@ impl MotionDomain {
             proxy: Some(proxy),
             status: if is_unsupported {
                 SessionStatus::Cancelled
+            } else if pending {
+                SessionStatus::PendingCapture
             } else {
                 SessionStatus::Active
             },
             ownership: InteractionOwnership::SharedScene,
             preset,
-            velocity: [0.0; 4],
+            velocity: initial_velocity,
+            initial_velocity,
+            capture_attempted: false,
             progress: 0.0,
             started_at_us: now_us,
             updated_at_us: now_us,
@@ -1191,6 +1283,13 @@ impl MotionDomain {
     }
 
     pub fn tick_to_us(&mut self, host_now_us: u64) -> PresentationSnapshot {
+        self.sample_to_us(host_now_us);
+        self.presentation_snapshot()
+    }
+
+    /// The renderer already reads the domain and needs no copy of every
+    /// resolved channel, capability report and proxy at each handoff.
+    pub fn sample_to_us(&mut self, host_now_us: u64) {
         let prev = self.clock.now_us;
         let next = if host_now_us > prev {
             self.clock.sync_live_us(host_now_us)
@@ -1199,7 +1298,6 @@ impl MotionDomain {
         };
         let dt_ms = (next.saturating_sub(prev) as f64 / 1000.0).min(100.0);
         self.step_at_clock(dt_ms);
-        self.presentation_snapshot()
     }
 
     fn step_at_clock(&mut self, dt_ms: f64) {
@@ -1212,6 +1310,11 @@ impl MotionDomain {
             let Some(track) = self.tracks.get_mut(&tid) else {
                 continue;
             };
+            if reduce_motion.enabled && track.state.is_active() && track.descriptor.channel.is_spatial() {
+                track.downgraded_by_reduce_motion = true;
+                let _ = self.stage_control(&tid, TrackControlOp::Finish);
+                continue;
+            }
             if track.state == TrackState::Paused || !track.state.is_active() {
                 continue;
             }
@@ -1372,6 +1475,33 @@ impl MotionDomain {
             let Some(sess) = self.sessions.get_mut(&sid) else {
                 continue;
             };
+            if sess.status == SessionStatus::PendingCapture {
+                if sess.capture_attempted {
+                    // One layout opportunity. An absent participant must not keep
+                    // a Surface animating indefinitely or revive on a late update.
+                    sess.status = SessionStatus::Evicted;
+                    sess.eviction_reason = Some("missing participant layout".into());
+                    sess.updated_at_us = now_us;
+                    sess.proxy = None;
+                    self.trace.push(MotionTraceEvent {
+                        seq: 0,
+                        timestamp_us: now_us,
+                        frame_index: frame_idx,
+                        kind: TraceEventKind::SessionEvicted,
+                        track_id: None,
+                        element_id: Some(sess.target_element_id.clone()),
+                        channel: None,
+                        state: None,
+                        value: None,
+                        velocity: Vec::new(),
+                        interruption_policy: None,
+                        capability: None,
+                        message: Some(format!("missing layout for session '{}'", sess.session_id)),
+                    });
+                }
+                sess.capture_attempted = true;
+                continue;
+            }
             if !matches!(sess.status, SessionStatus::Active | SessionStatus::Interrupting | SessionStatus::Settling) {
                 continue;
             }
@@ -1382,7 +1512,11 @@ impl MotionDomain {
             let dt_s = ((now_us.saturating_sub(sess.started_at_us)) as f32 / 1_000_000.0).max(0.0);
             let s0 = [src.rect.x, src.rect.y, src.rect.width, src.rect.height];
             let s1 = [dst.rect.x, dst.rect.y, dst.rect.width, dst.rect.height];
-            let (pos, vel, settled) = step_vector_spring(phys, &s0, &[0.0; 4], &s1, dt_s, 0.25);
+            let (pos, vel, settled) = if reduce_motion.enabled {
+                (s1.to_vec(), vec![0.0; 4], true)
+            } else {
+                step_vector_spring(phys, &s0, &sess.initial_velocity, &s1, dt_s, 0.25)
+            };
             let rect = RectValue {
                 x: pos[0],
                 y: pos[1],
@@ -1390,12 +1524,14 @@ impl MotionDomain {
                 height: pos[3].max(0.0),
             };
             sess.velocity = [vel[0], vel[1], vel[2], vel[3]];
-            let dist = ((s1[0] - s0[0]).abs() + (s1[1] - s0[1]).abs()).max(1.0);
-            let cur_dist = (pos[0] - s0[0]).abs() + (pos[1] - s0[1]).abs();
+            // Size-only changes move edges too. Project the entire bounds
+            // vector so overshoot and reversal have the correct sign.
+            let delta = (0..4).map(|i| (s1[i] - s0[i]).powi(2)).sum::<f32>();
+            let along = (0..4).map(|i| (pos[i] - s0[i]) * (s1[i] - s0[i])).sum::<f32>();
             sess.progress = if settled {
                 1.0
             } else {
-                (cur_dist / dist).clamp(0.0, 1.0)
+                (along / delta.max(f32::EPSILON)).clamp(0.0, 1.0)
             };
             if let Some(ref mut proxy) = sess.proxy {
                 proxy.bounds = rect;
@@ -1488,6 +1624,19 @@ impl MotionDomain {
                 },
             );
         }
+    }
+
+    /// Work which can progress with time. Paused and externally driven tracks
+    /// retain state but must not keep an idle window drawing.
+    pub fn needs_frame(&self) -> bool {
+        self.tracks.values().any(|t| {
+            matches!(t.state, TrackState::Running | TrackState::Pending)
+                && !matches!(t.descriptor.driver, DriverKind::GestureDriven { .. } | DriverKind::ExternalValue)
+        }) || self.sessions.values().any(|s| {
+            matches!(s.status, SessionStatus::Active | SessionStatus::Interrupting | SessionStatus::Settling)
+        }) || self.scroll_coordinator.scrolls.values().any(|s| {
+            !matches!(s.phase, ScrollPhase::Idle | ScrollPhase::Dragging)
+        })
     }
 
     pub fn active_count(&self) -> usize {

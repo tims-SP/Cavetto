@@ -6,6 +6,10 @@ Start with [AGENTS.md](../AGENTS.md) for project direction and [Development work
 
 [Cavetto 架构流程与迭代指南](ARCHITECTURE_MAP.zh-CN.md) · [PR #1–48 核查记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) — Mermaid flows and review snapshot (中文).
 
+For SpiderMonkey development start with [the Foundation workflow](product/features/FTR-ECO-003-article-save.md), [signed releases](product/features/FTR-ECO-004-signed-install.md) and [build and verification instructions](CORE_VERIFICATION.zh-CN.md).
+
+For the Linux application workflow start with [Desktop workspace](product/features/FTR-ECO-002-desktop-workspace.md), [Reading desk](product/features/FTR-ECO-001-reading-desk.md) and [Core package and execution behavior](../crates/cavetto-core/README.md). For local measurements see [Host responsiveness](RESPONSIVENESS_IMPLEMENTATION.md) and the [benchmark index](../benchmarks/README.md).
+
 ## Project Identity & Naming (Normative)
 
 - [Cavetto Project Naming and Clean-Break Rename Plan](PROJECT_NAMING_AND_REBRANDING_PLAN.md) — canonical product vocabulary, Cavetto-owned identifier rules, crate/package/platform/CI/documentation rename map, upstream GPUI allowlist, and rename acceptance criteria. Read this before adding or renaming project-owned identifiers.

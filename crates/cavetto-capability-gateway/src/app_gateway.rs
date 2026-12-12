@@ -1,0 +1,289 @@
+//! Installation-scoped Linux host capabilities. Core selects a private, trusted
+//! directory and a fresh generation before handing an app its invocation path.
+//! Only the Host may grant, revoke, or supply OS policy and native resources.
+
+use crate::{CapabilityBackend, DynamicPermissionEngine, GrantScope, LinuxHostBackend};
+use cavetto_evidence_store::ExecutionContext;
+use parking_lot::{Mutex, MutexGuard};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::path::Path;
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub struct AppGateway {
+    ctx: ExecutionContext,
+    permissions: Arc<DynamicPermissionEngine>,
+    backend: LinuxHostBackend,
+    state: Mutex<State>,
+}
+
+struct InstallationLock(File);
+
+impl Drop for InstallationLock {
+    fn drop(&mut self) {
+        // A concurrent fork may briefly retain the descriptor after close.
+        let _ = self.0.unlock();
+    }
+}
+
+struct State {
+    resources: BTreeMap<String, BTreeMap<String, Box<dyn Send>>>,
+    os_denied: BTreeSet<String>,
+    // Release the installation lock only after dropping its resources.
+    installation: Option<InstallationLock>,
+}
+
+impl AppGateway {
+    pub fn open(root: &Path, generation: &str) -> Result<Self, String> {
+        Self::open_scoped(root, "default", generation)
+    }
+
+    /// Retain the application's data on reinstall while replacing its authority.
+    /// The installation identifier is Host metadata and never part of a path.
+    pub fn open_scoped(root: &Path, installation: &str, generation: &str) -> Result<Self, String> {
+        if installation.trim().is_empty() {
+            return Err("missing installation identity".into());
+        }
+        if generation.trim().is_empty() {
+            return Err("missing app generation".into());
+        }
+        fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join("gateway.lock"))
+            .map_err(|e| e.to_string())?;
+        lock.try_lock()
+            .map_err(|e| format!("cannot acquire application installation: {e}"))?;
+        let lock = InstallationLock(lock);
+        let owner = root.join("grant-owner");
+        let grants = root.join("grants.json");
+        if !owner.try_exists().map_err(|e| e.to_string())?
+            || fs::read_to_string(&owner).map_err(|e| e.to_string())? != installation
+        {
+            // Remove stale authority before binding the new identity. A failed
+            // write can lose grants but cannot assign them to another install.
+            for stale in [&grants, &DynamicPermissionEngine::revocation_path(&grants)] {
+                if stale.try_exists().map_err(|e| e.to_string())? {
+                    fs::remove_file(stale).map_err(|e| e.to_string())?;
+                }
+            }
+            crate::persistence::sync_parent(&owner).map_err(|e| e.to_string())?;
+            crate::persistence::publish(&owner, installation.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        let permissions = Arc::new(DynamicPermissionEngine::new(Some(grants), None)?);
+        let backend = LinuxHostBackend::new(root.join("storage"), permissions.clone())?;
+        Ok(Self {
+            ctx: ExecutionContext {
+                runtime_process_instance_id: std::process::id().to_string(),
+                session_id: Uuid::new_v4().to_string(),
+                generation_id: generation.to_owned(),
+                operation_id: None,
+                scenario_run_id: None,
+                trace_id: Uuid::new_v4().to_string(),
+                current_span_id: None,
+            },
+            permissions,
+            backend,
+            state: Mutex::new(State {
+                resources: BTreeMap::new(),
+                os_denied: BTreeSet::new(),
+                installation: Some(lock),
+            }),
+        })
+    }
+
+    fn active(&self, generation: &str) -> Result<MutexGuard<'_, State>, String> {
+        let state = self.state.lock();
+        if self.ctx.generation_id != generation || state.installation.is_none() {
+            return Err("stale app generation".into());
+        }
+        Ok(state)
+    }
+
+    fn admitted(
+        &self,
+        generation: &str,
+        capability: &str,
+    ) -> Result<MutexGuard<'_, State>, String> {
+        let state = self.active(generation)?;
+        if state.os_denied.contains(capability) {
+            return Err(format!("OS policy denies '{capability}'"));
+        }
+        Ok(state)
+    }
+
+    /// The guard serializes authorization, read/modify/write and teardown.
+    pub fn invoke(
+        &self,
+        generation: &str,
+        capability: &str,
+        action: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let _state = self.admitted(generation, capability)?;
+        // Only a trusted portal result may convey picker consent.
+        if args.get("picked_path").is_some() {
+            return Err("app cannot provide an OS picker result".into());
+        }
+        self.backend.invoke(&self.ctx, capability, action, args)
+    }
+
+    /// Confirm a single Host-supplied selection. This does not open a file
+    /// or grant future access to arbitrary paths supplied by the app.
+    pub fn picked_file(&self, generation: &str, path: &Path) -> Result<(), String> {
+        let _state = self.admitted(generation, "file.picker")?;
+        let path = path
+            .to_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("invalid picker path")?;
+        let result = self.backend.invoke(
+            &self.ctx,
+            "file.picker",
+            "select",
+            &serde_json::json!({"picked_path": path}),
+        )?;
+        if result.get("selected").and_then(Value::as_str) != Some(path) {
+            return Err("file picker result does not match the selection".into());
+        }
+        Ok(())
+    }
+
+    pub fn grant(
+        &self,
+        generation: &str,
+        capability: &str,
+        scope: GrantScope,
+    ) -> Result<(), String> {
+        let _state = self.admitted(generation, capability)?;
+        if matches!(
+            scope,
+            GrantScope::UserPickedPath { .. } | GrantScope::HostLocked { .. }
+        ) {
+            return Err("this invocation path has no trusted picker or network scope".into());
+        }
+        self.permissions.grant(&self.ctx, capability, scope)
+    }
+
+    /// A valid request always denies access and drops resources in memory.
+    /// On storage failure retry before admitting another generation. Recovery
+    /// can finish a staged revocation but cannot infer an unwritten decision.
+    pub fn revoke(&self, generation: &str, capability: &str) -> Result<(), String> {
+        self.invalidate(self.active(generation)?, capability, false)
+    }
+
+    /// Host must supply applicable OS restrictions before admitting app work.
+    /// Lifting a restriction does not reinstate a revoked dynamic grant.
+    pub fn set_os_denied(
+        &self,
+        generation: &str,
+        capability: &str,
+        denied: bool,
+    ) -> Result<(), String> {
+        let mut state = self.active(generation)?;
+        if denied {
+            state.os_denied.insert(capability.to_owned());
+            self.invalidate(state, capability, true)
+        } else {
+            state.os_denied.remove(capability);
+            Ok(())
+        }
+    }
+
+    fn invalidate(
+        &self,
+        mut state: MutexGuard<'_, State>,
+        capability: &str,
+        os: bool,
+    ) -> Result<(), String> {
+        let result =
+            self.permissions
+                .deny_or_revoke(&self.ctx, capability, os, "app gateway revocation");
+        let retired = state.resources.remove(capability);
+        if let Some(released) = &retired {
+            for id in released.keys() {
+                self.permissions.forget_handle(id);
+            }
+        }
+        // Provider destructors can call back into the Host. Drop outside the
+        // lock, even when the persistent grant store could not be updated.
+        drop(state);
+        drop(retired);
+        result
+    }
+
+    /// Transfer exclusive ownership of an RAII resource to this generation.
+    /// Rejected resources are also dropped. Only an opaque ID crosses to the app.
+    pub fn own_handle<T: Send + 'static>(
+        &self,
+        generation: &str,
+        capability: &str,
+        kind: &str,
+        resource: T,
+    ) -> Result<String, String> {
+        let mut state = self.admitted(generation, capability)?;
+        if state.resources.values().map(BTreeMap::len).sum::<usize>() >= 256 {
+            return Err("application handle budget exhausted".into());
+        }
+        let decision = self
+            .permissions
+            .evaluate(&self.ctx, capability, None, None, false);
+        if !decision.allowed {
+            return Err(decision.reason);
+        }
+        let id = self
+            .permissions
+            .register_handle(capability, generation, kind)?;
+        state
+            .resources
+            .entry(capability.to_owned())
+            .or_default()
+            .insert(id.clone(), Box::new(resource));
+        Ok(id)
+    }
+
+    /// Normal release is independent of permission withdrawal. A destructor
+    /// may re-enter the host, so never hold state while running it.
+    pub fn release_handle(&self, generation: &str, id: &str) -> Result<bool, String> {
+        let mut state = self.active(generation)?;
+        let Some(resource) = state
+            .resources
+            .values_mut()
+            .find_map(|entries| entries.remove(id))
+        else {
+            return Ok(false);
+        };
+        self.permissions.forget_handle(id);
+        drop(state);
+        drop(resource);
+        Ok(true)
+    }
+
+    pub fn is_handle_active(&self, generation: &str, id: &str) -> bool {
+        self.active(generation).is_ok_and(|state| {
+            state
+                .resources
+                .values()
+                .any(|resources| resources.contains_key(id))
+                && self.permissions.is_handle_active(id)
+        })
+    }
+
+    pub fn shutdown(&self) {
+        let mut state = self.state.lock();
+        let Some(installation) = state.installation.take() else {
+            return;
+        };
+        self.permissions
+            .teardown_generation(&self.ctx.generation_id);
+        let retired = std::mem::take(&mut state.resources);
+        drop(state);
+        drop(retired);
+        drop(installation);
+    }
+}

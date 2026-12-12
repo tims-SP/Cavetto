@@ -1,6 +1,6 @@
-# FTR-ECO-002 — Install and restore a signed Foundation release
+# FTR-ECO-004 — Install and restore a signed Foundation release
 
-This is the first-party deployment path for [the article workflow](FTR-ECO-001-article-save.md). It covers a coordinated update of Shell, Reader, Board and Files. The local operator controls the Host, verification key and installation directory. Each of the four logical applications still has its own source digest and runtime instance.
+This is the first-party deployment path for [the article workflow](FTR-ECO-003-article-save.md). It covers a coordinated update of Shell, Reader, Board and Files. The local operator controls the Host, verification key and installation directory. Each of the four logical applications still has its own source digest and runtime instance.
 
 ## Trust and compatibility
 

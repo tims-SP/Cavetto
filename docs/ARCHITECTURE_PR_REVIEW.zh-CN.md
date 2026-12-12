@@ -2,6 +2,14 @@
 
 > 以下为 [#49](https://github.com/tims-SP/Cavetto/pull/49) 对应的历史评审。以 #48 为主线实现的代码、运行方式和逐项验收进度见[本体运行与验收](CORE_VERIFICATION.zh-CN.md)。
 
+## 后续 PR 与主干集成
+
+2026-12-12 UTC 复核 #1–50。42 个已合并，5 个关闭未合并，#44、#45、#48 仍开放。以下原始审查保留提交时状态。
+
+- [#49](https://github.com/tims-SP/Cavetto/pull/49) 合入本索引和架构流程图。随后主干合入 [#46](https://github.com/tims-SP/Cavetto/pull/46) 的 SpiderMonkey 迁移计划与独立探针。
+- [#50](https://github.com/tims-SP/Cavetto/pull/50) 合入 `d7c7994`，包括 Dev CLI 引擎身份、文件求值、源代码更新前检查、Web 桥轮询和 Linux 无窗口探针。本体继续沿用 #48 的代次与应用边界。
+- [`662f363`](https://github.com/tims-SP/Cavetto/commit/662f363f8fb4d523d141d201b8008d5411a5272b) 另行合入 Rust Core、六个桌面应用和 Host 响应性改动。它没有独立的 PR 编号。新旧提交的[验证范围和下载入口](CORE_ACTIONS.zh-CN.md)按执行版本区分。
+
 **核查快照**　2026-12-12 UTC · [main 09101cb](https://github.com/tims-SP/Cavetto/commit/09101cb373805296a5c1703001e9eceed81394f0) · PR #1–48。主干有 620 条可达提交、394 个跟踪文件。[与上一提交 caa65ac 对比](https://github.com/tims-SP/Cavetto/compare/caa65ac486a665d41239f23844fe1918a46da97d...09101cb373805296a5c1703001e9eceed81394f0) 仅新增架构可演进原则，未修改业务代码。本文的验证范围是仓库结构、变更、文档和协议，未重跑六平台运行或硬件性能测试。
 
 [返回架构流程与迭代指南](ARCHITECTURE_MAP.zh-CN.md) · [完整 PR 索引](#完整-pr-索引)

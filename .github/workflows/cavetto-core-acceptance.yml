@@ -106,12 +106,12 @@ jobs:
         if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: |
           cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host --no-default-features --features spidermonkey
-          cargo test --locked -p cavetto-install -p cavetto-foundation -p cavetto-scene-mutation
-          cargo run --locked -p cavetto-foundation --example library
+          cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-foundation -p cavetto-core -p cavetto-scene-mutation
+          cargo run --locked -p cavetto-foundation-host --example library
           cargo test --locked -p cavetto-dev-host --lib --no-default-features --features spidermonkey sm_host
-          cargo test --locked --manifest-path crates/cavetto-core/Cargo.toml --all-features
-          cargo build --locked --manifest-path crates/cavetto-core/Cargo.toml --example debugger
-          python crates/cavetto-core/tests/debugger.py
+          cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --all-features
+          cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example debugger
+          python crates/cavetto-spidermonkey/tests/debugger.py
       - name: Desktop GPUI interaction and signed upgrade recovery
         if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: |
@@ -216,8 +216,22 @@ jobs:
           adb shell wm dismiss-keyguard
           python tools/e2e/run-android-e2e.py --engine spidermonkey --framework foundation --abi x86_64 --profile debug \
             --android-system --apk platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk --out-dir target/reports/android
+      - name: Linux native workspace and isolated operating system inputs
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends mpv ffmpeg
+          cargo build --locked -p cavetto-desktop
+          cargo test --locked -p cavetto-desktop
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          python -B apps/desktop/tests/workspace.py target/debug/cavetto-desktop --capture target/reports/workspace.png
+          for flow in home inspect_desktop files libraries video; do
+            python -B "apps/desktop/tests/$flow.py" target/debug/cavetto-desktop
+          done
       - name: Package the accepted development build
-        run: python tools/package_core.py "${{ matrix.target }}"
+        run: |
+          options=()
+          if [[ "$TARGET_NAME" == linux ]]; then options+=(--with-workspace); fi
+          python tools/package_core.py "$TARGET_NAME" "${options[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: development-${{ matrix.target }}-${{ github.sha }}

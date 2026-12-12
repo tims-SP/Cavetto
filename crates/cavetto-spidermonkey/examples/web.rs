@@ -2,7 +2,7 @@
 //! Only complete turns are forwarded to the GPUI Host, in commit order.
 #[cfg(target_os = "wasi")]
 fn main() -> Result<(), String> {
-    use cavetto_core::{run_worker, Bundle};
+    use cavetto_spidermonkey::{run_worker, Bundle};
     use std::io::{self, BufRead, Write};
     #[derive(serde::Deserialize)]
     struct Boot {

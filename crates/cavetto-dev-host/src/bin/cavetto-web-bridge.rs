@@ -102,6 +102,7 @@ struct SharedWebState {
     telemetry_count: u64,
     host_input_seq: u64,
     started_at: Instant,
+    last_browser_poll: Option<Instant>,
     pending_cmds: VecDeque<BridgeCmd>,
     cmd_results: BTreeMap<String, BridgeCmdResult>,
     browser_reports: Value,
@@ -131,6 +132,7 @@ impl Default for SharedWebState {
             telemetry_count: 0,
             host_input_seq: 0,
             started_at: Instant::now(),
+            last_browser_poll: None,
             pending_cmds: VecDeque::new(),
             cmd_results: BTreeMap::new(),
             browser_reports: Value::Null,
@@ -574,15 +576,27 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn target_descriptor(&self) -> DebugTargetDescriptor {
-        let gen = self.shared.0.lock().generation;
+        let state = self.shared.0.lock();
+        let gen = state.generation;
         DebugTargetDescriptor {
             session_id: self.session_id.clone(),
             generation_id: format!("gen-{gen}"),
             process_instance_id: self.process_id.clone(),
             framework: self.framework.clone(),
-            engine: if SPIDERMONKEY { "spidermonkey" } else { "hermes" }.into(),
-            hermes_engine_digest: if SPIDERMONKEY { "" } else { "hermes-wasm-d412d3bd" }.into(),
-            bytecode_version: if SPIDERMONKEY { "" } else { "99" }.into(),
+            engine: if SPIDERMONKEY {
+                // The browser reports the running WASI engine. The native
+                // bridge cannot infer its version before the Worker boots.
+                cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+                    engine_version: state.browser_reports["spiderMonkeyProof"]["engine"]
+                        .as_str().unwrap_or_default().into(),
+                    execution_mode: "web-wasi-worker".into(),
+                }
+            } else {
+                cavetto_dev_runtime::EngineIdentity::Hermes {
+                    hermes_engine_digest: "hermes-wasm-d412d3bd".into(),
+                    bytecode_version: "99".into(),
+                }
+            },
             build_profile: self.build_profile.clone(),
             scope_debug_supported: self.hermes_debug_available,
             source_breakpoints_supported: self.hermes_debug_available,
@@ -595,6 +609,7 @@ impl HostDriver for WebProxyHostDriver {
             "frame_seq": g.frame_seq,
             "generation": g.generation,
             "hermes_debug_available": self.hermes_debug_available,
+            "browser_connected": g.last_browser_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
             "t4_gpu_present_latency_ms": Value::Null
         })
     }
@@ -777,6 +792,17 @@ impl HostDriver for WebProxyHostDriver {
         Ok(())
     }
 
+    fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
+        cavetto_dev_runtime::LiveHostCapabilities {
+            interactive: true,
+            eval: !SPIDERMONKEY,
+            source_reload: false,
+            provider_edit: !SPIDERMONKEY,
+            store_dispatch: !SPIDERMONKEY,
+            replay: !SPIDERMONKEY,
+        }
+    }
+
     fn hmr_supported(&self) -> bool {
         !SPIDERMONKEY
     }
@@ -846,10 +872,6 @@ impl HostDriver for WebProxyHostDriver {
     fn poll_recording_events(&self) -> Vec<Value> {
         let mut g = self.shared.0.lock();
         g.recording_events.drain(..).collect()
-    }
-
-    fn replay_supported(&self) -> bool {
-        !cfg!(feature = "spidermonkey")
     }
 
     #[cfg(not(feature = "spidermonkey"))]
@@ -1296,6 +1318,7 @@ async fn handle_web_conn(
     if method == "GET" && path_only == "/bridge/poll" {
         let cmd = {
             let mut g = shared.0.lock();
+            g.last_browser_poll = Some(Instant::now());
             g.pending_cmds.pop_front()
         };
         let payload = serde_json::to_vec(&json!({ "command": cmd })).unwrap();
@@ -1820,6 +1843,7 @@ async fn main() {
 
     let ready_desc = RuntimeReadyDescriptor::from_session(
         &rt_core.session_snapshot(),
+        rt_core.engine_name(),
         &rpc_endpoint,
         Some(web_url.clone()),
         args.tls,

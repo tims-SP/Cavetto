@@ -2,7 +2,7 @@
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = spec_from_file_location("uikit_suite", Path(__file__).resolve().parents[1] / "e2e/run-uikit-cli-suite.py")
 suite = module_from_spec(spec)
@@ -31,6 +31,21 @@ class ViewportTest(unittest.TestCase):
     def test_vertical_scroll_cannot_fix_horizontal_clipping(self):
         with self.assertRaisesRegex(AssertionError, "horizontal"):
             suite.scroll_to_reveal(self.viewport, dict(self.slider, x=1260))
+
+    def test_restore_reads_the_moving_content_not_the_scroll_border(self):
+        # A -665 request moved the content only 500 logical points. The
+        # scroll control itself stayed at y=144 throughout the operation.
+        panel = "showcase-base-panel"
+        before = {"y": -352}
+        bounds = Mock(return_value=before)
+        scroll = Mock(return_value={"y": 148})
+        suite.restore_panel_scroll(panel, 148, bounds, scroll)
+        bounds.assert_called_once_with(panel)
+        scroll.assert_called_once_with(501, panel, before)
+
+    def test_incomplete_scroll_restoration_blocks_panel_change(self):
+        with self.assertRaises(AssertionError):
+            suite.restore_panel_scroll("panel", 148, lambda _: {"y": -352}, lambda *_: {"y": 80})
 
 
 class KeyboardTest(unittest.TestCase):

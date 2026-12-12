@@ -30,3 +30,19 @@ excludes JS propagation, JSI host invocation, GPU rendering and presentation.
 Workloads emit different operation counts and are **not an equal-operations
 framework performance comparison**. On this runner, Svelte P50 was 219279 µs
 (53095 operations) and Solid P50 was 326665 µs (47017 operations).
+
+## Motion on a native GPUI window
+
+[Motion Host evidence](results/motion-host/README.md) records B4 and T5.6 on
+one Linux machine. The runner captures actual browser frame commands and
+plays them through Scene, Motion and GPUI paint. It records X11 clicks, command
+gaps and diagnostic trace evictions separately. The six-platform CI baseline
+keeps its original revision and measurement scope.
+
+## Multi-application desktop and renderer diagnostics
+
+- [Panel cost](panel-cost/README.md) compares one placement with twenty across eight Core identities and checks suspension, release and input routing.
+- [Concurrent surface effects](surface-effects/README.md) compares plain, blurred and blended animated roots with pixel and X11 routing checks.
+- [Host responsiveness](../docs/RESPONSIVENESS_IMPLEMENTATION.md) documents publication costs, worker stalls, scrolling, image decoding, input and animation recovery across IR01–IR20.
+
+These are local diagnostics. Compare only measurements from equivalent stages, profiles and workloads.

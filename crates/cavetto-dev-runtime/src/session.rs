@@ -207,6 +207,8 @@ pub struct RuntimeReadyDescriptor {
     pub target_environment_id: String,
     pub app_id: String,
     pub generation_id: String,
+    #[serde(default)]
+    pub engine: String,
     pub framework: String,
     pub build_profile: String,
     pub tls: bool,
@@ -217,6 +219,7 @@ pub struct RuntimeReadyDescriptor {
 impl RuntimeReadyDescriptor {
     pub fn from_session(
         session: &SessionState,
+        engine: &str,
         rpc_endpoint: impl Into<String>,
         preview_url: Option<String>,
         tls: bool,
@@ -230,6 +233,7 @@ impl RuntimeReadyDescriptor {
             target_environment_id: session.target_environment_id.clone(),
             app_id: session.app_id.clone(),
             generation_id: session.generation_id.clone(),
+            engine: engine.to_string(),
             framework: session.framework.clone(),
             build_profile: session.build_profile.clone(),
             tls,
@@ -319,7 +323,7 @@ mod ready_tests {
         let dir = tempfile::TempDir::new().unwrap();
         let mut s = SessionState::new("cavetto", "web-wasm32", "dist/uikit.js", "solid", "debug");
         s.preview_url = Some("http://127.0.0.1:41000/".into());
-        let desc = RuntimeReadyDescriptor::from_session(&s, "http://127.0.0.1:41001", s.preview_url.clone(), false);
+        let desc = RuntimeReadyDescriptor::from_session(&s, "hermes", "http://127.0.0.1:41001", s.preview_url.clone(), false);
         let p = dir.path().join("target-self.json");
         std::fs::write(&p, serde_json::to_string_pretty(&desc).unwrap()).unwrap();
         let found = discover_ready_targets(Some(dir.path()));

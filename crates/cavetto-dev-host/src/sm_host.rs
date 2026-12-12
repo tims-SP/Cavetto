@@ -1,5 +1,7 @@
 //! Connect the regular GPUI and Dev Runtime control paths to an actual Core instance.
-use super::{mobile_bundles::*, BundleSource, JsCmd, RuntimeBundle, SharedHostState};
+use super::{
+    js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
+};
 use cavetto_core::{Bundle, Core, HostAccess, Target};
 use cavetto_dev_runtime::InspectorRegistry;
 use cavetto_foundation::{Sources, Workspace};
@@ -109,7 +111,7 @@ impl App {
         }
     }
 
-    fn next_command(&mut self, rx: &mpsc::Receiver<JsCmd>) -> Option<JsCmd> {
+    fn next_command(&mut self, rx: &js_queue::Commands) -> Option<JsCmd> {
         while let Some(workspace) = self.workspace.as_mut().filter(|w| w.saving()) {
             match workspace.poll(&mut self.core) {
                 Ok(true) => {
@@ -174,30 +176,11 @@ impl App {
                 );
             }
         }
-        let (lock, signal) = &*self.shared;
-        let mut g = lock.lock();
-        if self.generation != g.generation {
-            g.generation = self.generation;
-            g.bounds_by_node.clear();
-            g.local_bounds_by_node.clear();
-            g.transforms_by_node.clear();
-            g.focused_node = None;
-            g.painted_scene = None;
-            g.painted_bounds.clear();
-            g.painted_focused = None;
-            g.painted_scene_rev = 0;
-            g.painted_generation = 0;
-            g.last_timing_rev = 0;
-            g.pending_render_at = None;
-        }
-        g.scene = scene.clone();
-        if let Some((start, us)) = timing {
-            g.js_dispatch_seq += 1;
-            g.last_t0_to_t1_us = us;
-            g.pending_render_at = Some((start, us, scene.revision()));
-        }
-        signal.notify_all();
-        drop(g);
+        super::publish(&self.shared, scene, self.generation, |state| {
+            if let Some((start, us)) = timing {
+                state.time_dispatch(start, us);
+            }
+        });
         let _ = self.wake.try_send(());
     }
 
@@ -269,13 +252,18 @@ impl App {
             } => {
                 let started = Instant::now();
                 let out = if generation != self.generation {
+                    self.shared.0.lock().stale_dispatches += 1;
                     Err("stale input generation".into())
                 } else {
                     let result = match &mut self.workspace {
                         Some(workspace) => workspace.dispatch(&mut self.core, &events),
                         None => self.core.dispatch(self.target, &events),
                     };
-                    result.and_then(|_| self.publish(Some(started)))
+                    let result = result.and_then(|_| self.publish(Some(started)));
+                    if result.is_err() {
+                        self.shared.0.lock().failed_dispatches += 1;
+                    }
+                    result
                 };
                 if let Some(reply) = reply {
                     let _ = reply.send(out);
@@ -359,8 +347,8 @@ pub(super) fn spawn(
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
     inspector: Inspector,
-) -> Result<mpsc::Sender<JsCmd>, String> {
-    let (tx, rx) = mpsc::channel();
+) -> Result<(JsQueue, String), String> {
+    let (tx, rx) = js_queue::channel();
     let (ready, startup) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("cavetto-core".into())
@@ -393,7 +381,7 @@ pub(super) fn spawn(
             };
             match start() {
                 Ok(mut app) => {
-                    let _ = ready.send(Ok(()));
+                    let _ = ready.send(Ok(app.core.engine_version()));
                     while let Some(command) = app.next_command(&rx) {
                         app.handle(command);
                     }
@@ -407,10 +395,10 @@ pub(super) fn spawn(
             }
         })
         .map_err(|e| e.to_string())?;
-    startup
+    let engine_version = startup
         .recv()
         .map_err(|_| "SpiderMonkey startup failed")??;
-    Ok(tx)
+    Ok((tx, engine_version))
 }
 
 #[cfg(test)]

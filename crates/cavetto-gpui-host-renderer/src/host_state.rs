@@ -13,12 +13,11 @@ use cavetto_scene_mutation::contract::{
     extract_public_id, BlurAlgorithmProp, BoundsRect, EventPhase, HostEvent, MotionOp,
     TextRenderingModeProp,
 };
-use cavetto_scene_mutation::Scene;
+use cavetto_scene_mutation::{MotionGap, Scene};
 use gpui::{Bounds, CompositorBlurAlgorithm, FocusHandle, Pixels, ScrollHandle};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
 use web_time::Instant;
 
 #[derive(Debug, Clone)]
@@ -40,6 +39,25 @@ impl Default for InputHostState {
     }
 }
 
+impl InputHostState {
+    /// A delayed acknowledgement must not win merely because JS took >50 ms.
+    /// Legacy producers can still replace the value with a new explicit value.
+    fn reconcile(&mut self, value: &str, epoch: Option<u64>, previous: Option<&str>) {
+        if let Some(epoch) = epoch {
+            if epoch != self.local_epoch {
+                return;
+            }
+        } else if self.last_local_edit_at.is_some() && previous == Some(value) && self.value != value {
+            return;
+        }
+        self.last_local_edit_at = None;
+        if self.value != value {
+            self.value = value.to_owned();
+            self.cursor = self.value.len();
+        }
+    }
+}
+
 pub struct NodeHostEntry {
     pub focus_handle: FocusHandle,
     pub scroll_handle: ScrollHandle,
@@ -56,6 +74,7 @@ pub struct HostStateTable {
     pub bounds_by_node: BTreeMap<u64, BoundsRect>,
     pub local_bounds_by_node: BTreeMap<u64, BoundsRect>,
     pub transforms_by_node: BTreeMap<u64, gpui::TransformationMatrix>,
+    clips_by_node: BTreeMap<u64, gpui::HitboxClip>,
     pub focused_node: Option<u64>,
     pub restore_focus_stack: Vec<(u64, Option<u64>)>,
     pub last_text_rendering_mode: Option<TextRenderingModeProp>,
@@ -64,9 +83,18 @@ pub struct HostStateTable {
     pub reduce_motion_override: Option<bool>,
     pub epoch_start: Instant,
     pub last_motion_seq: u64,
+    pub motion_gap_count: u64,
+    pub last_motion_gap: Option<MotionGap>,
     pub frame_seq: u64,
     pub event_seq: u64,
     pub last_scene_revision: u64,
+    last_scene: Option<Scene>,
+    layout_scene: Option<Scene>,
+    pub(crate) windows: BTreeMap<u64, crate::viewport::ListWindow>,
+    pub(crate) drags: BTreeMap<u64, crate::drag::Drag>,
+    pub(crate) has_drags: bool,
+    pub(crate) images: crate::viewport::InlineImages,
+    pub reconciliations: u64,
 }
 
 impl HostStateTable {
@@ -85,6 +113,7 @@ impl HostStateTable {
             bounds_by_node: BTreeMap::new(),
             local_bounds_by_node: BTreeMap::new(),
             transforms_by_node: BTreeMap::new(),
+            clips_by_node: BTreeMap::new(),
             focused_node: None,
             restore_focus_stack: Vec::new(),
             last_text_rendering_mode: None,
@@ -93,9 +122,18 @@ impl HostStateTable {
             reduce_motion_override: None,
             epoch_start: Instant::now(),
             last_motion_seq: 0,
+            motion_gap_count: 0,
+            last_motion_gap: None,
             frame_seq: 0,
             event_seq: 0,
             last_scene_revision: 0,
+            last_scene: None,
+            layout_scene: None,
+            windows: BTreeMap::new(),
+            drags: BTreeMap::new(),
+            has_drags: false,
+            images: Default::default(),
+            reconciliations: 0,
         }
     }
 
@@ -155,6 +193,14 @@ impl HostStateTable {
             "last_resolved_blur_algorithm": resolved_blur,
             "active_blur_override": active_override,
             "frame_encode_ms": t.frame_encode_ms,
+            "scene_reconciliations": self.reconciliations,
+            "inline_image_cache_bytes": self.images.bytes,
+            "inline_image_cache_hits": self.images.hits,
+            "inline_image_conversions": self.images.conversions,
+            "inline_image_conversion_ns": self.images.conversion_ns,
+            "inline_image_evictions": self.images.evictions,
+            "inline_image_prefetches": self.images.prefetched,
+            "virtual_lists": self.windows.iter().map(|(id, list)| list.stats(*id)).collect::<Vec<_>>(),
             "capabilities": self.motion_domain.capabilities,
         })
     }
@@ -228,13 +274,16 @@ impl HostStateTable {
 
     /// Reconciles `NodeHostState` and `MotionDomain` against committed `Scene` revision
     /// without discarding active FocusHandle / ScrollHandle / input cursor for surviving nodes.
-    pub fn sync_with_scene(&mut self, scene: &Scene, cx: &mut gpui::App) {
-        let now = Instant::now();
-        let live_ids: BTreeSet<u64> = scene.nodes().keys().copied().collect();
+    fn reconcile_nodes(&mut self, scene: &Scene, cx: &mut gpui::App) {
+        self.reconciliations += 1;
+        self.images.retain(scene);
+        self.windows.retain(|id, _| scene.node(*id).is_some());
+        self.reconcile_drags(scene);
+        self.has_drags = false;
         let removed_ids: Vec<u64> = self
             .entries
             .keys()
-            .filter(|id| !live_ids.contains(id))
+            .filter(|id| scene.node(**id).is_none())
             .copied()
             .collect();
 
@@ -242,6 +291,7 @@ impl HostStateTable {
             self.bounds_by_node.remove(&rid);
             self.local_bounds_by_node.remove(&rid);
             self.transforms_by_node.remove(&rid);
+            self.clips_by_node.remove(&rid);
             self.entries.remove(&rid);
             if let Some(eid) = self.element_id_by_node.remove(&rid) {
                 self.node_id_by_element.remove(&eid);
@@ -257,6 +307,7 @@ impl HostStateTable {
         }
 
         for (&nid, node) in scene.nodes() {
+            self.has_drags |= node.listeners.contains_key("drag") && node.attrs.contains_key("inputEpoch");
             let entry = self.entries.entry(nid).or_insert_with(|| NodeHostEntry {
                 focus_handle: cx.focus_handle(),
                 scroll_handle: ScrollHandle::new(),
@@ -270,19 +321,22 @@ impl HostStateTable {
             }
             self.node_id_by_element.insert(eid, nid);
 
-            // Input anti-bounce revision guard
-            if let Some(scene_val) = node.attrs.get("value").and_then(|v| v.as_str()) {
-                let recent_local = entry
-                    .input
-                    .last_local_edit_at
-                    .is_some_and(|t| now.duration_since(t) < Duration::from_millis(50));
-                if !recent_local && entry.input.value != scene_val {
-                    entry.input.value = scene_val.to_string();
-                    entry.input.cursor = entry.input.value.len();
-                }
+            if let Some(value) = node.attrs.get("value").and_then(|v| v.as_str()) {
+                let previous = self.last_scene.as_ref().and_then(|s| s.node(nid))
+                    .and_then(|n| n.attrs.get("value")).and_then(|v| v.as_str());
+                let epoch = node.attrs.get("inputEpoch").and_then(|v| v.as_u64());
+                entry.input.reconcile(value, epoch, previous);
             }
         }
+        self.last_scene = Some(scene.clone());
+    }
 
+    pub fn sync_with_scene(&mut self, scene: &Scene, cx: &mut gpui::App) {
+        let now = Instant::now();
+        if !self.last_scene.as_ref().is_some_and(|prior| prior.same_snapshot(scene)) {
+            self.reconcile_nodes(scene, cx);
+        }
+        // Environment and Motion can change independently of logical Scene.
         let os_reduce_motion = cx.reduce_motion();
         let next_rm = self.reduce_motion_override.unwrap_or(os_reduce_motion);
         if next_rm != self.reduce_motion || self.environment.snapshot("locale.config").is_none() {
@@ -321,21 +375,47 @@ impl HostStateTable {
     }
 
     pub fn ingest_scene_motion_events(&mut self, scene: &Scene) {
-        let events: Vec<(u64, Option<u64>, MotionOp)> = scene
-            .motion_events_since(self.last_motion_seq)
-            .into_iter()
-            .map(|(seq, nid, op)| (seq, nid, op.clone()))
-            .collect();
+        let events = match scene.motion_events_since(self.last_motion_seq) {
+            Ok(events) => events,
+            // A stale snapshot must never rewind a consumer or replay terminals.
+            Err(gap) if gap.latest < gap.cursor => return,
+            Err(gap) => {
+                self.motion_gap_count += 1;
+                self.last_motion_gap = Some(gap);
+                self.motion_domain.cancel_discontinuous_motion(format!(
+                    "missing {}..{}, cancelled through {} at Scene revision {}",
+                    gap.cursor + 1, gap.first_available - 1, gap.latest, scene.revision()
+                ));
+                if let Some(policy) = scene.motion_policy() {
+                    self.apply_motion_op(MotionOp::UpdateEnvironment { reduce_motion: Some(policy) });
+                }
+                self.last_motion_seq = gap.latest;
+                return;
+            }
+        };
         if !events.is_empty() && self.motion_domain.clock.mode != ClockMode::DeterministicTest {
             let now_us = Instant::now()
                 .saturating_duration_since(self.epoch_start)
                 .as_micros() as u64;
-            self.motion_domain.clock.sync_live_us(now_us);
+            // Sample existing tracks at the handoff timestamp before retargeting.
+            self.motion_domain.sample_to_us(now_us);
         }
-        for (seq, _nid, op) in events {
-            self.apply_motion_op(op);
-            self.last_motion_seq = seq;
+        let mut events = events.into_iter().peekable();
+        while let Some((_, _, op)) = events.peek() {
+            if matches!(op, MotionOp::SubmitTrack { .. }) {
+                self.motion_domain.submit_tracks(std::iter::from_fn(|| {
+                    let (_, _, MotionOp::SubmitTrack { track }) = events.peek()? else {
+                        return None;
+                    };
+                    let track = track.clone();
+                    events.next();
+                    Some(track)
+                }));
+            } else if let Some((_, _, op)) = events.next() {
+                self.apply_motion_op(op.clone());
+            }
         }
+        self.last_motion_seq = scene.motion_seq();
     }
 
     pub fn apply_motion_op(&mut self, op: MotionOp) {
@@ -408,8 +488,11 @@ impl HostStateTable {
         let now_us = Instant::now()
             .saturating_duration_since(self.epoch_start)
             .as_micros() as u64;
-        self.motion_domain.tick_to_us(now_us);
-        self.motion_domain.active_count() > 0
+        self.motion_domain.sample_to_us(now_us);
+        self.motion_domain.needs_frame()
+            || self.motion_domain.sessions.values().any(|s| {
+                s.status == cavetto_motion::SessionStatus::PendingCapture
+            })
     }
 
     /// Returns resolved `MotionValue` overrides for `node_id`, plus whether any motion track/session is active.
@@ -417,17 +500,88 @@ impl HostStateTable {
         &self,
         node_id: u64,
     ) -> (Vec<(MotionPropertyChannel, MotionValue)>, bool) {
-        let active = self.motion_domain.active_count() > 0;
+        let active = self.motion_domain.tracks.values().any(|t| t.state.is_active())
+            || self.motion_domain.sessions.values().any(|s| {
+                matches!(s.status, cavetto_motion::SessionStatus::Active
+                    | cavetto_motion::SessionStatus::Interrupting
+                    | cavetto_motion::SessionStatus::Settling)
+            });
         let Some(eid) = self.element_id_by_node.get(&node_id) else {
             return (Vec::new(), active);
         };
         let mut out = Vec::new();
-        for ((el, ch), view) in &self.motion_domain.resolved_channels {
-            if el == eid {
+        // The channel map is ordered by (element, channel). Avoid rescanning
+        // every other animated element for each rendered node.
+        let channels = &self.motion_domain.resolved_channels;
+        if !channels.is_empty() {
+            for ((el, ch), view) in channels.range((eid.clone(), MotionPropertyChannel::Opacity)..) {
+                if el != eid {
+                    break;
+                }
                 out.push((*ch, view.value.clone()));
             }
         }
         (out, active)
+    }
+
+    pub(crate) fn begin_layout(&mut self, scene: &Scene) {
+        // A scrolled-out item can still exist in the logical Scene. Neither
+        // hit diagnostics nor shared transitions can use its old bounds.
+        self.layout_scene = Some(scene.clone());
+        self.bounds_by_node.clear();
+        self.local_bounds_by_node.clear();
+        self.transforms_by_node.clear();
+        self.clips_by_node.clear();
+    }
+
+    pub(crate) fn is_layout_current(&self, scene: &Scene) -> bool {
+        self.layout_scene.as_ref().is_some_and(|s| s.same_snapshot(scene))
+    }
+
+    /// After authorizing both live mounts in one window, the trusted Host can
+    /// copy geometry for a declared participant into its own transition scope.
+    /// No provider node, listener, public id or pixel data crosses the boundary.
+    pub fn shared_bounds(
+        &self,
+        scene: &Scene,
+        node_id: u64,
+        shared_id: &str,
+        endpoint: &str,
+    ) -> Option<LayoutSnapshot> {
+        if !self.is_layout_current(scene)
+            || shared_id.is_empty() || endpoint.is_empty()
+            || scene.node(node_id)?.attrs.get("sharedId")?.as_str()? != shared_id
+        {
+            return None;
+        }
+        let b = self.bounds_by_node.get(&node_id)?;
+        if b.width <= 0.0 || b.height <= 0.0 {
+            return None;
+        }
+        Some(LayoutSnapshot {
+            element_id: endpoint.into(),
+            rect: RectValue { x: b.x, y: b.y, width: b.width, height: b.height },
+            opacity: 1.0,
+            corner_radii: [0.0; 4],
+            visible: true,
+            z_index: 0,
+            virtualized_index: None,
+        })
+    }
+
+    pub(crate) fn record_prepaint_bounds(
+        &mut self,
+        node_id: u64,
+        bounds: Bounds<Pixels>,
+        window: &gpui::Window,
+    ) {
+        self.record_bounds_with_transform(
+            node_id,
+            bounds,
+            window.element_transform(),
+            window.scale_factor(),
+        );
+        self.clips_by_node.insert(node_id, window.hitbox_clip());
     }
 
     pub fn record_bounds(&mut self, node_id: u64, bounds: Bounds<Pixels>, scale_factor: f32) {
@@ -488,12 +642,13 @@ impl HostStateTable {
         }
     }
 
-    /// Hit-tests recorded node geometry at window-logical coordinates using inverse 2D transforms.
+    /// Test recorded geometry against the same clip chain used by GPUI hitboxes.
     pub fn hit_test_node(&self, pt: [f32; 2]) -> Option<u64> {
-        hit_test_nodes_with_transforms(
+        hit_test_geometry(
             &self.local_bounds_by_node,
             &self.transforms_by_node,
             &self.bounds_by_node,
+            Some(&self.clips_by_node),
             pt,
         )
     }
@@ -546,7 +701,7 @@ impl HostStateTable {
                         scroll_offset: None,
                         pointer_capture: self.pointer_capture_node == Some(target_node_id),
                         sequence: self.event_seq,
-                        timestamp_monotonic_ns: self.event_seq * 1_000,
+                        timestamp_monotonic_ns: self.epoch_start.elapsed().as_nanos() as u64,
                     });
                 }
                 cursor = node.parent;
@@ -653,7 +808,18 @@ pub fn hit_test_nodes_with_transforms(
     bounds_by_node: &BTreeMap<u64, BoundsRect>,
     pt: [f32; 2],
 ) -> Option<u64> {
+    hit_test_geometry(local_bounds_by_node, transforms_by_node, bounds_by_node, None, pt)
+}
+
+fn hit_test_geometry(
+    local_bounds_by_node: &BTreeMap<u64, BoundsRect>,
+    transforms_by_node: &BTreeMap<u64, gpui::TransformationMatrix>,
+    bounds_by_node: &BTreeMap<u64, BoundsRect>,
+    clips: Option<&BTreeMap<u64, gpui::HitboxClip>>,
+    pt: [f32; 2],
+) -> Option<u64> {
     let gpui_pt = gpui::point(gpui::Pixels::from(pt[0]), gpui::Pixels::from(pt[1]));
+    let visible = |id| clips.and_then(|m| m.get(&id)).is_none_or(|clip| clip.contains(gpui_pt));
     for (&nid, local_b) in local_bounds_by_node.iter().rev() {
         let tf = transforms_by_node.get(&nid).copied().unwrap_or_default();
         let Some(local_p) = tf.inverse_apply(gpui_pt) else {
@@ -665,6 +831,7 @@ pub fn hit_test_nodes_with_transforms(
             && lx <= local_b.x + local_b.width
             && ly >= local_b.y
             && ly <= local_b.y + local_b.height
+            && visible(nid)
         {
             return Some(nid);
         }
@@ -677,6 +844,7 @@ pub fn hit_test_nodes_with_transforms(
             && pt[0] <= b.x + b.width
             && pt[1] >= b.y
             && pt[1] <= b.y + b.height
+            && visible(nid)
         {
             return Some(nid);
         }
@@ -844,5 +1012,30 @@ mod tests {
         let aabb = hs.bounds_by_node.get(&7).expect("transformed AABB");
         assert!((aabb.x - 40.0).abs() < 1e-2 && (aabb.y - 90.0).abs() < 1e-2);
         assert!((aabb.width - 40.0).abs() < 1e-2 && (aabb.height - 80.0).abs() < 1e-2);
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn unrelated_refresh_and_late_ack_do_not_rewind_local_input() {
+        let mut input = InputHostState {
+            cursor: 3,
+            local_epoch: 2,
+            last_local_edit_at: Some(Instant::now()),
+            value: "abc".into(),
+        };
+        input.reconcile("a", None, Some("a"));
+        input.reconcile("ab", Some(1), Some("a"));
+        input.reconcile("future", Some(3), Some("ab"));
+        assert_eq!(input.value, "abc");
+        assert_eq!(input.cursor, 3);
+        input.reconcile("ABC", Some(2), Some("ab"));
+        assert_eq!(input.value, "ABC");
+        assert!(input.last_local_edit_at.is_none());
+        input.reconcile("clear", None, Some("ABC"));
+        assert_eq!(input.value, "clear");
     }
 }

@@ -13,7 +13,7 @@ impl Scene {
         namespace: u16,
         revision: u64,
     ) -> Result<Self, String> {
-        if namespace == 0 || self.nodes.keys().any(|id| *id > u32::MAX as u64) {
+        if namespace == 0 || self.nodes().keys().any(|id| *id > u32::MAX as u64) {
             return Err("invalid surface namespace or shell node ID".into());
         }
         if provider.motion_seq() != 0 {
@@ -22,7 +22,9 @@ impl Scene {
         let slot = self.find_by_public_id(slot).ok_or("missing surface slot")?;
         let root = provider.root_id().ok_or("missing provider root")?;
         let prefix = u64::from(namespace) << 32;
-        let mut result = self.clone();
+        // Stage a private revision just like Scene::apply_batch. The original
+        // shell remains available to in-flight frames and event handlers.
+        let mut result = (*self.data).clone();
         let mount = result.node_mut(slot).ok_or("invalid surface slot")?;
         if !mount.children.is_empty() {
             return Err("surface slot is occupied".into());
@@ -52,7 +54,7 @@ impl Scene {
         }
         result.revision = revision;
         result.recompute_diagnostics();
-        Ok(result)
+        Ok(Self { data: Arc::new(result) })
     }
 }
 
@@ -111,13 +113,16 @@ mod tests {
             [[["create",1,"fragment","",""]]], [], []
         ]});
         sources.commit(&mut published, &first).unwrap();
+        let visible = published.clone();
         let bad = json!({"active":2,"surfaces":[
             [[["attr",2,"id","lost"]]], [], [], []
         ]});
         assert!(sources.commit(&mut published, &bad).is_err());
+        assert!(published.same_snapshot(&visible));
         assert_eq!(published.revision(), 1);
         let next = json!({"active":1,"surfaces":[[],[],[],[]]});
         sources.commit(&mut published, &next).unwrap();
+        assert!(!published.same_snapshot(&visible));
         assert_eq!(published.revision(), 2);
         assert!(published.find_by_public_id("app-surface").is_some());
     }
@@ -142,6 +147,8 @@ mod tests {
         ])
         .unwrap();
         let view = shell.mount_surface("slot", &app, 3, 7).unwrap();
+        assert!(!view.same_snapshot(&shell));
+        assert!(Arc::ptr_eq(&shell.nodes()[&1], &view.nodes()[&1]));
         let id = (3u64 << 32) | 2;
         assert_eq!(view.node(id).unwrap().parent, Some(2));
         assert_eq!(view.revision(), 7);

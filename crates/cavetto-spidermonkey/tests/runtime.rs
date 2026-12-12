@@ -1,4 +1,4 @@
-use cavetto_core::{Bundle, Core, HostAccess};
+use cavetto_spidermonkey::{Bundle, Core, HostAccess};
 use cavetto_scene_mutation::contract::HostEvent;
 use serde_json::json;
 use sha2::{Digest, Sha256};

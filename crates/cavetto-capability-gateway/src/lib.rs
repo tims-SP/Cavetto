@@ -1,3 +1,7 @@
+mod persistence;
+mod app_gateway;
+pub use app_gateway::AppGateway;
+
 pub mod linux_host;
 pub mod native_hosts;
 pub mod network;

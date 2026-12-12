@@ -1,7 +1,7 @@
 //! Platform bring-up without a window. Pass a directory containing the four
 //! release bundles and their manifests. No rendering or OS input is asserted.
 use cavetto_core::Core;
-use cavetto_foundation::{Sources, Workspace};
+use cavetto_foundation_host::{Sources, Workspace};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
     path::Path,

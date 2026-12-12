@@ -194,22 +194,9 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
  "uuid",
-]
-
-[[package]]
-name = "cavetto-core"
-version = "0.1.0"
-dependencies = [
- "cavetto-capability-gateway",
- "cavetto-evidence-store",
- "cavetto-scene-mutation",
- "mozjs",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
 ]
 
 [[package]]
@@ -248,6 +235,20 @@ dependencies = [
  "cavetto-motion",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cavetto-spidermonkey"
+version = "0.1.0"
+dependencies = [
+ "cavetto-capability-gateway",
+ "cavetto-evidence-store",
+ "cavetto-scene-mutation",
+ "mozjs",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

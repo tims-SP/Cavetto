@@ -1,10 +1,10 @@
 # Cavetto Core 运行与验收记录
 
-后续复验见[移动端与文章引用复验](CORE_MOBILE_VERIFICATION.zh-CN.md)，包括独立测试命令、失败记录和平台限制。
+当前结果优先查看[跨平台验收与运行包](CORE_ACTIONS.zh-CN.md)。另见[移动端与文章引用复验](CORE_MOBILE_VERIFICATION.zh-CN.md)，包括独立测试命令、失败记录和平台限制。
 
 ## PR 关系与实现范围
 
-以 [#48](https://github.com/tims-SP/Cavetto/pull/48) 的 [R9 架构](CAVETTO_CORE_ARCHITECTURE.md) 和 [C0–C6、K01–K14](CAVETTO_CORE_IMPLEMENTATION_PLAN.md) 为交付主线。历史 PR 的作用见 [#49 的 #1–48 快照](ARCHITECTURE_PR_REVIEW.zh-CN.md)。初始工作区基于 `caa65ac`，独立验收分支以 [`68883c6`](https://github.com/tims-SP/Cavetto/commit/68883c612e0e376a99250b86dce7c29182477191) 为基线。2026-12-12 UTC 复核 #1–49，41 个已合并、5 个关闭未合并，#44、#45、#48 仍开放。新增的 [#49](https://github.com/tims-SP/Cavetto/pull/49) 是架构索引与历史评审。线上状态与下面的工作区实现单独记录。
+以 [#48](https://github.com/tims-SP/Cavetto/pull/48) 的 [R9 架构](CAVETTO_CORE_ARCHITECTURE.md) 和 [C0–C6、K01–K14](CAVETTO_CORE_IMPLEMENTATION_PLAN.md) 为交付主线。历史 PR 的作用见 [#49 的 #1–48 快照](ARCHITECTURE_PR_REVIEW.zh-CN.md)。初始工作区基于 `caa65ac`，独立验收分支以 [`68883c6`](https://github.com/tims-SP/Cavetto/commit/68883c612e0e376a99250b86dce7c29182477191) 为基线。2026-12-12 UTC 复核 #1–50，42 个已合并、5 个关闭未合并，#44、#45、#48 仍开放。新增的 [#49](https://github.com/tims-SP/Cavetto/pull/49) 是架构索引与历史评审。线上状态与下面的工作区实现单独记录。
 
 | 来源 | 在本体中的作用 | 本次处理 |
 |---|---|---|
@@ -13,6 +13,9 @@
 | #46，合入 `68883c6` | [SpiderMonkey 迁移](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) | 保留主干的[独立引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md)及修复后的链接。原有 Hermes 路径保留到 SM7 替换条件满足 |
 | #47、#49，主干快照 `048a000` | [响应性研究](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md) 和架构评审已合入主干 | 将逻辑提交、实际绘制、物理显示与输入分别取证 |
 | #48 `c45495a` | Core、应用身份、独立代次与协作 | 首批产品流程为订阅读取、暂存、通过文件管理器选择位置并保存，最终核对目标文件 |
+| [#50](https://github.com/tims-SP/Cavetto/pull/50) `d7c7994` | 引擎发现、代码更新、Linux 独立调试 | 保留版本与来源校验、CLI 和 MCP 能力发现，区分 128 探针和 153 本体 |
+
+后续主干合并点 [`662f363`](https://github.com/tims-SP/Cavetto/commit/662f363f8fb4d523d141d201b8008d5411a5272b) 引入原生多应用 Core 和六个 Linux 桌面应用。原生 Core 在 `crates/cavetto-core`，SpiderMonkey 引擎在 `crates/cavetto-spidermonkey`。两个应用入口及运行边界见[使用说明](../README.md)。
 
 ## 引擎与可复查命令
 
@@ -38,7 +41,7 @@ cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host --no-default-fea
 
 ### 独立调试器验证
 
-`npm run test:core:debugger` 构建独立的 [SpiderMonkey 调试程序](../crates/cavetto-core/examples/debugger.rs)。装有 WASI SDK 35 和 Playwright 的环境可以运行 `WASI_SDK_PATH=/path/to/wasi-sdk npm run test:core:debugger -- chromium firefox webkit`。报告位于 `target/reports/core-debugger.json`。
+`npm run test:core:debugger` 构建独立的 [SpiderMonkey 调试程序](../crates/cavetto-spidermonkey/examples/debugger.rs)。装有 WASI SDK 35 和 Playwright 的环境可以运行 `WASI_SDK_PATH=/path/to/wasi-sdk npm run test:core:debugger -- chromium firefox webkit`。报告位于 `target/reports/core-debugger.json`。
 
 - 调试程序在单独的 Realm 内安装 `JS_DefineDebuggerObject`，只允许测试控制器经标准输入与固定示例交互。目标脚本看不到调试器和传输函数。断点使用 `Debugger.Script.getLineOffsets` 和 `setBreakpoint`。控制器收到暂停后才发送操作。
 - `board.js` 第 3 行停下时局部变量 `next` 为 7。先发送过期编号，要求被拒绝。再将值改为 12，验证表达式返回 13。单步到第 4 行后变量为 24，继续执行返回 24。另一轮暂停后断开，程序按原始值返回 14。浏览器测试还会在暂停时驱动第二个 Settings Worker 切换主题。
@@ -116,7 +119,7 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
 
 [文章保存测试](../tools/e2e/run-foundation-cli.py) 默认从仓库夹具读取两篇文章。使用 `--feed PATH` 可以换成本地 Atom 或 RSS。本轮另取 [Rust 官方订阅](https://blog.rust-lang.org/feed.xml) 的本地快照，输入 SHA-256 为 `e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88`。订阅会更新，后续输出应随内容变化。
 
-无窗口的跨应用回归执行 `cargo run --locked -p cavetto-foundation --example library`。它从 `dist/` 加载四个 release 源码包，使用独立临时目录，验证布局配置损坏时恢复默认值、跨应用与同应用旧输入拒绝、取消后再次保存和工作区重建。Android ARM64、x86_64 均已链接完整宿主。Android 35 x86_64 另用 NDK 构建该例，将二进制、libc++_shared.so 与四个包及清单复制到一次性模拟器，使用 adb shell 在其本地文件系统内运行。测试进程在 Android 上直接加载 SpiderMonkey。
+无窗口的跨应用回归执行 `cargo run --locked -p cavetto-foundation-host --example library`。它从 `dist/` 加载四个 release 源码包，使用独立临时目录，验证布局配置损坏时恢复默认值、跨应用与同应用旧输入拒绝、取消后再次保存和工作区重建。Android ARM64、x86_64 均已链接完整宿主。Android 35 x86_64 另用 NDK 构建该例，将二进制、libc++_shared.so 与四个包及清单复制到一次性模拟器，使用 adb shell 在其本地文件系统内运行。测试进程在 Android 上直接加载 SpiderMonkey。
 
 移动端使用全新测试模拟器、对应 SDK、NDK r30 或 Xcode 和已构建的 Dev CLI。Android 使用 cargo-ndk 与 Gradle 的标准路径。现有 debug APK 也可以直接用 `--apk PATH`。移动脚本会检查现有资料库，保留导出文件。仅在全新的竖屏 Android 手机模拟器上追加 `--android-system`，执行系统触摸、切到后台、同进程返回、横竖屏切换与恢复，按布局宽度、文章标题和系统截图检查结果。脚本对真机拒绝执行该组模拟器控制。Android 验收依赖可调试包的 `run-as`。脚本会重启测试应用。
 
@@ -127,9 +130,9 @@ python3 tools/e2e/run-ios-e2e.py --engine spidermonkey --framework foundation --
 
 ### 六端工作流
 
-[独立验收工作流](../.github/workflows/cavetto-core-acceptance.yml) 支持手动触发及 `codex/core-spidermonkey-48` 独立测试分支推送。六个作业分别面向 Linux、Windows、macOS、Linux 浏览器、Android 35 x86_64 模拟器、iOS ARM64 模拟器。每个作业保留目标名称、检出提交、工具链和可用的 JSON 与 PNG。某个作业失败时保留其余作业的结果。工作流已在本地用 actionlint 1.7.12 和 Bash 语法检查验证，未在 GitHub Actions 执行。桌面和 Web 用例包括签名更新和 UI Kit 动画，各端都会在本体内检查指示条中途反向、输入与文件回读。移动作业分别启用 `--android-system` 和 `--ios-system`，当前实测状态见[移动端复验](CORE_MOBILE_VERIFICATION.zh-CN.md)。即便工作流全部通过，仍需独立验证物理设备、触摸、硬件显示、发布签名和未覆盖的生命周期场景。
+[独立验收工作流](../.github/workflows/cavetto-core-acceptance.yml) 支持手动触发及 `codex/core-spidermonkey-48` 独立测试分支推送。六个作业分别面向 Linux、Windows、macOS、Linux 浏览器、Android 35 x86_64 模拟器、iOS ARM64 模拟器。每个作业保留目标名称、检出提交、工具链和可用的 JSON 与 PNG。某个作业失败时保留其余作业的结果。工作流已经通过本地 actionlint 1.7.12 检查，并在独立分支执行。运行记录及失败复验见[跨平台验收与运行包](CORE_ACTIONS.zh-CN.md)。桌面和 Web 用例包括签名更新和 UI Kit 动画，各端都会在本体内检查指示条中途反向、输入与文件回读。移动作业分别启用 `--android-system` 和 `--ios-system`，当前实测状态见[移动端复验](CORE_MOBILE_VERIFICATION.zh-CN.md)。即便工作流全部通过，仍需独立验证物理设备、触摸、硬件显示、发布签名和未覆盖的生命周期场景。
 
-## 实测与限制
+## 首轮本地实测与限制
 
 结构化证据见 [Core 验收快照](evidence/core-spidermonkey.json)。独立 Core 工作区的 2 个集成测试、主工作区的 55 个测试（包含安装、保存恢复、Scene 事务、跨表面输入、Dev Runtime 和 CLI）、54 个 Python 工具测试均通过。另有协议测试、TypeScript 属性与契约测试，以及 Node 工作负载。验收快照保留实际结果，功能目录保持部分验证状态。
 
@@ -141,7 +144,7 @@ python3 tools/e2e/run-ios-e2e.py --engine spidermonkey --framework foundation --
 - Linux 桌面实测 GPUI、Xvfb、Mesa 软件渲染。窄窗口覆盖布局。真实 X11 鼠标和 Dev CLI 点击 Settings 均改变主题。Core 单独启动 Solid 和 Redux 两个实例，节点数分别为 82 和 62。测试包含摘要错误、旧代次拒绝、失败换代、健康探针授权与拒绝、Promise、死循环中断、关闭和异常恢复。
 - 浏览器实测 Linux 上 Chromium 156.0.8078.79、Firefox 153.0、WebKit 26.5。独立检查 Worker 中两份 Settings，并用 GPUI Web 运行本体。WebKit 测试环境与 Apple Safari、iOS 分开记录。
 - [组件验收](../tools/e2e/run-uikit-cli-suite.py) 在 Linux 和 Chromium 通过。81 为组件目录总数，脚本覆盖输入与集合控件、10 组浮层和配套元素、弹簧、暂停与继续、结束与取消、共享元素 FLIP、虚拟时钟和轨迹、过渡与重新挂载。截图和帧号属于 Host 证据。物理显示延迟 T4 未测量。
-- Android 已在 Linux 使用 Rust、NDK `30.0.16248370`、API 31 链接 arm64-v8a 和 x86_64 的实际宿主，启用 `--no-undefined`。本机没有 Gradle，包使用仓库 Activity 和清单、Android Build Tools 35 的 D8、AAPT2、zipalign、apksigner 构建。两份调试包的 v3 签名和 16 KiB ZIP 对齐已用 Android 工具验证。分别检查 ELF 架构，核对 Shell、Reader、Board、Files 四个内嵌脚本与本地 debug 构建逐字节相同，检查保存记录与新版能力矩阵的标识。没有 KVM，Android 35 使用软件模拟。系统服务在两次启动时均被 Watchdog 重启。首次记录主线程阻塞 86 秒。未进入可验收的图形会话。此前单独编译的 x86_64 无窗口示例在 Android 上读回了和 Linux 一致的 194 字节示例文章，SHA-256 为 `8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df`。无窗口示例早于本轮 APK，不能证明这两个新包启动成功，也不含 GPUI 窗口、系统触摸、动画或真实 ARM64 设备。
+- Android 已在 Linux 使用 Rust、NDK `30.0.16248370`、API 31 链接 arm64-v8a 和 x86_64 的实际宿主，启用 `--no-undefined`。本机首轮没有 Gradle，包使用仓库 Activity 和清单、Android Build Tools 35 的 D8、AAPT2、zipalign、apksigner 构建。两份调试包的 v3 签名和 16 KiB ZIP 对齐已用 Android 工具验证。分别检查 ELF 架构，核对 Shell、Reader、Board、Files 四个内嵌脚本与本地 debug 构建逐字节相同，检查保存记录与新版能力矩阵的标识。没有 KVM，Android 35 使用软件模拟。系统服务在两次启动时均被 Watchdog 重启。首次记录主线程阻塞 86 秒。未进入可验收的图形会话。此前单独编译的 x86_64 无窗口示例在 Android 上读回了和 Linux 一致的 194 字节示例文章，SHA-256 为 `8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df`。无窗口示例早于本轮 APK，不能证明这两个新包启动成功，也不含 GPUI 窗口、系统触摸、动画或真实 ARM64 设备。
 - iOS 仅检查依赖图无 JIT，尚需 Apple 工具链和设备。
 - 额外使用 Chromium 以 debug 包和内置示例走完整流程，保存结果与 Android 无窗口示例一致。Linux 开发包中桌面本体、动画窗口和 Web 桥均通过启动检查。Dev CLI 实测 Linux 与 Web 各自只标记一个活动目标，其余五端的输入、绘制和调试能力标为未测。签名用例和调试实验分阶段执行，部分报告早于能力矩阵更新及 Web 模块并行编译。未做同一提交的六端发布验收。本轮没有合并远端 PR。开发路径已启用 SpiderMonkey。打包基线保留 Hermes，进入 SM7 前仍需补齐六端产品、调试、性能和发布证据。开发工具只适用于可信会话。
 
@@ -230,7 +233,7 @@ python3 tools/verify_core_evidence.py /path/to/Cavetto-K07-Dev-CLI.zip --downloa
 
 同一代 Workspace 只允许一个活动保存任务。Files 订阅最新快照，切走后仍能在返回时读取。中间状态可以合并，修订号仅在单个任务内比较。原生单元测试还覆盖取消与提交竞争、晚观察者和被占用的库。等待者取消时不修改当前写入者的日志。提交已经开始后只接受存储回执。这里没有提供通用 Task 事件流、跨进程重放、多任务历史、远程存储或系统后台执行保证。
 
-## 按 #48 验收点跟踪
+## 本地 K07 阶段按 #48 验收点跟踪
 
 | 验收点 | 已有可复查行为 | 仍需完成 |
 |---|---|---|

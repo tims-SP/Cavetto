@@ -427,10 +427,117 @@ impl From<CompositorLayer> for Primitive {{
     return True
 
 
+def _patch_hitbox_clips(src: str) -> str:
+    """Upgrade both fresh and cached compositor v1 checkouts."""
+    src = replace_once(
+        src,
+        """    /// Cumulative 2D affine transform applied to this hitbox.
+    pub transform: TransformationMatrix,
+}""",
+        """    /// Cumulative 2D affine transform applied to this hitbox.
+    pub transform: TransformationMatrix,
+    inherited_clip: Option<std::sync::Arc<HitboxClip>>,
+}
+
+/// Rectangular mask in the coordinate system of its owning compositor layer.
+/// Siblings share all outer masks, including across nested affine transforms.
+#[derive(Clone, Debug)]
+pub struct HitboxClip {
+    bounds: Bounds<Pixels>,
+    transform: TransformationMatrix,
+    parent: Option<std::sync::Arc<HitboxClip>>,
+}
+
+impl HitboxClip {
+    /// Tests window coordinates against each mask in its own local space.
+    pub fn contains(&self, position: Point<Pixels>) -> bool {
+        let mut current = Some(self);
+        while let Some(clip) = current {
+            if !clip.transform.inverse_apply(position)
+                .is_some_and(|point| clip.bounds.contains(&point))
+            {
+                return false;
+            }
+            current = clip.parent.as_deref();
+        }
+        true
+    }
+}""",
+        "window.rs inherited hitbox clip",
+    )
+    src = replace_once(
+        src,
+        "            if bounds.contains(&local_position) {",
+        """            if bounds.contains(&local_position)
+                && hitbox.inherited_clip.as_ref().is_none_or(|clip| clip.contains(position))
+            {""",
+        "window.rs inherited hit test",
+    )
+    src = replace_once(
+        src,
+        "    pub(crate) element_transform_stack: Vec<TransformationMatrix>,",
+        "    element_transform_stack: Vec<(TransformationMatrix, std::sync::Arc<HitboxClip>)>,",
+        "window.rs transform stack",
+    )
+    src = replace_once(
+        src,
+        """        self.element_transform_stack
+            .last()
+            .copied()
+            .unwrap_or_default()
+    }""",
+        """        self.element_transform_stack
+            .last()
+            .map(|(transform, _)| *transform)
+            .unwrap_or_default()
+    }
+
+    /// The clip used by hitboxes inserted at this point during prepaint.
+    pub fn hitbox_clip(&self) -> HitboxClip {
+        HitboxClip {
+            bounds: self.content_mask().bounds,
+            transform: self.element_transform(),
+            parent: self.element_transform_stack.last().map(|(_, clip)| clip.clone()),
+        }
+    }""",
+        "window.rs hitbox_clip",
+    )
+    src = replace_once(
+        src,
+        """        self.element_transform_stack.push(composed);
+        let result = f(self);
+        self.element_transform_stack.pop();""",
+        """        // Match paint_compositor_layer: the parent clip applies after
+        // compositing. Intersecting it with untransformed child bounds can
+        // both admit clipped clicks and reject children moved into view.
+        let clip = std::sync::Arc::new(self.hitbox_clip());
+        let masks = std::mem::take(&mut self.content_mask_stack);
+        self.element_transform_stack.push((composed, clip));
+        let result = f(self);
+        self.element_transform_stack.pop();
+        self.content_mask_stack = masks;""",
+        "window.rs transform mask isolation",
+    )
+    return replace_once(
+        src,
+        """            behavior,
+            transform,
+        };""",
+        """            behavior,
+            transform,
+            inherited_clip: self.element_transform_stack.last().map(|(_, clip)| clip.clone()),
+        };""",
+        "window.rs insert_hitbox clip",
+    )
+
+
 def patch_gpui_window(path: Path) -> bool:
     src = path.read_text(encoding="utf-8")
     if MARKER in src:
-        return False
+        if "pub struct HitboxClip" in src:
+            return False
+        path.write_text(_patch_hitbox_clips(src), encoding="utf-8")
+        return True
 
     src = replace_once(
         src,
@@ -694,7 +801,7 @@ impl Default for CompositorLayerSpec {
     }
 }
 """
-    path.write_text(src, encoding="utf-8")
+    path.write_text(_patch_hitbox_clips(src), encoding="utf-8")
     return True
 
 

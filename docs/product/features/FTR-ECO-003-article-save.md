@@ -1,4 +1,4 @@
-# FTR-ECO-001 — Read, collect and save a local feed article
+# FTR-ECO-003 — Read, collect and save a local feed article
 
 The first [Core product slice](../../CAVETTO_CORE_IMPLEMENTATION_PLAN.md#3-first-vertical-product-slice) runs four trusted, separately loaded bundles. Delivery status and test ownership live in [the product catalog](../catalog.json).
 

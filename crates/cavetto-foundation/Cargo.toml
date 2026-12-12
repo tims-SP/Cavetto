@@ -1,11 +1,11 @@
 [package]
-name = "cavetto-foundation"
+name = "cavetto-foundation-host"
 version = "0.1.0"
 edition = "2021"
 publish = false
 
 [dependencies]
-cavetto-core = { path = "../cavetto-core" }
+cavetto-core = { package = "cavetto-spidermonkey", path = "../cavetto-spidermonkey" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

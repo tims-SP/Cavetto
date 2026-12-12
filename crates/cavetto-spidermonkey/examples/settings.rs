@@ -1,7 +1,7 @@
 //! Execute both workspace settings apps with semantic input and no GUI.
-use cavetto_core::Bundle;
+use cavetto_spidermonkey::Bundle;
 #[cfg(not(target_os = "wasi"))]
-use cavetto_core::{Core, HostAccess, Target};
+use cavetto_spidermonkey::{Core, HostAccess, Target};
 use cavetto_scene_mutation::contract::HostEvent;
 #[cfg(not(target_os = "wasi"))]
 use std::{fs, path::Path, time::Duration};
@@ -94,7 +94,7 @@ fn main() -> Result<(), String> {
         serde_json::from_reader(std::io::stdin().lock()).map_err(|e| e.to_string())?;
     let bundle = Bundle::from_trusted_manifest(&input.manifest, input.source)?;
     let mut clicked = false;
-    cavetto_core::run_worker(bundle, |version, scene, _, _| {
+    cavetto_spidermonkey::run_worker(bundle, |version, scene, _, _| {
         let id = scene
             .find_by_public_id("theme-toggle-btn")
             .ok_or("missing theme button")?;
@@ -109,7 +109,7 @@ fn main() -> Result<(), String> {
             Ok(None)
         } else {
             clicked = true;
-            Ok(Some(cavetto_core::WebInput::Events(vec![click(
+            Ok(Some(cavetto_spidermonkey::WebInput::Events(vec![click(
                 id,
                 scene.revision(),
             )])))

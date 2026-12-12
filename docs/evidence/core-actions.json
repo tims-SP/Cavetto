@@ -1,0 +1,446 @@
+{
+  "repository": "tims-SP/Cavetto",
+  "base": "68883c612e0e376a99250b86dce7c29182477191",
+  "revision": "ebc970199894ac73ac6b83320485661923244258",
+  "run": 49032319243,
+  "scope": "Development Core, Foundation and Dev CLI",
+  "engine": "spidermonkey",
+  "targets": {
+    "android-emulator": {
+      "status": "success",
+      "job": 150819013036,
+      "archive": 16642220430,
+      "development": 16641588509,
+      "development_zip_sha256": "ad9206f87fd56055c1f8a4434f950e3fd8f86370392a6b5c6380b22921f85a98",
+      "development_expires_at": "2026-12-26T22:13:44Z",
+      "sha256": "8f67f44cdf023636dcc7a20c94159ff4992962eda3307254db2c688f04798251",
+      "revision": "ebc970199894ac73ac6b83320485661923244258",
+      "flows": {
+        "android/foundation": {
+          "inputs": 30,
+          "screens": 9,
+          "arch": "x86_64",
+          "reader_ink": [
+            4971,
+            16650
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-8930efcadf1d4e1c.txt",
+            "sha256": "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df",
+            "bytes": 194
+          },
+          "system": {
+            "input": "adb input tap",
+            "points": [
+              {
+                "id": "article-next",
+                "x": 450,
+                "y": 536
+              },
+              {
+                "id": "article-prev",
+                "x": 163,
+                "y": 530
+              }
+            ],
+            "background_resume": "same process",
+            "portrait_width": 411.4285583496094,
+            "landscape_width": 868.5714111328125,
+            "orientation_restored": true
+          }
+        }
+      },
+      "counts": {
+        "inputs": 30,
+        "screens": 9
+      },
+      "apk_sha256": "dc8717c526437ede562516d07af291cfd2fce5f68f67be8c79a269a766822baf",
+      "launch_to_probe_ms": [
+        4763,
+        4242
+      ]
+    },
+    "ios-simulator": {
+      "status": "success",
+      "job": 150819013049,
+      "archive": 16642192177,
+      "development": 16642516007,
+      "development_zip_sha256": "00b4e746d77d96b6aa47ffc8be43660378db66131609838ec9522de17bb5b5c8",
+      "development_expires_at": "2026-12-26T22:29:06Z",
+      "sha256": "b63938d5090630adbc7a56d5b2f5917d44a41a68e0ca77824e5903bc990c90e7",
+      "revision": "ebc970199894ac73ac6b83320485661923244258",
+      "flows": {
+        "ios/foundation": {
+          "inputs": 30,
+          "screens": 9,
+          "arch": "aarch64",
+          "reader_ink": [
+            4382,
+            8653
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-8930efcadf1d4e1c.txt",
+            "sha256": "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df",
+            "bytes": 194
+          },
+          "system": {
+            "input": "Dev CLI host_input",
+            "background_resume": "same process",
+            "away_mean_delta": 26.112,
+            "resumed_mean_delta": 0.0
+          }
+        }
+      },
+      "counts": {
+        "inputs": 30,
+        "screens": 9
+      },
+      "xcode": [
+        "Xcode 16.4",
+        "Build version 16F6",
+        "18.5"
+      ],
+      "launch_to_probe_ms": [
+        12082,
+        5593
+      ]
+    },
+    "linux": {
+      "status": "success",
+      "job": 150819013234,
+      "archive": 16642300472,
+      "development": 16641368820,
+      "development_zip_sha256": "0f751dad6a6a02e34c95616c053422f2c8ea8faadcfdfbaec679bb63584bde5f",
+      "development_expires_at": "2026-12-26T22:14:45Z",
+      "sha256": "13569f041f158114d77e91f1e5589fd9d0d17013aa9932978c438179619b26a1",
+      "revision": "ebc970199894ac73ac6b83320485661923244258",
+      "flows": {
+        "signed-native": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "x86_64",
+          "reader_ink": [
+            253,
+            105
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "bytes": 79
+          }
+        },
+        "references-native": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "x86_64"
+        },
+        "compact": {
+          "inputs": 30,
+          "screens": 9,
+          "arch": "x86_64",
+          "reader_ink": [
+            446,
+            436
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-8930efcadf1d4e1c.txt",
+            "sha256": "8930efcadf1d4e1cdec089a19732b3a7b3814651260198199f8bc4f9cd9451df",
+            "bytes": 194
+          }
+        }
+      },
+      "uikit": {
+        "inputs": 52,
+        "scrolls": 4,
+        "overlays": 10,
+        "screens": 5,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            158.0,
+            158.0
+          ],
+          "finished": 260.0,
+          "cancelled": 110.0
+        }
+      },
+      "host_replay": {
+        "inputs": 34,
+        "screens": 14,
+        "recording_sha256": "b3944054cc7e07a6e2b8494ec89705c32aba39b059b8c64bf8741797abb923e6"
+      },
+      "counts": {
+        "inputs": 171,
+        "screens": 45
+      }
+    },
+    "macos": {
+      "status": "success",
+      "job": 150819013040,
+      "archive": 16641419123,
+      "development": 16642157026,
+      "development_zip_sha256": "ae3441ad9c50e6ac480f8df6be5e3f81efae8eb326caddc03df6e265059af5fa",
+      "development_expires_at": "2026-12-26T22:20:16Z",
+      "sha256": "ffbba9a68e036215130b995261d7fa8fa7aa3aac9afa3019041ad72b363df93a",
+      "revision": "ebc970199894ac73ac6b83320485661923244258",
+      "flows": {
+        "signed-native": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "aarch64",
+          "reader_ink": [
+            617,
+            375
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "bytes": 79
+          }
+        },
+        "references-native": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "aarch64"
+        }
+      },
+      "uikit": {
+        "inputs": 52,
+        "scrolls": 4,
+        "overlays": 10,
+        "screens": 5,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            189.0,
+            189.0
+          ],
+          "finished": 260.0,
+          "cancelled": 110.0
+        }
+      },
+      "host_replay": {
+        "inputs": 34,
+        "screens": 14,
+        "recording_sha256": "2604628875369bc5e375ea5b04f1e1be48c96bfce3f58fef5cd4aea9aa953c4c"
+      },
+      "counts": {
+        "inputs": 141,
+        "screens": 36
+      },
+      "xcode": [
+        "Xcode 16.4",
+        "Build version 16F6"
+      ]
+    },
+    "web": {
+      "status": "success",
+      "job": 150819013061,
+      "archive": 16641509594,
+      "development": 16642257688,
+      "development_zip_sha256": "18eedd1c52fba625b663888d590cbd16881b3780d4ed58ea0b14d8753a6be015",
+      "development_expires_at": "2026-12-26T22:24:54Z",
+      "sha256": "435acf9f5e1d482371da15503cb60c09c476a9fc44ea46039777ca734c40a998",
+      "revision": "ebc970199894ac73ac6b83320485661923244258",
+      "flows": {
+        "signed-chromium": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "wasm32",
+          "reader_ink": [
+            192,
+            204
+          ],
+          "receipt": {
+            "bytes": 79,
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "status": "saved"
+          },
+          "version": "158.0.8127.0",
+          "host_frame_ms": [
+            2720,
+            2164,
+            2154,
+            2154,
+            1994
+          ]
+        },
+        "references-chromium": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "wasm32",
+          "version": "158.0.8127.0",
+          "host_frame_ms": [
+            2284,
+            1861,
+            1782
+          ]
+        },
+        "signed-firefox": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "wasm32",
+          "reader_ink": [
+            192,
+            202
+          ],
+          "receipt": {
+            "bytes": 79,
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "status": "saved"
+          },
+          "version": "153.0",
+          "host_frame_ms": [
+            4035,
+            2688,
+            2646,
+            2627,
+            2502
+          ]
+        },
+        "references-firefox": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "wasm32",
+          "version": "153.0",
+          "host_frame_ms": [
+            3123,
+            2574,
+            2550
+          ]
+        },
+        "signed-webkit": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "wasm32",
+          "reader_ink": [
+            192,
+            202
+          ],
+          "receipt": {
+            "bytes": 79,
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "status": "saved"
+          },
+          "version": "26.5",
+          "host_frame_ms": [
+            4813,
+            4393,
+            4119,
+            4290,
+            4244
+          ]
+        },
+        "references-webkit": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "wasm32",
+          "version": "26.5",
+          "host_frame_ms": [
+            4325,
+            4211,
+            4174
+          ]
+        }
+      },
+      "uikit": {
+        "inputs": 52,
+        "scrolls": 0,
+        "overlays": 10,
+        "screens": 5,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            180.0,
+            180.0
+          ],
+          "finished": 260.0,
+          "cancelled": 110.0
+        }
+      },
+      "host_replay": {
+        "inputs": 34,
+        "screens": 14,
+        "recording_sha256": "4ec53bda2d7fddf36185655194dbfb074d12dcebd7aaf66e14298f8723aa6e19"
+      },
+      "counts": {
+        "inputs": 251,
+        "screens": 70
+      },
+      "storage": {
+        "signed-chromium": "OPFS",
+        "signed-firefox": "OPFS",
+        "signed-webkit": "IndexedDB"
+      }
+    },
+    "windows": {
+      "status": "success",
+      "job": 150819013105,
+      "archive": 16641589600,
+      "development": 16641524826,
+      "development_zip_sha256": "15bfbfdde3ba7a4bbc7f9aac25790cf7678b6b9c4e85f1fbb3a223376d1d0d24",
+      "development_expires_at": "2026-12-26T22:19:14Z",
+      "sha256": "d29600046d8caf4a623ffa4785bbe1f3fc606b642da1916da0cf8237d9c20ee2",
+      "revision": "ebc970199894ac73ac6b83320485661923244258",
+      "flows": {
+        "signed-native": {
+          "inputs": 34,
+          "screens": 12,
+          "arch": "x86_64",
+          "reader_ink": [
+            478,
+            166
+          ],
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-b10d88e87da15b18.txt",
+            "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+            "bytes": 79
+          }
+        },
+        "references-native": {
+          "inputs": 21,
+          "screens": 5,
+          "arch": "x86_64"
+        }
+      },
+      "uikit": {
+        "inputs": 52,
+        "scrolls": 4,
+        "overlays": 10,
+        "screens": 5,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            178.0,
+            178.0
+          ],
+          "finished": 260.0,
+          "cancelled": 110.0
+        }
+      },
+      "host_replay": {
+        "inputs": 34,
+        "screens": 14,
+        "recording_sha256": "3f17c35f0e0ddb82a64ed4344f4f57d17698fb0eba345cd5d58b5ceb1fbf307d"
+      },
+      "counts": {
+        "inputs": 141,
+        "screens": 36
+      }
+    }
+  },
+  "physical_present_ms": null,
+  "counts": {
+    "inputs": 764,
+    "screens": 205
+  }
+}

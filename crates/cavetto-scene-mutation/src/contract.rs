@@ -1073,7 +1073,7 @@ pub fn parse_layout_and_visual(
             "id" | "testId" | "testid" | "role" | "name" | "label" | "placeholder"
             | "description" | "value" | "checked" | "selected" | "disabled" | "readOnly"
             | "expanded" | "busy" | "required" | "invalid" | "inputType" | "src" | "alt"
-            | "fit" | "theme" | "surfaceId" | "paintCommands" | "itemCount" | "itemHeight"
+            | "inputEpoch" | "itemOffset" | "fit" | "theme" | "surfaceId" | "paintCommands" | "itemCount" | "itemHeight"
             | "overscan" | "scrollToIndex" | "focusable" | "tabIndex" | "tab_index"
             | "focusScope" | "focus_scope" | "restoreFocus" | "restore_focus"
             | "focusUp" | "focusDown" | "focusLeft" | "focusRight"

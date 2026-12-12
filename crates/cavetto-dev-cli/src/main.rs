@@ -3,7 +3,8 @@
 mod release;
 
 use base64::Engine as _;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
@@ -22,6 +23,8 @@ struct ReadyTarget {
     target_environment_id: String,
     app_id: String,
     generation_id: String,
+    #[serde(default)]
+    engine: Option<String>,
     framework: String,
     build_profile: String,
     tls: bool,
@@ -29,9 +32,19 @@ struct ReadyTarget {
     written_at_utc: String,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    Json,
+    Compact,
+    Table,
+}
+
 #[derive(Parser)]
 #[command(name = "cavetto-dev", version = "0.1.0", about = "Cavetto DevTools CLI")]
 struct Cli {
+    /// Output format for CLI responses. MCP stdio always uses its wire protocol.
+    #[arg(long, global = true, value_enum, default_value = "json")]
+    format: Format,
     #[arg(long, env = "CAVETTO_DEV_RUNTIME_ENDPOINT")]
     endpoint: Option<String>,
     #[arg(long)]
@@ -60,6 +73,11 @@ enum Cmd {
         prune: bool,
     },
     Status,
+    /// Inspect the connected engine and optionally fail on a mismatch.
+    Engine {
+        #[arg(long, value_parser = ["hermes", "spidermonkey"])]
+        expect: Option<String>,
+    },
     Acquire {
         #[arg(long, default_value = "controller")]
         role: String,
@@ -69,6 +87,9 @@ enum Cmd {
         sub: String, // status | reload | update-status | update-validate | update-reload | update-module | update-receipts | eval-bench
         #[arg(long)]
         file: Option<PathBuf>,
+        /// UTF-8 JS bundle for update-validate or update-reload on SpiderMonkey.
+        #[arg(long, conflicts_with = "file")]
+        source_file: Option<PathBuf>,
         #[arg(long)]
         module: Option<String>,
         #[arg(long)]
@@ -209,6 +230,15 @@ enum Cmd {
         arg2: Option<String>,
         #[arg(long)]
         target_fn: Option<String>,
+        /// Evaluate UTF-8 source in the attached application.
+        #[arg(long, conflicts_with = "arg1")]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        source_url: Option<String>,
+        #[arg(long, value_parser = ["hermes", "spidermonkey"])]
+        expect_engine: Option<String>,
+        #[arg(long)]
+        max_output_bytes: Option<u64>,
         #[arg(long)]
         condition: Option<String>,
         #[arg(long)]
@@ -571,6 +601,7 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
                 t.pid.to_string() == *sel
                     || t.session_id == *sel
                     || t.session_id.starts_with(sel)
+                    || t.engine.as_ref() == Some(sel)
                     || t.target_environment_id == *sel
                     || t.app_id.contains(sel)
             })
@@ -590,7 +621,7 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
         n => {
             let desc: Vec<String> = live
                 .iter()
-                .map(|t| format!("pid={} session={} app={} endpoint={}", t.pid, t.session_id, t.app_id, t.rpc_endpoint))
+                .map(|t| format!("pid={} session={} app={} engine={} endpoint={}", t.pid, t.session_id, t.app_id, t.engine.as_deref().unwrap_or("unknown"), t.rpc_endpoint))
                 .collect();
             Err(format!(
                 "multiple live Preview Targets found ({n}); pass --target <pid|session> or --endpoint:\n  {}",
@@ -601,7 +632,10 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
 }
 
 fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
-    let endpoint = resolve_endpoint(cli)?;
+    rpc_at(cli, &resolve_endpoint(cli)?, method, params)
+}
+
+fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Value, String> {
     let lease_dir = lease_cache_dir();
     let effective_epoch = cli.lease_epoch.or_else(|| {
         if method == "session.lease.acquire" {
@@ -610,9 +644,12 @@ fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
             load_cached_lease_in(&lease_dir, &endpoint, &cli.principal)
         }
     });
-    // A cold reload can prepare a whole generation of isolated Web Workers.
+    // Module updates can fall back to a cold reload of isolated Web Workers.
     // Keep ordinary inspection and input on the shorter RPC deadline.
-    let timeout_secs = if matches!(method, "app.reload" | "app.update.reload") { 40 } else { 15 };
+    let timeout_secs = match method {
+        "app.reload" | "app.update.reload" | "app.update.module" => 40,
+        _ => 15,
+    };
     let client = reqwest::blocking::Client::builder()
         .danger_accept_invalid_certs(true)
         .timeout(Duration::from_secs(timeout_secs))
@@ -632,7 +669,15 @@ fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
         .json(&body)
         .send()
         .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
-    let val = resp.json::<Value>().map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let mut val = resp.json::<Value>().map_err(|e| format!("HTTP {status}: {e}"))?;
+    if !status.is_success() {
+        if !val.is_object() {
+            return Err(format!("HTTP {status}: {val}"));
+        }
+        val["ok"] = json!(false);
+        val["httpStatus"] = json!(status.as_u16());
+    }
     if method == "session.lease.acquire" && val.get("ok").and_then(Value::as_bool) == Some(true) {
         if let Some(ep) = val["data"]["lease_epoch"].as_u64() {
             save_cached_lease_in(
@@ -647,6 +692,89 @@ fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
     Ok(val)
 }
 
+fn render(value: &Value, format: Format) -> String {
+    fn rows(path: &str, value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::Object(map) if !map.is_empty() => {
+                for (key, child) in map {
+                    let key = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+                    rows(&key, child, out);
+                }
+            }
+            Value::Array(items) if !items.is_empty() => {
+                for (i, child) in items.iter().enumerate() {
+                    rows(&format!("{path}[{i}]"), child, out);
+                }
+            }
+            _ => out.push(format!("{path}\t{value}")),
+        }
+    }
+    match format {
+        Format::Json => serde_json::to_string_pretty(value).unwrap(),
+        Format::Compact => value.to_string(),
+        Format::Table => {
+            let mut out = vec!["FIELD\tVALUE".to_string()];
+            rows("", value, &mut out);
+            out.join("\n")
+        }
+    }
+}
+
+// Pin the endpoint across preflight and execution. Old runtimes may ignore new
+// RPC fields, so fail closed before sending them any source.
+fn checked_target(cli: &Cli, endpoint: &str, expected: Option<&str>) -> Result<Value, String> {
+    let status = rpc_at(cli, endpoint, "session.status", json!({}))?;
+    if status["ok"] != true {
+        return Ok(status);
+    }
+    let target = &status["data"]["target"];
+    let actual = target["engine"].as_str().unwrap_or("unknown");
+    if let Some(want) = expected {
+        if actual != want {
+            return Ok(json!({"ok": false, "error": {"code": "ENGINE_MISMATCH",
+                "message": format!("expected {want}, connected to {actual}")}, "data": target}));
+        }
+    }
+    Ok(json!({"ok":true, "data":target}))
+}
+
+fn source_bundle(path: &Path, revision: Option<&str>, target: &Value) -> Result<Value, String> {
+    let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if source.trim().is_empty() {
+        return Err("empty source bundle".into());
+    }
+    let digest = format!("sha256:{:x}", Sha256::digest(source.as_bytes()));
+    let mut sidecar = path.as_os_str().to_owned();
+    sidecar.push(".manifest.json");
+    let mut manifest = match fs::read(&sidecar) {
+        Ok(bytes) => {
+            let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| format!("invalid source manifest: {e}"))?;
+            if manifest["artifact_format"] != "source_js" {
+                return Err("expected source_js manifest, rebuild the JS bundle".into());
+            }
+            // Preserve the build's digest, module table and source map identity.
+            // Recomputing a stale sidecar would silently bless modified bytes.
+            manifest
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => json!({
+            "artifact_id": path.file_name().unwrap_or_default().to_string_lossy(),
+            "artifact_format": "source_js",
+            "artifact_digest": digest,
+            "code_revision": digest,
+            "framework": target["framework"],
+            "build_profile": target["build_profile"],
+        }),
+        Err(e) => return Err(format!("cannot read source manifest: {e}")),
+    };
+    if let Some(revision) = revision {
+        manifest["code_revision"] = json!(revision);
+    }
+    Ok(json!({
+        "manifest": manifest,
+        "bundleBase64": base64::engine::general_purpose::STANDARD.encode(source)
+    }))
+}
+
 fn main() {
     let builder = std::thread::Builder::new()
         .name("cavetto-dev-cli".to_string())
@@ -657,7 +785,7 @@ fn main() {
             match run(&cli) {
                 Ok(val) => {
                     if !matches!(cli.cmd, Cmd::McpStdio) {
-                        println!("{}", serde_json::to_string_pretty(&val).unwrap());
+                        println!("{}", render(&val, cli.format));
                     }
                     if val.get("ok").and_then(Value::as_bool) == Some(false) {
                         2
@@ -685,10 +813,25 @@ fn run(cli: &Cli) -> Result<Value, String> {
             let live = discover_live_targets(*prune);
             Ok(json!({ "ok": true, "targets": live }))
         }
+        Cmd::Engine { expect } => checked_target(cli, &resolve_endpoint(cli)?, expect.as_deref()),
         Cmd::Status => rpc(cli, "session.status", json!({})),
         Cmd::Acquire { role } => rpc(cli, "session.lease.acquire", json!({ "role": role })),
         Cmd::Capabilities => rpc(cli, "session.capabilities", json!({})),
-        Cmd::App { sub, file, module, revision } => match sub.as_str() {
+        Cmd::App { sub, source_file: Some(path), revision, .. } => {
+            let method = match sub.as_str() {
+                "update-validate" => "app.update.validate",
+                "update-reload" => "app.update.reload",
+                _ => return Err("--source-file requires update-validate or update-reload".into()),
+            };
+            let endpoint = resolve_endpoint(cli)?;
+            let check = checked_target(cli, &endpoint, Some("spidermonkey"))?;
+            if check["ok"] != true {
+                return Ok(check);
+            }
+            let body = source_bundle(path, revision.as_deref(), &check["data"])?;
+            rpc_at(cli, &endpoint, method, body)
+        }
+        Cmd::App { sub, file, module, revision, .. } => match sub.as_str() {
             "status" => rpc(cli, "app.status", json!({})),
             "reload" => rpc(cli, "app.reload", json!({})),
             "update-status" => rpc(cli, "app.update.status", json!({})),
@@ -1017,15 +1160,33 @@ fn run(cli: &Cli) -> Result<Value, String> {
             condition,
             handler_js,
             revision,
+            file,
+            source_url,
+            expect_engine,
+            max_output_bytes,
         } => match sub.as_str() {
-            "eval" => rpc(
-                &cli,
-                "dev.eval",
-                json!({
-                    "source": arg1.as_deref().unwrap_or(""),
+            "eval" => {
+                let (source, url) = if let Some(path) = file {
+                    (fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?,
+                     Some(path.to_string_lossy().to_string()))
+                } else {
+                    (arg1.clone().ok_or("dev eval requires an expression or --file")?, None)
+                };
+                let endpoint = resolve_endpoint(cli)?;
+                if let Some(want) = expect_engine {
+                    let check = checked_target(cli, &endpoint, Some(want))?;
+                    if check["ok"] != true {
+                        return Ok(check);
+                    }
+                }
+                rpc_at(cli, &endpoint, "dev.eval", json!({
+                    "source": source,
+                    "sourceUrl": source_url.as_ref().or(url.as_ref()),
+                    "expectedEngine": expect_engine,
                     "expectedCodeRevision": revision,
-                }),
-            ),
+                    "budget": { "maxOutputBytes": max_output_bytes }
+                }))
+            }
             "hook-list" => rpc(&cli, "dev.hook.list", json!({})),
             "hook-install" => rpc(
                 &cli,
@@ -1557,11 +1718,18 @@ fn run(cli: &Cli) -> Result<Value, String> {
             let xvfb = std::env::var("DISPLAY").ok();
             let live = discover_live_targets(false);
             let resolved = resolve_endpoint(cli).ok();
+            let status = resolved.as_ref().map(|ep| {
+                rpc_at(cli, ep, "session.status", json!({}))
+                    .unwrap_or_else(|e| json!({"ok": false, "error": e}))
+            }).unwrap_or(Value::Null);
             Ok(json!({
                 "zed_v1_30_2_staged": zed,
                 "hermes_debug_staged": hermes_dbg,
                 "display": xvfb,
                 "resolved_endpoint": resolved,
+                "target": status["data"]["target"],
+                "browser_connected": status["data"]["telemetry"]["browser_connected"],
+                "connection_error": status["error"],
                 "live_targets": live.len()
             }))
         }
@@ -1571,6 +1739,34 @@ fn run(cli: &Cli) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_options_are_unambiguous() {
+        assert!(Cli::try_parse_from(["cli", "dev", "eval", "1", "--file", "x.js"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "app", "update-reload", "--source-file", "x.js", "--file", "x.json"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "engine", "--expect", "unknown"]).is_err());
+        assert!(Cli::try_parse_from(["cli", "dev", "eval", "--file", "x.js", "--expect-engine", "spidermonkey"]).is_ok());
+    }
+
+    #[test]
+    fn output_formats_preserve_nested_values() {
+        let data = json!({"items":[{"name":"a\nb"}]});
+        assert_eq!(render(&data, Format::Json), serde_json::to_string_pretty(&data).unwrap());
+        assert_eq!(render(&data, Format::Compact).lines().count(), 1);
+        assert_eq!(render(&data, Format::Table), "FIELD\tVALUE\nitems[0].name\t\"a\\nb\"");
+    }
+
+    #[test]
+    fn standalone_source_bundle_is_content_addressed() {
+        let path = std::env::temp_dir().join(format!("bundle-{}.js", uuid::Uuid::new_v4()));
+        fs::write(&path, "42").unwrap();
+        let body = source_bundle(&path, None, &json!({"framework":"solid","build_profile":"debug"})).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(body["bundleBase64"], "NDI=");
+        assert_eq!(body["manifest"]["artifact_format"], "source_js");
+        assert_eq!(body["manifest"]["code_revision"], body["manifest"]["artifact_digest"]);
+        assert_eq!(body["manifest"]["artifact_digest"], format!("sha256:{:x}", Sha256::digest(b"42")));
+    }
 
     #[test]
     fn lease_cache_persists_per_endpoint_and_principal() {

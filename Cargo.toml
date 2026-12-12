@@ -1,7 +1,10 @@
 [workspace]
 resolver = "2"
-exclude = ["crates/cavetto-core", ".zed-source", ".ibex-source", ".gpui-mobile", ".gpui-mobile/example", "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"]
+exclude = ["crates/cavetto-spidermonkey", ".zed-source", ".ibex-source", ".gpui-mobile", ".gpui-mobile/example", "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"]
 members = [
+    "apps/desktop",
+    "apps/foundation",
+    "crates/cavetto-core",
     "crates/cavetto-foundation",
     "crates/cavetto-install",
     "crates/cavetto-motion",

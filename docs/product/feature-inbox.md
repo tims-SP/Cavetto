@@ -13,9 +13,9 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 
 Upper-layer candidates outside the Runtime eval contract: TypeScript compiler/analysis tooling, resource download/cache and file picker, application packaging/distribution. Scope and acceptance belong to their respective domains, not the eval boundary.
 
-### Responsiveness Architecture Research (cross-domain, research only)
+### Responsiveness architecture and validation (cross-domain)
 
-See [Cavetto Responsiveness Architecture Research](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md). R6-C1 through R6-C7 and the [R7 handoff](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) are complete. The handoff maps 13 findings and 20 future scenarios to proposed comparisons. GPUI remains intact and SpiderMonkey migration stays separate. No new FTR IDs, implementation milestone or performance claims follow from this research.
+See [Cavetto Responsiveness Architecture Research](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md). R6-C1 through R6-C7 and the [R7 handoff](../RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) are complete. The research maps 13 findings to 20 scenarios. [Local implementation and evidence](../RESPONSIVENESS_IMPLEMENTATION.md) covers the scenarios. Subsequent engineering work includes [Scene publication](../../crates/cavetto-scene-mutation/examples/publication.rs), [Host interaction](../../crates/cavetto-gpui-host-renderer/tests/responsiveness.rs), [worker isolation](../../crates/cavetto-dev-host/tests/responsiveness.rs) and [Motion workloads](../../benchmarks/results/motion-host/README.md). Keep physical display latency and engine migration separate from these local results.
 
 ### GPUI Rendering & Visual Effects (DOM-SCN)
 
@@ -49,7 +49,9 @@ Architecture is designed against the complete H01–H20 hard-case matrix in the 
 
 Current Motion features and verification are tracked under FTR-SCN-005, FTR-DEV-006, FTR-TST-006 and FTR-IFC-007. Only new independently testable gaps belong in this inbox.
 
-### In-Program Application Ecosystem (DOM-ECO — deferred candidates)
+### In-Program Application Ecosystem (DOM-ECO)
+
+[Reading desk](features/FTR-ECO-001-reading-desk.md) covers a single local article transfer between trusted applications. [Desktop workspace](features/FTR-ECO-002-desktop-workspace.md) covers six trusted applications with explicit file, text, excerpt and subtitle transfers. The [SpiderMonkey article workflow](features/FTR-ECO-003-article-save.md) and [signed Foundation releases](features/FTR-ECO-004-signed-install.md) cover four trusted JavaScript bundles. The general contracts beyond these features remain candidates.
 
 See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Current scope and prerequisites are governed by that proposal. First-party capability sharing is the initial scope; broader third-party distribution is deferred pending isolation and capability contracts, not rejected. Candidate behaviors:
 
@@ -73,5 +75,5 @@ Do not promote every term into an independent Feature. Promote only behavior wit
 See [Browser Engine Differential & Extreme Stress Benchmark Plan](../BROWSER_ENGINE_AND_EXTREME_BENCHMARK_PLAN.md) and [`FTR-PLT-004`](features/FTR-PLT-004-layered-benchmark-matrix-gate.md).
 
 - Baseline P0–P6 implementation merged to `main` via PR #18 (`ea85e7c`).
-- Follow-on alignment: `B4` (animation/interaction workloads) and `T5.6` (animation concurrency stress) currently exercise the pre-`cavetto-motion` JS/rAF harness and must be re-baselined once Motion `M2` lands on the authoritative Host presentation path.
+- The [Motion Host baseline](../../benchmarks/results/motion-host/README.md) runs B4 and T5.6 workload sequences from Chromium through GPUI in separate measured stages. Preserve the JS/rAF samples for historical comparison. Paint intervals, trace eviction and command delivery are independent observations.
 - Keep the current six-platform benchmark and T0–T3 latency definitions (`t4_gpu_present_latency_ms = null` unless genuinely measured).

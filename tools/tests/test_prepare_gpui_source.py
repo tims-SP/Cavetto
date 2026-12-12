@@ -337,6 +337,7 @@ postconditions = [
   {{ path = "crates/gpui/src/scene.rs", contains = "pub struct CompositorLayer" }},
   {{ path = "crates/gpui/src/window.rs", contains = "pub fn paint_compositor_layer" }},
   {{ path = "crates/gpui/src/window.rs", contains = "pub fn with_element_transform" }},
+  {{ path = "crates/gpui/src/window.rs", contains = "pub struct HitboxClip" }},
   {{ path = "crates/gpui_wgpu/src/shaders.wgsl", contains = "fn vs_compositor" }},
   {{ path = "crates/gpui_wgpu/src/wgpu_renderer.rs", contains = "pub struct WgpuCompositorStats" }},
 ]
@@ -360,7 +361,7 @@ postconditions = [
             # Mark all 6 target files with compositor marker + postconditions -> idempotent & verify passes
             marked_files = {
                 "crates/gpui/src/scene.rs": f"// {pzc.MARKER}\npub struct CompositorLayer {{}}\n",
-                "crates/gpui/src/window.rs": f"// {pzc.MARKER}\npub fn paint_compositor_layer() {{}}\npub fn with_element_transform() {{}}\n",
+                "crates/gpui/src/window.rs": f"// {pzc.MARKER}\npub fn paint_compositor_layer() {{}}\npub fn with_element_transform() {{}}\npub struct HitboxClip {{}}\n",
                 "crates/gpui_wgpu/src/shaders.wgsl": f"// {pzc.MARKER}\nfn vs_compositor() {{}}\n",
                 "crates/gpui_wgpu/src/wgpu_renderer.rs": f"// {pzc.MARKER}\npub struct WgpuCompositorStats {{}}\n",
                 "crates/gpui_apple/src/metal_renderer.rs": pzc._metal_batch_depth(_METAL_WITHOUT_BATCH_DEPTH),

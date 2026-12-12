@@ -1,8 +1,26 @@
 # Built-in Foundation Applications & Open Application Ecosystem Plan
 
-- **Status:** Current proposal / deferred implementation scope: first-party reusable capabilities and bounded Surface/Operation contracts first; untrusted third-party distribution and hot-loading require appropriate VM/process isolation and filesystem, credential, and background-task capability contracts. Deferral is not a rejection of the broader application ecosystem.
+The broader architecture remains a proposal. The [Rust Reading desk](product/features/FTR-ECO-001-reading-desk.md) and [SpiderMonkey Foundation applications](product/features/FTR-ECO-003-article-save.md) implement bounded, first-party workflows. Untrusted third-party distribution and hot-loading require separate execution isolation and explicit filesystem, credential and background-task capabilities.
+
 - **Scope:** First-party built-in applications, reusable application implementations, and application-to-application composition inside the Cavetto Runtime
 - **Related architecture:** [Host-first Platform API & Capability Authorization](./PLATFORM_NATIVE_API_DESIGN.md), [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Cavetto UI Kit](./ui-kit/README.md)
+
+## Implementation guide
+
+[Desktop](product/features/FTR-ECO-002-desktop-workspace.md) opens bundled Rust applications on demand in a Linux GPUI window. The Host maintains private application directories separately from the user-selected library. The sidebar, tabs and pinned Board are bundled layouts. The following table maps implemented entry points to their current limits. Section 5 describes the wider product goals.
+
+| Application | Current entry point and behavior | Limit to keep visible |
+|---|---|---|
+| Feed Reader | [Feeds](../apps/desktop/FEEDS.md) imports RSS, Atom and JSON Feed from the library or public HTTPS and caches reading state | A summary can be shorter than the full article |
+| Staging Board | [Board](../apps/desktop/src/board.rs) handles text, local file references, optional visible clipboard capture and explicit text export or merge | Portable text files do not confer access to local files on another device |
+| File Manager | [Files](../apps/desktop/FILES.md) supports local file operations and a configured WebDAV collection | WebDAV credentials come from the desktop process environment. Other remote providers remain future work |
+| Image Library | [Images](../apps/desktop/LIBRARIES.md) organizes local files, previews edits and exports a new PNG | Export covers the first frame and omits original metadata |
+| Video Player | [Video](../apps/desktop/VIDEO.md) controls mpv, local playlists, playback progress and subtitles | Playback uses a separate window. Cast requires additional software and compatible hardware |
+| E-book Reader | [Books](../apps/desktop/LIBRARIES.md) reads local text, Markdown, HTML and unencrypted text EPUB publications | This path omits publisher scripts, DRM and fixed layouts |
+
+The [Reading desk example](product/features/FTR-ECO-001-reading-desk.md) is a separate three-app workflow with local RSS and local file output. It tests the shared [Core](../crates/cavetto-core/README.md) and independent Scene roots. Desktop modules, optional remote services and hardware each require their own verification.
+
+For the [SpiderMonkey workflow](product/features/FTR-ECO-003-article-save.md), run `npm run dev` after installing dependencies. The bundled Reader imports local RSS or Atom. Files owns the destination picker, write, cancellation and verified receipt. The [Dev CLI workflow](../tools/e2e/run-foundation-cli.py) exercises the shared window on a selected target.
 
 ## 1. Goal
 
@@ -301,7 +319,7 @@ These contracts use existing Host-first permission and lifecycle mechanisms wher
 
 ## 10. Recommended implementation sequence
 
-The sequence reduces uncertainty before expanding the built-in product portfolio.
+These phases describe product goals. Check the implementation guide above and the [product catalog](product/catalog.json) for the current scope.
 
 ### Phase A — Freeze the ecosystem model
 
@@ -329,7 +347,7 @@ The sequence reduces uncertainty before expanding the built-in product portfolio
 
 ### Phase E — Prove a narrow vertical slice
 
-Use **File Manager + Staging Board + Feed Reader** to validate the ecosystem:
+Use **Feed Reader → Staging Board → File Manager** as the first collaboration workflow. Reading desk implements collection of a referenced article, a confirmed local destination, a save task and a receipt. The remaining acceptance work includes broader reuse and target coverage.
 - Request and return a typed resource or structured content payload.
 - Reuse a reading UI implementation with a caller-owned data source.
 - Invoke a provider-owned picker or surface where the target supports it.
@@ -348,7 +366,7 @@ Use the vertical-slice evidence to refine the contracts before expanding the oth
 - Do not treat provider Surfaces as OS-level cross-application native views; they are roots composed by the GPUI Host inside the current program.
 - Do not adopt OS-specific cross-process IPC as the internal application integration layer.
 - Do not add Notes, Audio Player, or other candidates to the approved first group without a separate decision.
-- Do not claim that these planned capabilities are implemented or verified.
+- Keep the local implementations distinct from unverified capability, platform and product goals.
 
 ## 12. Current decisions and unresolved items
 
@@ -362,10 +380,10 @@ Use the vertical-slice evidence to refine the contracts before expanding the oth
 
 **Not yet decided**
 - Final names and branding for the Staging Board and any future application portfolio.
-- Package/source distribution format and versioning rules.
+- Source distribution, key governance and version negotiation beyond the local Core package format.
 - Provider discovery UX, conflict resolution, and default-provider policies.
 - Exact runtime UI surface protocol and per-target composition behavior.
 - Final typed data/resource exchange schemas and permission granularity.
 - Whether and when Notes, Audio Player, or other candidates are promoted.
 
-This document records product planning decisions only. The corresponding proposed technical boundaries are documented in [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Each independently implementable capability should be promoted into the product catalog with explicit behavioral scope and acceptance criteria before implementation status is tracked.
+This plan records product direction and points to the current implementations. The corresponding proposed technical boundaries are documented in [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Each independently implementable capability should be promoted into the product catalog with explicit behavioral scope and acceptance criteria before implementation status is tracked.
