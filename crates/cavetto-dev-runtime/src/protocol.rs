@@ -127,9 +127,21 @@ pub struct CoherentHostSnapshot {
     pub bounds_consistent: bool,
 }
 
-/// Abstracts host interaction routing so `DevRuntimeCore` drives either a live
-/// GPUI Window + Hermes VM bridge OR headless unit test harness cleanly (`P9` kernel trait).
+/// Optional live operations provided by the attached Host.
+#[derive(Default)]
+pub struct LiveHostCapabilities {
+    pub eval: bool,
+    pub source_reload: bool,
+    pub provider_edit: bool,
+    pub store_dispatch: bool,
+    pub replay: bool,
+}
+
+/// Routes Runtime operations to the active application Host.
 pub trait HostDriver: Send + Sync {
+    fn live_capabilities(&self) -> LiveHostCapabilities {
+        LiveHostCapabilities::default()
+    }
     fn snapshot_scene(&self) -> cavetto_scene_mutation::Scene;
     fn layout_bounds(&self) -> std::collections::BTreeMap<u64, cavetto_scene_mutation::contract::BoundsRect>;
     fn focused_node(&self) -> Option<u64>;
@@ -187,6 +199,11 @@ pub trait HostDriver: Send + Sync {
         false
     }
     fn trigger_hot_reload(&self) -> Result<u64, String>;
+
+    /// Stage the exact validated bundle and commit only after successful startup.
+    fn reload_source(&self, _source: &str, _source_url: &str) -> Result<u64, String> {
+        Err("UNSUPPORTED_CAPABILITY: source reload unavailable".into())
+    }
     fn target_descriptor(&self) -> crate::debugger::DebugTargetDescriptor;
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String>;
     fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {

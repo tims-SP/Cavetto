@@ -334,6 +334,8 @@ The exact manifest schema is a follow-up contract, but an Artifact must identify
 
 An Artifact ID or digest is an identity, not permission to execute arbitrary code. Activation still requires an authenticated Controller and target-scoped validation.
 
+The current CLI distinguishes the connected engine from the artifact format. The Host supplies `target.engine` through session status and debug target discovery. Hermes reports its digest and bytecode version. SpiderMonkey reports its engine version and execution mode. JS builds emit `artifact_format: "source_js"` and carry no Hermes bytecode version. The [Linux CLI target](DEVTOOLS_CLI_ERGONOMICS_LOG.md#spidermonkey-and-linux-cli-acceptance) accepts verified source bundles. Existing Hermes update manifests use `hbc` by default and retain the HBC 99 version check. Validation and activation reject cross-engine formats.
+
 ### 7.2.1 Application source and build ownership
 
 The application project remains the single editable source of truth. Component/page code, application state, navigation, interaction logic, Motion declarations, and references to visual assets live together in the application source tree. An Agent edits those ordinary project files with the project's normal coding tools; there is no separate Motion project, Motion workspace, or Motion-specific application lifecycle.

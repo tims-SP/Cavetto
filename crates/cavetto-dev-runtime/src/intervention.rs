@@ -78,6 +78,8 @@ pub struct CapabilitySupportEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TargetCapabilityInventory {
+    #[serde(flatten)]
+    pub engine: crate::EngineIdentity,
     pub target_os: String,
     pub framework: String,
     pub build_profile: String,
@@ -87,17 +89,27 @@ pub struct TargetCapabilityInventory {
 impl TargetCapabilityInventory {
     pub fn build(
         target_os: &str,
-        framework: &str,
-        build_profile: &str,
-        scope_debug_supported: bool,
+        target: crate::DebugTargetDescriptor,
         hmr_supported: bool,
-        replay_supported: bool,
+        live: crate::LiveHostCapabilities,
     ) -> Self {
+        let scope_debug_supported = target.scope_debug_supported;
         Self {
+            engine: target.engine,
             target_os: target_os.to_string(),
-            framework: framework.to_string(),
-            build_profile: build_profile.to_string(),
+            framework: target.framework,
+            build_profile: target.build_profile,
             capabilities: vec![
+                CapabilitySupportEntry {
+                    capability: "dev_eval".into(),
+                    supported: live.eval,
+                    notes: "Controller evaluation in the attached application".into(),
+                },
+                CapabilitySupportEntry {
+                    capability: "source_reload".into(),
+                    supported: live.source_reload,
+                    notes: "Full reload from a verified UTF-8 source_js bundle".into(),
+                },
                 CapabilitySupportEntry {
                     capability: "live_session".into(),
                     supported: true,
@@ -105,12 +117,12 @@ impl TargetCapabilityInventory {
                 },
                 CapabilitySupportEntry {
                     capability: "provider_field_edit".into(),
-                    supported: true,
+                    supported: live.provider_edit,
                     notes: "Typed schema-validated Provider field edits with CAS & readback".into(),
                 },
                 CapabilitySupportEntry {
                     capability: "store_action_dispatch".into(),
-                    supported: true,
+                    supported: live.store_dispatch,
                     notes: "Typed Redux/Store action dispatch with intervention provenance".into(),
                 },
                 CapabilitySupportEntry {
@@ -122,7 +134,7 @@ impl TargetCapabilityInventory {
                     capability: "debugger_pause_scope".into(),
                     supported: scope_debug_supported,
                     notes: if scope_debug_supported {
-                        "Hermes DebuggerAPI pause/step/scopes active".into()
+                        "Target debugger pause/step/scopes active".into()
                     } else {
                         "Target build lacks scope-debug feature".into()
                     },
@@ -131,7 +143,7 @@ impl TargetCapabilityInventory {
                     capability: "debugger_eval_in_frame".into(),
                     supported: scope_debug_supported,
                     notes: if scope_debug_supported {
-                        "L4 paused-frame DebuggerAPI::Command::eval locked to pause/generation/revision".into()
+                        "L4 paused-frame evaluation locked to pause/generation/revision".into()
                     } else {
                         "Requires scope-debug build".into()
                     },
@@ -157,8 +169,8 @@ impl TargetCapabilityInventory {
                 },
                 CapabilitySupportEntry {
                     capability: "fresh_vm_replay".into(),
-                    supported: replay_supported,
-                    notes: "Isolated fresh Hermes SceneRuntime replay & divergence inspection".into(),
+                    supported: live.replay,
+                    notes: "Isolated fresh SceneRuntime replay & divergence inspection".into(),
                 },
                 CapabilitySupportEntry {
                     capability: "test_run_step".into(),

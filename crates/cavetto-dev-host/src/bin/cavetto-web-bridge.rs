@@ -85,6 +85,7 @@ struct SharedWebState {
     telemetry_count: u64,
     host_input_seq: u64,
     started_at: Instant,
+    last_browser_poll: Option<Instant>,
     pending_cmds: VecDeque<BridgeCmd>,
     cmd_results: BTreeMap<String, BridgeCmdResult>,
     browser_reports: Value,
@@ -112,6 +113,7 @@ impl Default for SharedWebState {
             telemetry_count: 0,
             host_input_seq: 0,
             started_at: Instant::now(),
+            last_browser_poll: None,
             pending_cmds: VecDeque::new(),
             cmd_results: BTreeMap::new(),
             browser_reports: Value::Null,
@@ -559,8 +561,10 @@ impl HostDriver for WebProxyHostDriver {
             generation_id: format!("gen-{gen}"),
             process_instance_id: self.process_id.clone(),
             framework: self.framework.clone(),
-            hermes_engine_digest: "hermes-wasm-d412d3bd".to_string(),
-            bytecode_version: "99".to_string(),
+            engine: cavetto_dev_runtime::EngineIdentity::Hermes {
+                hermes_engine_digest: "hermes-wasm-d412d3bd".to_string(),
+                bytecode_version: "99".to_string(),
+            },
             build_profile: if self.hermes_debug_available {
                 "web-wasm32-debug".to_string()
             } else {
@@ -577,6 +581,7 @@ impl HostDriver for WebProxyHostDriver {
             "frame_seq": g.frame_seq,
             "generation": g.generation,
             "hermes_debug_available": self.hermes_debug_available,
+            "browser_connected": g.last_browser_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
             "t4_gpu_present_latency_ms": Value::Null
         })
     }
@@ -757,6 +762,16 @@ impl HostDriver for WebProxyHostDriver {
         let _ = self.queue_and_wait("remove_host_override", json!({ "id": id }), Duration::from_secs(5))?;
         self.shared.0.lock().host_overrides.remove(id);
         Ok(())
+    }
+
+    fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
+        cavetto_dev_runtime::LiveHostCapabilities {
+            eval: true,
+            source_reload: false,
+            provider_edit: true,
+            store_dispatch: true,
+            replay: true,
+        }
     }
 
     fn hmr_supported(&self) -> bool {
@@ -1214,6 +1229,7 @@ async fn handle_web_conn(
     if method == "GET" && path_only == "/bridge/poll" {
         let cmd = {
             let mut g = shared.0.lock();
+            g.last_browser_poll = Some(Instant::now());
             g.pending_cmds.pop_front()
         };
         let payload = serde_json::to_vec(&json!({ "command": cmd })).unwrap();
@@ -1667,6 +1683,7 @@ async fn main() {
 
     let ready_desc = RuntimeReadyDescriptor::from_session(
         &rt_core.session_snapshot(),
+        rt_core.engine_name(),
         &rpc_endpoint,
         Some(web_url.clone()),
         args.tls,

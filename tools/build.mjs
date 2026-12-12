@@ -95,7 +95,7 @@ for(const [name,entry,plugins] of selected){
    code_revision: `rev-${artifactDigest.slice(0, 12)}`,
    framework: name.replace(/^settings-/, ""),
    build_profile: profileArg,
-   hermes_bytecode_version: 99,
+   artifact_format: "source_js",
    sourcemap_file: sourcemapFile,
    sourcemap_digest: isRelease ? null : (sourcemapDigest || artifactDigest),
    modules,

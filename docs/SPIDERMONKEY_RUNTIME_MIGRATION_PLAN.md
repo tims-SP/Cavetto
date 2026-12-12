@@ -6,6 +6,8 @@ Baseline for this decision: Cavetto main caa65ac486a665d41239f23844fe1918a46da97
 
 The [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) cover isolated parts of SM0–SM3 and SM5. They leave the product gates open.
 
+The [Linux CLI acceptance run](DEVTOOLS_CLI_ERGONOMICS_LOG.md#spidermonkey-and-linux-cli-acceptance) exercises the existing Rust development protocol against a native SpiderMonkey 128 headless target, including live Solid evaluation, Scene queries and source replacement. This provides partial SM6 control-plane evidence. SM5 paused debugging, SM6 GUI integration and SM7 product replacement remain open.
+
 ## Execution order
 
 | Gate | Problem and action | Observable exit evidence |
