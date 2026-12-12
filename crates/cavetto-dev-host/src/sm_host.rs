@@ -347,10 +347,10 @@ pub(super) fn spawn(
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
     inspector: Inspector,
-) -> Result<(JsQueue, String), String> {
+) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
     let (tx, rx) = js_queue::channel();
     let (ready, startup) = mpsc::sync_channel(1);
-    std::thread::Builder::new()
+    let owner = std::thread::Builder::new()
         .name("cavetto-core".into())
         .spawn(move || {
             let start = || -> Result<App, String> {
@@ -395,10 +395,17 @@ pub(super) fn spawn(
             }
         })
         .map_err(|e| e.to_string())?;
-    let engine_version = startup
-        .recv()
-        .map_err(|_| "SpiderMonkey startup failed")??;
-    Ok((tx, engine_version))
+    match startup.recv() {
+        Ok(Ok(version)) => Ok((tx, version, owner)),
+        Ok(Err(message)) => {
+            let _ = owner.join();
+            Err(message)
+        }
+        Err(_) => {
+            let _ = owner.join();
+            Err("SpiderMonkey startup failed".into())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -493,7 +500,7 @@ mod responsiveness {
         let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
         let (wake, rx) = async_channel::bounded(1);
         let inspector = Arc::new(Mutex::new(None));
-        let (tx, _) = spawn(
+        let (tx, _, owner) = spawn(
             bundle(),
             root.clone(),
             shared.clone(),
@@ -626,11 +633,8 @@ mod responsiveness {
         assert_eq!(shared.0.lock().generation, 2);
         assert_eq!(tx.telemetry()["pending"], 0);
         drop(tx);
-        let deadline = Instant::now() + timeout;
-        while Arc::strong_count(&shared) != 1 {
-            assert!(Instant::now() < deadline, "worker did not shut down");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        owner.join().unwrap();
+        assert_eq!(Arc::strong_count(&shared), 1);
         if root.exists() {
             fs::remove_dir_all(root).unwrap();
         }

@@ -2385,7 +2385,36 @@ pub fn usable_reader(scene: &Scene, bounds: &BTreeMap<u64, BoundsRect>) -> bool 
     })
 }
 
+/// The event loop owns this guard. Closing the UI must stop the RPC listener
+/// and join the JS owner before the process tears down SpiderMonkey globals.
+/// UI and RPC queue clones may still exist during shutdown.
+#[must_use]
+pub struct HostLifetime {
+    queue: JsQueue,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    server: Option<std::thread::JoinHandle<()>>,
+    #[cfg(feature = "spidermonkey")]
+    owner: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for HostLifetime {
+    fn drop(&mut self) {
+        self.queue.close();
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(server) = self.server.take() {
+            let _ = server.join();
+        }
+        #[cfg(feature = "spidermonkey")]
+        if let Some(owner) = self.owner.take() {
+            let _ = owner.join();
+        }
+    }
+}
+
 pub struct HostRuntimeInit {
+    pub lifetime: HostLifetime,
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     pub js_tx: JsQueue,
     pub wake_rx: async_channel::Receiver<()>,
@@ -2453,7 +2482,7 @@ pub fn start_dev_host(
     let inspector_holder = Arc::new(Mutex::new(None));
 
     #[cfg(feature = "spidermonkey")]
-    let (js_tx, engine_version) = sm_host::spawn(bundle, data_dir.join("apps"), shared.clone(), wake_tx, inspector_holder.clone())?;
+    let (js_tx, engine_version, owner) = sm_host::spawn(bundle, data_dir.join("apps"), shared.clone(), wake_tx, inspector_holder.clone())?;
     #[cfg(not(feature = "spidermonkey"))]
     let js_tx = LiveBridge::spawn_js_worker(
         bundle,
@@ -2503,7 +2532,8 @@ pub fn start_dev_host(
 
     let cert_path = data_dir.join("rd3-cert.pem");
     let rt_server = rt_core.clone();
-    std::thread::spawn(move || {
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let server = std::thread::spawn(move || {
         let tokio_rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -2550,11 +2580,19 @@ pub fn start_dev_host(
             println!("{ready_line}");
             let _ = std::io::Write::flush(&mut std::io::stdout());
             eprintln!("{ready_line}");
-            std::future::pending::<()>().await;
+            let _ = shutdown.await;
         });
+        tokio_rt.shutdown_timeout(Duration::from_secs(2));
     });
 
     Ok(HostRuntimeInit {
+        lifetime: HostLifetime {
+            queue: js_tx.clone(),
+            stop: Some(stop),
+            server: Some(server),
+            #[cfg(feature = "spidermonkey")]
+            owner: Some(owner),
+        },
         shared,
         js_tx,
         wake_rx,

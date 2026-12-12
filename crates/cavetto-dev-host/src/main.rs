@@ -138,6 +138,7 @@ fn main() {
     };
     #[cfg(not(target_os = "linux"))]
     let app = gpui_platform::application();
+    let _lifetime = init.lifetime;
     app.run(move |cx: &mut App| {
         let displays = cx.displays();
         eprintln!("cavetto-dev-host: displays={}", displays.len());

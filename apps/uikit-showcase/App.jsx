@@ -83,7 +83,7 @@ import {
   SharedElement,
   MotionGroup,
 } from "../../packages/ui-kit/solid/index.js";
-import { emitMotion, findById, getRoot } from "../../shared/scene.js";
+import { emitMotion, emitSharedTransition, findById, getRoot } from "../../shared/scene.js";
 
 const SAMPLE_AVATAR_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAwklEQVR4nGNU11T7zzCAgGkgLR91AAMDAwMLOZqiS5Kxii/tmUuyWYzEJkJcluICxDqGqCgg1XJS9BB0ADmWk6IXrwMosZxYM3A6gBqWE2MWVgdQ03JCZg69cqAoJBGvfN+a+SSZhxECtAh+fGYPeBSMOmDUARgOIKdKJRZgM5vkcoDUfE4IDL4oYGCgTTTgMhNnCFDTEfjMwhsF1HAEITMIpgFKHEGMXqISITmOIFYP0a1iZDAgzXJagcFZDowoBwAAiFo38KLC+2EAAAAASUVORK5CYII=";
@@ -141,6 +141,19 @@ export function UIKitShowcaseApp() {
   const [tweenState, setTweenState] = createSignal("idle");
   const [rotatedClicks, setRotatedClicks] = createSignal(0);
   const [stageMissClicks, setStageMissClicks] = createSignal(0);
+
+  // A live proxy needs two mounted participants. Keep both layout
+  // endpoints available until completion, including on a rapid reversal.
+  const moveHero = () => {
+    const expanded = sharedExpanded();
+    emitSharedTransition({
+      sharedId: "showcase-hero",
+      sessionId: "showcase-hero-transition",
+      sourceElementId: expanded ? "hero-detail" : "hero-thumb",
+      targetElementId: expanded ? "hero-thumb" : "hero-detail",
+    });
+    setSharedExpanded(!expanded);
+  };
 
   const runTweenAction = (op) => {
     const node = findById(getRoot(), "showcase-tween-box");
@@ -485,7 +498,7 @@ export function UIKitShowcaseApp() {
                   <Button id="showcase-presence-toggle-btn" variant="outline" onClick={() => setPresenceShown((s) => !s)}>
                     Presence: {presenceShown() ? "In" : "Out"}
                   </Button>
-                  <Button id="showcase-shared-toggle-btn" variant="outline" onClick={() => setSharedExpanded((e) => !e)}>
+                  <Button id="showcase-shared-toggle-btn" variant="outline" onClick={moveHero}>
                     Shared Hero: {sharedExpanded() ? "Detail" : "Thumb"}
                   </Button>
                 </row>
@@ -507,18 +520,12 @@ export function UIKitShowcaseApp() {
                   <panel id="m0-spring-box" width={96} height={28} radius={6} background="#D6A477" padding={4}>
                     <label color="#1B1C1A" fontWeight="semibold">Spring</label>
                   </panel>
-                  <Show
-                    when={sharedExpanded()}
-                    fallback={
-                      <SharedElement id="hero-thumb" sharedId="showcase-hero" width={110} height={32} radius={6} background={themes.dark.secondary} padding={6}>
-                        <label fontSize={11}>Hero Thumb</label>
-                      </SharedElement>
-                    }
-                  >
-                    <SharedElement id="hero-detail" sharedId="showcase-hero" width={220} height={48} radius={10} background={themes.dark.primary} padding={8}>
-                      <label color="#1B1C1A" fontSize={12} fontWeight="bold">Hero Detail (FLIP)</label>
-                    </SharedElement>
-                  </Show>
+                  <SharedElement id="hero-thumb" sharedId="showcase-hero" autoTransition={false} width={110} height={32} radius={6} background={themes.dark.secondary} padding={6}>
+                    <label fontSize={11}>Hero Thumb</label>
+                  </SharedElement>
+                  <SharedElement id="hero-detail" sharedId="showcase-hero" autoTransition={false} width={220} height={48} radius={10} background={themes.dark.primary} padding={8}>
+                    <label color="#1B1C1A" fontSize={12} fontWeight="bold">Hero Detail (FLIP)</label>
+                  </SharedElement>
                 </MotionGroup>
 
                 <row gap={8} align="center">

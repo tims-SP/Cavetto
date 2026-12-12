@@ -205,7 +205,8 @@ jobs:
           npm run test:ts
           python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
           cargo build -p cavetto-dev-cli -p cavetto-dev-host --no-default-features --features cavetto-dev-host/hermes --release
-          cargo test --workspace
+          # The native workspace file manager depends on Linux openat2.
+          cargo test --workspace --exclude cavetto-desktop
           cargo test -p cavetto-dev-host --no-default-features --features hermes --lib --test responsiveness
           cargo check -p cavetto-scene-mutation --target aarch64-apple-ios-sim
           cargo check -p cavetto-gpui-host-renderer --target aarch64-apple-ios-sim
@@ -275,7 +276,8 @@ jobs:
           npm run test:ts
           python3 tools/prepare_gpui_source.py --fetch --profile base
           cargo build -p cavetto-dev-cli -p cavetto-dev-host --no-default-features --features cavetto-dev-host/hermes --release
-          cargo test --workspace
+          # The native workspace file manager depends on Linux openat2.
+          cargo test --workspace --exclude cavetto-desktop
           cargo test -p cavetto-dev-host --no-default-features --features hermes --lib --test responsiveness
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host.exe --cli-bin target/release/cavetto-dev.exe
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite

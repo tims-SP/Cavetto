@@ -70,6 +70,7 @@ type Worker = (
     Arc<(Mutex<SharedHostState>, Condvar)>,
     JsQueue,
     async_channel::Receiver<()>,
+    Option<cavetto_dev_host::HostLifetime>,
 );
 
 #[cfg(not(feature = "spidermonkey"))]
@@ -84,7 +85,7 @@ fn worker() -> Worker {
         Arc::new(Mutex::new(None)),
     )
     .unwrap();
-    (shared, tx, rx)
+    (shared, tx, rx, None)
 }
 
 // SpiderMonkey initializes once per process. A child also lets the parent
@@ -130,7 +131,7 @@ fn worker() -> Worker {
         None,
     )
     .unwrap();
-    (host.shared, host.js_tx, host.wake_rx)
+    (host.shared, host.js_tx, host.wake_rx, Some(host.lifetime))
 }
 
 fn reload(tx: &JsQueue, bundle: Bundle) -> Result<u64, String> {
@@ -174,7 +175,7 @@ fn rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generation
     if isolated("rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generations") {
         return;
     }
-    let (shared, tx, rx) = worker();
+    let (shared, tx, rx, lifetime) = worker();
     rx.try_recv().unwrap();
     let initial = shared.0.lock().scene.clone();
     let reload = |bundle| reload(&tx, bundle);
@@ -206,6 +207,11 @@ fn rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generation
     assert_rejects_old_input(&tx);
     assert_eq!(shared.0.lock().stale_dispatches, 1);
     assert!(shared.0.lock().scene.same_snapshot(&fresh));
+    if let Some(guard) = lifetime {
+        drop(guard);
+        assert!(rx.is_closed());
+        assert_eq!(tx.telemetry()["closed"], true);
+    }
 }
 
 #[test]
@@ -215,7 +221,7 @@ fn input_and_scroll_during_real_js_stalls() {
     if isolated("input_and_scroll_during_real_js_stalls") {
         return;
     }
-    let (shared, tx, rx) = worker();
+    let (shared, tx, rx, _lifetime) = worker();
     let mut app = TestAppContext::build(TestDispatcher::new(0), None);
     let (view, window) = app.add_window_view(|window, cx| {
         RootHostView::new(shared.clone(), tx.clone(), rx, window, cx)

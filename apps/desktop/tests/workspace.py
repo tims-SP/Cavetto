@@ -10,7 +10,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 
-from libraries import process, wait_for
+from libraries import desktop_window, process, wait_for
 
 
 def run(binary, root, capture):
@@ -45,17 +45,7 @@ def run(binary, root, capture):
     @contextmanager
     def window(*args):
         with process([binary, state, library, *args]) as child:
-            def find():
-                if child.poll() is not None:
-                    raise RuntimeError(f"desktop exited with {child.returncode}")
-                return subprocess.run(
-                    ["xdotool", "search", "--onlyvisible", "--pid", str(child.pid), "--name", "Cavetto"],
-                    capture_output=True, text=True,
-                ).stdout.strip().splitlines()[:1]
-
-            handle = wait_for(find, "no visible Cavetto desktop")[0]
-            x("windowfocus", handle)
-            time.sleep(1.1)
+            handle = desktop_window(child)
 
             def click(left, top):
                 x("mousemove", "--window", handle, left, top, "click", "1")
@@ -87,7 +77,7 @@ def run(binary, root, capture):
         wait_for(lambda: {"Failed": "Conflict"} in outcomes(), "no conflict")
         assert saved.read_text() == "external change"
         click(1014, 769)
-        assert clips()[0]["pinned"]
+        wait_for(lambda: clips()[0]["pinned"], "article was not pinned")
         click(902, 721)
         enter("share.board.json")
         click(1125, 728)

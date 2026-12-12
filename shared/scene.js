@@ -243,7 +243,7 @@ export function registerSharedElement(node,opts={}){
   const sharedId=opts.sharedId?String(opts.sharedId):null;
   const elementId=String(opts.elementId??node?.attrs?.id??(nid?`node-${nid}`:"shared"));
   registerMotionIdentity(node,{...opts,elementId,sharedId});
-  if(!sharedId)return;
+  if(!sharedId||opts.autoTransition===false)return;
   const prev=_sharedRegistry.get(sharedId);
   _sharedRegistry.set(sharedId,elementId);
   if(prev&&prev!==elementId){

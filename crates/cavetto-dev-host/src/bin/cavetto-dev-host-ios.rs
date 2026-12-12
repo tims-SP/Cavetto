@@ -34,6 +34,7 @@ fn ios_main() {
     )
     .expect("start_dev_host on iOS");
 
+    let _lifetime = init.lifetime;
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_ios::ios::set_status_bar_style(gpui_ios::StatusBarContentStyle::Dark);
         let shared_w = init.shared.clone();

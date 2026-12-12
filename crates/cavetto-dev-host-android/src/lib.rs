@@ -116,6 +116,7 @@ mod android_entry {
             })
         ));
 
+        let _lifetime = init.lifetime;
         gpui_platform::application().run(move |cx: &mut App| {
             let shared_w = init.shared.clone();
             let js_tx_w = init.js_tx.clone();

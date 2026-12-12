@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 
-from libraries import process, wait_for
+from libraries import desktop_window, process, wait_for
 
 
 class Collection(BaseHTTPRequestHandler):
@@ -64,16 +64,7 @@ def drive(binary, root, server):
     env.pop("CAVETTO_WEBDAV_PASSWORD", None)
     env["CAVETTO_WEBDAV_URL"] = f"http://127.0.0.1:{server.server_port}/dav/"
     with process([binary, state, library, "files"], env=env) as app:
-        def window_id():
-            if app.poll() is not None:
-                raise RuntimeError(f"Desktop exited with {app.returncode}")
-            return subprocess.run(
-                ["xdotool", "search", "--onlyvisible", "--name", "^Cavetto$"],
-                capture_output=True, text=True,
-            ).stdout.strip()
-
-        window = wait_for(window_id, "missing Cavetto window")
-        subprocess.run(["xdotool", "windowfocus", window], check=True)
+        window = desktop_window(app)
 
         def click(x, y, count=1):
             subprocess.run([
@@ -90,7 +81,6 @@ def drive(binary, root, server):
                            item["content"]["File"]["relative"] == original.name for item in items)
             return False
 
-        time.sleep(1)
         click(313, 140)  # Connect the configured collection.
         wait_for(server.ready.is_set, "no WebDAV capability check")
         time.sleep(0.3)

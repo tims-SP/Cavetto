@@ -10,7 +10,7 @@ import threading
 import time
 
 from files import Collection
-from libraries import process, wait_for
+from libraries import desktop_window, process, wait_for
 
 
 class Subtitles(Collection):
@@ -39,6 +39,24 @@ def visible(title):
     ).stdout.strip()
 
 
+def decoded_player(reason):
+    """Start playback assertions only after mpv presents a decoded frame."""
+    player = wait_for(lambda: visible("Cavetto Video"), reason, timeout=60)
+    subprocess.run(["xdotool", "windowmove", player, "700", "330"], check=True)
+    subprocess.run(["xdotool", "windowsize", player, "480", "270"], check=True)
+
+    def color_frame():
+        # Require visible multicolour testsrc2 pixels, not a title or a black window.
+        pixels = subprocess.check_output([
+            "import", "-window", player, "-resize", "64x36!", "-depth", "8", "rgb:-",
+        ])
+        return sum(max(rgb) - min(rgb) > 80 for rgb in
+                   zip(pixels[::3], pixels[1::3], pixels[2::3])) > 500
+
+    wait_for(color_frame, "no decoded frame in the player window", timeout=60)
+    return player
+
+
 def exercise(binary, root, server):
     library = root / "library"
     state = root / "state"
@@ -56,8 +74,7 @@ def exercise(binary, root, server):
 
     for launch in range(2):
         with process([binary, state, library, "video"]) as app:
-            window = wait_for(lambda: visible("Cavetto"), "missing desktop window")
-            subprocess.run(["xdotool", "windowfocus", window], check=True)
+            window = desktop_window(app)
 
             def click(x, y):
                 subprocess.run([
@@ -65,26 +82,13 @@ def exercise(binary, root, server):
                 ], check=True)
                 time.sleep(0.25)
 
-            time.sleep(1)
             if launch == 0:
                 click(303, 387)
                 click(303, 433)
                 wait_for(lambda: playlist().get("queue") == ["first.mp4", "second.mp4"],
                          "queue missing selected files")
                 click(235, 387)
-                player = wait_for(lambda: visible("Cavetto Video"), "mpv did not open")
-                subprocess.run(["xdotool", "windowmove", player, "700", "330"], check=True)
-                subprocess.run(["xdotool", "windowsize", player, "480", "270"], check=True)
-
-                def color_frame():
-                    # Require visible multicolour testsrc2 pixels, not a title or a black window.
-                    pixels = subprocess.check_output([
-                        "import", "-window", player, "-resize", "64x36!", "-depth", "8", "rgb:-",
-                    ])
-                    return sum(max(rgb) - min(rgb) > 80 for rgb in
-                               zip(pixels[::3], pixels[1::3], pixels[2::3])) > 500
-
-                wait_for(color_frame, "no decoded frame in the player window")
+                player = decoded_player("mpv did not open")
                 time.sleep(1)
                 click(265, 198)  # Pause, seek halfway and keep the frame still.
                 click(690, 168)
@@ -115,7 +119,7 @@ def exercise(binary, root, server):
                          "missing checkpoint at selected time")
             else:
                 click(331, 478)  # The two entries and resume position come from the prior process.
-                wait_for(lambda: visible("Cavetto Video"), "queue did not restart playback")
+                decoded_player("queue did not restart playback")
                 wait_for(lambda: playlist().get("queue") == ["second.mp4"], "no advance at EOF")
                 wait_for(lambda: playlist().get("queue") == [], "second clip never finished")
                 if playlist()["progress"]:

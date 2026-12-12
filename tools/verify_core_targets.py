@@ -157,10 +157,14 @@ def check_flow(z, target, name, require_identity=False):
 
 def check_uikit(z, target, require_identity=False):
     report = read(z, "uikit-cli-e2e-report")
+    shared = report["motion_verified"].get("shared_widths")
+    if require_identity or shared:
+        require(shared and len(shared) == 3 and shared[0] < shared[1] < shared[2]
+                and "hero_in_flight" in report["captures"], "missing live transition")
     prefix = "uikit-cli-screenshots/"
     log = read(z, prefix + "inputs")
     require(report["engine"] == "spidermonkey" and report["overlays_verified"] == 10
-            and report["t4_gpu_present_latency_ms"] is None and len(report["captures"]) == 5
+            and report["t4_gpu_present_latency_ms"] is None and len(report["captures"]) == (6 if shared else 5)
             and read(z, prefix + "matrix")["activeTarget"]["os"] == target, "UI Kit target")
     actions = log["actions"]
     tween = report["motion_verified"]["tween_lifecycle"]

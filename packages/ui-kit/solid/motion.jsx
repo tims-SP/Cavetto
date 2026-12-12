@@ -50,6 +50,7 @@ export function SharedElement(props) {
     const id = elId();
     registerSharedElement(nodeRef, {
       sharedId: props.sharedId,
+      autoTransition: props.autoTransition,
       elementId: id,
       proxyKind: props.proxyKind || "live_proxy",
       spring: props.spring || motion.spring.smooth,

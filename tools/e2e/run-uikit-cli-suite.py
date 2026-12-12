@@ -547,15 +547,22 @@ def run_suite(args: argparse.Namespace) -> dict:
                 time.sleep(0.08)
             assert spring_after - spring_before > 60.0, f"m0-spring-box retarget failed: {spring_before} -> {spring_samples}"
 
-            # SharedElement FLIP toggle (hero-thumb -> hero-detail)
+            # Check a live shared transition between mounted endpoints.
+            clk_det = run_cli(cli_bin, ready_file, token, "clock", "mode", "deterministic_test")
+            assert clk_det["ok"], f"clock mode deterministic_test failed: {clk_det}"
+            thumb = bounds("hero-thumb")
+            detail = wait_bounds(cli_bin, ready_file, token, "hero-detail")["bounds"]
             act("showcase-shared-toggle-btn")
-            wait_bounds(cli_bin, ready_file, token, "hero-detail")
+            frame = run_cli(cli_bin, ready_file, token, "clock", "advance", "60")["data"]["presentation"]
+            heroes = [p for p in frame["proxies"] if p["source_element_id"] == "hero-thumb"]
+            assert len(heroes) == 1 and heroes[0]["kind"] == "live_proxy", frame
+            hero = heroes[0]["bounds"]
+            assert thumb["width"] < hero["width"] < detail["width"], (thumb, hero, detail)
+            captures["hero_in_flight"] = capture_and_verify_png(
+                cli_bin, ready_file, token, screenshots_dir / "shared-hero.png")
 
             # Finish and cancel are mutually exclusive terminal outcomes. Use
             # two real starts and compare rendered widths on a fixed clock.
-            clk_det = run_cli(cli_bin, ready_file, token, "clock", "mode", "deterministic_test")
-            assert clk_det["ok"], f"clock mode deterministic_test failed: {clk_det}"
-
             def tween_width(expected, advance_ms=0):
                 if advance_ms:
                     frame = run_cli(cli_bin, ready_file, token, "clock", "advance", str(advance_ms))["data"]
@@ -674,6 +681,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                     "m0_spring_samples": spring_samples,
                     "m0_spring_after": spring_after,
                     "shared_element_flip": True,
+                    "shared_widths": [thumb["width"], hero["width"], detail["width"]],
                     "virtual_clock_and_trajectory": True,
                     "motion_spec_report": rep_res["data"]["report"]["evaluation"],
                     "tween_lifecycle": {

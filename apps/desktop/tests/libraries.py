@@ -13,12 +13,16 @@ import time
 import zlib
 
 
+SAND = bytes.fromhex("e7b386")
+SAGE = bytes.fromhex("769488")
+
+
 def fixtures(library):
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
 
     png = library / "scene.png"
-    pixels = (b"\x00" + bytes.fromhex("e7b386") * 180 + bytes.fromhex("769488") * 120) * 160
+    pixels = (b"\x00" + SAND * 180 + SAGE * 120) * 160
     png.write_bytes(
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", struct.pack(">IIBBBBB", 300, 160, 8, 2, 0, 0, 0))
@@ -50,14 +54,41 @@ def process(args, **kwargs):
                 child.wait()
 
 
-def wait_for(check, reason):
-    until = time.monotonic() + 15
+def wait_for(check, reason, *, timeout=15):
+    until = time.monotonic() + timeout
     while time.monotonic() < until:
         result = check()
         if result:
             return result
         time.sleep(0.1)
     raise RuntimeError(reason)
+
+
+def desktop_window(app):
+    """Wait for this process to map its X window and paint the shell header."""
+    def find():
+        if app.poll() is not None:
+            raise RuntimeError(f"desktop exited with {app.returncode}")
+        return subprocess.run(
+            ["xdotool", "search", "--all", "--onlyvisible", "--pid", str(app.pid),
+             "--name", "^Cavetto$"], capture_output=True, text=True,
+        ).stdout.strip()
+
+    # Software GPU initialization can take longer than a normal app action.
+    window = wait_for(find, "missing Cavetto window", timeout=60)
+    subprocess.run(["xdotool", "windowfocus", window], check=True)
+
+    def painted():
+        # The mapped X window can still be blank. Sample just the Cavetto
+        # heading, which has light lettering on a dark background in both skins.
+        pixels = subprocess.check_output([
+            "import", "-window", window, "-crop", "112x52+0+0", "+repage",
+            "-depth", "8", "gray:-",
+        ])
+        return len(pixels) == 112 * 52 and max(pixels) - min(pixels) > 40
+
+    wait_for(painted, "Cavetto shell header stayed blank", timeout=30)
+    return window
 
 
 def drive(binary, root):
@@ -69,17 +100,7 @@ def drive(binary, root):
     @contextmanager
     def launch(tab):
         with process([binary, state, library, tab]) as app:
-            def visible_window():
-                if app.poll() is not None:
-                    raise RuntimeError(f"desktop exited with {app.returncode}")
-                return subprocess.run(
-                    ["xdotool", "search", "--onlyvisible", "--name", "Cavetto"],
-                    capture_output=True,
-                    text=True,
-                ).stdout.strip()
-
-            window = wait_for(visible_window, "missing Cavetto window")
-            subprocess.run(["xdotool", "windowfocus", window], check=True)
+            window = desktop_window(app)
 
             def click(x, y):
                 subprocess.run(
@@ -88,8 +109,7 @@ def drive(binary, root):
                 )
                 time.sleep(0.3)
 
-            time.sleep(1.2)
-            yield click
+            yield click, window
 
     def snapshot(file):
         path = next(state.rglob(file), None)
@@ -102,7 +122,17 @@ def drive(binary, root):
         return next((entry["content"] for entry in snapshot("board.json").get("items", [])
                      if entry["origin"] == source), None)
 
-    with launch("images") as click:
+    with launch("images") as (click, window):
+        def preview_at_bottom(color):
+            # The fixture's right stripe moves to the bottom on rotation.
+            # Export controls disappear while the new preview is rendering.
+            pixel = subprocess.check_output([
+                "import", "-window", window, "-crop", "1x1+820+640",
+                "+repage", "-depth", "8", "rgb:-",
+            ])
+            return len(pixel) == 3 and all(abs(a - b) < 8 for a, b in zip(pixel, color))
+
+        wait_for(lambda: preview_at_bottom(SAND), "missing original preview")
         click(525, 217)
         type_text("Shore")
         click(665, 217)  # ± Album
@@ -110,6 +140,7 @@ def drive(binary, root):
         wait_for(lambda: snapshot("images.json").get("scene.png", {}).get("edits", {}).get("rotation") == 1,
                  "rotation was not recorded")
         assert snapshot("images.json")["scene.png"]["albums"] == ["Shore"]
+        wait_for(lambda: preview_at_bottom(SAGE), "missing rotated preview")
         click(630, 172)  # Export PNG
         out = library / "scene-edited.png"
         wait_for(out.exists, "missing edited image")
@@ -119,7 +150,7 @@ def drive(binary, root):
         item = wait_for(lambda: staged("images"), "file did not reach Board")
         assert item["File"]["relative"] == "scene.png"
 
-    with launch("books") as click:
+    with launch("books") as (click, _):
         click(893, 139)
         type_text("coast")
         subprocess.run(["xdotool", "key", "Return"], check=True)
@@ -133,10 +164,11 @@ def drive(binary, root):
         click(522, 230)
         type_text("Summit")
         click(774, 226)  # Save note
-        assert reading() == {"at": 5, "bookmarks": [5], "highlights": [5], "notes": {"5": "Summit"}}
+        expected = {"at": 5, "bookmarks": [5], "highlights": [5], "notes": {"5": "Summit"}}
+        wait_for(lambda: reading() == expected, "book annotations were not saved")
 
     # Restart without selecting any passage. Verify actual restored content at the destination.
-    with launch("books") as click:
+    with launch("books") as (click, _):
         click(695, 186)  # Stage excerpt
         item = wait_for(lambda: staged("books"), "excerpt did not reach Board")
         assert item["Excerpt"] == {

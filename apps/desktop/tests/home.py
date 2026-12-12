@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from libraries import process, wait_for
+from libraries import desktop_window, process, wait_for
 
 
 def drive(binary, root):
@@ -26,16 +26,7 @@ def drive(binary, root):
     @contextmanager
     def launch():
         with process([binary, state, library, "home"]) as app:
-            def window_id():
-                if app.poll() is not None:
-                    raise RuntimeError(f"desktop exited with {app.returncode}")
-                return subprocess.run(
-                    ["xdotool", "search", "--onlyvisible", "--name", "^Cavetto$"],
-                    capture_output=True, text=True,
-                ).stdout.strip()
-
-            window = wait_for(window_id, "missing Cavetto window")
-            subprocess.run(["xdotool", "windowfocus", window], check=True)
+            window = desktop_window(app)
 
             def click(x, y):
                 subprocess.run(
@@ -55,7 +46,6 @@ def drive(binary, root):
                 count = pixels.count(bytes.fromhex("314939"))
                 assert (count > 100) == expected, (x, y, expected, count)
 
-            time.sleep(1.2)
             yield click, badge
             assert app.poll() is None
 
