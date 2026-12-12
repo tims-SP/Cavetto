@@ -16,66 +16,66 @@
     },
     "prebuilt_release": {
       "release_tag": "hermes-vanilla-d412d3bd8512-v7",
-      "release_base_url": "https://github.com/expo/ibex/releases/download/hermes-vanilla-d412d3bd8512-v7",
+      "release_base_url": "https://github.com/tims-SP/Cavetto/releases/download/hermes-d412d3bd8512-cavetto-v1",
       "cavetto_release_base_url": "https://github.com/tims-SP/Cavetto/releases/download/hermes-d412d3bd8512-cavetto-v1",
       "targets": {
         "x86_64-unknown-linux-gnu": {
           "archive": "hermes-vanilla-x86_64-unknown-linux-gnu.tar.gz",
-          "sha256": "44cf949d369b2e5386d114a47b9cee7ce3da469037626e55cb357bd0515c0e5a",
+          "sha256": "e954b2559b8546b5e3889707c40001818198b5742b96381b07ad2851b5370c6e",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "x86_64-unknown-linux-gnu"
         },
         "aarch64-unknown-linux-gnu": {
           "archive": "hermes-vanilla-aarch64-unknown-linux-gnu.tar.gz",
-          "sha256": "0ba28748512bb5d437952cb4037cd85e235a982ba16d0c2cb9cf0d7330b72e05",
+          "sha256": "dfb71ac47c60c9280509219825e2744804924663ea667199dd1a9d5272287466",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "aarch64-unknown-linux-gnu"
         },
         "x86_64-apple-darwin": {
           "archive": "hermes-vanilla-x86_64-apple-darwin.tar.gz",
-          "sha256": "a0666fceef68cdede0f154e06f6f777a3236f41ed8a79f93449789eddbbabe22",
+          "sha256": "0194c14de6fed5151d8aacea40a792d2568de5a12b0eab1e3027569f31d17a70",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "x86_64-apple-darwin"
         },
         "aarch64-apple-darwin": {
           "archive": "hermes-vanilla-aarch64-apple-darwin.tar.gz",
-          "sha256": "19eb7756be608f262acf88964a4710e4399211ce1e9923e1228380368d7aa650",
+          "sha256": "a834f85f4f4d1b86b49865e91092d5fb4a7e89338dd923cbac6a5c22da81f57a",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "aarch64-apple-darwin"
         },
         "aarch64-apple-ios": {
           "archive": "hermes-vanilla-aarch64-apple-ios.tar.gz",
-          "sha256": "c081d2bd24b6b2a7b046b3e33947d3520c33861386e2d51814931891ec006344",
+          "sha256": "f9a04904d7087485a550cc9bbd4814d383a7005aada38f14c49307eb4b53adeb",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "aarch64-apple-ios"
         },
         "aarch64-apple-ios-sim": {
           "archive": "hermes-vanilla-universal-apple-ios-simulator.tar.gz",
-          "sha256": "39c4da04ad504ca4b8b55a1cbf591f248333b0692cf0f85ffab76c66df8d624d",
+          "sha256": "a686c52257f7bf5fefa9725bbe76da8c2abc9b9ac808270c4202e108b6cffc35",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "universal-apple-ios-simulator"
         },
         "x86_64-apple-ios": {
           "archive": "hermes-vanilla-universal-apple-ios-simulator.tar.gz",
-          "sha256": "39c4da04ad504ca4b8b55a1cbf591f248333b0692cf0f85ffab76c66df8d624d",
+          "sha256": "a686c52257f7bf5fefa9725bbe76da8c2abc9b9ac808270c4202e108b6cffc35",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "universal-apple-ios-simulator"
         },
         "x86_64-pc-windows-msvc": {
           "archive": "hermes-vanilla-x86_64-pc-windows-msvc.tar.gz",
-          "sha256": "3d558d3b15e58908dd71b8c36fb3b5e518d2678072137f2d795eb04a1677c183",
+          "sha256": "961a9e860ca75b15d3859c88b1604a396d4a0400d97a7306be8f1764f66c6675",
           "vm_archive": "lib/hermesvm_a.lib",
           "receipt_target": "x86_64-pc-windows-msvc"
         },
         "aarch64-linux-android": {
           "archive": "hermes-vanilla-aarch64-linux-android.tar.gz",
-          "sha256": "7caacc204f4561d36e574e20b97edd6a1c15e0a3444179ce215983972485473c",
+          "sha256": "f143b3c6ceea38f9895d11b840241cccfac82d42dc41402b514a9f235fc0f8c9",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "aarch64-linux-android"
         },
         "x86_64-linux-android": {
           "archive": "hermes-vanilla-x86_64-linux-android.tar.gz",
-          "sha256": "acb4986fa61307d108dcd229591aa4ef23fd6f936041a8b4abb752c86f5f09f6",
+          "sha256": "caafd640029e26aeab569f5726f58746a0084454ffea1754c895493b45f495d9",
           "vm_archive": "lib/libhermesvm_a.a",
           "receipt_target": "x86_64-linux-android"
         }
