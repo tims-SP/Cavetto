@@ -4,7 +4,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns real GPUI host input normalization (pointer, keyboard, text/IME, focus, scroll), reverse GPUI-to-Hermes event routing, thread-affine Hermes command queuing, listener registration/disposal lifecycle, and framework flush/commit completion signals.
+Owns real Host input normalization (pointer, keyboard, text/IME, focus, scroll), reverse Host-to-Hermes event routing, thread-affine Hermes command queuing, listener registration/disposal lifecycle, and framework flush/commit completion signals. GPUI is the current implementation. The [UI backend reservation](../../UI_BACKEND_ARCHITECTURE.md) preserves actual hit/routing authority and event semantics without adding an alternate input path.
 
 ## 2. Explicit Non-Goals
 

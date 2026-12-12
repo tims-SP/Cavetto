@@ -319,7 +319,7 @@ A provider can publish events through the Runtime's typed internal interface. Co
 
 ### 9.2 In-process first
 
-Applications inside one GPUI Runtime Program use Runtime-managed in-process contracts. In the initial architecture:
+Applications inside one Cavetto Runtime Program use Runtime-managed in-process contracts. In the initial architecture:
 
 - When the CLI launches a headless Cavetto invocation, the process initializes the shared Application Core and uses in-process Rust channels/dispatcher for Task and Event delivery.
 - The CLI entry does not initialize GPUI Window, Renderer, or GUI Surfaces unless the invoked Operation explicitly requires a Surface.

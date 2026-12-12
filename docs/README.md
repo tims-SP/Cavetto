@@ -31,6 +31,7 @@ Start with [AGENTS.md](../AGENTS.md) for project direction and [Development work
 | [`PLATFORM_NATIVE_API_DESIGN.md`](PLATFORM_NATIVE_API_DESIGN.md) | Host-first Rust Capability Registry and Dynamic Permission Engine for OS, device, browser-host, and platform services |
 | [`NETWORK_GATEWAY_DESIGN.md`](NETWORK_GATEWAY_DESIGN.md) | Application HTTP/HTTPS egress boundary, URL scope, redirects, streaming, and cancellation |
 | [`PLATFORM_CAPABILITY_INVENTORY.md`](PLATFORM_CAPABILITY_INVENTORY.md) | Platform capability target matrix registered under the Capability Registry |
+| [`UI_BACKEND_ARCHITECTURE.md`](UI_BACKEND_ARCHITECTURE.md) | Accepted long-term UI backend reservation; portable semantics, delegated execution, capability/observation boundaries, deferred adoption gates (GPUI only today) |
 | [`FRAMEWORK_HOST_CONTRACT.md`](FRAMEWORK_HOST_CONTRACT.md) | Retained Scene element, property, layout, geometry, and event contract |
 | [`MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md`](MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) | Application-source Motion API, build-integrated Motion IR/Program, Window Motion Domain, cross-component Transition Sessions, GPUI presentation, Agent test/debug/replay, and hard-case architecture constraints |
 | [`RENDERING_CAPABILITY_ROADMAP.md`](RENDERING_CAPABILITY_ROADMAP.md) | Candidate task roadmap for GPUI Host rendering primitives, compositor foundations, and visual effects |

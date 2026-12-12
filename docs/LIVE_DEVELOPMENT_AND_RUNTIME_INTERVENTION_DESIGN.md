@@ -172,7 +172,7 @@ Those distinctions are required for correct Replay, Scenario and Coverage semant
 
 ## 6. Application Update Protocol
 
-Application Update manages verified Artifact transitions. Authorized temporary source execution and edits are separate interventions.
+Application Update manages verified Artifact transitions. Authorized temporary source execution and edits are separate interventions. Application update is distinct from native Host/backend deployment: it does not load or hot-swap GUI engines. An Artifact must be compatible with the active target and Host; native backend changes normally require a new Host build/deployment. [UI Backend Architecture](UI_BACKEND_ARCHITECTURE.md) reserves this boundary without changing current GPUI HMR or the Update Protocol.
 
 ### 6.1 Source edit, build and activation boundary
 

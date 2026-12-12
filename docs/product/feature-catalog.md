@@ -9,7 +9,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
-- **Contracts:** 41
+- **Contracts:** 42
 - **Features:** 70 total — Development: `67` implemented, `0` in_progress, `3` not_started, `0` blocked | Verification: `67` verified, `0` partial, `3` not_verified, `0` regressed
 
 ## Domains & Features
@@ -32,7 +32,7 @@ Full Hermes VM lifecycle, HBC v99, Solid 2.0 adapter, authorized development eva
 
 ### DOM-SCN — [Scene & Rendering](domains/scene-rendering.md)
 
-Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer, layout geometry bounds, and semantic projection.
+Retained Scene graph, transactional mutation engine, Motion, actual UI Host rendering (GPUI today), geometry and semantic projection; owns the long-term UI backend reservation.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
@@ -45,7 +45,7 @@ Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer,
 
 ### DOM-INP — [Input & Event](domains/input-events.md)
 
-GPUI host input normalization, reverse GPUI-to-Hermes event bridge, owner-thread command queue, listener lifecycle, and flush barriers.
+Real Host input normalization and reverse Host-to-Hermes event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
@@ -156,7 +156,7 @@ Unified Rust Capability Registry, Dynamic Permission Engine, Host-first native O
 
 ### DOM-ECO — [In-Program Application Ecosystem](domains/application-ecosystem.md)
 
-Logical Applications hosted by one GPUI Runtime Program: package dependencies, Feature invocation, provider-owned Operations and Surfaces, semantic data models, resource exchange, and application composition.
+Logical Applications hosted by one Cavetto Runtime Program: package dependencies, Feature invocation, provider-owned Operations and Surfaces, semantic data models, resource exchange, and application composition.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
@@ -195,13 +195,14 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 
 | Contract ID | Name | Kind | Status | Version | Owner | Direct dependencies | Path |
 |---|---|---|---|---|---|---|---|
-| `CTR-HOST-CONTRACT-0.1` | Cavetto GPUI Host Contract | `spec` | `accepted` | `0.1` | `DOM-SCN` | — | `docs/FRAMEWORK_HOST_CONTRACT.md` |
+| `CTR-UI-BACKEND-ARCH` | Cavetto UI Backend Architecture Reservation | `spec` | `accepted` | `0.1` | `DOM-SCN` | — | `docs/UI_BACKEND_ARCHITECTURE.md` |
+| `CTR-HOST-CONTRACT-0.1` | Cavetto Framework Host Contract — GPUI Implementation | `spec` | `accepted` | `0.1` | `DOM-SCN` | `CTR-UI-BACKEND-ARCH` | `docs/FRAMEWORK_HOST_CONTRACT.md` |
 | `CTR-GCP-0.1` | GUI Contract Protocol (GCP) 0.1 | `spec` | `accepted` | `0.1` | `DOM-SCN` | `CTR-HOST-CONTRACT-0.1` | `docs/GUI_CONTRACT_SPEC.md` |
 | `CTR-GCP-ELEMENT-0.1` | GCP Element Schema 0.1 | `schema` | `accepted` | `0.1` | `DOM-SCN` | `CTR-GCP-0.1` | `schemas/gcp/0.1/element.schema.json` |
 | `CTR-GCP-EVENT-0.1` | GCP Event Schema 0.1 | `schema` | `accepted` | `0.1` | `DOM-INP` | `CTR-GCP-0.1` | `schemas/gcp/0.1/event.schema.json` |
 | `CTR-GCP-SNAPSHOT-0.1` | GCP Snapshot Schema 0.1 | `schema` | `accepted` | `0.1` | `DOM-SCN` | `CTR-GCP-ELEMENT-0.1` | `schemas/gcp/0.1/snapshot.schema.json` |
 | `CTR-AGENT-OP-0.2` | Dev Runtime Operation Result Schema 0.2 | `schema` | `accepted` | `0.2` | `DOM-DEV` | `CTR-DEV-RUNTIME-DESIGN` | `schemas/dev-runtime/0.2/operation-result.schema.json` |
-| `CTR-DEV-RUNTIME-DESIGN` | Cavetto Dev Runtime Design | `spec` | `accepted` | `0.3` | `DOM-DEV` | `CTR-HOST-CONTRACT-0.1`, `CTR-RUNTIME-EVAL` | `docs/DEV_RUNTIME_DESIGN.md` |
+| `CTR-DEV-RUNTIME-DESIGN` | Cavetto Dev Runtime Design | `spec` | `accepted` | `0.3` | `DOM-DEV` | `CTR-HOST-CONTRACT-0.1`, `CTR-RUNTIME-EVAL`, `CTR-UI-BACKEND-ARCH` | `docs/DEV_RUNTIME_DESIGN.md` |
 | `CTR-DEV-SCENARIO-0.1` | Scenario Result Schema 0.1 | `schema` | `accepted` | `0.1` | `DOM-TST` | `CTR-DEV-RUNTIME-DESIGN` | `schemas/dev-runtime/0.1/scenario-result.schema.json` |
 | `CTR-DEV-EVIDENCE-0.1` | Evidence Status Schema 0.1 | `schema` | `accepted` | `0.1` | `DOM-OBS` | `CTR-RUNTIME-EVENT-CATALOG` | `schemas/dev-runtime/0.1/evidence-status.schema.json` |
 | `CTR-RUNTIME-EVENT-CATALOG` | Runtime Evidence Event Catalog | `spec` | `accepted` | `0.1` | `DOM-OBS` | — | `docs/RUNTIME_EVIDENCE_EVENT_CATALOG.md` |
@@ -217,22 +218,22 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CTR-DOCS-CATALOG-0.1` | Feature Catalog Schema 0.1 | `schema` | `active` | `0.1` | `DOM-IFC` | — | `schemas/docs/0.1/catalog.schema.json` |
 | `CTR-UIK-ARCH-0.1` | Cavetto UI Kit Architecture | `spec` | `accepted` | `0.1` | `DOM-UIK` | `CTR-HOST-CONTRACT-0.1` | `docs/ui-kit/README.md` |
 | `CTR-UIK-ADAPT-0.1` | Cavetto UI Kit Component Adaptation Contract | `spec` | `accepted` | `0.1` | `DOM-UIK` | `CTR-UIK-ARCH-0.1`, `CTR-UIK-PRIM-0.1` | `docs/ui-kit/ADAPTATION_CONTRACT.md` |
-| `CTR-UIK-PRIM-0.1` | Cavetto UI Kit Native Primitive Requirements | `spec` | `accepted` | `0.1` | `DOM-UIK` | `CTR-HOST-CONTRACT-0.1` | `docs/ui-kit/NATIVE_PRIMITIVES.md` |
+| `CTR-UIK-PRIM-0.1` | Cavetto UI Kit Native Primitive Requirements | `spec` | `accepted` | `0.1` | `DOM-UIK` | `CTR-HOST-CONTRACT-0.1`, `CTR-UI-BACKEND-ARCH` | `docs/ui-kit/NATIVE_PRIMITIVES.md` |
 | `CTR-UIK-UPSTREAM-0.1` | shadcn/ui Upstream Baseline | `spec` | `accepted` | `0.1` | `DOM-UIK` | — | `docs/ui-kit/UPSTREAM_BASELINE.md` |
 | `CTR-PLATFORM-NATIVE-API` | Platform Native API & Capability Permission Contract | `spec` | `accepted` | `0.1` | `DOM-CAP` | — | `docs/PLATFORM_NATIVE_API_DESIGN.md` |
 | `CTR-NETWORK-GATEWAY` | Cavetto Network Gateway Boundary | `spec` | `accepted` | `0.1` | `DOM-CAP` | `CTR-PLATFORM-NATIVE-API` | `docs/NETWORK_GATEWAY_DESIGN.md` |
-| `CTR-APP-ECOSYSTEM-ARCH` | In-Program Application Ecosystem Architecture | `spec` | `draft` | `0.1` | `DOM-ECO` | — | `docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md` |
-| `CTR-MOTION-ARCH` | Cavetto Motion Runtime & DevTools Architecture | `spec` | `accepted` | `0.2` | `DOM-SCN` | `CTR-HOST-CONTRACT-0.1` | `docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md` |
+| `CTR-APP-ECOSYSTEM-ARCH` | In-Program Application Ecosystem Architecture | `spec` | `draft` | `0.1` | `DOM-ECO` | `CTR-UI-BACKEND-ARCH` | `docs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md` |
+| `CTR-MOTION-ARCH` | Cavetto Motion Runtime & DevTools Architecture | `spec` | `accepted` | `0.2` | `DOM-SCN` | `CTR-HOST-CONTRACT-0.1`, `CTR-UI-BACKEND-ARCH` | `docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md` |
 | `CTR-DS-MOTION-P3` | Cavetto Design System P3 Motion Specification | `spec` | `accepted` | `0.1` | `DOM-UIK` | — | `docs/design-system/MOTION.md` |
 | `CTR-RUNTIME-EVAL` | Cavetto Runtime Dynamic Eval & Execution Boundary | `spec` | `accepted` | `0.1` | `DOM-FRM` | — | `docs/CAVETTO_RUNTIME_EVAL_DESIGN.md` |
 | `CTR-REPLAY-0.1` | Deterministic Recording & Time-Travel Debugging | `spec` | `accepted` | `0.1` | `DOM-DEV` | `CTR-DEV-RUNTIME-DESIGN`, `CTR-EVIDENCE-STORE` | `docs/DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md` |
 | `CTR-COVERAGE-0.1` | Test Coverage & Generative Testing | `spec` | `accepted` | `0.1` | `DOM-TST` | `CTR-DEBUG-FIRST-TEST-0.1`, `CTR-REPLAY-0.1` | `docs/TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md` |
 | `CTR-LIVE-DEV-0.1` | Live Development Session Contract | `spec` | `accepted` | `0.1` | `DOM-DEV` | `CTR-DEV-RUNTIME-DESIGN`, `CTR-RUNTIME-EVAL` | `docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md` |
 | `CTR-INTERVENTION-0.1` | Runtime Intervention Contract | `spec` | `accepted` | `0.1` | `DOM-DEV` | `CTR-LIVE-DEV-0.1` | `docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md` |
-| `CTR-APP-UPDATE-0.1` | Application Update Protocol | `protocol` | `accepted` | `0.1` | `DOM-DEV` | `CTR-LIVE-DEV-0.1` | `docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md` |
+| `CTR-APP-UPDATE-0.1` | Application Update Protocol | `protocol` | `accepted` | `0.1` | `DOM-DEV` | `CTR-LIVE-DEV-0.1`, `CTR-UI-BACKEND-ARCH` | `docs/LIVE_DEVELOPMENT_AND_RUNTIME_INTERVENTION_DESIGN.md` |
 | `CTR-DEBUG-FIRST-TEST-0.1` | Debug-First Testing Standard | `spec` | `accepted` | `0.1` | `DOM-TST` | `CTR-DEV-RUNTIME-DESIGN` | `docs/DEBUG_FIRST_TESTING_STANDARD.md` |
 | `CTR-TEST-RUN-0.1` | Test Run and Step Execution Contract | `protocol` | `accepted` | `0.1` | `DOM-TST` | `CTR-DEBUG-FIRST-TEST-0.1` | `docs/DEBUG_FIRST_TESTING_STANDARD.md` |
 | `CTR-HERMES-MAINTENANCE-PLAN` | Cavetto Hermes Runtime Maintenance Plan | `spec` | `accepted` | `0.1` | `DOM-FRM` | — | `docs/HERMES_RUNTIME_MAINTENANCE_PLAN.md` |
-| `CTR-GPUI-UPSTREAM-PLAN` | GPUI Upstream Integration & Renderer Extension Plan | `spec` | `accepted` | `0.1` | `DOM-SCN` | — | `docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md` |
-| `CTR-PLATFORM-INTEGRATION-ARCH` | Extensible Platform Integration Architecture | `spec` | `accepted` | `0.1` | `DOM-CAP` | `CTR-PLATFORM-NATIVE-API` | `docs/PLATFORM_INTEGRATION_ARCHITECTURE.md` |
+| `CTR-GPUI-UPSTREAM-PLAN` | GPUI Upstream Integration & Renderer Extension Plan | `spec` | `accepted` | `0.1` | `DOM-SCN` | `CTR-UI-BACKEND-ARCH` | `docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md` |
+| `CTR-PLATFORM-INTEGRATION-ARCH` | Extensible Platform Integration Architecture | `spec` | `accepted` | `0.1` | `DOM-CAP` | `CTR-PLATFORM-NATIVE-API`, `CTR-UI-BACKEND-ARCH` | `docs/PLATFORM_INTEGRATION_ARCHITECTURE.md` |
 | `CTR-VISUAL-TESTING-0.1` | Visual Regression Testing and Frame Capture | `spec` | `accepted` | `0.1` | `DOM-TST` | `CTR-HOST-CONTRACT-0.1`, `CTR-DEBUG-FIRST-TEST-0.1`, `CTR-GCP-SNAPSHOT-0.1` | `docs/product/features/FTR-TST-009-visual-regression-testing.md` |

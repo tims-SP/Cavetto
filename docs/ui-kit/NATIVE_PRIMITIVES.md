@@ -6,9 +6,9 @@
 
 ## 1. Design Rule
 
-A Native Primitive is a bounded GPUI-host capability required by more than one component. It is not a second component framework, a duplicate Scene, or an application-facing universal platform API.
+A Native Primitive is a bounded Host capability required by more than one component, implemented against GPUI today. It is not a second component framework, a duplicate Scene, or an application-facing universal platform API.
 
-Reuse existing GPUI v1.30.2 capabilities where they satisfy the requirement. Add the smallest host extension where they do not. Verify exact APIs against the repository's pinned GPUI source before implementation.
+Express requirements in terms of component semantics rather than GPUI internal types; the [UI backend reservation](../UI_BACKEND_ARCHITECTURE.md) does not require the UI Kit to run on another backend now. Reuse existing GPUI v1.30.2 capabilities where they satisfy the requirement. Add the smallest host extension where they do not. Verify exact APIs against the repository's pinned GPUI source before implementation.
 
 ## 2. Ownership Boundary
 
@@ -20,7 +20,8 @@ Reuse existing GPUI v1.30.2 capabilities where they satisfy the requirement. Add
 | Hit testing and physical pointer/keyboard input | GPUI Host |
 | Focus execution and pointer capture | GPUI Host |
 | Overlay presentation, positioning and dismissal machinery | GPUI Host |
-| Animation timeline execution and frame scheduling | GPUI Host |
+| Animation evaluation and lifecycle | Cavetto Motion Runtime |
+| Frame scheduling and actual presentation of Motion values | GPUI Host |
 | Actual layout, text layout and painting | GPUI |
 | Accessible component meaning | Component contract + semantic projection |
 | Framework callback execution | Hermes framework listener bridge |
@@ -73,7 +74,7 @@ Keyboard behavior must be component-specific and testable. Do not synthesize bro
 
 ### 3.4 Animation and Lifecycle
 
-Use GPUI's native animation engine and frame scheduler where possible. Define a small typed animation contract for UI Kit components:
+Use the existing [Cavetto Motion Runtime](../MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) for authoritative animation evaluation and GPUI's frame scheduling/presentation facilities. Describe component requirements through the shared typed motion contract, not a parallel animation engine:
 
 - target node/primitive;
 - property or typed presentation track;

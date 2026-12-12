@@ -8,7 +8,7 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the logical application ecosystem hosted inside one GPUI Runtime Program.
+Owns the logical application ecosystem hosted inside one Cavetto Runtime Program (GPUI UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../UI_BACKEND_ARCHITECTURE.md).
 
 The domain covers:
 - Application, Publisher, Package, Package Source, Package Release, Installation, and Application Instance identity;
@@ -67,7 +67,7 @@ Feature IDs will be assigned only after each behavior has an independent scope a
 
 - Provider-owned Operations and interactive Surfaces.
 - Embeddable Components and independent logical UI roots.
-- Surface lifecycle and GPUI Host composition.
+- Surface lifecycle and active Host composition (GPUI today).
 - Composition Blueprint and AI-assisted temporary/saved compositions.
 
 ## 4. Authoritative References
@@ -76,7 +76,7 @@ Feature IDs will be assigned only after each behavior has an independent scope a
 - [Application Ecosystem Architecture](../../APPLICATION_ECOSYSTEM_ARCHITECTURE.md)
 - [Application Task & Event Delivery Design](../../APPLICATION_TASK_EVENT_DESIGN.md)
 - [Host-first Platform API & Capability Authorization](../../PLATFORM_NATIVE_API_DESIGN.md)
-- [Cavetto GPUI Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
+- [Cavetto Framework Host Contract](../../FRAMEWORK_HOST_CONTRACT.md)
 - [Cavetto UI Kit Architecture](../../ui-kit/README.md)
 - [Development Runtime Design](../../DEV_RUNTIME_DESIGN.md)
 

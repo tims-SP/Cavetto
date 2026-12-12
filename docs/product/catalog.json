@@ -20,7 +20,7 @@
       "id": "DOM-SCN",
       "slug": "scene-rendering",
       "name": "Scene & Rendering",
-      "summary": "Retained Scene graph, transactional mutation engine, Cavetto GPUI Host Renderer, layout geometry bounds, and semantic projection.",
+      "summary": "Retained Scene graph, transactional mutation engine, Motion, actual UI Host rendering (GPUI today), geometry and semantic projection; owns the long-term UI backend reservation.",
       "doc_path": "docs/product/domains/scene-rendering.md",
       "capabilities": [
         "Retained Scene & Mutations",
@@ -33,7 +33,7 @@
       "id": "DOM-INP",
       "slug": "input-events",
       "name": "Input & Event",
-      "summary": "GPUI host input normalization, reverse GPUI-to-Hermes event bridge, owner-thread command queue, listener lifecycle, and flush barriers.",
+      "summary": "Real Host input normalization and reverse Host-to-Hermes event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.",
       "doc_path": "docs/product/domains/input-events.md",
       "capabilities": [
         "Host-to-Hermes Event Bridge",
@@ -141,7 +141,7 @@
       "id": "DOM-ECO",
       "slug": "application-ecosystem",
       "name": "In-Program Application Ecosystem",
-      "summary": "Logical Applications hosted by one GPUI Runtime Program: package dependencies, Feature invocation, provider-owned Operations and Surfaces, semantic data models, resource exchange, and application composition.",
+      "summary": "Logical Applications hosted by one Cavetto Runtime Program: package dependencies, Feature invocation, provider-owned Operations and Surfaces, semantic data models, resource exchange, and application composition.",
       "doc_path": "docs/product/domains/application-ecosystem.md",
       "capabilities": [
         "Application Identity & Dependencies",
@@ -611,15 +611,28 @@
   ],
   "contracts": [
     {
+      "id": "CTR-UI-BACKEND-ARCH",
+      "name": "Cavetto UI Backend Architecture Reservation",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/UI_BACKEND_ARCHITECTURE.md",
+      "version": "0.1",
+      "summary": "Long-term UI Host extension boundary and delegated execution, capability and observation ownership; GPUI remains sole supported backend, no second implementation scheduled.",
+      "owner_domain": "DOM-SCN",
+      "depends_on": []
+    },
+    {
       "id": "CTR-HOST-CONTRACT-0.1",
-      "name": "Cavetto GPUI Host Contract",
+      "name": "Cavetto Framework Host Contract \u2014 GPUI Implementation",
       "kind": "spec",
       "status": "accepted",
       "path": "docs/FRAMEWORK_HOST_CONTRACT.md",
       "version": "0.1",
-      "summary": "Host primitives, typed properties, layout/geometry coordinates, and event contract.",
+      "summary": "Portable Host semantics, typed properties, layout/geometry coordinates and event contract; current GPUI mapping.",
       "owner_domain": "DOM-SCN",
-      "depends_on": []
+      "depends_on": [
+        "CTR-UI-BACKEND-ARCH"
+      ]
     },
     {
       "id": "CTR-GCP-0.1",
@@ -697,7 +710,8 @@
       "owner_domain": "DOM-DEV",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1",
-        "CTR-RUNTIME-EVAL"
+        "CTR-RUNTIME-EVAL",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -889,7 +903,8 @@
       "summary": "Host ownership and requirements for layout, overlays, focus, input, collections, animation and presentation.",
       "owner_domain": "DOM-UIK",
       "depends_on": [
-        "CTR-HOST-CONTRACT-0.1"
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -936,7 +951,9 @@
       "version": "0.1",
       "summary": "Proposed in-program application identity and dependencies, Feature and Model contracts, provider-owned Operations and Surfaces, Resource exchange, and AI-assisted composition.",
       "owner_domain": "DOM-ECO",
-      "depends_on": []
+      "depends_on": [
+        "CTR-UI-BACKEND-ARCH"
+      ]
     },
     {
       "id": "CTR-MOTION-ARCH",
@@ -948,7 +965,8 @@
       "summary": "Three-scene motion architecture, M0\u2013M7 gates, frozen H01\u2013H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
-        "CTR-HOST-CONTRACT-0.1"
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -1038,7 +1056,8 @@
       "summary": "Immutable Artifact activation, Full Reload, framework Refresh/Module HMR transactions, Code/Module Revisions, source-map identity and update recovery.",
       "owner_domain": "DOM-DEV",
       "depends_on": [
-        "CTR-LIVE-DEV-0.1"
+        "CTR-LIVE-DEV-0.1",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
@@ -1087,7 +1106,9 @@
       "version": "0.1",
       "summary": "Canonical Zed GPUI v1.30.2 commit pin, patch preparation policy, donor audit, and G0-G6 compositor/transform/blur plan.",
       "owner_domain": "DOM-SCN",
-      "depends_on": []
+      "depends_on": [
+        "CTR-UI-BACKEND-ARCH"
+      ]
     },
     {
       "id": "CTR-PLATFORM-INTEGRATION-ARCH",
@@ -1099,7 +1120,8 @@
       "summary": "Typed domain Providers, Environment Service snapshots/bounded delivery, and OS Permission Provider integration with Capability Registry.",
       "owner_domain": "DOM-CAP",
       "depends_on": [
-        "CTR-PLATFORM-NATIVE-API"
+        "CTR-PLATFORM-NATIVE-API",
+        "CTR-UI-BACKEND-ARCH"
       ]
     },
     {
