@@ -9,14 +9,14 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 
 - **Domains:** 11
 - **Components:** 25 (25 existing, 0 planned)
-- **Contracts:** 41
-- **Features:** 70 total — Development: `67` implemented, `0` in_progress, `3` not_started, `0` blocked | Verification: `67` verified, `0` partial, `3` not_verified, `0` regressed
+- **Contracts:** 42
+- **Features:** 71 total — Development: `67` implemented, `0` in_progress, `4` not_started, `0` blocked | Verification: `67` verified, `0` partial, `4` not_verified, `0` regressed
 
 ## Domains & Features
 
 ### DOM-FRM — [Framework Runtime](domains/framework-runtime.md)
 
-Full Hermes VM lifecycle, HBC v99, Solid 2.0 adapter, authorized development evaluation and JS-to-Rust mutation bridge.
+Selected SpiderMonkey target and migration; existing Full Hermes/HBC baseline, Solid 2.0 adapter, authorized evaluation and JS-to-Rust bridge.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
@@ -29,6 +29,7 @@ Full Hermes VM lifecycle, HBC v99, Solid 2.0 adapter, authorized development eva
 | `FTR-FRM-007` | JSI Mutation Sink Bridge | JS-to-Rust Bridge | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-SCN-001` | `CMP-HERMES-SPIKE`, `CMP-PLATFORM-WEB` |
 | `FTR-FRM-008` | Cavetto Hermes Engine Sys & Ibex Exit (P1) | Hermes Engine Sys & Artifact Verification | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE`, `CMP-CI-TOOLS` |
 | `FTR-FRM-009` | Hermes Six-Platform Runtime Convergence & Conformance (P2-P5) | Six-Platform Hermes Runtime Conformance | `accepted` | `implemented` | `verified` | [Spec](features/FTR-FRM-009-hermes-six-platform-conformance.md) | `FTR-FRM-008` | `CMP-HERMES-SYS`, `CMP-HERMES-SPIKE` |
+| `FTR-FRM-010` | SpiderMonkey Six-Platform Runtime Migration | SpiderMonkey Runtime Migration | `accepted` | `not_started` | `not_verified` | — | — | — |
 
 ### DOM-SCN — [Scene & Rendering](domains/scene-rendering.md)
 
@@ -236,3 +237,4 @@ Logical Applications hosted by one GPUI Runtime Program: package dependencies, F
 | `CTR-GPUI-UPSTREAM-PLAN` | GPUI Upstream Integration & Renderer Extension Plan | `spec` | `accepted` | `0.1` | `DOM-SCN` | — | `docs/GPUI_UPSTREAM_INTEGRATION_PLAN.md` |
 | `CTR-PLATFORM-INTEGRATION-ARCH` | Extensible Platform Integration Architecture | `spec` | `accepted` | `0.1` | `DOM-CAP` | `CTR-PLATFORM-NATIVE-API` | `docs/PLATFORM_INTEGRATION_ARCHITECTURE.md` |
 | `CTR-VISUAL-TESTING-0.1` | Visual Regression Testing and Frame Capture | `spec` | `accepted` | `0.1` | `DOM-TST` | `CTR-HOST-CONTRACT-0.1`, `CTR-DEBUG-FIRST-TEST-0.1`, `CTR-GCP-SNAPSHOT-0.1` | `docs/product/features/FTR-TST-009-visual-regression-testing.md` |
+| `CTR-SPIDERMONKEY-RUNTIME` | SpiderMonkey Runtime Target Architecture | `spec` | `accepted` | `0.1` | `DOM-FRM` | `CTR-RUNTIME-EVAL`, `CTR-HOST-CONTRACT-0.1`, `CTR-DEV-RUNTIME-DESIGN` | `docs/SPIDERMONKEY_RUNTIME_DESIGN.md` |

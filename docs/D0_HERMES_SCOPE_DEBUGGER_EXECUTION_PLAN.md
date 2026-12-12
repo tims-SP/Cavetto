@@ -1,5 +1,7 @@
 # D0 — Hermes Scope Debugger Execution Plan
 
+> **Scope after engine selection:** this document applies only to the existing Hermes implementation and historical evidence. The accepted target is [SpiderMonkey](SPIDERMONKEY_RUNTIME_DESIGN.md); new engine work follows the [migration plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md). Do not pursue a second long-term Hermes roadmap. Necessary maintenance of the current implementation remains valid until replacement is verified.
+
 > Historical/scoped D0 feasibility procedure, not the current DevTools roadmap or a restriction on independent diagnostic tools.
 
 - **Status:** Original implementation plan; current implementation and verification status is tracked by FTR-DEV-005 in docs/product/catalog.json

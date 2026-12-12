@@ -6,14 +6,15 @@
       "id": "DOM-FRM",
       "slug": "framework-runtime",
       "name": "Framework Runtime",
-      "summary": "Full Hermes VM lifecycle, HBC v99, Solid 2.0 adapter, authorized development evaluation and JS-to-Rust mutation bridge.",
+      "summary": "Selected SpiderMonkey target and migration; existing Full Hermes/HBC baseline, Solid 2.0 adapter, authorized evaluation and JS-to-Rust bridge.",
       "doc_path": "docs/product/domains/framework-runtime.md",
       "capabilities": [
         "VM & Bytecode Execution",
         "Framework Adapters",
         "JS-to-Rust Bridge",
         "Hermes Engine Sys & Artifact Verification",
-        "Six-Platform Hermes Runtime Conformance"
+        "Six-Platform Hermes Runtime Conformance",
+        "SpiderMonkey Runtime Migration"
       ]
     },
     {
@@ -945,7 +946,7 @@
       "status": "accepted",
       "path": "docs/MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md",
       "version": "0.2",
-      "summary": "Three-scene motion architecture, M0\u2013M7 gates, frozen H01\u2013H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts.",
+      "summary": "Three-scene motion architecture, M0–M7 gates, frozen H01–H20 hard-case matrix, isomorphic Native/Web WASM execution, virtual clock control, and MotionEvaluator contracts.",
       "owner_domain": "DOM-SCN",
       "depends_on": [
         "CTR-HOST-CONTRACT-0.1"
@@ -1116,6 +1117,21 @@
         "CTR-DEBUG-FIRST-TEST-0.1",
         "CTR-GCP-SNAPSHOT-0.1"
       ]
+    },
+    {
+      "id": "CTR-SPIDERMONKEY-RUNTIME",
+      "name": "SpiderMonkey Runtime Target Architecture",
+      "kind": "spec",
+      "status": "accepted",
+      "path": "docs/SPIDERMONKEY_RUNTIME_DESIGN.md",
+      "version": "0.1",
+      "summary": "Selected engine, source/Stencil cache, isolation, Rust Host, six-platform execution and authorized debugging; actual replacement requires independent verification.",
+      "owner_domain": "DOM-FRM",
+      "depends_on": [
+        "CTR-RUNTIME-EVAL",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ]
     }
   ],
   "features": [
@@ -1167,7 +1183,7 @@
         ".github/workflows/cavetto-cross-platform-runtime.yml"
       ],
       "evidence": [
-        "Run 46936065076 (18/18 live cells \u2014 historical Lean VM baseline prior to Full VM eval_source alignment)",
+        "Run 46936065076 (18/18 live cells — historical Lean VM baseline prior to Full VM eval_source alignment)",
         "benchmarks/results/live-hermes.json",
         "GitHub Actions Run 48699782897 (Full Hermes VM HBC v99 + EvalWorker across all 6 platforms)"
       ],
@@ -3781,7 +3797,7 @@
     },
     {
       "id": "FTR-SCN-005",
-      "title": "Platform-Independent Motion Engine & Presentation Scene (M1\u2013M2)",
+      "title": "Platform-Independent Motion Engine & Presentation Scene (M1–M2)",
       "domain": "DOM-SCN",
       "capability": "GPUI Host Rendering",
       "summary": "Standalone crates/cavetto-motion engine (Apple (duration, bounce) spring physics, typed MotionValue channels, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer) integrated isomorphically into Native and Chrome WASM Cavetto GPUI Host Renderer.",
@@ -3997,7 +4013,7 @@
     },
     {
       "id": "FTR-IFC-007",
-      "title": "cavetto-dev motion CLI, MCP & Test SDK Surface (M6\u2013M7)",
+      "title": "cavetto-dev motion CLI, MCP & Test SDK Surface (M6–M7)",
       "domain": "DOM-IFC",
       "capability": "Agent & Developer Entrypoints",
       "summary": "Expose motion list/inspect/graph/watch/trace/snapshot/replay/evaluate/compare/report and clock controls uniformly across cavetto-dev CLI, MCP server, and Rust/TS Test SDKs.",
@@ -4521,6 +4537,55 @@
         "CI Run 48457867935 (cavetto-cross-platform-runtime.yml, ac48ba9): 6-platform Hermes Native + Chrome WebGL2 Emscripten Worker conformance & Standard Runtime gate passed green across linux, web, macos, ios, windows, and android."
       ],
       "platforms": "Verified across all six platforms (Linux, macOS, Windows, iOS Simulator, Android KVM AVD, and Chrome WebGL2 Emscripten Worker) via `cavetto_hermes_common.hpp`, `conformance.rs`, `hermes-build-release.yml`, and `cavetto-cross-platform-runtime.yml`."
+    },
+    {
+      "id": "FTR-FRM-010",
+      "title": "SpiderMonkey Six-Platform Runtime Migration",
+      "domain": "DOM-FRM",
+      "capability": "SpiderMonkey Runtime Migration",
+      "summary": "Implement and verify the selected SpiderMonkey engine, Native/WASI embedding, JITless/PBL, source and Stencil cache, isolation, Rust capability bridge, debugger and actual Host integration; retire Hermes after replacement gates.",
+      "complexity": "complex",
+      "status": {
+        "decision": "accepted",
+        "development": "not_started",
+        "verification": "not_verified"
+      },
+      "spec_path": null,
+      "phase_refs": [
+        "SM0",
+        "SM1",
+        "SM2",
+        "SM3",
+        "SM4",
+        "SM5",
+        "SM6",
+        "SM7"
+      ],
+      "relations": {
+        "depends_on": [],
+        "enables": [],
+        "conflicts_with": [],
+        "supersedes": [],
+        "related_to": [
+          "FTR-FRM-001",
+          "FTR-FRM-002",
+          "FTR-FRM-007",
+          "FTR-FRM-008",
+          "FTR-FRM-009",
+          "FTR-DEV-005",
+          "FTR-PLT-004"
+        ]
+      },
+      "implemented_by": [],
+      "contracts": [
+        "CTR-SPIDERMONKEY-RUNTIME",
+        "CTR-RUNTIME-EVAL",
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-DEV-RUNTIME-DESIGN"
+      ],
+      "verified_by": [],
+      "evidence": [],
+      "platforms": "Target Windows, Linux, macOS, Android, iOS and Web. No Cavetto SpiderMonkey platform acceptance yet; modern iOS device and browser WASM debugging are high-risk gates."
     },
     {
       "id": "FTR-PLT-006",
