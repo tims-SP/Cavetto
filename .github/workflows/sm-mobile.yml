@@ -1,0 +1,32 @@
+name: SpiderMonkey clean mobile build
+on:
+  push:
+    branches: [experiment/sm-mobile-3333c3b]
+permissions:
+  contents: read
+jobs:
+  mobile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: android
+          - os: macos-15
+            platform: apple
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test ${{ matrix.platform }}
+        working-directory: sm-check
+        run: |
+          mkdir -p evidence
+          bash ${{ matrix.platform }}.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sm-${{ matrix.platform }}
+          path: sm-check/evidence

@@ -28,7 +28,7 @@ export AR_x86_64_linux_android=llvm-ar
 export CC_aarch64_linux_android=aarch64-linux-android26-clang
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CC_aarch64_linux_android
 export AR_aarch64_linux_android=llvm-ar
-export CXXSTDLIB=c++_static
+export CXXSTDLIB=c++_shared
 rc=0
 for target in x86_64-linux-android aarch64-linux-android; do
   cargo build --locked --release --target "$target" >"evidence/$target.log" 2>&1 && file "target/$target/release/sm-probe" || rc=1
@@ -37,9 +37,12 @@ done
 test -x target/x86_64-linux-android/release/sm-probe
 timeout 120 adb wait-for-device
 adb shell getprop ro.product.cpu.abi
+adb push "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" /data/local/tmp/
 adb push target/x86_64-linux-android/release/sm-probe /data/local/tmp/
 adb shell chmod 755 /data/local/tmp/sm-probe
-adb shell /data/local/tmp/sm-probe | tee evidence/jit.txt
-adb shell /data/local/tmp/sm-probe --no-jit | tee evidence/off.txt
+adb shell LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/sm-probe | tee evidence/jit.txt
+adb shell LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/sm-probe --no-jit | tee evidence/off.txt
+grep -q 'ION_ENABLE=1' evidence/jit.txt
+grep -q 'ION_ENABLE=0' evidence/off.txt
 adb emu kill
 exit $rc

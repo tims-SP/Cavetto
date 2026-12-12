@@ -1,7 +1,6 @@
 name: SSH client for mobile SpiderMonkey
 on:
-  push:
-    branches: [experiment/sm-mobile-3333c3b]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
