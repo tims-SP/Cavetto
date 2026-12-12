@@ -7,6 +7,7 @@
     "source_version": "260318099.0.4",
     "bytecode_version": 99,
     "vm_mode": "full",
+    "android_ndk_version": "30.0.16248370",
     "emscripten_sdk_version": "3.1.74",
     "icu": {
       "upstream_repo": "https://github.com/unicode-org/icu",

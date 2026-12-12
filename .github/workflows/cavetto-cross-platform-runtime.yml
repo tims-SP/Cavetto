@@ -328,7 +328,7 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: cavetto-xplat-android-v2
+          prefix-key: cavetto-xplat-android-${{ hashFiles('tools/matrix_spec.json') }}
           cache-on-failure: false
       - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD
         run: |
@@ -341,7 +341,8 @@ jobs:
             libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
             libpulse0 libpcre2-16-0 curl unzip
           set +o pipefail; yes | sdkmanager --licenses; set -o pipefail
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "emulator" "system-images;android-35;google_apis;x86_64"
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
+          python3 tools/prepare_android_ndk.py
           if ! command -v cargo-ndk >/dev/null 2>&1; then cargo install cargo-ndk --locked; fi
 
           emulator_zip="$RUNNER_TEMP/emulator-linux_x64-16740729.zip"
@@ -355,8 +356,6 @@ jobs:
           cp "$RUNNER_TEMP/emulator-package.xml" "$ANDROID_HOME/emulator/package.xml"
 
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_USER_HOME=$RUNNER_TEMP/cavetto-android-user" >> "$GITHUB_ENV"
           echo "ANDROID_AVD_HOME=$RUNNER_TEMP/cavetto-android-user/avd" >> "$GITHUB_ENV"
           echo "PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH" >> "$GITHUB_ENV"

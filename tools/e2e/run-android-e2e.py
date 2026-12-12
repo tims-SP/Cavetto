@@ -292,9 +292,11 @@ def main() -> int:
         ndk_cmd = ["cargo", "ndk"]
         for a in pkg_abis:
             ndk_cmd.extend(["-t", a])
-        ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "build", "-p", "cavetto-dev-host-android", "--lib"])
+        ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "rustc", "-p", "cavetto-dev-host-android", "--lib"])
         if args.profile == "release":
             ndk_cmd.append("--release")
+        # Catch unresolved Hermes/libc++ imports before Android loads the cdylib.
+        ndk_cmd.extend(["--", "-Clink-arg=-Wl,--no-undefined"])
         subprocess.check_call(ndk_cmd, env=build_env)
         ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
         for a in pkg_abis:
