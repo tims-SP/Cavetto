@@ -46,6 +46,10 @@ Start with [AGENTS.md](../AGENTS.md) for project direction and [Development work
 | [`TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md`](TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md) | Coverage Ledger, first-party Redux Toolkit adapter, property/model testing, mutation and combinatorial testing, Agent-guided gap closure |
 
 
+## Research Workstreams (non-normative)
+
+- [Cavetto Responsiveness Architecture Research](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md) — independent theoretical workstream for Scene publication, interaction, content preparation, execution scheduling, frame pacing and DevTools evidence; GPUI remains intact.
+
 ## 3. Execution Plans, Iteration Guides & Historical Evidence
 
 | Document | Role |
