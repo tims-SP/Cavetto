@@ -4,7 +4,7 @@ Documentation in this repository is split into a **Product Feature Layer** (`doc
 
 Start with [AGENTS.md](../AGENTS.md) for project direction and [Development workflows](DEVELOPMENT_WORKFLOWS.md) for tool selection. For current design, use the [product guide](product/README.md) and catalog ownership/dependency queries. The map below is navigation, not another status register. Historical plans and reports do not govern current behavior.
 
-[Cavetto 架构流程与迭代指南](ARCHITECTURE_MAP.zh-CN.md) · [PR #1–48 核查记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) — Mermaid flows and review snapshot (中文).
+[Cavetto 架构流程与迭代指南](ARCHITECTURE_MAP.zh-CN.md) · [PR #1–48 核查记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) — the living architecture overview (中文) and a separate historical review snapshot. The overview is descriptive; owning contracts govern behavior.
 
 For SpiderMonkey development start with [the Foundation workflow](product/features/FTR-ECO-003-article-save.md), [signed releases](product/features/FTR-ECO-004-signed-install.md) and [build and verification instructions](CORE_VERIFICATION.zh-CN.md).
 
@@ -25,9 +25,9 @@ For the Linux application workflow start with [Desktop workspace](product/featur
 
 ## 2. Core Architecture & Contracts
 
-Proposed product baseline: [Cavetto Core Architecture (R9)](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md). These are review proposals, not implemented features or replacements for owning contracts.
+Working Core development baseline: [Cavetto Core Architecture (R9)](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md). [PR #51](https://github.com/tims-SP/Cavetto/pull/51) delivered a development slice; see [integration evidence](CORE_ACTIONS.zh-CN.md) for its scope. The broader design remains subject to review and does not replace owning contracts.
 
-**Selected JS engine direction:** [SpiderMonkey runtime architecture](SPIDERMONKEY_RUNTIME_DESIGN.md), [migration/verification plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) and [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) (FTR-FRM-010). Hermes-specific references remain current-implementation or historical material until cutover; they do not define the future engine.
+**Selected JS engine direction:** [SpiderMonkey runtime architecture](SPIDERMONKEY_RUNTIME_DESIGN.md), [migration/verification plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) and [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) (FTR-FRM-010). SpiderMonkey is the default development runtime; Hermes-specific references describe the retained distribution baseline or historical evidence until the corresponding migration gates pass.
 
 | Document | Authority & Role |
 |---|---|

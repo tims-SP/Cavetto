@@ -19,6 +19,10 @@ Cavetto is in active development. When replacing an internal design, prefer one 
 
 **Architectural evolvability:** Apply the Open–Closed Principle strategically. Design code, dependencies, libraries, modules, and architectural subsystems to be extensible, removable, replaceable, and refactorable with minimal impact on unrelated parts of the system. Contain implementation-specific assumptions within their owning boundaries. No internal implementation or architectural decision is permanent. Achieve replaceability without speculative abstractions, unnecessary compatibility layers, or unjustified performance and maintenance costs.
 
+**Architecture documentation:** Maintain [Architecture Map](docs/ARCHITECTURE_MAP.zh-CN.md) as the unified, living overview of Cavetto's architecture. When a change materially affects architectural responsibilities, dependencies, execution flows, ownership, platform boundaries, or extension and replacement boundaries, update the affected architecture descriptions as part of the change. Ground diagrams and descriptions in current implementation and authoritative contracts; distinguish implemented architecture, accepted direction, and exploratory proposals. Remove obsolete descriptions rather than accumulating competing architecture narratives.
+
+Architecture documentation explains the system and supports its evolution; it must not freeze implementation choices, duplicate owning contracts, or impose unnecessary documentation work on local changes.
+
 ## Where to work
 
 | Area | Entry point |

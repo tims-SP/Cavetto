@@ -1,5 +1,9 @@
 # Cavetto 架构流程与迭代指南
 
+本文是 Cavetto 的统一、持续维护的架构介绍，不是第二份架构契约。Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量、可组合、可演进应用环境；运行时、GUI 库及平台服务是可替换的实现手段。架构方向见 [AGENTS.md](../AGENTS.md)，职责与行为以所属领域的有效契约为准。
+
+本轮架构核对基线：[`b93fc8a`](https://github.com/tims-SP/Cavetto/commit/b93fc8a5c08fe661048ceb2587380683216c25c7)（#51 合并点）。以下区分默认开发路径、保留的分发基线、已接受方向和研究方案；具体实现与验收状态以[产品目录](product/catalog.json)和对应版本的证据为准。
+
 用 `npm run dev` 启动 [SpiderMonkey 开发版](CORE_VERIFICATION.zh-CN.md)，可操作 Reader、Board 和 Files。Linux 上的 [Desktop](../apps/desktop/src/main.rs) 和 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 通过 [Core](../crates/cavetto-core/README.md) 组合可信 Rust 应用。原有分发基线保留 Hermes，切换条件见[迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。原始 [09101cb 快照](ARCHITECTURE_PR_REVIEW.zh-CN.md) 保留当时的 PR 状态。
 
 **本地验证入口**　[桌面操作和恢复](product/features/FTR-ECO-002-desktop-workspace.md) · [主页组件授权](../apps/desktop/HOME.md) · [IR01–IR20](RESPONSIVENESS_IMPLEMENTATION.md) · [单面板与 20 面板](../benchmarks/panel-cost/README.md) · [裁剪和合成](../benchmarks/surface-effects/README.md) · [B4 与 T5.6](../benchmarks/results/motion-host/README.md)。这些记录来自 Linux 软件渲染环境，T4 保持空值。
@@ -45,35 +49,37 @@ flowchart TB
 
 ## 02 一次点击如何变成一帧
 
-**原生路径，以能触发状态变更的 Solid 按钮为例。** 图中角色按职责分列，JSI 调用和 Scene 提交发生在 JS 工作线程内。实线是调用或消息，虚线是结果或唤醒。
+**默认 SpiderMonkey 原生开发路径，以能触发状态变更的 Solid 按钮为例。** GPUI UI 线程负责命中与呈现，Host 工作线程协调事件和发布，各 JS 实例在其执行所有者内处理事件。实线是调用或消息，虚线是结果或唤醒。
 
 ```mermaid
 sequenceDiagram
   participant Window as GPUI 窗口
-  participant Worker as JS 工作线程
-  participant App as Solid 应用
+  participant Worker as Host 工作线程
+  participant App as SpiderMonkey 应用实例
   participant Scene as Rust Scene
   participant Shared as 共享状态
   Window->>Worker: 命中 → DispatchEvents
-  Worker->>App: 分发至 JS 监听器
-  Worker->>App: 微任务 → __cavettoTick
-  App->>Scene: 刷新 Solid 与 Scene，发出 JSI 批次
+  Worker->>App: Core / Workspace 分发至 JS 监听器
+  App->>App: Promise jobs 与 checkpoint
+  App->>Scene: 刷新 Solid 并提交 Mutation 批次
   alt 非空批次全部成功
-    Scene-->>Worker: 提交新 revision
+    Scene-->>Worker: 返回已提交的新 revision
   else 空批次
     Scene-->>Worker: 保持当前 revision
   else 解码或应用失败
     Scene-->>Worker: 返回错误，保留上次提交
   end
-  Worker->>Shared: 发布已提交的 Scene 快照
-  Worker-->>Window: 唤醒 UI
-  Shared-->>Window: 提供最新已提交的 Scene
-  Window->>Window: 布局与绘制
-  Window->>Shared: 记录帧、几何、焦点与版本
+  opt 分发成功
+    Worker->>Shared: 发布已提交的 Scene 快照
+    Worker-->>Window: 唤醒 UI
+    Shared-->>Window: 提供最新已提交的 Scene
+    Window->>Window: 布局与绘制
+    Window->>Shared: 记录帧、几何、焦点与版本
+  end
 ```
 
-- **线程边界**见 [RootHostView 与 LiveBridge](../crates/cavetto-dev-host/src/lib.rs)、[JSI 分发](../crates/cavetto-hermes-bridge/src/hermes_shim.cc) 和 [Solid 入口](../apps/solid/main.jsx)。监听器闭包留在 JS。事件排队后，由工作线程调用 `__cavettoDispatchEvent`，再通过 `__cavettoTick` 依次刷新 Solid 与 Scene。
-- **事务边界**见 [flush 与 dispatchHostEvent](../shared/scene.js)、[apply_mutation_batch](../crates/cavetto-hermes-bridge/src/lib.rs) 和 [Scene::apply_mutations](../crates/cavetto-scene-mutation/src/lib.rs)。一次提交只覆盖当前批次。批次失败时保留原 Scene，已发生的 JS 业务副作用不会自动回滚。
+- **线程边界**见 [RootHostView 与 LiveBridge](../crates/cavetto-dev-host/src/lib.rs)、[SpiderMonkey Host](../crates/cavetto-dev-host/src/sm_host.rs) 和 [原生实例](../crates/cavetto-spidermonkey/src/native.rs)。Host 检查代次后经 Core 或 Workspace 分发；[引擎执行循环](../crates/cavetto-spidermonkey/src/spidermonkey.rs) 调用 `__cavettoDispatchEvent`、运行 Promise jobs 与 `__cavettoCheckpoint`。监听器闭包留在 JS。Foundation 的多应用协调见第 08 节。保留的 Hermes 路径通过 [JSI 分发](../crates/cavetto-hermes-bridge/src/hermes_shim.cc) 与 `__cavettoTick` 执行。
+- **事务边界**见 [flush 与 dispatchHostEvent](../shared/scene.js)、[SpiderMonkey 执行循环](../crates/cavetto-spidermonkey/src/spidermonkey.rs) 和 [Scene::apply_mutations](../crates/cavetto-scene-mutation/src/lib.rs)。一次提交只覆盖当前批次。批次失败时保留原 Scene，已发生的 JS 业务副作用不会自动回滚。
 - **取证边界**要区分已分发、已提交和已绘制。需要几何或截图时核对 generation、revision 和帧标识。直接调用 JS 监听器无法验证窗口命中、焦点或 IME。参见 [Host 契约](FRAMEWORK_HOST_CONTRACT.md)。
 
 ### 动画与帧的一致性
@@ -209,11 +215,11 @@ flowchart TB
 
 - **界面变更**需区分 [协议测试](../tools/test-protocol.mjs)、[离屏 Golden](../crates/cavetto-gpui-host-renderer/tests/visual_golden.rs) 和 [目标端 E2E](../tools/e2e/)。若改的是命中或焦点，补实际窗口输入和同帧断言。基准回调不能替代这条路径。
 - **性能结论**按 [验收标准](ACCEPTANCE.md) 解释基准阶段。T0 为桥入口，T1 为 Scene 提交，T2/T3 为 Render 进入和完成。开发宿主的事件耗时有不同起点。标准矩阵未测的 GPU Present 与端到端显示延迟保留 `null`。
-- **平台支持**需核对 [DOM-PLT](product/domains/platform-benchmark.md)、[运行工作流](../.github/workflows/cavetto-cross-platform-runtime.yml)、[性能工作流](../.github/workflows/cavetto-performance-suite.yml) 与 [包检查器](../tools/verify_package.py)。[标准基线](../benchmarks/results/standard-baseline.json) 记录的是 `c87e8fc`，不能替后续提交背书。
+- **平台支持**：[#51 六端开发验收](CORE_ACTIONS.zh-CN.md) 在提交 `25a4d04` 上覆盖 Windows、Linux、macOS、Android 模拟器、iOS 模拟器及 Web（Chromium、Firefox、WebKit），共 772 次 CLI 输入与 209 张画面；这是 Foundation 开发版的版本限定证据，不代表正式分发、物理呈现或全部能力通过。旧 Hermes 标准矩阵仍独立保留。另需核对 [DOM-PLT](product/domains/platform-benchmark.md)、[运行工作流](../.github/workflows/cavetto-cross-platform-runtime.yml)、[性能工作流](../.github/workflows/cavetto-performance-suite.yml) 与 [包检查器](../tools/verify_package.py)。[标准基线](../benchmarks/results/standard-baseline.json) 记录的是 `c87e8fc`，不能替后续提交背书。
 
 ## 07 Core 与架构替换边界
 
-**职责与实际入口。** 下图沿用 [PR #48](https://github.com/tims-SP/Cavetto/pull/48) 的六项职责。[Core](../crates/cavetto-core/src/lib.rs) 已接入可信应用的安装、激活、授权、资源租约、任务和呈现。SDK、通用模型与跨设备运行仍有设计工作。
+**职责与实际入口。** 下图沿用 [PR #48](https://github.com/tims-SP/Cavetto/pull/48) 的六项职责。[Core](../crates/cavetto-core/src/lib.rs) 已接入可信应用的安装、激活、授权、资源租约、任务和呈现。该图为逻辑职责关系，不要求六个 crate 或每次调用穿过全部层级。可信 Rust 应用与 SpiderMonkey Foundation 是不同实现入口；通用 SDK、动态提供方及跨设备运行仍有设计工作。
 
 ```mermaid
 flowchart TB
@@ -240,13 +246,13 @@ flowchart TB
   class Execution,Services,UIHost host
 ```
 
-- [#44 UI 后端](https://github.com/tims-SP/Cavetto/pull/44) 讨论未来替换的契约边界，当前使用 GPUI。[Host 契约](FRAMEWORK_HOST_CONTRACT.md) 已获接受，能力的实现状态仍按功能记录。
+- [UI 后端设计](UI_BACKEND_ARCHITECTURE.md)（[#44](https://github.com/tims-SP/Cavetto/pull/44)）保留已接受的长期替换边界，当前仅使用 GPUI；不因此引入第二个后端、强制转换或重复布局。[Host 契约](FRAMEWORK_HOST_CONTRACT.md) 已获接受，能力的实现状态仍按功能记录。
 - [#45 Shell](https://github.com/tims-SP/Cavetto/pull/45) 讨论用户可替换的首页。Desktop 支持侧栏、标签页和固定暂存板。它在下一帧回调检查视口尺寸和已加载的应用，再持久化选择。重启时可用 `--recover` 清除选择。Reading desk 支持并排与纵向布局。通用首页发布、可配置组件、真实输入探测和进程外自动恢复仍需单独验证。
 - [包导入](../crates/cavetto-core/src/package.rs) 通过独立 SHA-256 或受信发布者的 Ed25519 签名校验包，再核对版本和依赖。安装和启动按阶段检查必需依赖，按需调用再解析具体提供方。匹配契约后仍需授权。[安装记录](../crates/cavetto-core/src/install.rs) 保留前一版本，更新首次激活失败或进程中断时恢复兼容选择。[数据迁移](../crates/cavetto-core/src/migration.rs) 仅支持停机转换有界的应用私有文件。外部操作和用户文件不会因此回滚。
 
 ### 引擎迁移的验证顺序
 
-[#46](https://github.com/tims-SP/Cavetto/pull/46) 已确定 [SpiderMonkey 迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。[引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md) 验证了独立宿主中的部分执行与调试路径。[#50](https://github.com/tims-SP/Cavetto/pull/50) 的 [Linux CLI 验收](DEVTOOLS_CLI_ERGONOMICS_LOG.md#spidermonkey-and-linux-cli-acceptance) 使用 SpiderMonkey 128 无窗口目标，覆盖源码更新和目标身份检查。[Foundation 开发版](CORE_VERIFICATION.zh-CN.md) 使用 SpiderMonkey 153 实测 GPUI 输入、渲染、动画和文章保存。真机 iOS 与 Android、Safari、相同负载的 Hermes 对照和 Stencil 缓存仍需新证据。
+[#46](https://github.com/tims-SP/Cavetto/pull/46) 已确定 [SpiderMonkey 迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。[引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md) 验证了独立宿主中的部分执行与调试路径。[#50](https://github.com/tims-SP/Cavetto/pull/50) 的 [Linux CLI 验收](DEVTOOLS_CLI_ERGONOMICS_LOG.md#spidermonkey-and-linux-cli-acceptance) 使用 SpiderMonkey 128 无窗口目标，覆盖源码更新和目标身份检查。[Foundation 开发版](CORE_VERIFICATION.zh-CN.md) 使用 SpiderMonkey 153 实测 GPUI 输入、渲染、动画和文章保存。[#51 六端集成](CORE_ACTIONS.zh-CN.md) 已覆盖三桌面、两移动模拟器及三个浏览器。真机 iOS 与 Android、正式 Safari、相同负载的 Hermes 对照、Stencil 缓存及实际应用暂停调试仍需对应证据。默认开发引擎已切换，正式分发替换仍以 SM7 为准。
 
 ```mermaid
 flowchart TD
@@ -388,7 +394,7 @@ npm run test:protocol
 python3 tools/docs_catalog.py --check
 ```
 
-**PR 说明建议**写清行为变化、状态所有者、受影响契约、失败与恢复、实际测到的阶段和未验证范围。按 [开发工作流](DEVELOPMENT_WORKFLOWS.md) 补目标测试。若跨边界调用或所有权改变，同步修改对应图。仅替换内部实现时按需更新定位链接。目录元数据变更遵循 [生成规则](product/README.md)。
+**PR 说明建议**写清行为变化、状态所有者、受影响契约、失败与恢复、实际测到的阶段和未验证范围。按 [开发工作流](DEVELOPMENT_WORKFLOWS.md) 补目标测试。依 [AGENTS.md](../AGENTS.md) 的架构介绍维护原则，实质改变职责、依赖、执行流程、所有权、平台或可替换边界时，在同一变更中更新相关介绍与图。局部修改不改变架构语义时无需更新总览；仅在链接失效时修正入口。研究不改变当前实现描述，可标注目标或候选方案。目录元数据变更遵循 [生成规则](product/README.md)。
 
 ## 10 追溯与维护
 
@@ -403,6 +409,6 @@ python3 tools/docs_catalog.py --check
 | [#31](https://github.com/tims-SP/Cavetto/pull/31) · [#32](https://github.com/tims-SP/Cavetto/pull/32) · [#33](https://github.com/tims-SP/Cavetto/pull/33) · [#35](https://github.com/tims-SP/Cavetto/pull/35) | 前两项关闭说明指向 #33。#35 保存该轮标准基线。开发工具和性能数据需按提交对应。 |
 | [#40](https://github.com/tims-SP/Cavetto/pull/40) · [#43](https://github.com/tims-SP/Cavetto/pull/43) | 原生预构建已切到项目自托管发布，Android 对齐 NDK。旧 Ibex 说明不能用作当前构建参数。 |
 
-**核对历史快照时**，[评审记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) 描述的是 #44–48 当时的分支状态。#46 的引擎决策和 #47 的研究已进入仓库。文档合并与产品验收分别记录，原评审中的待办需结合当前代码重新判断。
+**核对历史快照时**，[评审记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) 描述的是 #44–48 当时的分支状态。#46 的引擎决策、#47 的研究以及 #51 的六端开发版已进入主干；#48 的总体设计仍为工作基线，未因交付首个切片而整体冻结。文档合并与产品验收分别记录，原评审中的待办需结合当前代码重新判断。
 
-**维护图源**时直接编辑正文中的 Mermaid。变更时复核相关入口和消费者，更新基线与对应连线，预览图形并运行目录检查。图 07–08 区分 Linux 已实现路径和研究场景。保留 [历史证据](../benchmarks/results/README.md) 的原始上下文。
+**维护图源**时直接编辑正文中的 Mermaid。变更时只复核受影响的入口和消费者，更新基线与对应连线，预览图形并运行 `python3 tools/docs_catalog.py --check`。目录检查只证明元数据及链接符合规则，架构语义需核对源码、有效契约和证据。保留实现、已接受方向与候选研究的边界，删除失效的当前描述，而非维护第二份架构总览。保留 [历史证据](../benchmarks/results/README.md) 的原始上下文。

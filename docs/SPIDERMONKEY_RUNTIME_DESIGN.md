@@ -7,7 +7,7 @@
 
 ## 1. Decision and scope
 
-Mozilla SpiderMonkey is the single target production JavaScript engine for Cavetto across Windows, Linux, macOS, Android, iOS and Web. This closes the open-ended engine selection research. It is a target decision, not proof of current implementation. Hermes remains the existing supported implementation and evidence baseline during the migration; replace it once the replacement passes the relevant gates. Do not sustain two production engine families indefinitely. Reopen selection only with evidence of a material blocker to the product goals, not because an isolated benchmark favors another engine.
+Mozilla SpiderMonkey is the single target production JavaScript engine for Cavetto across Windows, Linux, macOS, Android, iOS and Web. This closes the open-ended engine selection research. It is a target decision, not proof of current implementation. SpiderMonkey now powers the default development entry points ([integration evidence](CORE_ACTIONS.zh-CN.md)); Hermes remains the retained distribution and comparison baseline during the migration; replace it once the replacement passes the relevant gates. Do not sustain two production engine families indefinitely. Reopen selection only with evidence of a material blocker to the product goals, not because an isolated benchmark favors another engine.
 
 Bun/JSC, Node/V8, Deno, Hermes, QuickJS and browser-native JS remain useful for independent experiments, build tooling, benchmarks and diagnosis. Browser-native JS is not a substitute for the selected Cavetto App execution backend on Web. Host JS glue, developer tooling and independent controls may use browser JS normally. Do not build a speculative multi-engine framework or a new JS interpreter, GC or JIT.
 
@@ -32,7 +32,7 @@ Web uses a dedicated application Worker and a real SpiderMonkey WASM instance, n
 
 ## 3. Application source and compilation lifecycle
 
-Canonical distribution is a source JS bundle plus Manifest, assets and source maps (TS may be transformed by build tooling). It must not require a specific engine bytecode version. Existing HBC v99 remains only the current Hermes implementation format until cutover.
+Canonical distribution is a source JS bundle plus Manifest, assets and source maps (TS may be transformed by build tooling). It must not require a specific engine bytecode version. Existing HBC v99 remains only the retained Hermes distribution format until cutover.
 
 - Install/update: compile source without executing target application code, prefer SpiderMonkey Stencil for ordinary scripts and ESM. Evaluate eager compilation/delazification controls; confirm which functions really compile. Do not instantiate/evaluate application modules as a substitute for compile-only installation.
 - Cache: serialize supported Stencil/bytecode and compiler metadata; scope to source/dependency identity, engine/build/ABI, target and compilation options. Treat caches as regenerable local data, not portable executable distribution or untrusted bytecode accepted from arbitrary sources.

@@ -1,6 +1,6 @@
 # Cavetto Core Architecture — R9 baseline proposal
 
-- **Status:** Working design baseline for development. See [integration evidence](CORE_VERIFICATION.zh-CN.md) for current coverage and the outstanding acceptance gates.
+- **Status:** Working design baseline for development, with an integrated slice delivered by [PR #51](https://github.com/tims-SP/Cavetto/pull/51). The wider R9 proposal ([#48](https://github.com/tims-SP/Cavetto/pull/48)) is still under review. See [integration evidence](CORE_VERIFICATION.zh-CN.md) for current coverage and the outstanding acceptance gates.
 - **Baseline:** main `09101cb373805296a5c1703001e9eceed81394f0`, 2026-12-13.
 - **Execution and acceptance:** [Core implementation plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md).
 - **Direction:** [AGENTS.md](../AGENTS.md); [product system](product/README.md); [Application Ecosystem](APPLICATION_ECOSYSTEM_ARCHITECTURE.md); [Foundation Apps](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md).
@@ -144,7 +144,7 @@ Six approved Foundation Apps remain Image Library, File Manager, Feed Reader, Vi
 - [#46 SpiderMonkey](https://github.com/tims-SP/Cavetto/pull/46): target engine, embedding, caches and SM0–SM7 migration gates.
 - [#47 responsiveness](https://github.com/tims-SP/Cavetto/pull/47): Scene/interaction/prepare/scheduling/presentation and DevTools research; no implementation authorization.
 
-All were open at this baseline. Their detailed decisions take effect through their review/merge, not by this summary. Review overlap with existing authority documents and generated catalog when accepting/merging. #44 references the then-current Hermes decision; #46 changes target direction. Keep historical implementation descriptions truthful. No silent merge, no new feature status claim.
+All were open at the original R9 baseline. #46 and #47 have since entered main; #51 integrates the Core development slice. The review state of a proposal does not determine implementation or verification status. Detailed decisions take effect through the owning contracts, not by this summary. Review overlap with existing authority documents and generated catalog when accepting/merging. #44 references the then-current Hermes decision; #46 changes target direction. Keep historical implementation descriptions truthful. No silent merge, no new feature status claim.
 
 ## 10. Freeze and revision rule
 
