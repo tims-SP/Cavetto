@@ -205,3 +205,31 @@ fn signing_refuses_to_overwrite_keys_or_mismatched_build_output() {
     assert!(pack(f.root.path(), 1, &f.secret, &dest).is_err());
     assert!(!dest.exists());
 }
+
+#[test]
+fn inconsistent_pins_and_epochs_cannot_change_selection() {
+    let f = Fixture::new();
+    f.stage(2);
+    f.open().confirm_first_frame().unwrap();
+    f.stage(3);
+    let record = f.install.join("installation.json");
+    let saved = f.status();
+    let version4 = f.package(4);
+    for field in ["highest", "grant_epoch", "trial", "pending", "digest"] {
+        let mut bad = saved.clone();
+        match field {
+            "highest" => bad[field] = serde_json::Value::Null,
+            "grant_epoch" => bad[field] = 0.into(),
+            "trial" => bad[field] = bad["pending"].clone(),
+            "pending" => bad[field]["version"] = 1.into(),
+            _ => bad["highest"]["digest"] = "a".repeat(64).into(),
+        }
+        let bytes = serde_json::to_vec(&bad).unwrap();
+        fs::write(&record, &bytes).unwrap();
+        assert!(Session::begin(&f.install, &f.key).is_err(), "{field}");
+        assert!(stage(&f.install, &f.key, &version4).is_err(), "{field}");
+        assert_eq!(fs::read(&record).unwrap(), bytes);
+    }
+    fs::write(record, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(f.open().version(), 3);
+}

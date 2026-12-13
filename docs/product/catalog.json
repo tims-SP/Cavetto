@@ -725,19 +725,20 @@
     },
     {
       "id": "CMP-CAVETTO-INSTALL",
-      "name": "Signed Foundation installation registry",
+      "name": "Package trust and signed Foundation installation",
       "kind": "runtime",
       "status": "existing",
       "owner_domain": "DOM-ECO",
       "source_paths": [
         "crates/cavetto-install/Cargo.toml",
         "crates/cavetto-install/src/lib.rs",
-        "crates/cavetto-install/src/registry.rs",
+        "crates/cavetto-install/src/foundation/mod.rs",
+        "crates/cavetto-install/src/foundation/registry.rs",
         "crates/cavetto-dev-cli/src/release.rs",
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs"
       ],
-      "summary": "Local Ed25519 signing and verification, immutable release selection and recovery after interrupted activation."
+      "summary": "Shared release authentication, version pins and installation leases. Foundation adds group signing, staged selection and first-frame recovery."
     }
   ],
   "contracts": [
@@ -5085,6 +5086,7 @@
       },
       "implemented_by": [
         "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
         "CMP-FOUNDATION",
         "CMP-CAPABILITY-GATEWAY",
         "CMP-HOST-RENDERER"
@@ -5139,6 +5141,7 @@
       "implemented_by": [
         "CMP-DESKTOP-WORKSPACE",
         "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
         "CMP-CAPABILITY-GATEWAY"
       ],
       "contracts": [
@@ -5259,7 +5262,7 @@
         "CTR-APP-ECOSYSTEM-ARCH"
       ],
       "verified_by": [
-        "crates/cavetto-install/src/tests.rs",
+        "crates/cavetto-install/src/foundation/tests.rs",
         "tools/e2e/foundation_install.py",
         "tools/verify_core_evidence.py",
         "tools/e2e/run-foundation-cli.py",

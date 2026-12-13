@@ -205,8 +205,8 @@ name = "cavetto-core"
 version = "0.1.0"
 dependencies = [
  "cavetto-capability-gateway",
+ "cavetto-install",
  "cavetto-scene-mutation",
- "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -224,6 +224,13 @@ dependencies = [
  "serde_json",
  "sha2",
  "uuid",
+]
+
+[[package]]
+name = "cavetto-install"
+version = "0.1.0"
+dependencies = [
+ "ring",
 ]
 
 [[package]]

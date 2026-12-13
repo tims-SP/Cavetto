@@ -1130,7 +1130,7 @@ async fn handle_web_conn(
     web_root: PathBuf,
     bundle_path: PathBuf,
     #[cfg(feature = "spidermonkey")] feed: Option<Arc<Value>>,
-    #[cfg(feature = "spidermonkey")] installed: Option<Arc<cavetto_install::Session>>,
+    #[cfg(feature = "spidermonkey")] installed: Option<Arc<cavetto_install::foundation::Session>>,
     hermes_wasm_dir: PathBuf,
     hermes_debug_available: bool,
     shared: Arc<(Mutex<SharedWebState>, Condvar)>,
@@ -1778,7 +1778,7 @@ async fn main() {
     #[cfg(feature = "spidermonkey")]
     let installed = args.installation.as_deref().map(|root| {
         let key = args.publisher_key.as_deref().expect("publisher key required");
-        match cavetto_install::Session::begin(root, key) {
+        match cavetto_install::foundation::Session::begin(root, key) {
             Ok(session) => std::sync::Arc::new(session),
             Err(error) => {
                 eprintln!("Cannot launch installation: {error}");

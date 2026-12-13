@@ -957,6 +957,7 @@ name = "cavetto-core"
 version = "0.1.0"
 dependencies = [
  "cavetto-capability-gateway",
+ "cavetto-install",
  "cavetto-scene-mutation",
  "ring",
  "serde",

@@ -56,7 +56,7 @@ fn main() {
     #[cfg(feature = "spidermonkey")]
     let installed = args.installation.as_deref().map(|root| {
         let key = args.publisher_key.as_deref().expect("publisher key required");
-        match cavetto_install::Session::begin(root, key) {
+        match cavetto_install::foundation::Session::begin(root, key) {
             Ok(session) => std::sync::Arc::new(session),
             Err(error) => {
                 eprintln!("Cannot launch installation: {error}");

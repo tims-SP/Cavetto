@@ -415,4 +415,4 @@ python3 tools/docs_catalog.py --check
 
 ### #53 原生源码应用的身份与权限
 
-签名安装由 Session 固定已验签快照，保留数据目录。授权身份包含安装随机值、授权代次与应用角色。开发包使用单独的本地标识。[Core](../crates/cavetto-core/src/execution.rs) 创建 Subject 和受限 Execution 端点。[Runtime](../crates/cavetto-spidermonkey/src/native.rs) 持有 VM 句柄、Worker 与 Scene，重载时先准备新代，失败则保留原代。原生 JS 只能请求已声明的健康探针，经 AppGateway 和当前平台后端执行。源码应用使用独立会话权限，未开放通用文件和网络接口。Web Worker 仍由浏览器协调器管理。
+[安装组件](../crates/cavetto-install/src/lib.rs) 统一校验包来源、版本下限和独占租约。Core 默认不启用 Foundation 打包功能。Rust 包使用自己的迁移记录，签名 JS 安装由 [Session](../crates/cavetto-install/src/foundation/registry.rs) 固定已验签快照，在首帧确认后提交试运行版本，保留数据目录。授权身份包含安装随机值、授权代次与应用角色。开发包使用单独的本地标识。[Core](../crates/cavetto-core/src/execution.rs) 创建 Subject 和受限 Execution 端点。[Runtime](../crates/cavetto-spidermonkey/src/native.rs) 持有 VM 句柄、Worker 与 Scene，重载时先准备新代，失败则保留原代。原生 JS 可使用已声明的健康探针或受限键值存储，调用需经过 AppGateway 与当前平台后端。准备新代时禁止写入。原生执行端点可在授权后发出 HTTP 请求，JS 没有通用文件和网络接口。Web Worker 仍由浏览器协调器管理。

@@ -1,5 +1,5 @@
 //! Local filesystem operations only. Neither signing keys nor paths go over RPC.
-use cavetto_install as install;
+use cavetto_install::foundation as install;
 use clap::Subcommand;
 use serde_json::{json, Value};
 use std::path::PathBuf;
