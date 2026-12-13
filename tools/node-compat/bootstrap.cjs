@@ -1,0 +1,14 @@
+globalThis.global=globalThis;
+globalThis.process=require('./process.cjs');
+Object.assign(globalThis,require('./timers.cjs'));
+const buffer=require('buffer');globalThis.Buffer=buffer.Buffer;
+globalThis.TextEncoder=class{encode(s=''){return Uint8Array.from(Buffer.from(String(s),'utf8'))}encodeInto(s,v){const bytes=this.encode(s),n=Math.min(bytes.length,v.length);v.set(bytes.subarray(0,n));return {read:n===bytes.length?String(s).length:0,written:n}}};
+globalThis.TextDecoder=class{decode(b=new Uint8Array()){return Buffer.from(b.buffer||b,b.byteOffset||0,b.byteLength).toString('utf8')}};
+const abort=require('abort-controller');globalThis.AbortController=abort.AbortController;globalThis.AbortSignal=abort.AbortSignal;
+const url=require('whatwg-url');globalThis.URL=url.URL;globalThis.URLSearchParams=url.URLSearchParams;
+const crypto=require('./crypto.cjs');globalThis.crypto=crypto.webcrypto;const {rpc}=require('./bridge.cjs');globalThis.performance={now:()=>rpc('now')};
+const o=require('./optional.cjs');
+const modules={buffer,events:require('events'),stream:require('stream'),'stream/promises':require('stream/promises'),string_decoder:require('string_decoder'),path:require('path'),util:require('util'),assert:require('assert'),process:globalThis.process,timers:require('./timers.cjs'),'timers/promises':require('./timer-promises.cjs'),net:require('./net.cjs'),tls:require('./tls.cjs'),crypto,url:{...url,parse:s=>new URL(s),format:u=>u.toString()},fs:o.fs,os:o.os,dns:o.dns,'dns/promises':o.dns.promises,'diagnostics_channel':o.diagnostics,async_hooks:o.async_hooks,zlib:o.zlib,perf_hooks:{performance:globalThis.performance}};
+modules['util/types']=modules.util.types||{};
+modules['assert/strict']=modules.assert.strict||modules.assert;
+Object.defineProperty(globalThis,'__cavettoNodeModules',{value:Object.freeze(modules),writable:false,configurable:false});

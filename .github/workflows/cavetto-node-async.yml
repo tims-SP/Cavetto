@@ -1,0 +1,151 @@
+name: Cavetto Node async compatibility
+on:
+  push:
+    branches: [codex/node-async-compat]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    name: ${{ matrix.platform }} native Core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+          - platform: windows
+            runner: windows-latest
+          - platform: macos
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build pinned module bundles
+        run: |
+          npm ci --prefix tools/node-compat --no-audit --no-fund
+          node tools/node-compat/build.cjs
+      - name: Native Core permissions and lifecycle (actual engine)
+        run: |
+          mkdir -p results/node-compat
+          set -o pipefail
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+      - name: Database performance and 1000 TLS clients (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          cargo build --release --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example node_async
+          bash tools/node-compat/run-linux-ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-async-${{ matrix.platform }}
+          path: results/node-compat
+  android:
+    name: Android x86_64 native transport build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: android-actions/setup-android@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: |
+          python tools/prepare_android_ndk.py
+          npm ci --prefix tools/node-compat --no-audit --no-fund
+          node tools/node-compat/build.cjs
+      - name: Build Node Core test for emulator ABI
+        run: |
+          set -o pipefail
+          mkdir -p results/node-compat
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_x86_64_linux_android="$bin/x86_64-linux-android35-clang"
+          export CXX_x86_64_linux_android="$bin/x86_64-linux-android35-clang++"
+          export AR_x86_64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --no-run --target x86_64-linux-android 2>&1|tee results/node-compat/android-build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-async-android
+          path: results/node-compat
+  ios:
+    name: iOS simulator JITless build
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: |
+          npm ci --prefix tools/node-compat --no-audit --no-fund
+          node tools/node-compat/build.cjs
+      - name: Build using existing audited iOS SpiderMonkey source patch
+        run: |
+          mkdir -p results/node-compat
+          python - <<'PY'
+          import os,sys,subprocess,pathlib
+          sys.path.insert(0,"tools/e2e")
+          import ios_spidermonkey as ios
+          d=pathlib.Path(os.environ["RUNNER_TEMP"])/"node-ios";d.mkdir()
+          with open("results/node-compat/ios-build.log","w") as log:
+              p=subprocess.run(["cargo","--config",ios.prepare(d),"test","--locked","--features","node-compat","--manifest-path","crates/cavetto-spidermonkey/Cargo.toml","--test","node_async","--no-run","--target","aarch64-apple-ios-sim"],env=ios.target_environment(os.environ),stdout=log,stderr=subprocess.STDOUT)
+          print(pathlib.Path("results/node-compat/ios-build.log").read_text()[-10000:])
+          sys.exit(p.returncode)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-async-ios
+          path: results/node-compat
+  web:
+    name: Browser SpiderMonkey WASI pure-module runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Prepare WASI and Chromium
+        run: |
+          npm ci --prefix tools/node-compat --no-audit --no-fund
+          node tools/node-compat/build.cjs
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          curl -fLsS --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$RUNNER_TEMP/wasi.tar.gz"
+          echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $RUNNER_TEMP/wasi.tar.gz" | sha256sum --check
+          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
+      - name: Actual Web Worker pure stream workload
+        run: |
+          set -o pipefail
+          mkdir -p results/node-compat
+          bash tools/build-core-web.sh
+          python tools/node-compat/web-browser.py | tee results/node-compat/web-worker.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-async-web
+          path: results/node-compat

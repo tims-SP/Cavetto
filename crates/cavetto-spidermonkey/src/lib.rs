@@ -1,6 +1,12 @@
 //! Headless Cavetto execution for trusted, bundled applications.
 //! A process owns one Core. Each live generation owns a SpiderMonkey worker.
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_host;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_io;
 mod spidermonkey;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+pub use node_host::{NodeConfig, NodeObserver};
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::Deserialize;

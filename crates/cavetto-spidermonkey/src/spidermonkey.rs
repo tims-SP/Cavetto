@@ -202,13 +202,42 @@ pub(super) fn run(
         ("cavetto-bootstrap.js", include_str!("bootstrap.js")),
         #[cfg(feature = "devtools")]
         ("cavetto-dev.js", include_str!("devtools.js")),
-        (bundle.artifact_id.as_str(), bundle.source.as_str()),
     ] {
-        let name = CString::new(name).map_err(|e| e.to_string())?;
-        let opts = CompileOptionsWrapper::new(cx, name, 1);
+        let opts = CompileOptionsWrapper::new(cx, CString::new(name).unwrap(), 1);
         evaluate_script(cx, global, source, result.handle_mut(), opts)
             .map_err(|_| exception(cx))?;
     }
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if let Some(node) = &state.host.node {
+        for (name, f, n) in [
+            (
+                c"__cavettoNodeControl",
+                node_op as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool,
+                1,
+            ),
+            (c"__cavettoNodeWrite", node_write, 3),
+            (c"__cavettoNodeRead", node_read, 2),
+        ] {
+            if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null()
+            {
+                return Err(exception(cx));
+            }
+        }
+        let boot = node.borrow().config.bootstrap.clone();
+        let opts =
+            CompileOptionsWrapper::new(cx, CString::new("node-compat-bootstrap.js").unwrap(), 1);
+        evaluate_script(cx, global, &boot, result.handle_mut(), opts).map_err(|_| exception(cx))?;
+    }
+    let name = CString::new(bundle.artifact_id.as_str()).map_err(|e| e.to_string())?;
+    let opts = CompileOptionsWrapper::new(cx, name, 1);
+    evaluate_script(
+        cx,
+        global,
+        bundle.source.as_str(),
+        result.handle_mut(),
+        opts,
+    )
+    .map_err(|_| exception(cx))?;
     drop(bundle);
     let mut value = Ok(String::new());
     loop {
@@ -396,4 +425,131 @@ unsafe fn callback(
     state.error.replace(Some(error));
     js::JS_ReportErrorASCII(cx, c"Cavetto host callback failed".as_ptr());
     false
+}
+
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+fn node_id(args: &CallArgs, index: u32) -> Option<u64> {
+    let v = args.get(index).get();
+    if v.is_number() {
+        let n = v.to_number();
+        if n.is_finite() && n >= 0. && n <= 9007199254740991. && n.fract() == 0. {
+            return Some(n as u64);
+        }
+    }
+    None
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let input = string_arg(cx, args, 0)?;
+        if input.len() > 4 * 1024 * 1024 {
+            return Err("control budget".into());
+        }
+        let req = serde_json::from_str(&input).map_err(|e| e.to_string())?;
+        let r = state
+            .host
+            .node
+            .as_ref()
+            .ok_or("Node compatibility disabled")?
+            .borrow_mut()
+            .op(req);
+        let out = match r {
+            Ok(v) => serde_json::json!({"ok":v}),
+            Err(e) => serde_json::json!({"error":e}),
+        };
+        if !parse_json(
+            cx,
+            &out.to_string(),
+            mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ) {
+            return Err("cannot encode control result".into());
+        }
+        Ok(())
+    })
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_write(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let ok =
+            (|| {
+                let id = node_id(args, 0)?;
+                let cb = node_id(args, 1)?;
+                let v = args.get(2).get();
+                if !v.is_object() {
+                    return None;
+                }
+                let a = mozjs::typedarray::Uint8Array::from(v.to_object()).ok()?;
+                if a.is_shared() {
+                    return None;
+                }
+                Some(state.host.node.as_ref()?.borrow().io.write(
+                    id,
+                    cb,
+                    a.as_slice_safe(cx.no_gc())?,
+                ))
+            })()
+            .unwrap_or(false);
+        args.rval().set(mozjs::jsval::BooleanValue(ok));
+        Ok(())
+    })
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+struct ExternalRead {
+    bytes: Vec<u8>,
+    metrics: Arc<super::node_io::Metrics>,
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn drop_external(_: *mut c_void, owner: *mut c_void) {
+    let o = Box::from_raw(owner.cast::<ExternalRead>());
+    o.metrics
+        .external_capacity
+        .fetch_sub(o.bytes.capacity(), Ordering::Relaxed);
+    o.metrics.external_freed.fetch_add(1, Ordering::Relaxed);
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let id = node_id(args, 0).ok_or("invalid id")?;
+        let n = node_id(args, 1)
+            .filter(|v| *v <= 65536)
+            .ok_or("read size")? as usize;
+        let mut host = state
+            .host
+            .node
+            .as_ref()
+            .ok_or("Node compatibility disabled")?
+            .borrow_mut();
+        let Some(bytes) = host.io.take_read(id, n) else {
+            args.rval().set(mozjs::jsval::NullValue());
+            return Ok(());
+        };
+        let metrics = host.io.metrics.clone();
+        drop(host);
+        if !metrics.reserve_external(bytes.capacity(), n) {
+            rooted!(&in(cx) let view=api::JS_NewUint8Array(cx,n));
+            if view.get().is_null() {
+                return Err("array allocation failed".into());
+            }
+            let mut a =
+                mozjs::typedarray::Uint8Array::from(view.get()).map_err(|_| "array type")?;
+            a.as_mut_slice_safe(cx.no_gc())
+                .ok_or("detached buffer")?
+                .copy_from_slice(&bytes);
+            args.rval().set(mozjs::jsval::ObjectValue(view.get()));
+            return Ok(());
+        }
+        let mut o = Box::new(ExternalRead { bytes, metrics });
+        let data = o.bytes.as_mut_ptr().cast();
+        let owner = Box::into_raw(o).cast();
+        rooted!(&in(cx) let ab=api::NewExternalArrayBuffer(cx,n,data,Some(drop_external),owner));
+        if ab.get().is_null() {
+            return Err("external allocation failed".into());
+        }
+        rooted!(&in(cx) let view=api::JS_NewUint8ArrayWithBuffer(cx,ab.handle(),0,n as i64));
+        if view.get().is_null() {
+            return Err("view allocation failed".into());
+        }
+        args.rval().set(mozjs::jsval::ObjectValue(view.get()));
+        Ok(())
+    })
 }

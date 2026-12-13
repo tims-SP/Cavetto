@@ -1,11 +1,11 @@
 //! CAP0: Capability Registry, Default-Deny Dynamic Permission Engine,
 //! Persistent Grant Store, Async Prompt Queue, OS Revocation Sync, and AppLifecyclePhase Bus.
 
-use chrono::Utc;
 use cavetto_evidence_store::{
     make_event, EvidenceStoreBackend, ExecutionContext, OriginActor, OriginChannel,
     PersistenceClass, ProducerKind,
 };
+use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -108,6 +108,8 @@ struct EngineInner {
     session_grants: BTreeMap<String, StoredGrant>,
     pending_prompts: VecDeque<PendingPrompt>,
     active_handles: BTreeMap<String, ResourceHandleEntry>,
+    // Trusted native callbacks only; cancellation must be nonblocking and must not reenter the engine.
+    handle_cancellations: BTreeMap<String, Arc<dyn Fn() + Send + Sync>>,
     lifecycle_phase: AppLifecyclePhase,
     grant_store_path: Option<PathBuf>,
     audit_seq: u64,
@@ -126,7 +128,9 @@ impl DynamicPermissionEngine {
         let mut grants = BTreeMap::new();
         if let Some(ref p) = grant_store_path {
             Self::finish_revocation(p).map_err(|e| format!("recover grant revocation: {e}"))?;
-            if p.try_exists().map_err(|e| format!("inspect grant store: {e}"))? {
+            if p.try_exists()
+                .map_err(|e| format!("inspect grant store: {e}"))?
+            {
                 let raw = fs::read_to_string(p).map_err(|e| format!("read grant store: {e}"))?;
                 let parsed: PersistedGrantsFile =
                     serde_json::from_str(&raw).map_err(|e| format!("parse grant store: {e}"))?;
@@ -141,6 +145,7 @@ impl DynamicPermissionEngine {
                 session_grants: BTreeMap::new(),
                 pending_prompts: VecDeque::new(),
                 active_handles: BTreeMap::new(),
+                handle_cancellations: BTreeMap::new(),
                 lifecycle_phase: AppLifecyclePhase::Active,
                 grant_store_path,
                 audit_seq: 0,
@@ -149,17 +154,15 @@ impl DynamicPermissionEngine {
         })
     }
 
-    pub fn register_capability(
-        &self,
-        desc: CapabilityDescriptor,
-        support: CapabilitySupport,
-    ) {
+    pub fn register_capability(&self, desc: CapabilityDescriptor, support: CapabilitySupport) {
         let mut g = self.inner.lock();
         g.support.insert(desc.id.clone(), support);
         g.registry.insert(desc.id.clone(), desc);
     }
 
-    pub fn list_capabilities(&self) -> Vec<(CapabilityDescriptor, CapabilitySupport, PermissionState)> {
+    pub fn list_capabilities(
+        &self,
+    ) -> Vec<(CapabilityDescriptor, CapabilitySupport, PermissionState)> {
         let g = self.inner.lock();
         g.registry
             .values()
@@ -337,7 +340,9 @@ impl DynamicPermissionEngine {
                                             allowed: true,
                                             state: PermissionState::Granted,
                                             prompt_id: None,
-                                            reason: format!("host '{host}' permitted by host-locked grant"),
+                                            reason: format!(
+                                                "host '{host}' permitted by host-locked grant"
+                                            ),
                                         },
                                         seq,
                                     )
@@ -348,7 +353,10 @@ impl DynamicPermissionEngine {
                                             allowed: false,
                                             state: PermissionState::Denied,
                                             prompt_id: None,
-                                            reason: format!("host '{host}' outside granted scope {:?}", hosts),
+                                            reason: format!(
+                                                "host '{host}' outside granted scope {:?}",
+                                                hosts
+                                            ),
                                         },
                                         seq,
                                     )
@@ -360,7 +368,8 @@ impl DynamicPermissionEngine {
                                         allowed: false,
                                         state: PermissionState::Denied,
                                         prompt_id: None,
-                                        reason: "missing target host for host-locked capability".into(),
+                                        reason: "missing target host for host-locked capability"
+                                            .into(),
                                     },
                                     seq,
                                 )
@@ -392,7 +401,12 @@ impl DynamicPermissionEngine {
                         ),
                     }
                 }
-                Some(grant) if matches!(grant.state, PermissionState::Denied | PermissionState::Revoked) => {
+                Some(grant)
+                    if matches!(
+                        grant.state,
+                        PermissionState::Denied | PermissionState::Revoked
+                    ) =>
+                {
                     (
                         PermissionDecision {
                             capability_id: capability_id.to_string(),
@@ -426,7 +440,8 @@ impl DynamicPermissionEngine {
                             allowed: false,
                             state: PermissionState::PromptRequired,
                             prompt_id,
-                            reason: "default-deny: dynamic user/policy authorization required".into(),
+                            reason: "default-deny: dynamic user/policy authorization required"
+                                .into(),
                         },
                         seq,
                     )
@@ -461,7 +476,8 @@ impl DynamicPermissionEngine {
             if !g.registry.contains_key(capability_id) {
                 return Err(format!("unknown capability '{capability_id}'"));
             }
-            g.pending_prompts.retain(|p| p.capability_id != capability_id);
+            g.pending_prompts
+                .retain(|p| p.capability_id != capability_id);
             let stored = StoredGrant {
                 capability_id: capability_id.to_string(),
                 state: PermissionState::Granted,
@@ -472,7 +488,9 @@ impl DynamicPermissionEngine {
                 GrantScope::AllowOnce | GrantScope::Session => {
                     g.session_grants.insert(capability_id.to_string(), stored);
                 }
-                GrantScope::Persistent | GrantScope::HostLocked { .. } | GrantScope::UserPickedPath { .. } => {
+                GrantScope::Persistent
+                | GrantScope::HostLocked { .. }
+                | GrantScope::UserPickedPath { .. } => {
                     let previous = g.grants.insert(capability_id.to_string(), stored);
                     if let Err(e) = Self::persist_grants(&g, false) {
                         g.grants.remove(capability_id);
@@ -519,7 +537,12 @@ impl DynamicPermissionEngine {
         if approve {
             self.grant(ctx, &cap_id, scope)
         } else {
-            self.deny_or_revoke(ctx, &cap_id, false, "user denied async authorization prompt")
+            self.deny_or_revoke(
+                ctx,
+                &cap_id,
+                false,
+                "user denied async authorization prompt",
+            )
         }
     }
 
@@ -539,7 +562,8 @@ impl DynamicPermissionEngine {
         let (terminated_handles, seq) = {
             let mut g = self.inner.lock();
             g.session_grants.remove(capability_id);
-            g.pending_prompts.retain(|p| p.capability_id != capability_id);
+            g.pending_prompts
+                .retain(|p| p.capability_id != capability_id);
             let stored = StoredGrant {
                 capability_id: capability_id.to_string(),
                 state: next_state,
@@ -553,6 +577,11 @@ impl DynamicPermissionEngine {
                 if handle.capability_id == capability_id && handle.active {
                     handle.active = false;
                     dropped.push(handle.handle_id.clone());
+                }
+            }
+            for id in &dropped {
+                if let Some(cancel) = g.handle_cancellations.remove(id) {
+                    cancel();
                 }
             }
             Self::persist_grants(&g, true)?;
@@ -598,8 +627,70 @@ impl DynamicPermissionEngine {
         Ok(id)
     }
 
+    /// Atomically bind a native transport cancellation to an already approved exact host scope.
+    /// The caller evaluates the grant for audit first; this repeats the scoped check under the
+    /// handle-registration lock so a concurrent revocation cannot admit a new transport.
+    pub fn register_host_locked_handle(
+        &self,
+        capability_id: &str,
+        generation_id: &str,
+        endpoint: &str,
+        kind: &str,
+        cancel: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<String, String> {
+        let mut g = self.inner.lock();
+        if g.lifecycle_phase != AppLifecyclePhase::Active {
+            return Err("inactive application".into());
+        }
+        let grant = g
+            .session_grants
+            .get(capability_id)
+            .or_else(|| g.grants.get(capability_id));
+        if !grant.is_some_and(|grant|grant.state==PermissionState::Granted
+            && matches!(&grant.scope,GrantScope::HostLocked{hosts} if hosts.iter().any(|h|h.eq_ignore_ascii_case(endpoint))))
+        {return Err("endpoint not granted".into());}
+        let id = format!("cap-h-{}", Uuid::new_v4());
+        g.active_handles.insert(
+            id.clone(),
+            ResourceHandleEntry {
+                handle_id: id.clone(),
+                capability_id: capability_id.into(),
+                generation_id: generation_id.into(),
+                kind: kind.into(),
+                active: true,
+            },
+        );
+        g.handle_cancellations.insert(id.clone(), cancel);
+        Ok(id)
+    }
+
+    pub fn release_generation_handle(&self, id: &str, generation: &str) -> bool {
+        let mut g = self.inner.lock();
+        if !g
+            .active_handles
+            .get(id)
+            .is_some_and(|h| h.generation_id == generation)
+        {
+            return false;
+        }
+        g.active_handles.remove(id);
+        g.handle_cancellations.remove(id);
+        true
+    }
+
+    pub fn generation_handle_count(&self, generation: &str) -> usize {
+        self.inner
+            .lock()
+            .active_handles
+            .values()
+            .filter(|h| h.generation_id == generation)
+            .count()
+    }
+
     pub(crate) fn forget_handle(&self, handle_id: &str) {
-        self.inner.lock().active_handles.remove(handle_id);
+        let mut g = self.inner.lock();
+        g.active_handles.remove(handle_id);
+        g.handle_cancellations.remove(handle_id);
     }
 
     pub fn is_handle_active(&self, handle_id: &str) -> bool {
@@ -623,6 +714,10 @@ impl DynamicPermissionEngine {
                     deactivated += 1;
                 }
             }
+            let callbacks = std::mem::take(&mut g.handle_cancellations);
+            for (_, cancel) in callbacks {
+                cancel();
+            }
             return deactivated;
         }
         0
@@ -632,8 +727,21 @@ impl DynamicPermissionEngine {
     pub fn teardown_generation(&self, generation_id: &str) -> usize {
         let mut g = self.inner.lock();
         let before = g.active_handles.len();
-        g.active_handles.retain(|_, h| h.generation_id != generation_id);
-        g.pending_prompts.retain(|p| p.generation_id != generation_id);
+        let ids: Vec<_> = g
+            .active_handles
+            .values()
+            .filter(|h| h.generation_id == generation_id)
+            .map(|h| h.handle_id.clone())
+            .collect();
+        for id in ids {
+            if let Some(cancel) = g.handle_cancellations.remove(&id) {
+                cancel();
+            }
+        }
+        g.active_handles
+            .retain(|_, h| h.generation_id != generation_id);
+        g.pending_prompts
+            .retain(|p| p.generation_id != generation_id);
         before - g.active_handles.len()
     }
 

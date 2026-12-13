@@ -412,3 +412,7 @@ python3 tools/docs_catalog.py --check
 **核对历史快照时**，[评审记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) 描述的是 #44–48 当时的分支状态。#46 的引擎决策、#47 的研究以及 #51 的六端开发版已进入主干；#48 的总体设计仍为工作基线，未因交付首个切片而整体冻结。文档合并与产品验收分别记录，原评审中的待办需结合当前代码重新判断。
 
 **维护图源**时直接编辑正文中的 Mermaid。变更时只复核受影响的入口和消费者，更新基线与对应连线，预览图形并运行 `python3 tools/docs_catalog.py --check`。目录检查只证明元数据及链接符合规则，架构语义需核对源码、有效契约和证据。保留实现、已接受方向与候选研究的边界，删除失效的当前描述，而非维护第二份架构总览。保留 [历史证据](../benchmarks/results/README.md) 的原始上下文。
+
+## Node.js API 兼容研究（独立、显式启用，未成为默认运行时）
+
+研究入口：[Node async compatibility](../tools/node-compat/README.md)。真实 Core 的 generation worker 仍独占 SpiderMonkey JSAPI；共享 Tokio reactor 负责具备 Capability 授权的 TCP/TLS I/O 和计时器，并以就绪事件唤醒宿主。现有 DynamicPermissionEngine 持有 endpoint scope、handle 与撤销取消通知；Rust 接收缓冲区所有权交给 JS 外部 ArrayBuffer，异步写入保留一次安全复制。当前 headless coordinator 尚未接入 GUI 的生产调度；Web 仅验证纯 JS 模块，不承诺浏览器直连 TCP。六端证据由独立 CI 分别记录运行或构建，不能将历史六端 Core 验证视为新兼容层结果。

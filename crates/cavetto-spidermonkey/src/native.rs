@@ -1,8 +1,15 @@
 use super::spidermonkey::{self, Input, Worker};
 use super::{encode_events, Bundle};
+#[cfg(feature = "node-compat")]
+use super::{
+    node_host::{NodeConfig, NodeHost, NodeObserver},
+    node_io::{NodeIo, TCP_CAPABILITY},
+};
 use cavetto_capability_gateway::{
     default_host_backend, CapabilityBackend, DynamicPermissionEngine,
 };
+#[cfg(feature = "node-compat")]
+use cavetto_capability_gateway::{CapabilityDescriptor, CapabilitySupport, GrantScope};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use mozjs::rust::JSEngine;
@@ -26,6 +33,8 @@ pub(super) struct Host {
     context: ExecutionContext,
     backend: Arc<dyn CapabilityBackend>,
     access: HostAccess,
+    #[cfg(feature = "node-compat")]
+    pub(super) node: Option<std::cell::RefCell<NodeHost>>,
 }
 
 impl Host {
@@ -48,6 +57,15 @@ struct Instance {
     artifact_id: String,
     worker: Option<Worker>,
     scene: Scene,
+    #[cfg(feature = "node-compat")]
+    node: Option<NodeControl>,
+}
+
+#[cfg(feature = "node-compat")]
+struct NodeControl {
+    permissions: Arc<DynamicPermissionEngine>,
+    context: ExecutionContext,
+    observer: NodeObserver,
 }
 
 pub struct Core {
@@ -57,6 +75,8 @@ pub struct Core {
     next_instance: u64,
     data_root: PathBuf,
     turn_budget: Duration,
+    #[cfg(feature = "node-compat")]
+    reactor: Option<tokio::runtime::Runtime>,
 }
 
 impl Core {
@@ -71,6 +91,8 @@ impl Core {
             next_instance: 1,
             data_root,
             turn_budget,
+            #[cfg(feature = "node-compat")]
+            reactor: None,
         })
     }
 
@@ -98,6 +120,10 @@ impl Core {
         bundle: Bundle,
         access: HostAccess,
     ) -> Result<Target, String> {
+        #[cfg(feature = "node-compat")]
+        if self.lookup(old)?.node.is_some() {
+            return Err("Node application requires explicit trusted reload configuration".into());
+        }
         if self.lookup(old)?.artifact_id != bundle.artifact_id {
             return Err("reload cannot change application identity".into());
         }
@@ -108,29 +134,178 @@ impl Core {
         self.start(Target { generation, ..old }, bundle, access)
     }
 
+    #[cfg(feature = "node-compat")]
+    pub fn activate_node_compat(
+        &mut self,
+        bundle: Bundle,
+        config: NodeConfig,
+    ) -> Result<Target, String> {
+        let target = Target {
+            instance: self.next_instance,
+            generation: 1,
+        };
+        self.next_instance = self
+            .next_instance
+            .checked_add(1)
+            .ok_or("instance id exhausted")?;
+        self.start_inner(target, bundle, HostAccess::default(), Some(config))
+    }
+    #[cfg(feature = "node-compat")]
+    pub fn reload_node_compat(
+        &mut self,
+        old: Target,
+        bundle: Bundle,
+        config: NodeConfig,
+    ) -> Result<Target, String> {
+        let app = self.lookup(old)?;
+        if app.node.is_none() || app.artifact_id != bundle.artifact_id {
+            return Err("reload requires same Node application identity".into());
+        }
+        let generation = old
+            .generation
+            .checked_add(1)
+            .ok_or("generation exhausted")?;
+        self.start_inner(
+            Target { generation, ..old },
+            bundle,
+            HostAccess::default(),
+            Some(config),
+        )
+    }
+    #[cfg(feature = "node-compat")]
+    pub fn node_observer(&self, target: Target) -> Result<NodeObserver, String> {
+        Ok(self
+            .lookup(target)?
+            .node
+            .as_ref()
+            .ok_or("Node compatibility not installed")?
+            .observer
+            .clone())
+    }
+    #[cfg(feature = "node-compat")]
+    pub fn revoke_node_network(&mut self, target: Target) -> Result<(), String> {
+        let n = self
+            .lookup(target)?
+            .node
+            .as_ref()
+            .ok_or("Node compatibility not installed")?;
+        n.permissions.deny_or_revoke(
+            &n.context,
+            TCP_CAPABILITY,
+            true,
+            "trusted host revoked TCP grant",
+        )
+    }
+    /// Headless host waits for real reactor readiness; never call this on a UI thread.
+    #[cfg(feature = "node-compat")]
+    pub fn node_wait(&mut self, target: Target, timeout: Duration) -> Result<bool, String> {
+        let observer = self.node_observer(target)?;
+        if !observer.wait(timeout) {
+            return Ok(false);
+        }
+        self.turn(
+            target,
+            Input::Call {
+                name: c"__cavettoNodePump",
+                argument: "null".into(),
+            },
+        )?;
+        Ok(true)
+    }
     fn start(
         &mut self,
         target: Target,
         bundle: Bundle,
         access: HostAccess,
     ) -> Result<Target, String> {
+        #[cfg(feature = "node-compat")]
+        {
+            self.start_inner(target, bundle, access, None)
+        }
+        #[cfg(not(feature = "node-compat"))]
+        {
+            self.start_inner(target, bundle, access)
+        }
+    }
+    fn start_inner(
+        &mut self,
+        target: Target,
+        bundle: Bundle,
+        access: HostAccess,
+        #[cfg(feature = "node-compat")] node_config: Option<NodeConfig>,
+    ) -> Result<Target, String> {
         let app_dir = self.data_root.join(format!(
             "{:x}",
             Sha256::digest(bundle.artifact_id.as_bytes())
         ));
         let permissions = Arc::new(DynamicPermissionEngine::new(None, None)?);
+        let context = ExecutionContext {
+            runtime_process_instance_id: format!("core-{}", std::process::id()),
+            session_id: format!("{}-{}", bundle.artifact_id, target.instance),
+            generation_id: format!("{}-{}", target.instance, target.generation),
+            operation_id: None,
+            scenario_run_id: None,
+            trace_id: format!("activation-{}-{}", target.instance, target.generation),
+            current_span_id: None,
+        };
+        #[cfg(feature = "node-compat")]
+        let (node, node_control) = if let Some(config) = node_config {
+            if self.reactor.is_none() {
+                self.reactor = Some(
+                    tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(2)
+                        .enable_all()
+                        .build()
+                        .map_err(|e| e.to_string())?,
+                );
+            }
+            permissions.register_capability(
+                CapabilityDescriptor {
+                    id: TCP_CAPABILITY.into(),
+                    category: "network".into(),
+                    requires_permission: true,
+                    description: "Scoped asynchronous TCP client".into(),
+                },
+                CapabilitySupport::Supported {
+                    backend: "Tokio TCP + rustls".into(),
+                },
+            );
+            if let Some(endpoint) = config.endpoint {
+                permissions.grant(
+                    &context,
+                    TCP_CAPABILITY,
+                    GrantScope::HostLocked {
+                        hosts: vec![endpoint.to_string()],
+                    },
+                )?;
+            }
+            let io = NodeIo::new(
+                self.reactor.as_ref().unwrap().handle().clone(),
+                permissions.clone(),
+                context.clone(),
+                config.endpoint,
+                &config.ca_pem,
+            )?;
+            let observer =
+                NodeObserver::new(&io, permissions.clone(), context.generation_id.clone());
+            let node = NodeHost::new(config, io);
+            (
+                Some(std::cell::RefCell::new(node)),
+                Some(NodeControl {
+                    permissions: permissions.clone(),
+                    context: context.clone(),
+                    observer,
+                }),
+            )
+        } else {
+            (None, None)
+        };
         let host = Host {
             access,
             backend: default_host_backend(app_dir, permissions)?,
-            context: ExecutionContext {
-                runtime_process_instance_id: format!("core-{}", std::process::id()),
-                session_id: format!("{}-{}", bundle.artifact_id, target.instance),
-                generation_id: format!("{}-{}", target.instance, target.generation),
-                operation_id: None,
-                scenario_run_id: None,
-                trace_id: format!("activation-{}-{}", target.instance, target.generation),
-                current_span_id: None,
-            },
+            context,
+            #[cfg(feature = "node-compat")]
+            node,
         };
         let artifact_id = bundle.artifact_id.clone();
         let (worker, scene) = Worker::start(self.engine.handle(), bundle, host, self.turn_budget)?;
@@ -141,6 +316,8 @@ impl Core {
                 artifact_id,
                 worker: Some(worker),
                 scene,
+                #[cfg(feature = "node-compat")]
+                node: node_control,
             },
         );
         Ok(target)
