@@ -33,6 +33,7 @@ Every live benchmark runner executes five explicitly separated measurement phase
 ## 5. Inputs / Outputs
 
 - **Inputs**: Per-target JSON logs/artifacts from native, Web, iOS Simulator, and Android AVD runners plus verified package manifests.
+- **Release packaging**: Include both Android ABIs. Copy the NDK C++ runtime into staging without DWARF and retain dynamic exports. On iOS Simulator and device, keep argument and environment parsing and omit terminal formatting and suggestions. Count the entire resulting package against the original size baseline.
 - **Outputs**: Validated `benchmarks/results/live-hermes.json` report containing `p50_us`, `p90_us`, `p95_us`, `p99_us`, `max_us`, `mean_us`, `stddev_us`, `outliers_gt_50ms`, and `null` `T4` fields for required current workload/target cells. Historical reports retain their original cell counts.
 
 ## 6. Failure Semantics & Constraints
