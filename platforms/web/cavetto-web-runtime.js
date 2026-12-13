@@ -1,3 +1,4 @@
+import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import initWasm, {
   cavetto_web_start,
   cavetto_web_commit_batch,
@@ -20,7 +21,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const params = new URLSearchParams(window.location.search);
 const requestedBundle = params.get("bundle") || "";
-const bundleUrl = requestedBundle || "/bundle.hbc";
+const bridgeEngine = (await (await fetch("/bridge/state")).json()).engine;
+if (!["spidermonkey-worker", "hermes-worker"].includes(bridgeEngine)) {
+  throw new Error(`Unsupported Web runtime: ${bridgeEngine}`);
+}
+const spiderMonkey = bridgeEngine === "spidermonkey-worker";
+const bundleUrl = requestedBundle || (spiderMonkey ? "/bundle.js" : "/bundle.hbc");
+const sourceUrl = bundle => !bundle || bundle === "/bundle.js" ? "/bridge/source"
+  : `/bridge/source?bundle=${encodeURIComponent(bundle)}`;
 const toHbcUrl = (b) => (!b || b === "/bundle.hbc" ? "/bundle.hbc" : `/bundle.hbc?bundle=${encodeURIComponent(b)}`);
 
 // ---------------------------------------------------------------------------
@@ -213,7 +221,7 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
 };
 
 // ---------------------------------------------------------------------------
-// 4. Bridge Sync, Hermes WASM Worker & Read-Only Cavetto Preview Inspector
+// 4. Bridge Sync, WASM Worker & Read-Only Cavetto Preview Inspector
 // ---------------------------------------------------------------------------
 const WORKER_SCRIPT_URL = "/platforms/web/cavetto-hermes-worker.js";
 const textEncoder = new TextEncoder();
@@ -222,7 +230,7 @@ const textDecoder = new TextDecoder();
 let sharedBuffer = null;
 let ctrlI32 = null;
 let sharedU8 = null;
-let hermesWorker = null;
+let runtimeWorker = null;
 let workerReady = false;
 let workerCmdSeq = 1;
 const workerWaiters = new Map();
@@ -342,7 +350,7 @@ async function doPushTelemetryOnce() {
     canvasHeight: rect.height,
   };
   latestBrowserReports.crossOriginIsolated = Boolean(window.crossOriginIsolated);
-  latestBrowserReports.engine = "hermes-worker";
+  latestBrowserReports.engine = bridgeEngine;
 
   const insp = window.__CAVETTO_PENDING_INSPECTOR__ || {};
   window.__CAVETTO_PENDING_INSPECTOR__ = {};
@@ -373,25 +381,22 @@ async function doPushTelemetryOnce() {
 }
 
 async function pushTelemetryNow() {
-  while (activeFlushPromise) {
+  // A command only needs its own state published. A later animation frame
+  // must not keep it waiting for an idle renderer. If a send is in progress,
+  // wait for that send and join (or start) one covering our pending state.
+  if (activeFlushPromise) {
     await activeFlushPromise;
-    if (!hasPendingTelemetry()) {
-      return;
-    }
+    if (activeFlushPromise) return activeFlushPromise;
+    if (!hasPendingTelemetry()) return;
   }
-  const run = (async () => {
-    try {
-      do {
-        await doPushTelemetryOnce();
-      } while (hasPendingTelemetry());
-    } catch (err) {
-      console.error("pushTelemetryNow failed:", err);
-    } finally {
+  const run = doPushTelemetryOnce()
+    .catch((err) => console.error("pushTelemetryNow failed:", err))
+    .finally(() => {
       activeFlushPromise = null;
-    }
-  })();
+      if (hasPendingTelemetry()) flushTelemetrySoon();
+    });
   activeFlushPromise = run;
-  await run;
+  return run;
 }
 
 let activeWebInputCapture = null;
@@ -413,13 +418,18 @@ window.__cavettoWebHostOnEvents = function (eventsJson) {
       cap.routedPublicId = first.public_id ?? null;
     }
     cap.listenerInvoked = true;
+    if (spiderMonkey) {
+      cap.events.push(...evsList);
+      pendingHostEvents.push(...evsList);
+      return;
+    }
   }
   const p = Promise.resolve()
     .then(async () => {
       if (evsList.length > 0) {
         pendingHostEvents.push(...evsList);
       }
-      if (hermesWorker && workerReady && evsList.length > 0) {
+      if (runtimeWorker && workerReady && evsList.length > 0) {
         await callWorker("dispatch_events", { events: evsList }, 10000);
       }
       flushTelemetrySoon();
@@ -438,7 +448,7 @@ function updatePreviewHud(snapOverride = null) {
     const rev = snap.sceneRevision ?? 0;
     const frame = snap.frameSeq ?? latestFrameSeq;
     const gen = window.__CAVETTO_PREVIEW_GEN__ || "gen-1";
-    const statusTag = allHostErrors.length > 0 ? "ERROR" : latestActivePause ? "PAUSED" : "hermes-worker";
+    const statusTag = allHostErrors.length > 0 ? "ERROR" : latestActivePause ? "PAUSED" : bridgeEngine;
     const summaryEl = document.getElementById("cavetto-hud-summary");
     if (summaryEl) summaryEl.textContent = `Cavetto Web Preview · ${statusTag} · ${gen} · rev ${rev} · f${frame}`;
     const dotEl = document.getElementById("cavetto-hud-dot");
@@ -747,12 +757,14 @@ async function populateDynamicBundles() {
       sel.appendChild(opt);
     }
     const desired = requestedBundle || info.defaultBundle;
-    if (desired && list.some((b) => b.path === desired)) {
+    // The menu lists debug artifacts. A running release/dev bundle may not
+    // be in that list, but a reload must keep the current app and profile.
+    if (desired) {
+      if (!list.some(item => item.path === desired)) {
+        sel.add(new Option(desired.split("/").pop(), desired));
+      }
       sel.value = desired;
       activeBundlePath = desired;
-    } else if (list.length > 0) {
-      activeBundlePath = list[0].path;
-      sel.value = activeBundlePath;
     }
   } catch (err) {
     console.warn("populateDynamicBundles failed:", err);
@@ -893,17 +905,17 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev) {
 
 function callWorker(type, payload = {}, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
-    if (!hermesWorker) {
-      reject(new Error("Hermes WASM Worker not initialized"));
+    if (!runtimeWorker) {
+      reject(new Error("WASM Worker not initialized"));
       return;
     }
     const id = `wcmd-${workerCmdSeq++}`;
     const timer = setTimeout(() => {
       workerWaiters.delete(id);
-      reject(new Error(`Timed out waiting for Hermes Worker '${type}'`));
+      reject(new Error(`Timed out waiting for Runtime Worker '${type}'`));
     }, timeoutMs);
     workerWaiters.set(id, { resolve, reject, timer });
-    hermesWorker.postMessage({ type, id, ...payload });
+    runtimeWorker.postMessage({ type, id, ...payload });
   });
 }
 
@@ -932,7 +944,7 @@ function handleCapabilityCallFromWorker(reqJson) {
     });
 }
 
-function bootHermesWorker(initialHbcUrl) {
+function bootWorker(initialHbcUrl) {
   if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
     const msg = "CrossOriginIsolated + SharedArrayBuffer required (COOP/COEP headers missing)";
     showHostErrorBanner(msg);
@@ -942,12 +954,12 @@ function bootHermesWorker(initialHbcUrl) {
   sharedBuffer = new SharedArrayBuffer(65536);
   ctrlI32 = new Int32Array(sharedBuffer, 0, 8);
   sharedU8 = new Uint8Array(sharedBuffer);
-  hermesWorker = new Worker(WORKER_SCRIPT_URL, { type: "module" });
+  runtimeWorker = spiderMonkey ? new SpiderMonkeyWorker() : new Worker(WORKER_SCRIPT_URL, { type: "module" });
 
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
-    hermesWorker.onerror = (err) => {
-      const msg = err?.message || "Hermes Worker crashed";
+    runtimeWorker.onerror = (err) => {
+      const msg = err?.message || "Runtime Worker crashed";
       allHostErrors.push({ source: "worker-onerror", message: msg, timestampMs: Date.now() });
       pendingHostErrors.push({ source: "worker-onerror", message: msg, timestampMs: Date.now() });
       showHostErrorBanner(msg);
@@ -959,7 +971,7 @@ function bootHermesWorker(initialHbcUrl) {
       }
     };
 
-    hermesWorker.onmessage = (ev) => {
+    runtimeWorker.onmessage = (ev) => {
       const msg = ev.data || {};
       if (msg.type === "ready") {
         workerReady = true;
@@ -1020,15 +1032,15 @@ function bootHermesWorker(initialHbcUrl) {
 
       if (msg.type === "console") {
         const fn = console[msg.level] || console.log;
-        fn.call(console, `[hermes-worker] ${msg.message}`);
+        fn.call(console, `[${bridgeEngine}] ${msg.message}`);
         return;
       }
 
       if (msg.type === "host_error") {
-        const errObj = msg.error || { source: "hermes-worker", message: "Unknown error" };
+        const errObj = msg.error || { source: bridgeEngine, message: "Unknown error" };
         allHostErrors.push(errObj);
         pendingHostErrors.push(errObj);
-        showHostErrorBanner(errObj.message || "Hermes Worker error");
+        showHostErrorBanner(errObj.message || "Runtime Worker error");
         updatePreviewHud();
         flushTelemetrySoon();
         return;
@@ -1107,7 +1119,7 @@ function bootHermesWorker(initialHbcUrl) {
       }
     };
 
-    hermesWorker.postMessage({
+    runtimeWorker.postMessage(spiderMonkey ? {type: "init", sourceUrl: sourceUrl(bundleUrl)} : {
       type: "init",
       sharedBuffer,
       wasmDir: "/hermes-wasm/",
@@ -1240,6 +1252,10 @@ async function handleBridgeCommand(cmd) {
       try {
         preInputRev = Number(JSON.parse(cavetto_web_snapshot()).sceneRevision ?? 0);
       } catch (_e) {}
+      if (latestPaintedRev < preInputRev) {
+        await waitForPaintedFrame(preInputFrame, true, 1500, preInputRev);
+        if (latestPaintedRev !== preInputRev) throw Error("Host layout is no longer current");
+      }
       const canvas = document.querySelector("canvas");
       if (!canvas) {
         throw new Error("HostInputUnavailable: no <canvas> present");
@@ -1306,6 +1322,7 @@ async function handleBridgeCommand(cmd) {
         routedPublicId: null,
         listenerInvoked: false,
         promises: [],
+        events: [],
       };
       activeWebInputCapture = cap;
       try {
@@ -1367,6 +1384,9 @@ async function handleBridgeCommand(cmd) {
         activeWebInputCapture = null;
       }
 
+      if (cap.events.length) {
+        cap.promises.push(callWorker("dispatch_events", {events: cap.events}, 10000));
+      }
       if (cap.promises.length > 0) {
         inFlightDispatchCmdId = cmd_id;
         try {
@@ -1425,8 +1445,8 @@ async function handleBridgeCommand(cmd) {
       data = { dispatched: evs.length, frameSeq: latestFrameSeq };
     } else if (cmd_type === "hot_reload") {
       const preReloadFrame = latestFrameSeq;
-      const targetHbc = payload?.bundle ? toHbcUrl(payload.bundle) : toHbcUrl(activeBundlePath);
-      const reloadRes = await callWorker("hot_reload", { bundleHbcUrl: targetHbc }, 15000);
+      const target = payload?.bundle || activeBundlePath;
+      const reloadRes = await callWorker("hot_reload", spiderMonkey ? {sourceUrl: sourceUrl(target)} : {bundleHbcUrl: toHbcUrl(target)}, spiderMonkey ? 32000 : 15000);
       const snap = await waitForPaintedFrame(preReloadFrame, true, 2000);
       if (payload?.generation) {
         window.__CAVETTO_PREVIEW_GEN__ = `gen-${payload.generation}`;
@@ -1622,16 +1642,25 @@ async function handleBridgeCommand(cmd) {
 async function main() {
   latestBrowserReports.pageBootId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   latestBrowserReports.workerBooted = false;
-  await initWasm();
+  const started = performance.now();
+  if (spiderMonkey) await Promise.all([initWasm(), prepareEngine()]);
+  else await initWasm();
+  const modulesReady = performance.now();
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800);
 
   latestBrowserReports.db5Probe = await probeDb5Storage();
   initPreviewHud();
 
   const initialHbcUrl = toHbcUrl(bundleUrl);
-  const readyMsg = await bootHermesWorker(initialHbcUrl);
-  latestBrowserReports.hermesProof = readyMsg.proof || null;
+  const readyMsg = await bootWorker(initialHbcUrl);
+  latestBrowserReports[spiderMonkey ? "spiderMonkeyProof" : "hermesProof"] = readyMsg.proof || null;
   latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
+  if (spiderMonkey) {
+    latestBrowserReports.spiderMonkeyBoot = {
+      modulesMs: modulesReady - started,
+      hostAndAppsMs: performance.now() - modulesReady,
+    };
+  }
 
   await sleep(150);
   latestBrowserReports.workerBooted = true;

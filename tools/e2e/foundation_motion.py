@@ -1,0 +1,105 @@
+"""Read real Shell indicators through the Dev CLI while stepping the Host clock."""
+import json
+import math
+
+NAMES = ("reader", "board")
+DELTAS = (45, 45, 45, 45, 90)
+
+
+def check_widths(row):
+    resolved = row["resolved"]
+    bounds = row["bounds"]
+    for name in NAMES:
+        value = resolved[name]
+        if not 0 <= value <= 34 or not math.isclose(value, bounds[name], abs_tol=1):
+            raise ValueError(f"{name} layout and motion disagree: {row}")
+    if abs(sum(resolved.values()) - 34) > 0.1:
+        raise ValueError("indicators do not move together")
+
+
+def check_navigation(report):
+    if report["mode"] != "deterministic_test" or report["restored"] != "live_debug":
+        raise ValueError("unexpected clock mode")
+    rows = report["samples"]
+    if tuple(row["delta_ms"] for row in rows) != DELTAS:
+        raise ValueError("incomplete navigation samples")
+    now, frame = report["start_us"], report["start_frame"]
+    for row in rows:
+        check_widths(row)
+        if abs(row["now_us"] - now - row["delta_ms"] * 1000) > 5 or row["frame"] <= frame:
+            raise ValueError("unexpected clock or frame progression")
+        now, frame = row["now_us"], row["frame"]
+    if any(abs(report["at_retarget"][name] - rows[1]["bounds"][name]) > 0.1 for name in NAMES):
+        raise ValueError("jump at retarget")
+    for name in NAMES:
+        track = "indicator-" + name + "-width"
+        events = [e for e in report["events"] if e["track_id"] == track
+                  and e["frame_index"] == rows[1]["frame"]
+                  and e["kind"] in ("track_interrupted", "track_started")]
+        if ([e["kind"] for e in events] != ["track_interrupted", "track_started"]
+                or any(not math.isclose(e["value"]["value"], rows[1]["resolved"][name], abs_tol=0.01)
+                       for e in events)):
+            raise ValueError(f"missing continuous retarget for {track}")
+        if not any(e["track_id"] == track and e["kind"] == "track_completed"
+                   and rows[-2]["frame"] < e["frame_index"] <= rows[-1]["frame"]
+                   for e in report["events"]):
+            raise ValueError(f"{track} did not complete")
+    a, b, c, d, e = [row["resolved"]["board"] for row in rows]
+    if not (0 < a < b < 34 and b > c > d > e and e <= 0.01):
+        raise ValueError("expected a continuous change of direction and a settled Reader")
+
+
+def navigation(cli, click, query, until, capture, out):
+    def layout(expected=None):
+        values = {}
+        for name in NAMES:
+            hit = query("indicator-" + name)
+            if not hit:
+                return None
+            actual = hit["bounds"]["width"]
+            if expected and not math.isclose(actual, expected[name], abs_tol=1):
+                return None
+            values[name] = actual
+        return values
+
+    path = out / "motion.json"
+    path.unlink(missing_ok=True)
+    clock = cli("clock", "mode", "deterministic_test")["clock"]
+    report = {"mode":clock["mode"], "start_us":clock["now_us"], "start_frame":clock["frame_index"],
+              "samples":[], "physical_present_ms":None}
+
+    def persist():
+        path.write_text(json.dumps(report, indent=2) + "\n")
+
+    try:
+        click("nav-board")
+        for index, delta in enumerate(DELTAS):
+            if index == 2:
+                click("nav-reader")
+                report["at_retarget"] = until(layout)
+            result = cli("clock", "advance", str(delta))
+            presentation = result["presentation"]
+            clock = result["clock"]
+            if clock["mode"] != report["mode"] or presentation["frame_index"] != clock["frame_index"]:
+                raise ValueError("wrong motion frame")
+            resolved = {channel["element_id"].removeprefix("indicator-"):channel["value"]["value"]
+                        for channel in presentation["resolved_channels"]
+                        if channel["channel"] == "width"
+                        and channel["element_id"] in ("indicator-reader", "indicator-board")
+                        and channel["winning_track_id"] == channel["element_id"] + "-width"}
+            if set(resolved) != set(NAMES):
+                raise ValueError(f"missing indicator track: {presentation}")
+            row = {"now_us":clock["now_us"], "frame":clock["frame_index"], "delta_ms":delta,
+                   "resolved":resolved, "bounds":until(lambda: layout(resolved))}
+            report["samples"].append(row)
+            check_widths(row)
+            persist()
+            if index in (1, 2):
+                capture("motion-turn" if index == 1 else "motion-reverse")
+        events = cli("motion", "trace", "128")["events"]
+        report["events"] = [e for e in events if e["element_id"] in ("indicator-reader", "indicator-board")]
+    finally:
+        report["restored"] = cli("clock", "mode", "live_debug")["clock"]["mode"]
+        persist()
+    check_navigation(report)
+    return report

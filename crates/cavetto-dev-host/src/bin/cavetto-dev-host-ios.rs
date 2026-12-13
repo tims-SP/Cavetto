@@ -7,7 +7,7 @@ fn ios_main() {
     use cavetto_dev_host::{start_dev_host, BundleSource, RootHostView};
     use std::path::PathBuf;
 
-    let framework = std::env::var("CAVETTO_FRAMEWORK").unwrap_or_else(|_| "solid".into());
+    let framework = std::env::var("CAVETTO_FRAMEWORK").unwrap_or_else(|_| if cfg!(feature = "spidermonkey") { "foundation" } else { "solid" }.into());
     let listen = std::env::var("CAVETTO_LISTEN").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let token = std::env::var("CAVETTO_DEV_RUNTIME_TOKEN").unwrap_or_else(|_| "local-dev-token".into());
     let use_tls = std::env::var("CAVETTO_TLS").ok().as_deref() == Some("1");
@@ -34,6 +34,7 @@ fn ios_main() {
     )
     .expect("start_dev_host on iOS");
 
+    let _lifetime = init.lifetime;
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_ios::ios::set_status_bar_style(gpui_ios::StatusBarContentStyle::Dark);
         let shared_w = init.shared.clone();

@@ -1,7 +1,7 @@
 """Drive the Linux shell as a user and observe only the opt-in structural cache.
 
 Run python3 -B apps/desktop/tests/inspect_desktop.py target/debug/cavetto-desktop
-after building cavetto-desktop. Needs Xvfb and xdotool.
+after building cavetto-desktop. Needs Xvfb, xdotool and ImageMagick.
 """
 
 from contextlib import contextmanager
@@ -15,7 +15,7 @@ import tempfile
 import time
 from uuid import UUID
 
-from libraries import process, wait_for
+from libraries import desktop_window, process, wait_for
 
 
 FLAG = "CAVETTO_DESKTOP_INSPECT"
@@ -40,16 +40,7 @@ def test_shell(binary, root):
                    CAVETTO_WEBDAV_USER="PRIVATE-account",
                    CAVETTO_WEBDAV_PASSWORD="PRIVATE-password")
         with process([binary, state, library, "files"], env=env) as app:
-            def visible_window():
-                if app.poll() is not None:
-                    raise RuntimeError(f"Shell exited with {app.returncode}")
-                return subprocess.run(
-                    ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid),
-                     "--name", "^Cavetto$"], capture_output=True, text=True,
-                ).stdout.strip()
-
-            window = wait_for(visible_window, "missing Cavetto window")
-            subprocess.run(["xdotool", "windowfocus", window], check=True)
+            window = desktop_window(app)
 
             def click(x, y, count=1):
                 subprocess.run([
@@ -102,7 +93,6 @@ def test_shell(binary, root):
                 return wait_for(check, f"missing {active} with layout={layout} pinned={pinned}")
 
             wait_for(lambda: (folder / "last.json").exists(), "no shell state")
-            time.sleep(0.7)
             yield click, read
 
     # No writer, even for plausible noncanonical truthy values.
@@ -190,7 +180,7 @@ def test_shell(binary, root):
 if __name__ == "__main__":
     os.environ.pop("WAYLAND_DISPLAY", None)
     with tempfile.TemporaryDirectory() as work, process(
-        ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1280x900x24"],
+        ["Xvfb", "-noreset", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1280x900x24"],
         stdout=subprocess.PIPE, text=True,
     ) as server:
         display = server.stdout.readline().strip()

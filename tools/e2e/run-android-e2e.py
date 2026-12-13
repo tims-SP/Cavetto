@@ -57,6 +57,7 @@ def run_framework(
     steps: int,
     out_dir: Path,
     suite_dir: Path,
+    engine: str,
 ) -> dict:
     host_port = free_port()
     token = "local-dev-token"
@@ -111,6 +112,8 @@ def run_framework(
             raise RuntimeError(f"cavetto-dev-host-android ({framework}) failed readiness:\n{tail}")
 
         st = run_cli(cli_bin, endpoint, token, None, "status")
+        target = run_cli(cli_bin, endpoint, token, None, "debug", "targets")["data"]["targets"][0]
+        assert target["engine"] == engine, target
         db5 = st["data"]["storeHealth"]["db5_capability"]
         assert db5["backend"] == "mobile_sandbox_sqlite", f"Expected mobile_sandbox_sqlite DB5 on Android, got {db5}"
 
@@ -249,7 +252,10 @@ def run_framework(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--framework", default="solid", choices=["solid", "uikit"])
+    ap.add_argument("--android-system", action="store_true", help="Run the Foundation emulator system input and lifecycle checks")
+    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="spidermonkey")
+    ap.add_argument("--framework", choices=["solid", "uikit", "foundation"],
+                    help="Defaults to Foundation for SpiderMonkey and Solid for the Hermes suite")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
     ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs packaged into app-release.apk")
@@ -262,6 +268,12 @@ def main() -> int:
     ap.add_argument("--out-dir", default="results/android-e2e")
     ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
+    if args.framework is None:
+        args.framework = "foundation" if args.engine == "spidermonkey" and not args.all else "solid"
+    if args.android_system and args.framework != "foundation":
+        ap.error("--android-system requires --framework foundation")
+    if args.framework == "foundation" and (args.engine != "spidermonkey" or args.all or args.tls):
+        ap.error("Use --framework foundation with --engine spidermonkey on a fresh test simulator, without --all or --tls")
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -271,12 +283,12 @@ def main() -> int:
 
     apk_path = Path(args.apk) if args.apk else None
     if apk_path is None:
-        hbc_out = subprocess.check_output(
-            ["python3", "tools/build_mobile_hbc.py", "--out-dir", "target/dev-hbc"],
+        bundle_env = subprocess.check_output(
+            ["python3", "tools/build_mobile_hbc.py", "--out-dir", "target/dev-hbc", "--engine", args.engine],
             text=True,
         )
         build_env = os.environ.copy()
-        for line in hbc_out.splitlines():
+        for line in bundle_env.splitlines():
             if "=" in line:
                 k, v = line.split("=", 1)
                 build_env[k.strip()] = v.strip()
@@ -293,9 +305,12 @@ def main() -> int:
         for a in pkg_abis:
             ndk_cmd.extend(["-t", a])
         ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "rustc", "-p", "cavetto-dev-host-android", "--lib"])
+        ndk_cmd.extend(["--no-default-features", "--features", args.engine])
+        if args.engine == "spidermonkey":
+            build_env["CXXSTDLIB"] = "c++_shared"
         if args.profile == "release":
             ndk_cmd.append("--release")
-        # Catch unresolved Hermes/libc++ imports before Android loads the cdylib.
+        # Check engine and libc++ imports before Android loads the cdylib.
         ndk_cmd.extend(["--", "-Clink-arg=-Wl,--no-undefined"])
         subprocess.check_call(ndk_cmd, env=build_env)
         ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
@@ -304,18 +319,36 @@ def main() -> int:
             cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
             shutil.copy2(cpp_shared, jni_libs / a / "libc++_shared.so")
 
+        # The product test reads back the exact saved bytes with adb run-as.
+        variant = "debug" if args.framework == "foundation" else "release"
+        task = ":app:assemble" + variant.capitalize()
         gradle_bin = shutil.which("gradle")
         if gradle_bin:
-            subprocess.check_call([gradle_bin, ":app:assembleRelease", "--no-daemon"], cwd=android_proj, env=build_env)
+            subprocess.check_call([gradle_bin, task, "--no-daemon"], cwd=android_proj, env=build_env)
         else:
             gradlew = android_proj / "gradlew"
-            subprocess.check_call([str(gradlew), ":app:assembleRelease", "--no-daemon"], cwd=android_proj, env=build_env)
-        apk_path = android_proj / "app/build/outputs/apk/release/app-release.apk"
+            subprocess.check_call([str(gradlew), task, "--no-daemon"], cwd=android_proj, env=build_env)
+        apk_path = android_proj / f"app/build/outputs/apk/{variant}/app-{variant}.apk"
 
     assert apk_path.is_file(), f"Missing APK at {apk_path}"
     if args.build_only:
         print(f"ANDROID_INTERACTIVE_APK_BUILT:{apk_path}:bytes={apk_path.stat().st_size}")
         return 0
+    if args.framework == "foundation":
+        serial = subprocess.check_output(["adb", "get-serialno"], text=True).strip()
+        if args.android_system:
+            from foundation_mobile import PACKAGE
+            adb = ["adb", "-s", serial, "shell"]
+            if subprocess.check_output([*adb, "getprop", "ro.kernel.qemu"]).strip() != b"1":
+                ap.error("--android-system requires a test emulator")
+            if PACKAGE in subprocess.check_output([*adb, "pm", "list", "packages", PACKAGE], text=True):
+                ap.error("--android-system needs a fresh AVD without an existing Cavetto installation")
+        subprocess.check_call(["adb", "-s", serial, "install", "-r", "--abi", args.abi, str(apk_path)])
+        return subprocess.call([
+            sys.executable, "tools/e2e/run-foundation-cli.py", "--android-serial", serial,
+            "--cli", cli_bin, "--motion", "--out", str(out_dir / "foundation"),
+            *(["--android-system", "--task"] if args.android_system else []),
+        ])
     pkg_id = "app.cavetto.devhost"
     activity = ".CavettoDevActivity"
     subprocess.run(["adb", "uninstall", pkg_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -324,7 +357,7 @@ def main() -> int:
     frameworks = ("solid", "uikit") if args.all else (args.framework,)
     for fw in frameworks:
         rep = args.replays if fw == "solid" else 3
-        res = run_framework(cli_bin, pkg_id, activity, fw, args.abi, args.tls, rep, args.steps, out_dir, suite_dir)
+        res = run_framework(cli_bin, pkg_id, activity, fw, args.abi, args.tls, rep, args.steps, out_dir, suite_dir, args.engine)
         print("ANDROID_E2E_PASS:" + json.dumps(res))
     return 0
 

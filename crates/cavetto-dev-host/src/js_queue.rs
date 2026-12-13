@@ -1,4 +1,4 @@
-//! FIFO admission for one Hermes owner. The receiver sleeps on an empty
+//! FIFO admission for one JS owner. The receiver sleeps on an empty
 //! channel. No JS, timer, observer call or capacity wait runs under this lock.
 use crate::JsCmd;
 use cavetto_scene_mutation::contract::HostEvent;
@@ -23,15 +23,20 @@ struct State {
     max_wait_us: u64,
 }
 
+enum Signal {
+    Command,
+    Close,
+}
+
 #[derive(Clone)]
 pub struct JsQueue {
     state: Arc<Mutex<State>>,
-    ready: mpsc::Sender<()>,
+    ready: mpsc::Sender<Signal>,
 }
 
 pub(super) struct Commands {
     state: Arc<Mutex<State>>,
-    ready: mpsc::Receiver<()>,
+    ready: mpsc::Receiver<Signal>,
 }
 
 pub(super) fn channel() -> (JsQueue, Commands) {
@@ -100,7 +105,7 @@ impl JsQueue {
         let mut state = self.state.lock();
         if state.closed {
             state.rejected += 1;
-            return Err("hermes worker unavailable".into());
+            return Err("JS worker unavailable".into());
         }
         let now = Instant::now();
         if let Some(tail) = state.pending.back_mut() {
@@ -119,11 +124,21 @@ impl JsQueue {
         }
         // Exactly one signal per FIFO slot, never one per replaced observation.
         self.ready
-            .send(())
-            .map_err(|_| "hermes worker unavailable".to_string())?;
+            .send(Signal::Command)
+            .map_err(|_| "JS worker unavailable".to_string())?;
         state.pending.push_back((now, command));
         state.peak = state.peak.max(state.pending.len());
         Ok(())
+    }
+
+    // Stop admission and wake even an idle worker. The sentinel follows
+    // all admitted commands, including a release after a drag.
+    pub(super) fn close(&self) {
+        let mut state = self.state.lock();
+        if !state.closed {
+            state.closed = true;
+            let _ = self.ready.send(Signal::Close);
+        }
     }
 
     pub fn telemetry(&self) -> Value {
@@ -144,13 +159,17 @@ impl JsQueue {
 
 impl Commands {
     pub fn recv(&self) -> Result<JsCmd, mpsc::RecvError> {
-        self.ready.recv()?;
-        Ok(self.take())
+        match self.ready.recv()? {
+            Signal::Command => Ok(self.take()),
+            Signal::Close => Err(mpsc::RecvError),
+        }
     }
 
     pub fn recv_timeout(&self, wait: Duration) -> Result<JsCmd, mpsc::RecvTimeoutError> {
-        self.ready.recv_timeout(wait)?;
-        Ok(self.take())
+        match self.ready.recv_timeout(wait)? {
+            Signal::Command => Ok(self.take()),
+            Signal::Close => Err(mpsc::RecvTimeoutError::Disconnected),
+        }
     }
 
     fn take(&self) -> JsCmd {
@@ -207,6 +226,21 @@ mod tests {
             }],
             reply: None,
         }
+    }
+
+    #[test]
+    fn close_preserves_admitted_inputs_and_rejects_surviving_senders() {
+        let (queue, commands) = channel();
+        let surviving = queue.clone();
+        queue.send(drag("end", 1, 1, 1)).unwrap();
+        queue.close();
+        queue.close();
+        assert!(surviving.send(drag("start", 2, 1, 1)).is_err());
+        assert!(commands.recv().is_ok());
+        assert!(matches!(
+            commands.recv_timeout(Duration::ZERO),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
     }
 
     #[test]

@@ -480,17 +480,19 @@ impl HostStateTable {
     /// Under `DeterministicTest` (Virtual Clock), host frames evaluate deterministically
     /// at the explicit virtual clock timestamp without advancing via wall-clock `Instant::now()`.
     pub fn step_live_motion_frame(&mut self) -> bool {
-        if self.motion_domain.clock.mode != ClockMode::DeterministicTest {
-            let now_us = Instant::now()
-                .saturating_duration_since(self.epoch_start)
-                .as_micros() as u64;
-            self.motion_domain.sample_to_us(now_us);
+        if self.motion_domain.clock.mode == ClockMode::DeterministicTest {
+            // Advancing the virtual clock explicitly wakes the window. An
+            // unfinished track at a fixed instant needs no wall-clock frames.
+            return false;
         }
-        self.motion_domain.clock.mode != ClockMode::DeterministicTest
-            && (self.motion_domain.needs_frame()
-                || self.motion_domain.sessions.values().any(|s| {
-                    s.status == cavetto_motion::SessionStatus::PendingCapture
-                }))
+        let now_us = Instant::now()
+            .saturating_duration_since(self.epoch_start)
+            .as_micros() as u64;
+        self.motion_domain.sample_to_us(now_us);
+        self.motion_domain.needs_frame()
+            || self.motion_domain.sessions.values().any(|s| {
+                s.status == cavetto_motion::SessionStatus::PendingCapture
+            })
     }
 
     /// Returns resolved `MotionValue` overrides for `node_id`, plus whether any motion track/session is active.
@@ -958,6 +960,9 @@ mod tests {
         assert_eq!(chain[1].phase, EventPhase::Bubble);
 
         hs.motion_domain.advance_ms(80.0);
+        let frame = hs.motion_domain.clock.frame_index;
+        assert!(!hs.step_live_motion_frame());
+        assert_eq!(hs.motion_domain.clock.frame_index, frame);
         let (channels, active) = hs.resolved_node_channels(3);
         assert!(active);
         let w = channels

@@ -1,7 +1,8 @@
 # Built-in Foundation Applications & Open Application Ecosystem Plan
 
-The broader architecture remains a proposal. See [Reading desk](product/features/FTR-ECO-001-reading-desk.md) for the bounded first-party workflow. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
-- **Scope:** First-party built-in applications, reusable application implementations, and application-to-application composition inside the GPUI Runtime
+The broader architecture remains a proposal. The [Rust Reading desk](product/features/FTR-ECO-001-reading-desk.md) and [SpiderMonkey Foundation applications](product/features/FTR-ECO-003-article-save.md) implement bounded, first-party workflows. Untrusted third-party distribution and hot-loading require separate execution isolation and explicit filesystem, credential and background-task capabilities.
+
+- **Scope:** First-party built-in applications, reusable application implementations, and application-to-application composition inside the Cavetto Runtime
 - **Related architecture:** [Host-first Platform API & Capability Authorization](./PLATFORM_NATIVE_API_DESIGN.md), [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Cavetto UI Kit](./ui-kit/README.md)
 
 ## Implementation guide
@@ -18,6 +19,8 @@ The broader architecture remains a proposal. See [Reading desk](product/features
 | E-book Reader | [Books](../apps/desktop/LIBRARIES.md) reads local text, Markdown, HTML and unencrypted text EPUB publications | This path omits publisher scripts, DRM and fixed layouts |
 
 The [Reading desk example](product/features/FTR-ECO-001-reading-desk.md) is a separate three-app workflow with local RSS and local file output. It tests the shared [Core](../crates/cavetto-core/README.md) and independent Scene roots. Desktop modules, optional remote services and hardware each require their own verification.
+
+For the [SpiderMonkey workflow](product/features/FTR-ECO-003-article-save.md), run `npm run dev` after installing dependencies. The bundled Reader imports local RSS or Atom. Files owns the destination picker, write, cancellation and verified receipt. The [Dev CLI workflow](../tools/e2e/run-foundation-cli.py) exercises the shared window on a selected target.
 
 ## 1. Goal
 
@@ -83,7 +86,7 @@ The exact distribution mechanism (source copy, package dependency, generated pro
 
 ### 3.3 Invoke provider-owned runtime capabilities
 
-An application may invoke an interface or capability that remains owned and executed by another logical application inside the same GPUI Runtime Program. Application A and Application B are not separate operating-system applications or processes in this model. The Runtime resolves the provider and dispatches typed in-process operations through the Application API Broker.
+An application may invoke an interface or capability that remains owned and executed by another logical application inside the same Cavetto Runtime Program. Application A and Application B are not separate operating-system applications or processes in this model. The Runtime resolves the provider and dispatches typed in-process operations through the Application API Broker.
 
 Runtime invocation is different from incorporating reusable implementation:
 
@@ -124,6 +127,8 @@ An application may expose any useful subset. A Surface may execute a complete pr
 Provider discovery, ranking, conflict resolution, and fallback behavior require later contracts; they are not settled by this plan.
 
 ## 5. First-party built-in foundation applications
+
+The proposed official home is a replaceable Cavetto App using the same discovery, launch and composition contracts as third-party Skins. Use first-party panels such as recent files and an RSS list to validate the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md).
 
 The following six applications are the currently accepted first group. They are first-party products and reusable capability providers at the same time.
 
@@ -249,7 +254,7 @@ Do not promote candidates merely to increase the application count:
 
 ## 7. Application composition and data exchange inside the Runtime
 
-Application integration is an internal capability of one GPUI Runtime Program. Application A and Application B are logical applications hosted by that program. Their calls use Runtime-managed in-process dispatch and typed contracts. The design does not depend on OS-level cross-application IPC, native app identities, or separate OS application installation.
+Application integration is an internal capability of one Cavetto Runtime Program. Application A and Application B are logical applications hosted by that program. Their calls use Runtime-managed in-process dispatch and typed contracts. The design does not depend on OS-level cross-application IPC, native app identities, or separate OS application installation.
 
 The detailed normative proposal is in [Application Ecosystem Architecture](./APPLICATION_ECOSYSTEM_ARCHITECTURE.md). This product plan records the important product-level consequences:
 
@@ -279,7 +284,7 @@ The relationship is bidirectional: each application may both consume and selecti
 
 ### 7.2 No platform IPC dependency for internal application calls
 
-Do not introduce Windows App Services, macOS XPC, iOS App Extensions, Android Intents/Binder, Linux D-Bus, browser MessagePort, or other OS cross-application mechanisms as the common transport between applications hosted by the GPUI Runtime.
+Do not introduce Windows App Services, macOS XPC, iOS App Extensions, Android Intents/Binder, Linux D-Bus, browser MessagePort, or other OS cross-application mechanisms as the common transport between applications hosted by the Cavetto Runtime.
 
 Those mechanisms solve a different problem: communication between external OS processes or applications. They are outside this internal ecosystem design. A provider may still use platform-specific Host Capability implementations to access external files, networks, credentials, devices, or services; those host operations remain separate from internal application invocation.
 
@@ -318,7 +323,7 @@ These phases describe product goals. Check the implementation guide above and th
 
 ### Phase A — Freeze the ecosystem model
 
-- Freeze Application/Publisher/Package identity and Feature-level dependency declarations inside the GPUI Runtime Program.
+- Freeze Application/Publisher/Package identity and Feature-level dependency declarations inside the Cavetto Runtime Program.
 - Define Feature Contract, Model Contract, provider-owned Operations, and Invocation Sessions.
 - Keep application calls in-process; do not add OS IPC or native external-app identity mappings.
 
@@ -369,7 +374,7 @@ Use the vertical-slice evidence to refine the contracts before expanding the oth
 - First-party built-in foundation applications are complete, directly usable products and optional ecosystem providers.
 - Low-level development APIs and drawing capabilities remain open.
 - Developers may independently build, reuse editable implementations, invoke provider-owned runtime capabilities, or combine these approaches.
-- Applications inside the GPUI Runtime Program may selectively expose Features, provider-owned Operations, Surfaces/Components, Models, Events, Resources, Tasks, and Workflows.
+- Applications inside the Cavetto Runtime Program may selectively expose Features, provider-owned Operations, Surfaces/Components, Models, Events, Resources, Tasks, and Workflows.
 - Multiple providers may coexist; caller choice is preserved.
 - The first accepted application group contains the six applications in Section 5.
 

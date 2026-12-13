@@ -1,6 +1,6 @@
 # Cavetto 架构流程与迭代指南
 
-**当前实现分两条路径。** 六平台开发宿主沿用 Solid 2 → Hermes → Rust Scene → GPUI。Linux 上的 [Desktop](../apps/desktop/src/main.rs) 和 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 通过 [Core](../crates/cavetto-core/README.md) 组合可信 Rust 应用。SpiderMonkey 已选定，产品迁移尚待验收。原始 [09101cb 快照](ARCHITECTURE_PR_REVIEW.zh-CN.md) 保留当时的 PR 状态。
+用 `npm run dev` 启动 [SpiderMonkey 开发版](CORE_VERIFICATION.zh-CN.md)，可操作 Reader、Board 和 Files。Linux 上的 [Desktop](../apps/desktop/src/main.rs) 和 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 通过 [Core](../crates/cavetto-core/README.md) 组合可信 Rust 应用。原有分发基线保留 Hermes，切换条件见[迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。原始 [09101cb 快照](ARCHITECTURE_PR_REVIEW.zh-CN.md) 保留当时的 PR 状态。
 
 **本地验证入口**　[桌面操作和恢复](product/features/FTR-ECO-002-desktop-workspace.md) · [主页组件授权](../apps/desktop/HOME.md) · [IR01–IR20](RESPONSIVENESS_IMPLEMENTATION.md) · [单面板与 20 面板](../benchmarks/panel-cost/README.md) · [裁剪和合成](../benchmarks/surface-effects/README.md) · [B4 与 T5.6](../benchmarks/results/motion-host/README.md)。这些记录来自 Linux 软件渲染环境，T4 保持空值。
 
@@ -18,7 +18,7 @@
 
 ```mermaid
 flowchart TB
-  App["应用与 UI Kit<br/>组件、状态、监听器"] --> Solid["Solid 2 · Hermes<br/>通用渲染器与 JS 节点"]
+  App["应用与 UI Kit<br/>组件、状态、监听器"] --> Solid["Solid 2 · JavaScript<br/>通用渲染器与 JS 节点"]
   Solid -->|Mutation 批次| Scene["Rust Scene<br/>原子提交 revision"]
   Scene -->|结构与属性| Host["GPUI Host<br/>布局、命中、绘制"]
   Scene -->|动画指令| Motion["Motion<br/>时钟与轨道"]
@@ -107,9 +107,14 @@ flowchart TD
 
 ```mermaid
 flowchart TB
-  Build["JSX → JS Bundle<br/>hermesc → HBC"]
-  Build --> NativeVM["原生 · JS 工作线程<br/>Hermes + JSI"]
-  Build --> WebWorker["Web · 专用 Worker<br/>Hermes WASM"]
+  Build["JSX → JS Bundle"]
+  Build --> NativeVM["原生 · JS 工作线程<br/>SpiderMonkey"]
+  Build --> WebWorker["Web · 应用 Worker<br/>SpiderMonkey WASI"]
+  Build --> HBC["Hermes 分发基线<br/>hermesc → HBC"]
+  HBC --> NativeHermes["原生 · Hermes + JSI"]
+  HBC --> WebHermes["Web · Hermes WASM"]
+  NativeHermes --> NativeScene
+  WebHermes --> WebScene
   NativeVM -->|进程内回调| NativeScene["Rust Scene 提交<br/>SharedHostState"]
   WebWorker -->|批次消息| WebScene["浏览器主线程 · Rust WASM<br/>cavetto_web_commit_batch"]
   NativeScene --> RootHostView["RootHostView<br/>render_scene_tree"]
@@ -120,13 +125,14 @@ flowchart TB
   WebHost --> Browser["Web<br/>gpui_web"]
   classDef native fill:#e1eee5,stroke:#5f826a,color:#193727
   classDef web fill:#e2ebf5,stroke:#607e9d,color:#192f48
-  class NativeVM,NativeScene,RootHostView,Desktop,iOS,Android native
-  class WebWorker,WebScene,WebHost,Browser web
+  class NativeVM,NativeHermes,NativeScene,RootHostView,Desktop,iOS,Android native
+  class WebWorker,WebHermes,WebScene,WebHost,Browser web
 ```
 
-- **构建**由 [Babel 与 esbuild 打包](../tools/build.mjs)、[HBC 编译](../crates/cavetto-hermes-bridge/src/bin/compile-hbc.rs) 和[引擎矩阵](../tools/matrix_spec.json) 衔接。原生 Full Hermes 默认使用项目托管的归档和分目标校验值。旧 `release_tag` 用于缓存。Windows ARM64 和 Android armeabi-v7a 仍缺已验证的 Full Hermes 目标。
+- **开发版**使用 [Babel 与 esbuild](../tools/build.mjs) 生成源码包。原生由 [SpiderMonkey 宿主](../crates/cavetto-dev-host/src/sm_host.rs) 加载，Web 由[应用协调器](../platforms/web/cavetto-foundation.js) 分别管理四个 [Worker](../platforms/web/cavetto-spidermonkey-worker.js)。
+- **Hermes 分发基线**使用 [HBC 编译器](../crates/cavetto-hermes-bridge/src/bin/compile-hbc.rs) 和[引擎矩阵](../tools/matrix_spec.json)。原生 Full Hermes 默认使用项目托管的归档和分目标校验值。旧 `release_tag` 用于缓存。Windows ARM64 和 Android armeabi-v7a 仍缺已验证的 Full Hermes 目标。
 - **原生**的 [Android](../crates/cavetto-dev-host-android/src/lib.rs) 和 [iOS](../crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs) 复用开发宿主。[Android 后端](../crates/cavetto-gpui-android-backend/) 适配平台，通用语义留在 [共享渲染器](../crates/cavetto-gpui-host-renderer/src/renderer.rs)。
-- **Web** 的 [Worker](../platforms/web/cavetto-hermes-worker.js) 与 [浏览器桥](../platforms/web/cavetto-web-runtime.js) 交换批次和事件。[Web Host](../crates/cavetto-gpui-web-host/src/lib.rs) 执行提交及绘制。开发调试另经 [WebProxyHostDriver](../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs)，它不承担浏览器绘制。
+- **Web** 的 [SpiderMonkey 协调器](../platforms/web/cavetto-spidermonkey.js) 或 [Hermes Worker](../platforms/web/cavetto-hermes-worker.js) 与[浏览器桥](../platforms/web/cavetto-web-runtime.js)交换批次和事件。[Web Host](../crates/cavetto-gpui-web-host/src/lib.rs) 执行提交及绘制。开发调试另经 [WebProxyHostDriver](../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs)，它不承担浏览器绘制。
 
 ## 04 平台能力与授权
 
@@ -240,7 +246,7 @@ flowchart TB
 
 ### 引擎迁移的验证顺序
 
-[#46](https://github.com/tims-SP/Cavetto/pull/46) 已确定 [SpiderMonkey 迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。[引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md) 验证了独立宿主中的部分执行与调试路径。真机 iOS 与 Android、Safari、相同负载的 Hermes 对照、Stencil 缓存和实际 Host 集成仍需新证据。
+[#46](https://github.com/tims-SP/Cavetto/pull/46) 已确定 [SpiderMonkey 迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。[引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md) 验证了独立宿主中的部分执行与调试路径。[#50](https://github.com/tims-SP/Cavetto/pull/50) 的 [Linux CLI 验收](DEVTOOLS_CLI_ERGONOMICS_LOG.md#spidermonkey-and-linux-cli-acceptance) 使用 SpiderMonkey 128 无窗口目标，覆盖源码更新和目标身份检查。[Foundation 开发版](CORE_VERIFICATION.zh-CN.md) 使用 SpiderMonkey 153 实测 GPUI 输入、渲染、动画和文章保存。真机 iOS 与 Android、Safari、相同负载的 Hermes 对照和 Stencil 缓存仍需新证据。
 
 ```mermaid
 flowchart TD
@@ -304,6 +310,8 @@ flowchart TD
 本图仍是研究案例。[Core 执行线程](../crates/cavetto-core/src/execution.rs) 为每个 Rust 应用代次保留 16 个等待槽位。[回归测试](../crates/cavetto-core/tests/packages.rs) 让一个回调阻塞，同时验证另一应用继续执行、过期请求失效和新代次正常工作。被阻塞的本地代码仍可能继续运行。原生 JS 与 Web Worker 的隔离、真实调试暂停及公平调度需要各自取证。[#47 研究交接](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) 已完成，20 个场景须逐项查验。
 
 ## 08 跨应用保存与生命周期
+
+**SpiderMonkey 开发版**使用四个独立源码包。Reader 读取本地 RSS 或 Atom。Board 存储按正文摘要确定的引用，Files 负责确认目标、取消、写入和读回。原生导出到应用资料库，浏览器导出到站点存储。参见[应用约定](product/features/FTR-ECO-003-article-save.md)、[签名安装与恢复](product/features/FTR-ECO-004-signed-install.md)和[分目标验收记录](CORE_ACTIONS.zh-CN.md)。
 
 **Reading desk 的实际流程。** [Foundation](../apps/foundation/src/lib.rs) 读取用户选定的本地 RSS，在暂存板保存文章引用，再由文件管理器写入新的文件。[Linux 窗口测试](../tools/test_core_desktop.py) 覆盖真实输入、冲突、取消与重启。
 

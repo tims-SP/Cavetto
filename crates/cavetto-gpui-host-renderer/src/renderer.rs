@@ -1013,6 +1013,9 @@ fn render_node(
     if let Some(fg) = layout.flex_grow {
         box_el.style().flex_grow = Some(fg.max(0.0));
     }
+    if layout.flex_wrap == Some(true) {
+        box_el = box_el.flex_wrap();
+    }
     if let Some(fs) = layout.flex_shrink {
         box_el.style().flex_shrink = Some(fs.max(0.0));
     }
@@ -1760,6 +1763,12 @@ fn render_overlay_scope(
         .text_color(to_gpui_rgba(RgbaColor::from_hex_u32(FG_PRIMARY_HEX, 1.0)))
         .shadow_lg()
         .track_focus(&overlay_fh);
+
+    if spec.modal && spec.dismiss_on_outside {
+        // Keep pointer presses inside the modal from reaching the backdrop.
+        // Child controls still receive their own press before this bubbles.
+        content = content.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    }
 
     if spec.dismiss_on_escape {
         let sc_esc = scene.clone();

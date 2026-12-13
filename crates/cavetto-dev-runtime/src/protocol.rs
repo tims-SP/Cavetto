@@ -130,6 +130,8 @@ pub struct CoherentHostSnapshot {
 /// Optional live operations provided by the attached Host.
 #[derive(Default)]
 pub struct LiveHostCapabilities {
+    /// Attached to a rendered UI with Host input, as opposed to a headless VM.
+    pub interactive: bool,
     pub eval: bool,
     pub source_reload: bool,
     pub provider_edit: bool,

@@ -51,7 +51,7 @@ Current Motion features and verification are tracked under FTR-SCN-005, FTR-DEV-
 
 ### In-Program Application Ecosystem (DOM-ECO)
 
-[Reading desk](features/FTR-ECO-001-reading-desk.md) covers a single local article transfer between trusted applications. [Desktop workspace](features/FTR-ECO-002-desktop-workspace.md) covers six trusted applications with explicit file, text, excerpt and subtitle transfers. The general contracts beyond those two workflows remain candidates.
+[Reading desk](features/FTR-ECO-001-reading-desk.md) covers a single local article transfer between trusted applications. [Desktop workspace](features/FTR-ECO-002-desktop-workspace.md) covers six trusted applications with explicit file, text, excerpt and subtitle transfers. The [SpiderMonkey article workflow](features/FTR-ECO-003-article-save.md) and [signed Foundation releases](features/FTR-ECO-004-signed-install.md) cover four trusted JavaScript bundles. The general contracts beyond these features remain candidates.
 
 See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Current scope and prerequisites are governed by that proposal. First-party capability sharing is the initial scope; broader third-party distribution is deferred pending isolation and capability contracts, not rejected. Candidate behaviors:
 
@@ -59,6 +59,8 @@ See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.m
 - *Application Data Model Contracts*: semantic Models, EntityRef, relationships, projections, query/cursors, Events, Drafts/Transactions, Context Bundles, and explicit Model Mapping.
 - *Resource & Task Exchange*: Resource ID/Handle/Lease, ownership, bounded streams, backpressure, cancellation, quotas, Task progress, and Artifact results.
 - *Provider-owned Surface & Composition*: provider-owned interactive workflows, Surfaces/Embeddable Components, private backend ownership, independent UI roots, and bounded composition.
+
+- *Replaceable application shell*: select and restore a home App, launch and return, compose provider views and recover from a failed selection. Verify owner-scoped grants and multi-root routing before enabling shared hosting. See [Shell and Skin acceptance](../APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md#7-delivery-and-acceptance).
 
 Do not promote every term into an independent Feature. Promote only behavior with a distinct owner, contract, dependency boundary, and acceptance criteria.
 

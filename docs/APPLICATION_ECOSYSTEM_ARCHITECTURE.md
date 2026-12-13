@@ -1,8 +1,10 @@
 # Application Ecosystem Architecture
 
-The broader architecture remains a proposal. See [Reading desk](product/features/FTR-ECO-001-reading-desk.md) for the bounded first-party workflow. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
-- **Scope:** Application identity, feature contracts, provider-owned operations and surfaces, application data models, in-runtime data exchange, and composition inside one GPUI Runtime Program
+The broader architecture remains a proposal. The [Rust Reading desk](product/features/FTR-ECO-001-reading-desk.md) and [SpiderMonkey Foundation applications](product/features/FTR-ECO-003-article-save.md) implement bounded, first-party workflows. Untrusted third-party distribution and hot-loading require separate execution isolation and explicit filesystem, credential and background-task capabilities.
+
+- **Scope:** Application identity, feature contracts, provider-owned operations and surfaces, application data models, in-runtime data exchange, and composition inside one Cavetto Runtime Program
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](./BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
+- **Cross-domain baseline proposal:** [Cavetto Core Architecture](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md); proposed responsibility alignment, not an implementation claim.
 - **Related runtime boundaries:** [Agent-Native GPUI Framework Runtime](./DEVTOOLS_ARCHITECTURE.md), [Host-first Platform API](./PLATFORM_NATIVE_API_DESIGN.md), [Network Gateway](./NETWORK_GATEWAY_DESIGN.md), [Framework Host Contract](./FRAMEWORK_HOST_CONTRACT.md), [Cavetto UI Kit](./ui-kit/README.md)
 - **Task/Event contract:** [Application Task & Event Delivery Design](./APPLICATION_TASK_EVENT_DESIGN.md)
 
@@ -10,11 +12,13 @@ The broader architecture remains a proposal. See [Reading desk](product/features
 
 [Core](../crates/cavetto-core/README.md) runs trusted Rust applications inside one process. It pins publisher and release identities, resolves declared operation versions, scopes execution and grants to live generations, and coordinates leases, presentation and local save tasks. [Reading desk](product/features/FTR-ECO-001-reading-desk.md) exercises the three-app local workflow. [Desktop](../apps/desktop/src/main.rs) binds six bundled applications to native GPUI views and a user-selected library. The two Hosts have separate state, input routes and acceptance evidence.
 
-The following sections describe the larger design. Desktop currently performs some filesystem, media and network operations in its own Rust modules. End-to-end mediation through the capability registry, independent JS runtimes, general provider composition and third-party isolation remain separate work.
+The [SpiderMonkey development Host](../crates/cavetto-dev-host/src/sm_host.rs) loads the Shell, Reader, Board and Files as four independent JavaScript instances. The [Foundation Host](../crates/cavetto-foundation/src/lib.rs) coordinates native operations, and the [browser adapter](../platforms/web/cavetto-foundation.js) uses origin-private storage. [Signed Foundation releases](product/features/FTR-ECO-004-signed-install.md) update those four bundles together on desktop and Web.
+
+The following sections describe the larger design. Desktop currently performs some filesystem, media and network operations in its own Rust modules. End-to-end mediation through the capability registry, general provider composition and third-party isolation remain separate work.
 
 ## 1. Purpose
 
-Define an application ecosystem inside one GPUI Runtime Program.
+Define an application ecosystem inside one Cavetto Runtime Program.
 
 The program hosts multiple logical applications. An application may publish selected business capabilities for other applications in the same program to invoke, compose, or present. A provider can expose not only a callable API or an editor, but also a complete provider-owned interaction: its UI, business rules, private state, credentials, data access, background work, and result handling.
 
@@ -31,14 +35,14 @@ This is an internal application ecosystem. Application A and Application B are n
 
 ## 2. Non-negotiable system boundary
 
-### 2.1 One GPUI Runtime Program
+### 2.1 One Cavetto Runtime Program
 
-The application ecosystem described here exists inside one running GPUI Runtime Program.
+The application ecosystem described here exists inside one running Cavetto Runtime Program. GPUI is the current UI Host. Under the [UI backend architecture reservation](UI_BACKEND_ARCHITECTURE.md), application identity, provider-owned Operations and Surface lifecycle do not derive from the toolkit. Surface composition uses the active Host; mounting a Surface neither transfers the provider's business permissions nor implies mixed-backend composition.
 
-- Application identity, package installation, provider discovery, invocation, data exchange, surface composition, and application lifecycle are managed by the GPUI Runtime.
+- Application identity, package installation, provider discovery, invocation, data exchange, surface composition, and application lifecycle are managed by the Cavetto Runtime.
 - Application-to-application calls use Runtime-managed in-process dispatch and typed contracts.
 - The architecture does not depend on Windows App Services, XPC, Android Binder/Intent, Linux D-Bus, browser MessagePort, or other operating-system cross-application IPC as its internal foundation.
-- The architecture does not install Application B as a separate OS application. It installs or activates B as an application package within the current GPUI program.
+- The architecture does not install Application B as a separate OS application. It installs or activates B as an application package within the current Cavetto program.
 - The architecture does not require a separate process, operating-system window, or OS-level app handoff to compose a provider surface.
 
 Operating-system APIs remain relevant when an application performs genuine host work, such as file access, networking, credentials, device access, or secure storage. Those calls continue through the existing Host Capability Registry and platform backends. They are not the transport between Application A and Application B.
@@ -72,7 +76,7 @@ If the threat model later requires strong isolation against hostile third-party 
 Keep these boundaries separate:
 
 - **Host Capability Registry:** operating-system, device, browser-host, filesystem, networking, secure-storage, and other host capabilities.
-- **Application / Feature Registry:** business capabilities voluntarily exposed by applications inside the GPUI program.
+- **Application / Feature Registry:** business capabilities voluntarily exposed by applications inside the Cavetto program.
 
 The two may reuse lower-level permission evaluation, auditing, resource-lifecycle mechanics, and transport plumbing where appropriate. They must not share one undifferentiated registry or erase the distinction between host operations and application business features.
 
@@ -82,7 +86,7 @@ The following terms describe different architectural entities. They must not be 
 
 | Concept | Responsibility |
 |---|---|
-| Runtime Program | The GPUI host process and runtime environment that contains the application ecosystem |
+| Runtime Program | The active Cavetto host process and runtime environment that contains the application ecosystem |
 | Application | An independently identified software product inside the Runtime Program |
 | Publisher | The identity that publishes an application or package |
 | Package | A versioned distribution unit installed into the Runtime Program |
@@ -110,11 +114,11 @@ The following terms describe different architectural entities. They must not be 
 
 ### 3.1 Product identity is not package identity
 
-An Application ID identifies the logical software product inside the GPUI ecosystem. A Package ID identifies a distribution unit. A Package Release identifies one immutable version.
+An Application ID identifies the logical software product inside the Cavetto ecosystem. A Package ID identifies a distribution unit. A Package Release identifies one immutable version.
 
 A single application may publish multiple packages or feature packages. The same package source may distribute several applications. Package Source is provenance and location, not the application's identity.
 
-Do not use platform-native application identifiers such as Bundle IDs, Android package names, Windows Package Family Names, or Flatpak IDs as the primary identity model for applications hosted inside the GPUI program. They are outside this internal application model unless a separate external-system integration explicitly needs them.
+Do not use platform-native application identifiers such as Bundle IDs, Android package names, Windows Package Family Names, or Flatpak IDs as the primary identity model for applications hosted inside the Cavetto program. They are outside this internal application model unless a separate external-system integration explicitly needs them.
 
 ### 3.2 Stable identifiers
 
@@ -142,7 +146,7 @@ The current [package format](../crates/cavetto-core/src/package.rs) carries a ma
 
 ### 4.1 Meaning of installation
 
-Installation means that the Package Manager makes an application package available inside the current GPUI Runtime Program.
+Installation means that the Package Manager makes an application package available inside the current Cavetto Runtime Program.
 
 It does not mean installing another native operating-system application.
 
@@ -213,7 +217,7 @@ On-demand resolution should be the default for optional and infrequently used fe
 8. Install the package into the current Runtime Program.
 9. Verify publisher and artifact integrity.
 10. Register the installed application's Features and re-run dependency resolution.
-11. Request invocation permission separately when the consumer first uses the Feature.
+11. Evaluate the requested use separately from installation. For a provider-owned view, check mount admission. For direct calls or data access, check the consumer against the published contract. Prompt only when policy requires consent that has not already been given.
 
 Installing an application does not automatically authorize another application to invoke every one of its Features.
 
@@ -391,7 +395,7 @@ A Surface or Component may declare supported Runtime presentation modes:
 - inline;
 - floating.
 
-These modes describe composition inside the GPUI program. They are not promises about arbitrary operating-system window embedding.
+These modes describe composition inside the Cavetto program. They are not promises about arbitrary operating-system window embedding.
 
 ### 7.4 Provider and consumer responsibilities
 
@@ -402,6 +406,8 @@ The consumer/composition host controls the surrounding layout and supplies only 
 The GPUI Host owns actual rendering, layout, focus, input dispatch, and window lifecycle.
 
 ### 7.5 Isolated UI roots
+
+For embedded views, dispatch user input directly to the owning provider. Private handlers can remain private. Direct consumer calls use declared interfaces and independent authorization. A placement can be removed without terminating an unrelated provider Task.
 
 Each provider Surface must have an explicit root and ownership boundary. Do not directly share framework component instances, JavaScript object references, callback closures, or GPUI Element pointers across applications.
 
@@ -782,6 +788,8 @@ A saved composition may become a Mini App or Personal App profile. It does not r
 
 ## 13. Application profiles and personal software
 
+An Application can also declare eligibility for the user-selected shell role. This role can coexist with other profiles and grants no implicit business or native access. See the [Shell and Skin proposal](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) for selection, recovery and widget composition.
+
 Mini App should be a lightweight product/interaction profile of an Application, not a separate technical runtime or a synonym for a plugin.
 
 Possible profiles include:
@@ -796,7 +804,7 @@ These profiles share the same Application, Feature, Model, Operation, Surface, R
 
 Temporary AI compositions may later be saved as personal applications. Users can start from provider capabilities and progressively customize the result rather than rebuilding every component and service.
 
-## 14. Relationship to existing GPUI Runtime architecture
+## 14. Relationship to existing Cavetto Runtime architecture
 
 This design adds application-level contracts; it does not replace existing Runtime responsibilities.
 
@@ -883,7 +891,7 @@ The sequence validates the contracts before creating a broad platform ecosystem.
 - Application, Publisher, Package, Source, Release, Feature, and contract identity.
 - Package manifest and dependency declarations.
 - Application/Feature discovery and version compatibility.
-- Provider selection and installation into the GPUI Runtime Program.
+- Provider selection and installation into the Cavetto Runtime Program.
 
 **Acceptance:** a consumer declares a Feature dependency; the Runtime resolves an installed provider or identifies and installs the required package into the current program. No OS application installation or app-to-app IPC is involved.
 
@@ -949,7 +957,7 @@ Production Automation must remain distinct from the Development Runtime Scenario
 
 ### 17.1 Direction established by this architecture proposal
 
-- The application ecosystem is internal to one GPUI Runtime Program.
+- The application ecosystem is internal to one Cavetto Runtime Program.
 - Applications A and B are logical applications in the same program, not separate OS applications.
 - Application-to-application calls use Runtime-managed in-process dispatch, not OS IPC.
 - The provider owns exposed business Operations and may retain private state, credentials, storage, and backend behavior.

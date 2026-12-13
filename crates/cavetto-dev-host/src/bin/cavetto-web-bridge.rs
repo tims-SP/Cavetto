@@ -14,6 +14,7 @@ use cavetto_capability_gateway::{
 use cavetto_evidence_store::{OriginActor, OriginChannel, SqliteEvidenceStore};
 use cavetto_gpui_host_renderer::{FrameCaptureBackend, NativeFrameCapture};
 use cavetto_dev_mcp::{build_loopback_tls_config, spawn_http_server, RemoteEndpointConfig};
+#[cfg(not(feature = "spidermonkey"))]
 use cavetto_hermes_bridge::HERMESC_PATH;
 use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
 use cavetto_scene_mutation::Scene;
@@ -23,9 +24,14 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+#[cfg(not(feature = "spidermonkey"))]
 use std::process::Command;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
+#[cfg(not(feature = "spidermonkey"))]
+use std::time::SystemTime;
+const SPIDERMONKEY: bool = cfg!(feature = "spidermonkey");
+const WORKER_ENGINE: &str = if SPIDERMONKEY { "spidermonkey-worker" } else { "hermes-worker" };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -35,6 +41,16 @@ use tokio::sync::Notify;
 struct Args {
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
+    #[cfg(feature = "spidermonkey")]
+    #[arg(long)]
+    feed: Option<PathBuf>,
+    /// Launch a verified installed release with its own persistent data directory.
+    #[cfg(feature = "spidermonkey")]
+    #[arg(long, requires_all = ["feed", "publisher_key"], conflicts_with = "data_dir")]
+    installation: Option<PathBuf>,
+    #[cfg(feature = "spidermonkey")]
+    #[arg(long, requires = "installation")]
+    publisher_key: Option<PathBuf>,
     #[arg(long, default_value = "solid")]
     framework: String,
     #[arg(long, default_value = ".")]
@@ -73,6 +89,7 @@ struct BridgeCmdResult {
 }
 
 struct SharedWebState {
+    surfaces: cavetto_scene_mutation::WebSurfaces,
     scene: Scene,
     bounds_by_node: BTreeMap<u64, BoundsRect>,
     focused_node: Option<u64>,
@@ -95,6 +112,7 @@ struct SharedWebState {
     host_errors: VecDeque<Value>,
     host_overrides: BTreeMap<String, Value>,
     recording_events: VecDeque<Value>,
+    #[cfg(not(feature = "spidermonkey"))]
     hbc_cache: Option<(PathBuf, Option<SystemTime>, Vec<u8>)>,
 }
 
@@ -102,6 +120,7 @@ impl Default for SharedWebState {
     fn default() -> Self {
         Self {
             scene: Scene::default(),
+            surfaces: Default::default(),
             bounds_by_node: BTreeMap::new(),
             focused_node: None,
             painted_scene: None,
@@ -123,12 +142,14 @@ impl Default for SharedWebState {
             host_errors: VecDeque::new(),
             host_overrides: BTreeMap::new(),
             recording_events: VecDeque::new(),
+            #[cfg(not(feature = "spidermonkey"))]
             hbc_cache: None,
         }
     }
 }
 
 struct WebProxyHostDriver {
+    build_profile: String,
     shared: Arc<(Mutex<SharedWebState>, Condvar)>,
     cmd_notify: Arc<Notify>,
     framework: String,
@@ -538,16 +559,16 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn trigger_hot_reload(&self) -> Result<u64, String> {
-        let next_gen = {
-            let mut g = self.shared.0.lock();
-            g.generation += 1;
-            g.generation
-        };
+        let next_gen = self.shared.0.lock().generation + 1;
         let data = self.queue_and_wait(
             "hot_reload",
             json!({ "generation": next_gen }),
-            Duration::from_secs(10),
+            // Permit the browser's 30 s cold VM preparation deadline plus
+            // a rendered frame and RPC propagation. Input deadlines are separate.
+            Duration::from_secs(if SPIDERMONKEY { 36 } else { 10 }),
         )?;
+        // Failed preparation leaves the previous Worker and its generation active.
+        self.shared.0.lock().generation = next_gen;
         Ok(data
             .get("sceneRevision")
             .and_then(Value::as_u64)
@@ -555,21 +576,28 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn target_descriptor(&self) -> DebugTargetDescriptor {
-        let gen = self.shared.0.lock().generation;
+        let state = self.shared.0.lock();
+        let gen = state.generation;
         DebugTargetDescriptor {
             session_id: self.session_id.clone(),
             generation_id: format!("gen-{gen}"),
             process_instance_id: self.process_id.clone(),
             framework: self.framework.clone(),
-            engine: cavetto_dev_runtime::EngineIdentity::Hermes {
-                hermes_engine_digest: "hermes-wasm-d412d3bd".to_string(),
-                bytecode_version: "99".to_string(),
-            },
-            build_profile: if self.hermes_debug_available {
-                "web-wasm32-debug".to_string()
+            engine: if SPIDERMONKEY {
+                // The browser reports the running WASI engine. The native
+                // bridge cannot infer its version before the Worker boots.
+                cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+                    engine_version: state.browser_reports["spiderMonkeyProof"]["engine"]
+                        .as_str().unwrap_or_default().into(),
+                    execution_mode: "web-wasi-worker".into(),
+                }
             } else {
-                "web-wasm32-missing".to_string()
+                cavetto_dev_runtime::EngineIdentity::Hermes {
+                    hermes_engine_digest: "hermes-wasm-d412d3bd".into(),
+                    bytecode_version: "99".into(),
+                }
             },
+            build_profile: self.build_profile.clone(),
             scope_debug_supported: self.hermes_debug_available,
             source_breakpoints_supported: self.hermes_debug_available,
         }
@@ -766,52 +794,61 @@ impl HostDriver for WebProxyHostDriver {
 
     fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
         cavetto_dev_runtime::LiveHostCapabilities {
-            eval: true,
+            interactive: true,
+            eval: !SPIDERMONKEY,
             source_reload: false,
-            provider_edit: true,
-            store_dispatch: true,
-            replay: true,
+            provider_edit: !SPIDERMONKEY,
+            store_dispatch: !SPIDERMONKEY,
+            replay: !SPIDERMONKEY,
         }
     }
 
     fn hmr_supported(&self) -> bool {
-        true
+        !SPIDERMONKEY
     }
 
     fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
-        use base64::Engine as _;
-        let tmp_dir = std::env::temp_dir();
-        let uid = uuid::Uuid::new_v4();
-        let js_tmp = tmp_dir.join(format!("cavetto-hmr-{uid}.js"));
-        let hbc_tmp = tmp_dir.join(format!("cavetto-hmr-{uid}.hbc"));
-        let hbc_b64 = if fs::write(&js_tmp, source.as_bytes()).is_ok() {
-            let status = Command::new(HERMESC_PATH)
-                .args(["-Xes6-block-scoping", "-Og", "-Xg3", "-emit-binary", "-out"])
-                .arg(&hbc_tmp)
-                .arg(&js_tmp)
-                .output();
-            let _ = fs::remove_file(&js_tmp);
-            let encoded = match status {
-                Ok(out) if out.status.success() => fs::read(&hbc_tmp)
-                    .ok()
-                    .map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
-                _ => None,
+        #[cfg(feature = "spidermonkey")]
+        {
+            let _ = (source, source_url);
+            Err("live evaluation is unavailable on the WASI Worker".into())
+        }
+        #[cfg(not(feature = "spidermonkey"))]
+        {
+            use base64::Engine as _;
+            let tmp_dir = std::env::temp_dir();
+            let uid = uuid::Uuid::new_v4();
+            let js_tmp = tmp_dir.join(format!("cavetto-hmr-{uid}.js"));
+            let hbc_tmp = tmp_dir.join(format!("cavetto-hmr-{uid}.hbc"));
+            let hbc_b64 = if fs::write(&js_tmp, source.as_bytes()).is_ok() {
+                let status = Command::new(HERMESC_PATH)
+                    .args(["-Xes6-block-scoping", "-Og", "-Xg3", "-emit-binary", "-out"])
+                    .arg(&hbc_tmp)
+                    .arg(&js_tmp)
+                    .output();
+                let _ = fs::remove_file(&js_tmp);
+                let encoded = match status {
+                    Ok(out) if out.status.success() => fs::read(&hbc_tmp)
+                        .ok()
+                        .map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
+                    _ => None,
+                };
+                let _ = fs::remove_file(&hbc_tmp);
+                encoded
+            } else {
+                None
             };
-            let _ = fs::remove_file(&hbc_tmp);
-            encoded
-        } else {
-            None
-        };
-        let res = self.queue_and_wait(
-            "apply_hmr_module",
-            json!({ "source": source, "sourceUrl": source_url, "hbcBase64": hbc_b64 }),
-            Duration::from_secs(8),
-        )?;
-        Ok(res
-            .get("result")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| res.to_string()))
+            let res = self.queue_and_wait(
+                "apply_hmr_module",
+                json!({ "source": source, "sourceUrl": source_url, "hbcBase64": hbc_b64 }),
+                Duration::from_secs(8),
+            )?;
+            Ok(res
+                .get("result")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| res.to_string()))
+        }
     }
 
     fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
@@ -837,6 +874,7 @@ impl HostDriver for WebProxyHostDriver {
         g.recording_events.drain(..).collect()
     }
 
+    #[cfg(not(feature = "spidermonkey"))]
     fn open_replay_target(
         &self,
         manifest: &Value,
@@ -976,6 +1014,7 @@ fn resolve_bundle_source(web_root: &Path, default_bundle: &Path, requested: Opti
     }
 }
 
+#[cfg(not(feature = "spidermonkey"))]
 fn compile_bundle_to_hbc(
     web_root: &Path,
     source_path: &Path,
@@ -1043,6 +1082,8 @@ async fn handle_web_conn(
     mut stream: TcpStream,
     web_root: PathBuf,
     bundle_path: PathBuf,
+    #[cfg(feature = "spidermonkey")] feed: Option<Arc<Value>>,
+    #[cfg(feature = "spidermonkey")] installed: Option<Arc<cavetto_install::Session>>,
     hermes_wasm_dir: PathBuf,
     hermes_debug_available: bool,
     shared: Arc<(Mutex<SharedWebState>, Condvar)>,
@@ -1077,6 +1118,48 @@ async fn handle_web_conn(
         return;
     }
 
+    #[cfg(feature = "spidermonkey")]
+    if method == "GET" && path_only == "/bridge/source" {
+        let requested = query_param(&raw_path, "bundle");
+        let load = || -> Result<Vec<u8>, String> {
+            if let Some(session) = &installed {
+                let path = requested.as_deref().unwrap_or("dist/shell.js").trim_start_matches('/');
+                let role = path.strip_prefix("dist/").and_then(|p| p.strip_suffix(".js"))
+                    .ok_or("expected an installed application")?;
+                let (source,manifest) = session.source(role)?;
+                let input = if role == "shell" { feed.as_deref() } else { None };
+                return serde_json::to_vec(&json!({
+                    "source":source,"manifest":manifest,"feed":input,"installation":session.id()
+                })).map_err(|e|e.to_string());
+            }
+            let source = resolve_bundle_source(&web_root, &bundle_path, requested.as_deref())?
+                .canonicalize().map_err(|e| e.to_string())?;
+            let dist = web_root.join("dist").canonicalize().map_err(|e| e.to_string())?;
+            if !source.starts_with(&dist) || source.extension().and_then(|e| e.to_str()) != Some("js") {
+                return Err("expected a source bundle in dist".into());
+            }
+            let manifest = source.with_extension("js.manifest.json").canonicalize().map_err(|e| e.to_string())?;
+            if !manifest.starts_with(&dist) {
+                return Err("invalid manifest path".into());
+            }
+            let manifest = fs::read_to_string(manifest).map_err(|e| e.to_string())?;
+            let name = source.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let input = if matches!(name, "shell.js" | "shell.debug.js" | "shell.dev.js") {
+                Some(feed.as_deref().ok_or("the foundation shell requires --feed")?)
+            } else {
+                None
+            };
+            let source = fs::read_to_string(source).map_err(|e| e.to_string())?;
+            serde_json::to_vec(&json!({ "source":source, "manifest":manifest, "feed":input })).map_err(|e|e.to_string())
+        };
+        match load() {
+            Ok(bytes) => send_response(&mut stream, "200 OK", "application/json", &bytes, coop_coep, "Cache-Control: no-store\r\n").await,
+            Err(message) => send_response(&mut stream, "400 Bad Request", "text/plain", message.as_bytes(), coop_coep, "").await,
+        }
+        return;
+    }
+
+    #[cfg(not(feature = "spidermonkey"))]
     if method == "GET" && path_only == "/bundle.hbc" {
         let req_bundle = query_param(&raw_path, "bundle");
         match resolve_bundle_source(&web_root, &bundle_path, req_bundle.as_deref()) {
@@ -1167,6 +1250,12 @@ async fn handle_web_conn(
     }
 
     if method == "GET" && path_only == "/bridge/bundles" {
+        #[cfg(feature = "spidermonkey")]
+        if installed.is_some() {
+            let info = json!({"ok":true, "defaultBundle":"/dist/shell.js","bundles":[]});
+            send_response(&mut stream, "200 OK", "application/json", info.to_string().as_bytes(), coop_coep, "").await;
+            return;
+        }
         let mut entries: Vec<Value> = Vec::new();
         let dist_dir = web_root.join("dist");
         let mut found_names: Vec<String> = Vec::new();
@@ -1201,7 +1290,7 @@ async fn handle_web_conn(
             .map(|p| format!("/{}", p.to_string_lossy().replace('\\', "/")));
         for name in found_names {
             let rel = format!("/dist/{name}");
-            let hbc_url = format!("/bundle.hbc?bundle={}", rel);
+            let hbc_url = (!SPIDERMONKEY).then(|| format!("/bundle.hbc?bundle={rel}"));
             entries.push(json!({
                 "name": name,
                 "path": rel,
@@ -1218,7 +1307,7 @@ async fn handle_web_conn(
         let payload = serde_json::to_vec(&json!({
             "ok": true,
             "defaultBundle": active_rel.clone().unwrap_or_else(|| "/bundle.hbc".to_string()),
-            "defaultHbcUrl": default_url,
+            "defaultHbcUrl": (!SPIDERMONKEY).then_some(default_url),
             "bundles": entries,
         }))
         .unwrap();
@@ -1251,6 +1340,7 @@ async fn handle_web_conn(
             let mut g = lock.lock();
             if reset {
                 g.scene = Scene::default();
+                g.surfaces = Default::default();
                 g.painted_scene = None;
                 g.painted_bounds.clear();
                 g.painted_focused = None;
@@ -1258,8 +1348,9 @@ async fn handle_web_conn(
             }
             if let Some(batches) = parsed.get("batchOps").and_then(Value::as_array) {
                 for b in batches {
-                    if let Some(arr) = b.as_array() {
-                        let _ = g.scene.apply_batch(arr);
+                    let SharedWebState { surfaces, scene, .. } = &mut *g;
+                    if let Err(err) = surfaces.commit(scene, b) {
+                        eprintln!("rejected web scene packet: {err}");
                     }
                 }
             }
@@ -1344,6 +1435,27 @@ async fn handle_web_conn(
             cv.notify_all();
             (g.generation, g.scene.revision(), g.frame_seq)
         };
+        #[cfg(feature = "spidermonkey")]
+        if let Some(session) = installed.as_ref().filter(|s| s.needs_confirmation()) {
+            let visible = {
+                let g = shared.0.lock();
+                let proof = &g.browser_reports["spiderMonkeyProof"];
+                g.frame_seq > 0 && g.painted_scene_rev == rev_now
+                    && parsed.get("paintedRev").and_then(Value::as_u64) == Some(rev_now)
+                    && g.browser_reports["workerBooted"] == true && proof["instances"] == 4
+                    && g.painted_scene.as_ref().is_some_and(|scene| {
+                        cavetto_dev_host::usable_reader(scene,&g.painted_bounds)
+                    })
+            };
+            if visible {
+                let session = session.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Err(err) = session.confirm_first_frame() {
+                        eprintln!("Release selection could not be persisted: {err}");
+                    }
+                });
+            }
+        }
         rt_core.sync_host_debugger_pause();
         if let Some(hevs) = parsed.get("hostEvents").and_then(Value::as_array) {
             if !hevs.is_empty() {
@@ -1508,7 +1620,7 @@ async fn handle_web_conn(
         let payload = serde_json::to_vec(&json!({
             "ok": true,
             "readOnly": true,
-            "engine": "hermes-worker",
+            "engine": WORKER_ENGINE,
             "crossOriginIsolated": true,
             "hermesDebugAvailable": hermes_debug_available,
             "telemetryCount": telemetry_count,
@@ -1541,7 +1653,7 @@ async fn handle_web_conn(
             let g = shared.0.lock();
             serde_json::to_vec(&json!({
                 "ok": true,
-                "engine": "hermes-worker",
+                "engine": WORKER_ENGINE,
                 "hermesDebugAvailable": hermes_debug_available,
                 "telemetryCount": g.telemetry_count,
                 "frameSeq": g.frame_seq,
@@ -1562,6 +1674,25 @@ async fn handle_web_conn(
     if method == "GET" {
         if let Some(rel) = safe_rel_path(path_only) {
             let candidate = web_root.join(&rel);
+            #[cfg(feature = "spidermonkey")]
+            let candidate = {
+                // Resolve links before checking both directory and extension.
+                // Never make the registry or an arbitrary working-tree file
+                // downloadable through the static route.
+                let asset = web_root.canonicalize().ok().and_then(|root| {
+                    let file = candidate.canonicalize().ok()?;
+                    let path = file.strip_prefix(root).ok()?;
+                    ((path.starts_with("pkg") || path.starts_with("platforms/web"))
+                        && matches!(path.extension().and_then(|s| s.to_str()),
+                                    Some("js" | "wasm" | "css" | "html" | "map")))
+                        .then_some(file)
+                });
+                let Some(file) = asset else {
+                    send_response(&mut stream, "404 Not Found", "text/plain", b"not found", coop_coep, "").await;
+                    return;
+                };
+                file
+            };
             if candidate.is_file() {
                 if let Ok(bytes) = fs::read(&candidate) {
                     send_response(
@@ -1604,6 +1735,21 @@ async fn handle_echo_conn(mut stream: TcpStream) {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
+    #[cfg(feature = "spidermonkey")]
+    let installed = args.installation.as_deref().map(|root| {
+        let key = args.publisher_key.as_deref().expect("publisher key required");
+        match cavetto_install::Session::begin(root, key) {
+            Ok(session) => std::sync::Arc::new(session),
+            Err(error) => {
+                eprintln!("Cannot launch installation: {error}");
+                std::process::exit(1);
+            }
+        }
+    });
+    #[cfg(feature = "spidermonkey")]
+    let args = if let Some(session) = &installed {
+        Args { bundle:"dist/shell.js".into(), framework:"foundation".into(), data_dir:Some(session.data_dir()), ..args }
+    } else { args };
     let data_dir = args.data_dir.clone().unwrap_or_else(|| {
         std::env::temp_dir().join(format!("cavetto-web-bridge-{}", std::process::id()))
     });
@@ -1614,15 +1760,18 @@ async fn main() {
     } else {
         args.web_root.join(&args.hermes_wasm_dir)
     };
-    let hermes_debug_available =
+    let hermes_debug_available = !SPIDERMONKEY &&
         hermes_wasm_dir.join("hermes.wasm").is_file() && hermes_wasm_dir.join("hermes.js").is_file();
 
     let store = Arc::new(
         SqliteEvidenceStore::open(data_dir.join("evidence.sqlite"), data_dir.join("artifacts"))
             .expect("open SqliteEvidenceStore"),
     );
+    let grants_path = data_dir.join("grants.json");
+    #[cfg(feature = "spidermonkey")]
+    let grants_path = installed.as_ref().map(|s|s.grants_path()).unwrap_or(grants_path);
     let perms = Arc::new(
-        DynamicPermissionEngine::new(Some(data_dir.join("grants.json")), Some(store.clone()))
+        DynamicPermissionEngine::new(Some(grants_path), Some(store.clone()))
             .expect("init DynamicPermissionEngine"),
     );
     let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).expect("init NetworkGateway"));
@@ -1638,12 +1787,22 @@ async fn main() {
     let echo_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind echo server");
     let echo_addr = echo_listener.local_addr().unwrap();
 
+    let build_profile = if SPIDERMONKEY {
+        let path = args.bundle.to_string_lossy();
+        if path.ends_with(".debug.js") { "web-wasi-debug" }
+        else if path.ends_with(".dev.js") { "web-wasi-dev" }
+        else { "web-wasi-release" }
+    } else if hermes_debug_available {
+        "web-wasm32-debug"
+    } else {
+        "web-wasm32-missing"
+    };
     let session = SessionState::new(
         "cavetto-web-preview",
         "web-wasm32",
         args.bundle.to_string_lossy(),
         args.framework.clone(),
-        "web-wasm32-debug",
+        build_profile,
     )
     .with_preview_url(&web_url);
     let session_id = session.session_id.clone();
@@ -1652,6 +1811,7 @@ async fn main() {
     let shared = Arc::new((Mutex::new(SharedWebState::default()), Condvar::new()));
     let cmd_notify = Arc::new(Notify::new());
     let driver = Arc::new(WebProxyHostDriver {
+        build_profile: build_profile.into(),
         shared: shared.clone(),
         cmd_notify: cmd_notify.clone(),
         framework: args.framework.clone(),
@@ -1701,12 +1861,16 @@ async fn main() {
             "echo_origin": format!("127.0.0.1:{}", echo_addr.port()),
             "echo_redirect_url": format!("http://{}/echo/redirect-private", echo_addr),
             "coop_coep": coop_coep,
-            "hermes_wasm_dir": hermes_wasm_dir,
+            "engine": WORKER_ENGINE,
+            "hermes_wasm_dir": (!SPIDERMONKEY).then_some(&hermes_wasm_dir),
             "hermes_debug_available": hermes_debug_available,
             "pid": std::process::id(),
         })
     );
 
+    #[cfg(feature = "spidermonkey")]
+    let feed = args.feed.as_deref().map(cavetto_foundation::web_feed)
+        .transpose().expect("load the requested local RSS or Atom file").map(Arc::new);
     let web_root = args.web_root.clone();
     let bundle_path = args.bundle.clone();
     let shared_web = shared.clone();
@@ -1725,6 +1889,8 @@ async fn main() {
                     stream,
                     wr,
                     bp,
+                    #[cfg(feature = "spidermonkey")] feed.clone(),
+                    #[cfg(feature = "spidermonkey")] installed.clone(),
                     hd,
                     hermes_debug_available,
                     sh,

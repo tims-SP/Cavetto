@@ -39,7 +39,7 @@ Use the [Linux prerequisites](../README.md#run-the-linux-applications) and the e
 ```sh
 python3 tools/prepare_gpui_source.py --fetch --profile android
 cargo test --locked -p cavetto-motion -p cavetto-scene-mutation
-cargo test --locked -p cavetto-dev-host --lib --test responsiveness -- --include-ignored --test-threads=1 --nocapture
+cargo test --locked -p cavetto-dev-host --no-default-features --features hermes --lib --test responsiveness -- --include-ignored --test-threads=1 --nocapture
 fonts=$(mktemp)
 printf '%s\n' '<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir></fontconfig>' > "$fonts"
 FONTCONFIG_FILE="$fonts" cargo test --locked -p cavetto-gpui-host-renderer --lib --tests -- --include-ignored --test-threads=1 --nocapture

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted top-level architecture; implementation and verification status are tracked in docs/product/catalog.json
 - **Version:** 0.6
-- **Authority:** Canonical architecture for Solid 2.0 GPUI runtime and Agent-driven GUI development
+- **Authority:** Canonical architecture for Cavetto Runtime and Agent-driven GUI development; GPUI is the current UI backend.
 - **Scope:** Hermes-hosted Solid 2.0 UI rendered and interacted with through GPUI
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Recording/Replay:** [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
@@ -19,9 +19,9 @@ The product is a live development and exploration environment, not a replacement
 
 ## 2. Correct system boundary
 
-There is one authoritative Rust/GPUI execution path and one shared Scene. Do not build duplicate product GUI drivers or Agent APIs. Third-party tools and justified optional integrations are permitted for diagnosis and development; native Dev-CLI acceptance remains independent.
+There is one authoritative UI execution path for the active Host and one shared Scene (Rust/GPUI today). Do not build duplicate product GUI drivers or Agent APIs. Third-party tools and justified optional integrations are permitted for diagnosis and development; native Dev-CLI acceptance remains independent.
 
-GPUI owns platform abstraction, window lifecycle, layout, hit testing, focus, input dispatch and rendering. This project builds the missing bridge between the framework Scene and GPUI.
+GPUI owns the current toolkit execution path: window lifecycle, layout, hit testing, focus, input dispatch and rendering. Cavetto owns the semantic Scene, Runtime services and the integration into GPUI. Actual platform services follow the Platform Integration and Capability contracts. The [UI Backend Architecture](UI_BACKEND_ARCHITECTURE.md) reserves a future choice of implementation without duplicating ownership; it does not authorize another backend or a new control path.
 
 Framework adapters translate framework renderer operations into the same Scene model. The Cavetto GPUI Host Renderer turns that Scene into actual GPUI elements and maps user input back to the correct framework event callback in Hermes.
 
@@ -95,7 +95,7 @@ Each framework adapter implements the same host contract:
 
 Solid 2.0 is the sole supported application UI framework. Deprecated Svelte, Vue and React Feature records are historical decisions, not implementation requirements. Keep the common Scene and Host contract independent of unnecessary framework internals without restoring deprecated adapters or compatibility aliases.
 
-The shared Scene is not a DOM. Do not import browser DOM behavior wholesale. Define only the host elements, properties, semantics, layout and events that the GPUI runtime supports.
+The shared Scene is not a DOM. Do not import browser DOM behavior wholesale. Define bounded typed Host semantics and expose only what the selected implementation actually supports (GPUI today), with explicit capability diagnostics.
 
 ## 4. Cavetto GPUI Host Renderer
 

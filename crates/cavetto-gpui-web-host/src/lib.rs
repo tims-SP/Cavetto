@@ -25,6 +25,7 @@ mod wasm_host {
     }
 
     struct WebRuntimeState {
+        surfaces: RefCell<cavetto_scene_mutation::WebSurfaces>,
         scene: Rc<RefCell<Scene>>,
         host_state: Rc<RefCell<HostStateTable>>,
         wake_tx: async_channel::Sender<()>,
@@ -136,9 +137,11 @@ mod wasm_host {
         let w = if width > 100.0 { width } else { 1280.0 };
         let h = if height > 100.0 { height } else { 800.0 };
 
-        let platform = Rc::new(gpui_web::WebPlatform::new_with_backend(
+        let platform = Rc::new(gpui_web::WebPlatform::new_with_backend_and_font_fallback(
             false,
             requested_backend(),
+            // The bundled Latin face cannot shape CJK article text.
+            gpui_web::CanvasFontFallback::EmojiAndCjk,
         ));
         let handle = gpui::Application::with_platform(platform).run_embedded(move |cx: &mut App| {
             let _ = cx.text_system().add_fonts(vec![Cow::Borrowed(include_bytes!(
@@ -165,6 +168,7 @@ mod wasm_host {
 
         WEB_RUNTIME.with(|cell| {
             *cell.borrow_mut() = Some(WebRuntimeState {
+                surfaces: RefCell::default(),
                 scene,
                 host_state,
                 wake_tx,
@@ -176,7 +180,7 @@ mod wasm_host {
 
     #[wasm_bindgen]
     pub fn cavetto_web_commit_batch(batch_json: &str) -> Result<String, JsValue> {
-        let batch: Vec<Value> = serde_json::from_str(batch_json)
+        let batch: Value = serde_json::from_str(batch_json)
             .map_err(|e| JsValue::from_str(&format!("invalid mutation batch JSON: {e}")))?;
         WEB_RUNTIME.with(|cell| {
             let guard = cell.borrow();
@@ -185,7 +189,7 @@ mod wasm_host {
                 .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
             {
                 let mut sc = rt.scene.borrow_mut();
-                sc.apply_batch(&batch)
+                rt.surfaces.borrow_mut().commit(&mut sc, &batch)
                     .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch error: {e}")))?;
                 let mut hs = rt.host_state.borrow_mut();
                 for (&nid, node) in sc.nodes() {
@@ -218,6 +222,7 @@ mod wasm_host {
                 .as_ref()
                 .ok_or_else(|| JsValue::from_str("cavetto_web_start has not been called"))?;
             *rt.scene.borrow_mut() = Scene::default();
+            *rt.surfaces.borrow_mut() = Default::default();
             *rt.host_state.borrow_mut() = HostStateTable::new();
             let _ = rt.wake_tx.try_send(());
             Ok(json!({ "ok": true, "sceneRevision": 0 }).to_string())

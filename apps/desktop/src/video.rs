@@ -204,9 +204,9 @@ impl Video {
         self.revision += 1;
         if let Some(session) = self.current.take() {
             let status = session.engine.status();
-            if session.remote.is_none() && status.loaded {
+            if let (None, Some(position)) = (&session.remote, status.checkpoint_position()) {
                 self.playlist
-                    .remember(&session.title, session.stamp, status.seconds());
+                    .remember(&session.title, session.stamp, position);
                 self.persist();
             }
         }
@@ -280,8 +280,10 @@ impl Video {
             && status.loaded
             && current.checkpoint.elapsed() >= Duration::from_secs(5)
         {
+            let Some(position) = status.checkpoint_position() else {
+                return;
+            };
             current.checkpoint = Instant::now();
-            let position = status.seconds();
             if self.playlist.progress.get(&current.title) != Some(&position) {
                 self.playlist
                     .remember(&current.title, current.stamp, position);

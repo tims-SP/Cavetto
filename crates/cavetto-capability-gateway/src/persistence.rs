@@ -1,6 +1,5 @@
 //! Publish only complete files. On Unix the directory sync also commits the
 //! name change. An error after rename means durability is unknown.
-use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use tempfile::NamedTempFile;
@@ -13,7 +12,7 @@ fn directory(path: &Path) -> &Path {
 
 pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    fs::File::open(directory(path))?.sync_all()?;
+    std::fs::File::open(directory(path))?.sync_all()?;
     #[cfg(not(unix))]
     let _ = path;
     Ok(())

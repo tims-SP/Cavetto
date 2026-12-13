@@ -2,6 +2,39 @@
 
 Cavetto hosts applications in GPUI. [AGENTS.md](AGENTS.md) explains the engineering workflow. [The product catalog](docs/product/catalog.json) records decisions, implementation and verification separately. See the [Chinese architecture guide](docs/ARCHITECTURE_MAP.zh-CN.md) for runtime diagrams, platform boundaries and review history.
 
+[Cavetto Core](docs/CAVETTO_CORE_ARCHITECTURE.md) follows [PR #48](https://github.com/tims-SP/Cavetto/pull/48). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. For the six trusted Rust applications, use [the Linux Desktop command](#run-the-linux-applications).
+
+## Run the SpiderMonkey development build
+
+With Rust, Node and the [platform prerequisites](docs/DEVELOPMENT_WORKFLOWS.md) installed, run the following from the project root.
+
+```sh
+npm ci
+npm run dev
+# Or supply a local RSS or Atom document
+npm run dev:core -- --feed /path/to/feed.xml
+```
+
+The desktop build opens Reader, Board and Files in a shared window. The sample feed lives in [apps/foundation/welcome.xml](apps/foundation/welcome.xml). Saved files are under `.cavetto/core/apps/foundation/{Documents,Archive}` by default. Use `--data-dir` to choose a different library. Use `target/debug/cavetto-dev --ready-file .cavetto/runtime-ready.json debug targets` to check the running engine. See the [build instructions](docs/CORE_VERIFICATION.zh-CN.md) and [development packages and test results](docs/CORE_ACTIONS.zh-CN.md) for each target.
+
+The local Dev CLI can also [sign, install and restore a coordinated release](docs/product/features/FTR-ECO-004-signed-install.md). Run `python3 tools/e2e/run-foundation-cli.py --signed` after building the SpiderMonkey Host and Dev CLI to exercise the update and recovery flow.
+
+The desktop and Android Host crates select SpiderMonkey by default. The iOS and Android E2E runners default to the Foundation flow on a fresh test simulator. The [Hermes baseline workflow](.github/workflows/cavetto-cross-platform-runtime.yml) explicitly selects `--no-default-features --features hermes` on the Host and `--engine hermes` for mobile verification. Keep the HBC and JavaScript builds separate when comparing results.
+
+### Browser development
+
+Install `wasm-bindgen-cli 0.2.130` and WASI SDK 35, and use a cross-origin isolated local page. The preview command serves the required headers. The browser runs GPUI for drawing and four independent SpiderMonkey WASI Workers for the application set.
+
+```sh
+rustup target add wasm32-unknown-unknown wasm32-wasip1
+python3 tools/prepare_gpui_source.py --fetch --profile android
+WASI_SDK_PATH=/path/to/wasi-sdk npm run dev:core:web -- --feed=/path/to/feed.xml
+```
+
+The `npm run preview:web` shortcut also defaults to SpiderMonkey. Use `npm run preview:web -- --hermes` for the historical Worker. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
+
+For Chinese, Japanese or Korean articles, install fonts covering those characters on the machine displaying the window or browser. On Ubuntu, install `fonts-noto-cjk`. Web uses the browser's fonts for missing horizontal CJK glyphs.
+
 ## Run the Linux applications
 
 Prepare the pinned GPUI checkout with the [Linux build dependencies](.github/workflows/cavetto-cross-platform-runtime.yml). The Android patch profile matches the workspace lockfile.
@@ -17,11 +50,11 @@ The defaults are `.cavetto/desktop` for private state and `.cavetto/library` for
 
 The smaller [Reading desk](docs/product/features/FTR-ECO-001-reading-desk.md) example runs Feed Reader → Staging Board → File Manager with three Scene roots. Its [Foundation logic](apps/foundation/src/lib.rs) also runs without a window. Both applications use [Core](crates/cavetto-core/README.md) with trusted Rust bindings. The six-platform JavaScript matrix covers a separate runtime.
 
-## Current JavaScript runtime
+## JavaScript development and packaged baseline
 
 - [SolidJS 2](apps/solid) uses the [Universal renderer](renderers/solid.js) and Cavetto UI Kit. [Scene](crates/cavetto-scene-mutation) applies mutation batches atomically. The [GPUI Host Renderer](crates/cavetto-gpui-host-renderer) owns layout, input and rendering.
-- Full Hermes uses upstream revision `d412d3bd8512` and HBC v99. [Native builds](crates/cavetto-hermes-sys/build.rs) default to [Cavetto-hosted archives](tools/matrix_spec.json) with per-target SHA-256 checks. The legacy `release_tag` names a cache directory. Web runs Hermes WASM in a Worker. Ibex describes historical packaging.
-- [SpiderMonkey](docs/SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted successor. The [standalone engine probes](docs/SPIDERMONKEY_RUNTIME_PROBE.md) leave the [product migration gates](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) open.
+- The packaged Full Hermes baseline uses upstream revision `d412d3bd8512` and HBC v99. [Native builds](crates/cavetto-hermes-sys/build.rs) default to [Cavetto-hosted archives](tools/matrix_spec.json) with per-target SHA-256 checks. The legacy `release_tag` names a cache directory. Web runs Hermes WASM in a Worker. Ibex describes historical packaging.
+- The [SpiderMonkey development Host](crates/cavetto-dev-host/src/sm_host.rs) uses the [native and WASI embedding](crates/cavetto-spidermonkey/src/lib.rs). The [development checks](.github/workflows/cavetto-core-acceptance.yml) exercise application behavior. [Standalone engine probes](docs/SPIDERMONKEY_RUNTIME_PROBE.md) cover engine feasibility. The [migration plan](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) defines the remaining release gates.
 - Zed `v1.30.2` supplies the GPUI baseline for Linux, Windows, macOS, iOS and Web. Android uses the [Cavetto Android backend](crates/cavetto-gpui-android-backend). [Earlier Android evidence](docs/ANDROID_GPUI_PORTING.md) used `gpui-mobile` and `gpui-pre 0.3.6`.
 - The [target matrix](tools/matrix_spec.json) distinguishes supported package targets from live runs. Windows ARM64 and Android armeabi-v7a lack verified Full Hermes VM targets. TV support and directional remote navigation remain [frozen candidates](docs/product/feature-inbox.md).
 

@@ -577,8 +577,14 @@ impl Render for Board {
                     }
                 }));
         }
+        // Keep the filename and action targets in place while a task runs.
+        // A wrapped Cancel button could appear under a second click on Save.
+        let mut status = row()
+            .text_sm()
+            .text_color(rgb(MUTED))
+            .child(self.status.clone());
         if self.watch.is_some() {
-            actions = actions.child(button("cancel", "Cancel", cx, |_, cx| {
+            status = status.child(button("cancel", "Cancel", cx, |_, cx| {
                 cx.emit(Action::Cancel)
             }))
         }
@@ -644,12 +650,7 @@ impl Render for Board {
                         },
                     )),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child(self.status.clone()),
-            )
+            .child(status)
             .child(list)
             .child(row().child(self.filename.clone()).child(button(
                 "sync",

@@ -48,6 +48,22 @@ pub struct DebugTargetDescriptor {
     pub source_breakpoints_supported: bool,
 }
 
+impl DebugTargetDescriptor {
+    /// A Web bridge runs on the developer's machine. The application itself
+    /// executes in a browser, independently of the bridge OS and architecture.
+    pub(crate) fn is_web(&self) -> bool {
+        self.build_profile.starts_with("web-")
+    }
+
+    pub(crate) fn platform(&self) -> &'static str {
+        if self.is_web() { "web" } else { std::env::consts::OS }
+    }
+
+    pub(crate) fn frame_eval_supported(&self) -> bool {
+        self.scope_debug_supported && self.source_breakpoints_supported
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BreakpointEntry {
     pub breakpoint_id: String,

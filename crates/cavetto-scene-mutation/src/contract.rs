@@ -360,6 +360,8 @@ pub struct LayoutProps {
     pub flex: Option<f32>,
     pub flex_grow: Option<f32>,
     pub flex_shrink: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flex_wrap: Option<bool>,
     pub gap: Option<f32>,
     pub padding: Option<[f32; 4]>,
     pub align: Option<AlignProp>,
@@ -1154,6 +1156,7 @@ pub fn parse_layout_and_visual(
             "flex" => layout.flex = v.as_f64().map(|n| n as f32),
             "flexGrow" => layout.flex_grow = v.as_f64().map(|n| n as f32),
             "flexShrink" => layout.flex_shrink = v.as_f64().map(|n| n as f32),
+            "flexWrap" => layout.flex_wrap = v.as_bool(),
             "gap" => layout.gap = v.as_f64().map(|n| n as f32),
             "padding" | "p" => match parse_padding(v) {
                 Ok(p) => layout.padding = Some(p),

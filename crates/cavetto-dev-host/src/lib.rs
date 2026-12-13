@@ -1,4 +1,4 @@
-//! Shared GPUI + Hermes Agent Runtime Host core used by desktop (`cavetto-dev-host`),
+//! Shared GPUI Agent Runtime Host core used by desktop (`cavetto-dev-host`),
 //! iOS Simulator (`cavetto-dev-host-ios`), and Android (`cavetto-dev-host-android`).
 
 use gpui::{
@@ -13,18 +13,24 @@ use cavetto_dev_runtime::{
 use cavetto_capability_gateway::{default_host_backend, DynamicPermissionEngine, NetworkGateway};
 use cavetto_evidence_store::SqliteEvidenceStore;
 use cavetto_gpui_host_renderer::{render_scene_tree, FrameCaptureBackend, HostStateTable, NativeFrameCapture};
+#[cfg(not(feature = "spidermonkey"))]
 use cavetto_hermes_bridge::{
     DebugControlHandle, HermesBridge, SceneRuntime, BYTECODE_VERSION, ENGINE_DIGEST, HERMESC_PATH,
 };
 use cavetto_dev_mcp::{build_loopback_tls_config, spawn_http_server, RemoteEndpointConfig};
 use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
 use cavetto_scene_mutation::Scene;
-use parking_lot::{Condvar, Mutex, RwLock};
+use parking_lot::{Condvar, Mutex};
+#[cfg(not(feature = "spidermonkey"))]
+use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(not(feature = "spidermonkey"))]
+use std::path::Path;
+#[cfg(not(feature = "spidermonkey"))]
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
@@ -33,11 +39,30 @@ use std::time::{Duration, Instant};
 
 mod js_queue;
 pub use js_queue::JsQueue;
+#[cfg(feature = "hermes")]
 pub mod replay_target;
+#[cfg(feature = "spidermonkey")]
+mod sm_host;
+
+#[cfg(feature = "spidermonkey")]
+pub enum RuntimeBundle {
+    App(cavetto_core::Bundle),
+    Foundation(cavetto_foundation::Sources),
+}
+#[cfg(not(feature = "spidermonkey"))]
+type RuntimeBundle = Vec<u8>;
+
+fn scope_debug_supported() -> bool {
+    #[cfg(feature = "spidermonkey")]
+    { false }
+    #[cfg(not(feature = "spidermonkey"))]
+    { HermesBridge::debugger_is_supported() }
+}
 
 pub mod mobile_bundles {
     include!(concat!(env!("OUT_DIR"), "/mobile_bundles.rs"));
 
+    #[cfg(not(feature = "spidermonkey"))]
     pub fn load_for_framework(framework: &str) -> Result<Vec<u8>, String> {
         let bytes = match framework {
             "solid" => SOLID_HBC,
@@ -55,12 +80,17 @@ pub mod mobile_bundles {
 
 #[derive(Clone)]
 pub enum BundleSource {
+    #[cfg(feature = "spidermonkey")]
+    Installed { session: Arc<cavetto_install::Session>, feed: PathBuf },
+    #[cfg(feature = "spidermonkey")]
+    Foundation { dist: PathBuf, profile: String, feed: PathBuf },
     FilePath { path: PathBuf, profile: String },
     EmbeddedFramework { framework: String },
 }
 
 impl BundleSource {
-    pub fn load_hbc(&self) -> Result<Vec<u8>, String> {
+    #[cfg(not(feature = "spidermonkey"))]
+    pub fn load_bundle(&self) -> Result<RuntimeBundle, String> {
         match self {
             BundleSource::FilePath { path, profile } => compile_bundle_to_hbc(path, profile),
             BundleSource::EmbeddedFramework { framework } => {
@@ -71,12 +101,20 @@ impl BundleSource {
 
     pub fn label(&self) -> String {
         match self {
+            #[cfg(feature = "spidermonkey")]
+            BundleSource::Foundation { .. } => "cavetto://shell".into(),
+            #[cfg(feature = "spidermonkey")]
+            BundleSource::Installed { session, .. } => format!("cavetto://{}/shell/{}", session.id(), session.version()),
             BundleSource::FilePath { path, .. } => path.to_string_lossy().into_owned(),
-            BundleSource::EmbeddedFramework { framework } => format!("embedded://{framework}.hbc"),
+            BundleSource::EmbeddedFramework { framework } => {
+                let ext = if cfg!(feature = "spidermonkey") { "js" } else { "hbc" };
+                format!("embedded://{framework}.{ext}")
+            }
         }
     }
 }
 
+#[cfg(not(feature = "spidermonkey"))]
 pub fn compile_bundle_to_hbc(bundle_path: &Path, profile: &str) -> Result<Vec<u8>, String> {
     let ext = bundle_path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("hbc") || HermesBridge::debugger_is_supported() {
@@ -115,9 +153,11 @@ pub fn compile_bundle_to_hbc(bundle_path: &Path, profile: &str) -> Result<Vec<u8
 
 // DebugControlHandle borrows a raw Hermes pointer. Let a control call finish
 // before destroying the VM, without blocking paint or holding the Scene lock.
+#[cfg(not(feature = "spidermonkey"))]
 #[derive(Clone)]
 struct DebugAccess(Arc<RwLock<Option<DebugControlHandle>>>);
 
+#[cfg(not(feature = "spidermonkey"))]
 impl DebugAccess {
     fn with<T>(&self, call: impl FnOnce(&DebugControlHandle) -> T) -> Result<T, String> {
         let current = self.0.read();
@@ -127,14 +167,17 @@ impl DebugAccess {
 
 // Scope the lease inside the lifetime of the worker's SceneRuntime. Replacing
 // it revokes old control calls, including callers that copied the old access.
+#[cfg(not(feature = "spidermonkey"))]
 struct DebugLease(DebugAccess);
 
+#[cfg(not(feature = "spidermonkey"))]
 impl DebugLease {
     fn new(runtime: &SceneRuntime) -> Self {
         Self(DebugAccess(Arc::new(RwLock::new(Some(runtime.debug_control_handle())))))
     }
 }
 
+#[cfg(not(feature = "spidermonkey"))]
 impl Drop for DebugLease {
     fn drop(&mut self) {
         self.0.0.write().take();
@@ -165,6 +208,7 @@ pub struct SharedHostState {
     pub stale_dispatches: u64,
     pub failed_dispatches: u64,
     pub failed_timer_polls: u64,
+    #[cfg(not(feature = "spidermonkey"))]
     debug_ctrl: Option<DebugAccess>,
     pub js_dispatch_seq: u64,
     pub host_input_seq: u64,
@@ -184,18 +228,40 @@ pub struct SharedHostState {
 fn publish(
     shared: &(Mutex<SharedHostState>, Condvar),
     scene: &Scene,
+    generation: u64,
     update: impl FnOnce(&mut SharedHostState),
 ) {
     let before = Instant::now();
     let mut state = shared.0.lock();
     let acquired = Instant::now();
     let retired = std::mem::replace(&mut state.scene, scene.clone());
+    // A new VM can reuse local IDs and revisions from the previous VM.
+    // Retire the old hitboxes with the old scene, outside the paint lock.
+    let layout = (state.generation != generation).then(|| {
+        state.generation = generation;
+        state.focused_node = None;
+        state.painted_focused = None;
+        state.painted_scene_rev = 0;
+        state.painted_generation = 0;
+        state.last_timing_rev = 0;
+        state.last_timing_dispatch = 0;
+        state.last_paint_at = None;
+        state.last_paint_gap_us = None;
+        state.pending_render_at = None;
+        (
+            std::mem::take(&mut state.bounds_by_node),
+            std::mem::take(&mut state.local_bounds_by_node),
+            std::mem::take(&mut state.transforms_by_node),
+            std::mem::take(&mut state.painted_bounds),
+            state.painted_scene.take(),
+        )
+    });
     update(&mut state);
     state.last_publish_wait_ns = acquired.duration_since(before).as_nanos() as u64;
     state.last_publish_hold_ns = acquired.elapsed().as_nanos() as u64;
     drop(state);
     shared.1.notify_all();
-    drop(retired);
+    drop((retired, layout));
 }
 
 impl SharedHostState {
@@ -261,7 +327,9 @@ struct ActiveDispatchCapture {
     routed_node_id: Option<u64>,
     routed_public_id: Option<String>,
     listener_invoked: bool,
-    js_replies: Vec<mpsc::Receiver<Result<(), String>>>,
+    // One host action can synchronously deliver many keys from the same
+    // painted tree. Admit that input together before the next Scene commit.
+    batch: Option<(JsQueue, u64, Vec<HostEvent>)>,
 }
 
 pub enum MotionHostCmd {
@@ -318,8 +386,10 @@ pub enum JsCmd {
         reply: Sender<Result<(usize, u64), String>>,
     },
     HotReload {
-        bytecode: Vec<u8>,
+        bundle: RuntimeBundle,
         new_gen: u64,
+        #[cfg(feature = "spidermonkey")]
+        commit: mpsc::SyncSender<()>,
         reply: Sender<Result<u64, String>>,
     },
     ReadProviders {
@@ -368,8 +438,11 @@ pub struct LiveBridge {
     pub framework: String,
     pub session_id: String,
     pub process_id: String,
+    #[cfg(feature = "spidermonkey")]
+    pub engine_version: String,
 }
 
+#[cfg(not(feature = "spidermonkey"))]
 impl LiveBridge {
     fn sync_inspector_from_runtime(
         rt: &mut SceneRuntime,
@@ -419,8 +492,7 @@ impl LiveBridge {
                 {
                     let insp = inspector.lock().clone();
                     Self::sync_inspector_from_runtime(&mut rt, &insp, "gen-1");
-                    publish(&shared, rt.scene(), |g| {
-                        g.generation = 1;
+                    publish(&shared, rt.scene(), 1, |g| {
                         g.debug_ctrl = Some(debug.0.clone());
                     });
                 }
@@ -441,7 +513,7 @@ impl LiveBridge {
                             } else if matches!(fired, Ok(1..)) {
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                publish(&shared, rt.scene(), |g| {
+                                publish(&shared, rt.scene(), gen_num, |g| {
                                     g.js_dispatch_seq += 1;
                                 });
                                 let _ = wake_tx.try_send(());
@@ -475,7 +547,7 @@ impl LiveBridge {
                             {
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                publish(&shared, rt.scene(), |g| {
+                                publish(&shared, rt.scene(), gen_num, |g| {
                                     g.failed_dispatches += u64::from(res.is_err());
                                     g.time_dispatch(t0, t0_to_t1);
                                 });
@@ -515,7 +587,7 @@ impl LiveBridge {
                                 let payload = serde_json::to_vec(&ev).unwrap_or_else(|_| b"[]".to_vec());
                                 let res = rt.dispatch_host_events(&payload);
                                 let out = res.map(|()| {
-                                    publish(&shared, rt.scene(), |_| {});
+                                    publish(&shared, rt.scene(), gen_num, |_| {});
                                     let _ = wake_tx.try_send(());
                                     true
                                 });
@@ -554,7 +626,7 @@ impl LiveBridge {
                                 Ok(_) => {
                                     let after_ops = rt.scene().operations();
                                     let op_delta = after_ops.saturating_sub(before_ops);
-                                    publish(&shared, rt.scene(), |g| {
+                                    publish(&shared, rt.scene(), gen_num, |g| {
                                         g.time_dispatch(t0, t0_to_t1);
                                     });
                                     let _ = wake_tx.try_send(());
@@ -565,7 +637,7 @@ impl LiveBridge {
                             let _ = reply.send(out);
                         }
                         JsCmd::HotReload {
-                            bytecode,
+                            bundle: bytecode,
                             new_gen,
                             reply,
                         } => {
@@ -590,32 +662,13 @@ impl LiveBridge {
                             let insp = inspector.lock().clone();
                             Self::sync_inspector_from_runtime(&mut fresh, &insp, &format!("gen-{new_gen}"));
                             let next_debug = DebugLease::new(&fresh);
-                            let mut retired = None;
-                            publish(&shared, fresh.scene(), |g| {
-                                retired = Some((
-                                    std::mem::take(&mut g.bounds_by_node),
-                                    std::mem::take(&mut g.local_bounds_by_node),
-                                    std::mem::take(&mut g.transforms_by_node),
-                                    std::mem::take(&mut g.painted_bounds),
-                                    g.painted_scene.take(),
-                                ));
-                                g.focused_node = None;
-                                g.painted_focused = None;
-                                g.painted_scene_rev = 0;
-                                g.painted_generation = 0;
-                                g.last_timing_rev = 0;
-                                g.last_timing_dispatch = 0;
-                                g.last_paint_at = None;
-                                g.last_paint_gap_us = None;
-                                g.generation = new_gen;
+                            publish(&shared, fresh.scene(), new_gen, |g| {
                                 g.debug_ctrl = Some(next_debug.0.clone());
-                                g.pending_render_at = None;
                             });
                             let _ = wake_tx.try_send(());
                             debug = next_debug;
                             rt = fresh;
                             gen_num = new_gen;
-                            drop(retired);
                             let _ = reply.send(Ok(rt.scene().revision()));
                         }
                         JsCmd::ReadProviders { provider_id, reply } => {
@@ -639,7 +692,7 @@ impl LiveBridge {
                             if out.is_ok() {
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                publish(&shared, rt.scene(), |g| {
+                                publish(&shared, rt.scene(), gen_num, |g| {
                                     g.js_dispatch_seq += 1;
                                 });
                                 let _ = wake_tx.try_send(());
@@ -659,7 +712,7 @@ impl LiveBridge {
                             if out.is_ok() {
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                publish(&shared, rt.scene(), |g| {
+                                publish(&shared, rt.scene(), gen_num, |g| {
                                     g.js_dispatch_seq += 1;
                                 });
                                 let _ = wake_tx.try_send(());
@@ -696,7 +749,7 @@ impl LiveBridge {
                             if out.is_ok() {
                                 let insp = inspector.lock().clone();
                                 Self::sync_inspector_from_runtime(&mut rt, &insp, &format!("gen-{gen_num}"));
-                                publish(&shared, rt.scene(), |g| {
+                                publish(&shared, rt.scene(), gen_num, |g| {
                                     g.js_dispatch_seq += 1;
                                 });
                                 let _ = wake_tx.try_send(());
@@ -818,9 +871,22 @@ impl HostDriver for LiveBridge {
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+        // Wait for named hitboxes to catch up without blocking GPUI. Pointer
+        // input uses the visible snapshot. Neither may cross a generation.
         let (frame_before, rev_before, generation) = {
-            let g = self.shared.0.lock();
-            (g.frame_seq, g.scene.revision(), g.generation)
+            let (lock, painted) = &*self.shared;
+            let mut g = lock.lock();
+            let generation = g.generation;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while g.painted_input_scene(generation, req.target_id.is_some()).is_err() {
+                if g.generation != generation {
+                    return Err("stale input generation".into());
+                }
+                if painted.wait_until(&mut g, deadline).timed_out() {
+                    return Err("host.input timed out waiting for current layout".into());
+                }
+            }
+            (g.frame_seq, g.scene.revision(), generation)
         };
 
         let (reply_tx, reply_rx) = mpsc::channel();
@@ -1056,18 +1122,25 @@ impl HostDriver for LiveBridge {
     }
 
     fn trigger_hot_reload(&self) -> Result<u64, String> {
-        let bytecode = self.bundle_source.load_hbc()?;
+        let bundle = self.bundle_source.load_bundle()?;
         let (next_gen, frame_before) = {
             let g = self.shared.0.lock();
             (g.generation + 1, g.frame_seq)
         };
         let (reply_tx, reply_rx) = mpsc::channel();
+        #[cfg(feature = "spidermonkey")]
+        let (commit, prepared) = mpsc::sync_channel(0);
         self.js_tx
             .send(JsCmd::HotReload {
-                bytecode,
+                bundle,
                 new_gen: next_gen,
+                #[cfg(feature = "spidermonkey")]
+                commit,
                 reply: reply_tx,
             })?;
+        #[cfg(feature = "spidermonkey")]
+        let rev = sm_host::wait_for_reload(prepared, reply_rx, Duration::from_secs(10))?;
+        #[cfg(not(feature = "spidermonkey"))]
         let rev = reply_rx
             .recv_timeout(Duration::from_secs(10))
             .map_err(|_| "hot reload timed out".to_string())??;
@@ -1096,16 +1169,23 @@ impl HostDriver for LiveBridge {
             generation_id: format!("gen-{gen}"),
             process_instance_id: self.process_id.clone(),
             framework: self.framework.clone(),
+            #[cfg(feature = "spidermonkey")]
+            engine: cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+                engine_version: self.engine_version.clone(),
+                execution_mode: "native-gpui".into(),
+            },
+            #[cfg(not(feature = "spidermonkey"))]
             engine: cavetto_dev_runtime::EngineIdentity::Hermes {
                 hermes_engine_digest: ENGINE_DIGEST.to_string(),
                 bytecode_version: BYTECODE_VERSION.to_string(),
             },
             build_profile: self.profile.clone(),
-            scope_debug_supported: HermesBridge::debugger_is_supported(),
-            source_breakpoints_supported: HermesBridge::debugger_is_supported(),
+            scope_debug_supported: scope_debug_supported(),
+            source_breakpoints_supported: scope_debug_supported(),
         }
     }
 
+    #[cfg(not(feature = "spidermonkey"))]
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
         let (ctrl, generation) = {
             let state = self.shared.0.lock();
@@ -1182,8 +1262,9 @@ impl HostDriver for LiveBridge {
         Ok(None)
     }
 
+    #[cfg(not(feature = "spidermonkey"))]
     fn set_breakpoint(&self, file: &str, line: u32) -> Result<(), String> {
-        if !HermesBridge::debugger_is_supported() {
+        if !scope_debug_supported() {
             return Err("UNSUPPORTED_CAPABILITY: scope-debug feature not enabled".into());
         }
         let (tx, rx) = mpsc::channel();
@@ -1197,6 +1278,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "set_breakpoint timed out".to_string())?
     }
 
+    #[cfg(not(feature = "spidermonkey"))]
     fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
         let ctrl = self
             .shared
@@ -1206,6 +1288,16 @@ impl HostDriver for LiveBridge {
             .clone()
             .ok_or_else(|| "no active Hermes debug handle".to_string())?;
         ctrl.with(|raw| raw.resume(action))?
+    }
+
+    #[cfg(feature = "spidermonkey")]
+    fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+        Ok(None)
+    }
+
+    #[cfg(feature = "spidermonkey")]
+    fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: SpiderMonkey debugger is not attached".into())
     }
 
     fn host_telemetry(&self) -> Value {
@@ -1526,11 +1618,12 @@ impl HostDriver for LiveBridge {
 
     fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
         cavetto_dev_runtime::LiveHostCapabilities {
+            interactive: true,
             eval: true,
             source_reload: false,
             provider_edit: true,
             store_dispatch: true,
-            replay: true,
+            replay: !cfg!(feature = "spidermonkey"),
         }
     }
 
@@ -1550,6 +1643,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "eval_source_in_scene timed out".to_string())?
     }
 
+    #[cfg(not(feature = "spidermonkey"))]
     fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
         let ctrl = self
             .shared
@@ -1561,6 +1655,7 @@ impl HostDriver for LiveBridge {
         ctrl.with(|raw| raw.eval_in_frame(frame_index, expression))?
     }
 
+    #[cfg(not(feature = "spidermonkey"))]
     fn open_replay_target(
         &self,
         manifest: &Value,
@@ -2138,6 +2233,12 @@ fn execute_host_input_on_window(
             let cap = active_capture.borrow_mut().take().unwrap_or_default();
             dispatch_res?;
 
+            let mut js_replies = Vec::new();
+            if let Some((tx, generation, events)) = cap.batch {
+                let (reply, rx) = mpsc::channel();
+                tx.send(JsCmd::DispatchEvents { generation, events, reply: Some(reply) })?;
+                js_replies.push(rx);
+            }
             let focus_node_id = host_state.borrow().focused_node;
             Ok(HostDispatchResult {
                 resolved_point,
@@ -2145,7 +2246,7 @@ fn execute_host_input_on_window(
                 routed_public_id: cap.routed_public_id,
                 listener_invoked: cap.listener_invoked,
                 focus_node_id,
-                js_replies: cap.js_replies,
+                js_replies,
             })
         })();
         let _ = job.reply.send(result);
@@ -2184,15 +2285,8 @@ impl gpui::Render for RootHostView {
                     }
                 }
                 cap.listener_invoked = true;
-                let (r_tx, r_rx) = mpsc::channel();
-                if let Err(error) = tx.send(JsCmd::DispatchEvents {
-                    generation: render_gen,
-                    events: chain,
-                    reply: Some(r_tx.clone()),
-                }) {
-                    let _ = r_tx.send(Err(error));
-                }
-                cap.js_replies.push(r_rx);
+                let batch = cap.batch.get_or_insert_with(|| (tx.clone(), render_gen, Vec::new()));
+                batch.2.extend(chain);
             } else {
                 let _ = tx.send(JsCmd::DispatchEvents {
                     generation: render_gen,
@@ -2279,7 +2373,48 @@ impl gpui::Render for RootHostView {
     }
 }
 
+/// A successful startup must publish the Reader and working input targets.
+/// An empty GPUI window, a loaded Worker or a logical commit alone is insufficient.
+#[cfg(feature = "spidermonkey")]
+pub fn usable_reader(scene: &Scene, bounds: &BTreeMap<u64, BoundsRect>) -> bool {
+    ["reader", "article-title", "collect", "nav-board", "skin-switch"].iter().all(|name| {
+        scene.find_by_public_id(name).is_some_and(|id| {
+            bounds.get(&id).is_some_and(|b| b.width > 0.0 && b.height > 0.0)
+                && (matches!(*name, "reader" | "article-title") || scene.has_listener(id, "click"))
+        })
+    })
+}
+
+/// The event loop owns this guard. Closing the UI must stop the RPC listener
+/// and join the JS owner before the process tears down SpiderMonkey globals.
+/// UI and RPC queue clones may still exist during shutdown.
+#[must_use]
+pub struct HostLifetime {
+    queue: JsQueue,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    server: Option<std::thread::JoinHandle<()>>,
+    #[cfg(feature = "spidermonkey")]
+    owner: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for HostLifetime {
+    fn drop(&mut self) {
+        self.queue.close();
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(server) = self.server.take() {
+            let _ = server.join();
+        }
+        #[cfg(feature = "spidermonkey")]
+        if let Some(owner) = self.owner.take() {
+            let _ = owner.join();
+        }
+    }
+}
+
 pub struct HostRuntimeInit {
+    pub lifetime: HostLifetime,
     pub shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     pub js_tx: JsQueue,
     pub wake_rx: async_channel::Receiver<()>,
@@ -2297,14 +2432,25 @@ pub fn start_dev_host(
     ready_file: Option<PathBuf>,
 ) -> Result<HostRuntimeInit, String> {
     let _ = fs::create_dir_all(&data_dir);
-    let bytecode = bundle_source.load_hbc()?;
+    let bundle = bundle_source.load_bundle()?;
+    #[cfg(feature = "spidermonkey")]
+    let framework = match &bundle {
+        RuntimeBundle::Foundation(_) => "foundation".to_owned(),
+        RuntimeBundle::App(_) => framework,
+    };
 
     let store = Arc::new(
         SqliteEvidenceStore::open(data_dir.join("evidence.sqlite"), data_dir.join("artifacts"))
             .map_err(|e| format!("open SqliteEvidenceStore: {e}"))?,
     );
+    let grants_path = data_dir.join("grants.json");
+    #[cfg(feature = "spidermonkey")]
+    let grants_path = match &bundle_source {
+        BundleSource::Installed { session, .. } => session.grants_path(),
+        _ => grants_path,
+    };
     let perms = Arc::new(
-        DynamicPermissionEngine::new(Some(data_dir.join("grants.json")), Some(store.clone()))
+        DynamicPermissionEngine::new(Some(grants_path), Some(store.clone()))
             .map_err(|e| format!("init DynamicPermissionEngine: {e}"))?,
     );
     let net = Arc::new(
@@ -2335,10 +2481,12 @@ pub fn start_dev_host(
     let (wake_tx, wake_rx) = async_channel::bounded(1);
     let inspector_holder = Arc::new(Mutex::new(None));
 
-    let hold_debug = profile == "debug" && HermesBridge::debugger_is_supported();
+    #[cfg(feature = "spidermonkey")]
+    let (js_tx, engine_version, owner) = sm_host::spawn(bundle, data_dir.join("apps"), shared.clone(), wake_tx, inspector_holder.clone())?;
+    #[cfg(not(feature = "spidermonkey"))]
     let js_tx = LiveBridge::spawn_js_worker(
-        bytecode,
-        hold_debug,
+        bundle,
+        profile == "debug" && scope_debug_supported(),
         shared.clone(),
         wake_tx,
         inspector_holder.clone(),
@@ -2354,6 +2502,8 @@ pub fn start_dev_host(
         framework: framework.clone(),
         session_id,
         process_id,
+        #[cfg(feature = "spidermonkey")]
+        engine_version,
     });
 
     let rt_core = DevRuntimeCore::new(
@@ -2373,7 +2523,8 @@ pub fn start_dev_host(
                 "bundle": bundle_source.label(),
                 "os": std::env::consts::OS,
                 "arch": std::env::consts::ARCH,
-                "scope_debug_supported": HermesBridge::debugger_is_supported()
+                "engine": if cfg!(feature = "spidermonkey") { "spidermonkey" } else { "hermes" },
+                "scope_debug_supported": scope_debug_supported()
             }),
             "cavetto-dev-host host metadata",
         );
@@ -2381,7 +2532,8 @@ pub fn start_dev_host(
 
     let cert_path = data_dir.join("rd3-cert.pem");
     let rt_server = rt_core.clone();
-    std::thread::spawn(move || {
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let server = std::thread::spawn(move || {
         let tokio_rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -2420,18 +2572,27 @@ pub fn start_dev_host(
                     "pid": std::process::id(),
                     "os": std::env::consts::OS,
                     "arch": std::env::consts::ARCH,
-                    "scope_debug": HermesBridge::debugger_is_supported(),
+                    "engine": if cfg!(feature = "spidermonkey") { "spidermonkey" } else { "hermes" },
+                    "scope_debug": scope_debug_supported(),
                     "cert_pem": if use_tls { Some(cert_path) } else { None }
                 })
             );
             println!("{ready_line}");
             let _ = std::io::Write::flush(&mut std::io::stdout());
             eprintln!("{ready_line}");
-            std::future::pending::<()>().await;
+            let _ = shutdown.await;
         });
+        tokio_rt.shutdown_timeout(Duration::from_secs(2));
     });
 
     Ok(HostRuntimeInit {
+        lifetime: HostLifetime {
+            queue: js_tx.clone(),
+            stop: Some(stop),
+            server: Some(server),
+            #[cfg(feature = "spidermonkey")]
+            owner: Some(owner),
+        },
         shared,
         js_tx,
         wake_rx,
@@ -2439,7 +2600,7 @@ pub fn start_dev_host(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hermes"))]
 mod tests {
     use super::replay_target::HermesReplayTarget;
     use cavetto_dev_runtime::recording::{InputFamily, RecordingEntry, ReplayPolicy, ReplayTargetSession};
@@ -2494,6 +2655,30 @@ mod tests {
 #[cfg(test)]
 mod frame_tests {
     use super::*;
+
+    #[test]
+    fn publication_invalidates_old_layout_even_with_reused_revision() {
+        let shared = (Mutex::new(SharedHostState::default()), Condvar::new());
+        let scene = Scene::default();
+        publish(&shared, &scene, 1, |state| {
+            state.painted_scene = Some(scene.clone());
+            state.painted_generation = 1;
+            state.focused_node = Some(7);
+            state.frame_seq = 4;
+            state.time_dispatch(Instant::now(), 3);
+        });
+        publish(&shared, &scene, 1, |_| {});
+        assert!(shared.0.lock().painted_input_scene(1, true).is_ok());
+        publish(&shared, &Scene::default(), 2, |_| {});
+        let state = shared.0.lock();
+        assert_eq!(state.generation, 2);
+        assert_eq!(state.frame_seq, 4);
+        assert!(state.focused_node.is_none());
+        assert!(state.pending_render_at.is_none());
+        assert!(state.painted_input_scene(1, false).is_err());
+        assert!(state.painted_input_scene(2, false).is_err());
+        assert!(!state.has_frame(3, 2, 0));
+    }
 
     #[test]
     fn unpainted_generation_and_superseded_timings_cannot_pass() {

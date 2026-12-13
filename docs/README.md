@@ -6,6 +6,8 @@ Start with [AGENTS.md](../AGENTS.md) for project direction and [Development work
 
 [Cavetto 架构流程与迭代指南](ARCHITECTURE_MAP.zh-CN.md) · [PR #1–48 核查记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) — Mermaid flows and review snapshot (中文).
 
+For SpiderMonkey development start with [the Foundation workflow](product/features/FTR-ECO-003-article-save.md), [signed releases](product/features/FTR-ECO-004-signed-install.md) and [build and verification instructions](CORE_VERIFICATION.zh-CN.md).
+
 For the Linux application workflow start with [Desktop workspace](product/features/FTR-ECO-002-desktop-workspace.md), [Reading desk](product/features/FTR-ECO-001-reading-desk.md) and [Core package and execution behavior](../crates/cavetto-core/README.md). For local measurements see [Host responsiveness](RESPONSIVENESS_IMPLEMENTATION.md) and the [benchmark index](../benchmarks/README.md).
 
 ## Project Identity & Naming (Normative)
@@ -23,6 +25,8 @@ For the Linux application workflow start with [Desktop workspace](product/featur
 
 ## 2. Core Architecture & Contracts
 
+Proposed product baseline: [Cavetto Core Architecture (R9)](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md). These are review proposals, not implemented features or replacements for owning contracts.
+
 **Selected JS engine direction:** [SpiderMonkey runtime architecture](SPIDERMONKEY_RUNTIME_DESIGN.md), [migration/verification plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) and [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) (FTR-FRM-010). Hermes-specific references remain current-implementation or historical material until cutover; they do not define the future engine.
 
 | Document | Authority & Role |
@@ -32,11 +36,13 @@ For the Linux application workflow start with [Desktop workspace](product/featur
 | [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md) | Unified DevTools control plane integrating target/application lifecycle, UI, inspection, debugging, Motion, Test Control, Scenario, Trace, Evidence, Recording/Replay and Coverage |
 | [`BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md`](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) | Product direction for first-party foundation applications, reusable implementations, provider-exposed capabilities, and internal application composition |
 | [`APPLICATION_ECOSYSTEM_ARCHITECTURE.md`](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) | In-program application identity, dependencies, Feature/Model contracts, provider-owned Operations and Surfaces, resources, and composition |
+| [`APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md`](APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) | Proposed user-selected home App, provider widgets, ownership, recovery and acceptance |
 | [`APPLICATION_TASK_EVENT_DESIGN.md`](APPLICATION_TASK_EVENT_DESIGN.md) | Task state machine, cancellation, Domain Event delivery, race-free snapshot/cursor subscriptions, replay, and bounded backpressure |
 | [`PLATFORM_INTEGRATION_ARCHITECTURE.md`](PLATFORM_INTEGRATION_ARCHITECTURE.md) | Cross-platform Provider composition, OS/API resolution, Environment snapshots, bounded delivery, and integration with the existing Capability/Permission boundary |
 | [`PLATFORM_NATIVE_API_DESIGN.md`](PLATFORM_NATIVE_API_DESIGN.md) | Host-first Rust Capability Registry and Dynamic Permission Engine for OS, device, browser-host, and platform services |
 | [`NETWORK_GATEWAY_DESIGN.md`](NETWORK_GATEWAY_DESIGN.md) | Application HTTP/HTTPS egress boundary, URL scope, redirects, streaming, and cancellation |
 | [`PLATFORM_CAPABILITY_INVENTORY.md`](PLATFORM_CAPABILITY_INVENTORY.md) | Platform capability target matrix registered under the Capability Registry |
+| [`UI_BACKEND_ARCHITECTURE.md`](UI_BACKEND_ARCHITECTURE.md) | Accepted long-term UI backend reservation; portable semantics, delegated execution, capability/observation boundaries, deferred adoption gates (GPUI only today) |
 | [`FRAMEWORK_HOST_CONTRACT.md`](FRAMEWORK_HOST_CONTRACT.md) | Retained Scene element, property, layout, geometry, and event contract |
 | [`MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md`](MOTION_RUNTIME_AND_DEVTOOLS_DESIGN.md) | Application-source Motion API, build-integrated Motion IR/Program, Window Motion Domain, cross-component Transition Sessions, GPUI presentation, Agent test/debug/replay, and hard-case architecture constraints |
 | [`RENDERING_CAPABILITY_ROADMAP.md`](RENDERING_CAPABILITY_ROADMAP.md) | Candidate task roadmap for GPUI Host rendering primitives, compositor foundations, and visual effects |

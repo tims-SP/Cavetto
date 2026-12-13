@@ -1,5 +1,7 @@
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
+mod release;
+
 use base64::Engine as _;
 use clap::{Parser, Subcommand, ValueEnum};
 use sha2::{Digest, Sha256};
@@ -61,6 +63,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Manage signed Foundation packages locally.
+    Release {
+        #[command(subcommand)]
+        command: release::Command,
+    },
     Targets {
         #[arg(long)]
         prune: bool,
@@ -637,9 +644,15 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
             load_cached_lease_in(&lease_dir, &endpoint, &cli.principal)
         }
     });
+    // Module updates can fall back to a cold reload of isolated Web Workers.
+    // Keep ordinary inspection and input on the shorter RPC deadline.
+    let timeout_secs = match method {
+        "app.reload" | "app.update.reload" | "app.update.module" => 40,
+        _ => 15,
+    };
     let client = reqwest::blocking::Client::builder()
         .danger_accept_invalid_certs(true)
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(timeout_secs))
         .build()
         .map_err(|e| e.to_string())?;
     let body = json!({
@@ -795,6 +808,7 @@ fn main() {
 
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
+        Cmd::Release { command } => release::run(command),
         Cmd::Targets { prune } => {
             let live = discover_live_targets(*prune);
             Ok(json!({ "ok": true, "targets": live }))

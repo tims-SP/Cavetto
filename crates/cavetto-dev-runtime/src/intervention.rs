@@ -94,6 +94,7 @@ impl TargetCapabilityInventory {
         live: crate::LiveHostCapabilities,
     ) -> Self {
         let scope_debug_supported = target.scope_debug_supported;
+        let frame_eval = target.frame_eval_supported();
         Self {
             engine: target.engine,
             target_os: target_os.to_string(),
@@ -141,11 +142,11 @@ impl TargetCapabilityInventory {
                 },
                 CapabilitySupportEntry {
                     capability: "debugger_eval_in_frame".into(),
-                    supported: scope_debug_supported,
-                    notes: if scope_debug_supported {
+                    supported: frame_eval,
+                    notes: if frame_eval {
                         "L4 paused-frame evaluation locked to pause/generation/revision".into()
                     } else {
-                        "Requires scope-debug build".into()
+                        "Requires scope debugging and source breakpoints".into()
                     },
                 },
                 CapabilitySupportEntry {
