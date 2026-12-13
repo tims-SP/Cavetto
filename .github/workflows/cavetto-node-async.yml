@@ -52,7 +52,7 @@ jobs:
           name: node-async-${{ matrix.platform }}
           path: results/node-compat
   android:
-    name: Android x86_64 native transport build
+    name: Android x86_64 emulator native Core
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -77,14 +77,29 @@ jobs:
           export CXX_x86_64_linux_android="$bin/x86_64-linux-android35-clang++"
           export AR_x86_64_linux_android="$bin/llvm-ar"
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
-          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --no-run --target x86_64-linux-android 2>&1|tee results/node-compat/android-build.log
+          export CXXSTDLIB=c++_shared
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-lc++_shared"
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --no-run --target x86_64-linux-android --message-format=json > results/node-compat/android-build.jsonl
+          python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl > results/node-compat/android-exe.txt
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash tools/node-compat/run-android.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: node-async-android
           path: results/node-compat
   ios:
-    name: iOS simulator JITless build
+    name: iOS simulator JITless native Core
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -106,11 +121,22 @@ jobs:
           sys.path.insert(0,"tools/e2e")
           import ios_spidermonkey as ios
           d=pathlib.Path(os.environ["RUNNER_TEMP"])/"node-ios";d.mkdir()
-          with open("results/node-compat/ios-build.log","w") as log:
-              p=subprocess.run(["cargo","--config",ios.prepare(d),"test","--locked","--features","node-compat","--manifest-path","crates/cavetto-spidermonkey/Cargo.toml","--test","node_async","--no-run","--target","aarch64-apple-ios-sim"],env=ios.target_environment(os.environ),stdout=log,stderr=subprocess.STDOUT)
-          print(pathlib.Path("results/node-compat/ios-build.log").read_text()[-10000:])
+          with open("results/node-compat/ios-build.jsonl","w") as log:
+              p=subprocess.run(["cargo","--config",ios.prepare(d),"test","--locked","--features","node-compat","--manifest-path","crates/cavetto-spidermonkey/Cargo.toml","--test","node_async","--no-run","--target","aarch64-apple-ios-sim","--message-format=json"],env=ios.target_environment(os.environ),stdout=log)
           sys.exit(p.returncode)
           PY
+          python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl > results/node-compat/ios-exe.txt
+      - name: Run actual JITless Core in iOS simulator
+        run: |
+          set -o pipefail
+          exe="$(cat results/node-compat/ios-exe.txt)"
+          udid="$(xcrun simctl list devices booted -j | python -c 'import json,sys; print(next((d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPhone")), ""))')"
+          if [ -z "$udid" ]; then
+            udid="$(xcrun simctl list devices available -j | python -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPhone")))')"
+            xcrun simctl boot "$udid"
+          fi
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl spawn "$udid" "$exe" --nocapture | tee results/node-compat/ios-test.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

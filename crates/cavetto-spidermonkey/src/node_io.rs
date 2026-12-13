@@ -27,6 +27,7 @@ const MAX_SOCKETS: usize = 1200;
 const MAX_QUEUE: usize = 32;
 const MAX_QUEUED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_EXTERNAL: usize = 32 * 1024 * 1024;
+const MAX_EVENTS: usize = 32768;
 
 #[derive(Default)]
 pub struct Wake {
@@ -65,6 +66,7 @@ pub struct Metrics {
     pub write_copy: AtomicU64,
     pub events: AtomicU64,
     pub waits: AtomicU64,
+    pub event_overflow: AtomicBool,
 }
 impl Metrics {
     pub fn snapshot(&self) -> Value {
@@ -73,7 +75,7 @@ impl Metrics {
                 self.$k.load(Ordering::Relaxed)
             };
         }
-        json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits)})
+        json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"event_overflow":get!(event_overflow)})
     }
     pub fn reserve_external(&self, n: usize, len: usize) -> bool {
         let mut x = self.external_capacity.load(Ordering::Relaxed);
@@ -143,15 +145,22 @@ pub enum Event {
 }
 #[derive(Clone)]
 struct Emitter {
-    tx: mpsc::UnboundedSender<Event>,
+    tx: mpsc::Sender<Event>,
     wake: Arc<Wake>,
     metrics: Arc<Metrics>,
 }
 impl Emitter {
     fn send(&self, e: Event) {
-        if self.tx.send(e).is_ok() {
-            self.metrics.events.fetch_add(1, Ordering::Relaxed);
-            self.wake.notify();
+        match self.tx.try_send(e) {
+            Ok(()) => {
+                self.metrics.events.fetch_add(1, Ordering::Relaxed);
+                self.wake.notify();
+            }
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                self.metrics.event_overflow.store(true, Ordering::Release);
+                self.wake.notify();
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
         }
     }
 }
@@ -307,8 +316,12 @@ async fn run_socket(
                     }
                 }
             }
-            let mut data = vec![0; capacity];
             let reading = resume && !eof && upgrade.is_none();
+            let mut data = if reading {
+                vec![0; capacity]
+            } else {
+                Vec::new()
+            };
             let writing = !pending.is_empty() || flush_needed;
             tokio::select! {biased;
              cmd=commands.recv(),if pending.len()<MAX_QUEUE&&upgrade.is_none()=>match cmd{
@@ -346,7 +359,7 @@ pub struct NodeIo {
     pub wake: Arc<Wake>,
     pub metrics: Arc<Metrics>,
     emitter: Emitter,
-    rx: mpsc::UnboundedReceiver<Event>,
+    rx: mpsc::Receiver<Event>,
     sockets: HashMap<u64, Socket>,
     timers: HashMap<u64, Timer>,
     next: u64,
@@ -385,7 +398,7 @@ impl NodeIo {
         };
         let wake = Arc::new(Wake::default());
         let metrics = Arc::new(Metrics::default());
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(MAX_EVENTS);
         let emitter = Emitter {
             tx,
             wake: wake.clone(),
@@ -414,6 +427,9 @@ impl NodeIo {
             .filter(|s| !*s.cancel.borrow() && self.permissions.is_handle_active(&s.handle))
     }
     pub fn connect(&mut self, host: &str, port: u16, tls: Option<String>) -> Result<u64, String> {
+        if self.metrics.event_overflow.load(Ordering::Acquire) {
+            return Err("ENOBUFS: event queue exhausted".into());
+        }
         let ip = host
             .parse()
             .map_err(|_| "ENOTSUP: DNS provider not installed")?;
@@ -432,7 +448,9 @@ impl NodeIo {
         {
             return Err("EACCES: endpoint not granted".into());
         }
-        if self.sockets.len() >= MAX_SOCKETS {
+        if self.sockets.len() >= MAX_SOCKETS
+            || self.metrics.live.load(Ordering::Acquire) >= MAX_SOCKETS
+        {
             return Err("EMFILE: socket budget".into());
         }
         let (cancel, rx) = watch::channel(false);
@@ -542,7 +560,10 @@ impl NodeIo {
         s.tx.try_send(cmd).is_ok()
     }
     pub fn timer(&mut self, id: u64, ms: u64, repeat: bool) -> bool {
-        if self.timers.len() >= 16384 && !self.timers.contains_key(&id) {
+        if self.metrics.event_overflow.load(Ordering::Acquire)
+            || self.metrics.active_timers.load(Ordering::Acquire) >= 16384
+            || (self.timers.len() >= 16384 && !self.timers.contains_key(&id))
+        {
             return false;
         }
         self.clear_timer(id);
@@ -570,7 +591,21 @@ impl NodeIo {
             t.cancel.send_replace(true);
         }
     }
-    pub fn drain(&mut self) -> Value {
+    pub fn drain(&mut self) -> Result<Value, String> {
+        if self.metrics.event_overflow.load(Ordering::Acquire) {
+            // Completion delivery can no longer be guaranteed; fail closed.
+            for (_, s) in self.sockets.drain() {
+                s.cancel.send_replace(true);
+            }
+            for (_, t) in self.timers.drain() {
+                t.cancel.send_replace(true);
+            }
+            self.read_data.clear();
+            self.rx.close();
+            self.permissions
+                .teardown_generation(&self.ctx.generation_id);
+            return Err("ENOBUFS: event queue exhausted; generation I/O cancelled".into());
+        }
         let mut out = vec![];
         for _ in 0..8192 {
             let Ok(e) = self.rx.try_recv() else { break };
@@ -610,7 +645,10 @@ impl NodeIo {
                 }
             }
         }
-        out.into()
+        if !self.rx.is_empty() {
+            self.wake.notify();
+        }
+        Ok(out.into())
     }
     pub fn take_read(&mut self, id: u64, n: usize) -> Option<Vec<u8>> {
         if self.valid(id).is_none() {

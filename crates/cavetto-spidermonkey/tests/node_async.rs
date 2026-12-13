@@ -64,6 +64,8 @@ fn scoped_event_driven_transport_isolation() -> Result<(), String> {
         while !stopped.load(Ordering::Relaxed) {
             match l.accept() {
                 Ok((mut s, _)) => workers.push(thread::spawn(move || {
+                    // Windows can inherit the listener nonblocking mode.
+                    s.set_nonblocking(false).expect("blocking echo client");
                     let mut b = [0; 4096];
                     while let Ok(n) = s.read(&mut b) {
                         if n == 0 || s.write_all(&b[..n]).is_err() {
@@ -101,6 +103,7 @@ fn scoped_event_driven_transport_isolation() -> Result<(), String> {
         while oa.snapshot()["active_sockets"] != 0 && revoke.elapsed() < Duration::from_secs(5) {
             thread::sleep(Duration::from_millis(1));
         }
+        let revoke_ms = revoke.elapsed().as_secs_f64() * 1000.;
         assert_eq!(oa.snapshot()["active_sockets"], 0);
         assert_eq!(oa.snapshot()["permission_handles"], 0);
         core.message(b, &serde_json::json!({"value":"second"}))?;
@@ -122,7 +125,7 @@ fn scoped_event_driven_transport_isolation() -> Result<(), String> {
         println!(
             "node_async_isolation engine={} native_revoke_ms={:.3} metrics={}",
             core.engine_version(),
-            revoke.elapsed().as_secs_f64() * 1000.,
+            revoke_ms,
             ob.snapshot()
         );
         Ok(())

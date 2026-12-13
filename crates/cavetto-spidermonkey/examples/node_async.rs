@@ -97,7 +97,21 @@ fn main() -> Result<(), String> {
     }
     let result = final_result.ok_or("driver timeout")?;
     println!("result={result}");
-    println!("before_close={}", observer.snapshot());
+    let drain_start = Instant::now();
+    while (observer.snapshot()["active_sockets"] != 0
+        || observer.snapshot()["permission_handles"] != 0
+        || observer.snapshot()["active_timers"] != 0
+        || observer.snapshot()["queued_bytes"] != 0)
+        && drain_start.elapsed() < Duration::from_secs(5)
+    {
+        core.node_wait(target, Duration::from_millis(10))?;
+    }
+    let before_close = observer.snapshot();
+    println!(
+        "drain_ms={:.3} before_close={before_close}",
+        drain_start.elapsed().as_secs_f64() * 1000.
+    );
+
     core.close(target)?;
     let t = Instant::now();
     while (observer.snapshot()["active_sockets"].as_u64().unwrap_or(1) > 0
@@ -108,7 +122,12 @@ fn main() -> Result<(), String> {
     }
     let end = observer.snapshot();
     println!("after_close={end}");
-    if result["status"] != "PASS"
+    if before_close["active_sockets"] != 0
+        || before_close["active_timers"] != 0
+        || before_close["permission_handles"] != 0
+        || before_close["queued_bytes"] != 0
+        || end["event_overflow"] != false
+        || result["status"] != "PASS"
         || end["active_sockets"] != 0
         || end["active_timers"] != 0
         || end["permission_handles"] != 0

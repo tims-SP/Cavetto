@@ -88,7 +88,7 @@ impl NodeHost {
         Ok(match op {
             "env" => json!(self.config.env),
             "now" => json!(self.start.elapsed().as_secs_f64() * 1000.),
-            "poll" => self.io.drain(),
+            "poll" => self.io.drain()?,
             "connect" => {
                 let host = a[0].as_str().ok_or("host required")?;
                 let port = a[1]
