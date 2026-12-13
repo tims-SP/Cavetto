@@ -7,7 +7,11 @@ use cavetto_core::{
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use mozjs::rust::JSEngine;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Identity is assigned by the host. JS never supplies an instance or generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,14 +184,38 @@ impl Runtime {
         target: Target,
         data: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        let reply = self.turn(
-            target,
-            Input::Call {
-                name: c"__cavettoReceive",
-                argument: data.to_string(),
-            },
-        )?;
-        serde_json::from_str(&reply).map_err(|e| e.to_string())
+        let [result] = self.messages([(target, data)]);
+        result
+    }
+
+    /// Enqueue independent turns before waiting. A failed peer cannot prevent
+    /// another worker from running. Always drain every submitted turn so the
+    /// caller can safely handle errors or retire a target after this returns.
+    pub fn messages<const N: usize>(
+        &mut self,
+        inputs: [(Target, &serde_json::Value); N],
+    ) -> [Result<serde_json::Value, String>; N] {
+        let mut index = 0;
+        let pending = inputs.map(|(target, data)| {
+            let duplicate = inputs[..index].iter().any(|(other, _)| *other == target);
+            index += 1;
+            if duplicate {
+                return Err("duplicate target in one turn".to_string());
+            }
+            let start = self.send(
+                target,
+                Input::Call {
+                    name: c"__cavettoReceive",
+                    argument: data.to_string(),
+                },
+            )?;
+            Ok((target, start))
+        });
+        pending.map(|pending| {
+            let (target, start) = pending?;
+            let reply = self.receive(target, start)?;
+            serde_json::from_str(&reply).map_err(|e| e.to_string())
+        })
     }
 
     /// Only an authorized Dev Runtime may admit code into this live target.
@@ -219,6 +247,11 @@ impl Runtime {
     }
 
     fn turn(&mut self, target: Target, payload: Input) -> Result<String, String> {
+        let start = self.send(target, payload)?;
+        self.receive(target, start)
+    }
+
+    fn send(&mut self, target: Target, payload: Input) -> Result<Instant, String> {
         let app = self
             .instances
             .get_mut(&target.instance)
@@ -229,7 +262,19 @@ impl Runtime {
             .worker
             .as_ref()
             .ok_or("failed application requires reload")?;
-        match worker.dispatch(std::mem::take(&mut app.scene), payload) {
+        let result = worker.send(std::mem::take(&mut app.scene), payload);
+        if result.is_err() {
+            app.generation.retire();
+            app.worker.take();
+        }
+        result
+    }
+
+    fn receive(&mut self, target: Target, start: Instant) -> Result<String, String> {
+        // Private send/receive pairs run under the same exclusive Runtime borrow.
+        let app = self.instances.get_mut(&target.instance).unwrap();
+        let worker = app.worker.as_ref().unwrap();
+        match worker.receive(start) {
             Ok(completed) => {
                 app.scene = completed.scene;
                 completed.value

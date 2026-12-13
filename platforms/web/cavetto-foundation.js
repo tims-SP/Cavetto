@@ -285,13 +285,21 @@ export async function foundation(boot, open, wake) {
   }
   async function publish() {
     observe();
+    let provider;
     if (active === 2) {
       const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
-      await state(2, {items});
+      provider = {items};
     } else if (active === 3) {
-      await state(3, {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend});
+      provider = {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend};
     }
-    await state(0, {rail, selected:["", "reader", "board", "files"][active], status});
+    const shell = state(0, {rail, selected:["", "reader", "board", "files"][active], status});
+    if (provider) {
+      // Each dispatch owns its Worker mailbox until the reply arrives, even
+      // if a sibling failed. Never publish a partial group of Scene updates.
+      const results = await Promise.allSettled([state(active, provider), shell]);
+      const failure = results.find(result => result.status === "rejected");
+      if (failure) throw failure.reason;
+    } else await shell;
     const surfaces = changes.map(batches => batches.splice(0));
     return {batches:[{active, surfaces}], revision:++revision, engine:vms[0].initial.engine,
       nodes:vms[0].nodes + vms[active].nodes - 1, instances:vms.length, storage:library.backend};

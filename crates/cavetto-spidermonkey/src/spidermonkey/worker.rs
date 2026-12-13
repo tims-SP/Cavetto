@@ -10,7 +10,7 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 type Reply = Result<Completed, String>;
@@ -46,7 +46,7 @@ impl Worker {
                     unhandled: Cell::new(0),
                 };
                 if let Err(e) = run(engine, &state, bundle, |scene| {
-                    replies.send(Ok(scene)).map_err(|_| "Core closed")?;
+                    replies.send(Ok(scene)).map_err(|_| "runtime closed")?;
                     Ok(commands.recv().ok())
                 }) {
                     let _ = replies.send(Err(e));
@@ -60,21 +60,25 @@ impl Worker {
             budget,
             thread: Some(thread),
         };
-        let scene = worker.receive()?;
+        let scene = worker.receive(Instant::now())?;
         Ok((worker, scene.scene))
     }
 
-    pub(crate) fn dispatch(&self, scene: Scene, payload: Input) -> Reply {
+    pub(crate) fn send(&self, scene: Scene, payload: Input) -> Result<Instant, String> {
+        let start = Instant::now();
         self.commands
             .as_ref()
             .unwrap()
             .send((scene, payload))
             .map_err(|_| "JS worker closed")?;
-        self.receive()
+        Ok(start)
     }
 
-    fn receive(&self) -> Reply {
-        match self.replies.recv_timeout(self.budget) {
+    pub(crate) fn receive(&self, start: Instant) -> Reply {
+        match self
+            .replies
+            .recv_timeout(self.budget.saturating_sub(start.elapsed()))
+        {
             Ok(result) => result,
             Err(RecvTimeoutError::Disconnected) => Err("SpiderMonkey worker exited".into()),
             Err(RecvTimeoutError::Timeout) => {

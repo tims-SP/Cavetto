@@ -305,7 +305,7 @@ impl Workspace {
     }
 
     fn publish(&mut self, core: &mut Runtime) -> Result<(), String> {
-        if self.active == BOARD {
+        let provider = if self.active == BOARD {
             let items: Vec<_> = self
                 .board
                 .iter()
@@ -318,26 +318,33 @@ impl Workspace {
                     json!({"id":id,"title":title})
                 })
                 .collect();
-            self.update(core, BOARD, json!({"items":items}))?;
+            Some(json!({"items":items}))
         } else if self.active == FILES {
             let files = storage::files(&self.root).map_err(|e| e.to_string())?;
-            self.update(
-                core,
-                FILES,
-                json!({
-                    "files":files, "picker":self.picker.as_ref().map(|p|&self.articles[p.article].title),
-                    "receipt":self.receipt, "task":self.snapshot
-                }),
-            )?;
+            Some(json!({
+                "files":files, "picker":self.picker.as_ref().map(|p|&self.articles[p.article].title),
+                "receipt":self.receipt, "task":self.snapshot
+            }))
+        } else {
+            None
+        };
+        let shell = json!({
+            "selected":(["","reader","board","files"][self.active]),
+            "rail":self.preferences.rail,"status":self.status
+        });
+        if let Some(provider) = provider {
+            let [content, chrome] = core.messages([
+                (
+                    self.targets[self.active],
+                    &json!({"type":"state","value":provider}),
+                ),
+                (self.shell(), &json!({"type":"state","value":shell})),
+            ]);
+            content?;
+            chrome?;
+        } else {
+            self.update(core, SHELL, shell)?;
         }
-        self.update(
-            core,
-            SHELL,
-            json!({
-                "selected":(["","reader","board","files"][self.active]),
-                "rail":self.preferences.rail,"status":self.status
-            }),
-        )?;
         self.scene = core.scene(self.shell())?.mount_surfaces(
             &[(
                 "app-surface",

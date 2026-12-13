@@ -33,7 +33,14 @@ for (const attempt of [
     try { attempt(); } catch (e) { denied = e instanceof EvalError; }
     if (!denied) throw Error("dynamic string compilation was not denied");
 }
-globalThis.__cavettoReceive = () => JSON.stringify(__cavettoCapabilityCall("os.health","probe"));
+globalThis.__cavettoReceive = request => {
+    if (request === "time") return JSON.stringify(Date.now());
+    if (request === "wait") {
+        while (__cavettoCapabilityCall("os.health","probe").status !== "denied") {}
+        return JSON.stringify(Date.now());
+    }
+    return JSON.stringify(__cavettoCapabilityCall("os.health","probe"));
+};
 const allowed = __cavettoCapabilityCall("os.health", "probe", { caller: "other-app" });
 if (__cavettoCapabilityCall("file.picker", "pick", { picked_path: "/tmp" }).status !== "denied")
     throw Error("unauthorized capability");
@@ -98,7 +105,24 @@ fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String
     assert!(gateway
         .invoke(peer.generation(), "os.health", "probe", &json!({}))
         .is_err());
-    gateway.revoke(first.generation(), "os.health")?;
+    // Prove peer progress while the other VM spins and a native resource
+    // is being revoked. Only the host can withdraw the capability.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    gateway.own_handle(first.generation(), "os.health", "probe", listener)?;
+    std::thread::scope(|scope| -> Result<(), String> {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            gateway.revoke(first.generation(), "os.health").unwrap();
+        });
+        let [busy, other] = core.messages([(a, &json!("wait")), (b, &json!("time"))]);
+        let finished = busy?.as_u64().unwrap();
+        let peer_time = other?.as_u64().unwrap();
+        assert!(peer_time <= finished);
+        Ok(())
+    })?;
+    assert!(first.is_live());
+    assert!(std::net::TcpListener::bind(address).is_ok());
     assert_eq!(core.message(a, &json!(null))?["status"], "denied");
     assert!(core.reload(a, bundle("b", APP), deny).is_err());
     assert!(core
