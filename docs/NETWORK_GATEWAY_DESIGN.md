@@ -231,3 +231,9 @@ Before declaring the Gateway complete:
 10. Verify sensitive-data redaction and that diagnostic logging does not persist body contents by default.
 
 Passing a shared TypeScript compile test is not sufficient. Each target needs evidence for its actual host implementation and security behavior.
+
+### Native HTTP implementation on #53
+
+The native gateway uses the permission engine's generation-scoped cancellation channel, registered before grant evaluation. At most 32 HTTP requests per engine are in flight. Revocation, grant replacement, lifecycle suspension and generation teardown drop the corresponding senders. A single lazily started Tokio reactor per gateway selects cancellation against the request deadline and transport. Completion must still remove a live ticket before returning data. The synchronous caller waits outside JS. A cancelled OS resolver may finish independently. A request already received by a server cannot be undone.
+
+The caller cannot enable loopback by JSON. Authorize each host before DNS, check all returned IPs including mapped IPv4 and pin them for direct transport. This implementation has no implicit proxy path. Only GET and HEAD follow redirects, dropping caller headers on origin changes. Do not deliver application credentials via URL userinfo. The 8 MiB body bound applies independently to request and response. Browser Fetch and the experimental Node client retain separate verification scopes.

@@ -35,6 +35,69 @@ mod tests {
     }
 
     #[test]
+    fn network_revocation_interrupts_a_live_read_and_rejects_reentry() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let c = ctx();
+        let permissions = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let mut gateway = NetworkGateway::new(permissions.clone(), None).unwrap();
+        let spec: HttpRequestSpec = serde_json::from_value(json!({
+            "url":format!("http://{}/resource",listener.local_addr().unwrap()),
+            "method":"GET", "allow_loopback_for_test":true, "max_bytes":3
+        })).unwrap();
+        let grant = || permissions.grant(&c, CAP_NET_HTTP, GrantScope::HostLocked {
+            hosts: vec!["127.0.0.1".into()],
+        }).unwrap();
+        grant();
+        // A client-provided flag cannot relax the address policy.
+        assert!(gateway.execute(&c, spec.clone()).unwrap_err().contains("restricted"));
+        gateway.test_loopback = true;
+        let exchange = |response: &[u8], interrupt: &dyn Fn()| {
+            std::thread::scope(|scope| {
+                let request = scope.spawn(|| gateway.execute(&c, spec.clone()));
+                let until = std::time::Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    if let Ok((stream, _)) = listener.accept() { break stream; }
+                    assert!(std::time::Instant::now() < until && !request.is_finished());
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    headers.push(byte[0]);
+                }
+                stream.write_all(response).unwrap();
+                interrupt();
+                let result = request.join().unwrap();
+                assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+                result
+            })
+        };
+        let complete = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+        let open = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nh";
+        let reply = exchange(complete, &|| {}).unwrap();
+        assert_eq!(reply.body, "hel");
+        assert!(reply.truncated);
+        let revoked = exchange(open, &|| {
+            permissions.deny_or_revoke(&c, CAP_NET_HTTP, true, "withdrawn").unwrap();
+        });
+        assert_eq!(revoked.unwrap_err(), "network request cancelled");
+        assert!(gateway.execute(&c, spec.clone()).unwrap_err().contains("denied"));
+        grant();
+        let retired = exchange(open, &|| {
+            assert_eq!(permissions.teardown_generation(&c.generation_id), 1);
+        });
+        assert_eq!(retired.unwrap_err(), "network request cancelled");
+        assert_eq!(permissions.teardown_generation(&c.generation_id), 0);
+    }
+
+    #[test]
     fn default_deny_prompt_persistence_revoke_and_lifecycle_cleanup() {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(
@@ -110,7 +173,6 @@ mod tests {
                 timeout_ms: 1000,
                 max_bytes: 1024,
                 max_redirects: 2,
-                allow_loopback_for_test: false,
             },
         );
         assert!(ssrf.is_err());

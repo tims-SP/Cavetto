@@ -1873,7 +1873,12 @@ impl DevRuntimeCore {
                 Ok((format!("invoked '{cap_id}'"), out, vec![]))
             }
             "capability.network.request" => {
-                let s = self.session.lock().clone();
+                let s = {
+                    let session = self.session.lock();
+                    session.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    session.clone()
+                };
                 let spec: HttpRequestSpec = serde_json::from_value(p.clone())
                     .map_err(|e| ("INVALID_ARGUMENT", e.to_string(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));

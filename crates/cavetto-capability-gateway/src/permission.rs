@@ -108,6 +108,8 @@ struct EngineInner {
     session_grants: BTreeMap<String, StoredGrant>,
     pending_prompts: VecDeque<PendingPrompt>,
     active_handles: BTreeMap<String, ResourceHandleEntry>,
+    // Dropping the sender wakes the native reactor even when JS is paused.
+    requests: BTreeMap<uuid::Uuid, (String, String, tokio::sync::oneshot::Sender<()>)>,
     lifecycle_phase: AppLifecyclePhase,
     grant_store_path: Option<PathBuf>,
     audit_seq: u64,
@@ -141,6 +143,7 @@ impl DynamicPermissionEngine {
                 session_grants: BTreeMap::new(),
                 pending_prompts: VecDeque::new(),
                 active_handles: BTreeMap::new(),
+                requests: BTreeMap::new(),
                 lifecycle_phase: AppLifecyclePhase::Active,
                 grant_store_path,
                 audit_seq: 0,
@@ -484,6 +487,8 @@ impl DynamicPermissionEngine {
                     g.session_grants.remove(capability_id);
                 }
             }
+            // A replacement grant can narrow scope while an old hop is in flight.
+            g.requests.retain(|_, (cap, _, _)| cap != capability_id);
             g.audit_seq += 1;
             g.audit_seq
         };
@@ -555,6 +560,7 @@ impl DynamicPermissionEngine {
                     dropped.push(handle.handle_id.clone());
                 }
             }
+            g.requests.retain(|_, (cap, _, _)| cap != capability_id);
             Self::persist_grants(&g, true)?;
             g.audit_seq += 1;
             (dropped, g.audit_seq)
@@ -569,6 +575,26 @@ impl DynamicPermissionEngine {
             seq,
         );
         Ok(())
+    }
+
+    /// Register before evaluating a grant. Revocation between admission
+    /// and the first poll therefore also cancels the request (#52).
+    pub(crate) fn begin_request(
+        &self, capability: &str, generation: &str,
+    ) -> Result<(Uuid, tokio::sync::oneshot::Receiver<()>), String> {
+        let mut g = self.inner.lock();
+        if g.lifecycle_phase != AppLifecyclePhase::Active || g.requests.len() >= 32 {
+            return Err("inactive application or request budget exhausted".into());
+        }
+        let id = Uuid::new_v4();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        g.requests.insert(id, (capability.into(), generation.into(), tx));
+        Ok((id, rx))
+    }
+
+    /// Serialize completion against withdrawal. A late result cannot win.
+    pub(crate) fn finish_request(&self, id: Uuid) -> bool {
+        self.inner.lock().requests.remove(&id).is_some()
     }
 
     pub fn register_handle(
@@ -616,7 +642,8 @@ impl DynamicPermissionEngine {
         let mut g = self.inner.lock();
         g.lifecycle_phase = phase;
         if phase != AppLifecyclePhase::Active {
-            let mut deactivated = 0;
+            let mut deactivated = g.requests.len();
+            g.requests.clear();
             for h in g.active_handles.values_mut() {
                 if h.active {
                     h.active = false;
@@ -631,10 +658,11 @@ impl DynamicPermissionEngine {
     /// Drops all resource handles bound to an ended `App Generation` (on hot reload/restart).
     pub fn teardown_generation(&self, generation_id: &str) -> usize {
         let mut g = self.inner.lock();
-        let before = g.active_handles.len();
+        let before = g.active_handles.len() + g.requests.len();
+        g.requests.retain(|_, (_, generation, _)| generation != generation_id);
         g.active_handles.retain(|_, h| h.generation_id != generation_id);
         g.pending_prompts.retain(|p| p.generation_id != generation_id);
-        before - g.active_handles.len()
+        before - g.active_handles.len() - g.requests.len()
     }
 
     /// Synchronizes an OS/browser authorization observation from `OsPermissionProvider`
