@@ -2,6 +2,7 @@
 //! runs here. A stalled callback cannot hold another application's queue.
 use crate::{Core, Subject};
 use cavetto_capability_gateway::AppGateway;
+pub use cavetto_capability_gateway::{HttpRequestSpec, HttpResponseData};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -27,7 +28,7 @@ impl Execution {
     }
 
     /// Manifest declarations constrain admission, they never grant permission.
-    pub fn invoke(&self, capability: &str, action: &str, args: &Value) -> Result<Value, String> {
+    fn check_declaration(&self, capability: &str) -> Result<(), String> {
         if !self.is_live() {
             return Err("retired generation".into());
         }
@@ -38,6 +39,17 @@ impl Execution {
         {
             return Err("capability not declared by this release".into());
         }
+        Ok(())
+    }
+
+    pub fn request_http(&self, request: HttpRequestSpec) -> Result<HttpResponseData, String> {
+        self.check_declaration(cavetto_capability_gateway::CAP_NET_HTTP)?;
+        self.gateway
+            .request_http(self.subject.generation(), request)
+    }
+
+    pub fn invoke(&self, capability: &str, action: &str, args: &Value) -> Result<Value, String> {
+        self.check_declaration(capability)?;
         self.gateway
             .invoke(self.subject.generation(), capability, action, args)
     }

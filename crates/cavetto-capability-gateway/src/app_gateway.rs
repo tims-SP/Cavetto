@@ -161,15 +161,18 @@ impl AppGateway {
         if args.get("picked_path").is_some() {
             return Err("app cannot provide an OS picker result".into());
         }
-        if capability == crate::CAP_NET_HTTP {
-            if action != "request" {
-                return Err("invalid network operation".into());
-            }
-            let spec = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
-            let reply = self.network.execute_guarded(&self.ctx, spec, _state)?;
-            return serde_json::to_value(reply).map_err(|e| e.to_string());
-        }
         self.backend.invoke(&self.ctx, capability, action, args)
+    }
+
+    /// Typed transport entry point so a storage-only headless application
+    /// need not link the HTTP client through generic platform dispatch.
+    pub fn request_http(
+        &self,
+        generation: &str,
+        spec: crate::HttpRequestSpec,
+    ) -> Result<crate::HttpResponseData, String> {
+        let admission = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        self.network.execute_guarded(&self.ctx, spec, admission)
     }
 
     /// Confirm a single Host-supplied selection. This does not open a file
@@ -345,11 +348,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
         let invoke = |generation| {
-            gateway.invoke(
+            gateway.request_http(
                 generation,
-                CAP_NET_HTTP,
-                "request",
-                &serde_json::json!({"method":"GET","url":"http://127.0.0.1/"}),
+                serde_json::from_value(
+                    serde_json::json!({"method":"GET","url":"http://127.0.0.1/"}),
+                )
+                .unwrap(),
             )
         };
         assert!(gateway
