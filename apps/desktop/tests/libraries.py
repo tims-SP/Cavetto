@@ -109,6 +109,19 @@ def drive(binary, root):
                 )
                 time.sleep(0.3)
 
+            if tab == "books":
+                # Book import runs after the shell is mapped, including on
+                # restart. Save note is in a fixed position, unlike the
+                # excerpt button which moves when a highlight is restored.
+                def book_controls():
+                    pixels = subprocess.check_output([
+                        "import", "-window", window, "-crop", "78x22+734+216",
+                        "+repage", "-depth", "8", "gray:-",
+                    ], timeout=5)
+                    return len(pixels) == 78 * 22 and max(pixels) - min(pixels) > 80
+
+                wait_for(book_controls, "book controls were not painted")
+
             yield click, window
 
     def snapshot(file):
