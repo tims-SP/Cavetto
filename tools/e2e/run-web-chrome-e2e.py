@@ -509,6 +509,9 @@ def verify_single_target(
                     str(m.get("summary", {}).get("module_id", "")).startswith("redux:")
                     for m in insp_redux.get("inspectorModules", [])
                 ), f"Expected redux inspector module in /bridge/preview-inspector: {insp_redux}"
+                assert insp_redux["generationId"] != insp_info["generationId"]
+                assert all(m["summary"]["generation_id"] == insp_redux["generationId"]
+                           for m in insp_redux["inspectorModules"])
                 assert len(insp_redux.get("interventions", [])) >= 1
                 assert len(insp_redux.get("recordings", [])) >= 1
                 assert len(insp_redux.get("coverage", [])) >= 1

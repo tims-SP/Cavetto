@@ -303,7 +303,7 @@ function hasPendingTelemetry() {
     Boolean(pendingDebuggerPause) ||
     pendingDebuggerCleared ||
     dirtyBrowserReports ||
-    (needSceneReset && bridgeBatchQueue.length > 0) ||
+    (!needSceneReset && Object.keys(window.__CAVETTO_PENDING_INSPECTOR__).length > 0) ||
     latestFrameSeq !== lastSentFrameSeq
   );
 }
@@ -352,8 +352,11 @@ async function doPushTelemetryOnce() {
   latestBrowserReports.crossOriginIsolated = Boolean(window.crossOriginIsolated);
   latestBrowserReports.engine = bridgeEngine;
 
-  const insp = window.__CAVETTO_PENDING_INSPECTOR__ || {};
-  window.__CAVETTO_PENDING_INSPECTOR__ = {};
+  // Redux publishes during store construction, before the first Scene.
+  // A timer or unrelated frame can flush between these two Worker messages.
+  // Deliver the new snapshot with resetScene, never to the retiring generation.
+  const insp = needSceneReset ? {} : window.__CAVETTO_PENDING_INSPECTOR__;
+  if (!needSceneReset) window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
 
   await fetch("/bridge/telemetry", {
     method: "POST",
@@ -1010,6 +1013,7 @@ function bootWorker(initialHbcUrl) {
 
       if (msg.type === "reset_scene") {
         needSceneReset = true;
+        window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
         bridgeBatchQueue = [];
         try {
           cavetto_web_reset_scene();

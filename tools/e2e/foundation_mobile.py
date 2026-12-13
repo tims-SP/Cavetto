@@ -72,7 +72,16 @@ def fresh_iphone():
         subprocess.check_call([*tool, "bootstatus", device, "-b"], timeout=420)
         # First boot migrates the data volume. Start the measured launches
         # from a subsequent boot of this private device, before installation.
-        subprocess.check_call([*tool, "shutdown", device], timeout=120)
+        try:
+            subprocess.check_call([*tool, "shutdown", device], timeout=120)
+        except subprocess.TimeoutExpired:
+            # simctl can time out after CoreSimulator finished the transition.
+            # Only this private device in its original runtime may satisfy it.
+            after = json.loads(subprocess.check_output([*tool, "list", "devices", "-j"], timeout=30))
+            if not any(d.get("udid", "").lower() == normalized and d.get("state") == "Shutdown"
+                       for d in after["devices"].get(runtime, [])):
+                raise
+            print("Confirmed simulator shutdown after simctl timeout", flush=True)
         subprocess.check_call([*tool, "bootstatus", device, "-b"], timeout=420)
         yield device
     finally:

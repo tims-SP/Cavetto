@@ -807,3 +807,5 @@ Reuse existing Evidence Collector, Inspector, Motion, Debug Providers, Test Run 
 #### Web reload publication
 
 The Web bridge stages Inspector values received after the replacement Worker's Scene reset. Only the matching successful reload acknowledgement publishes those values under the new generation. A failed preparation or command timeout discards them. The session still retires old Inspector handles, hooks and permissions. The regression is covered by the bridge binary test and the Redux Web workflow (job 151250053449 originally returned gen-2 with an empty module catalog).
+
+Browser boot may publish Redux state before the first Scene batch. An intervening telemetry flush must retain that state until it can travel with the Scene reset. Clear previous pending updates on the Worker reset and on successful consumption. The Chrome test verifies the generation on each returned module as well as the presence of Redux after SDK reload.
