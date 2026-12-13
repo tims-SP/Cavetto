@@ -3,6 +3,26 @@ use super::Scene;
 use std::sync::Arc;
 
 impl Scene {
+    pub fn mounted_motion(&self) -> &std::collections::BTreeMap<u16, Scene> {
+        &self.data.mounted_motion
+    }
+
+    /// Public query selectors stay unchanged. Motion resolves private element
+    /// IDs in the same host-assigned namespace as their input targets.
+    pub fn motion_element_id(&self, id: u64, node: &super::SceneNode) -> String {
+        let namespace = (id >> 32) as u16;
+        let scoped =
+            id >> 32 == u64::from(namespace) && self.data.mounted_motion.contains_key(&namespace);
+        let local = if scoped { id & u64::from(u32::MAX) } else { id };
+        let name = super::contract::extract_public_id(&node.attrs)
+            .unwrap_or_else(|| format!("node-{local}"));
+        if scoped {
+            format!("@surface/{namespace}/{name}")
+        } else {
+            name
+        }
+    }
+
     /// Local node numbers are u32 in this composition. The host assigns the
     /// high bits, retaining exact JS integer representation across the bridge.
     /// The slot is a leaf owned by the shell. Only mounted nodes are published.
@@ -27,9 +47,12 @@ impl Scene {
             if namespace == 0 || !namespaces.insert(namespace) {
                 return Err("invalid or repeated surface namespace".into());
             }
-            if provider.motion_seq() != 0 {
-                return Err("provider motion tracks require scoped track IDs".into());
+            if provider.data.requires_root_motion || !provider.data.mounted_motion.is_empty() {
+                return Err("unsupported root motion in provider".into());
             }
+            // Keep the private bounded log by reference. The Host consumes
+            // its own cursor, even when intermediate publications coalesce.
+            result.mounted_motion.insert(namespace, provider.clone());
             let slot = self.find_by_public_id(slot).ok_or("missing surface slot")?;
             let root = provider.root_id().ok_or("missing provider root")?;
             let prefix = u64::from(namespace) << 32;

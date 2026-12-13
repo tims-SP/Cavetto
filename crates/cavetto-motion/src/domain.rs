@@ -695,6 +695,18 @@ impl MotionDomain {
         }
     }
 
+    /// A mounted provider owns only local tracks and identities. No shared
+    /// transition, environment policy or group crosses this boundary.
+    pub fn retire_surface(&mut self, namespace: u16) {
+        let prefix = format!("@surface/{namespace}/");
+        self.identities.retain(|id, _| !id.starts_with(&prefix));
+        self.layout_snapshots.retain(|id, _| !id.starts_with(&prefix));
+        self.tracks.retain(|id, _| !id.starts_with(&prefix));
+        self.resolved_channels.retain(|(id, _), _| !id.starts_with(&prefix));
+        self.capability_reports.retain(|id, _| !id.starts_with(&prefix));
+        self.diagnostics.retain(|d| !d.element_id.starts_with(&prefix));
+    }
+
     /// H17: Virtualized list / recycle eviction safely cancels dependent tracks/sessions
     pub fn evict_virtualized_element(&mut self, element_id: &str, reason: &str) {
         self.evict_motion(Some(element_id), reason);

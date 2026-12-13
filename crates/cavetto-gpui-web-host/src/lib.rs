@@ -192,9 +192,16 @@ mod wasm_host {
                 rt.surfaces.borrow_mut().commit(&mut sc, &batch)
                     .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch error: {e}")))?;
                 let mut hs = rt.host_state.borrow_mut();
+                let removed: Vec<_> = hs.element_id_by_node.keys().copied()
+                    .filter(|id| sc.node(*id).is_none()).collect();
+                for id in removed {
+                    if let Some(eid) = hs.element_id_by_node.remove(&id) {
+                        hs.motion_domain.evict_virtualized_element(&eid, "node removed from scene");
+                    }
+                }
+                hs.node_id_by_element.clear();
                 for (&nid, node) in sc.nodes() {
-                    let eid = cavetto_scene_mutation::contract::extract_public_id(&node.attrs)
-                        .unwrap_or_else(|| format!("node-{nid}"));
+                    let eid = sc.motion_element_id(nid, node);
                     hs.element_id_by_node.insert(nid, eid.clone());
                     hs.node_id_by_element.insert(eid, nid);
                 }

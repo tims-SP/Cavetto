@@ -439,8 +439,9 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert title == titles[0] and first_page
         indicator("reader")
         if args.motion or args.motion_only:
-            from foundation_motion import navigation as check_motion
+            from foundation_motion import navigation as check_motion, reader_progress
             navigation = check_motion(cli, click, query, until, capture, out)
+            navigation["reader_progress"] = reader_progress(cli, click, query, until, len(titles))
             indicator("reader")
             assert node("article-title")["name"] == title
             if args.motion_only:
