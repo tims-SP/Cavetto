@@ -128,44 +128,50 @@ fn main() -> Result<(), String> {
     }
     let result = final_result.ok_or("driver timeout")?;
     println!("result={result}");
+    let active = |m: &serde_json::Value| {
+        [
+            "active_sockets",
+            "active_timers",
+            "active_tasks",
+            "active_files",
+            "permission_handles",
+            "queued_bytes",
+        ]
+        .iter()
+        .any(|k| m[*k] != 0)
+    };
     let drain_start = Instant::now();
-    while (observer.snapshot()["active_sockets"] != 0
-        || observer.snapshot()["permission_handles"] != 0
-        || observer.snapshot()["active_files"] != 0
-        || observer.snapshot()["active_timers"] != 0
-        || observer.snapshot()["queued_bytes"] != 0)
-        && drain_start.elapsed() < Duration::from_secs(5)
-    {
-        core.node_wait(target, Duration::from_millis(10))?;
+    let mut quiet = 0;
+    // PASS is only a workload report. Pump queued native completions and
+    // require two quiet turns; do not conflate an early PASS with cleanup.
+    while drain_start.elapsed() < Duration::from_secs(5) {
+        let advanced = core.node_wait(target, Duration::from_millis(10))?;
+        if !advanced && !active(&observer.snapshot()) {
+            quiet += 1;
+            if quiet >= 2 {
+                break;
+            }
+        } else {
+            quiet = 0;
+        }
     }
     let before_close = observer.snapshot();
     println!(
         "drain_ms={:.3} before_close={before_close}",
         drain_start.elapsed().as_secs_f64() * 1000.
     );
-
     core.close(target)?;
     let t = Instant::now();
-    while (observer.snapshot()["active_sockets"].as_u64().unwrap_or(1) > 0
-        || observer.snapshot()["active_timers"].as_u64().unwrap_or(1) > 0)
-        && t.elapsed() < Duration::from_secs(5)
-    {
+    while active(&observer.snapshot()) && t.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(1));
     }
     let end = observer.snapshot();
     println!("after_close={end}");
-    if before_close["active_sockets"] != 0
-        || before_close["active_timers"] != 0
-        || before_close["permission_handles"] != 0
-        || before_close["active_files"] != 0
-        || before_close["queued_bytes"] != 0
+    if quiet < 2
+        || active(&before_close)
+        || active(&end)
         || end["event_overflow"] != false
         || result["status"] != "PASS"
-        || end["active_sockets"] != 0
-        || end["active_timers"] != 0
-        || end["permission_handles"] != 0
-        || end["active_files"] != 0
-        || end["queued_bytes"] != 0
         || end["external_capacity"] != 0
     {
         return Err("driver or resource acceptance failed".into());
