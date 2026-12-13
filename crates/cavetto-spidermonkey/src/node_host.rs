@@ -1,4 +1,5 @@
 use super::node_io::{Metrics, NodeIo, Wake};
+use super::node_tasks::NodeTasks;
 use cavetto_capability_gateway::DynamicPermissionEngine;
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -14,6 +15,8 @@ pub struct NodeConfig {
     pub endpoint: Option<SocketAddr>,
     pub ca_pem: String,
     pub env: BTreeMap<String, String>,
+    pub app_files: bool,
+    pub dns_hosts: Vec<String>,
 }
 #[derive(Clone)]
 pub struct NodeObserver {
@@ -48,13 +51,15 @@ impl NodeObserver {
 pub(super) struct NodeHost {
     pub config: NodeConfig,
     pub io: NodeIo,
+    pub tasks: NodeTasks,
     start: Instant,
 }
 impl NodeHost {
-    pub fn new(config: NodeConfig, io: NodeIo) -> Self {
+    pub fn new(config: NodeConfig, io: NodeIo, tasks: NodeTasks) -> Self {
         Self {
             config,
             io,
+            tasks,
             start: Instant::now(),
         }
     }
@@ -88,7 +93,16 @@ impl NodeHost {
         Ok(match op {
             "env" => json!(self.config.env),
             "now" => json!(self.start.elapsed().as_secs_f64() * 1000.),
-            "poll" => self.io.drain()?,
+            "poll" => {
+                let mut out = self
+                    .io
+                    .drain()?
+                    .as_array()
+                    .cloned()
+                    .ok_or("invalid event list")?;
+                self.tasks.poll(&mut out);
+                json!(out)
+            }
             "connect" => {
                 let host = a[0].as_str().ok_or("host required")?;
                 let port = a[1]

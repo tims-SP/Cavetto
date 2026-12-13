@@ -6,3 +6,8 @@ adb push "$exe" /data/local/tmp/cavetto-node-async
 adb push "$cpp" /data/local/tmp/libc++_shared.so
 adb shell chmod 755 /data/local/tmp/cavetto-node-async
 adb shell 'TMPDIR=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/cavetto-node-async --nocapture' | tee results/node-compat/android-test.log
+
+p0="$(cat results/node-compat/android-p0-exe.txt)"
+adb push "$p0" /data/local/tmp/cavetto-node-p0
+adb shell chmod 755 /data/local/tmp/cavetto-node-p0
+adb shell 'TMPDIR=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/cavetto-node-p0 --nocapture' | tee results/node-compat/android-p0-test.log

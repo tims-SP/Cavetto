@@ -1,0 +1,1410 @@
+{
+  "inventory_counts": {
+    "http": 417,
+    "https": 74,
+    "fs": 372,
+    "dns": 31,
+    "zlib": 69
+  },
+  "cjs_inventory_counts": {
+    "http": 416,
+    "https": 74,
+    "fs": 276,
+    "dns": 31,
+    "zlib": 69
+  },
+  "sampling": "8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.",
+  "reports": [
+    {
+      "label": "initial-portable",
+      "summary": {
+        "dns": {
+          "sample": 10,
+          "nodePass": 10,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "fs": {
+          "sample": 14,
+          "nodePass": 13,
+          "corePass": 3,
+          "pairedPass": 3
+        },
+        "http": {
+          "sample": 12,
+          "nodePass": 12,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "https": {
+          "sample": 9,
+          "nodePass": 7,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "zlib": {
+          "sample": 11,
+          "nodePass": 11,
+          "corePass": 4,
+          "pairedPass": 4
+        }
+      },
+      "node_source": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+      "node_version": "v24.24.0",
+      "selected": [
+        "test-dns-cancel-reverse-lookup.js",
+        "test-dns-default-order-ipv4.js",
+        "test-dns-default-order-verbatim.js",
+        "test-dns-lookup-promises-options-deprecated.js",
+        "test-dns-lookup.js",
+        "test-dns-lookupService.js",
+        "test-dns-promises-exists.js",
+        "test-dns-resolveany-ttl-overflow.js",
+        "test-dns-resolvesrv-econnrefused.js",
+        "test-dns-setservers-type-check.js",
+        "test-fs-access.js",
+        "test-fs-mkdir-recursive-eaccess.js",
+        "test-fs-mkdir-rmdir.js",
+        "test-fs-promises-mkdtempDisposable.js",
+        "test-fs-promises-readfile-empty.js",
+        "test-fs-promises-writefile.js",
+        "test-fs-readdir-recursive.js",
+        "test-fs-readdir.js",
+        "test-fs-readfile-empty.js",
+        "test-fs-rename-type-check.js",
+        "test-fs-rmdir-recursive-throws-not-found.js",
+        "test-fs-watch-encoding.js",
+        "test-fs-watch.js",
+        "test-fs-writev.js",
+        "test-http-1.0-keep-alive.js",
+        "test-http-client-abort-no-agent.js",
+        "test-http-client-headers-array.js",
+        "test-http-client-timeout.js",
+        "test-http-get-raw-header-names.js",
+        "test-http-hostname-typechecking.js",
+        "test-http-methods.js",
+        "test-http-outgoing-finish.js",
+        "test-http-response-cork.js",
+        "test-http-server-request-timeout-interrupted-headers.js",
+        "test-http-status-code.js",
+        "test-http-zerolengthbuffer.js",
+        "test-https-abortcontroller.js",
+        "test-https-agent-servername.js",
+        "test-https-autoselectfamily.js",
+        "test-https-client-reject.js",
+        "test-https-drain.js",
+        "test-https-localaddress.js",
+        "test-https-server-close-destroy-timeout.js",
+        "test-https-server-request-timeout.js",
+        "test-https-unix-socket-self-signed.js",
+        "test-zlib-brotli-dictionary.js",
+        "test-zlib-close-after-write.js",
+        "test-zlib-create-raw.js",
+        "test-zlib-deflate-constructors.js",
+        "test-zlib-destroy-pipe.js",
+        "test-zlib-flush.js",
+        "test-zlib-negative-zero.js",
+        "test-zlib-reset-incomplete-output.js",
+        "test-zlib-unzip-one-byte-chunks.js",
+        "test-zlib-zero-byte.js",
+        "test-zlib-zstd.js"
+      ],
+      "results": [
+        {
+          "name": "test-dns-cancel-reverse-lookup.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-default-order-ipv4.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-default-order-verbatim.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookup-promises-options-deprecated.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookup.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookupService.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-promises-exists.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\\n+ actual - expected\\n\\n+ undefined\\n- 'ENOTFOUND'\",\"stack\":\"../../../node-upstream/test/parallel/test-dns-promises-exists.js@node-async-probe:170:14\\n__require@node-async-probe:4:52\\n@node-async-probe:198:5\\n@node-async-probe:203:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-dns-resolveany-ttl-overflow.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-resolvesrv-econnrefused.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-setservers-type-check.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/internet\",\"stack\":\"common:../common/internet@node-async-probe:147:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-dns-setservers-type-check.js@node-async-probe:170:27\\n__require@node-async-probe:4:52\\n@node-async-probe:293:5\\n@node-async-probe:298:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-fs-access.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-mkdir-recursive-eaccess.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-mkdir-rmdir.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: EEXIST: filesystem operation failed\",\"stack\":\"la@node-compat-bootstrap.js:1:1015\\nxl@node-compat-bootstrap.js:1:1187\\npy@node-compat-bootstrap.js:1:1381\\nX1@node-compat-bootstrap.js:73:8606\\nmkdirSync@node-compat-bootstrap.js:73:9011\\n../../../node-upstream/test/parallel/test-fs-mkdir-rmdir.js/<@node-async-probe:173:12\\nl5@node-compat-bootstrap.js:59:12559\\ne@node-compat-bo"
+        },
+        {
+          "name": "test-fs-promises-mkdtempDisposable.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-promises-readfile-empty.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":3,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-promises-writefile.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "Error: \"unhandled Promise rejection\""
+        },
+        {
+          "name": "test-fs-readdir-recursive.js",
+          "node": "FAIL",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-readdir.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.openSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-readdir.js/<@node-async-probe:171:25\\n../../../node-upstream/test/parallel/test-fs-readdir.js@node-async-probe:170:13\\n__require@node-async-probe:4:52\\n@node-async-probe:206:5\\n@node-async-probe:211:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-readfile-empty.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":3,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-rename-type-check.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: invalidArgTypeHelper\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-fs-rename-type-check.js/<@node-async-probe:152:74\\n../../../node-upstream/test/parallel/test-fs-rename-type-check.js@node-async-probe:151:40\\n__require@node-async-probe:4:52\\n@node-async-probe:193:5"
+        },
+        {
+          "name": "test-fs-rmdir-recursive-throws-not-found.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":2,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-watch-encoding.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.watch is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-watch-encoding.js@node-async-probe:185:28\\n__require@node-async-probe:4:52\\n@node-async-probe:231:5\\n@node-async-probe:236:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-watch.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.watch is not a function\",\"stack\":\"doWatchTest@node-async-probe:204:28\\n../../../node-upstream/test/parallel/test-fs-watch.js@node-async-probe:244:22\\n__require@node-async-probe:4:52\\n@node-async-probe:263:5\\n@node-async-probe:268:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-writev.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.openSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-writev.js@node-async-probe:172:23\\n__require@node-async-probe:4:52\\n@node-async-probe:242:5\\n@node-async-probe:247:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-1.0-keep-alive.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:22206\\ncreateServer@node-compat-bootstrap.js:76:3000\\ncheck@node-async-probe:236:25\\n../../../node-upstream/test/parallel/test-http-1.0-keep-alive.js@node-async-probe:165:12\\n__require@node-async-probe:4:52\\n@node-async-probe:286:5\\n@node-async-probe:291:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-client-abort-no-agent.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:22206\\ncreateServer@node-compat-bootstrap.js:76:3000\\n../../../node-upstream/test/parallel/test-http-client-abort-no-agent.js@node-async-probe:165:25\\n__require@node-async-probe:4:52\\n@node-async-probe:184:5\\n@node-async-probe:189:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-client-headers-array.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:22206\\ncreateServer@node-compat-bootstrap.js:76:3000\\nexecute@node-async-probe:159:14\\n../../../node-upstream/test/parallel/test-http-client-headers-array.js@node-async-probe:185:14\\n__require@node-async-probe:4:52\\n@node-async-probe:219:5\\n@node-async-probe:224:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\""
+        },
+        {
+          "name": "test-http-client-timeout.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:22206\\ncreateServer@node-compat-bootstrap.js:76:3000\\n../../../node-upstream/test/parallel/test-http-client-timeout.js@node-async-probe:164:25\\n__require@node-async-probe:4:52\\n@node-async-probe:189:5\\n@node-async-probe:194:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-get-raw-header-names.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: OutgoingMessage is not a constructor\",\"stack\":\"../../../node-upstream/test/parallel/test-http-get-raw-header-names.js@node-async-probe:158:21\\n__require@node-async-probe:4:52\\n@node-async-probe:201:5\\n@node-async-probe:206:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-hostname-typechecking.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: invalidArgTypeHelper\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-http-hostname-typechecking.js@node-async-probe:160:26\\n__require@node-async-probe:4:52\\n@node-async-probe:192:5\\n@node-async-probe:197:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-http-methods.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\\n+ actual - expected ... Lines skipped\\n\\n  [ 'ACL',\\n    'BIND',\\n...\\n    'POST',\\n+   'PRI',\\n+   'PROPFIND',\\n+   'PROPPATCH',\\n+   'PURGE',\\n+   'PUT',\\n-   'PROPFIND',\\n-   'PROPPATCH',\\n-   'PURGE',\\n-   'PUT',\\n-   'QUERY',\\n    'REBIND',\\n...\\n    'UNLOCK',\\n    'UNSUBSCRIBE' ]\",\"stack\":\"../../../n"
+        },
+        {
+          "name": "test-http-outgoing-finish.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:22206\\ncreateServer@node-compat-bootstrap.js:76:3000\\n../../../node-upstream/test/parallel/test-http-outgoing-finish.js@node-async-probe:158:12\\n__require@node-async-probe:4:52\\n@node-async-probe:205:5\\n@node-async-probe:210:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-response-cork.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:22206\\ncreateServer@node-compat-bootstrap.js:76:3000\\n../../../node-upstream/test/parallel/test-http-response-cork.js@node-async-probe:158:25\\n__require@node-async-probe:4:52\\n@node-async-probe:192:5\\n@node-async-probe:197:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-server-request-timeout-interrupted-headers.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: platformTimeout\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-http-server-request-timeout-interrupted-headers.js@node-async-probe:167:28\\n__require@node-async-probe:4:52\\n@node-async-probe:212:5\\n@node-async-probe:217:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPO"
+        },
+        {
+          "name": "test-http-status-code.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/countdown\",\"stack\":\"common:../common/countdown@node-async-probe:154:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-http-status-code.js@node-async-probe:165:23\\n__require@node-async-probe:4:52\\n@node-async-probe:197:5\\n@node-async-probe:202:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-http-zerolengthbuffer.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:22206\\ncreateServer@node-compat-bootstrap.js:76:3000\\n../../../node-upstream/test/parallel/test-http-zerolengthbuffer.js@node-async-probe:157:25\\n__require@node-async-probe:4:52\\n@node-async-probe:180:5\\n@node-async-probe:185:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-abortcontroller.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-abortcontroller.js@node-async-probe:178:23\\n__require@node-async-probe:4:52\\n@node-async-probe:265:5\\n@node-async-probe:270:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-agent-servername.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-agent-servername.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:198:5\\n@node-async-probe:203:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-autoselectfamily.js",
+          "node": "FAIL",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-https-client-reject.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-client-reject.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:226:5\\n@node-async-probe:231:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-drain.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-drain.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:234:5\\n@node-async-probe:239:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-localaddress.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/net\",\"stack\":\"common:../common/net@node-async-probe:147:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-https-localaddress.js@node-async-probe:173:35\\n__require@node-async-probe:4:52\\n@node-async-probe:218:5\\n@node-async-probe:223:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-https-server-close-destroy-timeout.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-https-server-request-timeout.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-server-request-timeout.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:185:5\\n@node-async-probe:190:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-unix-socket-self-signed.js",
+          "node": "FAIL",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-unix-socket-self-signed.js@node-async-probe:186:24\\n__require@node-async-probe:4:52\\n@node-async-probe:207:5\\n@node-async-probe:212:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-brotli-dictionary.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: zlib.brotliCompress is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-brotli-dictionary.js@node-async-probe:170:12\\n__require@node-async-probe:4:52\\n@node-async-probe:260:5\\n@node-async-probe:265:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-close-after-write.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":2,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-create-raw.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-deflate-constructors.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\\n+ actual - expected\\n\\n+ { name: 'TypeError',\\n+   message: '\\\"size\\\" argument must be of type number' }\\n- { code: 'ERR_INVALID_ARG_TYPE',\\n-   name: 'TypeError',\\n-   message: 'The \\\"options.chunkSize\\\" property must be of type number. Received type string (\\\\'test\\\\')' }\",\"stack\":\"../../../node-upstream"
+        },
+        {
+          "name": "test-zlib-destroy-pipe.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-flush.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-zlib-negative-zero.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: zlib.crc32 is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-negative-zero.js@node-async-probe:158:31\\n__require@node-async-probe:4:52\\n@node-async-probe:166:5\\n@node-async-probe:171:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-reset-incomplete-output.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-zlib-unzip-one-byte-chunks.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-zero-byte.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: Compressor is not a constructor\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-zero-byte.js@node-async-probe:164:20\\n__require@node-async-probe:4:52\\n@node-async-probe:188:5\\n@node-async-probe:193:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-zstd.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-zstd.js@node-async-probe:167:35\\n__require@node-async-probe:4:52\\n@node-async-probe:278:5\\n@node-async-probe:283:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        }
+      ]
+    },
+    {
+      "label": "api-fixes-portable",
+      "summary": {
+        "dns": {
+          "sample": 10,
+          "nodePass": 10,
+          "corePass": 1,
+          "pairedPass": 1
+        },
+        "fs": {
+          "sample": 14,
+          "nodePass": 13,
+          "corePass": 4,
+          "pairedPass": 4
+        },
+        "http": {
+          "sample": 12,
+          "nodePass": 12,
+          "corePass": 2,
+          "pairedPass": 2
+        },
+        "https": {
+          "sample": 9,
+          "nodePass": 7,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "zlib": {
+          "sample": 11,
+          "nodePass": 11,
+          "corePass": 5,
+          "pairedPass": 5
+        }
+      },
+      "node_source": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+      "node_version": "v24.24.0",
+      "selected": [
+        "test-dns-cancel-reverse-lookup.js",
+        "test-dns-default-order-ipv4.js",
+        "test-dns-default-order-verbatim.js",
+        "test-dns-lookup-promises-options-deprecated.js",
+        "test-dns-lookup.js",
+        "test-dns-lookupService.js",
+        "test-dns-promises-exists.js",
+        "test-dns-resolveany-ttl-overflow.js",
+        "test-dns-resolvesrv-econnrefused.js",
+        "test-dns-setservers-type-check.js",
+        "test-fs-access.js",
+        "test-fs-mkdir-recursive-eaccess.js",
+        "test-fs-mkdir-rmdir.js",
+        "test-fs-promises-mkdtempDisposable.js",
+        "test-fs-promises-readfile-empty.js",
+        "test-fs-promises-writefile.js",
+        "test-fs-readdir-recursive.js",
+        "test-fs-readdir.js",
+        "test-fs-readfile-empty.js",
+        "test-fs-rename-type-check.js",
+        "test-fs-rmdir-recursive-throws-not-found.js",
+        "test-fs-watch-encoding.js",
+        "test-fs-watch.js",
+        "test-fs-writev.js",
+        "test-http-1.0-keep-alive.js",
+        "test-http-client-abort-no-agent.js",
+        "test-http-client-headers-array.js",
+        "test-http-client-timeout.js",
+        "test-http-get-raw-header-names.js",
+        "test-http-hostname-typechecking.js",
+        "test-http-methods.js",
+        "test-http-outgoing-finish.js",
+        "test-http-response-cork.js",
+        "test-http-server-request-timeout-interrupted-headers.js",
+        "test-http-status-code.js",
+        "test-http-zerolengthbuffer.js",
+        "test-https-abortcontroller.js",
+        "test-https-agent-servername.js",
+        "test-https-autoselectfamily.js",
+        "test-https-client-reject.js",
+        "test-https-drain.js",
+        "test-https-localaddress.js",
+        "test-https-server-close-destroy-timeout.js",
+        "test-https-server-request-timeout.js",
+        "test-https-unix-socket-self-signed.js",
+        "test-zlib-brotli-dictionary.js",
+        "test-zlib-close-after-write.js",
+        "test-zlib-create-raw.js",
+        "test-zlib-deflate-constructors.js",
+        "test-zlib-destroy-pipe.js",
+        "test-zlib-flush.js",
+        "test-zlib-negative-zero.js",
+        "test-zlib-reset-incomplete-output.js",
+        "test-zlib-unzip-one-byte-chunks.js",
+        "test-zlib-zero-byte.js",
+        "test-zlib-zstd.js"
+      ],
+      "results": [
+        {
+          "name": "test-dns-cancel-reverse-lookup.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-default-order-ipv4.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-default-order-verbatim.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookup-promises-options-deprecated.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookup.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookupService.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-promises-exists.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-dns-resolveany-ttl-overflow.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-resolvesrv-econnrefused.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-setservers-type-check.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/internet\",\"stack\":\"common:../common/internet@node-async-probe:147:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-dns-setservers-type-check.js@node-async-probe:170:27\\n__require@node-async-probe:4:52\\n@node-async-probe:293:5\\n@node-async-probe:298:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-fs-access.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-mkdir-recursive-eaccess.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-mkdir-rmdir.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "Error: \"unhandled Promise rejection\""
+        },
+        {
+          "name": "test-fs-promises-mkdtempDisposable.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-promises-readfile-empty.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":3,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-promises-writefile.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-readdir-recursive.js",
+          "node": "FAIL",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-readdir.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.openSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-readdir.js/<@node-async-probe:171:25\\n../../../node-upstream/test/parallel/test-fs-readdir.js@node-async-probe:170:13\\n__require@node-async-probe:4:52\\n@node-async-probe:206:5\\n@node-async-probe:211:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-readfile-empty.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":3,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-rename-type-check.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: invalidArgTypeHelper\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-fs-rename-type-check.js/<@node-async-probe:152:74\\n../../../node-upstream/test/parallel/test-fs-rename-type-check.js@node-async-probe:151:40\\n__require@node-async-probe:4:52\\n@node-async-probe:193:5"
+        },
+        {
+          "name": "test-fs-rmdir-recursive-throws-not-found.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":2,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-watch-encoding.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.watch is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-watch-encoding.js@node-async-probe:185:28\\n__require@node-async-probe:4:52\\n@node-async-probe:231:5\\n@node-async-probe:236:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-watch.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.watch is not a function\",\"stack\":\"doWatchTest@node-async-probe:204:28\\n../../../node-upstream/test/parallel/test-fs-watch.js@node-async-probe:244:22\\n__require@node-async-probe:4:52\\n@node-async-probe:263:5\\n@node-async-probe:268:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-writev.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.openSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-writev.js@node-async-probe:172:23\\n__require@node-async-probe:4:52\\n@node-async-probe:242:5\\n@node-async-probe:247:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-1.0-keep-alive.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"me@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\ncheck@node-async-probe:236:25\\n../../../node-upstream/test/parallel/test-http-1.0-keep-alive.js@node-async-probe:165:12\\n__require@node-async-probe:4:52\\n@node-async-probe:286:5\\n@node-async-probe:291:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-client-abort-no-agent.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"me@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-client-abort-no-agent.js@node-async-probe:165:25\\n__require@node-async-probe:4:52\\n@node-async-probe:184:5\\n@node-async-probe:189:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-client-headers-array.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"me@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\nexecute@node-async-probe:159:14\\n../../../node-upstream/test/parallel/test-http-client-headers-array.js@node-async-probe:185:14\\n__require@node-async-probe:4:52\\n@node-async-probe:219:5\\n@node-async-probe:224:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\""
+        },
+        {
+          "name": "test-http-client-timeout.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"me@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-client-timeout.js@node-async-probe:164:25\\n__require@node-async-probe:4:52\\n@node-async-probe:189:5\\n@node-async-probe:194:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-get-raw-header-names.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-http-hostname-typechecking.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: invalidArgTypeHelper\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-http-hostname-typechecking.js@node-async-probe:160:26\\n__require@node-async-probe:4:52\\n@node-async-probe:192:5\\n@node-async-probe:197:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-http-methods.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-http-outgoing-finish.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"me@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-outgoing-finish.js@node-async-probe:158:12\\n__require@node-async-probe:4:52\\n@node-async-probe:205:5\\n@node-async-probe:210:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-response-cork.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"me@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-response-cork.js@node-async-probe:158:25\\n__require@node-async-probe:4:52\\n@node-async-probe:192:5\\n@node-async-probe:197:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-server-request-timeout-interrupted-headers.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: platformTimeout\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-http-server-request-timeout-interrupted-headers.js@node-async-probe:167:28\\n__require@node-async-probe:4:52\\n@node-async-probe:212:5\\n@node-async-probe:217:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPO"
+        },
+        {
+          "name": "test-http-status-code.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/countdown\",\"stack\":\"common:../common/countdown@node-async-probe:154:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-http-status-code.js@node-async-probe:165:23\\n__require@node-async-probe:4:52\\n@node-async-probe:197:5\\n@node-async-probe:202:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-http-zerolengthbuffer.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"me@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-zerolengthbuffer.js@node-async-probe:157:25\\n__require@node-async-probe:4:52\\n@node-async-probe:180:5\\n@node-async-probe:185:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-abortcontroller.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-abortcontroller.js@node-async-probe:178:23\\n__require@node-async-probe:4:52\\n@node-async-probe:265:5\\n@node-async-probe:270:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-agent-servername.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-agent-servername.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:198:5\\n@node-async-probe:203:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-autoselectfamily.js",
+          "node": "FAIL",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-https-client-reject.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-client-reject.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:226:5\\n@node-async-probe:231:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-drain.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-drain.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:234:5\\n@node-async-probe:239:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-localaddress.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/net\",\"stack\":\"common:../common/net@node-async-probe:147:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-https-localaddress.js@node-async-probe:173:35\\n__require@node-async-probe:4:52\\n@node-async-probe:218:5\\n@node-async-probe:223:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-https-server-close-destroy-timeout.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-https-server-request-timeout.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-server-request-timeout.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:185:5\\n@node-async-probe:190:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-unix-socket-self-signed.js",
+          "node": "FAIL",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-unix-socket-self-signed.js@node-async-probe:186:24\\n__require@node-async-probe:4:52\\n@node-async-probe:207:5\\n@node-async-probe:212:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-brotli-dictionary.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: zlib.brotliCompress is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-brotli-dictionary.js@node-async-probe:170:12\\n__require@node-async-probe:4:52\\n@node-async-probe:260:5\\n@node-async-probe:265:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-close-after-write.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":2,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-create-raw.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-deflate-constructors.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\\n+ actual - expected\\n\\n+ { name: 'TypeError',\\n+   message: '\\\"size\\\" argument must be of type number' }\\n- { code: 'ERR_INVALID_ARG_TYPE',\\n-   name: 'TypeError',\\n-   message: 'The \\\"options.chunkSize\\\" property must be of type number. Received type string (\\\\'test\\\\')' }\",\"stack\":\"../../../node-upstream"
+        },
+        {
+          "name": "test-zlib-destroy-pipe.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-flush.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-zlib-negative-zero.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-reset-incomplete-output.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-zlib-unzip-one-byte-chunks.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-zero-byte.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: Compressor is not a constructor\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-zero-byte.js@node-async-probe:164:20\\n__require@node-async-probe:4:52\\n@node-async-probe:188:5\\n@node-async-probe:193:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-zstd.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-zstd.js@node-async-probe:167:35\\n__require@node-async-probe:4:52\\n@node-async-probe:278:5\\n@node-async-probe:283:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        }
+      ]
+    },
+    {
+      "label": "api-fixes-native-codec",
+      "summary": {
+        "dns": {
+          "sample": 10,
+          "nodePass": 10,
+          "corePass": 1,
+          "pairedPass": 1
+        },
+        "fs": {
+          "sample": 14,
+          "nodePass": 13,
+          "corePass": 4,
+          "pairedPass": 4
+        },
+        "http": {
+          "sample": 12,
+          "nodePass": 12,
+          "corePass": 2,
+          "pairedPass": 2
+        },
+        "https": {
+          "sample": 9,
+          "nodePass": 7,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "zlib": {
+          "sample": 11,
+          "nodePass": 11,
+          "corePass": 5,
+          "pairedPass": 5
+        }
+      },
+      "node_source": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+      "node_version": "v24.24.0",
+      "selected": [
+        "test-dns-cancel-reverse-lookup.js",
+        "test-dns-default-order-ipv4.js",
+        "test-dns-default-order-verbatim.js",
+        "test-dns-lookup-promises-options-deprecated.js",
+        "test-dns-lookup.js",
+        "test-dns-lookupService.js",
+        "test-dns-promises-exists.js",
+        "test-dns-resolveany-ttl-overflow.js",
+        "test-dns-resolvesrv-econnrefused.js",
+        "test-dns-setservers-type-check.js",
+        "test-fs-access.js",
+        "test-fs-mkdir-recursive-eaccess.js",
+        "test-fs-mkdir-rmdir.js",
+        "test-fs-promises-mkdtempDisposable.js",
+        "test-fs-promises-readfile-empty.js",
+        "test-fs-promises-writefile.js",
+        "test-fs-readdir-recursive.js",
+        "test-fs-readdir.js",
+        "test-fs-readfile-empty.js",
+        "test-fs-rename-type-check.js",
+        "test-fs-rmdir-recursive-throws-not-found.js",
+        "test-fs-watch-encoding.js",
+        "test-fs-watch.js",
+        "test-fs-writev.js",
+        "test-http-1.0-keep-alive.js",
+        "test-http-client-abort-no-agent.js",
+        "test-http-client-headers-array.js",
+        "test-http-client-timeout.js",
+        "test-http-get-raw-header-names.js",
+        "test-http-hostname-typechecking.js",
+        "test-http-methods.js",
+        "test-http-outgoing-finish.js",
+        "test-http-response-cork.js",
+        "test-http-server-request-timeout-interrupted-headers.js",
+        "test-http-status-code.js",
+        "test-http-zerolengthbuffer.js",
+        "test-https-abortcontroller.js",
+        "test-https-agent-servername.js",
+        "test-https-autoselectfamily.js",
+        "test-https-client-reject.js",
+        "test-https-drain.js",
+        "test-https-localaddress.js",
+        "test-https-server-close-destroy-timeout.js",
+        "test-https-server-request-timeout.js",
+        "test-https-unix-socket-self-signed.js",
+        "test-zlib-brotli-dictionary.js",
+        "test-zlib-close-after-write.js",
+        "test-zlib-create-raw.js",
+        "test-zlib-deflate-constructors.js",
+        "test-zlib-destroy-pipe.js",
+        "test-zlib-flush.js",
+        "test-zlib-negative-zero.js",
+        "test-zlib-reset-incomplete-output.js",
+        "test-zlib-unzip-one-byte-chunks.js",
+        "test-zlib-zero-byte.js",
+        "test-zlib-zstd.js"
+      ],
+      "results": [
+        {
+          "name": "test-dns-cancel-reverse-lookup.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-default-order-ipv4.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-default-order-verbatim.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookup-promises-options-deprecated.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookup.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-lookupService.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-promises-exists.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-dns-resolveany-ttl-overflow.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-resolvesrv-econnrefused.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-dns-setservers-type-check.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/internet\",\"stack\":\"common:../common/internet@node-async-probe:147:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-dns-setservers-type-check.js@node-async-probe:170:27\\n__require@node-async-probe:4:52\\n@node-async-probe:293:5\\n@node-async-probe:298:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-fs-access.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-mkdir-recursive-eaccess.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-mkdir-rmdir.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "Error: \"unhandled Promise rejection\""
+        },
+        {
+          "name": "test-fs-promises-mkdtempDisposable.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-promises-readfile-empty.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":3,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-promises-writefile.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-readdir-recursive.js",
+          "node": "FAIL",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-fs-readdir.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.openSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-readdir.js/<@node-async-probe:171:25\\n../../../node-upstream/test/parallel/test-fs-readdir.js@node-async-probe:170:13\\n__require@node-async-probe:4:52\\n@node-async-probe:206:5\\n@node-async-probe:211:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-readfile-empty.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":3,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-rename-type-check.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: invalidArgTypeHelper\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-fs-rename-type-check.js/<@node-async-probe:152:74\\n../../../node-upstream/test/parallel/test-fs-rename-type-check.js@node-async-probe:151:40\\n__require@node-async-probe:4:52\\n@node-async-probe:193:5"
+        },
+        {
+          "name": "test-fs-rmdir-recursive-throws-not-found.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":2,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-fs-watch-encoding.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.watch is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-watch-encoding.js@node-async-probe:185:28\\n__require@node-async-probe:4:52\\n@node-async-probe:231:5\\n@node-async-probe:236:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-watch.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.watch is not a function\",\"stack\":\"doWatchTest@node-async-probe:204:28\\n../../../node-upstream/test/parallel/test-fs-watch.js@node-async-probe:244:22\\n__require@node-async-probe:4:52\\n@node-async-probe:263:5\\n@node-async-probe:268:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-fs-writev.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fs.openSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-fs-writev.js@node-async-probe:172:23\\n__require@node-async-probe:4:52\\n@node-async-probe:242:5\\n@node-async-probe:247:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-1.0-keep-alive.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\ncheck@node-async-probe:236:25\\n../../../node-upstream/test/parallel/test-http-1.0-keep-alive.js@node-async-probe:165:12\\n__require@node-async-probe:4:52\\n@node-async-probe:286:5\\n@node-async-probe:291:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-client-abort-no-agent.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-client-abort-no-agent.js@node-async-probe:165:25\\n__require@node-async-probe:4:52\\n@node-async-probe:184:5\\n@node-async-probe:189:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-client-headers-array.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\nexecute@node-async-probe:159:14\\n../../../node-upstream/test/parallel/test-http-client-headers-array.js@node-async-probe:185:14\\n__require@node-async-probe:4:52\\n@node-async-probe:219:5\\n@node-async-probe:224:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\""
+        },
+        {
+          "name": "test-http-client-timeout.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-client-timeout.js@node-async-probe:164:25\\n__require@node-async-probe:4:52\\n@node-async-probe:189:5\\n@node-async-probe:194:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-get-raw-header-names.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-http-hostname-typechecking.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: invalidArgTypeHelper\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-http-hostname-typechecking.js@node-async-probe:160:26\\n__require@node-async-probe:4:52\\n@node-async-probe:192:5\\n@node-async-probe:197:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-http-methods.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-http-outgoing-finish.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-outgoing-finish.js@node-async-probe:158:12\\n__require@node-async-probe:4:52\\n@node-async-probe:205:5\\n@node-async-probe:210:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-response-cork.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-response-cork.js@node-async-probe:158:25\\n__require@node-async-probe:4:52\\n@node-async-probe:192:5\\n@node-async-probe:197:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-http-server-request-timeout-interrupted-headers.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: official harness helper not implemented: platformTimeout\",\"stack\":\"unsupported@node-async-probe:42:29\\nget@node-async-probe:90:16\\n../../../node-upstream/test/parallel/test-http-server-request-timeout-interrupted-headers.js@node-async-probe:167:28\\n__require@node-async-probe:4:52\\n@node-async-probe:212:5\\n@node-async-probe:217:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPO"
+        },
+        {
+          "name": "test-http-status-code.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/countdown\",\"stack\":\"common:../common/countdown@node-async-probe:154:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-http-status-code.js@node-async-probe:165:23\\n__require@node-async-probe:4:52\\n@node-async-probe:197:5\\n@node-async-probe:202:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-http-zerolengthbuffer.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"Error: HTTP server provider not installed\",\"stack\":\"be@node-compat-bootstrap.js:73:23775\\ncreateServer@node-compat-bootstrap.js:76:3019\\n../../../node-upstream/test/parallel/test-http-zerolengthbuffer.js@node-async-probe:157:25\\n__require@node-async-probe:4:52\\n@node-async-probe:180:5\\n@node-async-probe:185:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-abortcontroller.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-abortcontroller.js@node-async-probe:178:23\\n__require@node-async-probe:4:52\\n@node-async-probe:265:5\\n@node-async-probe:270:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-agent-servername.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-agent-servername.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:198:5\\n@node-async-probe:203:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-autoselectfamily.js",
+          "node": "FAIL",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-https-client-reject.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-client-reject.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:226:5\\n@node-async-probe:231:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-drain.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-drain.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:234:5\\n@node-async-probe:239:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-localaddress.js",
+          "node": "PASS",
+          "core": "HARNESS_UNSUPPORTED",
+          "diagnostic": "result={\"error\":\"Error: unsupported ../common/net\",\"stack\":\"common:../common/net@node-async-probe:147:27\\n__require@node-async-probe:4:52\\n../../../node-upstream/test/parallel/test-https-localaddress.js@node-async-probe:173:35\\n__require@node-async-probe:4:52\\n@node-async-probe:218:5\\n@node-async-probe:223:3\\n\",\"status\":\"FAIL\",\"verdict\":\"HARNESS_UNSUPPORTED\"}"
+        },
+        {
+          "name": "test-https-server-close-destroy-timeout.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-https-server-request-timeout.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-server-request-timeout.js@node-async-probe:170:23\\n__require@node-async-probe:4:52\\n@node-async-probe:185:5\\n@node-async-probe:190:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-https-unix-socket-self-signed.js",
+          "node": "FAIL",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readKey is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-https-unix-socket-self-signed.js@node-async-probe:186:24\\n__require@node-async-probe:4:52\\n@node-async-probe:207:5\\n@node-async-probe:212:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-brotli-dictionary.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: zlib.brotliCompress is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-brotli-dictionary.js@node-async-probe:170:12\\n__require@node-async-probe:4:52\\n@node-async-probe:260:5\\n@node-async-probe:265:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-close-after-write.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":2,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-create-raw.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-deflate-constructors.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\\n+ actual - expected\\n\\n+ { name: 'TypeError',\\n+   message: '\\\"size\\\" argument must be of type number' }\\n- { code: 'ERR_INVALID_ARG_TYPE',\\n-   name: 'TypeError',\\n-   message: 'The \\\"options.chunkSize\\\" property must be of type number. Received type string (\\\\'test\\\\')' }\",\"stack\":\"../../../node-upstream"
+        },
+        {
+          "name": "test-zlib-destroy-pipe.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-flush.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-zlib-negative-zero.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":0,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-reset-incomplete-output.js",
+          "node": "PASS",
+          "core": "BUNDLE_UNSUPPORTED",
+          "diagnostic": "Error: Build failed with 1 error:"
+        },
+        {
+          "name": "test-zlib-unzip-one-byte-chunks.js",
+          "node": "PASS",
+          "core": "PASS",
+          "diagnostic": "result={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}"
+        },
+        {
+          "name": "test-zlib-zero-byte.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: Compressor is not a constructor\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-zero-byte.js@node-async-probe:164:20\\n__require@node-async-probe:4:52\\n@node-async-probe:188:5\\n@node-async-probe:193:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        },
+        {
+          "name": "test-zlib-zstd.js",
+          "node": "PASS",
+          "core": "FAIL",
+          "diagnostic": "result={\"error\":\"TypeError: fixtures.readSync is not a function\",\"stack\":\"../../../node-upstream/test/parallel/test-zlib-zstd.js@node-async-probe:167:35\\n__require@node-async-probe:4:52\\n@node-async-probe:278:5\\n@node-async-probe:283:3\\n\",\"status\":\"FAIL\",\"verdict\":\"FAIL\"}"
+        }
+      ]
+    }
+  ],
+  "benchmarks": {
+    "portable_codec": {
+      "http": {
+        "node": {
+          "status": "PASS",
+          "connections": 1000,
+          "http_ms": 479.03012,
+          "zlib_ms": 4.558687000000006,
+          "compressed_bytes": 1027
+        },
+        "core": {
+          "bytes": 1024000,
+          "compressed_bytes": 1027,
+          "connections": 1000,
+          "elapsed_ms": 741.923003,
+          "http_ms": 675.967894,
+          "revoked_dns": true,
+          "revoked_filesystem": true,
+          "status": "PASS",
+          "workload": "http-fs-dns-zlib",
+          "zlib_ms": 49.569664999999986
+        }
+      },
+      "https": {
+        "node": {
+          "status": "PASS",
+          "connections": 1000,
+          "http_ms": 1971.9554509999998,
+          "zlib_ms": 4.778421000000009,
+          "compressed_bytes": 1027
+        },
+        "core": {
+          "bytes": 1024000,
+          "compressed_bytes": 1027,
+          "connections": 1000,
+          "elapsed_ms": 1522.42998,
+          "http_ms": 1482.907414,
+          "revoked_dns": true,
+          "revoked_filesystem": true,
+          "status": "PASS",
+          "workload": "http-fs-dns-zlib",
+          "zlib_ms": 30.020042000000004
+        }
+      },
+      "note": "One local release run per protocol against same Node fixture, sequential execution, not a percentile benchmark."
+    },
+    "native_codec": {
+      "http": {
+        "node": {
+          "status": "PASS",
+          "connections": 1000,
+          "http_ms": 525.58128,
+          "zlib_ms": 4.579642,
+          "compressed_bytes": 1027
+        },
+        "core": {
+          "bytes": 1024000,
+          "compressed_bytes": 1027,
+          "connections": 1000,
+          "elapsed_ms": 722.2383629999999,
+          "http_ms": 701.5524700000001,
+          "revoked_dns": true,
+          "revoked_filesystem": true,
+          "status": "PASS",
+          "workload": "http-fs-dns-zlib",
+          "zlib_ms": 4.836801999999992
+        }
+      },
+      "https": {
+        "node": {
+          "status": "PASS",
+          "connections": 1000,
+          "http_ms": 1996.643009,
+          "zlib_ms": 4.6123699999999985,
+          "compressed_bytes": 1027
+        },
+        "core": {
+          "bytes": 1024000,
+          "compressed_bytes": 1027,
+          "connections": 1000,
+          "elapsed_ms": 1380.3687960000002,
+          "http_ms": 1363.765103,
+          "revoked_dns": true,
+          "revoked_filesystem": true,
+          "status": "PASS",
+          "workload": "http-fs-dns-zlib",
+          "zlib_ms": 4.3941970000000055
+        }
+      },
+      "note": "One local release run per protocol against same Node fixture, sequential execution, not a percentile benchmark."
+    }
+  }
+}

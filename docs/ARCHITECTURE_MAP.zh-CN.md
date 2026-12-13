@@ -416,3 +416,6 @@ python3 tools/docs_catalog.py --check
 ## Node.js API 兼容研究（独立、显式启用，未成为默认运行时）
 
 研究入口：[Node async compatibility](../tools/node-compat/README.md)。真实 Core 的 generation worker 仍独占 SpiderMonkey JSAPI；共享 Tokio reactor 负责具备 Capability 授权的 TCP/TLS I/O 和计时器，并以就绪事件唤醒宿主。现有 DynamicPermissionEngine 持有 endpoint scope、handle 与撤销取消通知；Rust 接收缓冲区所有权交给 JS 外部 ArrayBuffer，异步写入保留一次安全复制。当前 headless coordinator 尚未接入 GUI 的生产调度；Web 仅验证纯 JS 模块，不承诺浏览器直连 TCP。六端证据由独立 CI 分别记录运行或构建，不能将历史六端 Core 验证视为新兼容层结果。
+
+
+兼容层 P0：HTTP(S) 客户端复用同一 TCP/TLS 连接能力（现阶段仅单授权目标，不另做生产网关策略）；`storage.app.files` 与 `network.dns.lookup` 由同一 DynamicPermissionEngine 授权，App 私有目录由 cap-std 管理，DNS 结果不能自动扩张 TCP 授权。Rust 阻塞任务通过 Core 的 Tokio 线程池调度、在返回时检查权限；二进制输入采用有界所有权复制，输出复用 External ArrayBuffer。gzip/deflate 的一次性原生计算使用 flate2，流式语义及 Web 使用统一 npm codec；Web 宿主网络和文件能力尚未接入。明确不适配 Node `vm`；不以 eval 仿真隔离语义。详见 [兼容研究入口](../tools/node-compat/README.md)。

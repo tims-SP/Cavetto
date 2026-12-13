@@ -1,3 +1,5 @@
+#[cfg(feature = "node-compat")]
+use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
 use super::spidermonkey::{self, Input, Worker};
 use super::{encode_events, Bundle};
 #[cfg(feature = "node-compat")]
@@ -196,6 +198,27 @@ impl Core {
             "trusted host revoked TCP grant",
         )
     }
+    #[cfg(feature = "node-compat")]
+    pub fn revoke_node_capability(
+        &mut self,
+        target: Target,
+        capability: &str,
+    ) -> Result<(), String> {
+        if !matches!(capability, FS_CAPABILITY | DNS_CAPABILITY | TCP_CAPABILITY) {
+            return Err("unknown Node capability".into());
+        }
+        let n = self
+            .lookup(target)?
+            .node
+            .as_ref()
+            .ok_or("Node compatibility not installed")?;
+        n.permissions.deny_or_revoke(
+            &n.context,
+            capability,
+            true,
+            "trusted host revoked Node grant",
+        )
+    }
     /// Headless host waits for real reactor readiness; never call this on a UI thread.
     #[cfg(feature = "node-compat")]
     pub fn node_wait(&mut self, target: Target, timeout: Duration) -> Result<bool, String> {
@@ -279,6 +302,44 @@ impl Core {
                     },
                 )?;
             }
+            for (id, category, description, backend) in [
+                (
+                    FS_CAPABILITY,
+                    "storage",
+                    "App-private capability directory",
+                    "cap-std",
+                ),
+                (
+                    DNS_CAPABILITY,
+                    "network",
+                    "Host-scoped name resolution",
+                    "OS resolver",
+                ),
+            ] {
+                permissions.register_capability(
+                    CapabilityDescriptor {
+                        id: id.into(),
+                        category: category.into(),
+                        requires_permission: true,
+                        description: description.into(),
+                    },
+                    CapabilitySupport::Supported {
+                        backend: backend.into(),
+                    },
+                );
+            }
+            if config.app_files {
+                permissions.grant(&context, FS_CAPABILITY, GrantScope::Session)?;
+            }
+            if !config.dns_hosts.is_empty() {
+                permissions.grant(
+                    &context,
+                    DNS_CAPABILITY,
+                    GrantScope::HostLocked {
+                        hosts: config.dns_hosts.clone(),
+                    },
+                )?;
+            }
             let io = NodeIo::new(
                 self.reactor.as_ref().unwrap().handle().clone(),
                 permissions.clone(),
@@ -288,7 +349,16 @@ impl Core {
             )?;
             let observer =
                 NodeObserver::new(&io, permissions.clone(), context.generation_id.clone());
-            let node = NodeHost::new(config, io);
+            let root = app_dir.join("node-files");
+            let tasks = NodeTasks::new(
+                config.app_files.then_some(root.as_path()),
+                permissions.clone(),
+                context.clone(),
+                self.reactor.as_ref().unwrap().handle().clone(),
+                io.wake.clone(),
+                io.metrics.clone(),
+            )?;
+            let node = NodeHost::new(config, io, tasks);
             (
                 Some(std::cell::RefCell::new(node)),
                 Some(NodeControl {

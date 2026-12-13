@@ -216,7 +216,8 @@ pub(super) fn run(
                 1,
             ),
             (c"__cavettoNodeWrite", node_write, 3),
-            (c"__cavettoNodeRead", node_read, 2),
+            (c"__cavettoNodeRead", node_read, 3),
+            (c"__cavettoNodeTask", node_task, 2),
         ] {
             if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null()
             {
@@ -494,6 +495,56 @@ unsafe extern "C" fn node_write(cx: *mut RawJSContext, argc: u32, vp: *mut Value
     })
 }
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_task(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let req: serde_json::Value =
+            serde_json::from_str(&string_arg(cx, args, 0)?).map_err(|e| e.to_string())?;
+        let id = req["id"].as_u64().ok_or("invalid task id")?;
+        let op = req["op"].as_str().ok_or("invalid task op")?.to_owned();
+        let v = args.get(1).get();
+        let input = if v.is_object() {
+            let a = mozjs::typedarray::Uint8Array::from(v.to_object())
+                .map_err(|_| "invalid task bytes")?;
+            if a.is_shared() {
+                return Err("shared task input not supported".into());
+            }
+            let slice = a.as_slice_safe(cx.no_gc()).ok_or("detached task bytes")?;
+            if slice.len() > super::node_tasks::MAX_BINARY {
+                return Err("task bytes budget".into());
+            }
+            slice.to_vec()
+        } else {
+            Vec::new()
+        };
+        let result = state
+            .host
+            .node
+            .as_ref()
+            .ok_or("Node compatibility disabled")?
+            .borrow_mut()
+            .tasks
+            .submit(
+                id,
+                op,
+                req["args"].clone(),
+                input,
+                req["async"].as_bool() == Some(true),
+            );
+        let out = match result {
+            Ok(v) => serde_json::json!({"ok":v}),
+            Err(e) => serde_json::json!({"error":e}),
+        };
+        if !parse_json(
+            cx,
+            &out.to_string(),
+            mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ) {
+            return Err("task result encoding".into());
+        }
+        Ok(())
+    })
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 struct ExternalRead {
     bytes: Vec<u8>,
     metrics: Arc<super::node_io::Metrics>,
@@ -510,22 +561,31 @@ unsafe extern "C" fn drop_external(_: *mut c_void, owner: *mut c_void) {
 unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     callback(cx, argc, vp, |state, cx, args| {
         let id = node_id(args, 0).ok_or("invalid id")?;
-        let n = node_id(args, 1)
-            .filter(|v| *v <= 65536)
-            .ok_or("read size")? as usize;
+        let task = args.get(2).get().is_boolean() && args.get(2).get().to_boolean();
+        let max = if task {
+            super::node_tasks::MAX_BINARY as u64
+        } else {
+            65536
+        };
+        let n = node_id(args, 1).filter(|v| *v <= max).ok_or("read size")? as usize;
         let mut host = state
             .host
             .node
             .as_ref()
             .ok_or("Node compatibility disabled")?
             .borrow_mut();
-        let Some(bytes) = host.io.take_read(id, n) else {
+        let bytes = if task {
+            host.tasks.take(id, n)
+        } else {
+            host.io.take_read(id, n)
+        };
+        let Some(bytes) = bytes else {
             args.rval().set(mozjs::jsval::NullValue());
             return Ok(());
         };
         let metrics = host.io.metrics.clone();
         drop(host);
-        if !metrics.reserve_external(bytes.capacity(), n) {
+        if n == 0 || !metrics.reserve_external(bytes.capacity(), n) {
             rooted!(&in(cx) let view=api::JS_NewUint8Array(cx,n));
             if view.get().is_null() {
                 return Err("array allocation failed".into());

@@ -23,6 +23,7 @@ fn main() -> Result<(), String> {
         "BENCH_CONNECTIONS",
         "BENCH_TLS",
         "BENCH_REVOKE",
+        "BENCH_TEST_PLATFORM",
     ]
     .into_iter()
     .map(|k| (k.to_owned(), env::var(k).unwrap_or_default()))
@@ -52,16 +53,46 @@ fn main() -> Result<(), String> {
             endpoint,
             ca_pem,
             env: fixture,
+            app_files: env::var("BENCH_APP_FILES").as_deref() == Ok("1"),
+            dns_hosts: env::var("BENCH_DNS_HOSTS")
+                .unwrap_or_default()
+                .split(",")
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
         },
     )?;
     let observer = core.node_observer(target)?;
     let mut revoked = false;
     let mut final_result = None;
     let mut pre_blocked = None;
+    let mut official_quiet = 0;
     while start.elapsed() < Duration::from_secs(180) {
-        core.node_wait(target, Duration::from_millis(500))?;
+        let advanced = core.node_wait(target, Duration::from_millis(50))?;
         let s = core.scene(target)?.text_content(1);
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+            if v["status"] == "OFFICIAL_BODY_DONE" {
+                let snap = observer.snapshot();
+                if !advanced
+                    && snap["active_tasks"] == 0
+                    && snap["active_sockets"] == 0
+                    && snap["active_timers"] == 0
+                    && snap["queued_bytes"] == 0
+                {
+                    official_quiet += 1;
+                } else {
+                    official_quiet = 0;
+                }
+                if official_quiet >= 2 {
+                    core.message(target, &json!({"finishOfficial":true}))?;
+                }
+            }
+            if v["status"] == "P0_READY_REVOKE" && !revoked {
+                core.revoke_node_capability(target, "storage.app.files")?;
+                core.revoke_node_capability(target, "network.dns.lookup")?;
+                revoked = true;
+                core.message(target, &json!({"revoked":true}))?;
+            }
             if v["status"] == "QUERIES_DONE" && pre_blocked.is_none() {
                 pre_blocked = observer.snapshot()["bytes_written"].as_u64();
                 core.message(target, &json!({"startBlocking":true}))?;
