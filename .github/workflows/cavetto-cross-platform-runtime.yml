@@ -72,7 +72,13 @@ jobs:
           actions-cache-folder: 'emsdk-cache'
       - name: Install Linux Xvfb, Mesa Vulkan Lavapipe & Chrome deps
         run: |
-          sudo apt-get update -qq
+          # Only Ubuntu packages are needed. An unrelated vendor index can
+          # fail independently of Ubuntu (e.g. job 151265599028).
+          if test -f /etc/apt/sources.list.d/ubuntu.sources; then
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          else
+            sudo apt-get update -qq
+          fi
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
@@ -339,7 +345,13 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add aarch64-linux-android x86_64-linux-android
-          sudo apt-get update -qq
+          # Only Ubuntu packages are needed. An unrelated vendor index can
+          # fail independently of Ubuntu (e.g. job 151265599028).
+          if test -f /etc/apt/sources.list.d/ubuntu.sources; then
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          else
+            sudo apt-get update -qq
+          fi
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \

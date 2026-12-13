@@ -79,7 +79,7 @@ fn revoke_os_denial_and_shutdown_release_actual_resources() {
     let lease = |gateway: &AppGateway, name: &str| {
         let path = dir.path().join(name);
         let file = File::create(&path).unwrap();
-        file.try_lock().unwrap();
+        let file = cavetto_capability_gateway::FileLock::acquire(file).unwrap();
         let other = File::open(path).unwrap();
         let id = gateway
             .own_handle("one", "clipboard", "stream", file)

@@ -219,7 +219,7 @@ fn concurrent_apps_isolate_calls_and_close_releases_only_the_target_installation
     let lease = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let probe = lease.reopen().unwrap();
     let owned = lease.reopen().unwrap();
-    owned.try_lock().unwrap();
+    let owned = cavetto_capability_gateway::FileLock::acquire(owned).unwrap();
     gateway
         .own_handle(reader.generation(), "credentials.secure", "vault", owned)
         .unwrap();

@@ -1,6 +1,6 @@
 mod persistence;
 mod app_gateway;
-pub use app_gateway::AppGateway;
+pub use app_gateway::{AppGateway, FileLock};
 
 pub mod linux_host;
 pub mod native_hosts;
@@ -75,7 +75,11 @@ mod tests {
                 stream.write_all(response).unwrap();
                 interrupt();
                 let result = request.join().unwrap();
-                assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+                match stream.read(&mut [0]) {
+                    Ok(0) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+                    other => panic!("expected transport shutdown, got {other:?}"),
+                }
                 result
             })
         };

@@ -19,9 +19,18 @@ pub struct AppGateway {
     state: Mutex<State>,
 }
 
-struct InstallationLock(File);
+/// Exclusive file lease. Closing a descriptor alone may leave the lock
+/// held by a concurrent child process until it completes exec.
+pub struct FileLock(File);
 
-impl Drop for InstallationLock {
+impl FileLock {
+    pub fn acquire(file: File) -> Result<Self, String> {
+        file.try_lock().map_err(|e| e.to_string())?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for FileLock {
     fn drop(&mut self) {
         // A concurrent fork may briefly retain the descriptor after close.
         let _ = self.0.unlock();
@@ -32,7 +41,7 @@ struct State {
     resources: BTreeMap<String, BTreeMap<String, Box<dyn Send>>>,
     os_denied: BTreeSet<String>,
     // Release the installation lock only after dropping its resources.
-    installation: Option<InstallationLock>,
+    installation: Option<FileLock>,
     closed: bool,
 }
 
@@ -58,9 +67,8 @@ impl AppGateway {
             .truncate(false)
             .open(root.join("gateway.lock"))
             .map_err(|e| e.to_string())?;
-        lock.try_lock()
+        let lock = FileLock::acquire(lock)
             .map_err(|e| format!("cannot acquire application installation: {e}"))?;
-        let lock = InstallationLock(lock);
         let owner = root.join("grant-owner");
         let grants = root.join("grants.json");
         if !owner.try_exists().map_err(|e| e.to_string())?
@@ -90,7 +98,7 @@ impl AppGateway {
         storage: std::path::PathBuf,
         generation: &str,
         grants: Option<std::path::PathBuf>,
-        installation: Option<InstallationLock>,
+        installation: Option<FileLock>,
     ) -> Result<Self, String> {
         if generation.trim().is_empty() {
             return Err("missing app generation".into());
