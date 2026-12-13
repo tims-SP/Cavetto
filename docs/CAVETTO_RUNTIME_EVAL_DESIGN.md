@@ -96,3 +96,7 @@ Switching Cavetto Runtime globally from Lean VM (`hermesvmlean_a` / `DEP_HERMES_
 4. `max_source_bytes` and `max_heap_mb` bounds reject oversized inputs / OOM cleanly without crashing the host process.
 5. `EvalWorker` returns `eval_timeout` on runaway synchronous JS without hanging the caller and executes subsequent requests cleanly on a recreated worker.
 6. Web `build_hermes_wasm.py` builds `hermesvm_a` (`vm_mode: "full"`), exports `_cavetto_hermes_wasm_eval_source`, and `cavetto-hermes-eval-worker.js` runs isolated (`isolated = 1`) from the UI worker.
+
+### SpiderMonkey development implementation
+
+Native [Runtime::eval_isolated](../crates/cavetto-spidermonkey/src/native.rs) uses the same worker startup and interrupt path with a fresh context and no application endpoint. It accepts nonempty UTF-8 source up to 2 MiB, sets a 64 MiB JS heap limit and uses the Runtime turn budget. It returns the synchronous JS string result after a job checkpoint. There is no application global, UI mutation, capability, Inspector, native logging or timer binding. Nested string compilation stays disabled. The worker joins on return, including after an interrupt. The [real-worker regression](../crates/cavetto-spidermonkey/tests/runtime.rs) exercises isolation, interruption and a subsequent clean evaluation alongside two live applications. This is a native host API. Browser isolated evaluation, public SDK parity and hard process memory containment remain unverified for this engine.

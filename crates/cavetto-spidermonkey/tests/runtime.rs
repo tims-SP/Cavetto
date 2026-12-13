@@ -92,10 +92,46 @@ fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String
     let root = tempfile::tempdir().unwrap();
     let mut core = Runtime::new(root.path().into(), Duration::from_secs(1))?;
     let deny = &[];
+    let kv = r#"
+        const call = (action, data) => __cavettoCapabilityCall("storage.app", action, JSON.stringify(data));
+        if (call("set", {key:"theme",value:"staged"}).status !== "denied") throw Error("boot write");
+        globalThis.__cavettoReceive = data => JSON.stringify(call(data.action, data));
+    "#;
+    let storage = &["storage.app"][..];
+    let x = core.activate(bundle("x", kv), storage)?;
+    let y = core.activate(bundle("y", kv), storage)?;
+    let put = json!({"action":"set","key":"theme","value":"dark","caller":"y","path":"../y"});
+    let get = json!({"action":"get","key":"theme","caller":"x"});
+    assert_eq!(core.message(x, &put)?["ok"], true);
+    assert_eq!(core.message(y, &get)?, json!({"key":"theme","value":null}));
+    let x2 = core.reload(x, bundle("x", kv), storage)?;
+    assert_eq!(core.message(x2, &get)?["value"], "dark");
+    core.generation(x2)?
+        .gateway()
+        .revoke(core.subject(x2)?.generation(), "storage.app")?;
+    assert_eq!(core.message(x2, &get)?["status"], "denied");
+    let x3 = core.reload(x2, bundle("x", kv), deny)?;
+    assert_eq!(core.message(x3, &put)?["status"], "denied");
+    core.close(x3)?;
+    core.close(y)?;
     let a = core.activate(bundle("a", APP), &["os.health"])?;
     let b = core.activate(bundle("b", APP), deny)?;
     assert_eq!(core.scene(a)?.text_content(1), std::env::consts::OS);
     assert_eq!(core.scene(b)?.text_content(1), "denied");
+    assert_eq!(core.eval_isolated(r#"
+        if (["privateState","cavettoEmit","__cavettoCapabilityCall","__cavettoLog","__cavettoInspectorPublish"]
+            .some(key => key in globalThis)) throw Error("privileged binding");
+        globalThis.marker = 6;
+        marker * 7
+    "#.into())?, "42");
+    assert_eq!(core.eval_isolated("typeof marker".into())?, "undefined");
+    assert!(core.eval_isolated("eval('1')".into()).is_err());
+    assert!(core.eval_isolated("x".repeat((2 << 20) + 1)).is_err());
+    assert!(core
+        .eval_isolated("while (true) {}".into())
+        .unwrap_err()
+        .contains("budget"));
+    assert_eq!(core.eval_isolated("1 + 2".into())?, "3");
     let first = core.subject(a)?.clone();
     let peer = core.subject(b)?.clone();
     assert_ne!(first.instance(), peer.instance());

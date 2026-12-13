@@ -42,6 +42,20 @@ fn read_app_map<V: serde::de::DeserializeOwned>(
 
 pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<Value, String> {
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    // Multiple source instances can share one installation. A gateway's
+    // per-generation mutex alone cannot serialize their read-modify-write.
+    let _writer = if action == "set" {
+        let lock = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join("kv.lock"))
+            .map_err(|e| e.to_string())?;
+        Some(crate::FileLock::acquire(lock)?)
+    } else {
+        None
+    };
     let store_path = root.join("kv.json");
     let mut map: BTreeMap<String, Value> = read_app_map(&store_path)?;
     match action {

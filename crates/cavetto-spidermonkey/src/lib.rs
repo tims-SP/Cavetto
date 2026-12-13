@@ -101,21 +101,27 @@ pub fn run_worker(
         mozjs::rust::JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
     let version = spidermonkey::version();
     let state = Default::default();
-    spidermonkey::run(engine.handle(), &state, bundle, |completed| {
-        let reply = completed.value?;
-        let scene = completed.scene;
-        let Some(input) = next(&version, &scene, &state.batches.take(), &reply)? else {
-            return Ok(None);
-        };
-        let input = match input {
-            WebInput::Events(events) => {
-                spidermonkey::Input::Events(encode_events(&scene, &events)?)
-            }
-            WebInput::Message { message } => spidermonkey::Input::Call {
-                name: c"__cavettoReceive",
-                argument: message.to_string(),
-            },
-        };
-        Ok(Some((scene, input)))
-    })
+    spidermonkey::run(
+        engine.handle(),
+        &state,
+        bundle.artifact_id,
+        bundle.source,
+        |completed| {
+            let reply = completed.value?;
+            let scene = completed.scene;
+            let Some(input) = next(&version, &scene, &state.batches.take(), &reply)? else {
+                return Ok(None);
+            };
+            let input = match input {
+                WebInput::Events(events) => {
+                    spidermonkey::Input::Events(encode_events(&scene, &events)?)
+                }
+                WebInput::Message { message } => spidermonkey::Input::Call {
+                    name: c"__cavettoReceive",
+                    argument: message.to_string(),
+                },
+            };
+            Ok(Some((scene, input)))
+        },
+    )
 }

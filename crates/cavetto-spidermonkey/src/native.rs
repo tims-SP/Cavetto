@@ -27,12 +27,35 @@ impl Host {
         &self,
         capability: &str,
         action: &str,
+        payload: Option<String>,
+        active: bool,
     ) -> Result<serde_json::Value, String> {
-        // No caller-supplied paths, credentials, grants or identity fields.
-        if (capability, action) != ("os.health", "probe") {
-            return Err("capability denied".into());
-        }
-        self.0.invoke(capability, action, &serde_json::json!({}))
+        // Only project the arguments the provider needs. No application
+        // supplied path, picker result, grant or caller identity is forwarded.
+        let args = match (capability, action) {
+            ("os.health", "probe") => serde_json::json!({}),
+            ("storage.app", "get" | "set") => {
+                if !active && action == "set" {
+                    return Err("cannot write during staged activation".into());
+                }
+                let input = payload
+                    .filter(|s| s.len() <= 65536)
+                    .ok_or("invalid storage request")?;
+                let data: serde_json::Value =
+                    serde_json::from_str(&input).map_err(|_| "invalid storage JSON")?;
+                let key = data["key"]
+                    .as_str()
+                    .filter(|k| !k.is_empty() && k.len() <= 256)
+                    .ok_or("invalid key")?;
+                if action == "set" {
+                    serde_json::json!({"key":key,"value":data.get("value").ok_or("missing value")?})
+                } else {
+                    serde_json::json!({"key":key})
+                }
+            }
+            _ => return Err("capability denied".into()),
+        };
+        self.0.invoke(capability, action, &args)
     }
 }
 
@@ -70,6 +93,12 @@ impl Runtime {
 
     pub fn engine_version(&self) -> String {
         spidermonkey::version()
+    }
+
+    /// One-shot host evaluation in a fresh VM. No Subject, UI, capability
+    /// endpoint or inspector is installed. The worker joins on every exit.
+    pub fn eval_isolated(&self, source: String) -> Result<String, String> {
+        Worker::isolated(self.engine.handle(), source, self.turn_budget)
     }
 
     pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
@@ -119,7 +148,9 @@ impl Runtime {
             previous,
             self.data_root.join(format!(
                 "{:x}",
-                Sha256::digest(bundle.installation.as_bytes())
+                Sha256::digest(
+                    format!("{}\0{}", bundle.artifact_id, bundle.installation).as_bytes()
+                )
             )),
             declarations,
         )?;
