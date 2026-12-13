@@ -338,10 +338,12 @@ impl Workspace {
                 "rail":self.preferences.rail,"status":self.status
             }),
         )?;
-        self.scene = core.scene(self.shell())?.mount_surface(
-            "app-surface",
-            core.scene(self.targets[self.active])?,
-            self.active as u16,
+        self.scene = core.scene(self.shell())?.mount_surfaces(
+            &[(
+                "app-surface",
+                core.scene(self.targets[self.active])?,
+                self.active as u16,
+            )],
             self.scene
                 .revision()
                 .checked_add(1)
