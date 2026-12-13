@@ -55,7 +55,7 @@ mod tests {
         // A client-provided flag cannot relax the address policy.
         assert!(gateway.execute(&c, spec.clone()).unwrap_err().contains("restricted"));
         gateway.test_loopback = true;
-        let exchange = |response: &[u8], interrupt: &dyn Fn()| {
+        let exchange = |spec: &HttpRequestSpec, response: &[u8], interrupt: &dyn Fn()| {
             std::thread::scope(|scope| {
                 let request = scope.spawn(|| gateway.execute(&c, spec.clone()));
                 let until = std::time::Instant::now() + Duration::from_secs(5);
@@ -72,6 +72,11 @@ mod tests {
                     stream.read_exact(&mut byte).unwrap();
                     headers.push(byte[0]);
                 }
+                if let Some(expected) = &spec.body {
+                    let mut body = vec![0; expected.len()];
+                    stream.read_exact(&mut body).unwrap();
+                    assert_eq!(body, expected.as_bytes());
+                }
                 stream.write_all(response).unwrap();
                 interrupt();
                 let result = request.join().unwrap();
@@ -85,16 +90,29 @@ mod tests {
         };
         let complete = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
         let open = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nh";
-        let reply = exchange(complete, &|| {}).unwrap();
+        let reply = exchange(&spec, complete, &|| {}).unwrap();
         assert_eq!(reply.body, "hel");
         assert!(reply.truncated);
-        let revoked = exchange(open, &|| {
+        assert_eq!(reply.bytes_read, 3);
+        // Preserve the byte limit and the existing replacement character
+        // semantics when the cutoff splits a multibyte character.
+        let post = HttpRequestSpec {
+            method: "POST".into(),
+            body: Some("payload".into()),
+            ..spec.clone()
+        };
+        let response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\na界";
+        let split = exchange(&post, response.as_bytes(), &|| {}).unwrap();
+        assert_eq!(split.body, "a\u{fffd}");
+        assert_eq!(split.bytes_read, 3);
+        assert!(split.truncated);
+        let revoked = exchange(&spec, open, &|| {
             permissions.deny_or_revoke(&c, CAP_NET_HTTP, true, "withdrawn").unwrap();
         });
         assert_eq!(revoked.unwrap_err(), "network request cancelled");
         assert!(gateway.execute(&c, spec.clone()).unwrap_err().contains("denied"));
         grant();
-        let retired = exchange(open, &|| {
+        let retired = exchange(&spec, open, &|| {
             assert_eq!(permissions.teardown_generation(&c.generation_id), 1);
         });
         assert_eq!(retired.unwrap_err(), "network request cancelled");

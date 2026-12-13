@@ -284,7 +284,8 @@ impl NetworkGateway {
             let req_url = current_url.clone();
             let req_method = method.clone();
             let headers = spec.headers.clone();
-            let req_body = if hop == 0 { spec.body.clone() } else { None };
+            // Transfer the payload once. Redirects never replay the body.
+            let req_body = spec.body.take();
             let allow_loopback = false;
             #[cfg(test)]
             let allow_loopback = self.test_loopback || allow_loopback;
@@ -463,8 +464,9 @@ impl NetworkGateway {
             return Ok(HttpResponseData {
                 status: status_u16,
                 final_url_redacted: redacted,
-                body: String::from_utf8_lossy(&buf).into_owned(),
                 bytes_read: buf.len(),
+                body: String::from_utf8(buf)
+                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
                 truncated,
             });
         }
