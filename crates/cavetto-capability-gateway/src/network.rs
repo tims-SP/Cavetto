@@ -181,9 +181,21 @@ impl NetworkGateway {
         ctx: &ExecutionContext,
         spec: HttpRequestSpec,
     ) -> Result<HttpResponseData, String> {
+        self.execute_guarded(ctx, spec, ())
+    }
+
+    /// Keep generation admission locked through request registration only.
+    /// Closing the app can then interrupt DNS, connect or body reads.
+    pub(crate) fn execute_guarded(
+        &self,
+        ctx: &ExecutionContext,
+        spec: HttpRequestSpec,
+        admission: impl Sized,
+    ) -> Result<HttpResponseData, String> {
         let (id, cancelled) = self
             .permissions
             .begin_request(CAP_NET_HTTP, &ctx.generation_id)?;
+        drop(admission);
         let result = self.request(ctx, spec, cancelled);
         if !self.permissions.finish_request(id) {
             return Err("network request cancelled".into());
@@ -422,6 +434,11 @@ impl NetworkGateway {
                     current_url = current_url
                         .join(&location)
                         .map_err(|e| format!("invalid redirect Location: {e}"))?;
+                    if matches!(&previous, url::Origin::Tuple(scheme, _, _) if scheme == "https")
+                        && current_url.scheme() != "https"
+                    {
+                        return Err("insecure redirect from HTTPS".into());
+                    }
                     if current_url.origin() != previous {
                         spec.headers.clear();
                     }

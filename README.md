@@ -2,7 +2,7 @@
 
 Cavetto hosts applications in GPUI. [AGENTS.md](AGENTS.md) explains the engineering workflow. [The product catalog](docs/product/catalog.json) records decisions, implementation and verification separately. See the [unified architecture overview (中文)](docs/ARCHITECTURE_MAP.zh-CN.md) for runtime diagrams, platform boundaries and review history.
 
-[Cavetto Core](docs/CAVETTO_CORE_ARCHITECTURE.md) follows [PR #48](https://github.com/tims-SP/Cavetto/pull/48). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. For the six trusted Rust applications, use [the Linux Desktop command](#run-the-linux-applications).
+[Cavetto Core](docs/CAVETTO_CORE_ARCHITECTURE.md) uses the [architecture convergence plan and evidence](docs/CAVETTO_CORE_IMPLEMENTATION_PLAN.md#7-architecture-convergence--execution-handoff-s0s7) tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. For the six trusted Rust applications, use [the Linux Desktop command](#run-the-linux-applications).
 
 ## Run the SpiderMonkey development build
 

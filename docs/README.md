@@ -25,7 +25,7 @@ For the Linux application workflow start with [Desktop workspace](product/featur
 
 ## 2. Core Architecture & Contracts
 
-Working Core development baseline: [Cavetto Core Architecture (R9)](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md). [PR #51](https://github.com/tims-SP/Cavetto/pull/51) delivered a development slice; see [integration evidence](CORE_ACTIONS.zh-CN.md) for its scope. The broader design remains subject to review and does not replace owning contracts.
+Working Core development baseline: [Cavetto Core Architecture (R9)](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md). [PR #51](https://github.com/tims-SP/Cavetto/pull/51) delivered a development slice; see [integration evidence](CORE_ACTIONS.zh-CN.md) for its scope. See [PR #53](https://github.com/tims-SP/Cavetto/pull/53) for convergence and [the execution record](CAVETTO_CORE_IMPLEMENTATION_PLAN.md#execution-evidence-on-53-2026-12-13-utc) for measured scope and remaining gates. The broader design remains subject to review and does not replace owning contracts.
 
 **Selected JS engine direction:** [SpiderMonkey runtime architecture](SPIDERMONKEY_RUNTIME_DESIGN.md), [migration/verification plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) and [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) (FTR-FRM-010). SpiderMonkey is the default development runtime; Hermes-specific references describe the retained distribution baseline or historical evidence until the corresponding migration gates pass.
 

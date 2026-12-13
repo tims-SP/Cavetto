@@ -16,6 +16,7 @@ pub struct AppGateway {
     ctx: ExecutionContext,
     permissions: Arc<DynamicPermissionEngine>,
     backend: Arc<dyn CapabilityBackend>,
+    network: crate::NetworkGateway,
     state: Mutex<State>,
 }
 
@@ -115,6 +116,7 @@ impl AppGateway {
                 trace_id: Uuid::new_v4().to_string(),
                 current_span_id: None,
             },
+            network: crate::NetworkGateway::new(permissions.clone(), None)?,
             permissions,
             backend,
             state: Mutex::new(State {
@@ -159,6 +161,14 @@ impl AppGateway {
         if args.get("picked_path").is_some() {
             return Err("app cannot provide an OS picker result".into());
         }
+        if capability == crate::CAP_NET_HTTP {
+            if action != "request" {
+                return Err("invalid network operation".into());
+            }
+            let spec = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            let reply = self.network.execute_guarded(&self.ctx, spec, _state)?;
+            return serde_json::to_value(reply).map_err(|e| e.to_string());
+        }
         self.backend.invoke(&self.ctx, capability, action, args)
     }
 
@@ -189,6 +199,13 @@ impl AppGateway {
         scope: GrantScope,
     ) -> Result<(), String> {
         let _state = self.admitted(generation, capability)?;
+        if capability == crate::CAP_NET_HTTP {
+            if !matches!(&scope, GrantScope::HostLocked { hosts } if !hosts.is_empty() && hosts.iter().all(|h| !h.is_empty()))
+            {
+                return Err("application HTTP requires explicit allowed hosts".into());
+            }
+            return self.permissions.grant(&self.ctx, capability, scope);
+        }
         if matches!(
             scope,
             GrantScope::UserPickedPath { .. } | GrantScope::HostLocked { .. }
@@ -315,5 +332,47 @@ impl AppGateway {
         drop(state);
         drop(retired);
         drop(installation);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CAP_NET_HTTP;
+
+    #[test]
+    fn application_egress_requires_host_scope_and_live_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
+        let invoke = |generation| {
+            gateway.invoke(
+                generation,
+                CAP_NET_HTTP,
+                "request",
+                &serde_json::json!({"method":"GET","url":"http://127.0.0.1/"}),
+            )
+        };
+        assert!(gateway
+            .grant("g", CAP_NET_HTTP, GrantScope::Session)
+            .is_err());
+        let grant = |name: &str| {
+            gateway
+                .grant(
+                    "g",
+                    CAP_NET_HTTP,
+                    GrantScope::HostLocked {
+                        hosts: vec![name.into()],
+                    },
+                )
+                .unwrap()
+        };
+        grant("example.org");
+        assert!(invoke("g").unwrap_err().contains("denied"));
+        grant("127.0.0.1");
+        assert!(invoke("g").unwrap_err().contains("restricted"));
+        gateway.set_os_denied("g", CAP_NET_HTTP, true).unwrap();
+        assert!(invoke("g").unwrap_err().contains("OS policy"));
+        gateway.shutdown();
+        assert!(invoke("g").unwrap_err().contains("stale"));
     }
 }

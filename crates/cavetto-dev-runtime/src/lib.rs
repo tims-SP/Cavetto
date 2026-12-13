@@ -1884,17 +1884,19 @@ impl DevRuntimeCore {
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let resp = self
                     .network
-                    .execute(&ctx, spec.clone())
+                    .execute(&ctx, spec)
                     .map_err(|e| ("NETWORK_GATEWAY_ERROR", e, false))?;
                 let resp_val = serde_json::to_value(resp).unwrap();
                 if self.recording.is_recording() {
                     let _ = self.recording.append_entry(
                         &ctx,
                         InputFamily::NetworkGateway,
-                        ReplayPolicy::ReplayStub,
+                        ReplayPolicy::NonReplayable,
                         "agent",
                         None,
-                        json!({ "request": spec, "response": resp_val }),
+                        // Neither credentials nor response bodies belong in the journal.
+                        json!({ "status": resp_val["status"], "bytes_read": resp_val["bytes_read"],
+                                "truncated": resp_val["truncated"] }),
                         None,
                         None,
                     );
