@@ -135,7 +135,7 @@ jobs:
           cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host
           cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-foundation -p cavetto-core -p cavetto-scene-mutation
           cargo run --locked -p cavetto-foundation-host --example library
-          cargo test --locked -p cavetto-dev-host --lib --test responsiveness
+          cargo test --locked -p cavetto-dev-host --lib --test responsiveness --bin cavetto-web-bridge
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --all-features
           cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example debugger
           python crates/cavetto-spidermonkey/tests/debugger.py

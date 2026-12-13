@@ -88,7 +88,15 @@ struct BridgeCmdResult {
     data: Value,
 }
 
+// Worker boot telemetry arrives before the reload acknowledgement. Keep
+// those module values private until the matching command commits.
+struct Reload {
+    command: String,
+    modules: Option<BTreeMap<String, Value>>,
+}
+
 struct SharedWebState {
+    reload: Option<Reload>,
     surfaces: cavetto_scene_mutation::WebSurfaces,
     scene: Scene,
     bounds_by_node: BTreeMap<u64, BoundsRect>,
@@ -116,9 +124,38 @@ struct SharedWebState {
     hbc_cache: Option<(PathBuf, Option<SystemTime>, Vec<u8>)>,
 }
 
+impl SharedWebState {
+    fn observe_modules(&mut self, registry: &cavetto_dev_runtime::InspectorRegistry, updates: &Value) {
+        let Some(entries) = updates.as_object() else { return };
+        if let Some(staged) = self.reload.as_mut().and_then(|r| r.modules.as_mut()) {
+            staged.extend(entries.iter().map(|(k, v)| (k.clone(), v.clone())));
+            return;
+        }
+        for (id, value) in entries {
+            registry.register_module(id, "application_provider", &format!("gen-{}", self.generation),
+                value.clone(), "Cavetto Web Preview live inspector");
+        }
+    }
+
+    fn finish_reload(&mut self, registry: &cavetto_dev_runtime::InspectorRegistry, res: &BridgeCmdResult) {
+        if !self.reload.as_ref().is_some_and(|r| r.command == res.cmd_id) {
+            return;
+        }
+        let staged = self.reload.take().unwrap();
+        if res.ok {
+            self.generation += 1;
+            for (id, value) in staged.modules.unwrap_or_default() {
+                registry.register_module(id, "application_provider", &format!("gen-{}", self.generation),
+                    value, "Cavetto Web Preview live inspector");
+            }
+        }
+    }
+}
+
 impl Default for SharedWebState {
     fn default() -> Self {
         Self {
+            reload: None,
             scene: Scene::default(),
             surfaces: Default::default(),
             bounds_by_node: BTreeMap::new(),
@@ -164,6 +201,12 @@ impl WebProxyHostDriver {
         {
             let (lock, cv) = &*self.shared;
             let mut g = lock.lock();
+            if cmd_type == "hot_reload" {
+                if g.reload.is_some() {
+                    return Err("reload already in progress".into());
+                }
+                g.reload = Some(Reload { command: cmd_id.clone(), modules: None });
+            }
             g.pending_cmds.push_back(BridgeCmd {
                 cmd_id: cmd_id.clone(),
                 cmd_type: cmd_type.to_string(),
@@ -184,6 +227,10 @@ impl WebProxyHostDriver {
                     };
                 }
                 if Instant::now() >= deadline {
+                    if g.reload.as_ref().is_some_and(|r| r.command == cmd_id) {
+                        g.reload = None;
+                    }
+                    g.pending_cmds.retain(|c| c.cmd_id != cmd_id);
                     return Err(format!("timed out waiting for browser command '{cmd_type}'"));
                 }
                 cv.wait_until(&mut g, deadline);
@@ -568,7 +615,7 @@ impl HostDriver for WebProxyHostDriver {
             Duration::from_secs(if SPIDERMONKEY { 36 } else { 10 }),
         )?;
         // Failed preparation leaves the previous Worker and its generation active.
-        self.shared.0.lock().generation = next_gen;
+        debug_assert_eq!(self.shared.0.lock().generation, next_gen);
         Ok(data
             .get("sceneRevision")
             .and_then(Value::as_u64)
@@ -1335,10 +1382,13 @@ async fn handle_web_conn(
             }
         };
         let reset = parsed.get("resetScene").and_then(Value::as_bool).unwrap_or(false);
-        let (gen_num, rev_now, fseq_now) = {
+        let (rev_now, fseq_now) = {
             let (lock, cv) = &*shared;
             let mut g = lock.lock();
             if reset {
+                if let Some(reload) = &mut g.reload {
+                    reload.modules = Some(BTreeMap::new());
+                }
                 g.scene = Scene::default();
                 g.surfaces = Default::default();
                 g.painted_scene = None;
@@ -1433,7 +1483,8 @@ async fn handle_web_conn(
             }
             g.telemetry_count += 1;
             cv.notify_all();
-            (g.generation, g.scene.revision(), g.frame_seq)
+            g.observe_modules(&rt_core.inspector, &parsed["inspectorUpdates"]);
+            (g.scene.revision(), g.frame_seq)
         };
         #[cfg(feature = "spidermonkey")]
         if let Some(session) = installed.as_ref().filter(|s| s.needs_confirmation()) {
@@ -1479,18 +1530,6 @@ async fn handle_web_conn(
                 }
             }
         }
-        if let Some(insp) = parsed.get("inspectorUpdates").and_then(Value::as_object) {
-            let gen_str = format!("gen-{gen_num}");
-            for (module_id, val) in insp {
-                rt_core.inspector.register_module(
-                    module_id.clone(),
-                    "application_provider",
-                    &gen_str,
-                    val.clone(),
-                    "Cavetto Web Preview live inspector",
-                );
-            }
-        }
         send_response(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#, coop_coep, "").await;
         return;
     }
@@ -1499,6 +1538,7 @@ async fn handle_web_conn(
         if let Ok(res) = serde_json::from_slice::<BridgeCmdResult>(&body) {
             let (lock, cv) = &*shared;
             let mut g = lock.lock();
+            g.finish_reload(&rt_core.inspector, &res);
             g.cmd_results.insert(res.cmd_id.clone(), res);
             cv.notify_all();
             cmd_notify.notify_waiters();
@@ -1906,4 +1946,25 @@ async fn main() {
             tokio::spawn(handle_echo_conn(stream));
         }
     }
+}
+
+#[test]
+fn inspector_boot_updates_commit_only_with_the_matching_reload() {
+    let mut state = SharedWebState::default();
+    let registry = cavetto_dev_runtime::InspectorRegistry::new();
+    state.observe_modules(&registry, &json!({"original":0}));
+    for ok in [false, true] {
+        state.reload = Some(Reload { command: "reload".into(), modules: Some(BTreeMap::new()) });
+        state.observe_modules(&registry, &json!({"redux:settings":1}));
+        let mut result = BridgeCmdResult { cmd_id: "other".into(), ok, error: None, data: Value::Null };
+        state.finish_reload(&registry, &result);
+        assert_eq!(state.generation, 1);
+        assert!(registry.catalog("gen-2").is_empty());
+        result.cmd_id = "reload".into();
+        state.finish_reload(&registry, &result);
+        assert_eq!(state.generation, if ok { 2 } else { 1 });
+        assert_eq!(registry.catalog("gen-2").len(), usize::from(ok));
+    }
+    registry.teardown_generation("gen-1");
+    assert_eq!(registry.catalog("gen-2")[0].module_id, "redux:settings");
 }
