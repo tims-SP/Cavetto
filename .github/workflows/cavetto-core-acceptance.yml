@@ -1,7 +1,34 @@
 name: Cavetto Core SpiderMonkey target checks
 on:
   push:
-    branches: [codex/core-spidermonkey-48]
+    branches: [main, codex/core-spidermonkey-48]
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'platforms/**'
+      - 'packages/**'
+      - 'shared/**'
+      - 'renderers/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'schemas/**'
+      - 'Cargo.*'
+      - 'package*.json'
+      - '.github/workflows/cavetto-core-acceptance.yml'
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'platforms/**'
+      - 'packages/**'
+      - 'shared/**'
+      - 'renderers/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'schemas/**'
+      - 'Cargo.*'
+      - 'package*.json'
+      - '.github/workflows/cavetto-core-acceptance.yml'
   workflow_dispatch:
     inputs:
       targets:
@@ -24,7 +51,7 @@ jobs:
           import json, os, pathlib
           event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           selected = event.get("inputs", {}).get("targets", "")
-          if "head_commit" in event:
+          if event.get("ref") == "refs/heads/codex/core-spidermonkey-48" and "head_commit" in event:
               for line in (event["head_commit"] or {}).get("message", "").splitlines():
                   if line.startswith("Core-Targets:"):
                       selected = line.partition(":")[2].strip()
@@ -76,7 +103,7 @@ jobs:
           git rev-parse HEAD > target/reports/revision.txt
           printf '%s\n' "$TARGET_NAME" > target/reports/target.txt
           rustc -vV > target/reports/toolchain.txt
-          python -m pip install Pillow
+          python -m pip install -r tools/tests/requirements.txt
       - name: Apple toolchain and hosted display
         if: runner.os == 'macOS'
         run: |

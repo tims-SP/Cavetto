@@ -35,5 +35,7 @@ jobs:
           python-version: '3.12'
       - name: Check feature catalog SSOT, DAG, paths, and markdown links
         run: python3 tools/docs_catalog.py --check
+      - name: Install visual test dependencies
+        run: python -m pip install -r tools/tests/requirements.txt
       - name: Run Python tools unit tests
         run: python3 -m unittest discover -s tools/tests -v
