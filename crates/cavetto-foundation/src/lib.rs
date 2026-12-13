@@ -1,9 +1,13 @@
 //! The first trusted application set. This layer owns the app-specific
 //! operations and data. Runtime owns the VMs and never interprets an article.
+use cavetto_core::{
+    exchange::{Exchange, Lease, Operation, ResourceRef, SaveRequest},
+    Subject,
+};
 mod storage;
 mod task;
-use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
+use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -127,14 +131,88 @@ struct Preferences {
     rail: bool,
 }
 
+// A picker is an outstanding offer to one Files generation. No article
+// bytes cross to Files until the user confirms and Core rechecks the lease.
+struct Picker {
+    article: usize,
+    lease: Lease,
+    request: SaveRequest,
+}
+
+struct Collaboration {
+    exchange: Exchange,
+    reader: Subject,
+    board: Subject,
+    files: Subject,
+    resources: Vec<ResourceRef>,
+}
+
+impl Collaboration {
+    fn bind(
+        runtime: &Runtime,
+        targets: &[Target; 4],
+        articles: &mut [Article],
+    ) -> Result<Self, String> {
+        let reader = runtime.subject(targets[READER])?.clone();
+        let mut exchange = Exchange::default();
+        exchange.register(runtime.subject(targets[BOARD])?, Operation::Collect, 1)?;
+        exchange.register(runtime.subject(targets[FILES])?, Operation::Save, 1)?;
+        let board = exchange.resolve(Operation::Collect, 1, None)?;
+        let files = exchange.resolve(Operation::Save, 1, None)?;
+        // Host policy for this trusted, verified set. Discovery alone grants nothing.
+        exchange.grant(&reader, &board, Operation::Collect, 1)?;
+        exchange.grant(&board, &files, Operation::Save, 1)?;
+        let resources = articles
+            .iter_mut()
+            .map(|a| exchange.publish(&reader, &a.id, std::mem::take(&mut a.bytes)))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            exchange,
+            reader,
+            board,
+            files,
+            resources,
+        })
+    }
+
+    fn collect(&mut self, article: usize) -> Result<Lease, String> {
+        self.exchange.collect(
+            &self.reader,
+            &self.board,
+            &self.resources[article],
+            std::time::Duration::from_secs(300),
+        )
+    }
+
+    fn offer(&mut self, article: usize) -> Result<Picker, String> {
+        let lease = self.collect(article)?;
+        let request = self
+            .exchange
+            .delegate_save(&self.reader, &lease, &self.files)
+            .and_then(|()| self.exchange.request_save(&self.board, &self.files, &lease));
+        match request {
+            Ok(request) => Ok(Picker {
+                article,
+                lease,
+                request,
+            }),
+            Err(err) => {
+                self.exchange.release(&lease);
+                Err(err)
+            }
+        }
+    }
+}
+
 pub struct Workspace {
+    collaboration: Collaboration,
     targets: [Target; 4],
     root: PathBuf,
     articles: Vec<Article>,
     board: Vec<String>,
     active: usize,
     preferences: Preferences,
-    picker: Option<usize>,
+    picker: Option<Picker>,
     task: Option<SaveTask>,
     snapshot: Option<Snapshot>,
     sequence: u64,
@@ -167,13 +245,17 @@ impl Workspace {
             for bundle in sources.bundles {
                 live.push(core.activate(bundle, &[])?);
             }
+            let targets = live
+                .as_slice()
+                .try_into()
+                .map_err(|_| "missing foundation app")?;
+            let mut articles = sources.articles;
+            let collaboration = Collaboration::bind(core, &targets, &mut articles)?;
             let mut app = Self {
-                targets: live
-                    .clone()
-                    .try_into()
-                    .map_err(|_| "missing foundation app")?,
+                targets,
+                collaboration,
                 root,
-                articles: sources.articles,
+                articles,
                 board,
                 active: READER,
                 preferences,
@@ -243,7 +325,7 @@ impl Workspace {
                 core,
                 FILES,
                 json!({
-                    "files":files, "picker":self.picker.map(|i|&self.articles[i].title),
+                    "files":files, "picker":self.picker.as_ref().map(|p|&self.articles[p.article].title),
                     "receipt":self.receipt, "task":self.snapshot
                 }),
             )?;
@@ -331,7 +413,15 @@ impl Workspace {
                     _ => FILES,
                 };
             }
-            (READER, Collect { id }) if self.articles.iter().any(|a| a.id == id) => {
+            (READER, Collect { id }) => {
+                let index = self
+                    .articles
+                    .iter()
+                    .position(|a| a.id == id)
+                    .ok_or("operation denied for this provider or task state")?;
+                let lease = self.collaboration.collect(index)?;
+                // Persist only the reference. Opening the picker requires fresh access.
+                self.collaboration.exchange.release(&lease);
                 let mut next = self.board.clone();
                 next.retain(|k| k != &id);
                 next.insert(0, id);
@@ -339,7 +429,7 @@ impl Workspace {
                 self.status = "Added to board".into();
                 self.active = BOARD;
             }
-            (BOARD, Remove { id }) => {
+            (BOARD, Remove { id }) if self.board.contains(&id) => {
                 self.change_board(self.board.iter().filter(|k| **k != id).cloned().collect())?;
                 self.status = "Removed from board".into();
             }
@@ -348,11 +438,11 @@ impl Workspace {
                 self.status = "Save already in progress".into();
             }
             (BOARD, SaveAs { id }) if self.board.contains(&id) => {
-                self.picker = self.articles.iter().position(|a| a.id == id);
-                if self.picker.is_none() {
+                let Some(index) = self.articles.iter().position(|a| a.id == id) else {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
                     return Ok(());
-                }
+                };
+                self.picker = Some(self.collaboration.offer(index)?);
                 self.receipt = None;
                 self.snapshot = None;
                 self.active = FILES;
@@ -373,7 +463,20 @@ impl Workspace {
                 self.snapshot = Some(task.progress.snapshot());
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
-                let index = self.picker.take().ok_or("no save request")?;
+                let picker = self.picker.take().ok_or("no save request")?;
+                let result = self
+                    .collaboration
+                    .exchange
+                    .accept_save(&self.collaboration.files, picker.request);
+                self.collaboration.exchange.release(&picker.lease);
+                let data = match result {
+                    Ok(bytes) => bytes,
+                    Err(reason) => {
+                        self.receipt = Some(Receipt::Failed { reason });
+                        self.status = "Save access expired or revoked".into();
+                        return Ok(());
+                    }
+                };
                 let folder = if matches!(choice, Documents) {
                     Folder::Documents
                 } else {
@@ -383,7 +486,6 @@ impl Workspace {
                     .sequence
                     .checked_add(1)
                     .ok_or("save sequence exhausted")?;
-                let data = self.articles[index].bytes.clone();
                 let task = match SaveTask::start(self.sequence, self.root.clone(), folder, data) {
                     Ok(task) => task,
                     Err(error) => {
@@ -404,7 +506,9 @@ impl Workspace {
     }
 
     fn cancel(&mut self) {
-        self.picker = None;
+        if let Some(picker) = self.picker.take() {
+            self.collaboration.exchange.release(&picker.lease);
+        }
         self.receipt = Some(Receipt::Cancelled);
         self.status = "Save cancelled".into();
     }

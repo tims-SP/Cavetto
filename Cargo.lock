@@ -1116,6 +1116,7 @@ dependencies = [
 name = "cavetto-foundation-host"
 version = "0.1.0"
 dependencies = [
+ "cavetto-core",
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
  "roxmltree 0.21.2",

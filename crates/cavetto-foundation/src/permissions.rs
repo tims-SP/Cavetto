@@ -44,7 +44,12 @@ fn provider(name: &str) -> Bundle {
     Bundle::from_trusted_manifest(&manifest.to_string(), script).unwrap()
 }
 
-fn send(app: &mut Workspace, core: &mut Runtime, owner: usize, request: Value) -> Result<(), String> {
+fn send(
+    app: &mut Workspace,
+    core: &mut Runtime,
+    owner: usize,
+    request: Value,
+) -> Result<(), String> {
     let scene = app.scene();
     let node = scene
         .find_by_public_id(APPS[owner])
@@ -117,7 +122,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         FILES,
         json!({"action":"remove","id":article}),
     );
-    assert_eq!(app.picker, Some(0));
+    assert_eq!(app.picker.as_ref().map(|p| p.article), Some(0));
     assert_eq!(app.board.as_slice(), std::slice::from_ref(&article));
     send(&mut app, &mut core, SHELL, json!({"action":"reader"}))?;
     send(&mut app, &mut core, SHELL, json!({"action":"files"}))?;
@@ -179,6 +184,19 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         assert!(!root.join("last-save.json").exists());
         previous = Some(id);
     }
+    send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
+    send(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"save_as","id":article}),
+    )?;
+    let c = &mut app.collaboration;
+    c.exchange.revoke(&c.board, &c.files, Operation::Save, 1);
+    send(&mut app, &mut core, FILES, json!({"action":"documents"}))?;
+    assert!(matches!(app.receipt, Some(Receipt::Failed { .. })));
+    assert!(!app.saving() && app.picker.is_none());
+    assert!(storage::files(&root).unwrap().is_empty());
     app.close(&mut core);
     for target in targets {
         assert!(core.scene(target).is_err());

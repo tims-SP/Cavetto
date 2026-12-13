@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+cavetto-core = { path = "../cavetto-core" }
 cavetto-spidermonkey = { path = "../cavetto-spidermonkey" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 serde = { version = "1", features = ["derive"] }
