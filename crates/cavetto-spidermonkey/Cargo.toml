@@ -12,8 +12,7 @@ devtools = []
 resolver = "2"
 
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
-cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
-cavetto-evidence-store = { path = "../cavetto-evidence-store" }
+cavetto-core = { path = "../cavetto-core" }
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 mozjs = "=0.29.1"

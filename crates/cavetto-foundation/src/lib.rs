@@ -1,8 +1,8 @@
 //! The first trusted application set. This layer owns the app-specific
-//! operations and data. Core owns the VMs and never interprets an article.
+//! operations and data. Runtime owns the VMs and never interprets an article.
 mod storage;
 mod task;
-use cavetto_core::{Bundle, Core, HostAccess, Target};
+use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -152,7 +152,7 @@ fn read_private<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result
 }
 
 impl Workspace {
-    pub fn start(core: &mut Core, sources: Sources, root: PathBuf) -> Result<Self, String> {
+    pub fn start(core: &mut Runtime, sources: Sources, root: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         let board = read_private(&root.join("board.json"))?;
         let preferences = read_private(&root.join("skin.json")).unwrap_or_default();
@@ -165,7 +165,7 @@ impl Workspace {
         let mut live = Vec::new();
         let start = (|| {
             for bundle in sources.bundles {
-                live.push(core.activate(bundle, HostAccess::default())?);
+                live.push(core.activate(bundle, &[])?);
             }
             let mut app = Self {
                 targets: live
@@ -207,7 +207,7 @@ impl Workspace {
     pub fn saving(&self) -> bool {
         self.task.is_some()
     }
-    pub fn close(self, core: &mut Core) {
+    pub fn close(self, core: &mut Runtime) {
         if let Some(handle) = self.task {
             handle.progress.request_cancel(self.sequence);
             let _ = handle.join();
@@ -217,12 +217,12 @@ impl Workspace {
         }
     }
 
-    fn update(&self, core: &mut Core, app: usize, value: Value) -> Result<(), String> {
+    fn update(&self, core: &mut Runtime, app: usize, value: Value) -> Result<(), String> {
         core.message(self.targets[app], &json!({"type":"state","value":value}))
             .map(|_| ())
     }
 
-    fn publish(&mut self, core: &mut Core) -> Result<(), String> {
+    fn publish(&mut self, core: &mut Runtime) -> Result<(), String> {
         if self.active == BOARD {
             let items: Vec<_> = self
                 .board
@@ -268,7 +268,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn dispatch(&mut self, core: &mut Core, events: &[HostEvent]) -> Result<(), String> {
+    pub fn dispatch(&mut self, core: &mut Runtime, events: &[HostEvent]) -> Result<(), String> {
         let Some(first) = events.first() else {
             return Ok(());
         };
@@ -409,7 +409,7 @@ impl Workspace {
         self.status = "Save cancelled".into();
     }
 
-    pub fn poll(&mut self, core: &mut Core) -> Result<bool, String> {
+    pub fn poll(&mut self, core: &mut Runtime) -> Result<bool, String> {
         let Some(task) = self.task.as_ref() else {
             return Ok(false);
         };

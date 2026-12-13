@@ -200,6 +200,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cavetto-core"
+version = "0.1.0"
+dependencies = [
+ "cavetto-capability-gateway",
+ "cavetto-scene-mutation",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "cavetto-evidence-store"
 version = "0.1.0"
 dependencies = [
@@ -241,8 +255,7 @@ dependencies = [
 name = "cavetto-spidermonkey"
 version = "0.1.0"
 dependencies = [
- "cavetto-capability-gateway",
- "cavetto-evidence-store",
+ "cavetto-core",
  "cavetto-scene-mutation",
  "mozjs",
  "serde",

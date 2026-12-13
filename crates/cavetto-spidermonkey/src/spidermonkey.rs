@@ -35,6 +35,31 @@ pub(super) fn version() -> String {
         .into_owned()
 }
 
+// JSAPI source loading (including authenticated DevTools evaluation) is
+// host-controlled. A script must not compile arbitrary strings, even via a
+// captured, indirect or async Function constructor.
+static APPLICATION_POLICY: js::JSSecurityCallbacks = js::JSSecurityCallbacks {
+    contentSecurityPolicyAllows: Some(deny_string_compilation),
+    codeForEvalGets: None,
+    subsumes: None,
+};
+
+unsafe extern "C" fn deny_string_compilation(
+    _: *mut js::JSContext,
+    _: js::RuntimeCode,
+    _: js::HandleString,
+    _: js::CompilationType,
+    _: js::Handle<mozjs::gc::StackGCVector<*mut js::JSString>>,
+    _: js::HandleString,
+    _: js::Handle<mozjs::gc::StackGCVector<mozjs::jsval::JSVal>>,
+    _: js::HandleValue,
+    allowed: *mut bool,
+) -> bool {
+    // JSAPI supplies a valid out-parameter for the policy decision.
+    unsafe { *allowed = false };
+    true
+}
+
 struct Context<'a> {
     cx: JSContext,
     _state: &'a State,
@@ -61,6 +86,7 @@ impl<'a> Context<'a> {
                 return Err("SpiderMonkey initialization failed".into());
             }
             let data = ptr::from_ref(state).cast_mut().cast();
+            api::JS_SetSecurityCallbacks(cx, &APPLICATION_POLICY);
             api::JS_SetContextPrivate(cx, data);
             api::SetPromiseRejectionTrackerCallback(cx, Some(track_rejection), data);
             #[cfg(not(target_os = "wasi"))]

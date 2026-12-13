@@ -1,5 +1,5 @@
 //! Headless Cavetto execution for trusted, bundled applications.
-//! A process owns one Core. Each live generation owns a SpiderMonkey worker.
+//! A process owns one Runtime. Each live generation owns a SpiderMonkey worker.
 mod spidermonkey;
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
@@ -9,12 +9,16 @@ use sha2::{Digest, Sha256};
 #[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]
-pub use native::{Core, HostAccess, Target};
+pub use native::{Runtime, Target};
 
 /// The host must obtain the manifest from a trusted source. A matching digest
 /// verifies the bytes, it cannot authenticate a self-supplied publisher.
 pub struct Bundle {
     artifact_id: String,
+    #[cfg(not(target_os = "wasi"))]
+    installation: String,
+    #[cfg(not(target_os = "wasi"))]
+    version: u64,
     source: String,
 }
 
@@ -28,6 +32,10 @@ impl Bundle {
         struct Manifest {
             artifact_id: String,
             artifact_digest: String,
+            #[cfg(not(target_os = "wasi"))]
+            installation: Option<String>,
+            #[cfg(not(target_os = "wasi"))]
+            version: Option<u64>,
         }
         let m: Manifest = serde_json::from_str(manifest).map_err(|e| e.to_string())?;
         if m.artifact_id.trim().is_empty() || m.artifact_id.contains('\0') {
@@ -37,6 +45,12 @@ impl Bundle {
             return Err("source digest mismatch".into());
         }
         Ok(Self {
+            #[cfg(not(target_os = "wasi"))]
+            installation: m
+                .installation
+                .unwrap_or_else(|| format!("bundled:{}", m.artifact_id)),
+            #[cfg(not(target_os = "wasi"))]
+            version: m.version.unwrap_or(0),
             artifact_id: m.artifact_id,
             source,
         })

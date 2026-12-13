@@ -43,6 +43,69 @@ impl Execution {
     }
 }
 
+/// Host ownership for a verified source release. The VM borrows only the
+/// restricted Execution endpoint. No second queue or Rust worker is started.
+pub struct SourceGeneration {
+    subject: Subject,
+    lifetime: Option<Arc<()>>,
+    gateway: Arc<AppGateway>,
+}
+
+impl SourceGeneration {
+    pub fn prepare(
+        app: &str,
+        installation: &str,
+        version: u64,
+        previous: Option<&Subject>,
+        storage: std::path::PathBuf,
+        declarations: &[&str],
+    ) -> Result<(Self, Execution), String> {
+        if app.trim().is_empty() || installation.trim().is_empty() {
+            return Err("missing application identity".into());
+        }
+        let instance = match previous {
+            Some(old) if old.app() == app && old.installation() == installation => {
+                old.instance().to_owned()
+            }
+            Some(_) => return Err("reload cannot change application identity".into()),
+            None => crate::fresh_id(),
+        };
+        let (subject, lifetime) = Subject::bind(app.into(), installation.into(), instance, version);
+        let gateway = Arc::new(AppGateway::session(storage, subject.generation())?);
+        let endpoint = Execution {
+            subject: subject.clone(),
+            gateway: gateway.clone(),
+            capabilities: Some(declarations.iter().map(|s| s.to_string()).collect()),
+        };
+        Ok((
+            Self {
+                subject,
+                lifetime: Some(lifetime),
+                gateway,
+            },
+            endpoint,
+        ))
+    }
+
+    pub fn subject(&self) -> &Subject {
+        &self.subject
+    }
+    pub fn gateway(&self) -> Arc<AppGateway> {
+        self.gateway.clone()
+    }
+
+    pub fn retire(&mut self) {
+        self.lifetime.take();
+        self.gateway.shutdown();
+    }
+}
+
+impl Drop for SourceGeneration {
+    fn drop(&mut self) {
+        self.retire();
+    }
+}
+
 /// A one-shot reply. The Host can poll from the UI or wait off the UI thread.
 /// A timeout never implies cancellation or reversal of an external effect.
 pub struct Pending<T> {

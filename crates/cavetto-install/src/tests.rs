@@ -151,10 +151,22 @@ fn uninstall_retains_independent_files_and_only_same_publisher_can_restore() {
     let f = Fixture::new();
     let other = Fixture::new();
     let original = f.stage(1);
-    let (dir, original_grants) = {
+    let authority = |session: &Session, role| {
+        let (_, manifest) = session.source(role).unwrap();
+        serde_json::from_str::<serde_json::Value>(&manifest).unwrap()["installation"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (dir, original_grants, old_authority) = {
         let live = f.open();
         live.confirm_first_frame().unwrap();
-        (live.data_dir(), live.grants_path())
+        assert_ne!(authority(&live, "shell"), authority(&live, "feed-reader"));
+        (
+            live.data_dir(),
+            live.grants_path(),
+            authority(&live, "shell"),
+        )
     };
     fs::create_dir_all(&dir).unwrap();
     fs::write(&original_grants, b"old authority").unwrap();
@@ -176,6 +188,7 @@ fn uninstall_retains_independent_files_and_only_same_publisher_can_restore() {
     stage(&f.install, &f.key, &original).unwrap();
     let restored = f.open();
     assert_eq!(restored.data_dir(), dir);
+    assert_ne!(authority(&restored, "shell"), old_authority);
     assert_ne!(restored.grants_path(), original_grants);
     assert!(!restored.grants_path().exists());
     assert_eq!(fs::read(copy).unwrap(), b"export");

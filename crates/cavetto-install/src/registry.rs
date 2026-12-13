@@ -305,6 +305,7 @@ impl Session {
             .find(|app| app.role == role)
             .ok_or("unknown installed application")?;
         let manifest = json!({"artifact_id":format!("{}:release",app.role),
+            "installation":format!("{}:{}:{}", self.id(), self.registry.state.grant_epoch, app.role),
             "artifact_digest":app.sha256,"build_profile":"release","version":self.version()});
         Ok((&app.source, manifest.to_string()))
     }

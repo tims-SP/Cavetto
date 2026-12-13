@@ -44,7 +44,7 @@ fn provider(name: &str) -> Bundle {
     Bundle::from_trusted_manifest(&manifest.to_string(), script).unwrap()
 }
 
-fn send(app: &mut Workspace, core: &mut Core, owner: usize, request: Value) -> Result<(), String> {
+fn send(app: &mut Workspace, core: &mut Runtime, owner: usize, request: Value) -> Result<(), String> {
     let scene = app.scene();
     let node = scene
         .find_by_public_id(APPS[owner])
@@ -69,10 +69,10 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     };
     let article = sources.articles[0].id.clone();
     let other = sources.articles[1].id.clone();
-    let mut core = Core::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut core = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
     let mut app = Workspace::start(&mut core, sources, root.clone())?;
     let targets = app.targets;
-    let denied = |app: &mut Workspace, core: &mut Core, owner, request| {
+    let denied = |app: &mut Workspace, core: &mut Runtime, owner, request| {
         let revision = app.scene().revision();
         let err = send(app, core, owner, request).unwrap_err();
         assert_eq!(err, "operation denied for this provider or task state");

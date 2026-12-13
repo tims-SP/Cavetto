@@ -46,7 +46,7 @@ mod sm_host;
 
 #[cfg(feature = "spidermonkey")]
 pub enum RuntimeBundle {
-    App(cavetto_core::Bundle),
+    App(cavetto_spidermonkey::Bundle),
     Foundation(cavetto_foundation::Sources),
 }
 #[cfg(not(feature = "spidermonkey"))]

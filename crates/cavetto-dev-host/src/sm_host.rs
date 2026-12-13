@@ -1,8 +1,8 @@
-//! Connect the regular GPUI and Dev Runtime control paths to an actual Core instance.
+//! Connect the regular GPUI and Dev Runtime control paths to an actual Runtime instance.
 use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
 };
-use cavetto_core::{Bundle, Core, HostAccess, Target};
+use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use cavetto_dev_runtime::InspectorRegistry;
 use cavetto_foundation::{Sources, Workspace};
 use cavetto_scene_mutation::Scene;
@@ -93,7 +93,7 @@ type Inspector = Arc<Mutex<Option<Arc<InspectorRegistry>>>>;
 type InspectorUpdates = Vec<(String, Value)>;
 
 struct App {
-    core: Core,
+    core: Runtime,
     target: Target,
     workspace: Option<Workspace>,
     root: PathBuf,
@@ -203,11 +203,11 @@ impl App {
         let authorize = || commit.send(()).map_err(|_| "hot reload cancelled");
         match bundle {
             RuntimeBundle::App(bundle) if self.workspace.is_none() => {
-                // Core::reload owns the entire single-instance replacement.
+                // Runtime::reload owns the entire single-instance replacement.
                 authorize()?;
                 self.target = self
                     .core
-                    .reload(self.target, bundle, HostAccess::default())?;
+                    .reload(self.target, bundle, &[])?;
                 self.generation = generation;
                 self.publish(None)?;
                 Ok(self.scene()?.revision())
@@ -355,10 +355,10 @@ pub(super) fn spawn(
         .spawn(move || {
             let start = || -> Result<App, String> {
                 let root = data_root.join("foundation");
-                let mut core = Core::new(data_root, Duration::from_secs(3))?;
+                let mut core = Runtime::new(data_root, Duration::from_secs(3))?;
                 let (workspace, target) = match bundle {
                     RuntimeBundle::App(bundle) => {
-                        (None, core.activate(bundle, HostAccess::default())?)
+                        (None, core.activate(bundle, &[])?)
                     }
                     RuntimeBundle::Foundation(sources) => {
                         let app = Workspace::start(&mut core, sources, root.clone())?;
@@ -492,7 +492,7 @@ mod responsiveness {
         )
     }
 
-    // A process owns a single Core. Exercise the real owner, including fault
+    // A process owns a single Runtime. Exercise the real owner, including fault
     // recovery, in one test. Unlike Hermes, a throwing event retires this VM.
     #[test]
     fn inspector_stall_preserves_motion_order_jobs_and_atomic_publication() {
@@ -595,7 +595,7 @@ mod responsiveness {
         assert_eq!(rx.len(), 1);
 
         // Use the current published revision, so the failure comes from the
-        // JS handler rather than the Core's stale-scene admission check.
+        // JS handler rather than the Runtime's stale-scene admission check.
         let events = host.build_dispatch_chain(
             &committed,
             2,
