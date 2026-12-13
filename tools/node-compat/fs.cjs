@@ -10,9 +10,9 @@ function name(p){
 }
 function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):Buffer.from(d.buffer||d,d.byteOffset||0,d.byteLength);}
 function output(d,o){const b=Buffer.from(d.buffer,d.byteOffset,d.byteLength),enc=encoding(o);return enc&&enc!=='buffer'?b.toString(enc):b;}
-function wrap(p,cb){if(typeof cb!=='function')throw TypeError('callback required');p.then(v=>cb(null,v),e=>cb(e));}
+function wrap(start,cb,voidResult){if(typeof cb!=='function')throw Object.assign(TypeError('callback required'),{code:'ERR_INVALID_ARG_TYPE'});start().then(v=>voidResult?cb(null):cb(null,v),e=>cb(e));}
 class Stats {
- constructor(m){Object.assign(this,m);this.mtime=new Date(m.mtimeMs||0);this.atime=new Date(m.atimeMs||0);this.birthtime=new Date(m.birthtimeMs||0);this.mode=m.directory?0o40700:m.file?0o100600:0;}
+ constructor(m){Object.assign(this,m);this.mtime=new Date(m.mtimeMs||0);this.atime=new Date(m.atimeMs||0);this.birthtime=new Date(m.birthtimeMs||0);this.mode=m.mode??(m.directory?0o40700:m.file?0o100600:0);}
  isFile(){return this.file}isDirectory(){return this.directory}isSymbolicLink(){return this.symlink}
  isBlockDevice(){return false}isCharacterDevice(){return false}isFIFO(){return false}isSocket(){return false}
 }
@@ -36,7 +36,7 @@ async function gather(data,o){
 }
 
 const fs={
- constants:{F_OK:0,R_OK:4,W_OK:2,X_OK:1},
+ constants:{F_OK:0,R_OK:4,W_OK:2,X_OK:1,O_RDONLY:0,O_WRONLY:1,O_RDWR:2,O_CREAT:64,O_EXCL:128,O_TRUNC:512,O_APPEND:1024},
  Stats,Dirent,
  readFileSync(p,o){return output(s('read',p),o)},
  writeFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'w'],toBytes(d,o))},
@@ -58,14 +58,8 @@ const promises={
  async unlink(p){await a('unlink',p)},async rmdir(p){await a('rmdir',p)},async rename(p,q){await a('rename',p,name(q))},
  async access(p,mode=0){if(mode!==0)throw Object.assign(Error('ENOTSUP: access mode'),{code:'ENOTSUP'});await a('access',p)}
 };
-for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();wrap(promises[k](...args),cb)};
+for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();wrap(()=>promises[k](...args),cb,['writeFile','appendFile','mkdir','unlink','rmdir','rename','access'].includes(k))};
 fs.exists=(p,cb)=>promises.access(p).then(()=>cb(true),()=>cb(false));
 fs.promises=promises;
-// Whole-file bounded stream adapter; general descriptor/open and range/seek
-// semantics remain unsupported, so do not advertise arbitrary file handles.
-fs.createReadStream=(p,o={})=>{
- if(o.start!==undefined||o.end!==undefined)throw Error('ENOTSUP: range stream');
- const r=new Readable({read(){if(this.started)return;this.started=true;promises.readFile(p).then(b=>{this.push(b);this.push(null)},e=>this.destroy(e))}});
- if(o.encoding)r.setEncoding(o.encoding);return r;
-};
+require('./fs-handles.cjs')(fs,promises,Stats,name,decorate,output,gather,abort);
 module.exports=fs;

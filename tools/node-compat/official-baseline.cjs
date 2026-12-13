@@ -21,13 +21,28 @@ for(const name of [
  'test-dns-lookup.js','test-dns-promises-exists.js','test-dns-default-order-verbatim.js',
  'test-zlib-create-raw.js','test-zlib-deflate-constructors.js','test-zlib-zero-byte.js','test-zlib-unzip-one-byte-chunks.js'
 ])if(fs.existsSync(path.join(root,name)))selected.add(name);
+const baselineSelection=[...selected].sort();
+const additional=[
+  'test-fs-close-errors.js','test-fs-close.js','test-fs-fsync.js','test-fs-open-flags.js','test-fs-open-numeric-flags.js','test-fs-open.js',
+  'test-fs-promises-file-handle-close.js','test-fs-promises-file-handle-read.js','test-fs-promises-file-handle-write.js','test-fs-promises-file-handle-truncate.js',
+  'test-fs-read-stream-fd-leak.js','test-fs-read-stream-pos.js','test-fs-write-stream-close-without-callback.js','test-fs-readv-sync.js','test-fs-writev-promises.js',
+  'test-zlib-maxOutputLength.js'
+];
+for(const name of additional){if(!fs.existsSync(path.join(root,name)))throw Error('missing targeted source '+name);selected.add(name);}
+const extendedSelection=[...selected].filter(n=>!baselineSelection.includes(n)).sort();
 fs.mkdirSync(out,{recursive:true});const dataRoot=fs.mkdtempSync(path.join(os.tmpdir(),'official-core-'));
 const shimPath=path.join(here,'official-common.cjs');
 const fixtureDir=path.join(checkout,'test','fixtures');
 const actual=cp.execFileSync('git',['-C',checkout,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
 const expected='5ce7963b998f5e944b6f18def1dbe23e7e2e164d';
 if(actual!==expected)throw Error('unexpected Node source revision: '+actual);
-const report={node_source:actual,node_version:process.version,inventory,cjsInventory,selected:[...selected].sort(),sampling:'8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.',results:[]};
+// Isolate the original test tree from Cavetto's parent package.json type=module.
+// Do not rewrite the official test files or modify their assertions.
+const referenceRoot=fs.mkdtempSync(path.join(os.tmpdir(),'official-node-reference-'));
+fs.cpSync(path.join(checkout,'test'),path.join(referenceRoot,'test'),{recursive:true,verbatimSymlinks:true});
+const referenceParallel=path.join(referenceRoot,'test','parallel');
+
+const report={node_source:actual,node_version:process.version,inventory,cjsInventory,baseline_selected:baselineSelection,extended_selected:extendedSelection,selected:[...selected].sort(),sampling:'8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.',results:[]};
 function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encoding:'utf8',timeout,env:{...process.env,...env},maxBuffer:8*1024*1024});return {status:r.status,signal:r.signal,error:r.error?.code,output:(r.stdout||'')+'\n'+(r.stderr||'')};}
 (async()=>{
  for(const name of report.selected){
@@ -39,7 +54,12 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
    if(!f.startsWith(fixtureDir+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()||fs.statSync(f).size>1024*1024)continue;
    fixtures[match[1]]=fs.readFileSync(f).toString('base64');
   }
-  const node=run(process.execPath,[source],{NODE_TEST_DIR:dataRoot},4000);
+  const reference=path.join(referenceParallel,name);
+  if(!fs.readFileSync(reference).equals(fs.readFileSync(source)))throw Error('official source copy mismatch '+name);
+  const flags=[...sourceText.matchAll(/^\/\/ Flags:\s*(.*)$/gm)].flatMap(m=>m[1].trim().split(/\s+/));
+  const allowedFlags=new Set(['--expose-internals','--expose-gc','--no-warnings','--no-deprecation','--unhandled-rejections=strict','--dns-result-order=ipv4first','--dns-result-order=ipv6first','--dns-result-order=verbatim']);
+  const badFlag=flags.find(f=>!allowedFlags.has(f));
+  const node=badFlag?{status:null,error:'REFERENCE_FLAG_UNSUPPORTED',output:'unsupported Node test flag '+badFlag}:run(process.execPath,[...flags,reference],{NODE_TEST_DIR:dataRoot},4000);
   let core;
   const harness={name:'official-common-adapter',setup(b){
     b.onResolve({filter:/^(\.\.\/common)(\/.*)?$/},args=>({path:args.path,namespace:'common'}));
@@ -51,20 +71,24 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
     });
   }};
   try{
-   await esbuild.build({...base,stdin:{contents:`const h=require(${JSON.stringify(shimPath)});try{h.init(${JSON.stringify(fixtures)});require(${JSON.stringify(source)});h.bodyDone()}catch(e){h.fail(e)}`,resolveDir:here},outfile:target,plugins:[harness,app],logLevel:'silent'});
+   await esbuild.build({...base,stdin:{contents:`const h=require(${JSON.stringify(shimPath)});try{h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(fs.readFileSync(source).toString('base64'))});require(${JSON.stringify(source)});h.bodyDone()}catch(e){h.fail(e)}`,resolveDir:here},outfile:target,define:{__filename:JSON.stringify('/official-source/'+name),__dirname:JSON.stringify('/official-source')},plugins:[harness,app],logLevel:'silent'});
    const r=run(exe,[path.join(here,'dist/bootstrap.js'),target,path.join(dataRoot,name)],{BENCH_DENY:'1',BENCH_APP_FILES:'1',BENCH_DNS_HOSTS:'localhost',BENCH_TEST_PLATFORM:process.platform},4000);
    const item=r.output.match(/^result=(\{.*\})$/m);
    let result;try{result=item?JSON.parse(item[1]):null}catch{}
    core={status:r.status,verdict:result?.verdict==='PASS'&&r.status!==0?'FAIL_RESOURCE':result?.verdict||(r.error==='ETIMEDOUT'?'TIMEOUT':'FAIL'),output:r.output.slice(-2000)};
   }catch(e){core={verdict:'BUNDLE_UNSUPPORTED',output:String(e).slice(0,2000)}}
-  const nodeVerdict=node.error==='ETIMEDOUT'?'TIMEOUT':node.status===0?(/\bSKIP\b/i.test(node.output)?'SKIP':'PASS'):'FAIL';
-  report.results.push({name,node:{verdict:nodeVerdict,output:node.output.slice(-600)},core});
+  const nodeVerdict=node.error==='REFERENCE_FLAG_UNSUPPORTED'?'REFERENCE_FLAG_UNSUPPORTED':node.error==='ETIMEDOUT'?'TIMEOUT':node.status===0?(/\bSKIP\b/i.test(node.output)?'SKIP':'PASS'):'FAIL';
+  report.results.push({name,cohort:baselineSelection.includes(name)?'baseline':'extended',node_flags:flags,node:{verdict:nodeVerdict,output:node.output.slice(-600)},core});
   fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
   fs.rmSync(target,{force:true});
   console.log(name,nodeVerdict,core.verdict);
  }
- const summary={};for(const r of report.results){const g=r.name.split('-')[1];summary[g]||={sample:0,nodePass:0,corePass:0,pairedPass:0};const s=summary[g];s.sample++;if(r.node.verdict==='PASS')s.nodePass++;if(r.core.verdict==='PASS')s.corePass++;if(r.node.verdict==='PASS'&&r.core.verdict==='PASS')s.pairedPass++;}
- console.log('SUMMARY',JSON.stringify(summary));report.summary=summary;
+ function summarize(rows){const summary={};for(const r of rows){const g=r.name.split('-')[1];summary[g]||={sample:0,nodePass:0,corePass:0,pairedPass:0};const s=summary[g];s.sample++;if(r.node.verdict==='PASS')s.nodePass++;if(r.core.verdict==='PASS')s.corePass++;if(r.node.verdict==='PASS'&&r.core.verdict==='PASS')s.pairedPass++;}return summary}
+ report.summary=summarize(report.results.filter(r=>r.cohort==='baseline'));
+ report.extended_summary=summarize(report.results.filter(r=>r.cohort==='extended'));
+ console.log('SUMMARY',JSON.stringify(report.summary));console.log('EXTENDED_SUMMARY',JSON.stringify(report.extended_summary));
  fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
  fs.rmSync(dataRoot,{recursive:true,force:true});
+ fs.rmSync(referenceRoot,{recursive:true,force:true});
+ if(report.results.filter(r=>r.cohort==='baseline'&&r.node.verdict==='PASS').length<Math.ceil(baselineSelection.length*0.8))throw Error('Official Node reference unhealthy: fewer than 80% of fixed baseline cases passed; inspect infrastructure');
 })().catch(e=>{console.error(e);process.exitCode=1});

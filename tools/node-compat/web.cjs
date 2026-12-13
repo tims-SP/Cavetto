@@ -9,6 +9,9 @@ const check=(v,m)=>{if(!v)throw Error(m)};
  const t=new Transform({transform(c,e,cb){cb(null,c)},destroy(e,cb){destroyed++;cb(e)}});
  await pipeline(source,t,new Writable({highWaterMark:1024,write(c,e,cb){bytes+=c.length;queueMicrotask(cb)}}));check(bytes===1024000&&destroyed===1,'stream pipeline');
  const input=Buffer.alloc(1024000,23),compressed=zlib.gzipSync(input),back=zlib.gunzipSync(compressed);check(back.equals(input),'zlib roundtrip');
+ let boundedBytes=0,failed=false;
+ try{await pipeline(Readable.from([compressed]),zlib.createGunzip({maxOutputLength:65536}),new Writable({write(c,e,cb){boundedBytes+=c.length;cb()}}));}catch(e){failed=e.code==='ERR_BUFFER_TOO_LARGE'}
+ check(failed&&boundedBytes<=65536,'codec output budget');
  check(typeof __cavettoNodeControl==='undefined','raw host unavailable');
- cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','',JSON.stringify({status:'PASS',bytes,compressed_bytes:compressed.length,elapsed_ms:Date.now()-start,transport:'unsupported on Web'})],['insert',1,2,null]]));
+ cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','',JSON.stringify({status:'PASS',bytes,compressed_bytes:compressed.length,codec_budget:true,elapsed_ms:Date.now()-start,transport:'unsupported on Web'})],['insert',1,2,null]]));
 })().catch(e=>{throw e});

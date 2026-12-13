@@ -10,4 +10,17 @@ function crc32(data,value=0){
  const a=Buffer.from(data.buffer,data.byteOffset,data.byteLength);
  return crc(value,a,a.length,0)>>>0;
 }
-module.exports={...zlib,crc32};
+const exportsWithBudgets={...zlib,crc32};
+function oneShot(o){
+ if(o===undefined||o===null)o={};
+ if(typeof o!=='object')throw Object.assign(TypeError('compression options'),{code:'ERR_INVALID_ARG_TYPE'});
+ const max=o.maxOutputLength??8*1024*1024;
+ if(!Number.isSafeInteger(max)||max<1)throw Object.assign(RangeError('invalid output budget'),{code:'ERR_OUT_OF_RANGE'});
+ return {...o,maxOutputLength:Math.min(max,8*1024*1024)};
+}
+function oneShotInput(d){const n=typeof d==='string'?Buffer.byteLength(d):d?.byteLength;if(n>8*1024*1024)throw Object.assign(RangeError('codec input budget'),{code:'EFBIG'});return d;}
+for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip']){
+ exportsWithBudgets[k+'Sync']=(d,o)=>zlib[k+'Sync'](oneShotInput(d),oneShot(o));
+ exportsWithBudgets[k]=(d,o,cb)=>{if(typeof o==='function'){cb=o;o={}}if(typeof cb!=='function')throw TypeError('callback required');return zlib[k](oneShotInput(d),oneShot(o),cb)};
+}
+module.exports=exportsWithBudgets;

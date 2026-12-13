@@ -283,6 +283,7 @@ dependencies = [
  "cavetto-scene-mutation",
  "flate2",
  "hmac",
+ "libc",
  "md-5",
  "mozjs",
  "pbkdf2",

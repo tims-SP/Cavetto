@@ -7,7 +7,7 @@ publish = false
 # Keep the headless migration target buildable without a GPUI checkout or Hermes.
 [features]
 devtools = []
-node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:cap-std","dep:flate2"]
+node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:cap-std","dep:flate2","dep:libc"]
 
 [workspace]
 resolver = "2"
@@ -26,6 +26,9 @@ hmac = {version="0.12",optional=true}
 pbkdf2 = {version="0.12",optional=true}
 cap-std = {version="3.4",optional=true}
 flate2 = {version="1",optional=true}
+
+[target.'cfg(all(unix, not(target_os = "wasi")))'.dependencies]
+libc = {version="0.2",optional=true}
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 mozjs = "=0.29.1"

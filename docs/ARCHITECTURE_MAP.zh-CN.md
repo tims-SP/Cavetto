@@ -419,3 +419,6 @@ python3 tools/docs_catalog.py --check
 
 
 兼容层 P0：HTTP(S) 客户端复用同一 TCP/TLS 连接能力（现阶段仅单授权目标，不另做生产网关策略）；`storage.app.files` 与 `network.dns.lookup` 由同一 DynamicPermissionEngine 授权，App 私有目录由 cap-std 管理，DNS 结果不能自动扩张 TCP 授权。Rust 阻塞任务通过 Core 的 Tokio 线程池调度、在返回时检查权限；二进制输入采用有界所有权复制，输出复用 External ArrayBuffer。gzip/deflate 的一次性原生计算使用 flate2，流式语义及 Web 使用统一 npm codec；Web 宿主网络和文件能力尚未接入。明确不适配 Node `vm`；不以 eval 仿真隔离语义。详见 [兼容研究入口](../tools/node-compat/README.md)。
+
+
+R4：Node 文件能力在同一 App 私有目录与 Capability Engine 下增加 generation 所有的虚拟描述符；文件资源的授权登记和撤销回调统一由现有权限引擎负责，原生清理在有界独立任务中执行而不在授权锁内做 OS I/O。文件流按块调度，不再读取整个文件；读取输出继续使用 External ArrayBuffer，公开 Read API 按 Node 语义填充调用者缓冲区。流式压缩的便携实现增加固定版本校验和输出/单次计算上限，以支持可控取消；Node 官方测试参考进程隔离于 Cavetto ESM 配置。HTTP Server、完整 DNS 查询与 Web 宿主 I/O 仍待接入。

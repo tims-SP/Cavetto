@@ -11,3 +11,8 @@ p0="$(cat results/node-compat/android-p0-exe.txt)"
 adb push "$p0" /data/local/tmp/cavetto-node-p0
 adb shell chmod 755 /data/local/tmp/cavetto-node-p0
 adb shell 'TMPDIR=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/cavetto-node-p0 --nocapture' | tee results/node-compat/android-p0-test.log
+
+fd="$(cat results/node-compat/android-fs-exe.txt)"
+adb push "$fd" /data/local/tmp/cavetto-node-fs
+adb shell chmod 755 /data/local/tmp/cavetto-node-fs
+adb shell 'TMPDIR=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/cavetto-node-fs --nocapture' | tee results/node-compat/android-fs-test.log

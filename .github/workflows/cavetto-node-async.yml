@@ -40,7 +40,7 @@ jobs:
         run: |
           mkdir -p results/node-compat
           set -o pipefail
-          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
       - name: Database performance and 1000 TLS clients (Linux)
         if: matrix.platform == 'linux'
         run: |
@@ -60,6 +60,7 @@ jobs:
       - name: Official Node source baseline (stratified sample)
         if: matrix.platform == 'linux'
         run: |
+          set -o pipefail
           node tools/node-compat/official-baseline.cjs node-official crates/cavetto-spidermonkey/target/release/examples/node_async results/node-compat/official | tee results/node-compat/official.log
       - uses: actions/upload-artifact@v4
         if: always()
@@ -94,9 +95,10 @@ jobs:
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
           export CXXSTDLIB=c++_shared
           export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-lc++_shared"
-          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --no-run --target x86_64-linux-android --message-format=json > results/node-compat/android-build.jsonl
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --no-run --target x86_64-linux-android --message-format=json > results/node-compat/android-build.jsonl
           python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl node_async > results/node-compat/android-exe.txt
           python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl node_p0 > results/node-compat/android-p0-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl node_fs > results/node-compat/android-fs-exe.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -138,11 +140,12 @@ jobs:
           import ios_spidermonkey as ios
           d=pathlib.Path(os.environ["RUNNER_TEMP"])/"node-ios";d.mkdir()
           with open("results/node-compat/ios-build.jsonl","w") as log:
-              p=subprocess.run(["cargo","--config",ios.prepare(d),"test","--locked","--features","node-compat","--manifest-path","crates/cavetto-spidermonkey/Cargo.toml","--test","node_async","--test","node_p0","--no-run","--target","aarch64-apple-ios-sim","--message-format=json"],env=ios.target_environment(os.environ),stdout=log)
+              p=subprocess.run(["cargo","--config",ios.prepare(d),"test","--locked","--features","node-compat","--manifest-path","crates/cavetto-spidermonkey/Cargo.toml","--test","node_async","--test","node_p0","--test","node_fs","--no-run","--target","aarch64-apple-ios-sim","--message-format=json"],env=ios.target_environment(os.environ),stdout=log)
           sys.exit(p.returncode)
           PY
           python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl node_async > results/node-compat/ios-exe.txt
           python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl node_p0 > results/node-compat/ios-p0-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl node_fs > results/node-compat/ios-fs-exe.txt
       - name: Run actual JITless Core in iOS simulator
         run: |
           set -o pipefail
@@ -155,6 +158,7 @@ jobs:
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl spawn "$udid" "$exe" --nocapture | tee results/node-compat/ios-test.log
           xcrun simctl spawn "$udid" "$(cat results/node-compat/ios-p0-exe.txt)" --nocapture | tee results/node-compat/ios-p0-test.log
+          xcrun simctl spawn "$udid" "$(cat results/node-compat/ios-fs-exe.txt)" --nocapture | tee results/node-compat/ios-fs-test.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -56,6 +56,11 @@ pub struct Metrics {
     pub peak: AtomicUsize,
     pub active_timers: AtomicUsize,
     pub active_tasks: AtomicUsize,
+    pub active_files: AtomicUsize,
+    pub peak_files: AtomicUsize,
+    pub file_read_bytes: AtomicU64,
+    pub file_written_bytes: AtomicU64,
+    pub file_input_copied: AtomicU64,
     pub queued: AtomicUsize,
     pub written: AtomicU64,
     pub read: AtomicU64,
@@ -76,7 +81,7 @@ impl Metrics {
                 self.$k.load(Ordering::Relaxed)
             };
         }
-        json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"active_tasks":get!(active_tasks),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"event_overflow":get!(event_overflow)})
+        json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"active_tasks":get!(active_tasks),"active_files":get!(active_files),"peak_files":get!(peak_files),"file_read_bytes":get!(file_read_bytes),"file_written_bytes":get!(file_written_bytes),"file_input_copied":get!(file_input_copied),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"event_overflow":get!(event_overflow)})
     }
     pub fn reserve_external(&self, n: usize, len: usize) -> bool {
         let mut x = self.external_capacity.load(Ordering::Relaxed);

@@ -638,6 +638,33 @@ impl DynamicPermissionEngine {
         kind: &str,
         cancel: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<String, String> {
+        self.register_native_handle(capability_id, generation_id, kind, cancel, |scope| {
+            matches!(scope, GrantScope::HostLocked { hosts } if hosts.iter().any(|h|h.eq_ignore_ascii_case(endpoint)))
+        })
+    }
+
+    /// Atomically admit an App-private native resource under an existing session
+    /// grant. Does not accept a host/path-locked or AllowOnce grant.
+    pub fn register_session_handle(
+        &self,
+        capability_id: &str,
+        generation_id: &str,
+        kind: &str,
+        cancel: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<String, String> {
+        self.register_native_handle(capability_id, generation_id, kind, cancel, |scope| {
+            matches!(scope, GrantScope::Session)
+        })
+    }
+
+    fn register_native_handle(
+        &self,
+        capability_id: &str,
+        generation_id: &str,
+        kind: &str,
+        cancel: Arc<dyn Fn() + Send + Sync>,
+        matches_scope: impl FnOnce(&GrantScope) -> bool,
+    ) -> Result<String, String> {
         let mut g = self.inner.lock();
         if g.lifecycle_phase != AppLifecyclePhase::Active {
             return Err("inactive application".into());
@@ -646,9 +673,11 @@ impl DynamicPermissionEngine {
             .session_grants
             .get(capability_id)
             .or_else(|| g.grants.get(capability_id));
-        if !grant.is_some_and(|grant|grant.state==PermissionState::Granted
-            && matches!(&grant.scope,GrantScope::HostLocked{hosts} if hosts.iter().any(|h|h.eq_ignore_ascii_case(endpoint))))
-        {return Err("endpoint not granted".into());}
+        if !grant.is_some_and(|grant| {
+            grant.state == PermissionState::Granted && matches_scope(&grant.scope)
+        }) {
+            return Err("EACCES: capability scope not granted".into());
+        }
         let id = format!("cap-h-{}", Uuid::new_v4());
         g.active_handles.insert(
             id.clone(),

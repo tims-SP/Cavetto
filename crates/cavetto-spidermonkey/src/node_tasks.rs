@@ -1,6 +1,7 @@
 //! Bounded native filesystem/DNS jobs. The Node layer never receives a real
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
+use super::node_files::FileTable;
 use super::node_io::{Metrics, Wake};
 use cap_std::{
     ambient_authority,
@@ -27,14 +28,15 @@ pub const DNS_CAPABILITY: &str = "network.dns.lookup";
 pub const MAX_BINARY: usize = 8 * 1024 * 1024;
 const MAX_TASKS: usize = 8;
 const CODEC: &str = "compute.zlib";
+const FILE_CLEANUP: &str = "storage.app.files.cleanup";
 type Scope = (String, Option<String>);
-struct ResultData {
-    value: Value,
-    bytes: Option<Vec<u8>>,
+pub(super) struct ResultData {
+    pub(super) value: Value,
+    pub(super) bytes: Option<Vec<u8>>,
 }
-type TaskResult = Result<ResultData, String>;
+pub(super) type TaskResult = Result<ResultData, String>;
 
-fn ioerr(e: std::io::Error) -> String {
+pub(super) fn ioerr(e: std::io::Error) -> String {
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => "ENOENT",
         std::io::ErrorKind::PermissionDenied => "EACCES",
@@ -48,14 +50,47 @@ fn ioerr(e: std::io::Error) -> String {
     format!("{code}: filesystem operation failed")
 }
 
-fn virtual_path(s: &str) -> Result<PathBuf, String> {
+pub(super) fn virtual_path(s: &str) -> Result<PathBuf, String> {
     if s.contains(['\\', ':', '\0']) {
         return Err("EACCES: invalid virtual path".into());
     }
     let mut p = PathBuf::new();
     for c in Path::new(s.trim_start_matches('/')).components() {
         match c {
-            Component::Normal(n) => p.push(n),
+            Component::Normal(n) => {
+                let name = n.to_string_lossy();
+                let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+                if name.ends_with(['.', ' '])
+                    || matches!(
+                        stem.as_str(),
+                        "CON"
+                            | "PRN"
+                            | "AUX"
+                            | "NUL"
+                            | "COM1"
+                            | "COM2"
+                            | "COM3"
+                            | "COM4"
+                            | "COM5"
+                            | "COM6"
+                            | "COM7"
+                            | "COM8"
+                            | "COM9"
+                            | "LPT1"
+                            | "LPT2"
+                            | "LPT3"
+                            | "LPT4"
+                            | "LPT5"
+                            | "LPT6"
+                            | "LPT7"
+                            | "LPT8"
+                            | "LPT9"
+                    )
+                {
+                    return Err("EACCES: nonportable device path".into());
+                }
+                p.push(n)
+            }
             Component::CurDir => {}
             _ => return Err("EACCES: path escapes app storage".into()),
         }
@@ -65,16 +100,40 @@ fn virtual_path(s: &str) -> Result<PathBuf, String> {
     }
     Ok(p)
 }
-fn empty(value: Value) -> TaskResult {
+/// Checked regular-file admission for both path and descriptor operations.
+pub(super) fn open_regular(
+    dir: &Dir,
+    path: &Path,
+    options: &mut OpenOptions,
+) -> Result<cap_std::fs::File, String> {
+    match dir.metadata(path) {
+        Ok(m) if !m.is_file() => return Err("ENOTSUP: not a regular file".into()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ioerr(e)),
+        _ => {}
+    }
+    // A trusted external actor may race path changes; nonblocking open
+    // prevents a swapped Unix FIFO from indefinitely pinning a worker.
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = dir.open_with(path, options).map_err(ioerr)?;
+    if !file.metadata().map_err(ioerr)?.is_file() {
+        return Err("ENOTSUP: not a regular file".into());
+    }
+    Ok(file)
+}
+pub(super) fn empty(value: Value) -> TaskResult {
     Ok(ResultData { value, bytes: None })
 }
-fn body(bytes: Vec<u8>) -> TaskResult {
+pub(super) fn body(bytes: Vec<u8>) -> TaskResult {
     Ok(ResultData {
         value: Value::Null,
         bytes: Some(bytes),
     })
 }
-fn bounded(mut f: impl Read) -> TaskResult {
+pub(super) fn bounded(mut f: impl Read) -> TaskResult {
     let mut bytes = Vec::new();
     f.by_ref()
         .take((MAX_BINARY + 1) as u64)
@@ -84,6 +143,26 @@ fn bounded(mut f: impl Read) -> TaskResult {
         return Err("EFBIG: per-operation file budget".into());
     }
     body(bytes)
+}
+pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
+    let millis = |t: Result<cap_std::time::SystemTime, std::io::Error>| {
+        t.ok()
+            .and_then(|t| t.into_std().duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64() * 1000.)
+            .unwrap_or(0.)
+    };
+    let mut result = json!({"size":m.len(),"file":m.is_file(),"directory":m.is_dir(),"symlink":m.file_type().is_symlink(),"mtimeMs":millis(m.modified()),"atimeMs":millis(m.accessed()),"birthtimeMs":millis(m.created())});
+    #[cfg(unix)]
+    {
+        use cap_std::fs::MetadataExt;
+        result["mode"] = json!(m.mode());
+        result["uid"] = json!(m.uid());
+        result["gid"] = json!(m.gid());
+        result["ino"] = json!(m.ino());
+        result["dev"] = json!(m.dev());
+        result["nlink"] = json!(m.nlink());
+    }
+    result
 }
 /// Bounded native codec for common one-shot operations. Streaming stays on
 /// the shared JS implementation until a stateful native codec is justified.
@@ -132,6 +211,8 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
 }
 struct Authority {
     root: Option<Dir>,
+    files: FileTable,
+    metrics: Arc<Metrics>,
     permissions: Arc<DynamicPermissionEngine>,
     ctx: ExecutionContext,
     closed: AtomicBool,
@@ -140,6 +221,7 @@ impl Authority {
     fn allowed(&self, scope: &Scope) -> bool {
         !self.closed.load(Ordering::Acquire)
             && (scope.0 == CODEC
+                || scope.0 == FILE_CLEANUP
                 || self
                     .permissions
                     .evaluate(&self.ctx, &scope.0, scope.1.as_deref(), None, false)
@@ -149,7 +231,10 @@ impl Authority {
         if !self.allowed(scope) {
             return Err("EACCES: capability not granted".into());
         }
-        let result = if op.starts_with("zlib.") {
+        let input_len = input.len();
+        let result = if op.starts_with("fs.fd.") {
+            self.files.run(self.root.as_ref(), op, args, input)
+        } else if op.starts_with("zlib.") {
             codec(op, args, input)
         } else if op == "dns.lookup" {
             let host = args[0].as_str().ok_or("EINVAL: hostname")?;
@@ -184,7 +269,11 @@ impl Authority {
                 .ok_or("EACCES: app storage unavailable")?;
             let p = virtual_path(args[0].as_str().ok_or("EINVAL: path required")?)?;
             match op {
-                "fs.read" => bounded(dir.open(&p).map_err(ioerr)?),
+                "fs.read" => {
+                    let mut options = OpenOptions::new();
+                    options.read(true);
+                    bounded(open_regular(dir, &p, &mut options)?)
+                }
                 "fs.write" => {
                     let mut options = OpenOptions::new();
                     options.write(true).create(true);
@@ -212,8 +301,7 @@ impl Authority {
                     {
                         return Err("EFBIG: append budget".into());
                     }
-                    dir.open_with(&p, &options)
-                        .map_err(ioerr)?
+                    open_regular(dir, &p, &mut options)?
                         .write_all(&input)
                         .map_err(ioerr)?;
                     empty(Value::Null)
@@ -225,15 +313,7 @@ impl Authority {
                         dir.metadata(&p)
                     }
                     .map_err(ioerr)?;
-                    let millis = |t: Result<cap_std::time::SystemTime, std::io::Error>| {
-                        t.ok()
-                            .and_then(|t| t.into_std().duration_since(UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs_f64() * 1000.)
-                            .unwrap_or(0.)
-                    };
-                    empty(
-                        json!({"size":m.len(),"file":m.is_file(),"directory":m.is_dir(),"symlink":m.file_type().is_symlink(),"mtimeMs":millis(m.modified()),"atimeMs":millis(m.accessed()),"birthtimeMs":millis(m.created())}),
-                    )
+                    empty(metadata_json(m))
                 }
                 "fs.mkdir" => {
                     if args[1].as_bool() == Some(true) {
@@ -285,6 +365,24 @@ impl Authority {
                 _ => Err("ENOTSUP: filesystem operation".into()),
             }
         };
+        if let Ok(ref data) = result {
+            if matches!(op, "fs.read" | "fs.fd.read" | "fs.fd.readFile") {
+                self.metrics.file_read_bytes.fetch_add(
+                    data.bytes.as_ref().map(Vec::len).unwrap_or(0) as u64,
+                    Ordering::Relaxed,
+                );
+            }
+            if matches!(op, "fs.write" | "fs.fd.writeFile") {
+                self.metrics
+                    .file_written_bytes
+                    .fetch_add(input_len as u64, Ordering::Relaxed);
+            }
+            if op == "fs.fd.write" {
+                self.metrics
+                    .file_written_bytes
+                    .fetch_add(data.value.as_u64().unwrap_or(0), Ordering::Relaxed);
+            }
+        }
         if !self.allowed(scope) {
             return Err("EACCES: capability revoked".into());
         }
@@ -325,6 +423,13 @@ impl NodeTasks {
         Ok(Self {
             authority: Arc::new(Authority {
                 root,
+                files: FileTable::new(
+                    permissions.clone(),
+                    ctx.generation_id.clone(),
+                    runtime.clone(),
+                    metrics.clone(),
+                ),
+                metrics: metrics.clone(),
                 permissions,
                 ctx,
                 closed: AtomicBool::new(false),
@@ -347,6 +452,8 @@ impl NodeTasks {
             Ok((DNS_CAPABILITY.into(), Some(host.to_string())))
         } else if op.starts_with("zlib.") {
             Ok((CODEC.into(), None))
+        } else if op == "fs.fd.close" {
+            Ok((FILE_CLEANUP.into(), None))
         } else if op.starts_with("fs.") {
             Ok((FS_CAPABILITY.into(), None))
         } else {
@@ -375,6 +482,11 @@ impl NodeTasks {
         input: Vec<u8>,
         async_job: bool,
     ) -> Result<Value, String> {
+        if op.starts_with("fs.") {
+            self.metrics
+                .file_input_copied
+                .fetch_add(input.len() as u64, Ordering::Relaxed);
+        }
         if input.len() > MAX_BINARY {
             return Err("EFBIG: task input budget".into());
         }
@@ -386,7 +498,12 @@ impl NodeTasks {
             let result = self.authority.run(&op, &args, input, &scope);
             return self.deliver(id, scope, result);
         }
-        if self.pending + self.data.len() >= MAX_TASKS {
+        let limit = if scope.0 == FILE_CLEANUP {
+            MAX_TASKS + 128
+        } else {
+            MAX_TASKS
+        };
+        if self.pending + self.data.len() >= limit {
             return Err("ENOBUFS: native task budget".into());
         }
         self.pending += 1;
@@ -422,5 +539,6 @@ impl NodeTasks {
 impl Drop for NodeTasks {
     fn drop(&mut self) {
         self.authority.closed.store(true, Ordering::Release);
+        self.authority.files.shutdown();
     }
 }

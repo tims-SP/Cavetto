@@ -131,6 +131,7 @@ fn main() -> Result<(), String> {
     let drain_start = Instant::now();
     while (observer.snapshot()["active_sockets"] != 0
         || observer.snapshot()["permission_handles"] != 0
+        || observer.snapshot()["active_files"] != 0
         || observer.snapshot()["active_timers"] != 0
         || observer.snapshot()["queued_bytes"] != 0)
         && drain_start.elapsed() < Duration::from_secs(5)
@@ -156,12 +157,14 @@ fn main() -> Result<(), String> {
     if before_close["active_sockets"] != 0
         || before_close["active_timers"] != 0
         || before_close["permission_handles"] != 0
+        || before_close["active_files"] != 0
         || before_close["queued_bytes"] != 0
         || end["event_overflow"] != false
         || result["status"] != "PASS"
         || end["active_sockets"] != 0
         || end["active_timers"] != 0
         || end["permission_handles"] != 0
+        || end["active_files"] != 0
         || end["queued_bytes"] != 0
         || end["external_capacity"] != 0
     {

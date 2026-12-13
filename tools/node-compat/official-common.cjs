@@ -23,9 +23,10 @@ const common={
 };
 const strict=new Proxy(common,{get(o,k){if(k in o)return o[k];return unsupported(String(k))}});
 function state(v){cavettoEmit(JSON.stringify([['text',2,JSON.stringify(v)]]))}
-function init(fixtures){
+function init(fixtures,sourceName,sourceBytes){
  cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
  const fs=require('fs');
+ fs.mkdirSync('/official-source',{recursive:true});fs.writeFileSync('/official-source/'+sourceName,Buffer.from(sourceBytes,'base64'));
  for(const [name,data]of Object.entries(fixtures)){const path='/official-fixtures/'+name;fs.mkdirSync(require('path').dirname(path),{recursive:true});fs.writeFileSync(path,Buffer.from(data,'base64'))}
  process.on=(name,fn)=>{if(name==='exit'){exits.push(fn);return process}return unsupported('process.on('+name+')')};
  process.once=(name,fn)=>process.on(name,fn);
