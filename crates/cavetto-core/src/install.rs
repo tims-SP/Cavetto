@@ -3,7 +3,6 @@
 //! must be private to the Host. Only the app's data directory goes to its gateway.
 use crate::{migration, package::Manifest};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -12,7 +11,7 @@ use uuid::Uuid;
 
 pub struct InstallStore {
     root: PathBuf,
-    lock: File,
+    _lock: cavetto_install::Lease,
     blocked: BTreeMap<PathBuf, String>,
 }
 
@@ -95,9 +94,7 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-pub(crate) fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
+pub(crate) use cavetto_install::sha256 as digest;
 
 pub(crate) fn validate_app(app: &str) -> Result<(), String> {
     if app.is_empty()
@@ -232,27 +229,13 @@ impl Record {
     }
 }
 
-impl Drop for InstallStore {
-    fn drop(&mut self) {
-        let _ = self.lock.unlock();
-    }
-}
-
 impl InstallStore {
     pub fn open(root: &Path) -> Result<Self, String> {
         let root = root.join("installs");
         fs::create_dir_all(&root).map_err(err)?;
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(root.join("store.lock"))
-            .map_err(err)?;
-        lock.try_lock().map_err(err)?;
         let mut store = Self {
+            _lock: cavetto_install::Lease::acquire(&root.join("store.lock"))?,
             root,
-            lock,
             blocked: BTreeMap::new(),
         };
         for entry in fs::read_dir(&store.root).map_err(err)? {
@@ -426,11 +409,7 @@ impl InstallStore {
                 return Ok(());
             }
         }
-        if version < record.latest.version
-            || (version == record.latest.version && record.latest != revision)
-        {
-            return Err("version downgrade or changed release identity".into());
-        }
+        cavetto_install::check_version(version, record.latest.version, record.latest == revision)?;
         fs::create_dir_all(&dir).map_err(err)?;
         sync_dir(&self.root).map_err(err)?;
         if !first {

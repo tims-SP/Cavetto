@@ -2,6 +2,7 @@
 //! runs here. A stalled callback cannot hold another application's queue.
 use crate::{Core, Subject};
 use cavetto_capability_gateway::AppGateway;
+pub use cavetto_capability_gateway::{HttpRequestSpec, HttpResponseData};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -27,7 +28,7 @@ impl Execution {
     }
 
     /// Manifest declarations constrain admission, they never grant permission.
-    pub fn invoke(&self, capability: &str, action: &str, args: &Value) -> Result<Value, String> {
+    fn check_declaration(&self, capability: &str) -> Result<(), String> {
         if !self.is_live() {
             return Err("retired generation".into());
         }
@@ -38,8 +39,82 @@ impl Execution {
         {
             return Err("capability not declared by this release".into());
         }
+        Ok(())
+    }
+
+    pub fn request_http(&self, request: HttpRequestSpec) -> Result<HttpResponseData, String> {
+        self.check_declaration(cavetto_capability_gateway::CAP_NET_HTTP)?;
+        self.gateway
+            .request_http(self.subject.generation(), request)
+    }
+
+    pub fn invoke(&self, capability: &str, action: &str, args: &Value) -> Result<Value, String> {
+        self.check_declaration(capability)?;
         self.gateway
             .invoke(self.subject.generation(), capability, action, args)
+    }
+}
+
+/// Host ownership for a verified source release. The VM borrows only the
+/// restricted Execution endpoint. No second queue or Rust worker is started.
+pub struct SourceGeneration {
+    subject: Subject,
+    lifetime: Option<Arc<()>>,
+    gateway: Arc<AppGateway>,
+}
+
+impl SourceGeneration {
+    pub fn prepare(
+        app: &str,
+        installation: &str,
+        version: u64,
+        previous: Option<&Subject>,
+        storage: std::path::PathBuf,
+        declarations: &[&str],
+    ) -> Result<(Self, Execution), String> {
+        if app.trim().is_empty() || installation.trim().is_empty() {
+            return Err("missing application identity".into());
+        }
+        let instance = match previous {
+            Some(old) if old.app() == app && old.installation() == installation => {
+                old.instance().to_owned()
+            }
+            Some(_) => return Err("reload cannot change application identity".into()),
+            None => crate::fresh_id(),
+        };
+        let (subject, lifetime) = Subject::bind(app.into(), installation.into(), instance, version);
+        let gateway = Arc::new(AppGateway::session(storage, subject.generation())?);
+        let endpoint = Execution {
+            subject: subject.clone(),
+            gateway: gateway.clone(),
+            capabilities: Some(declarations.iter().map(|s| s.to_string()).collect()),
+        };
+        Ok((
+            Self {
+                subject,
+                lifetime: Some(lifetime),
+                gateway,
+            },
+            endpoint,
+        ))
+    }
+
+    pub fn subject(&self) -> &Subject {
+        &self.subject
+    }
+    pub fn gateway(&self) -> Arc<AppGateway> {
+        self.gateway.clone()
+    }
+
+    pub fn retire(&mut self) {
+        self.lifetime.take();
+        self.gateway.shutdown();
+    }
+}
+
+impl Drop for SourceGeneration {
+    fn drop(&mut self) {
+        self.retire();
     }
 }
 

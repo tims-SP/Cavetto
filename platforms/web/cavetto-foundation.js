@@ -239,7 +239,10 @@ export async function foundation(boot, open, wake) {
   const vms = [];
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     task?.stop(sequence);
     vms.forEach(vm => vm.close());
     library.close?.();
@@ -282,13 +285,21 @@ export async function foundation(boot, open, wake) {
   }
   async function publish() {
     observe();
+    let provider;
     if (active === 2) {
       const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
-      await state(2, {items});
+      provider = {items};
     } else if (active === 3) {
-      await state(3, {files:await library.list(), picker:picker?.reader.title, task:snapshot, receipt, backend:library.backend});
+      provider = {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend};
     }
-    await state(0, {rail, selected:["", "reader", "board", "files"][active], status});
+    const shell = state(0, {rail, selected:["", "reader", "board", "files"][active], status});
+    if (provider) {
+      // Each dispatch owns its Worker mailbox until the reply arrives, even
+      // if a sibling failed. Never publish a partial group of Scene updates.
+      const results = await Promise.allSettled([state(active, provider), shell]);
+      const failure = results.find(result => result.status === "rejected");
+      if (failure) throw failure.reason;
+    } else await shell;
     const surfaces = changes.map(batches => batches.splice(0));
     return {batches:[{active, surfaces}], revision:++revision, engine:vms[0].initial.engine,
       nodes:vms[0].nodes + vms[active].nodes - 1, instances:vms.length, storage:library.backend};
@@ -322,11 +333,13 @@ export async function foundation(boot, open, wake) {
         status = "Save already in progress";
         return;
       }
-      picker = entries.get(id);
-      if (!picker) {
+      const source = entries.get(id);
+      if (!source) {
         status = "Source changed or missing. Reopen the article in Reader.";
         return;
       }
+      // Only retain the reference while Files awaits a destination.
+      picker = {id, title:source.reader.title, expires:performance.now() + 300_000};
       receipt = null;
       snapshot = null;
       active = 3;
@@ -337,14 +350,22 @@ export async function foundation(boot, open, wake) {
     } else if (owner === 3 && task && action === "stop") {
       if (task.stop(id)) status = "Cancelling…";
     } else if (owner === 3 && picker && !task && Object.hasOwn(FOLDERS, action)) {
-      task = startSave(library, FOLDERS[action], picker, ++sequence, wake);
+      const offer = picker;
       picker = null;
+      const source = entries.get(offer.id);
+      if (!source || !board.includes(offer.id) || performance.now() >= offer.expires) {
+        status = "Save access expired or revoked";
+        receipt = {status:"failed", reason:status};
+        return;
+      }
+      task = startSave(library, FOLDERS[action], source, ++sequence, wake);
       status = "Saving…";
     } else {
       throw Error("Operation denied for this provider or task state");
     }
   }
   async function dispatch(events) {
+    if (closed) throw Error("Retired workspace");
     const owner = Math.floor(events[0].target_node_id / NAMESPACE);
     if (owner !== 0 && owner !== active) throw Error("Inactive surface");
     const local = events.map(event => {
@@ -355,6 +376,7 @@ export async function foundation(boot, open, wake) {
     });
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
+    if (closed) throw Error("Retired workspace");
     if (action) await apply(owner, action);
     return publish();
   }

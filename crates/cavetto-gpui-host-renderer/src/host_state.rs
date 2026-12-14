@@ -83,6 +83,9 @@ pub struct HostStateTable {
     pub reduce_motion_override: Option<bool>,
     pub epoch_start: Instant,
     pub last_motion_seq: u64,
+    // Stable namespaces within one host generation. Keep the last consumed
+    // sequence across hides, releasing presentation resources on unmount.
+    provider_motion: BTreeMap<u16, (u64, bool)>,
     pub motion_gap_count: u64,
     pub last_motion_gap: Option<MotionGap>,
     pub frame_seq: u64,
@@ -122,6 +125,7 @@ impl HostStateTable {
             reduce_motion_override: None,
             epoch_start: Instant::now(),
             last_motion_seq: 0,
+            provider_motion: BTreeMap::new(),
             motion_gap_count: 0,
             last_motion_gap: None,
             frame_seq: 0,
@@ -279,6 +283,9 @@ impl HostStateTable {
         self.images.retain(scene);
         self.windows.retain(|id, _| scene.node(*id).is_some());
         self.reconcile_drags(scene);
+        for (_, prior) in &mut self.restore_focus_stack {
+            *prior = prior.filter(|id| scene.node(*id).is_some());
+        }
         self.has_drags = false;
         let removed_ids: Vec<u64> = self
             .entries
@@ -313,7 +320,7 @@ impl HostStateTable {
                 scroll_handle: ScrollHandle::new(),
                 input: InputHostState::default(),
             });
-            let eid = extract_public_id(&node.attrs).unwrap_or_else(|| format!("node-{nid}"));
+            let eid = scene.motion_element_id(nid, node);
             if let Some(prev_eid) = self.element_id_by_node.insert(nid, eid.clone()) {
                 if prev_eid != eid {
                     self.node_id_by_element.remove(&prev_eid);
@@ -390,10 +397,13 @@ impl HostStateTable {
                     self.apply_motion_op(MotionOp::UpdateEnvironment { reduce_motion: Some(policy) });
                 }
                 self.last_motion_seq = gap.latest;
+                self.ingest_providers(scene);
                 return;
             }
         };
-        if !events.is_empty() && self.motion_domain.clock.mode != ClockMode::DeterministicTest {
+        if (!events.is_empty() || scene.mounted_motion().iter().any(|(ns, source)| {
+            self.provider_motion.get(ns).map(|v| v.0) != Some(source.motion_seq())
+        })) && self.motion_domain.clock.mode != ClockMode::DeterministicTest {
             let now_us = Instant::now()
                 .saturating_duration_since(self.epoch_start)
                 .as_micros() as u64;
@@ -416,6 +426,51 @@ impl HostStateTable {
             }
         }
         self.last_motion_seq = scene.motion_seq();
+        self.ingest_providers(scene);
+    }
+
+    fn ingest_providers(&mut self, scene: &Scene) {
+        for (&ns, (_, visible)) in &mut self.provider_motion {
+            if *visible && !scene.mounted_motion().contains_key(&ns) {
+                self.motion_domain.retire_surface(ns);
+                *visible = false;
+            }
+        }
+        for (&ns, source) in scene.mounted_motion() {
+            let (cursor, _) = self.provider_motion.get(&ns).copied().unwrap_or_default();
+            let events = match source.motion_events_since(cursor) {
+                Ok(events) => events,
+                Err(gap) if gap.latest < cursor => continue,
+                Err(gap) => {
+                    self.motion_domain.retire_surface(ns);
+                    self.motion_gap_count += 1;
+                    self.last_motion_gap = Some(gap);
+                    self.provider_motion.insert(ns, (gap.latest, true));
+                    continue;
+                }
+            };
+            self.provider_motion.insert(ns, (source.motion_seq(), true));
+            if events.is_empty() { continue; }
+            let prefix = format!("@surface/{ns}/");
+            for (_, id, command) in events {
+                if id.is_some_and(|id| source.node(id).is_none())
+                    && matches!(command, MotionOp::SubmitTrack { .. } | MotionOp::RegisterIdentity { .. }) {
+                    continue;
+                }
+                let mut op = command.clone();
+                match &mut op {
+                    MotionOp::SubmitTrack { track } => {
+                        track.track_id.insert_str(0, &prefix);
+                        track.identity.element_id.insert_str(0, &prefix);
+                    }
+                    MotionOp::RegisterIdentity { identity, .. } => identity.element_id.insert_str(0, &prefix),
+                    MotionOp::ControlTrack { track_id, .. } => track_id.insert_str(0, &prefix),
+                    MotionOp::EvictElement { element_id, .. } => element_id.insert_str(0, &prefix),
+                    _ => continue, // rejected before publication
+                }
+                self.apply_motion_op(op);
+            }
+        }
     }
 
     pub fn apply_motion_op(&mut self, op: MotionOp) {
@@ -858,6 +913,55 @@ mod tests {
     use cavetto_motion::{DriverKind, InterruptionPolicy, MotionIdentity, MotionTrackDescriptor, SpringPreset};
     use cavetto_scene_mutation::Mutation;
     use serde_json::json;
+
+    #[test]
+    fn mounted_tracks_do_not_alias_replay_or_survive_unmount() {
+        let mut shell = Scene::default();
+        shell.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "column", ""]),
+            json!(["attr", 2, "id", "left"]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "column", ""]),
+            json!(["attr", 3, "id", "right"]),
+            json!(["insert", 1, 3, null]),
+        ]).unwrap();
+        let mut app = Scene::default();
+        app.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "button", ""]),
+            json!(["attr", 2, "id", "left"]),
+            json!(["insert", 1, 2, null]),
+            json!(["motion", 2, {"op":"submit_track", "track":{
+                "track_id":"progress","identity":{"scene_id":"main","element_id":"left"},
+                "channel":"width","driver":{"kind":"tween","duration_ms":180},
+                "from":{"kind":"scalar","value":0.0},"to":{"kind":"scalar","value":32.0}
+            }}]),
+        ]).unwrap();
+        let both = shell.mount_surfaces(&[("left",&app,1),("right",&app,2)], 1).unwrap();
+        let mut host = HostStateTable::new();
+        host.motion_domain.clock.set_mode(ClockMode::DeterministicTest);
+        host.ingest_scene_motion_events(&both);
+        host.motion_domain.advance_ms(90.0);
+        let first = host.motion_domain.tracks["@surface/1/progress"].current_value.clone();
+        host.ingest_scene_motion_events(&both);
+        assert_eq!(host.motion_domain.tracks["@surface/1/progress"].current_value, first);
+        assert_eq!(host.motion_domain.active_count(), 2);
+        let one = shell.mount_surfaces(&[("right",&app,2)], 2).unwrap();
+        host.ingest_scene_motion_events(&one);
+        assert_eq!(host.motion_domain.tracks.len(), 1);
+        assert_eq!(host.motion_domain.tracks["@surface/2/progress"].current_value, first);
+        assert!(host.motion_domain.capability_reports.keys().all(|k| k.starts_with("@surface/2/")));
+        let again = shell.mount_surfaces(&[("left",&app,1),("right",&app,2)], 3).unwrap();
+        host.ingest_scene_motion_events(&again);
+        assert_eq!(host.motion_domain.tracks.len(), 1);
+        host.ingest_scene_motion_events(&shell.mount_surfaces(&[], 4).unwrap());
+        assert!(host.motion_domain.tracks.is_empty());
+        assert!(host.motion_domain.identities.is_empty());
+        assert!(host.motion_domain.resolved_channels.is_empty());
+        app.apply_batch(&[json!(["motion", 2, {"op":"update_environment"}])]).unwrap();
+        assert!(shell.mount_surfaces(&[("left",&app,1)], 5).is_err());
+    }
 
     #[test]
     fn host_state_dispatches_target_then_bubble_and_honors_virtual_clock() {

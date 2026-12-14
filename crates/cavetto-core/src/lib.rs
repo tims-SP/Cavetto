@@ -39,6 +39,19 @@ fn fresh_id() -> String {
 }
 
 impl Subject {
+    fn bind(app: String, installation: String, instance: String, version: u64) -> (Self, Arc<()>) {
+        let lifetime = Arc::new(());
+        let subject = Self {
+            app,
+            installation,
+            instance,
+            generation: fresh_id(),
+            version,
+            live: Arc::downgrade(&lifetime),
+        };
+        (subject, lifetime)
+    }
+
     pub fn app(&self) -> &str {
         &self.app
     }
@@ -261,15 +274,8 @@ impl Core {
         manifest: Option<Manifest>,
         instance: String,
     ) -> Result<Subject, String> {
-        let lifetime = Arc::new(());
-        let subject = Subject {
-            app: release.app,
-            installation: release.installation,
-            instance,
-            generation: fresh_id(),
-            version: release.version,
-            live: Arc::downgrade(&lifetime),
-        };
+        let (subject, lifetime) =
+            Subject::bind(release.app, release.installation, instance, release.version);
         let gateway = Arc::new(AppGateway::open_scoped(
             &self.store.data_dir(subject.app())?,
             subject.installation(),

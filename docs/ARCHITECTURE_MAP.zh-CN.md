@@ -412,3 +412,7 @@ python3 tools/docs_catalog.py --check
 **核对历史快照时**，[评审记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) 描述的是 #44–48 当时的分支状态。#46 的引擎决策、#47 的研究以及 #51 的六端开发版已进入主干；#48 的总体设计仍为工作基线，未因交付首个切片而整体冻结。文档合并与产品验收分别记录，原评审中的待办需结合当前代码重新判断。
 
 **维护图源**时直接编辑正文中的 Mermaid。变更时只复核受影响的入口和消费者，更新基线与对应连线，预览图形并运行 `python3 tools/docs_catalog.py --check`。目录检查只证明元数据及链接符合规则，架构语义需核对源码、有效契约和证据。保留实现、已接受方向与候选研究的边界，删除失效的当前描述，而非维护第二份架构总览。保留 [历史证据](../benchmarks/results/README.md) 的原始上下文。
+
+### #53 原生源码应用的身份与权限
+
+[安装组件](../crates/cavetto-install/src/lib.rs) 统一校验包来源、版本下限和独占租约。Core 默认不启用 Foundation 打包功能。Rust 包使用自己的迁移记录，签名 JS 安装由 [Session](../crates/cavetto-install/src/foundation/registry.rs) 固定已验签快照，在首帧确认后提交试运行版本，保留数据目录。授权身份包含安装随机值、授权代次与应用角色。开发包使用单独的本地标识。[Core](../crates/cavetto-core/src/execution.rs) 创建 Subject 和受限 Execution 端点。[Runtime](../crates/cavetto-spidermonkey/src/native.rs) 持有 VM 句柄、Worker 与 Scene，重载时先准备新代，失败则保留原代。原生 JS 可使用已声明的健康探针或受限键值存储，调用需经过 AppGateway 与当前平台后端。准备新代时禁止写入。原生执行端点可在授权后发出 HTTP 请求，JS 没有通用文件和网络接口。Web Worker 仍由浏览器协调器管理。

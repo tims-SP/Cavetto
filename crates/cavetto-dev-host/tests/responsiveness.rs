@@ -41,7 +41,7 @@ fn manifest(source: &str) -> String {
 #[cfg(feature = "spidermonkey")]
 fn compile(source: &str) -> Bundle {
     RuntimeBundle::App(
-        cavetto_core::Bundle::from_trusted_manifest(&manifest(source), source.into()).unwrap(),
+        cavetto_spidermonkey::Bundle::from_trusted_manifest(&manifest(source), source.into()).unwrap(),
     )
 }
 
@@ -300,7 +300,7 @@ fn input_and_scroll_during_real_js_stalls() {
 }
 
 // Only Hermes allows two independent Host owners in this process. SpiderMonkey
-// tests its inspector barrier in sm_host and peer isolation under one Core in
+// tests its inspector barrier in sm_host and peer isolation under one Runtime in
 // cavetto-spidermonkey/tests/runtime.rs.
 #[cfg(not(feature = "spidermonkey"))]
 #[test]

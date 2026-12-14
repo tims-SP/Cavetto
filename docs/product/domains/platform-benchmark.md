@@ -17,7 +17,7 @@ Owns target OS × architecture support boundaries, official Zed `v1.30.2` vs bou
 ### Cross-Platform Packaging & Backends
 - `FTR-PLT-001`: Six-platform Release builds and independent binary/archive inspection (`tools/verify_package.py`, `G1–G2`).
 - `FTR-PLT-002`: Official Zed `v1.30.2` backend alignment across Linux, Windows, macOS (including `CVDisplayLink` fallback), Web/WASM, and iOS (`G5`).
-- `FTR-PLT-003`: Bounded community Android `gpui-mobile` (`gpui-pre 0.3.6` GLES) backend execution and APK/AAB packaging (`R03`, `G5`).
+- `FTR-PLT-003`: Cavetto Android `cavetto-gpui-android-backend` (Zed GPUI and `gpui_wgpu`) backend execution and APK/AAB packaging (`R03`, `G5`).
 
 ### Performance & Acceptance Gates
 - `FTR-PLT-004`: Same-SHA 18-cell live Hermes/GPUI benchmark matrix (`T0→T3`, matched controls, burst coalescing, `G3–G5`).

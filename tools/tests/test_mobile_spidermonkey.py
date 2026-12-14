@@ -192,6 +192,26 @@ class IosSystemFlowTest(unittest.TestCase):
                 call(["xcrun", "simctl", "delete", self.created]),
             ])
 
+    def test_timed_out_shutdown_requires_exact_device_state(self):
+        import subprocess
+        from tools.e2e.foundation_mobile import fresh_iphone
+        for uid, state, ready in [(self.created, "Shutdown", True), (self.created, "Booted", False),
+                                  (self.existing, "Shutdown", False)]:
+            after = {"devices": {self.runtime: [{"udid": uid, "state": state}]}}
+            commands = [None, subprocess.TimeoutExpired("shutdown", 120), None, None]
+            with patch("subprocess.check_output", side_effect=[json.dumps(self.profiles()),
+                       self.created, json.dumps(after)]), patch("subprocess.run"), \
+                 patch("subprocess.check_call", side_effect=commands) as execute:
+                if ready:
+                    with fresh_iphone() as udid:
+                        self.assertEqual(udid, self.created)
+                    self.assertEqual(execute.call_args_list[2].args[0][2], "bootstatus")
+                else:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        with fresh_iphone():
+                            self.fail("Device still running or wrong simulator")
+                self.assertEqual(execute.call_args.args[0][2:], ["delete", self.created])
+
     def test_refuse_reused_or_invalid_simulator_identity(self):
         from tools.e2e.foundation_mobile import fresh_iphone
         for device in [self.existing.lower(), "-" * 36, "booted"]:
@@ -216,11 +236,16 @@ class IosSystemFlowTest(unittest.TestCase):
         from types import SimpleNamespace
 
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+
+        expected = iter([
+            [self.created],
+            ["--terminate-running-process", self.created],
+            ["--terminate-running-process", self.existing],
+        ])
 
         def launch(argv, *, stdout, check, timeout, env):
-            self.assertEqual(argv, ["xcrun", "simctl", "launch", "--terminate-running-process",
-                                    self.created, PACKAGE])
+            self.assertEqual(argv, ["xcrun", "simctl", "launch", *next(expected), PACKAGE])
             self.assertTrue(check)
             self.assertEqual(timeout, 180)
             self.assertEqual(env["SIMCTL_CHILD_CAVETTO_FRAMEWORK"], "foundation")
@@ -233,11 +258,16 @@ class IosSystemFlowTest(unittest.TestCase):
                 with device.launch():
                     self.fail("Cold start must have a new process")
 
+            with patch.object(TestDevice, "execute", return_value=b"/test"):
+                existing = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.existing, ios_system=False))
+            with existing.launch():
+                self.assertEqual(existing.pid, 381)
+
     def test_app_switch_cannot_hide_process_restart(self):
         from tools.e2e.foundation_mobile import TestDevice
         from types import SimpleNamespace
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
         device.pid = 381
         with patch.object(device, "screenshot"), \
              patch.object(device, "execute", side_effect=[b"com.apple.Preferences: 77", b"app.cavetto.devhost: 382"]):

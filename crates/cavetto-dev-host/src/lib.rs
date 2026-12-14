@@ -46,7 +46,7 @@ mod sm_host;
 
 #[cfg(feature = "spidermonkey")]
 pub enum RuntimeBundle {
-    App(cavetto_core::Bundle),
+    App(cavetto_spidermonkey::Bundle),
     Foundation(cavetto_foundation::Sources),
 }
 #[cfg(not(feature = "spidermonkey"))]
@@ -81,7 +81,7 @@ pub mod mobile_bundles {
 #[derive(Clone)]
 pub enum BundleSource {
     #[cfg(feature = "spidermonkey")]
-    Installed { session: Arc<cavetto_install::Session>, feed: PathBuf },
+    Installed { session: Arc<cavetto_install::foundation::Session>, feed: PathBuf },
     #[cfg(feature = "spidermonkey")]
     Foundation { dist: PathBuf, profile: String, feed: PathBuf },
     FilePath { path: PathBuf, profile: String },

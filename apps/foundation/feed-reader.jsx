@@ -1,4 +1,5 @@
 import { start, Heading, Action } from "./app.jsx";
+import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { createSignal } from "solid-js";
 
 start({articles: []}, (state, request) => {
@@ -15,7 +16,12 @@ start({articles: []}, (state, request) => {
       <Heading>Feed reader</Heading>
       <row flexWrap={true} align="center" gap={8}>
         <Action id="article-prev" onClick={() => move(-1)}>Previous</Action>
-        <label color="#46655F">{`${index()+1} / ${state().articles.length}`}</label>
+        <column align="center" width={42} gap={2}>
+          <label color="#46655F">{`${index()+1} / ${state().articles.length}`}</label>
+          <Animated id="reader-progress" prop="width" height={2} radius={1} background="#278476"
+            width={32 * (index()+1) / Math.max(1, state().articles.length)}
+            value={32 * (index()+1) / Math.max(1, state().articles.length)} duration={180} easing="ease_out" />
+        </column>
         <Action id="article-next" onClick={() => move(1)}>Next</Action>
       </row>
       <label id="article-title" fontSize={22} fontWeight="bold" color="#173C35">{article()?.title || ""}</label>

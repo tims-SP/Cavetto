@@ -3,7 +3,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -39,6 +39,50 @@ fn load(root: &Path) -> Result<State> {
     if !valid_digest(&state.publisher) || !valid_digest(&state.installation) {
         return Err("invalid installation identity".into());
     }
+    if state.grant_epoch == 0
+        || (state.pending.is_some() && state.trial.is_some())
+        || (state.previous.is_some() && state.active.is_none())
+    {
+        return Err("invalid installation lifecycle".into());
+    }
+    for rev in [
+        &state.highest,
+        &state.active,
+        &state.previous,
+        &state.pending,
+        &state.trial,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if rev.version == 0 || !valid_digest(&rev.digest) {
+            return Err("invalid release identity".into());
+        }
+    }
+    for confirmed in state.active.iter().chain(&state.previous) {
+        let highest = state
+            .highest
+            .as_ref()
+            .ok_or("missing confirmed version pin")?;
+        if confirmed.version > highest.version
+            || (confirmed.version == highest.version && confirmed != highest)
+        {
+            return Err("inconsistent confirmed version pin".into());
+        }
+    }
+    // A staged candidate below the pin is legal only for an explicit rollback.
+    if let (Some(candidate), Some(highest)) = (
+        state.pending.as_ref().or(state.trial.as_ref()),
+        &state.highest,
+    ) {
+        if state.previous.as_ref() != Some(candidate) {
+            crate::check_version(
+                candidate.version,
+                highest.version,
+                state.active.is_none() && candidate == highest,
+            )?;
+        }
+    }
     Ok(state)
 }
 
@@ -50,7 +94,7 @@ struct Registry {
     root: PathBuf,
     public: Vec<u8>,
     state: State,
-    _lease: File,
+    _lease: crate::Lease,
 }
 
 impl Registry {
@@ -58,16 +102,7 @@ impl Registry {
         if create {
             fs::create_dir_all(root).map_err(|e| e.to_string())?;
         }
-        let lease = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.join(".lock"))
-            .map_err(|e| e.to_string())?;
-        lease
-            .try_lock()
-            .map_err(|_| "installation busy, close its host before modifying it")?;
+        let lease = crate::Lease::acquire(&root.join(".lock"))?;
         let publisher = hash(&public);
         let state = if create
             && !root
@@ -153,9 +188,7 @@ pub fn stage(root: &Path, key: &Path, package: &Path) -> Result<Value> {
     let mut registry = Registry::open(root, public, true)?;
     if let Some(highest) = &registry.state.highest {
         let restore = registry.state.active.is_none() && *highest == rev;
-        if !restore && rev.version <= highest.version {
-            return Err("expected a newer release, use rollback for the previous version".into());
-        }
+        crate::check_version(rev.version, highest.version, restore)?;
     }
     let releases = root.join("releases");
     fs::create_dir_all(&releases).map_err(|e| e.to_string())?;
@@ -305,6 +338,7 @@ impl Session {
             .find(|app| app.role == role)
             .ok_or("unknown installed application")?;
         let manifest = json!({"artifact_id":format!("{}:release",app.role),
+            "installation":format!("{}:{}:{}", self.id(), self.registry.state.grant_epoch, app.role),
             "artifact_digest":app.sha256,"build_profile":"release","version":self.version()});
         Ok((&app.source, manifest.to_string()))
     }

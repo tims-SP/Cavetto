@@ -1,7 +1,34 @@
 name: Cavetto Core SpiderMonkey target checks
 on:
   push:
-    branches: [codex/core-spidermonkey-48]
+    branches: [main, codex/core-spidermonkey-48]
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'platforms/**'
+      - 'packages/**'
+      - 'shared/**'
+      - 'renderers/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'schemas/**'
+      - 'Cargo.*'
+      - 'package*.json'
+      - '.github/workflows/cavetto-core-acceptance.yml'
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'platforms/**'
+      - 'packages/**'
+      - 'shared/**'
+      - 'renderers/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'schemas/**'
+      - 'Cargo.*'
+      - 'package*.json'
+      - '.github/workflows/cavetto-core-acceptance.yml'
   workflow_dispatch:
     inputs:
       targets:
@@ -24,7 +51,7 @@ jobs:
           import json, os, pathlib
           event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           selected = event.get("inputs", {}).get("targets", "")
-          if "head_commit" in event:
+          if event.get("ref") == "refs/heads/codex/core-spidermonkey-48" and "head_commit" in event:
               for line in (event["head_commit"] or {}).get("message", "").splitlines():
                   if line.startswith("Core-Targets:"):
                       selected = line.partition(":")[2].strip()
@@ -76,7 +103,7 @@ jobs:
           git rev-parse HEAD > target/reports/revision.txt
           printf '%s\n' "$TARGET_NAME" > target/reports/target.txt
           rustc -vV > target/reports/toolchain.txt
-          python -m pip install Pillow
+          python -m pip install -r tools/tests/requirements.txt
       - name: Apple toolchain and hosted display
         if: runner.os == 'macOS'
         run: |
@@ -89,7 +116,13 @@ jobs:
       - name: Linux build and window dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq
+          # Only Ubuntu packages are needed. An unrelated vendor index can
+          # fail independently of Ubuntu (e.g. job 151265599028).
+          if test -f /etc/apt/sources.list.d/ubuntu.sources; then
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          else
+            sudo apt-get update -qq
+          fi
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build libx11-dev \
             libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
@@ -106,9 +139,10 @@ jobs:
         if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         run: |
           cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host
+          cargo test --locked -p cavetto-capability-gateway -p cavetto-gpui-host-renderer --lib
           cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-foundation -p cavetto-core -p cavetto-scene-mutation
           cargo run --locked -p cavetto-foundation-host --example library
-          cargo test --locked -p cavetto-dev-host --lib --test responsiveness
+          cargo test --locked -p cavetto-dev-host --lib --test responsiveness --bin cavetto-web-bridge
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --all-features
           cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example debugger
           python crates/cavetto-spidermonkey/tests/debugger.py

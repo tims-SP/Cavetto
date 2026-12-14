@@ -1,7 +1,7 @@
 //! All JSAPI access stays on one owning thread, except interrupt requests.
 #[cfg(not(target_os = "wasi"))]
 use super::native::Host;
-use super::Bundle;
+
 #[cfg(not(target_os = "wasi"))]
 mod worker;
 use cavetto_scene_mutation::Scene;
@@ -35,6 +35,31 @@ pub(super) fn version() -> String {
         .into_owned()
 }
 
+// JSAPI source loading (including authenticated DevTools evaluation) is
+// host-controlled. A script must not compile arbitrary strings, even via a
+// captured, indirect or async Function constructor.
+static APPLICATION_POLICY: js::JSSecurityCallbacks = js::JSSecurityCallbacks {
+    contentSecurityPolicyAllows: Some(deny_string_compilation),
+    codeForEvalGets: None,
+    subsumes: None,
+};
+
+unsafe extern "C" fn deny_string_compilation(
+    _: *mut js::JSContext,
+    _: js::RuntimeCode,
+    _: js::HandleString,
+    _: js::CompilationType,
+    _: js::Handle<mozjs::gc::StackGCVector<*mut js::JSString>>,
+    _: js::HandleString,
+    _: js::Handle<mozjs::gc::StackGCVector<mozjs::jsval::JSVal>>,
+    _: js::HandleValue,
+    allowed: *mut bool,
+) -> bool {
+    // JSAPI supplies a valid out-parameter for the policy decision.
+    unsafe { *allowed = false };
+    true
+}
+
 struct Context<'a> {
     cx: JSContext,
     _state: &'a State,
@@ -46,8 +71,15 @@ impl<'a> Context<'a> {
         // mozjs::Runtime::new initializes self-hosted code immediately. The
         // internal job queue must be installed *before* that step (JSContext.cpp).
         unsafe {
-            let raw = NonNull::new(js::JS_NewContext(128 << 20, ptr::null_mut()))
-                .ok_or("cannot create SpiderMonkey context")?;
+            let raw = NonNull::new(js::JS_NewContext(
+                if state.isolated() {
+                    64 << 20
+                } else {
+                    128 << 20
+                },
+                ptr::null_mut(),
+            ))
+            .ok_or("cannot create SpiderMonkey context")?;
             let mut owner = Self {
                 cx: JSContext::from_ptr(raw),
                 _state: state,
@@ -61,6 +93,7 @@ impl<'a> Context<'a> {
                 return Err("SpiderMonkey initialization failed".into());
             }
             let data = ptr::from_ref(state).cast_mut().cast();
+            api::JS_SetSecurityCallbacks(cx, &APPLICATION_POLICY);
             api::JS_SetContextPrivate(cx, data);
             api::SetPromiseRejectionTrackerCallback(cx, Some(track_rejection), data);
             #[cfg(not(target_os = "wasi"))]
@@ -90,7 +123,9 @@ impl Drop for Context<'_> {
 #[cfg_attr(target_os = "wasi", derive(Default))]
 pub(super) struct State {
     #[cfg(not(target_os = "wasi"))]
-    host: Host,
+    host: Option<Host>,
+    #[cfg(not(target_os = "wasi"))]
+    active: Cell<bool>,
     #[cfg(not(target_os = "wasi"))]
     interrupt: Arc<worker::Interrupt>,
     scene: RefCell<Scene>,
@@ -98,6 +133,19 @@ pub(super) struct State {
     pub(super) batches: RefCell<Vec<Vec<serde_json::Value>>>,
     error: RefCell<Option<String>>,
     unhandled: Cell<usize>,
+}
+
+impl State {
+    fn isolated(&self) -> bool {
+        #[cfg(target_os = "wasi")]
+        {
+            false
+        }
+        #[cfg(not(target_os = "wasi"))]
+        {
+            self.host.is_none()
+        }
+    }
 }
 
 // The private pointer borrows State for Context's lifetime. Only its owner
@@ -147,7 +195,8 @@ pub(crate) struct Completed {
 pub(super) fn run(
     engine: JSEngineHandle,
     state: &State,
-    bundle: Bundle,
+    name: String,
+    source: String,
     mut next: impl FnMut(Completed) -> Result<Option<(Scene, Input)>, String>,
 ) -> Result<(), String> {
     let mut owner = Context::new(engine, state)?;
@@ -164,34 +213,37 @@ pub(super) fn run(
     let (global, cx) = realm.global_and_reborrow();
     unsafe {
         if !api::InitRealmStandardClasses(cx)
-            || api::JS_DefineFunction(cx, global, c"cavettoEmit".as_ptr(), Some(emit), 1, 0)
-                .is_null()
+            || (!state.isolated()
+                && api::JS_DefineFunction(cx, global, c"cavettoEmit".as_ptr(), Some(emit), 1, 0)
+                    .is_null())
         {
             return Err(exception(cx));
         }
         #[cfg(feature = "devtools")]
-        if api::JS_DefineFunction(
-            cx,
-            global,
-            c"__cavettoLog".as_ptr(),
-            Some(console_log),
-            2,
-            0,
-        )
-        .is_null()
+        if !state.isolated()
+            && api::JS_DefineFunction(
+                cx,
+                global,
+                c"__cavettoLog".as_ptr(),
+                Some(console_log),
+                2,
+                0,
+            )
+            .is_null()
         {
             return Err(exception(cx));
         }
         #[cfg(not(target_os = "wasi"))]
-        if api::JS_DefineFunction(
-            cx,
-            global,
-            c"__cavettoCapabilityCall".as_ptr(),
-            Some(capability),
-            3,
-            0,
-        )
-        .is_null()
+        if !state.isolated()
+            && api::JS_DefineFunction(
+                cx,
+                global,
+                c"__cavettoCapabilityCall".as_ptr(),
+                Some(capability),
+                3,
+                0,
+            )
+            .is_null()
         {
             return Err(exception(cx));
         }
@@ -201,16 +253,27 @@ pub(super) fn run(
     for (name, source) in [
         ("cavetto-bootstrap.js", include_str!("bootstrap.js")),
         #[cfg(feature = "devtools")]
-        ("cavetto-dev.js", include_str!("devtools.js")),
-        (bundle.artifact_id.as_str(), bundle.source.as_str()),
+        (
+            "cavetto-dev.js",
+            if state.isolated() {
+                ""
+            } else {
+                include_str!("devtools.js")
+            },
+        ),
+        (name.as_str(), source.as_str()),
     ] {
         let name = CString::new(name).map_err(|e| e.to_string())?;
         let opts = CompileOptionsWrapper::new(cx, name, 1);
         evaluate_script(cx, global, source, result.handle_mut(), opts)
             .map_err(|_| exception(cx))?;
     }
-    drop(bundle);
-    let mut value = Ok(String::new());
+    drop(source);
+    let mut value = if state.isolated() {
+        value_string(cx, result.handle())
+    } else {
+        Ok(String::new())
+    };
     loop {
         // Drain real engine jobs, then let Solid publish any pending work.
         unsafe {
@@ -243,6 +306,8 @@ pub(super) fn run(
         else {
             break;
         };
+        #[cfg(not(target_os = "wasi"))]
+        state.active.set(true);
         state.scene.replace(scene);
         value = match input {
             Input::Events(payload) => {
@@ -351,9 +416,16 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
     callback(cx, argc, vp, |state, cx, args| {
         let id = string_arg(cx, args, 0)?;
         let action = string_arg(cx, args, 1)?;
+        let payload = if id == "storage.app" && argc >= 3 {
+            string_arg(cx, args, 2).ok()
+        } else {
+            None
+        };
         let response = state
             .host
-            .invoke(&id, &action)
+            .as_ref()
+            .ok_or("missing application host")?
+            .invoke(&id, &action, payload, state.active.get())
             .unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}));
         if !parse_json(
             cx,

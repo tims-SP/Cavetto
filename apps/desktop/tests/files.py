@@ -82,13 +82,21 @@ def drive(binary, root, server):
             return False
 
         def first_name():
-            # Exclude the kind, size and hover area outside the label. OPTIONS
-            # and file publication can both precede a visible directory refresh.
+            # The initial "No files to show" also overlaps the label. Require
+            # the start of the TXT badge (left of the empty-state padding)
+            # and the filename in the same frame before comparing names.
             pixels = subprocess.check_output([
-                "import", "-window", window, "-crop", "180x28+280+212", "+repage",
+                "import", "-window", window, "-crop", "240x28+220+212", "+repage",
                 "-depth", "8", "gray:-",
             ], timeout=5)
-            return pixels if len(pixels) == 180 * 28 and max(pixels) - min(pixels) > 80 else None
+            if len(pixels) != 240 * 28:
+                return None
+            rows = [pixels[i:i + 240] for i in range(0, len(pixels), 240)]
+            badge = b"".join(row[:12] for row in rows)
+            label = b"".join(row[60:] for row in rows)
+            if max(badge) - min(badge) > 80 and max(label) - min(label) > 80:
+                return label
+            return None
 
         local_name = wait_for(first_name, "Local.txt was not painted")
         click(313, 140)  # Connect the configured collection.

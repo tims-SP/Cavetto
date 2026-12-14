@@ -312,6 +312,8 @@ struct SceneData {
     operations: usize,
     revision: u64,
     next_motion_seq: u64,
+    requires_root_motion: bool,
+    mounted_motion: BTreeMap<u16, Scene>,
     motion_policy: Option<cavetto_motion::ReduceMotionPolicy>,
     motion_log: Vec<(u64, Option<u64>, Arc<MotionOp>)>,
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
@@ -383,6 +385,14 @@ impl Scene {
 
 impl SceneData {
     fn push_motion_log(&mut self, node_id: Option<u64>, op: MotionOp) -> u64 {
+        // Root-only commands must never enter a provider's presentation.
+        // Remember this even when the original command leaves the bounded log.
+        self.requires_root_motion |= match &op {
+            MotionOp::RegisterIdentity { identity, .. } => identity.shared_id.is_some(),
+            MotionOp::SubmitTrack { track } => track.group_id.is_some() || track.identity.shared_id.is_some(),
+            MotionOp::ControlTrack { .. } | MotionOp::EvictElement { .. } => false,
+            _ => true,
+        };
         self.next_motion_seq += 1;
         let seq = self.next_motion_seq;
         self.motion_log.push((seq, node_id, Arc::new(op)));

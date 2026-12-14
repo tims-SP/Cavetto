@@ -1,6 +1,6 @@
 mod persistence;
 mod app_gateway;
-pub use app_gateway::AppGateway;
+pub use app_gateway::{AppGateway, FileLock};
 
 pub mod linux_host;
 pub mod native_hosts;
@@ -32,6 +32,91 @@ mod tests {
             trace_id: "trace-cap-1".into(),
             current_span_id: Some("span-cap-1".into()),
         }
+    }
+
+    #[test]
+    fn network_revocation_interrupts_a_live_read_and_rejects_reentry() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let c = ctx();
+        let permissions = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let mut gateway = NetworkGateway::new(permissions.clone(), None).unwrap();
+        let spec: HttpRequestSpec = serde_json::from_value(json!({
+            "url":format!("http://{}/resource",listener.local_addr().unwrap()),
+            "method":"GET", "allow_loopback_for_test":true, "max_bytes":3
+        })).unwrap();
+        let grant = || permissions.grant(&c, CAP_NET_HTTP, GrantScope::HostLocked {
+            hosts: vec!["127.0.0.1".into()],
+        }).unwrap();
+        grant();
+        // A client-provided flag cannot relax the address policy.
+        assert!(gateway.execute(&c, spec.clone()).unwrap_err().contains("restricted"));
+        gateway.test_loopback = true;
+        let exchange = |spec: &HttpRequestSpec, response: &[u8], interrupt: &dyn Fn()| {
+            std::thread::scope(|scope| {
+                let request = scope.spawn(|| gateway.execute(&c, spec.clone()));
+                let until = std::time::Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    if let Ok((stream, _)) = listener.accept() { break stream; }
+                    assert!(std::time::Instant::now() < until && !request.is_finished());
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    headers.push(byte[0]);
+                }
+                if let Some(expected) = &spec.body {
+                    let mut body = vec![0; expected.len()];
+                    stream.read_exact(&mut body).unwrap();
+                    assert_eq!(body, expected.as_bytes());
+                }
+                stream.write_all(response).unwrap();
+                interrupt();
+                let result = request.join().unwrap();
+                match stream.read(&mut [0]) {
+                    Ok(0) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+                    other => panic!("expected transport shutdown, got {other:?}"),
+                }
+                result
+            })
+        };
+        let complete = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+        let open = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nh";
+        let reply = exchange(&spec, complete, &|| {}).unwrap();
+        assert_eq!(reply.body, "hel");
+        assert!(reply.truncated);
+        assert_eq!(reply.bytes_read, 3);
+        // Preserve the byte limit and the existing replacement character
+        // semantics when the cutoff splits a multibyte character.
+        let post = HttpRequestSpec {
+            method: "POST".into(),
+            body: Some("payload".into()),
+            ..spec.clone()
+        };
+        let response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\na界";
+        let split = exchange(&post, response.as_bytes(), &|| {}).unwrap();
+        assert_eq!(split.body, "a\u{fffd}");
+        assert_eq!(split.bytes_read, 3);
+        assert!(split.truncated);
+        let revoked = exchange(&spec, open, &|| {
+            permissions.deny_or_revoke(&c, CAP_NET_HTTP, true, "withdrawn").unwrap();
+        });
+        assert_eq!(revoked.unwrap_err(), "network request cancelled");
+        assert!(gateway.execute(&c, spec.clone()).unwrap_err().contains("denied"));
+        grant();
+        let retired = exchange(&spec, open, &|| {
+            assert_eq!(permissions.teardown_generation(&c.generation_id), 1);
+        });
+        assert_eq!(retired.unwrap_err(), "network request cancelled");
+        assert_eq!(permissions.teardown_generation(&c.generation_id), 0);
     }
 
     #[test]
@@ -110,7 +195,6 @@ mod tests {
                 timeout_ms: 1000,
                 max_bytes: 1024,
                 max_redirects: 2,
-                allow_loopback_for_test: false,
             },
         );
         assert!(ssrf.is_err());

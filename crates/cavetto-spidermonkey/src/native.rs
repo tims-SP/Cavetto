@@ -1,13 +1,17 @@
 use super::spidermonkey::{self, Input, Worker};
 use super::{encode_events, Bundle};
-use cavetto_capability_gateway::{
-    default_host_backend, CapabilityBackend, DynamicPermissionEngine,
+use cavetto_core::{
+    execution::{Execution, SourceGeneration},
+    Subject,
 };
-use cavetto_evidence_store::ExecutionContext;
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use mozjs::rust::JSEngine;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Identity is assigned by the host. JS never supplies an instance or generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,41 +20,54 @@ pub struct Target {
     generation: u64,
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct HostAccess {
-    /// Expose only the read-only os.health probe to this generation.
-    pub os_health: bool,
-}
-
-pub(super) struct Host {
-    context: ExecutionContext,
-    backend: Arc<dyn CapabilityBackend>,
-    access: HostAccess,
-}
+pub(super) struct Host(Execution);
 
 impl Host {
     pub(super) fn invoke(
         &self,
         capability: &str,
         action: &str,
+        payload: Option<String>,
+        active: bool,
     ) -> Result<serde_json::Value, String> {
-        // No caller-supplied paths, credentials, grants or identity fields.
-        if !self.access.os_health || (capability, action) != ("os.health", "probe") {
-            return Err("capability denied".into());
-        }
-        self.backend
-            .invoke(&self.context, capability, action, &serde_json::json!({}))
+        // Only project the arguments the provider needs. No application
+        // supplied path, picker result, grant or caller identity is forwarded.
+        let args = match (capability, action) {
+            ("os.health", "probe") => serde_json::json!({}),
+            ("storage.app", "get" | "set") => {
+                if !active && action == "set" {
+                    return Err("cannot write during staged activation".into());
+                }
+                let input = payload
+                    .filter(|s| s.len() <= 65536)
+                    .ok_or("invalid storage request")?;
+                let data: serde_json::Value =
+                    serde_json::from_str(&input).map_err(|_| "invalid storage JSON")?;
+                let key = data["key"]
+                    .as_str()
+                    .filter(|k| !k.is_empty() && k.len() <= 256)
+                    .ok_or("invalid key")?;
+                if action == "set" {
+                    serde_json::json!({"key":key,"value":data.get("value").ok_or("missing value")?})
+                } else {
+                    serde_json::json!({"key":key})
+                }
+            }
+            _ => return Err("capability denied".into()),
+        };
+        self.0.invoke(capability, action, &args)
     }
 }
 
 struct Instance {
     target: Target,
     artifact_id: String,
+    generation: SourceGeneration,
     worker: Option<Worker>,
     scene: Scene,
 }
 
-pub struct Core {
+pub struct Runtime {
     // Workers must join before dropping the process-wide engine.
     instances: BTreeMap<u64, Instance>,
     engine: JSEngine,
@@ -59,7 +76,7 @@ pub struct Core {
     turn_budget: Duration,
 }
 
-impl Core {
+impl Runtime {
     pub fn new(data_root: PathBuf, turn_budget: Duration) -> Result<Self, String> {
         if turn_budget.is_zero() {
             return Err("a nonzero execution budget is required".into());
@@ -78,7 +95,13 @@ impl Core {
         spidermonkey::version()
     }
 
-    pub fn activate(&mut self, bundle: Bundle, access: HostAccess) -> Result<Target, String> {
+    /// One-shot host evaluation in a fresh VM. No Subject, UI, capability
+    /// endpoint or inspector is installed. The worker joins on every exit.
+    pub fn eval_isolated(&self, source: String) -> Result<String, String> {
+        Worker::isolated(self.engine.handle(), source, self.turn_budget)
+    }
+
+    pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
         let target = Target {
             instance: self.next_instance,
             generation: 1,
@@ -87,7 +110,7 @@ impl Core {
             .next_instance
             .checked_add(1)
             .ok_or("instance id exhausted")?;
-        self.start(target, bundle, access)
+        self.start(target, bundle, declarations)
     }
 
     /// Prepare the new generation before replacing the old one. Access is
@@ -96,7 +119,7 @@ impl Core {
         &mut self,
         old: Target,
         bundle: Bundle,
-        access: HostAccess,
+        declarations: &[&str],
     ) -> Result<Target, String> {
         if self.lookup(old)?.artifact_id != bundle.artifact_id {
             return Err("reload cannot change application identity".into());
@@ -105,33 +128,33 @@ impl Core {
             .generation
             .checked_add(1)
             .ok_or("generation exhausted")?;
-        self.start(Target { generation, ..old }, bundle, access)
+        self.start(Target { generation, ..old }, bundle, declarations)
     }
 
     fn start(
         &mut self,
         target: Target,
         bundle: Bundle,
-        access: HostAccess,
+        declarations: &[&str],
     ) -> Result<Target, String> {
-        let app_dir = self.data_root.join(format!(
-            "{:x}",
-            Sha256::digest(bundle.artifact_id.as_bytes())
-        ));
-        let permissions = Arc::new(DynamicPermissionEngine::new(None, None)?);
-        let host = Host {
-            access,
-            backend: default_host_backend(app_dir, permissions)?,
-            context: ExecutionContext {
-                runtime_process_instance_id: format!("core-{}", std::process::id()),
-                session_id: format!("{}-{}", bundle.artifact_id, target.instance),
-                generation_id: format!("{}-{}", target.instance, target.generation),
-                operation_id: None,
-                scenario_run_id: None,
-                trace_id: format!("activation-{}-{}", target.instance, target.generation),
-                current_span_id: None,
-            },
-        };
+        let previous = self
+            .instances
+            .get(&target.instance)
+            .map(|old| old.generation.subject());
+        let (generation, endpoint) = SourceGeneration::prepare(
+            &bundle.artifact_id,
+            &bundle.installation,
+            bundle.version,
+            previous,
+            self.data_root.join(format!(
+                "{:x}",
+                Sha256::digest(
+                    format!("{}\0{}", bundle.artifact_id, bundle.installation).as_bytes()
+                )
+            )),
+            declarations,
+        )?;
+        let host = Host(endpoint);
         let artifact_id = bundle.artifact_id.clone();
         let (worker, scene) = Worker::start(self.engine.handle(), bundle, host, self.turn_budget)?;
         self.instances.insert(
@@ -139,6 +162,7 @@ impl Core {
             Instance {
                 target,
                 artifact_id,
+                generation,
                 worker: Some(worker),
                 scene,
             },
@@ -151,6 +175,19 @@ impl Core {
             .get(&target.instance)
             .filter(|app| app.target == target)
             .ok_or_else(|| "stale or closed application target".into())
+    }
+
+    pub fn subject(&self, target: Target) -> Result<&Subject, String> {
+        let subject = self.lookup(target)?.generation.subject();
+        subject
+            .is_live()
+            .then_some(subject)
+            .ok_or_else(|| "retired generation".into())
+    }
+
+    pub fn generation(&self, target: Target) -> Result<&SourceGeneration, String> {
+        self.subject(target)?;
+        Ok(&self.lookup(target)?.generation)
     }
 
     pub fn scene(&self, target: Target) -> Result<&Scene, String> {
@@ -178,14 +215,38 @@ impl Core {
         target: Target,
         data: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        let reply = self.turn(
-            target,
-            Input::Call {
-                name: c"__cavettoReceive",
-                argument: data.to_string(),
-            },
-        )?;
-        serde_json::from_str(&reply).map_err(|e| e.to_string())
+        let [result] = self.messages([(target, data)]);
+        result
+    }
+
+    /// Enqueue independent turns before waiting. A failed peer cannot prevent
+    /// another worker from running. Always drain every submitted turn so the
+    /// caller can safely handle errors or retire a target after this returns.
+    pub fn messages<const N: usize>(
+        &mut self,
+        inputs: [(Target, &serde_json::Value); N],
+    ) -> [Result<serde_json::Value, String>; N] {
+        let mut index = 0;
+        let pending = inputs.map(|(target, data)| {
+            let duplicate = inputs[..index].iter().any(|(other, _)| *other == target);
+            index += 1;
+            if duplicate {
+                return Err("duplicate target in one turn".to_string());
+            }
+            let start = self.send(
+                target,
+                Input::Call {
+                    name: c"__cavettoReceive",
+                    argument: data.to_string(),
+                },
+            )?;
+            Ok((target, start))
+        });
+        pending.map(|pending| {
+            let (target, start) = pending?;
+            let reply = self.receive(target, start)?;
+            serde_json::from_str(&reply).map_err(|e| e.to_string())
+        })
     }
 
     /// Only an authorized Dev Runtime may admit code into this live target.
@@ -217,6 +278,11 @@ impl Core {
     }
 
     fn turn(&mut self, target: Target, payload: Input) -> Result<String, String> {
+        let start = self.send(target, payload)?;
+        self.receive(target, start)
+    }
+
+    fn send(&mut self, target: Target, payload: Input) -> Result<Instant, String> {
         let app = self
             .instances
             .get_mut(&target.instance)
@@ -227,7 +293,19 @@ impl Core {
             .worker
             .as_ref()
             .ok_or("failed application requires reload")?;
-        match worker.dispatch(std::mem::take(&mut app.scene), payload) {
+        let result = worker.send(std::mem::take(&mut app.scene), payload);
+        if result.is_err() {
+            app.generation.retire();
+            app.worker.take();
+        }
+        result
+    }
+
+    fn receive(&mut self, target: Target, start: Instant) -> Result<String, String> {
+        // Private send/receive pairs run under the same exclusive Runtime borrow.
+        let app = self.instances.get_mut(&target.instance).unwrap();
+        let worker = app.worker.as_ref().unwrap();
+        match worker.receive(start) {
             Ok(completed) => {
                 app.scene = completed.scene;
                 completed.value
@@ -236,6 +314,7 @@ impl Core {
                 // A thrown handler may already have changed JS state. Never
                 // keep delivering events to a diverged VM and Scene.
                 // Retain the identity only, so the host can recover via reload.
+                app.generation.retire();
                 app.worker.take();
                 Err(error)
             }

@@ -57,11 +57,16 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
         "-Clink-arg=-Wl,--no-undefined",
     ])
     subprocess.check_call(ndk_cmd, env=env)
-    ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
+    llvm = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64"
     for a in build_abis:
         triple = "x86_64-linux-android" if a == "x86_64" else "aarch64-linux-android"
-        cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
-        shutil.copy2(cpp_shared, flavor_jni / a / "libc++_shared.so")
+        cpp_shared = llvm / f"sysroot/usr/lib/{triple}/libc++_shared.so"
+        # AGP can package the NDK's full DWARF when it cannot locate a strip tool.
+        # Write only to staging, preserving the original sysroot and dynamic symbols.
+        subprocess.check_call([
+            str(llvm / "bin/llvm-objcopy"), "--strip-debug",
+            str(cpp_shared), str(flavor_jni / a / "libc++_shared.so"),
+        ])
 
     task = f":app:assemble{fw.capitalize()}Release"
     subprocess.check_call([gradle_cmd(android_proj), task, "--no-daemon"], cwd=android_proj, env=env)

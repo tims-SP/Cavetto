@@ -1,5 +1,5 @@
-use cavetto_spidermonkey::{Bundle, Core, HostAccess};
 use cavetto_scene_mutation::contract::HostEvent;
+use cavetto_spidermonkey::{Bundle, Runtime};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -24,6 +24,23 @@ fn rejects_changed_bytes_before_execution() {
 const APP: &str = r#"
 if (globalThis.privateState !== undefined) throw Error("shared global");
 globalThis.privateState = 0;
+for (const attempt of [
+    () => eval("1"), () => (0, eval)("2"), () => new Function("return 3"),
+    () => (async () => {}).constructor("return 4"),
+    () => (function*() {}).constructor("yield 5"),
+]) {
+    let denied = false;
+    try { attempt(); } catch (e) { denied = e instanceof EvalError; }
+    if (!denied) throw Error("dynamic string compilation was not denied");
+}
+globalThis.__cavettoReceive = request => {
+    if (request === "time") return JSON.stringify(Date.now());
+    if (request === "wait") {
+        while (__cavettoCapabilityCall("os.health","probe").status !== "denied") {}
+        return JSON.stringify(Date.now());
+    }
+    return JSON.stringify(__cavettoCapabilityCall("os.health","probe"));
+};
 const allowed = __cavettoCapabilityCall("os.health", "probe", { caller: "other-app" });
 if (__cavettoCapabilityCall("file.picker", "pick", { picked_path: "/tmp" }).status !== "denied")
     throw Error("unauthorized capability");
@@ -69,16 +86,80 @@ fn click(text: &str) -> HostEvent {
 }
 
 // SpiderMonkey initialization and shutdown are once per process. Keep the
-// recovery scenarios in one live Core so another VM must survive each fault.
+// recovery scenarios in one live Runtime so another VM must survive each fault.
 #[test]
 fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String> {
     let root = tempfile::tempdir().unwrap();
-    let mut core = Core::new(root.path().into(), Duration::from_secs(1))?;
-    let deny = HostAccess::default();
-    let a = core.activate(bundle("a", APP), HostAccess { os_health: true })?;
+    let mut core = Runtime::new(root.path().into(), Duration::from_secs(1))?;
+    let deny = &[];
+    let kv = r#"
+        const call = (action, data) => __cavettoCapabilityCall("storage.app", action, JSON.stringify(data));
+        if (call("set", {key:"theme",value:"staged"}).status !== "denied") throw Error("boot write");
+        globalThis.__cavettoReceive = data => JSON.stringify(call(data.action, data));
+    "#;
+    let storage = &["storage.app"][..];
+    let x = core.activate(bundle("x", kv), storage)?;
+    let y = core.activate(bundle("y", kv), storage)?;
+    let put = json!({"action":"set","key":"theme","value":"dark","caller":"y","path":"../y"});
+    let get = json!({"action":"get","key":"theme","caller":"x"});
+    assert_eq!(core.message(x, &put)?["ok"], true);
+    assert_eq!(core.message(y, &get)?, json!({"key":"theme","value":null}));
+    let x2 = core.reload(x, bundle("x", kv), storage)?;
+    assert_eq!(core.message(x2, &get)?["value"], "dark");
+    core.generation(x2)?
+        .gateway()
+        .revoke(core.subject(x2)?.generation(), "storage.app")?;
+    assert_eq!(core.message(x2, &get)?["status"], "denied");
+    let x3 = core.reload(x2, bundle("x", kv), deny)?;
+    assert_eq!(core.message(x3, &put)?["status"], "denied");
+    core.close(x3)?;
+    core.close(y)?;
+    let a = core.activate(bundle("a", APP), &["os.health"])?;
     let b = core.activate(bundle("b", APP), deny)?;
     assert_eq!(core.scene(a)?.text_content(1), std::env::consts::OS);
     assert_eq!(core.scene(b)?.text_content(1), "denied");
+    assert_eq!(core.eval_isolated(r#"
+        if (["privateState","cavettoEmit","__cavettoCapabilityCall","__cavettoLog","__cavettoInspectorPublish"]
+            .some(key => key in globalThis)) throw Error("privileged binding");
+        globalThis.marker = 6;
+        marker * 7
+    "#.into())?, "42");
+    assert_eq!(core.eval_isolated("typeof marker".into())?, "undefined");
+    assert!(core.eval_isolated("eval('1')".into()).is_err());
+    assert!(core.eval_isolated("x".repeat((2 << 20) + 1)).is_err());
+    assert!(core
+        .eval_isolated("while (true) {}".into())
+        .unwrap_err()
+        .contains("budget"));
+    assert_eq!(core.eval_isolated("1 + 2".into())?, "3");
+    let first = core.subject(a)?.clone();
+    let peer = core.subject(b)?.clone();
+    assert_ne!(first.instance(), peer.instance());
+    assert_ne!(first.installation(), peer.installation());
+    assert_ne!(first.generation(), peer.generation());
+    let gateway = core.generation(a)?.gateway();
+    assert!(gateway
+        .invoke(peer.generation(), "os.health", "probe", &json!({}))
+        .is_err());
+    // Prove peer progress while the other VM spins and a native resource
+    // is being revoked. Only the host can withdraw the capability.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    gateway.own_handle(first.generation(), "os.health", "probe", listener)?;
+    std::thread::scope(|scope| -> Result<(), String> {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            gateway.revoke(first.generation(), "os.health").unwrap();
+        });
+        let [busy, other] = core.messages([(a, &json!("wait")), (b, &json!("time"))]);
+        let finished = busy?.as_u64().unwrap();
+        let peer_time = other?.as_u64().unwrap();
+        assert!(peer_time <= finished);
+        Ok(())
+    })?;
+    assert!(first.is_live());
+    assert!(std::net::TcpListener::bind(address).is_ok());
+    assert_eq!(core.message(a, &json!(null))?["status"], "denied");
     assert!(core.reload(a, bundle("b", APP), deny).is_err());
     assert!(core
         .reload(a, bundle("a", "throw Error('bad boot')"), deny)
@@ -121,7 +202,15 @@ fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String
     }
     assert!(core.dispatch(a, std::slice::from_ref(&event)).is_err());
 
+    assert!(first.is_live());
     let next = core.reload(a, bundle("a", APP), deny)?;
+    assert_eq!(first.instance(), core.subject(next)?.instance());
+    assert_ne!(first.generation(), core.subject(next)?.generation());
+    assert!(!first.is_live() && peer.is_live());
+    assert!(gateway
+        .invoke(first.generation(), "os.health", "probe", &json!({}))
+        .is_err());
+    let second = core.subject(next)?.clone();
     assert_eq!(core.scene(next)?.text_content(1), "denied");
     assert!(core.dispatch(a, &[event]).is_err());
     assert!(core.close(a).is_err());
@@ -130,6 +219,7 @@ fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String
         .unwrap_err()
         .contains("handler failure"));
     assert!(core.scene(next).is_err());
+    assert!(!second.is_live());
     assert!(core.reload(next, bundle("wrong", APP), deny).is_err());
     let recovered = core.reload(next, bundle("a", APP), deny)?;
     assert_eq!(core.scene(recovered)?.text_content(1), "denied");
@@ -164,6 +254,7 @@ fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String
     core.dispatch(b, &[click("ok")])?;
     assert_eq!(core.scene(b)?.text_content(1), "denied1ok");
     core.close(b)?;
+    assert!(!peer.is_live());
     assert!(core.scene(b).is_err());
     Ok(())
 }

@@ -258,13 +258,12 @@
     },
     {
       "id": "CMP-PLATFORM-MOBILE",
-      "name": "iOS Zed gpui_ios & Android gpui-mobile Runners",
+      "name": "iOS gpui_ios and Cavetto Android GPUI Runners",
       "kind": "platform",
       "status": "existing",
       "owner_domain": "DOM-PLT",
       "source_paths": [
         "platforms/mobile/android-emulator-aarch64-package.xml",
-        "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6",
         "crates/cavetto-gpui-android-backend/Cargo.toml",
         "crates/cavetto-gpui-android-backend/src/lib.rs",
         "crates/cavetto-gpui-android-backend/src/android/mod.rs",
@@ -282,7 +281,7 @@
         "platforms/mobile/cavetto-bench/app/src/main/AndroidManifest.xml",
         "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs"
       ],
-      "summary": "Zed v1.30.2 gpui_ios Simulator/device & gpui_android KVM AVD/arm64-v8a Dev & standalone flavor APK perf runners."
+      "summary": "Zed v1.30.2 gpui_ios Simulator/device & cavetto-gpui-android-backend KVM AVD/arm64-v8a Dev & standalone flavor APK perf runners."
     },
     {
       "id": "CMP-CI-TOOLS",
@@ -726,19 +725,20 @@
     },
     {
       "id": "CMP-CAVETTO-INSTALL",
-      "name": "Signed Foundation installation registry",
+      "name": "Package trust and signed Foundation installation",
       "kind": "runtime",
       "status": "existing",
       "owner_domain": "DOM-ECO",
       "source_paths": [
         "crates/cavetto-install/Cargo.toml",
         "crates/cavetto-install/src/lib.rs",
-        "crates/cavetto-install/src/registry.rs",
+        "crates/cavetto-install/src/foundation/mod.rs",
+        "crates/cavetto-install/src/foundation/registry.rs",
         "crates/cavetto-dev-cli/src/release.rs",
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs"
       ],
-      "summary": "Local Ed25519 signing and verification, immutable release selection and recovery after interrupted activation."
+      "summary": "Shared release authentication, version pins and installation leases. Foundation adds group signing, staged selection and first-frame recovery."
     }
   ],
   "contracts": [
@@ -1361,15 +1361,14 @@
       ],
       "relations": {
         "depends_on": [],
-        "enables": [
-          "FTR-FRM-004",
-          "FTR-PLT-001",
-          "FTR-DEV-010"
-        ],
+        "enables": [],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
-          "FTR-FRM-001"
+          "FTR-FRM-001",
+          "FTR-FRM-004",
+          "FTR-DEV-010",
+          "FTR-PLT-001"
         ]
       },
       "implemented_by": [
@@ -1443,8 +1442,6 @@
       ],
       "relations": {
         "depends_on": [
-          "FTR-FRM-002",
-          "FTR-FRM-007",
           "FTR-SCN-001"
         ],
         "enables": [
@@ -1458,14 +1455,18 @@
           "FTR-FRM-005",
           "FTR-FRM-006"
         ],
-        "related_to": []
+        "related_to": [
+          "FTR-FRM-002",
+          "FTR-FRM-007"
+        ]
       },
       "implemented_by": [
         "CMP-SOLID-ADAPTER",
         "CMP-SHARED-SCENE"
       ],
       "contracts": [
-        "CTR-HOST-CONTRACT-0.1"
+        "CTR-HOST-CONTRACT-0.1",
+        "CTR-SPIDERMONKEY-RUNTIME"
       ],
       "verified_by": [
         "tools/test-protocol.mjs",
@@ -1567,13 +1568,13 @@
           "FTR-SCN-001"
         ],
         "enables": [
-          "FTR-FRM-004",
           "FTR-PLT-004"
         ],
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
-          "FTR-INP-001"
+          "FTR-INP-001",
+          "FTR-FRM-004"
         ]
       },
       "implemented_by": [
@@ -1665,7 +1666,6 @@
           "FTR-SCN-003",
           "FTR-SCN-004",
           "FTR-INP-001",
-          "FTR-CAP-001",
           "FTR-UIK-004",
           "FTR-UIK-005",
           "FTR-UIK-006",
@@ -1675,7 +1675,9 @@
         ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": []
+        "related_to": [
+          "FTR-CAP-001"
+        ]
       },
       "implemented_by": [
         "CMP-HOST-RENDERER"
@@ -1844,7 +1846,6 @@
         "enables": [
           "FTR-INP-004",
           "FTR-TST-002",
-          "FTR-CAP-001",
           "FTR-UIK-004",
           "FTR-UIK-005",
           "FTR-UIK-006"
@@ -1852,7 +1853,8 @@
         "conflicts_with": [],
         "supersedes": [],
         "related_to": [
-          "FTR-FRM-007"
+          "FTR-FRM-007",
+          "FTR-CAP-001"
         ]
       },
       "implemented_by": [
@@ -1860,7 +1862,8 @@
       ],
       "contracts": [
         "CTR-HOST-CONTRACT-0.1",
-        "CTR-GCP-EVENT-0.1"
+        "CTR-GCP-EVENT-0.1",
+        "CTR-SPIDERMONKEY-RUNTIME"
       ],
       "verified_by": [
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
@@ -3146,9 +3149,7 @@
         "R02"
       ],
       "relations": {
-        "depends_on": [
-          "FTR-FRM-002"
-        ],
+        "depends_on": [],
         "enables": [
           "FTR-PLT-004"
         ],
@@ -3156,7 +3157,8 @@
         "supersedes": [],
         "related_to": [
           "FTR-PLT-002",
-          "FTR-PLT-003"
+          "FTR-PLT-003",
+          "FTR-FRM-002"
         ]
       },
       "implemented_by": [
@@ -3166,7 +3168,8 @@
         "CMP-PLATFORM-MOBILE"
       ],
       "contracts": [
-        "CTR-MATRIX-SPEC-V1"
+        "CTR-MATRIX-SPEC-V1",
+        "CTR-SPIDERMONKEY-RUNTIME"
       ],
       "verified_by": [
         "tools/verify_package.py",
@@ -3235,10 +3238,10 @@
     },
     {
       "id": "FTR-PLT-003",
-      "title": "Bounded Android gpui-mobile Backend",
+      "title": "Cavetto Android GPUI Backend",
       "domain": "DOM-PLT",
       "capability": "Cross-Platform Packaging & Backends",
-      "summary": "Bounded gpui-mobile (gpui-pre 0.3.6 GLES) Android Release APK/AAB and KVM Android 35 emulator runner.",
+      "summary": "cavetto-gpui-android-backend integrates Zed GPUI and gpui_wgpu with native-activity, APK/AAB packaging and KVM emulator verification.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -3825,9 +3828,7 @@
         "depends_on": [
           "FTR-DEV-001",
           "FTR-OBS-002",
-          "FTR-OBS-005",
-          "FTR-SCN-002",
-          "FTR-INP-001"
+          "FTR-OBS-005"
         ],
         "enables": [
           "FTR-CAP-002",
@@ -3838,7 +3839,10 @@
         ],
         "conflicts_with": [],
         "supersedes": [],
-        "related_to": []
+        "related_to": [
+          "FTR-INP-001",
+          "FTR-SCN-002"
+        ]
       },
       "implemented_by": [
         "CMP-CAPABILITY-GATEWAY"
@@ -4505,7 +4509,6 @@
       "relations": {
         "depends_on": [
           "FTR-DEV-001",
-          "FTR-FRM-002",
           "FTR-OBS-003",
           "FTR-OBS-005"
         ],
@@ -4516,7 +4519,8 @@
           "FTR-DEV-005",
           "FTR-DEV-009",
           "FTR-FRM-004",
-          "FTR-TST-008"
+          "FTR-TST-008",
+          "FTR-FRM-002"
         ]
       },
       "implemented_by": [
@@ -4527,7 +4531,8 @@
       "contracts": [
         "CTR-APP-UPDATE-0.1",
         "CTR-DEV-RUNTIME-DESIGN",
-        "CTR-AGENT-OP-0.2"
+        "CTR-AGENT-OP-0.2",
+        "CTR-SPIDERMONKEY-RUNTIME"
       ],
       "verified_by": [
         "crates/cavetto-dev-runtime/src/lib.rs",
@@ -5081,6 +5086,7 @@
       },
       "implemented_by": [
         "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
         "CMP-FOUNDATION",
         "CMP-CAPABILITY-GATEWAY",
         "CMP-HOST-RENDERER"
@@ -5135,6 +5141,7 @@
       "implemented_by": [
         "CMP-DESKTOP-WORKSPACE",
         "CMP-CAVETTO-CORE",
+        "CMP-CAVETTO-INSTALL",
         "CMP-CAPABILITY-GATEWAY"
       ],
       "contracts": [
@@ -5255,7 +5262,7 @@
         "CTR-APP-ECOSYSTEM-ARCH"
       ],
       "verified_by": [
-        "crates/cavetto-install/src/tests.rs",
+        "crates/cavetto-install/src/foundation/tests.rs",
         "tools/e2e/foundation_install.py",
         "tools/verify_core_evidence.py",
         "tools/e2e/run-foundation-cli.py",

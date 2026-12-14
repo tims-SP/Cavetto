@@ -947,6 +947,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "url",
  "uuid",
 ]
@@ -956,6 +957,7 @@ name = "cavetto-core"
 version = "0.1.0"
 dependencies = [
  "cavetto-capability-gateway",
+ "cavetto-install",
  "cavetto-scene-mutation",
  "ring",
  "serde",
@@ -1116,6 +1118,7 @@ dependencies = [
 name = "cavetto-foundation-host"
 version = "0.1.0"
 dependencies = [
+ "cavetto-core",
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
  "roxmltree 0.21.2",
@@ -1247,8 +1250,7 @@ dependencies = [
 name = "cavetto-spidermonkey"
 version = "0.1.0"
 dependencies = [
- "cavetto-capability-gateway",
- "cavetto-evidence-store",
+ "cavetto-core",
  "cavetto-scene-mutation",
  "mozjs",
  "serde",
