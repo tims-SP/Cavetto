@@ -1,9 +1,11 @@
 //! `cavetto-dev-host`: Live Agent-Native GPUI Development Runtime Host (Desktop).
 
 use clap::Parser;
-use gpui::{prelude::*, px, size, App, WindowBounds, WindowOptions};
-use cavetto_dev_host::{start_dev_host, BundleSource, RootHostView};
+use cavetto_dev_host::{start_dev_host, BundleSource};
+use cavetto_gpui_host_renderer::GpuiUiBackend;
+use cavetto_scene_mutation::ui_backend::UiWindowSpec;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Parser, Clone)]
 #[command(name = "cavetto-dev-host", about = "Cavetto Dev Host (GPUI)")]
@@ -86,6 +88,7 @@ fn main() {
             feed,
         }
     } else { source };
+    let ui_backend = Arc::new(GpuiUiBackend::new());
     let init = start_dev_host(
         source,
         args.framework.clone(),
@@ -95,6 +98,7 @@ fn main() {
         data_dir,
         args.token.clone(),
         args.ready_file.clone(),
+        ui_backend,
     )
     .unwrap_or_else(|err| {
         eprintln!("Cannot start Dev Host: {err}");
@@ -128,44 +132,18 @@ fn main() {
             }
         });
     }
-    let win_w = args.width;
-    let win_h = args.height;
-    #[cfg(target_os = "linux")]
-    let app = if std::env::var_os("DISPLAY").is_some() {
-        gpui_platform::linux(gpui::WindowingModes::X11)
-    } else {
-        gpui_platform::application()
-    };
-    #[cfg(not(target_os = "linux"))]
-    let app = gpui_platform::application();
     let _lifetime = init.lifetime;
-    app.run(move |cx: &mut App| {
-        let displays = cx.displays();
-        eprintln!("cavetto-dev-host: displays={}", displays.len());
-        let bounds = gpui::Bounds {
-            origin: gpui::point(px(0.0), px(0.0)),
-            size: size(px(win_w), px(win_h)),
-        };
-        let shared_w = init.shared.clone();
-        let js_tx_w = init.js_tx.clone();
-        let wake_rx_w = init.wake_rx.clone();
-        let wh = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    show: true,
-                    focus: true,
-                    ..Default::default()
-                },
-                move |window, cx| cx.new(|cx| RootHostView::new(shared_w, js_tx_w, wake_rx_w, window, cx)),
-            )
-            .expect("open GPUI window");
-        // A focused window can still belong to a background application on macOS.
-        #[cfg(target_os = "macos")]
-        cx.activate(true);
-        let _ = wh.update(cx, |_, window, _| {
-            window.set_window_title("cavetto-dev-host");
-            eprintln!("cavetto-dev-host: opened window bounds={:?}", window.bounds());
-        });
-    });
+    init.ui_backend
+        .run_window(
+            UiWindowSpec {
+                title: "cavetto-dev-host".to_string(),
+                width_px: args.width,
+                height_px: args.height,
+                status_bar_dark: true,
+            },
+            init.shared,
+            Arc::new(init.js_tx),
+            init.wake_rx,
+        )
+        .expect("run desktop UI backend window");
 }

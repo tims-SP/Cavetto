@@ -5,11 +5,9 @@
 use cavetto_dev_host::{compile_bundle_to_hbc, LiveBridge};
 #[cfg(feature = "spidermonkey")]
 use cavetto_dev_host::{start_dev_host, BundleSource, RuntimeBundle};
-use cavetto_dev_host::{JsCmd, JsQueue, RootHostView, SharedHostState};
-use gpui::{
-    point, px, Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TestDispatcher,
-    TouchPhase,
-};
+use cavetto_dev_host::{JsCmd, JsQueue, SharedHostState};
+use cavetto_gpui_host_renderer::HeadlessTestWindow;
+use cavetto_scene_mutation::ui_backend::NullUiBackend;
 use parking_lot::{Condvar, Mutex};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -129,6 +127,7 @@ fn worker() -> Worker {
         root,
         uuid::Uuid::new_v4().to_string(),
         None,
+        Arc::new(NullUiBackend),
     )
     .unwrap();
     (host.shared, host.js_tx, host.wake_rx, Some(host.lifetime))
@@ -222,16 +221,7 @@ fn input_and_scroll_during_real_js_stalls() {
         return;
     }
     let (shared, tx, rx, _lifetime) = worker();
-    let mut app = TestAppContext::build(TestDispatcher::new(0), None);
-    let (view, window) = app.add_window_view(|window, cx| {
-        RootHostView::new(shared.clone(), tx.clone(), rx, window, cx)
-    });
-    window.refresh().unwrap();
-    let hs = window.update(|_, cx| view.read(cx).host_state.clone());
-    let position = |id| {
-        let b = hs.borrow().bounds_by_node[&id].clone();
-        point(px(b.x + b.width / 2.), px(b.y + b.height / 2.))
-    };
+    let mut window = HeadlessTestWindow::open(shared.clone(), Arc::new(tx.clone()), rx);
     let wall = || {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -256,26 +246,16 @@ fn input_and_scroll_during_real_js_stalls() {
         std::thread::sleep(Duration::from_millis(15));
         let before = wall();
         let start = Instant::now();
-        window.simulate_click(position(2), Modifiers::none());
-        window.simulate_keystrokes("a");
+        window.click_node(2);
+        window.keystrokes("a");
         typed.push('a');
-        assert_eq!(hs.borrow().entries[&2].input.value, typed);
+        assert_eq!(window.input_value(2), typed);
         let feedback_us = start.elapsed().as_micros();
-        let top = || {
-            hs.borrow().compositor_telemetry_snapshot()["virtual_lists"][0]["visible"]["start"]
-                .as_u64()
-                .unwrap()
-        };
-        let old = top();
-        window.simulate_event(ScrollEvent {
-            position: position(3),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-48.))),
-            modifiers: Modifiers::none(),
-            touch_phase: TouchPhase::Moved,
-            source: ScrollSource::Pointer,
-        });
-        window.refresh().unwrap();
-        assert!(top() > old);
+        let old = window.virtual_list_visible_start(0);
+        window.scroll_node_pixels(3, 0.0, -48.0);
+        window.refresh();
+        let new_top = window.virtual_list_visible_start(0);
+        assert!(new_top > old);
         let after = wall();
         let interval: [u64; 2] = serde_json::from_str(
             &result
@@ -284,7 +264,7 @@ fn input_and_scroll_during_real_js_stalls() {
                 .unwrap(),
         )
         .unwrap();
-        println!("IR01/02 JS interval {interval:?}, test window {before}..{after}, GPUI local input {feedback_us} us, first visible {old} -> {}",top());
+        println!("IR01/02 JS interval {interval:?}, test window {before}..{after}, GPUI local input {feedback_us} us, first visible {old} -> {new_top}");
         assert!(
             before >= interval[0] && after < interval[1],
             "feedback did not overlap JS stall"
@@ -292,11 +272,11 @@ fn input_and_scroll_during_real_js_stalls() {
     }
     reload(&tx, compile(SOURCE)).unwrap();
     assert_rejects_old_input(&tx);
-    window.refresh().unwrap();
+    window.refresh();
     window.run_until_parked();
     assert_eq!(shared.0.lock().painted_generation, 2);
     assert_eq!(shared.0.lock().stale_dispatches, 1);
-    assert_eq!(hs.borrow().entries[&2].input.value, "");
+    assert_eq!(window.input_value(2), "");
 }
 
 // Only Hermes allows two independent Host owners in this process. SpiderMonkey
@@ -442,7 +422,6 @@ fn ready_timer_progresses_before_a_backlog_drains() {
 #[cfg(not(feature = "spidermonkey"))]
 #[test]
 fn stalled_worker_delivers_start_latest_move_and_release_then_reports_js_error() {
-    use cavetto_gpui_host_renderer::HostStateTable;
     use cavetto_scene_mutation::Scene;
     use serde_json::json;
     let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
@@ -470,10 +449,10 @@ fn stalled_worker_delivers_start_latest_move_and_release_then_reports_js_error()
             json!(["insert", 1, 2, null]),
         ])
         .unwrap();
-    let mut host = HostStateTable::new();
-    host.pointer_capture_node = Some(2);
+    let mut event_seq = 0u64;
+    let start_t = Instant::now();
     let mut submit = |phase: &str, position: u64, reply| {
-        let events = host.build_dispatch_chain(
+        let events = cavetto_scene_mutation::ui_backend::build_dispatch_chain(
             &scene,
             2,
             "drag",
@@ -483,6 +462,11 @@ fn stalled_worker_delivers_start_latest_move_and_release_then_reports_js_error()
             None,
             Some(json!({"phase":phase,"position":[position,0]})),
             None,
+            0,
+            &mut event_seq,
+            None,
+            true,
+            start_t.elapsed().as_nanos() as u64,
         );
         tx.send(JsCmd::DispatchEvents {
             generation: 1,

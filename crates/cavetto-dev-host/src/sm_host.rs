@@ -464,7 +464,6 @@ mod reload_tests {
 ))]
 mod responsiveness {
     use super::*;
-    use cavetto_gpui_host_renderer::HostStateTable;
     use sha2::{Digest, Sha256};
 
     fn bundle() -> RuntimeBundle {
@@ -520,10 +519,10 @@ mod responsiveness {
             result
         };
         let initial = shared.0.lock().scene.clone();
-        let mut host = HostStateTable::new();
-        host.pointer_capture_node = Some(2);
+        let mut event_seq = 0u64;
+        let start_t = Instant::now();
         let mut send = |phase: &str, position: u64, reply| {
-            let events = host.build_dispatch_chain(
+            let events = cavetto_scene_mutation::ui_backend::build_dispatch_chain(
                 &initial,
                 2,
                 "drag",
@@ -533,6 +532,11 @@ mod responsiveness {
                 None,
                 Some(json!({"phase":phase,"position":[position,0]})),
                 None,
+                0,
+                &mut event_seq,
+                None,
+                true,
+                start_t.elapsed().as_nanos() as u64,
             );
             tx.send(JsCmd::DispatchEvents {
                 generation: 1,
@@ -596,7 +600,7 @@ mod responsiveness {
 
         // Use the current published revision, so the failure comes from the
         // JS handler rather than the Runtime's stale-scene admission check.
-        let events = host.build_dispatch_chain(
+        let events = cavetto_scene_mutation::ui_backend::build_dispatch_chain(
             &committed,
             2,
             "drag",
@@ -606,6 +610,11 @@ mod responsiveness {
             None,
             Some(json!({"phase":"cancel","position":[4098,0]})),
             None,
+            0,
+            &mut event_seq,
+            None,
+            true,
+            start_t.elapsed().as_nanos() as u64,
         );
         let (reply, result) = mpsc::channel();
         tx.send(JsCmd::DispatchEvents {

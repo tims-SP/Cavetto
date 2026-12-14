@@ -5,12 +5,14 @@
 #[cfg(target_os = "android")]
 mod android_entry {
     use android_activity::AndroidApp;
-    use gpui::{prelude::*, App, Context, WindowOptions};
-    use cavetto_dev_host::{start_dev_host, BundleSource, RootHostView};
+    use cavetto_dev_host::{start_dev_host, BundleSource};
+    use cavetto_gpui_host_renderer::GpuiUiBackend;
+    use cavetto_scene_mutation::ui_backend::UiWindowSpec;
     use std::ffi::CString;
     use std::fs;
     use std::os::raw::{c_char, c_int};
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     #[link(name = "log")]
     extern "C" {
@@ -88,7 +90,7 @@ mod android_entry {
             data_dir.display()
         ));
 
-        cavetto_gpui_android_backend::set_android_app(app);
+        cavetto_gpui_host_renderer::set_android_app(app);
 
         let init = start_dev_host(
             BundleSource::EmbeddedFramework {
@@ -101,6 +103,7 @@ mod android_entry {
             data_dir,
             token,
             None,
+            Arc::new(GpuiUiBackend::new()),
         )
         .expect("start_dev_host on Android");
 
@@ -112,24 +115,25 @@ mod android_entry {
                 "framework": framework,
                 "os": "android",
                 "arch": std::env::consts::ARCH,
-                "gpui_backend": "official-zed-v1.30.2-gpui_android",
+                "gpui_backend": init.ui_backend.identity().backend_label,
             })
         ));
 
         let _lifetime = init.lifetime;
-        gpui_platform::application().run(move |cx: &mut App| {
-            let shared_w = init.shared.clone();
-            let js_tx_w = init.js_tx.clone();
-            let wake_rx_w = init.wake_rx.clone();
-            let _ = cx
-                .open_window(WindowOptions::default(), move |window, cx| {
-                    cx.new(|cx: &mut Context<RootHostView>| {
-                        RootHostView::new(shared_w, js_tx_w, wake_rx_w, window, cx)
-                    })
-                })
-                .expect("open official cavetto_gpui_android_backend dev host window");
-            log_info("CAVETTO_ANDROID_DEV_WINDOW_OPENED");
-        });
+        init.ui_backend
+            .run_window(
+                UiWindowSpec {
+                    title: "cavetto-dev-host-android".to_string(),
+                    width_px: 412.0,
+                    height_px: 915.0,
+                    status_bar_dark: true,
+                },
+                init.shared,
+                Arc::new(init.js_tx),
+                init.wake_rx,
+            )
+            .expect("open official cavetto_gpui_android_backend dev host window");
+        log_info("CAVETTO_ANDROID_DEV_WINDOW_OPENED");
     }
 }
 
