@@ -82,7 +82,15 @@ module.exports=async function run(c,jose,nodeJose,core=false){
  }
  // Real npm workload, not merely API calls. Unique IV generation is left to
  // the package. The CBC-HMAC construction authenticates before decrypting.
+ // A 16 KiB × 1000 GCM burst fits the existing 32 MiB task budget
+ // only when the already-owned input is genuinely reused at completion.
+ const big=Buffer.alloc(16*1024,55),bigKey=key.toCryptoKey({name:'AES-GCM'},false,['encrypt','decrypt']);
+ const bigOps=Array.from({length:count},(_,i)=>{const iv=Buffer.alloc(12);iv[0]=1;iv.writeUInt32BE(i,8);return {name:'AES-GCM',iv}});
+ const largeStart=Date.now(),bigEnc=await Promise.all(bigOps.map(op=>subtle.encrypt(op,bigKey,big)));
+ const bigDec=await Promise.all(bigOps.map((op,i)=>subtle.decrypt(op,bigKey,bigEnc[i])));
+ check(bigDec.every(v=>Buffer.from(v).equals(big)),'1000 x 16 KiB owned GCM queue');
+ const large_batch_ms=Date.now()-largeStart;
  const jstart=Date.now(),tokens=await Promise.all(Array.from({length:count},()=>new jose.CompactEncrypt(message).setProtectedHeader({alg:'dir',enc:'A128CBC-HS256'}).encrypt(raw)));
  const opened=await Promise.all(tokens.map(t=>jose.compactDecrypt(t,raw)));check(opened.every(v=>Buffer.from(v.plaintext).equals(message)),'1000 JOSE messages');
- return {algorithms,outputs,streamBytes,streamResults,stream_ms,concurrent:count,batch_ms:durations,jose_ms:Date.now()-jstart,nodeJose:nodeJoseChecked,nodeJoseNativeCalls,elapsed_ms:Date.now()-start};
+ return {algorithms,outputs,streamBytes,streamResults,stream_ms,concurrent:count,batch_ms:durations,large_payload_bytes:big.length,large_batch_ms,jose_ms:Date.now()-jstart,nodeJose:nodeJoseChecked,nodeJoseNativeCalls,elapsed_ms:Date.now()-start};
 }

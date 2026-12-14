@@ -475,6 +475,17 @@ pub(super) fn owned(
     }
     let encrypt = op.ends_with(".encrypt");
     let mode = op.split('.').next().ok_or_else(invalid)?;
+    if mode == "aes-gcm" {
+        if encrypt && msg > MAX_MESSAGE {
+            return Err("ERR_OUT_OF_RANGE: AEAD output budget".into());
+        }
+        if input.len() - msg - iv_len > MAX_AAD {
+            return Err("ERR_OUT_OF_RANGE: AEAD AAD budget".into());
+        }
+    } else if input.len() != msg + iv_len {
+        return Err(invalid());
+    }
+
     let name = format!(
         "aes-{}-{}",
         key.len() * 8,
@@ -561,6 +572,17 @@ mod tests {
         drop(t);
         assert_eq!(m.crypto_cipher_buffered.load(Ordering::Relaxed), 0);
         assert_eq!(m.active_crypto_states.load(Ordering::Relaxed), 0);
+    }
+    #[test]
+    fn owned_aead_output_budget_rejects_before_delivery() {
+        let m = BinaryMetrics::default();
+        let k = [0u8; 32];
+        let msg = MAX_BINARY - 12;
+        // Input is within the native task limit; GCM tag would make output
+        // exceed the binary read contract. Reject instead of retaining an unread result.
+        let input = Zeroizing::new(vec![0; MAX_BINARY]);
+        assert!(owned("aes-gcm.encrypt", &k, input, msg, 12, &m).is_err());
+        assert_eq!(m.crypto_inplace_bytes.load(Ordering::Relaxed), 0);
     }
     #[test]
     fn cbc_arbitrary_fragmentation_matches_in_place() {

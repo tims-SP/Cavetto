@@ -106,7 +106,10 @@ fn run(core: &mut Core, source: &str, crypto: bool) -> Result<(), String> {
                 }
                 if v["concurrent"] == 1000 && v["batch_ms"].is_object() {
                     assert!(m["crypto_cipher_direct"].as_u64().unwrap() >= 8 * 1024 * 1024);
-                    assert!(m["crypto_inplace_bytes"].as_u64().unwrap() >= 3 * 2 * 1000 * 1024);
+                    assert!(
+                        m["crypto_inplace_bytes"].as_u64().unwrap()
+                            >= 3 * 2 * 1000 * 1024 + 2 * 1000 * 16384
+                    );
                     assert_eq!(m["crypto_cipher_buffered"], 0);
                 }
                 assert_eq!(m["active_crypto_states"], 0);

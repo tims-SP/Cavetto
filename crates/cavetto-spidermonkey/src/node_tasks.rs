@@ -592,7 +592,9 @@ impl NodeTasks {
             } else if args[0] == "hkdf" {
                 args[1][1].as_u64().unwrap_or(0).min(64 * 255) as usize
             } else if args[0].as_str().is_some_and(super::node_crypto::is_cipher) {
-                2 * input.len() + 32
+                // Cipher jobs reuse the admitted Vec, whose capacity includes
+                // padding/tag room. No second payload allocation is reserved.
+                0
             } else {
                 512
             };

@@ -14,6 +14,6 @@ for i in range(5):
             r=subprocess.run(cmd,cwd=root,env=dict(os.environ,BENCH_DENY='1'),capture_output=True,text=True,timeout=45,check=True)
             result=json.loads(next(x for x in r.stdout.splitlines() if x.startswith(('result=','{"status":'))).removeprefix('result='))
             assert result['status']=='PASS' and result['concurrent']==1000 and result['nodeJose'],result
-            runs.append(dict(engine=platform,round=i+1,stream_ms=result['stream_ms'],jose_ms=result['jose_ms'],elapsed_ms=result['elapsed_ms'],**result['batch_ms']))
-keys=['stream_ms','AES-CBC','AES-CTR','AES-GCM','jose_ms','elapsed_ms']
+            runs.append(dict(engine=platform,round=i+1,stream_ms=result['stream_ms'],jose_ms=result['jose_ms'],large_batch_ms=result['large_batch_ms'],elapsed_ms=result['elapsed_ms'],**result['batch_ms']))
+keys=['stream_ms','AES-CBC','AES-CTR','AES-GCM','large_batch_ms','jose_ms','elapsed_ms']
 print(json.dumps(dict(scope='Same Linux release Core and stock Node, 5 alternating whole-workload rounds; timings include JS, provider and scheduling, not isolated primitives.',runs=runs,median={engine:{k:statistics.median(x[k] for x in runs if x['engine']==engine) for k in keys} for engine in ['Node','Core']}),indent=2))
