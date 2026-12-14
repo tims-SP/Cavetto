@@ -374,14 +374,15 @@ pub(super) fn spawn(
         .name("cavetto-core".into())
         .spawn(move || {
             let start = || -> Result<App, String> {
+                let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
-                let mut core = Runtime::new(data_root, Duration::from_secs(3))?;
+                let mut core = Runtime::new(system_root.clone(), Duration::from_secs(3))?;
                 let (workspace, target) = match bundle {
                     RuntimeBundle::App(bundle) => {
                         (None, core.activate(bundle, &[])?)
                     }
                     RuntimeBundle::Foundation(sources) => {
-                        let app = Workspace::start(&mut core, sources, root)?;
+                        let app = Workspace::start_with_system(&mut core, sources, root, system_root)?;
                         let target = app.shell();
                         (Some(app), target)
                     }

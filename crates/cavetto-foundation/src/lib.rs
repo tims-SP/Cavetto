@@ -502,9 +502,19 @@ fn setup_core_generation(
 
 impl Workspace {
     pub fn start(runtime: &mut Runtime, sources: Sources, root: PathBuf) -> Result<Self, String> {
+        Self::start_with_system(runtime, sources, root.clone(), root)
+    }
+
+    pub fn start_with_system(
+        runtime: &mut Runtime,
+        sources: Sources,
+        root: PathBuf,
+        system_root: PathBuf,
+    ) -> Result<Self, String> {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&system_root).map_err(|e| e.to_string())?;
         let board: Vec<String> = read_private(&root.join("board.json"))?;
-        let mut core = Core::open(&root)?;
+        let mut core = Core::open(&system_root)?;
 
         let mut live = Vec::new();
         let mut shell_bundles = BTreeMap::new();

@@ -86,6 +86,15 @@ extern "C" {
         stencil: *mut RawStencil,
         buffer: *mut RawTranscodeBuffer,
     ) -> TranscodeResult;
+
+    #[cfg(target_env = "msvc")]
+    #[link_name = "\u{1}?CompileGlobalScriptToStencil@JS@@YA?AU?$already_AddRefed@UInitialStencilAndDelazifications@frontend@js@@@@PEAUJSContext@@AEBVReadOnlyCompileOptions@1@AEAV?$SourceText@TUtf8Unit@mozilla@@@1@@Z"]
+    fn CompileGlobalScriptToStencilMsvc(
+        out_stencil: *mut mozjs::jsapi::already_AddRefed<RawStencil>,
+        cx: *mut mozjs::context::RawJSContext,
+        options: *const mozjs::jsapi::ReadOnlyCompileOptions,
+        src_buf: *mut mozjs::jsapi::SourceText<mozjs::jsapi::mozilla::Utf8Unit>,
+    ) -> *mut mozjs::jsapi::already_AddRefed<RawStencil>;
 }
 
 fn transcode_error(prefix: &str, code: TranscodeResult) -> String {
@@ -111,6 +120,21 @@ pub(super) fn compile_to_stencil_bytes(
     let c_name = CString::new(name).map_err(|e| e.to_string())?;
     let opts = CompileOptionsWrapper::new(cx, c_name, 1);
     let mut src_text = transform_str_to_source_text(source);
+    #[cfg(target_env = "msvc")]
+    let raw_stencil = {
+        let mut slot =
+            std::mem::MaybeUninit::<mozjs::jsapi::already_AddRefed<RawStencil>>::uninit();
+        unsafe {
+            CompileGlobalScriptToStencilMsvc(
+                slot.as_mut_ptr(),
+                cx.raw_cx(),
+                opts.ptr,
+                &raw mut src_text,
+            );
+            slot.assume_init()
+        }
+    };
+    #[cfg(not(target_env = "msvc"))]
     let raw_stencil =
         unsafe { api::CompileGlobalScriptToStencil(cx, opts.ptr, &raw mut src_text) };
     let stencil = unsafe { Stencil::from_raw(raw_stencil) };

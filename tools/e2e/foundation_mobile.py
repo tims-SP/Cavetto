@@ -75,13 +75,19 @@ def fresh_iphone():
         try:
             subprocess.check_call([*tool, "shutdown", device], timeout=120)
         except subprocess.TimeoutExpired:
-            # simctl can time out after CoreSimulator finished the transition.
+            # simctl can time out after CoreSimulator finished or while finishing Shutdown.
             # Only this private device in its original runtime may satisfy it.
-            after = json.loads(subprocess.check_output([*tool, "list", "devices", "-j"], timeout=30))
-            if not any(d.get("udid", "").lower() == normalized and d.get("state") == "Shutdown"
-                       for d in after["devices"].get(runtime, [])):
-                raise
-            print("Confirmed simulator shutdown after simctl timeout", flush=True)
+            deadline = time.monotonic() + 60
+            while True:
+                after = json.loads(subprocess.check_output([*tool, "list", "devices", "-j"], timeout=30))
+                entry = next((d for d in after["devices"].get(runtime, []) if d.get("udid", "").lower() == normalized), None)
+                state = entry.get("state") if entry else None
+                if state == "Shutdown":
+                    print("Confirmed simulator shutdown after simctl timeout", flush=True)
+                    break
+                if state != "Shutting Down" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(2)
         subprocess.check_call([*tool, "bootstatus", device, "-b"], timeout=420)
         yield device
     finally:

@@ -248,12 +248,13 @@ export async function foundation(boot, open, wake) {
     library.close?.();
   };
   let skin = "columns";
+  const VALID_SKINS = new Set(["columns", "rows", "deck"]);
   try {
     const savedShell = await library.read("shell.json", null);
-    if (savedShell && typeof savedShell.skin === "string" && savedShell.skin) {
+    if (savedShell && typeof savedShell === "object" && !Array.isArray(savedShell) &&
+        VALID_SKINS.has(savedShell.skin) &&
+        (savedShell.app === undefined || typeof savedShell.app === "string")) {
       skin = savedShell.skin;
-    } else if ((await library.read("skin.json", {})).rail === true) {
-      skin = "rows";
     }
   }
   catch (error) { if (!(error instanceof SyntaxError)) throw error; }
@@ -320,7 +321,6 @@ export async function foundation(boot, open, wake) {
       }
     }
     await library.store("shell.json", {skin:nextSkin});
-    await library.store("skin.json", {rail:nextRail});
     if (candidate) {
       const previous = vms[0];
       vms[0] = candidate;
