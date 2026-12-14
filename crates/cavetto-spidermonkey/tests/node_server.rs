@@ -315,6 +315,7 @@ fn real_frameworks_and_scoped_revoke() -> Result<(), String> {
         }
     }
     revoke_buffered_request_without_engine_turn(&mut core)?;
+    revoke_buffered_response_without_engine_turn(&mut core)?;
     Ok(())
 }
 
@@ -366,6 +367,92 @@ fn revoke_buffered_request_without_engine_turn(core: &mut Core) -> Result<(), St
         core.node_wait(target, Duration::from_millis(5))?;
     }
     core.close(target)?;
+    assert_eq!(observer.snapshot()["external_capacity"], 0);
+    Ok(())
+}
+
+fn revoke_buffered_response_without_engine_turn(core: &mut Core) -> Result<(), String> {
+    let source = r#"
+    cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
+    const state=v=>cavettoEmit(JSON.stringify([['text',2,JSON.stringify(v)]]));
+    const http=__cavettoNodeModules.http,Buffer=__cavettoNodeModules.buffer.Buffer;
+    const ids=new Set();let errors=0,closes=0;const report=()=>state({status:'CALLBACKS',count:ids.size,errors,closes});
+    const server=http.createServer((req,res)=>{
+       res.flushHeaders();res.on('close',()=>{closes++;report()});
+       // Intentionally no error listener. A transport close is not a fatal
+       // app exception; each accepted/queued callback must settle once.
+       for(let i=0;i<4;i++)res.write(Buffer.alloc(1024*1024,i),e=>{
+          if(ids.has(i))throw Error('duplicate write callback');
+          ids.add(i);if(e){if(!['ECONNRESET','ERR_STREAM_DESTROYED'].includes(e.code))throw e;errors++}report()
+       });
+       state({status:'WRITES_QUEUED'});
+    });
+    server.listen(0,'127.0.0.1',()=>state({status:'LISTENING',port:server.address().port}));
+    "#;
+    let t = core.activate_node_compat(bundle("pending-response", source), config(true))?;
+    let p = port(core, t)?;
+    let observer = core.node_observer(t)?;
+    let mut client = socket(p, false);
+    client
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let s = core.scene(t)?.text_content(1);
+        if s.contains("WRITES_QUEUED") {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err(format!("response fixture did not queue: {s}"));
+        }
+        core.node_wait(t, Duration::from_millis(20))?;
+    }
+    // No JS pump after handing off the first write. Others are buffered
+    // in Writable; the native actor may acknowledge zero or one write.
+    core.revoke_node_capability(t, "network.tcp.listen")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let snap = observer.snapshot();
+        if [
+            "active_sockets",
+            "active_listeners",
+            "active_http_requests",
+            "queued_bytes",
+            "permission_handles",
+        ]
+        .iter()
+        .all(|k| snap[*k] == 0)
+        {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err(format!("queued response leaked: {snap}"));
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    closed(&mut client);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        core.node_wait(t, Duration::from_millis(10))?;
+        let s = core.scene(t)?.text_content(1);
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+            if v["status"] == "CALLBACKS" && v["count"] == 4 && v["closes"] == 1 {
+                assert!(
+                    v["errors"].as_u64().unwrap() >= 3,
+                    "queued writes falsely acknowledged: {v}"
+                );
+                println!("queued_response_revoke={v}");
+                break;
+            }
+        }
+        if Instant::now() > deadline {
+            return Err(format!("write callbacks not settled exactly once: {s}"));
+        }
+    }
+    for _ in 0..4 {
+        core.node_wait(t, Duration::from_millis(5))?;
+    }
+    core.close(t)?;
     assert_eq!(observer.snapshot()["external_capacity"], 0);
     Ok(())
 }

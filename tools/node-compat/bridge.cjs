@@ -13,7 +13,12 @@ function timer(fn,ms=1,repeat=false,args=[]){if(typeof fn!=='function')throw Typ
  const t={id,fn,args,repeat,ms,ref(){return this},unref(){return this},hasRef(){return true},refresh(){rpc('clear',id);timers.set(id,t);rpc('timer',id,ms,repeat);return this},[Symbol.toPrimitive](){return id}};
  if(!rpc('timer',id,ms,repeat))throw Error('timer budget');timers.set(id,t);return t;}
 function clear(t){const id=typeof t==='object'?t?.id:+t;if(timers.delete(id))rpc('clear',id)}
-function pump(){for(const [kind,id,value] of rpc('poll')){
+function pump(){
+ const events=rpc('poll');
+ // Rust has already removed terminal request slots while building the
+ // batch. Do not allow an earlier write ack to start a new write on one.
+ for(const [kind,id] of events){if(kind==='http_done'){const res=responses.get(id);if(res)res._nativeClosed=true}}
+ for(const [kind,id,value] of events){
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}}continue}
  if(kind==='timer'){const t=timers.get(id);if(t){if(!t.repeat)clear(t);t.fn(...t.args)}continue}
  if(kind==='http_request'){const server=servers.get(value.server);if(server)server._request(id,value);else rpc('http_abort',id);continue}

@@ -148,6 +148,7 @@ impl NodeHost {
                 }
                 Value::Null
             }
+            "http_active" => json!(self.server.active(id)),
             "http_end" => json!(self.server.end(id)),
             "http_abort" => json!(self.server.abort(id)),
             "connect" => {

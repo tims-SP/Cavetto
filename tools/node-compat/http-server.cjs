@@ -29,7 +29,7 @@ module.exports=function install(http){
   _destroy(e,cb){if(!this._upgraded&&!this._rejected&&this._id!==null)b.rpc('http_abort',this._id);super._destroy(e,cb)}
  }
  class ServerResponse extends OutgoingMessage{
-  constructor(req){super();this.req=req;this.socket=req.socket;this.statusCode=200;this.statusMessage=undefined;this.sendDate=true;this.finished=false;this._pending=new Map();this._id=req.socket.id}
+  constructor(req){super();this.req=req;this.socket=req.socket;this.statusCode=200;this.statusMessage=undefined;this.sendDate=true;this.finished=false;this._pending=new Map();this._id=req.socket.id;this._nativeClosed=false}
   get connection(){return this.socket}
   appendHeader(name,value){const prev=this.getHeader(name);return this.setHeader(name,prev===undefined?value:[].concat(prev,value))}
   writeHead(status,message,headers){
@@ -42,15 +42,40 @@ module.exports=function install(http){
   }
   _implicitHeader(){return this.writeHead(this.statusCode)}
   flushHeaders(){if(!this.headersSent)this._implicitHeader()}
-  _write(chunk,enc,cb){try{
-   if(!this.headersSent)this._implicitHeader();
-   if(this.req.method==='HEAD'||this.statusCode===204||this.statusCode===304||chunk.length===0){cb();return}
-   const id=b.nextId();this._pending.set(id,cb);
-   if(!b.write(this._id,id,chunk)){this._pending.delete(id);cb(fail('EACCES','response closed, revoked or over budget'))}
-  }catch(e){cb(e)}}
+  _write(chunk,enc,cb){
+   let failure,pendingId;
+   try{
+    if(this._nativeClosed)failure=fail('ECONNRESET','response transport already closed');
+    else{
+     if(!this.headersSent)this._implicitHeader();
+     if(this.req.method!=='HEAD'&&this.statusCode!==204&&this.statusCode!==304&&chunk.length!==0){
+      pendingId=b.nextId();this._pending.set(pendingId,cb);
+      if(b.write(this._id,pendingId,chunk))return;
+      this._pending.delete(pendingId);failure=fail('EACCES','response closed, revoked or over budget')
+     }
+    }
+   }catch(e){if(pendingId!==undefined)this._pending.delete(pendingId);failure=e}
+   if(failure&&(this._nativeClosed||!b.rpc('http_active',this._id))){
+    // Native transport terminated. Mark destroyed before Writable sees the
+    // failed callback; unhandled stream error must not kill the generation
+    // for an ordinary peer disconnect/revocation. Callback still fails.
+    this._nativeClosed=true;this.destroy();
+    failure=fail('ECONNRESET','response transport closed before write completion')
+   }
+   cb(failure)
+  }
   _final(cb){try{if(!this.headersSent)this._implicitHeader();b.rpc('http_end',this._id);this.finished=true;cb()}catch(e){cb(e)}}
   _destroy(e,cb){if(!this.finished)b.rpc('http_abort',this._id);cb(e)}
-  _complete(ok){const pending=[...this._pending.values()];this._pending.clear();for(const cb of pending)cb(fail('ECONNRESET','response ended before write completion'));if(!ok&&!this.finished&&!this.destroyed)this.destroy();if(!this.socket.destroyed){this.socket.destroyed=true;this.socket.readable=this.socket.writable=false;this.socket.emit('close',!ok)}if(!this.destroyed)this.emit('close')}
+  _complete(ok){
+   this._nativeClosed=true;const pending=[...this._pending.values()];this._pending.clear();
+   // A truly incomplete response is a transport close, not an unhandled
+   // application exception. Preserve error callbacks (including buffered
+   // writes), and let Writable emit its single close after destruction.
+   if((pending.length||!ok&&!this.finished)&&!this.destroyed)this.destroy();
+   for(const cb of pending)cb(fail('ECONNRESET','response ended before write completion'));
+   if(!this.socket.destroyed){this.socket.destroyed=true;this.socket.readable=this.socket.writable=false;this.socket.emit('close',!ok)}
+   if(!this.destroyed)this.emit('close')
+  }
  }
  class Server extends EventEmitter{
   constructor(options,listener){super();if(typeof options==='function'){listener=options;options={}}this.options=options||{};this.listening=false;this._address=null;this._id=null;if(listener)this.on('request',listener)}

@@ -792,6 +792,9 @@ impl NodeServer {
             .map_err(|_| "ECONNRESET: response ended")?;
         Ok(ticket)
     }
+    pub fn active(&self, id: u64) -> bool {
+        self.requests.get(&id).is_some_and(RequestSlot::valid)
+    }
     pub fn write(&self, id: u64, cb: u64, bytes: &[u8]) -> bool {
         let Some(slot) = self
             .requests
