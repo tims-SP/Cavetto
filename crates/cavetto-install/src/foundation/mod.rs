@@ -87,6 +87,8 @@ struct Package {
     data_schema: u32,
     version: u64,
     apps: [App; 4],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skins: Vec<App>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -125,6 +127,17 @@ impl Package {
                 || hash(app.source.as_bytes()) != app.sha256
             {
                 return Err(format!("invalid source for {}", app.role));
+            }
+        }
+        for skin in &self.skins {
+            if skin.role.is_empty()
+                || ROLES.contains(&skin.role.as_str())
+                || skin.provides != CONTRACTS[0]
+                || skin.source.is_empty()
+                || skin.source.len() as u64 > MAX_SOURCE
+                || hash(skin.source.as_bytes()) != skin.sha256
+            {
+                return Err(format!("invalid optional skin '{}'", skin.role));
             }
         }
         Ok(())
@@ -196,12 +209,35 @@ pub fn pack(dist: &Path, version: u64, secret: &Path, output: &Path) -> Result<S
             source,
         });
     }
+    let mut skins = Vec::new();
+    let deck_path = dist.join("shell-deck.js");
+    if deck_path.is_file() {
+        let source = String::from_utf8(read(&deck_path, MAX_SOURCE)?).map_err(|e| e.to_string())?;
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&read(&deck_path.with_extension("js.manifest.json"), 1 << 20)?)
+                .map_err(|e| e.to_string())?;
+        let sha256 = hash(source.as_bytes());
+        if manifest["artifact_id"] != "shell-deck:release"
+            || manifest["artifact_digest"] != sha256
+            || manifest["build_profile"] != "release"
+        {
+            return Err("invalid release manifest for shell-deck".into());
+        }
+        skins.push(App {
+            role: "shell-deck".to_string(),
+            provides: CONTRACTS[0].into(),
+            requires: dependencies(0),
+            sha256,
+            source,
+        });
+    }
     let package = Package {
         format: "cavetto.foundation/1".into(),
         engine: "spidermonkey".into(),
         data_schema: 1,
         version,
         apps: apps.try_into().map_err(|_| "missing required provider")?,
+        skins,
     };
     package.validate()?;
     let bytes = sign(&pair, &package)?;

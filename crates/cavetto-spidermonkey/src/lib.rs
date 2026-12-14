@@ -13,6 +13,7 @@ pub use native::{Runtime, Target};
 
 /// The host must obtain the manifest from a trusted source. A matching digest
 /// verifies the bytes, it cannot authenticate a self-supplied publisher.
+#[derive(Clone)]
 pub struct Bundle {
     artifact_id: String,
     #[cfg(not(target_os = "wasi"))]

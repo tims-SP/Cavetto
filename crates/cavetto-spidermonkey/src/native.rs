@@ -5,7 +5,7 @@ use cavetto_core::{
     Subject,
 };
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
-use mozjs::rust::JSEngine;
+use mozjs::rust::{JSEngine, JSEngineHandle};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -67,10 +67,44 @@ struct Instance {
     scene: Scene,
 }
 
+struct EngineHolder(JSEngine);
+
+// SAFETY: SpiderMonkey JSEngine is accessed only under SHARED_ENGINE mutex for creation
+// and shutdown via atexit after all Runtime/Worker JSEngineHandles have been dropped.
+unsafe impl Send for EngineHolder {}
+
+static SHARED_ENGINE: std::sync::Mutex<Option<EngineHolder>> = std::sync::Mutex::new(None);
+
+extern "C" fn shutdown_shared_engine() {
+    if let Ok(mut guard) = SHARED_ENGINE.lock() {
+        drop(guard.take());
+    }
+}
+
+extern "C" {
+    fn atexit(func: extern "C" fn()) -> std::os::raw::c_int;
+}
+
+fn shared_engine_handle() -> Result<JSEngineHandle, String> {
+    let mut guard = SHARED_ENGINE
+        .lock()
+        .map_err(|_| "SpiderMonkey engine lock poisoned".to_string())?;
+    if let Some(holder) = guard.as_ref() {
+        return Ok(holder.0.handle());
+    }
+    let engine = JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
+    let handle = engine.handle();
+    *guard = Some(EngineHolder(engine));
+    unsafe {
+        atexit(shutdown_shared_engine);
+    }
+    Ok(handle)
+}
+
 pub struct Runtime {
-    // Workers must join before dropping the process-wide engine.
+    // Workers must join before releasing their JSEngineHandle clones.
     instances: BTreeMap<u64, Instance>,
-    engine: JSEngine,
+    engine: JSEngineHandle,
     next_instance: u64,
     data_root: PathBuf,
     turn_budget: Duration,
@@ -81,7 +115,7 @@ impl Runtime {
         if turn_budget.is_zero() {
             return Err("a nonzero execution budget is required".into());
         }
-        let engine = JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
+        let engine = shared_engine_handle()?;
         Ok(Self {
             instances: BTreeMap::new(),
             engine,
@@ -98,7 +132,7 @@ impl Runtime {
     /// One-shot host evaluation in a fresh VM. No Subject, UI, capability
     /// endpoint or inspector is installed. The worker joins on every exit.
     pub fn eval_isolated(&self, source: String) -> Result<String, String> {
-        Worker::isolated(self.engine.handle(), source, self.turn_budget)
+        Worker::isolated(self.engine.clone(), source, self.turn_budget)
     }
 
     pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
@@ -156,7 +190,7 @@ impl Runtime {
         )?;
         let host = Host(endpoint);
         let artifact_id = bundle.artifact_id.clone();
-        let (worker, scene) = Worker::start(self.engine.handle(), bundle, host, self.turn_budget)?;
+        let (worker, scene) = Worker::start(self.engine.clone(), bundle, host, self.turn_budget)?;
         self.instances.insert(
             target.instance,
             Instance {

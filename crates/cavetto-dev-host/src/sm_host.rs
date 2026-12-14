@@ -20,7 +20,12 @@ impl BundleSource {
     pub fn load_bundle(&self) -> Result<RuntimeBundle, String> {
         let (manifest, source) = match self {
             Self::Installed { session, feed } => {
-                return Sources::installed(session.sources()?, feed).map(RuntimeBundle::Foundation);
+                let extra = session
+                    .skin("shell-deck")?
+                    .map(|(s, m)| vec![("shell-deck", s, m)])
+                    .unwrap_or_default();
+                return Sources::installed_with_skins(session.sources()?, extra, feed)
+                    .map(RuntimeBundle::Foundation);
             }
             Self::Foundation {
                 dist,

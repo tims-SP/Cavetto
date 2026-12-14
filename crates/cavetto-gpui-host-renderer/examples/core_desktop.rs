@@ -177,9 +177,10 @@ impl Desktop {
     }
 
     fn switch(&mut self, skin: Skin) -> Result<(), String> {
-        let shell = self.apps.subject(match skin {
-            Skin::Columns => COLUMNS,
-            Skin::Rows => ROWS,
+        let shell = self.apps.subject(match skin.as_str() {
+            "columns" => COLUMNS,
+            "rows" => ROWS,
+            other => return Err(format!("unknown skin '{other}'")),
         })?;
         // This is a preflight of the bundled layout and input routes.
         // GPUI owns the subsequent frame and actual user input.
@@ -365,7 +366,7 @@ impl Render for Desktop {
         self.poll_task(window);
         let skin = self.apps.presentation().skin();
         let mut panels = div().flex().flex_1().gap_3().min_h_0();
-        if skin == Skin::Rows {
+        if skin == Skin::rows() {
             panels = panels.flex_col();
         }
         for panel in [&self.feed, &self.board, &self.files] {
@@ -431,16 +432,16 @@ impl Render for Desktop {
                             .bg(rgb(0x353733))
                             .px_3()
                             .py_2()
-                            .child(if skin == Skin::Columns {
+                            .child(if skin == Skin::columns() {
                                 "Stack panels"
                             } else {
                                 "Show columns"
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let next = if skin == Skin::Columns {
-                                    Skin::Rows
+                                let next = if skin == Skin::columns() {
+                                    Skin::rows()
                                 } else {
-                                    Skin::Columns
+                                    Skin::columns()
                                 };
                                 if let Err(e) = this.switch(next) {
                                     this.message = e;

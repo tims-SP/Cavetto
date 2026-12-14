@@ -26,6 +26,16 @@ const CHUNK: usize = 64 * 1024;
 #[serde(transparent)]
 pub struct TaskId(String);
 
+impl TaskId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SaveReceipt {
     /// Basename only. The caller never gains access to the provider's directory.
@@ -190,6 +200,28 @@ impl Job {
     fn write(&self, dir: &Path, name: &str, content: &[u8]) -> Result<Status, SaveError> {
         if self.record.lock().unwrap().snapshot.status == Status::CancellationRequested {
             return Ok(Status::Cancelled);
+        }
+        if let Some(lock_path) = dir.parent().map(|p| p.join(".save.lock")).filter(|p| p.exists()) {
+            let lease = File::options()
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+                .map_err(|_| SaveError::Io)?;
+            let deadline = std::time::Instant::now() + Duration::from_secs(90);
+            loop {
+                if self.record.lock().unwrap().snapshot.status == Status::CancellationRequested {
+                    return Ok(Status::Cancelled);
+                }
+                match lease.try_lock() {
+                    Ok(()) => break,
+                    Err(fs::TryLockError::WouldBlock)
+                        if std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                    Err(_) => return Err(SaveError::Io),
+                }
+            }
         }
         let mut file = NamedTempFile::new_in(dir).map_err(|_| SaveError::Io)?;
         let mut hash = Sha256::new();
