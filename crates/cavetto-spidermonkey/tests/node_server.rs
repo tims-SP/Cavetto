@@ -288,14 +288,20 @@ fn real_frameworks_and_scoped_revoke() -> Result<(), String> {
                 }
                 thread::sleep(Duration::from_millis(2));
             }
+            // Native zero-resource witness is independent of the OS/client
+            // delay when a fresh dial is rejected (Windows can take seconds).
+            let native_revoke_ms = start.elapsed().as_secs_f64() * 1000.;
+            let witness = observer.snapshot();
+            let peer_check_start = Instant::now();
             for s in &mut clients {
                 closed(s)
             }
             assert!(TcpStream::connect(("127.0.0.1", p)).is_err());
             println!(
-                "{name} tls={tls} native revocation {:.3}ms {}",
-                start.elapsed().as_secs_f64() * 1000.,
-                observer.snapshot()
+                "{name} tls={tls} native revocation {:.3}ms peer_close_and_refusal_ms={:.3} {}",
+                native_revoke_ms,
+                peer_check_start.elapsed().as_secs_f64() * 1000.,
+                witness
             );
             for _ in 0..4 {
                 core.node_wait(t, Duration::from_millis(5))?;
