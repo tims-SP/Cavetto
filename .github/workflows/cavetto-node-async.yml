@@ -185,7 +185,7 @@ jobs:
           name: node-async-ios
           path: results/node-compat
   web:
-    name: Browser SpiderMonkey WASI pure-module runtime
+    name: Browser SpiderMonkey WASI Crypto and async context runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -201,16 +201,16 @@ jobs:
           npm ci --prefix tools/node-compat --no-audit --no-fund
           node tools/node-compat/build.cjs
           python -m pip install playwright==1.62.0
-          python -m playwright install --with-deps chromium
+          python -m playwright install chromium
           curl -fLsS --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$RUNNER_TEMP/wasi.tar.gz"
           echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $RUNNER_TEMP/wasi.tar.gz" | sha256sum --check
           tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
           echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
-      - name: Actual Web Worker pure stream workload
+      - name: Actual Web Worker pure stream, Crypto and async context workload
         run: |
           set -o pipefail
           mkdir -p results/node-compat
-          bash tools/build-core-web.sh
+          CAVETTO_NODE_WEB=1 bash tools/build-core-web.sh
           python tools/node-compat/web-browser.py | tee results/node-compat/web-worker.log
       - uses: actions/upload-artifact@v4
         if: always()

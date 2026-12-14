@@ -1,4 +1,4 @@
-import hashlib, http.server, json, pathlib, threading
+import hashlib, http.server, json, os, pathlib, threading
 from playwright.sync_api import sync_playwright
 root=pathlib.Path(__file__).resolve().parents[2]
 source=(root/'tools/node-compat/dist/web.js').read_text()
@@ -7,7 +7,7 @@ handler=lambda *a,**k:http.server.SimpleHTTPRequestHandler(*a,directory=str(root
 server=http.server.ThreadingHTTPServer(('127.0.0.1',0),handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 with sync_playwright() as p:
- browser=p.chromium.launch(headless=True)
+ browser=p.chromium.launch(headless=True,**({"executable_path":os.environ["CAVETTO_TEST_CHROMIUM"]} if os.environ.get("CAVETTO_TEST_CHROMIUM") else {}))
  page=browser.new_page()
  page.goto(f'http://127.0.0.1:{server.server_port}/')
  result=page.evaluate("""async boot=>{
@@ -21,6 +21,13 @@ with sync_playwright() as p:
  print(json.dumps(result))
  assert 'turns' in result,result
  turn=result['turns'][0];assert '153.9' in turn['engine'],turn
- assert any('PASS' in json.dumps(batch) for batch in turn['batches']),result
+ witness=[]
+ for batch in turn['batches']:
+  for mutation in batch:
+   for part in mutation if isinstance(mutation,list) else []:
+    if isinstance(part,str) and part.startswith('{'):
+     try: witness.append(json.loads(part))
+     except ValueError: pass
+ assert any(v.get('status')=='PASS' and v.get('r6_crypto') is True and v.get('r6_contexts')==1000 for v in witness),result
  browser.close()
 server.shutdown()

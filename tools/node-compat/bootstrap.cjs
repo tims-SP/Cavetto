@@ -1,12 +1,10 @@
 globalThis.global=globalThis;
 globalThis.process=require('./process.cjs');
 Object.assign(globalThis,require('./timers.cjs'));
-const buffer=require('buffer');globalThis.Buffer=buffer.Buffer;
-globalThis.TextEncoder=class{encode(s=''){return Uint8Array.from(Buffer.from(String(s),'utf8'))}encodeInto(s,v){const bytes=this.encode(s),n=Math.min(bytes.length,v.length);v.set(bytes.subarray(0,n));return {read:n===bytes.length?String(s).length:0,written:n}}};
-globalThis.TextDecoder=class{decode(b=new Uint8Array()){return Buffer.from(b.buffer||b,b.byteOffset||0,b.byteLength).toString('utf8')}};
+const buffer=require('buffer'),globals=require('./host-globals.cjs');globals.installEncoding();
 const abort=require('abort-controller');globalThis.AbortController=abort.AbortController;globalThis.AbortSignal=abort.AbortSignal;
 const url=require('whatwg-url');globalThis.URL=url.URL;globalThis.URLSearchParams=url.URLSearchParams;
-const crypto=require('./crypto.cjs');globalThis.crypto=crypto.webcrypto;globalThis.CryptoKey=crypto.CryptoKey;globalThis.btoa=s=>Buffer.from(String(s),'latin1').toString('base64');globalThis.atob=s=>Buffer.from(String(s),'base64').toString('latin1');const {rpc}=require('./bridge.cjs');globalThis.performance={now:()=>rpc('now')};
+const crypto=require('./crypto.cjs');globals.installCrypto(crypto);const {rpc}=require('./bridge.cjs');globalThis.performance={now:()=>rpc('now')};
 const o=require('./optional.cjs');
 const modules={buffer,events:require('events'),stream:require('stream'),'stream/promises':require('stream/promises'),string_decoder:require('string_decoder'),path:require('path'),util:require('util'),assert:require('assert'),process:globalThis.process,timers:require('./timers.cjs'),'timers/promises':require('./timer-promises.cjs'),net:require('./net.cjs'),tls:require('./tls.cjs'),crypto,url:{...require('url'),...url},constants:require('./fs.cjs').constants,fs:require('./fs.cjs'),'fs/promises':require('./fs.cjs').promises,http:require('./http.cjs'),https:require('./https.cjs'),os:o.os,dns:require('./dns.cjs'),'dns/promises':require('./dns.cjs').promises,'diagnostics_channel':o.diagnostics,async_hooks:o.async_hooks,zlib:require('./zlib-native.cjs'),perf_hooks:{performance:globalThis.performance}};
 modules.querystring=require('./querystring.cjs');

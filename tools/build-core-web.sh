@@ -8,9 +8,11 @@ export AR_wasm32_wasip1="$WASI_SDK_PATH/bin/llvm-ar"
 lib="$WASI_SDK_PATH/share/wasi-sysroot/lib/wasm32-wasip1"
 # Cargo ignores target-specific rustflags when the runner supplies RUSTFLAGS.
 # Pass the final linker's SDK search path directly to the requested example.
-export CARGO_TARGET_DIR="$PWD/crates/cavetto-spidermonkey/target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/crates/cavetto-spidermonkey/target}"
 mkdir -p pkg
-cargo rustc --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --target wasm32-wasip1 \
+features=()
+if [ "${CAVETTO_NODE_WEB:-0}" = 1 ]; then features=(--features node-compat-web); fi
+cargo rustc "${features[@]}" --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --target wasm32-wasip1 \
   --example "${1:-web}" -- -L "native=$lib" -C link-arg=-zstack-size=4194304 \
   -L "native=$lib/noeh" -l static=c++ -l static=c++abi -C link-arg=--strip-debug
 if [ "${1:-web}" = web ]; then

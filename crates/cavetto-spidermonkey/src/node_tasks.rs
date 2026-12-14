@@ -25,7 +25,7 @@ use tokio::runtime::Handle;
 
 pub const FS_CAPABILITY: &str = "storage.app.files";
 pub const DNS_CAPABILITY: &str = "network.dns.lookup";
-pub const MAX_BINARY: usize = 8 * 1024 * 1024;
+pub(super) use super::node_binary::{body, empty, ResultData, TaskResult, MAX_BINARY};
 const MAX_TASKS: usize = 8;
 const MAX_CRYPTO_TASKS: usize = 4096;
 const MAX_CRYPTO_BYTES: usize = 32 * 1024 * 1024;
@@ -33,12 +33,6 @@ const CRYPTO: &str = "compute.crypto";
 const CODEC: &str = "compute.zlib";
 const FILE_CLEANUP: &str = "storage.app.files.cleanup";
 type Scope = (String, Option<String>);
-pub(super) struct ResultData {
-    pub(super) value: Value,
-    pub(super) bytes: Option<Vec<u8>>,
-}
-pub(super) type TaskResult = Result<ResultData, String>;
-
 pub(super) fn ioerr(e: std::io::Error) -> String {
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => "ENOENT",
@@ -126,15 +120,6 @@ pub(super) fn open_regular(
         return Err("ENOTSUP: not a regular file".into());
     }
     Ok(file)
-}
-pub(super) fn empty(value: Value) -> TaskResult {
-    Ok(ResultData { value, bytes: None })
-}
-pub(super) fn body(bytes: Vec<u8>) -> TaskResult {
-    Ok(ResultData {
-        value: Value::Null,
-        bytes: Some(bytes),
-    })
 }
 pub(super) fn bounded(mut f: impl Read) -> TaskResult {
     let mut bytes = Vec::new();

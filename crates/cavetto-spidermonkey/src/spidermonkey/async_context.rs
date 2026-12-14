@@ -15,12 +15,14 @@ use mozjs::{
     rooted,
     rust::wrappers2 as api,
 };
+#[cfg(not(target_os = "wasi"))]
+use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     ffi::c_void,
     ptr::{self, NonNull},
-    sync::{Arc, Mutex},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 type Root = std::rc::Rc<Box<Heap<*mut JSObject>>>;
@@ -37,8 +39,11 @@ struct DispatchQueue {
 }
 struct Dispatcher {
     queue: Mutex<DispatchQueue>,
+    #[cfg(not(target_os = "wasi"))]
     wake: Arc<super::super::node_io::Wake>,
+    #[cfg(not(target_os = "wasi"))]
     runtime: tokio::runtime::Handle,
+    #[cfg(not(target_os = "wasi"))]
     closed: tokio::sync::watch::Sender<bool>,
 }
 pub(super) struct AsyncContext {
@@ -53,7 +58,28 @@ pub(super) struct AsyncContext {
     dispatcher: Box<Dispatcher>,
 }
 impl AsyncContext {
+    #[cfg(not(target_os = "wasi"))]
     pub fn new(wake: Arc<super::super::node_io::Wake>, runtime: tokio::runtime::Handle) -> Self {
+        Self::new_with_dispatcher(Dispatcher {
+            queue: Mutex::new(DispatchQueue {
+                closed: false,
+                items: vec![],
+            }),
+            wake,
+            runtime,
+            closed: tokio::sync::watch::channel(false).0,
+        })
+    }
+    #[cfg(target_os = "wasi")]
+    pub fn new_web() -> Self {
+        Self::new_with_dispatcher(Dispatcher {
+            queue: Mutex::new(DispatchQueue {
+                closed: false,
+                items: vec![],
+            }),
+        })
+    }
+    fn new_with_dispatcher(dispatcher: Dispatcher) -> Self {
         Self {
             current: RefCell::new(root(ptr::null_mut())),
             empty: RefCell::new(root(ptr::null_mut())),
@@ -63,15 +89,7 @@ impl AsyncContext {
             tracer_installed: Cell::new(false),
             draining: Cell::new(false),
             queue: Cell::new(ptr::null_mut()),
-            dispatcher: Box::new(Dispatcher {
-                queue: Mutex::new(DispatchQueue {
-                    closed: false,
-                    items: vec![],
-                }),
-                wake,
-                runtime,
-                closed: tokio::sync::watch::channel(false).0,
-            }),
+            dispatcher: Box::new(dispatcher),
         }
     }
     pub unsafe fn install(&self, cx: &mut JSContext, state: &State) -> bool {
@@ -114,6 +132,7 @@ impl AsyncContext {
         }
         let mut queue = self.dispatcher.queue.lock().unwrap();
         queue.closed = true;
+        #[cfg(not(target_os = "wasi"))]
         self.dispatcher.closed.send_replace(true);
         let pending = std::mem::take(&mut queue.items);
         drop(queue);
@@ -255,6 +274,7 @@ unsafe extern "C" fn dispatch_delayed(data: *mut c_void, p: *mut u8, delay: u32)
         due: Instant::now() + Duration::from_millis(delay as u64),
         ptr: slot,
     });
+    #[cfg(not(target_os = "wasi"))]
     if delay == 0 {
         drop(q);
         d.wake.notify();
@@ -321,6 +341,7 @@ unsafe extern "C" fn run_jobs(raw: *mut RawJSContext) {
         }
         a.record(raw)?;
         while js::HasRegularMicroTasks(raw) {
+            #[cfg(not(target_os = "wasi"))]
             if state
                 .interrupt
                 .requested

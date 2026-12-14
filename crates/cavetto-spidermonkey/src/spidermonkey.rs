@@ -2,7 +2,10 @@
 #[cfg(not(target_os = "wasi"))]
 use super::native::Host;
 use super::Bundle;
-#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 mod async_context;
 #[cfg(not(target_os = "wasi"))]
 mod worker;
@@ -19,7 +22,7 @@ use mozjs::{
         SIMPLE_GLOBAL_CLASS,
     },
 };
-#[cfg(not(target_os = "wasi"))]
+#[cfg(any(not(target_os = "wasi"), feature = "node-compat-web"))]
 use std::sync::{atomic::Ordering, Arc};
 use std::{
     cell::{Cell, RefCell},
@@ -59,7 +62,10 @@ impl<'a> Context<'a> {
             js::JS_SetNativeStackQuota(raw.as_ptr(), 1 << 20, 0, 0);
             let data = ptr::from_ref(state).cast_mut().cast();
             api::JS_SetContextPrivate(cx, data);
-            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+            #[cfg(any(
+                all(feature = "node-compat", not(target_os = "wasi")),
+                all(feature = "node-compat-web", target_os = "wasi")
+            ))]
             let use_custom = if let Some(a) = &state.async_context {
                 if !a.install(cx, state) {
                     return Err("async queue initialization failed".into());
@@ -68,7 +74,10 @@ impl<'a> Context<'a> {
             } else {
                 false
             };
-            #[cfg(not(all(feature = "node-compat", not(target_os = "wasi"))))]
+            #[cfg(not(any(
+                all(feature = "node-compat", not(target_os = "wasi")),
+                all(feature = "node-compat-web", target_os = "wasi")
+            )))]
             let use_custom = false;
             if (!use_custom && !api::UseInternalJobQueues(cx))
                 || !api::InitSelfHostedCode(cx, Default::default(), None)
@@ -95,7 +104,10 @@ impl Drop for Context<'_> {
     fn drop(&mut self) {
         #[cfg(not(target_os = "wasi"))]
         self._state.interrupt.target.lock().unwrap().take();
-        #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+        #[cfg(any(
+            all(feature = "node-compat", not(target_os = "wasi")),
+            all(feature = "node-compat-web", target_os = "wasi")
+        ))]
         if let Some(a) = &self._state.async_context {
             unsafe { a.close(&mut self.cx, self._state) }
         }
@@ -108,8 +120,16 @@ impl Drop for Context<'_> {
 pub(super) struct State {
     #[cfg(not(target_os = "wasi"))]
     host: Host,
-    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    #[cfg(any(
+        all(feature = "node-compat", not(target_os = "wasi")),
+        all(feature = "node-compat-web", target_os = "wasi")
+    ))]
     async_context: Option<async_context::AsyncContext>,
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    web_crypto: Option<RefCell<super::node_crypto::CryptoTable>>,
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    web_binary: Option<Arc<super::node_binary::BinaryMetrics>>,
+
     #[cfg(not(target_os = "wasi"))]
     interrupt: Arc<worker::Interrupt>,
     scene: RefCell<Scene>,
@@ -119,6 +139,20 @@ pub(super) struct State {
     unhandled: Cell<usize>,
 }
 
+#[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+impl State {
+    pub(super) fn new_web() -> Self {
+        let binary = Arc::new(super::node_binary::BinaryMetrics::default());
+        Self {
+            async_context: Some(async_context::AsyncContext::new_web()),
+            web_crypto: Some(RefCell::new(super::node_crypto::CryptoTable::new(
+                binary.clone(),
+            ))),
+            web_binary: Some(binary),
+            ..Self::default()
+        }
+    }
+}
 // The private pointer borrows State for Context's lifetime. Only its owner
 // thread calls these functions. Engine-internal interrupts must be allowed.
 #[cfg(not(target_os = "wasi"))]
@@ -258,6 +292,20 @@ pub(super) fn run(
             CompileOptionsWrapper::new(cx, CString::new("node-compat-bootstrap.js").unwrap(), 1);
         evaluate_script(cx, global, &boot, result.handle_mut(), opts).map_err(|_| exception(cx))?;
     }
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    for (name, f, n) in [
+        (
+            c"__cavettoNodeCrypto",
+            node_crypto as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool,
+            5,
+        ),
+        (c"__cavettoAsyncSwap", async_context::swap, 1),
+        (c"structuredClone", structured_clone, 1),
+    ] {
+        if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null() {
+            return Err(exception(cx));
+        }
+    }
     let name = CString::new(bundle.artifact_id.as_str()).map_err(|e| e.to_string())?;
     let opts = CompileOptionsWrapper::new(cx, name, 1);
     evaluate_script(
@@ -270,7 +318,10 @@ pub(super) fn run(
     .map_err(|_| exception(cx))?;
     drop(bundle);
     let mut value = Ok(String::new());
-    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    #[cfg(any(
+        all(feature = "node-compat", not(target_os = "wasi")),
+        all(feature = "node-compat-web", target_os = "wasi")
+    ))]
     let mut last_key_gc = 0usize;
     loop {
         // Drain real engine jobs, then let Solid publish any pending work.
@@ -282,19 +333,31 @@ pub(super) fn run(
             // Native keys have far less JS heap pressure than their original
             // ArrayBuffer representation. Collect only at the host checkpoint,
             // never re-enter JS while a native crypto callback borrows memory.
-            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-            if let Some(node) = &state.host.node {
-                let metrics = node.borrow().io.metrics.clone();
-                let live = metrics.active_crypto_keys.load(Ordering::Relaxed);
-                if live < 2048 {
-                    last_key_gc = 0;
-                } else if live >= last_key_gc.saturating_add(512) {
-                    metrics.crypto_pressure_gc.fetch_add(1, Ordering::Relaxed);
-                    api::JS_GC(cx, js::GCReason::API);
-                    api::RunJobs(cx);
-                    last_key_gc = metrics.active_crypto_keys.load(Ordering::Relaxed);
-                    if let Some(error) = state.error.take() {
-                        return Err(error);
+            #[cfg(any(
+                all(feature = "node-compat", not(target_os = "wasi")),
+                all(feature = "node-compat-web", target_os = "wasi")
+            ))]
+            {
+                #[cfg(not(target_os = "wasi"))]
+                let binary = state
+                    .host
+                    .node
+                    .as_ref()
+                    .map(|n| n.borrow().io.metrics.binary.clone());
+                #[cfg(target_os = "wasi")]
+                let binary = state.web_binary.clone();
+                if let Some(metrics) = binary {
+                    let live = metrics.active_crypto_keys.load(Ordering::Relaxed);
+                    if live < 2048 {
+                        last_key_gc = 0;
+                    } else if live >= last_key_gc.saturating_add(512) {
+                        metrics.crypto_pressure_gc.fetch_add(1, Ordering::Relaxed);
+                        api::JS_GC(cx, js::GCReason::API);
+                        api::RunJobs(cx);
+                        last_key_gc = metrics.active_crypto_keys.load(Ordering::Relaxed);
+                        if let Some(error) = state.error.take() {
+                            return Err(error);
+                        }
                     }
                 }
             }
@@ -604,12 +667,18 @@ unsafe extern "C" fn node_task(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
         Ok(())
     })
 }
-#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 struct ExternalRead {
     bytes: Vec<u8>,
-    metrics: Arc<super::node_io::Metrics>,
+    metrics: Arc<super::node_binary::BinaryMetrics>,
 }
-#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 unsafe extern "C" fn drop_external(_: *mut c_void, owner: *mut c_void) {
     let o = Box::from_raw(owner.cast::<ExternalRead>());
     o.metrics
@@ -643,19 +712,22 @@ unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
             args.rval().set(mozjs::jsval::NullValue());
             return Ok(());
         };
-        let metrics = host.io.metrics.clone();
+        let metrics = host.io.metrics.binary.clone();
         drop(host);
         return_external(cx, args, bytes, metrics)?;
         Ok(())
     })
 }
 
-#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 unsafe fn return_external(
     cx: &mut JSContext,
     args: &CallArgs,
     bytes: Vec<u8>,
-    metrics: Arc<super::node_io::Metrics>,
+    metrics: Arc<super::node_binary::BinaryMetrics>,
 ) -> Result<(), String> {
     let n = bytes.len();
     if n == 0 || !metrics.reserve_external(bytes.capacity(), n) {
@@ -684,115 +756,50 @@ unsafe fn return_external(
     args.rval().set(mozjs::jsval::ObjectValue(view.get()));
     Ok(())
 }
-#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     callback(cx, argc, vp, |state, cx, args| {
-        use super::node_tasks::{ResultData, MAX_BINARY};
+        use super::node_binary::ResultData;
         let req: serde_json::Value =
             serde_json::from_str(&string_arg(cx, args, 0)?).map_err(|e| e.to_string())?;
-        let op = req["op"].as_str().ok_or("invalid crypto op")?;
-        let mut host = state
-            .host
-            .node
-            .as_ref()
-            .ok_or("Node compatibility disabled")?
-            .borrow_mut();
-        let metrics = host.io.metrics.clone();
-        let result = (|| -> super::node_tasks::TaskResult {
-            let view = |i| {
-                let v = args.get(i).get();
-                if !v.is_object() {
-                    return Err("EINVAL: expected byte view");
-                }
-                let a = mozjs::typedarray::Uint8Array::from(v.to_object())
-                    .map_err(|_| "EINVAL: byte view")?;
-                if a.is_shared() {
-                    return Err("EINVAL: shared crypto input");
-                }
-                Ok(a)
-            };
-            let mut a = view(1)?;
-            if op == "random.fill" {
-                let slice = a
-                    .as_mut_slice_safe(cx.no_gc())
-                    .ok_or("EINVAL: detached crypto input")?;
-                if slice.len() > MAX_BINARY {
-                    return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
-                }
-                super::node_crypto::fill(slice)?;
-                metrics
-                    .crypto_input_borrowed
-                    .fetch_add(slice.len() as u64, Ordering::Relaxed);
-                return super::node_tasks::empty(serde_json::Value::Null);
-            }
-            let (b, c, d) = (view(2)?, view(3)?, view(4)?);
-            let a = a
-                .as_slice_safe(cx.no_gc())
-                .ok_or("EINVAL: detached crypto input")?;
-            let b = b
-                .as_slice_safe(cx.no_gc())
-                .ok_or("EINVAL: detached crypto input")?;
-            let c = c
-                .as_slice_safe(cx.no_gc())
-                .ok_or("EINVAL: detached crypto input")?;
-            let d = d
-                .as_slice_safe(cx.no_gc())
-                .ok_or("EINVAL: detached crypto input")?;
-            let asynchronous = req["async"].as_bool() == Some(true);
-            if !asynchronous && !req["key"].is_u64() {
-                let n = a.len() + b.len() + c.len() + d.len();
-                if n > MAX_BINARY {
-                    return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
-                }
-                metrics
-                    .crypto_input_borrowed
-                    .fetch_add(n as u64, Ordering::Relaxed);
-                return host.crypto.execute(op, &req["args"], a, b, c, d);
-            }
-            let (a, b) = if let Some(id) = req["key"].as_u64() {
-                let key = host
-                    .crypto
-                    .key_material(id, op, req["usage"].as_str().unwrap_or(""))?;
-                if op == "pbkdf2" {
-                    (key, b)
-                } else {
-                    (a, key)
-                }
-            } else {
-                (a, b)
-            };
-            let n = a.len() + b.len() + c.len() + d.len();
-            if n > MAX_BINARY {
-                return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
-            }
-            if asynchronous {
-                let id = req["id"].as_u64().ok_or("EINVAL: crypto task id")?;
-                let mut owned = Vec::with_capacity(n);
-                for s in [a, b, c, d] {
-                    owned.extend_from_slice(s);
-                }
-                metrics
-                    .crypto_input_copied
-                    .fetch_add(n as u64, Ordering::Relaxed);
-                let derived =
-                    if op == "pbkdf2" && req["key"].is_u64() && req["usage"] == "deriveKey" {
-                        req["derive"].clone()
-                    } else {
-                        serde_json::Value::Null
-                    };
-                let task_args =
-                    serde_json::json!([op, req["args"], a.len(), b.len(), c.len(), derived]);
-                host.tasks
-                    .submit(id, "crypto.execute".into(), task_args, owned, true)?;
-                super::node_tasks::empty(serde_json::Value::Null)
-            } else {
-                metrics
-                    .crypto_input_borrowed
-                    .fetch_add(n as u64, Ordering::Relaxed);
-                super::node_crypto::stateless(op, &req["args"], a, b, c, d)
-            }
-        })();
-        drop(host);
+        #[cfg(not(target_os = "wasi"))]
+        let (result, metrics) = {
+            let mut host = state
+                .host
+                .node
+                .as_ref()
+                .ok_or("Node compatibility disabled")?
+                .borrow_mut();
+            let host = &mut *host;
+            let metrics = host.io.metrics.binary.clone();
+            let result = crypto_operation(
+                cx,
+                args,
+                &req,
+                &mut host.crypto,
+                &metrics,
+                Some(&mut |id, meta, owned| {
+                    host.tasks
+                        .submit(id, "crypto.execute".into(), meta, owned, true)
+                        .map(|_| ())
+                }),
+            );
+            (result, metrics)
+        };
+        #[cfg(target_os = "wasi")]
+        let (result, metrics) = {
+            let mut table = state
+                .web_crypto
+                .as_ref()
+                .ok_or("Web Crypto disabled")?
+                .borrow_mut();
+            let metrics = state.web_binary.as_ref().unwrap().clone();
+            let result = crypto_operation(cx, args, &req, &mut table, &metrics, None);
+            (result, metrics)
+        };
         let out = match result {
             Ok(ResultData {
                 bytes: Some(bytes), ..
@@ -811,7 +818,123 @@ unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
     })
 }
 
-#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+fn crypto_operation(
+    cx: &mut JSContext,
+    args: &CallArgs,
+    req: &serde_json::Value,
+    table: &mut super::node_crypto::CryptoTable,
+    metrics: &super::node_binary::BinaryMetrics,
+    mut submit: Option<&mut dyn FnMut(u64, serde_json::Value, Vec<u8>) -> Result<(), String>>,
+) -> super::node_binary::TaskResult {
+    use super::node_binary::{empty, MAX_BINARY};
+    let op = req["op"].as_str().ok_or("EINVAL: crypto op")?;
+    let view = |i| {
+        let v = args.get(i).get();
+        if !v.is_object() {
+            return Err("EINVAL: expected byte view");
+        }
+        let a =
+            mozjs::typedarray::Uint8Array::from(v.to_object()).map_err(|_| "EINVAL: byte view")?;
+        if a.is_shared() {
+            return Err("EINVAL: shared crypto input");
+        }
+        Ok(a)
+    };
+    let mut a = view(1)?;
+    if op == "random.fill" {
+        let slice = a
+            .as_mut_slice_safe(cx.no_gc())
+            .ok_or("EINVAL: detached crypto input")?;
+        if slice.len() > MAX_BINARY {
+            return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+        }
+        super::node_crypto::fill(slice)?;
+        metrics
+            .crypto_input_borrowed
+            .fetch_add(slice.len() as u64, Ordering::Relaxed);
+        return empty(serde_json::Value::Null);
+    }
+    let (b, c, d) = (view(2)?, view(3)?, view(4)?);
+    let a = a
+        .as_slice_safe(cx.no_gc())
+        .ok_or("EINVAL: detached crypto input")?;
+    let b = b
+        .as_slice_safe(cx.no_gc())
+        .ok_or("EINVAL: detached crypto input")?;
+    let c = c
+        .as_slice_safe(cx.no_gc())
+        .ok_or("EINVAL: detached crypto input")?;
+    let d = d
+        .as_slice_safe(cx.no_gc())
+        .ok_or("EINVAL: detached crypto input")?;
+    let asynchronous = req["async"].as_bool() == Some(true);
+    if !asynchronous && !req["key"].is_u64() {
+        let n = a.len() + b.len() + c.len() + d.len();
+        if n > MAX_BINARY {
+            return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+        }
+        metrics
+            .crypto_input_borrowed
+            .fetch_add(n as u64, Ordering::Relaxed);
+        return table.execute(op, &req["args"], a, b, c, d);
+    }
+    let (a, b) = if let Some(id) = req["key"].as_u64() {
+        let key = table.key_material(id, op, req["usage"].as_str().unwrap_or(""))?;
+        if op == "pbkdf2" {
+            (key, b)
+        } else {
+            (a, key)
+        }
+    } else {
+        (a, b)
+    };
+    let n = a.len() + b.len() + c.len() + d.len();
+    if n > MAX_BINARY {
+        return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+    }
+    let derived = if op == "pbkdf2" && req["key"].is_u64() && req["usage"] == "deriveKey" {
+        req["derive"].clone()
+    } else {
+        serde_json::Value::Null
+    };
+    if asynchronous {
+        let enqueue = submit
+            .as_mut()
+            .ok_or("ENOTSUP: background crypto worker unavailable")?;
+        let id = req["id"].as_u64().ok_or("EINVAL: crypto task id")?;
+        let mut owned = Vec::with_capacity(n);
+        for s in [a, b, c, d] {
+            owned.extend_from_slice(s)
+        }
+        metrics
+            .crypto_input_copied
+            .fetch_add(n as u64, Ordering::Relaxed);
+        let meta = serde_json::json!([op, req["args"], a.len(), b.len(), c.len(), derived]);
+        enqueue(id, meta, owned)?;
+        empty(serde_json::Value::Null)
+    } else {
+        metrics
+            .crypto_input_borrowed
+            .fetch_add(n as u64, Ordering::Relaxed);
+        let mut result = super::node_crypto::stateless(op, &req["args"], a, b, c, d)?;
+        if !derived.is_null() {
+            table.key_insert(
+                &derived,
+                result.bytes.take().ok_or("EIO: missing derived key")?,
+            )
+        } else {
+            Ok(result)
+        }
+    }
+}
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 unsafe extern "C" fn structured_clone(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     let mut cx = JSContext::from_ptr(NonNull::new_unchecked(cx));
     let args = CallArgs::from_vp(vp, argc);

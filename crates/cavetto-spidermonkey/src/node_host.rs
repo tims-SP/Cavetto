@@ -62,7 +62,7 @@ pub(super) struct NodeHost {
 impl NodeHost {
     pub fn new(config: NodeConfig, io: NodeIo, tasks: NodeTasks, server: NodeServer) -> Self {
         Self {
-            crypto: super::node_crypto::CryptoTable::new(io.metrics.clone()),
+            crypto: super::node_crypto::CryptoTable::new(io.metrics.binary.clone()),
             config,
             io,
             tasks,

@@ -1,8 +1,7 @@
 //! Generation-owned cryptographic state. All primitives come from audited
 //! dependencies; synchronous inputs are borrowed for the duration of JSAPI's
 //! no-GC scope. No JS references or borrowed pointers cross a worker boundary.
-use super::node_io::Metrics;
-use super::node_tasks::{body, empty, TaskResult, MAX_BINARY};
+use super::node_binary::{body, empty, BinaryMetrics, TaskResult, MAX_BINARY};
 use hmac::{Hmac, Mac};
 use ring::{
     aead,
@@ -17,6 +16,7 @@ use std::{
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
+#[cfg(not(target_os = "wasi"))]
 pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
     #[cfg(feature = "node-compat-aws-lc")]
     {
@@ -100,10 +100,10 @@ pub(super) struct CryptoTable {
     key_bytes: usize,
     states: HashMap<u64, Box<dyn HashState>>,
     next: u64,
-    metrics: Arc<Metrics>,
+    metrics: Arc<BinaryMetrics>,
 }
 impl CryptoTable {
-    pub fn new(metrics: Arc<Metrics>) -> Self {
+    pub fn new(metrics: Arc<BinaryMetrics>) -> Self {
         Self {
             keys: HashMap::new(),
             key_bytes: 0,
@@ -404,6 +404,7 @@ pub(super) fn stateless(
         _ => Err("ENOTSUP: crypto operation".into()),
     }
 }
+#[cfg(not(target_os = "wasi"))]
 pub(super) fn task(args: &Value, input: Vec<u8>) -> TaskResult {
     let input = Zeroizing::new(input);
     let split = number(&args[2], 0, input.len() as u64)?;

@@ -1,6 +1,14 @@
 //! Headless Cavetto execution for trusted, bundled applications.
 //! A process owns one Core. Each live generation owns a SpiderMonkey worker.
-#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_binary;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 mod node_crypto;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_files;
@@ -100,6 +108,9 @@ pub fn run_worker(
     let engine =
         mozjs::rust::JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
     let version = spidermonkey::version();
+    #[cfg(feature = "node-compat-web")]
+    let state = spidermonkey::State::new_web();
+    #[cfg(not(feature = "node-compat-web"))]
     let state = Default::default();
     spidermonkey::run(engine.handle(), &state, bundle, |completed| {
         let reply = completed.value?;

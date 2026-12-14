@@ -66,7 +66,7 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
   const reference=path.join(referenceParallel,name);
   if(!fs.readFileSync(reference).equals(fs.readFileSync(source)))throw Error('official source copy mismatch '+name);
   const flags=[...sourceText.matchAll(/^\/\/ Flags:\s*(.*)$/gm)].flatMap(m=>m[1].trim().split(/\s+/));
-  const allowedFlags=new Set(['--expose-internals','--expose-gc','--no-warnings','--no-deprecation','--unhandled-rejections=strict','--dns-result-order=ipv4first','--dns-result-order=ipv6first','--dns-result-order=verbatim']);
+  const allowedFlags=new Set(['--expose-internals','--expose-gc','--no-warnings','--no-deprecation','--pending-deprecation','--unhandled-rejections=strict','--dns-result-order=ipv4first','--dns-result-order=ipv6first','--dns-result-order=verbatim']);
   const badFlag=flags.find(f=>!allowedFlags.has(f));
   const node=badFlag?{status:null,error:'REFERENCE_FLAG_UNSUPPORTED',output:'unsupported Node test flag '+badFlag}:run(process.execPath,[...flags,reference],{NODE_TEST_DIR:dataRoot},4000);
   let core;
@@ -75,6 +75,10 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
     b.onLoad({filter:/.*/,namespace:'common'},args=>{
      if(args.path==='../common')return {contents:'module.exports=require('+JSON.stringify(shimPath)+').common',resolveDir:here};
      if(args.path==='../common/tmpdir')return {contents:`const fs=require('fs'),path=require('path');let refreshed=false;const root='/official-tmp';module.exports={path:root,resolve:(...parts)=>path.resolve(root,...parts),refresh(){if(refreshed)throw Object.assign(Error('repeat tmpdir refresh unsupported'),{code:'HARNESS_UNSUPPORTED'});refreshed=true;fs.mkdirSync(root,{recursive:true})}}`,resolveDir:here};
+     // Actual provider facts, not forged OpenSSL version or warning results.
+     // Cavetto uses ring/RustCrypto (or explicit AWS-LC for TLS), not OpenSSL,
+     // and no FIPS validation is configured.
+     if(args.path==='../common/crypto')return {contents:'module.exports={hasOpenSSL:()=>false,hasOpenSSL3:false,isBoringSSL:false,hasFIPS:()=>false};',resolveDir:here};
      if(args.path==='../common/fixtures')return {contents:`const path=require('path');module.exports={path:(...s)=>path.join('/official-fixtures',...s)}`,resolveDir:here};
      return {contents:'throw Object.assign(Error('+JSON.stringify('unsupported '+args.path)+'),{code:"HARNESS_UNSUPPORTED"})',resolveDir:here};
     });

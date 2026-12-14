@@ -26,7 +26,6 @@ pub const TCP_CAPABILITY: &str = "network.tcp.client";
 pub(super) const MAX_SOCKETS: usize = 1200;
 const MAX_QUEUE: usize = 32;
 pub(super) const MAX_QUEUED_BYTES: usize = 32 * 1024 * 1024;
-const MAX_EXTERNAL: usize = 32 * 1024 * 1024;
 const MAX_EVENTS: usize = 32768;
 
 #[derive(Default)]
@@ -66,20 +65,10 @@ pub struct Metrics {
     pub file_read_bytes: AtomicU64,
     pub file_written_bytes: AtomicU64,
     pub file_input_copied: AtomicU64,
-    pub crypto_input_borrowed: AtomicU64,
-    pub crypto_input_copied: AtomicU64,
-    pub active_crypto_states: AtomicUsize,
-    pub active_crypto_keys: AtomicUsize,
-    pub peak_crypto_keys: AtomicUsize,
-    pub crypto_pressure_gc: AtomicU64,
+    pub(super) binary: Arc<super::node_binary::BinaryMetrics>,
     pub queued: AtomicUsize,
     pub written: AtomicU64,
     pub read: AtomicU64,
-    pub external_capacity: AtomicUsize,
-    pub external_peak: AtomicUsize,
-    pub external_bytes: AtomicU64,
-    pub external_freed: AtomicU64,
-    pub copied_reads: AtomicU64,
     pub write_copy: AtomicU64,
     pub events: AtomicU64,
     pub waits: AtomicU64,
@@ -91,6 +80,12 @@ pub struct Metrics {
     pub tls_handshake_max_ns: AtomicU64,
     pub event_overflow: AtomicBool,
 }
+impl std::ops::Deref for Metrics {
+    type Target = super::node_binary::BinaryMetrics;
+    fn deref(&self) -> &Self::Target {
+        &self.binary
+    }
+}
 impl Metrics {
     pub fn snapshot(&self) -> Value {
         macro_rules! get {
@@ -99,28 +94,6 @@ impl Metrics {
             };
         }
         json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"active_tasks":get!(active_tasks),"active_files":get!(active_files),"active_listeners":get!(active_listeners),"active_http_requests":get!(active_http_requests),"peak_files":get!(peak_files),"file_read_bytes":get!(file_read_bytes),"file_written_bytes":get!(file_written_bytes),"file_input_copied":get!(file_input_copied),"crypto_input_borrowed":get!(crypto_input_borrowed),"crypto_input_copied":get!(crypto_input_copied),"active_crypto_states":get!(active_crypto_states),"active_crypto_keys":get!(active_crypto_keys),"peak_crypto_keys":get!(peak_crypto_keys),"crypto_pressure_gc":get!(crypto_pressure_gc),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"pump_calls":get!(pump_calls),"pump_ns":get!(pump_ns),"accepted_sockets":get!(accepted_sockets),"tls_handshakes":get!(tls_handshakes),"tls_handshake_ns":get!(tls_handshake_ns),"tls_handshake_max_ns":get!(tls_handshake_max_ns),"event_overflow":get!(event_overflow)})
-    }
-    pub fn reserve_external(&self, n: usize, len: usize) -> bool {
-        let mut x = self.external_capacity.load(Ordering::Relaxed);
-        loop {
-            if x.saturating_add(n) > MAX_EXTERNAL {
-                self.copied_reads.fetch_add(len as u64, Ordering::Relaxed);
-                return false;
-            }
-            match self.external_capacity.compare_exchange_weak(
-                x,
-                x + n,
-                Ordering::AcqRel,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => {
-                    self.external_peak.fetch_max(x + n, Ordering::Relaxed);
-                    self.external_bytes.fetch_add(len as u64, Ordering::Relaxed);
-                    return true;
-                }
-                Err(v) => x = v,
-            }
-        }
     }
 }
 /// One admission per physical socket, shared across protocol ownership transfer.
