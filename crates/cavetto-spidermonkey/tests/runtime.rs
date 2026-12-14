@@ -258,3 +258,212 @@ fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String
     assert!(core.scene(b).is_err());
     Ok(())
 }
+
+#[test]
+fn sm4_stencil_compile_persist_reload_and_invalidation() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let app_id = "sm4:cached-app";
+    let src_v1 = r#"
+        globalThis.__bootCount = (globalThis.__bootCount || 0) + 1;
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "text", "", "boot=" + globalThis.__bootCount],
+            ["insert", 1, 2, null]
+        ]));
+    "#;
+
+    // 1. Compile-only sentinel check: compiling must NOT execute top-level side effects.
+    let mut rt1 = Runtime::new(dir.path().into(), Duration::from_secs(10))?;
+    let sentinel_src = r#"
+        __cavettoCapabilityCall("os.health", "probe");
+        throw Error("MUST_NOT_EXECUTE_DURING_STENCIL_COMPILE");
+    "#;
+    let sentinel_stencil = rt1.compile_stencil_without_execution("sentinel.js", sentinel_src)?;
+    assert!(!sentinel_stencil.is_empty());
+
+    // 2. Cold activation compiles & writes Stencil cache.
+    let t1 = rt1.activate(bundle(app_id, src_v1), &[])?;
+    assert_eq!(rt1.scene(t1)?.text_content(1), "boot=1");
+    let stats1 = rt1.stencil_cache_stats();
+    assert_eq!(stats1.misses, 1);
+    assert_eq!(stats1.hits, 0);
+    let cache_path = rt1.stencil_cache_path(app_id);
+    assert!(cache_path.is_file(), "stencil cache file must exist on disk");
+    rt1.close(t1)?;
+    drop(rt1);
+
+    // 3. New Runtime on same directory hits persisted Stencil cache without compiling.
+    let mut rt2 = Runtime::new(dir.path().into(), Duration::from_secs(10))?;
+    let t2 = rt2.activate(bundle(app_id, src_v1), &[])?;
+    assert_eq!(rt2.scene(t2)?.text_content(1), "boot=1");
+    let stats2 = rt2.stencil_cache_stats();
+    assert_eq!(stats2.hits, 1);
+    assert_eq!(stats2.misses, 0);
+    assert_eq!(stats2.compiles, 0);
+    assert!(stats2.cache_bytes > 0);
+    rt2.close(t2)?;
+    drop(rt2);
+
+    // 4. Corrupt cache file on disk must be rejected, invalidated, and cleanly regenerated.
+    std::fs::write(&cache_path, b"CVST0001_corrupted_stencil_bytes").unwrap();
+    let mut rt3 = Runtime::new(dir.path().into(), Duration::from_secs(10))?;
+    let t3 = rt3.activate(bundle(app_id, src_v1), &[])?;
+    assert_eq!(rt3.scene(t3)?.text_content(1), "boot=1");
+    let stats3 = rt3.stencil_cache_stats();
+    assert_eq!(stats3.invalidations, 1);
+    assert_eq!(stats3.misses, 1);
+    assert_eq!(stats3.compiles, 1);
+    rt3.close(t3)?;
+    drop(rt3);
+
+    // 5. Changed source digest with same artifact_id invalidates old cache and runs new source.
+    let src_v2 = r#"
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "text", "", "boot=v2"],
+            ["insert", 1, 2, null]
+        ]));
+    "#;
+    let mut rt4 = Runtime::new(dir.path().into(), Duration::from_secs(10))?;
+    let t4 = rt4.activate(bundle(app_id, src_v2), &[])?;
+    assert_eq!(rt4.scene(t4)?.text_content(1), "boot=v2");
+    let stats4 = rt4.stencil_cache_stats();
+    assert_eq!(stats4.invalidations, 1);
+    assert_eq!(stats4.misses, 1);
+    rt4.close(t4)?;
+    Ok(())
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness() -> Result<(), String> {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+
+    // Line numbers in app_src are explicit so breakpoint verification is exact:
+    // 1: const factor = 5;
+    // 2: let calls = 0;
+    // 3: function compute(delta) {
+    // 4:   let total = 10 + delta;
+    // 5:   let scaled = total * factor;
+    // 6:   return scaled;
+    // 7: }
+    let app_src = [
+        "const factor = 5;",
+        "let calls = 0;",
+        "function compute(delta) {",
+        "  let total = 10 + delta;",
+        "  let scaled = total * factor;",
+        "  return scaled + delta;",
+        "}",
+        "cavettoEmit(JSON.stringify([",
+        "  ['create', 1, 'fragment', '', ''],",
+        "  ['create', 2, 'text', '', 'idle'],",
+        "  ['insert', 1, 2, null],",
+        "  ['event', 2, 'click', true]",
+        "]));",
+        "globalThis.__cavettoDispatchEvent = ([ev]) => {",
+        "  calls++;",
+        "  const res = compute(Number(ev.text || 7));",
+        "  cavettoEmit(JSON.stringify([['text', 2, 'res=' + res + ';calls=' + calls]]));",
+        "};",
+    ]
+    .join("\n");
+
+    let mut rt_a = Runtime::new(dir_a.path().into(), Duration::from_secs(10))?;
+    let mut rt_b = Runtime::new(dir_b.path().into(), Duration::from_secs(10))?;
+
+    let target_a = rt_a.activate(bundle("sm5:target-a", &app_src), &[])?;
+    let target_b = rt_b.activate(bundle("sm5:sibling-b", APP), &[])?;
+    let ctrl_a = rt_a.debug_control(target_a)?;
+
+    // Set breakpoint on line 5 (`let scaled = total * factor;`) inside `compute`.
+    ctrl_a.set_breakpoint("sm5:target-a", 5)?;
+
+    let scene_a = rt_a.scene(target_a)?;
+    let click_a = HostEvent {
+        event_id: 1,
+        event_type: "click".into(),
+        target_node_id: 2,
+        public_id: None,
+        window_id: "main".into(),
+        scene_revision: scene_a.revision(),
+        frame_id: None,
+        phase: cavetto_scene_mutation::contract::EventPhase::Target,
+        point: None,
+        key: None,
+        modifiers: None,
+        text: Some("7".into()),
+        value: None,
+        checked: None,
+        input_epoch: None,
+        scroll_delta: None,
+        scroll_offset: None,
+        pointer_capture: false,
+        sequence: 1,
+        timestamp_monotonic_ns: 0,
+    };
+
+    // Trigger dispatch on Target A in a background thread so we can inspect/step while paused.
+    let dispatch_handle = std::thread::spawn(move || -> Result<(Runtime, cavetto_spidermonkey::Target), String> {
+        rt_a.dispatch(target_a, &[click_a])?;
+        Ok((rt_a, target_a))
+    });
+
+    struct ResumeGuard(Option<(cavetto_spidermonkey::DebugControl, std::thread::JoinHandle<Result<(Runtime, cavetto_spidermonkey::Target), String>>)>);
+    impl Drop for ResumeGuard {
+        fn drop(&mut self) {
+            if let Some((ctrl, handle)) = self.0.take() {
+                if ctrl.is_paused() {
+                    let _ = ctrl.step_or_continue("continue", Duration::from_secs(2));
+                }
+                let _ = handle.join();
+            }
+        }
+    }
+    let mut guard = ResumeGuard(Some((ctrl_a.clone(), dispatch_handle)));
+
+    let frames = ctrl_a
+        .wait_until_paused(Duration::from_secs(5))
+        .expect("Target A must pause at breakpoint on line 5");
+    assert_eq!(frames[0]["functionName"], "compute");
+    assert_eq!(frames[0]["location"]["lineNumber"], 5);
+    let scopes = frames[0]["scopes"].as_array().expect("frame scopes");
+    let find_var = |name: &str| {
+        scopes
+            .iter()
+            .find_map(|s| s["variables"].get(name).cloned())
+    };
+    assert_eq!(find_var("total").unwrap()["value"], 17);
+    assert_eq!(find_var("delta").unwrap()["value"], 7);
+
+    // Evaluate real expression inside paused frame (reading closed-over + local vars).
+    let eval_res = ctrl_a.eval_in_frame(0, "total + factor", Duration::from_secs(5))?;
+    assert_eq!(eval_res["result"]["value"], 22);
+
+    // Sibling app B must remain completely responsive while Target A is paused at breakpoint!
+    let sibling_reply = rt_b.message(target_b, &json!("time"))?;
+    assert!(sibling_reply.as_u64().is_some());
+
+    // Verify application code STILL cannot bypass SECURITY CSP eval restriction during pause!
+    let sec_err = ctrl_a.eval_in_frame(0, "globalThis.__cavettoDebugEvalWithPermit", Duration::from_secs(5))?;
+    assert_eq!(sec_err["result"]["type"], "undefined");
+
+    // Step over to line 6 (`return scaled + delta;`), verify `scaled` binding now holds 85.
+    ctrl_a.step_or_continue("step_over", Duration::from_secs(5))?;
+    let stepped = ctrl_a.active_frames().expect("must remain paused after step_over");
+    assert_eq!(stepped[0]["location"]["lineNumber"], 6);
+    let scaled_eval = ctrl_a.eval_in_frame(0, "scaled", Duration::from_secs(5))?;
+    assert_eq!(scaled_eval["result"]["value"], 85);
+
+    // Resume execution and verify Target A completed its DOM mutation cleanly.
+    ctrl_a.step_or_continue("continue", Duration::from_secs(5))?;
+    let (_, dispatch_handle) = guard.0.take().unwrap();
+    let (mut rt_a, target_a) = dispatch_handle.join().unwrap()?;
+    assert_eq!(rt_a.scene(target_a)?.text_content(1), "res=92;calls=1");
+
+    rt_a.close(target_a)?;
+    rt_b.close(target_b)?;
+    Ok(())
+}
+

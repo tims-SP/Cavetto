@@ -106,6 +106,7 @@ struct App {
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
     inspector: Inspector,
+    debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
 }
 
 impl App {
@@ -213,6 +214,9 @@ impl App {
                 self.target = self
                     .core
                     .reload(self.target, bundle, &[])?;
+                if let Some(ref holder) = self.debug_ctrl {
+                    *holder.lock() = self.core.debug_control(self.target).ok();
+                }
                 self.generation = generation;
                 self.publish(None)?;
                 Ok(self.scene()?.revision())
@@ -339,8 +343,16 @@ impl App {
             JsCmd::RunMatchedStep { reply, .. } => {
                 let _ = reply.send(Err("matched workload unavailable".into()));
             }
-            JsCmd::SetBreakpoint { reply, .. } => {
-                let _ = reply.send(Err("SpiderMonkey debugger is not attached".into()));
+            JsCmd::SetBreakpoint { file, line, reply } => {
+                let res = self
+                    .core
+                    .debug_control(self.target)
+                    .and_then(|ctrl| ctrl.set_breakpoint(&file, line))
+                    .and_then(|()| self.core.debug_sync(self.target));
+                let _ = reply.send(res);
+            }
+            JsCmd::DebugSync => {
+                let _ = self.core.debug_sync(self.target);
             }
         }
     }
@@ -352,6 +364,7 @@ pub(super) fn spawn(
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
     inspector: Inspector,
+    debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
 ) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
     let (tx, rx) = js_queue::channel();
     let (ready, startup) = mpsc::sync_channel(1);
@@ -371,6 +384,9 @@ pub(super) fn spawn(
                         (Some(app), target)
                     }
                 };
+                if let Some(ref holder) = debug_ctrl {
+                    *holder.lock() = core.debug_control(target).ok();
+                }
                 let mut app = App {
                     core,
                     target,
@@ -380,6 +396,7 @@ pub(super) fn spawn(
                     shared,
                     wake,
                     inspector,
+                    debug_ctrl,
                 };
                 app.publish(None)?;
                 Ok(app)
@@ -389,6 +406,9 @@ pub(super) fn spawn(
                     let _ = ready.send(Ok(app.core.engine_version()));
                     while let Some(command) = app.next_command(&rx) {
                         app.handle(command);
+                    }
+                    if let Some(ref holder) = app.debug_ctrl {
+                        holder.lock().take();
                     }
                     if let Some(workspace) = app.workspace.take() {
                         workspace.close(&mut app.core);
@@ -510,6 +530,7 @@ mod responsiveness {
             shared.clone(),
             wake,
             inspector.clone(),
+            None,
         )
         .unwrap();
         let timeout = Duration::from_secs(3);

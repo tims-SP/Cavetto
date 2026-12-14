@@ -68,7 +68,7 @@ type RuntimeBundle = Vec<u8>;
 
 fn scope_debug_supported() -> bool {
     #[cfg(feature = "spidermonkey")]
-    { false }
+    { cavetto_spidermonkey::devtools_supported() }
     #[cfg(not(feature = "spidermonkey"))]
     { HermesBridge::debugger_is_supported() }
 }
@@ -279,6 +279,8 @@ pub enum JsCmd {
         line: u32,
         reply: Sender<Result<(), String>>,
     },
+    #[cfg(feature = "spidermonkey")]
+    DebugSync,
 }
 
 pub struct LiveBridge {
@@ -289,6 +291,8 @@ pub struct LiveBridge {
     pub ui_backend: Arc<dyn UiBackendHost>,
     #[cfg(not(feature = "spidermonkey"))]
     debug_ctrl: Arc<Mutex<Option<DebugAccess>>>,
+    #[cfg(feature = "spidermonkey")]
+    sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
     pub bundle_source: BundleSource,
     pub profile: String,
     pub framework: String,
@@ -1144,12 +1148,46 @@ impl HostDriver for LiveBridge {
 
     #[cfg(feature = "spidermonkey")]
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
-        Ok(None)
+        let Some(ctrl) = self.sm_debug_ctrl.lock().clone() else {
+            return Ok(None);
+        };
+        if ctrl.arm_pause()? {
+            return Ok(ctrl.active_frames());
+        }
+        let _ = self.js_tx.send(JsCmd::DebugSync);
+        Ok(ctrl.wait_until_paused(Duration::from_millis(600)))
     }
 
     #[cfg(feature = "spidermonkey")]
-    fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
-        Err("UNSUPPORTED_CAPABILITY: SpiderMonkey debugger is not attached".into())
+    fn set_breakpoint(&self, file: &str, line: u32) -> Result<(), String> {
+        let ctrl = self
+            .sm_debug_ctrl
+            .lock()
+            .clone()
+            .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
+        ctrl.set_breakpoint(file, line)?;
+        if !ctrl.is_paused() {
+            let _ = self.js_tx.send(JsCmd::DebugSync);
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "spidermonkey")]
+    fn poll_active_pause_frames(&self) -> Option<(String, Vec<Value>)> {
+        self.sm_debug_ctrl
+            .lock()
+            .as_ref()
+            .and_then(|c| c.take_pending_pause())
+    }
+
+    #[cfg(feature = "spidermonkey")]
+    fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
+        let ctrl = self
+            .sm_debug_ctrl
+            .lock()
+            .clone()
+            .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
+        ctrl.step_or_continue(action, Duration::from_secs(10))
     }
 
     fn host_telemetry(&self) -> Value {
@@ -1495,6 +1533,16 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "eval_source_in_scene timed out".to_string())?
     }
 
+    #[cfg(feature = "spidermonkey")]
+    fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
+        let ctrl = self
+            .sm_debug_ctrl
+            .lock()
+            .clone()
+            .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
+        ctrl.eval_in_frame(frame_index, expression, Duration::from_secs(10))
+    }
+
     #[cfg(not(feature = "spidermonkey"))]
     fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
         let ctrl = self
@@ -1649,9 +1697,18 @@ pub fn start_dev_host(
     let inspector_holder = Arc::new(Mutex::new(None));
     #[cfg(not(feature = "spidermonkey"))]
     let debug_ctrl = Arc::new(Mutex::new(None));
+    #[cfg(feature = "spidermonkey")]
+    let sm_debug_ctrl = Arc::new(Mutex::new(None));
 
     #[cfg(feature = "spidermonkey")]
-    let (js_tx, engine_version, owner) = sm_host::spawn(bundle, data_dir.join("apps"), shared.clone(), wake_tx, inspector_holder.clone())?;
+    let (js_tx, engine_version, owner) = sm_host::spawn(
+        bundle,
+        data_dir.join("apps"),
+        shared.clone(),
+        wake_tx,
+        inspector_holder.clone(),
+        Some(sm_debug_ctrl.clone()),
+    )?;
     #[cfg(not(feature = "spidermonkey"))]
     let js_tx = LiveBridge::spawn_js_worker_with_debug(
         bundle,
@@ -1671,6 +1728,8 @@ pub fn start_dev_host(
         ui_backend: ui_backend.clone(),
         #[cfg(not(feature = "spidermonkey"))]
         debug_ctrl,
+        #[cfg(feature = "spidermonkey")]
+        sm_debug_ctrl,
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
         framework: framework.clone(),

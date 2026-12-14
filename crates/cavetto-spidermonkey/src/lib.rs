@@ -7,9 +7,21 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 #[cfg(not(target_os = "wasi"))]
+mod stencil;
+#[cfg(not(target_os = "wasi"))]
+pub use stencil::StencilCacheStats;
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+mod debug;
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+pub use debug::DebugControl;
+#[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]
 pub use native::{Runtime, Target};
+
+pub const fn devtools_supported() -> bool {
+    cfg!(feature = "devtools")
+}
 
 /// The host must obtain the manifest from a trusted source. A matching digest
 /// verifies the bytes, it cannot authenticate a self-supplied publisher.
