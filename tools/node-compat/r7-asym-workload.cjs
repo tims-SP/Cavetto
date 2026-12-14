@@ -54,7 +54,7 @@ module.exports=async function workload(crypto,jose,jwt){
  check(crypto.verify('sha256',data,nodePair.publicKey,crypto.sign('sha256',data,nodePair.privateKey)),'async Node keygen');
  const f=fixture.entries[0],key=await subtle.importKey('jwk',f.privateJwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']),pub=await subtle.importKey('jwk',f.publicJwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},true,['verify']);
  const a='RSASSA-PKCS1-v1_5',t=Date.now();
- const count=jwt?1000:16; // WASI has no background pool; bound synchronous RSA work.
+ const count=1000; // WASI executes synchronously at submission, not in parallel.
  const signed=await Promise.all(Array.from({length:count},()=>subtle.sign(a,key,data)));
  const verified=await Promise.all(signed.map(s=>subtle.verify(a,pub,s,data)));
  check(verified.every(Boolean),'signature batch');

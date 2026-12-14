@@ -14,7 +14,7 @@ with sync_playwright() as p:
  const module=await WebAssembly.compileStreaming(fetch('/pkg/cavetto_spidermonkey.wasm'));
  return new Promise((resolve,reject)=>{
  const w=new Worker('/crates/cavetto-spidermonkey/tests/worker.js',{type:'module'});
- const timer=setTimeout(()=>{w.terminate();reject(Error('worker timeout'))},30000);
+ const timer=setTimeout(()=>{w.terminate();reject(Error('worker timeout'))},90000);
  w.onmessage=e=>{clearTimeout(timer);w.terminate();resolve(e.data)};
  w.onerror=e=>{clearTimeout(timer);w.terminate();reject(Error(e.message))};w.postMessage({module,input:boot});});
  }""",boot)
@@ -28,6 +28,6 @@ with sync_playwright() as p:
     if isinstance(part,str) and part.startswith('{'):
      try: witness.append(json.loads(part))
      except ValueError: pass
- assert any(v.get('status')=='PASS' and v.get('r6_crypto') is True and v.get('r6_contexts')==1000 and v.get('r7_asym',{}).get('concurrent')==16 for v in witness),result
+ assert any(v.get('status')=='PASS' and v.get('r6_crypto') is True and v.get('r6_contexts')==1000 and v.get('r7_asym',{}).get('concurrent')==1000 for v in witness),result
  browser.close()
 server.shutdown()
