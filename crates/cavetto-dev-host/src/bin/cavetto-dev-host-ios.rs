@@ -9,7 +9,7 @@ fn ios_main() {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    let framework = std::env::var("CAVETTO_FRAMEWORK").unwrap_or_else(|_| if cfg!(feature = "spidermonkey") { "foundation" } else { "solid" }.into());
+    let framework = std::env::var("CAVETTO_FRAMEWORK").unwrap_or_else(|_| "foundation".into());
     let listen = std::env::var("CAVETTO_LISTEN").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let token = std::env::var("CAVETTO_DEV_RUNTIME_TOKEN").unwrap_or_else(|_| "local-dev-token".into());
     let use_tls = std::env::var("CAVETTO_TLS").ok().as_deref() == Some("1");

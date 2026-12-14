@@ -901,12 +901,14 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "cavetto-gpui-host-renderer",
- "cavetto-hermes-bridge",
  "cavetto-scene-mutation",
+ "cavetto-spidermonkey",
  "gpui",
  "parking_lot",
  "serde",
  "serde_json",
+ "sha2",
+ "uuid",
 ]
 
 [[package]]
@@ -1018,7 +1020,6 @@ dependencies = [
  "cavetto-evidence-store",
  "cavetto-foundation-host",
  "cavetto-gpui-host-renderer",
- "cavetto-hermes-bridge",
  "cavetto-install",
  "cavetto-motion",
  "cavetto-scene-mutation",
@@ -1186,28 +1187,6 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "web-sys",
-]
-
-[[package]]
-name = "cavetto-hermes-bridge"
-version = "0.1.0"
-dependencies = [
- "cavetto-hermes-sys",
- "cavetto-scene-mutation",
- "cc",
- "serde_json",
-]
-
-[[package]]
-name = "cavetto-hermes-sys"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "hex",
- "serde",
- "serde_json",
- "sha2",
- "tar",
 ]
 
 [[package]]

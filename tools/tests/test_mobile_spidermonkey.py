@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.build_mobile_hbc import build_all
+from tools.build_mobile_bundles import build_all
 
 
 class MobileSourceTest(unittest.TestCase):

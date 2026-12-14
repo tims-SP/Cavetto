@@ -73,9 +73,9 @@ mod android_entry {
             .map(|s| s.trim().to_string())
             .filter(|s| {
                 matches!(s.as_str(), "solid" | "uikit")
-                    || (cfg!(feature = "spidermonkey") && s == "foundation")
+                    || s == "foundation"
             })
-            .unwrap_or_else(|| if cfg!(feature = "spidermonkey") { "foundation" } else { "solid" }.to_string());
+            .unwrap_or_else(|| "foundation".to_string());
         let use_tls = fs::read_to_string(files_dir.join("tls.txt"))
             .ok()
             .map(|s| s.trim() == "1")

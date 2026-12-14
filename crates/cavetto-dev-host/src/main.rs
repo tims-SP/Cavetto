@@ -10,18 +10,15 @@ use std::sync::Arc;
 #[derive(Parser, Clone)]
 #[command(name = "cavetto-dev-host", about = "Cavetto Dev Host (GPUI)")]
 struct Args {
-    /// JS source bundle with its .manifest.json, or .hbc for a Hermes build
+    /// JS source bundle with its .manifest.json
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
     /// Launch Shell, Reader, Board and Files with a local RSS or Atom feed.
-    #[cfg(feature = "spidermonkey")]
     #[arg(long)]
     feed: Option<PathBuf>,
     /// Launch a verified installed release with its own persistent data directory.
-    #[cfg(feature = "spidermonkey")]
     #[arg(long, requires_all = ["feed", "publisher_key"], conflicts_with = "data_dir")]
     installation: Option<PathBuf>,
-    #[cfg(feature = "spidermonkey")]
     #[arg(long, requires = "installation")]
     publisher_key: Option<PathBuf>,
     /// Framework identifier ("solid")
@@ -55,7 +52,6 @@ struct Args {
 
 fn main() {
     let args = Args::parse();
-    #[cfg(feature = "spidermonkey")]
     let installed = args.installation.as_deref().map(|root| {
         let key = args.publisher_key.as_deref().expect("publisher key required");
         match cavetto_install::foundation::Session::begin(root, key) {
@@ -66,7 +62,6 @@ fn main() {
             }
         }
     });
-    #[cfg(feature = "spidermonkey")]
     let args = if let Some(session) = &installed {
         Args { profile: "release".into(), data_dir: Some(session.data_dir()), ..args }
     } else { args };
@@ -78,7 +73,6 @@ fn main() {
         path: args.bundle.clone(),
         profile: args.profile.clone(),
     };
-    #[cfg(feature = "spidermonkey")]
     let source = if let Some(session) = &installed {
         BundleSource::Installed { session: session.clone(), feed: args.feed.expect("feed required") }
     } else if let Some(feed) = args.feed {
@@ -102,14 +96,12 @@ fn main() {
     )
     .unwrap_or_else(|err| {
         eprintln!("Cannot start Dev Host: {err}");
-        #[cfg(feature = "spidermonkey")]
         if installed.as_ref().is_some_and(|s|s.needs_confirmation()) {
             eprintln!("Trial not confirmed. Relaunch to recover the last active release, or stage a replacement.");
         }
         std::process::exit(1)
     });
 
-    #[cfg(feature = "spidermonkey")]
     if let Some(session) = installed.filter(|s| s.needs_confirmation()) {
         let shared = init.shared.clone();
         std::thread::spawn(move || {

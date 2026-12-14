@@ -320,6 +320,16 @@ impl Runtime {
         self.turn(target, Input::Events(payload)).map(|_| ())
     }
 
+    /// Execute one benchmark step in the live standalone benchmark bundle (`__cavettoDispatchEvent`).
+    pub fn dispatch_bench_step(&mut self, target: Target, event: &HostEvent) -> Result<(), String> {
+        let _ = self.scene(target)?;
+        if event.event_type != "__cavetto_bench_step" {
+            return Err("invalid benchmark event type".into());
+        }
+        let payload = serde_json::to_string(&[event]).map_err(|e| e.to_string())?;
+        self.turn(target, Input::Events(payload)).map(|_| ())
+    }
+
     /// Deliver a JSON message to the installed provider's fixed entry point.
     /// The provider cannot take this route to address a peer or select a grant.
     pub fn message(

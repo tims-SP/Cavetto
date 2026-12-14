@@ -23,4 +23,4 @@ for y in range(25, height - 25, 8):
             hits += 1
 if hits < args.minimum_hits:
     raise SystemExit(f"no large Cavetto content area: background sample hits={hits}")
-print(f"CAVETTO_MOBILE_LIVE_HERMES_PIXELS_PASS:{args.image.name}:{width}x{height}:background_hits={hits}")
+print(f"CAVETTO_MOBILE_LIVE_PIXELS_PASS:{args.image.name}:{width}x{height}:background_hits={hits}")

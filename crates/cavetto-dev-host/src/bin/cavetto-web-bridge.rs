@@ -14,8 +14,6 @@ use cavetto_capability_gateway::{
 use cavetto_evidence_store::{OriginActor, OriginChannel, SqliteEvidenceStore};
 use cavetto_gpui_host_renderer::{FrameCaptureBackend, NativeFrameCapture};
 use cavetto_dev_mcp::{build_loopback_tls_config, spawn_http_server, RemoteEndpointConfig};
-#[cfg(not(feature = "spidermonkey"))]
-use cavetto_hermes_bridge::HERMESC_PATH;
 use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
 use cavetto_scene_mutation::Scene;
 use parking_lot::{Condvar, Mutex};
@@ -24,14 +22,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-#[cfg(not(feature = "spidermonkey"))]
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-#[cfg(not(feature = "spidermonkey"))]
-use std::time::SystemTime;
-const SPIDERMONKEY: bool = cfg!(feature = "spidermonkey");
-const WORKER_ENGINE: &str = if SPIDERMONKEY { "spidermonkey-worker" } else { "hermes-worker" };
+const WORKER_ENGINE: &str = "spidermonkey-worker";
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -41,22 +34,17 @@ use tokio::sync::Notify;
 struct Args {
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
-    #[cfg(feature = "spidermonkey")]
     #[arg(long)]
     feed: Option<PathBuf>,
     /// Launch a verified installed release with its own persistent data directory.
-    #[cfg(feature = "spidermonkey")]
     #[arg(long, requires_all = ["feed", "publisher_key"], conflicts_with = "data_dir")]
     installation: Option<PathBuf>,
-    #[cfg(feature = "spidermonkey")]
     #[arg(long, requires = "installation")]
     publisher_key: Option<PathBuf>,
     #[arg(long, default_value = "solid")]
     framework: String,
     #[arg(long, default_value = ".")]
     web_root: PathBuf,
-    #[arg(long, default_value = "target/hermes-wasm-debug")]
-    hermes_wasm_dir: PathBuf,
     #[arg(long, default_value = "127.0.0.1:0")]
     web_listen: String,
     #[arg(long, default_value = "127.0.0.1:0")]
@@ -120,8 +108,6 @@ struct SharedWebState {
     host_errors: VecDeque<Value>,
     host_overrides: BTreeMap<String, Value>,
     recording_events: VecDeque<Value>,
-    #[cfg(not(feature = "spidermonkey"))]
-    hbc_cache: Option<(PathBuf, Option<SystemTime>, Vec<u8>)>,
 }
 
 impl SharedWebState {
@@ -179,8 +165,6 @@ impl Default for SharedWebState {
             host_errors: VecDeque::new(),
             host_overrides: BTreeMap::new(),
             recording_events: VecDeque::new(),
-            #[cfg(not(feature = "spidermonkey"))]
-            hbc_cache: None,
         }
     }
 }
@@ -192,7 +176,6 @@ struct WebProxyHostDriver {
     framework: String,
     session_id: String,
     process_id: String,
-    hermes_debug_available: bool,
 }
 
 impl WebProxyHostDriver {
@@ -612,7 +595,7 @@ impl HostDriver for WebProxyHostDriver {
             json!({ "generation": next_gen }),
             // Permit the browser's 30 s cold VM preparation deadline plus
             // a rendered frame and RPC propagation. Input deadlines are separate.
-            Duration::from_secs(if SPIDERMONKEY { 36 } else { 10 }),
+            Duration::from_secs(36),
         )?;
         // Failed preparation leaves the previous Worker and its generation active.
         debug_assert_eq!(self.shared.0.lock().generation, next_gen);
@@ -630,23 +613,16 @@ impl HostDriver for WebProxyHostDriver {
             generation_id: format!("gen-{gen}"),
             process_instance_id: self.process_id.clone(),
             framework: self.framework.clone(),
-            engine: if SPIDERMONKEY {
-                // The browser reports the running WASI engine. The native
-                // bridge cannot infer its version before the Worker boots.
-                cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
-                    engine_version: state.browser_reports["spiderMonkeyProof"]["engine"]
-                        .as_str().unwrap_or_default().into(),
-                    execution_mode: "web-wasi-worker".into(),
-                }
-            } else {
-                cavetto_dev_runtime::EngineIdentity::Hermes {
-                    hermes_engine_digest: "hermes-wasm-d412d3bd".into(),
-                    bytecode_version: "99".into(),
-                }
+            // The browser reports the running WASI engine. The native
+            // bridge cannot infer its version before the Worker boots.
+            engine: cavetto_dev_runtime::EngineIdentity::SpiderMonkey {
+                engine_version: state.browser_reports["spiderMonkeyProof"]["engine"]
+                    .as_str().unwrap_or_default().into(),
+                execution_mode: "web-wasi-worker".into(),
             },
             build_profile: self.build_profile.clone(),
-            scope_debug_supported: self.hermes_debug_available,
-            source_breakpoints_supported: self.hermes_debug_available,
+            scope_debug_supported: false,
+            source_breakpoints_supported: false,
         }
     }
 
@@ -655,98 +631,25 @@ impl HostDriver for WebProxyHostDriver {
         json!({
             "frame_seq": g.frame_seq,
             "generation": g.generation,
-            "hermes_debug_available": self.hermes_debug_available,
             "browser_connected": g.last_browser_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
             "t4_gpu_present_latency_ms": Value::Null
         })
     }
 
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
-        if !self.hermes_debug_available {
-            return Err("UNSUPPORTED_CAPABILITY: Hermes WASM debugger artifacts missing".into());
-        }
-        {
-            let g = self.shared.0.lock();
-            if let Some(frames) = g
-                .active_pause
-                .as_ref()
-                .and_then(|p| p.get("frames"))
-                .and_then(Value::as_array)
-            {
-                return Ok(Some(frames.clone()));
-            }
-        }
-        let data = self.queue_and_wait("debug_pause", json!({}), Duration::from_secs(10))?;
-        let frames = data
-            .get("frames")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if frames.is_empty() {
-            return Ok(None);
-        }
-        let reason = data
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or("interrupt")
-            .to_string();
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        g.active_pause = Some(json!({
-            "reason": reason,
-            "frames": frames,
-            "source": "hermes-worker"
-        }));
-        cv.notify_all();
-        Ok(Some(frames))
+        Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose scope debugger".into())
     }
 
-    fn set_breakpoint(&self, file: &str, line: u32) -> Result<(), String> {
-        if !self.hermes_debug_available {
-            return Err("UNSUPPORTED_CAPABILITY: Hermes WASM debugger artifacts missing".into());
-        }
-        let _ = self.queue_and_wait(
-            "debug_set_breakpoint",
-            json!({ "file": file, "line": line }),
-            Duration::from_secs(10),
-        )?;
-        Ok(())
+    fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose source breakpoints".into())
     }
 
     fn poll_active_pause_frames(&self) -> Option<(String, Vec<Value>)> {
         self.shared.0.lock().pending_pause_for_runtime.take()
     }
 
-    fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
-        if !self.hermes_debug_available {
-            return Err("UNSUPPORTED_CAPABILITY: Hermes WASM debugger artifacts missing".into());
-        }
-        let data = self.queue_and_wait(
-            "debug_resume",
-            json!({ "action": action }),
-            Duration::from_secs(10),
-        )?;
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        g.active_pause = None;
-        if let Some(paused) = data.get("paused").filter(|v| !v.is_null()) {
-            let frames = paused
-                .get("frames")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if !frames.is_empty() {
-                let reason = paused
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("step")
-                    .to_string();
-                g.active_pause = Some(paused.clone());
-                g.pending_pause_for_runtime = Some((reason, frames));
-            }
-        }
-        cv.notify_all();
-        Ok(())
+    fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose scope debugger".into())
     }
 
     fn motion_snapshot(&self) -> Result<Value, String> {
@@ -842,95 +745,30 @@ impl HostDriver for WebProxyHostDriver {
     fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
         cavetto_dev_runtime::LiveHostCapabilities {
             interactive: true,
-            eval: !SPIDERMONKEY,
+            eval: false,
             source_reload: false,
-            provider_edit: !SPIDERMONKEY,
-            store_dispatch: !SPIDERMONKEY,
-            replay: !SPIDERMONKEY,
+            provider_edit: false,
+            store_dispatch: false,
+            replay: false,
         }
     }
 
     fn hmr_supported(&self) -> bool {
-        !SPIDERMONKEY
+        false
     }
 
     fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
-        #[cfg(feature = "spidermonkey")]
-        {
-            let _ = (source, source_url);
-            Err("live evaluation is unavailable on the WASI Worker".into())
-        }
-        #[cfg(not(feature = "spidermonkey"))]
-        {
-            use base64::Engine as _;
-            let tmp_dir = std::env::temp_dir();
-            let uid = uuid::Uuid::new_v4();
-            let js_tmp = tmp_dir.join(format!("cavetto-hmr-{uid}.js"));
-            let hbc_tmp = tmp_dir.join(format!("cavetto-hmr-{uid}.hbc"));
-            let hbc_b64 = if fs::write(&js_tmp, source.as_bytes()).is_ok() {
-                let status = Command::new(HERMESC_PATH)
-                    .args(["-Xes6-block-scoping", "-Og", "-Xg3", "-emit-binary", "-out"])
-                    .arg(&hbc_tmp)
-                    .arg(&js_tmp)
-                    .output();
-                let _ = fs::remove_file(&js_tmp);
-                let encoded = match status {
-                    Ok(out) if out.status.success() => fs::read(&hbc_tmp)
-                        .ok()
-                        .map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
-                    _ => None,
-                };
-                let _ = fs::remove_file(&hbc_tmp);
-                encoded
-            } else {
-                None
-            };
-            let res = self.queue_and_wait(
-                "apply_hmr_module",
-                json!({ "source": source, "sourceUrl": source_url, "hbcBase64": hbc_b64 }),
-                Duration::from_secs(8),
-            )?;
-            Ok(res
-                .get("result")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| res.to_string()))
-        }
+        let _ = (source, source_url);
+        Err("live evaluation is unavailable on the WASI Worker".into())
     }
 
-    fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
-        if !self.hermes_debug_available {
-            return Err("UNSUPPORTED_CAPABILITY: Hermes WASM debugger artifacts missing".into());
-        }
-        let data = self.queue_and_wait(
-            "debug_eval_frame",
-            json!({ "frameIndex": frame_index, "expression": expression }),
-            Duration::from_secs(10),
-        )?;
-        if let Some(paused) = data.get("paused").filter(|v| !v.is_null()) {
-            let (lock, cv) = &*self.shared;
-            let mut g = lock.lock();
-            g.active_pause = Some(paused.clone());
-            cv.notify_all();
-        }
-        Ok(data.get("evalResult").cloned().unwrap_or(data))
+    fn debugger_eval_in_frame(&self, _frame_index: u32, _expression: &str) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose scope debugger".into())
     }
 
     fn poll_recording_events(&self) -> Vec<Value> {
         let mut g = self.shared.0.lock();
         g.recording_events.drain(..).collect()
-    }
-
-    #[cfg(not(feature = "spidermonkey"))]
-    fn open_replay_target(
-        &self,
-        manifest: &Value,
-        artifact_bytes: Option<&[u8]>,
-    ) -> Result<Box<dyn cavetto_dev_runtime::recording::ReplayTargetSession>, String> {
-        Ok(Box::new(cavetto_dev_host::replay_target::HermesReplayTarget::new(
-            manifest,
-            artifact_bytes,
-        )?))
     }
 }
 
@@ -1038,7 +876,7 @@ fn resolve_bundle_source(web_root: &Path, default_bundle: &Path, requested: Opti
     match requested {
         Some(raw) if !raw.trim().is_empty() => {
             let clean = raw.trim().trim_start_matches('/');
-            if clean == "bundle.hbc" || clean == "bundle.js" {
+            if clean == "bundle.js" {
                 return Ok(if default_bundle.is_absolute() {
                     default_bundle.to_path_buf()
                 } else {
@@ -1061,61 +899,6 @@ fn resolve_bundle_source(web_root: &Path, default_bundle: &Path, requested: Opti
     }
 }
 
-#[cfg(not(feature = "spidermonkey"))]
-fn compile_bundle_to_hbc(
-    web_root: &Path,
-    source_path: &Path,
-    shared: &Arc<(Mutex<SharedWebState>, Condvar)>,
-) -> Result<Vec<u8>, String> {
-    let ext = source_path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if ext.eq_ignore_ascii_case("hbc") {
-        return fs::read(source_path).map_err(|e| format!("read {}: {e}", source_path.display()));
-    }
-    let canon_src = fs::canonicalize(source_path).unwrap_or_else(|_| source_path.to_path_buf());
-    let modified = fs::metadata(&canon_src).ok().and_then(|m| m.modified().ok());
-    {
-        let g = shared.0.lock();
-        if let Some((ref cached_path, cached_mod, ref bytes)) = g.hbc_cache {
-            if cached_path == &canon_src && cached_mod == modified && modified.is_some() {
-                return Ok(bytes.clone());
-            }
-        }
-    }
-    let out_path = std::env::temp_dir().join(format!(
-        "cavetto-web-hbc-{}-{}.hbc",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    let web_root_abs = fs::canonicalize(web_root).unwrap_or_else(|_| web_root.to_path_buf());
-    let mut cmd = Command::new(HERMESC_PATH);
-    cmd.args(["-Xes6-block-scoping", "-Og", "-Xg3", "-emit-binary", "-out"]);
-    cmd.arg(&out_path);
-    if let Ok(rel) = canon_src.strip_prefix(&web_root_abs) {
-        cmd.current_dir(&web_root_abs);
-        cmd.arg(rel);
-    } else {
-        cmd.arg(&canon_src);
-    }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed executing hermesc ({HERMESC_PATH}): {e}"))?;
-    if !out.status.success() {
-        let _ = fs::remove_file(&out_path);
-        return Err(format!(
-            "hermesc failed on {}: {}",
-            source_path.display(),
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    let bytes = fs::read(&out_path).map_err(|e| format!("read compiled hbc: {e}"))?;
-    let _ = fs::remove_file(&out_path);
-    {
-        let mut g = shared.0.lock();
-        g.hbc_cache = Some((canon_src, modified, bytes.clone()));
-    }
-    Ok(bytes)
-}
-
 fn bundle_label_for_name(name: &str) -> String {
     match name {
         "uikit-showcase.debug.js" => "UIKit Showcase (81)".to_string(),
@@ -1129,10 +912,8 @@ async fn handle_web_conn(
     mut stream: TcpStream,
     web_root: PathBuf,
     bundle_path: PathBuf,
-    #[cfg(feature = "spidermonkey")] feed: Option<Arc<Value>>,
-    #[cfg(feature = "spidermonkey")] installed: Option<Arc<cavetto_install::foundation::Session>>,
-    hermes_wasm_dir: PathBuf,
-    hermes_debug_available: bool,
+    feed: Option<Arc<Value>>,
+    installed: Option<Arc<cavetto_install::foundation::Session>>,
     shared: Arc<(Mutex<SharedWebState>, Condvar)>,
     cmd_notify: Arc<Notify>,
     rt_core: Arc<DevRuntimeCore>,
@@ -1165,7 +946,6 @@ async fn handle_web_conn(
         return;
     }
 
-    #[cfg(feature = "spidermonkey")]
     if method == "GET" && path_only == "/bridge/source" {
         let requested = query_param(&raw_path, "bundle");
         let load = || -> Result<Vec<u8>, String> {
@@ -1206,98 +986,7 @@ async fn handle_web_conn(
         return;
     }
 
-    #[cfg(not(feature = "spidermonkey"))]
-    if method == "GET" && path_only == "/bundle.hbc" {
-        let req_bundle = query_param(&raw_path, "bundle");
-        match resolve_bundle_source(&web_root, &bundle_path, req_bundle.as_deref()) {
-            Ok(src) => {
-                let web_root_abs = fs::canonicalize(&web_root).unwrap_or_else(|_| web_root.clone());
-                let canon_src = fs::canonicalize(&src).unwrap_or_else(|_| src.clone());
-                let rel_url = canon_src
-                    .strip_prefix(&web_root_abs)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| src.to_string_lossy().replace('\\', "/"));
-                let is_hbc = src.extension().is_some_and(|e| e.eq_ignore_ascii_case("hbc"));
-                if hermes_debug_available && !is_hbc {
-                    match fs::read(&src) {
-                        Ok(bytes) => {
-                            let hdr = format!("X-Cavetto-Source-Url: {rel_url}\r\n");
-                            send_response(
-                                &mut stream,
-                                "200 OK",
-                                "application/javascript; charset=utf-8",
-                                &bytes,
-                                coop_coep,
-                                &hdr,
-                            )
-                            .await;
-                        }
-                        Err(e) => {
-                            send_response(
-                                &mut stream,
-                                "500 Internal Server Error",
-                                "text/plain",
-                                e.to_string().as_bytes(),
-                                coop_coep,
-                                "",
-                            )
-                            .await;
-                        }
-                    }
-                } else {
-                    match compile_bundle_to_hbc(&web_root, &src, &shared) {
-                        Ok(bytes) => {
-                            send_response(
-                                &mut stream,
-                                "200 OK",
-                                "application/octet-stream",
-                                &bytes,
-                                coop_coep,
-                                "",
-                            )
-                            .await
-                        }
-                        Err(e) => {
-                            send_response(
-                                &mut stream,
-                                "500 Internal Server Error",
-                                "text/plain",
-                                e.as_bytes(),
-                                coop_coep,
-                                "",
-                            )
-                            .await
-                        }
-                    }
-                }
-            }
-            Err(e) => {
-                send_response(
-                    &mut stream,
-                    "500 Internal Server Error",
-                    "text/plain",
-                    e.as_bytes(),
-                    coop_coep,
-                    "",
-                )
-                .await
-            }
-        }
-        return;
-    }
-
-    if method == "GET" && (path_only == "/hermes-wasm/hermes.js" || path_only == "/hermes-wasm/hermes.wasm") {
-        let fname = path_only.trim_start_matches("/hermes-wasm/");
-        let asset = hermes_wasm_dir.join(fname);
-        match fs::read(&asset) {
-            Ok(bytes) => send_response(&mut stream, "200 OK", content_type_for(&asset), &bytes, coop_coep, "").await,
-            Err(e) => send_response(&mut stream, "404 Not Found", "text/plain", format!("{}: {e}", asset.display()).as_bytes(), coop_coep, "").await,
-        }
-        return;
-    }
-
     if method == "GET" && path_only == "/bridge/bundles" {
-        #[cfg(feature = "spidermonkey")]
         if installed.is_some() {
             let info = json!({"ok":true, "defaultBundle":"/dist/shell.js","bundles":[]});
             send_response(&mut stream, "200 OK", "application/json", info.to_string().as_bytes(), coop_coep, "").await;
@@ -1337,24 +1026,16 @@ async fn handle_web_conn(
             .map(|p| format!("/{}", p.to_string_lossy().replace('\\', "/")));
         for name in found_names {
             let rel = format!("/dist/{name}");
-            let hbc_url = (!SPIDERMONKEY).then(|| format!("/bundle.hbc?bundle={rel}"));
             entries.push(json!({
                 "name": name,
                 "path": rel,
-                "hbcUrl": hbc_url,
                 "label": bundle_label_for_name(&name),
                 "isDefault": active_rel.as_deref() == Some(rel.as_str()),
             }));
         }
-        let default_url = if let Some(ref rel) = active_rel {
-            format!("/bundle.hbc?bundle={rel}")
-        } else {
-            "/bundle.hbc".to_string()
-        };
         let payload = serde_json::to_vec(&json!({
             "ok": true,
-            "defaultBundle": active_rel.clone().unwrap_or_else(|| "/bundle.hbc".to_string()),
-            "defaultHbcUrl": (!SPIDERMONKEY).then_some(default_url),
+            "defaultBundle": active_rel.unwrap_or_else(|| "/dist/settings-solid.debug.js".to_string()),
             "bundles": entries,
         }))
         .unwrap();
@@ -1662,7 +1343,6 @@ async fn handle_web_conn(
             "readOnly": true,
             "engine": WORKER_ENGINE,
             "crossOriginIsolated": true,
-            "hermesDebugAvailable": hermes_debug_available,
             "telemetryCount": telemetry_count,
             "generationId": gen_str,
             "sceneRevision": scene.revision(),
@@ -1694,7 +1374,6 @@ async fn handle_web_conn(
             serde_json::to_vec(&json!({
                 "ok": true,
                 "engine": WORKER_ENGINE,
-                "hermesDebugAvailable": hermes_debug_available,
                 "telemetryCount": g.telemetry_count,
                 "frameSeq": g.frame_seq,
                 "sceneRevision": g.scene.revision(),
@@ -1795,20 +1474,11 @@ async fn main() {
     });
     fs::create_dir_all(&data_dir).expect("create web bridge data dir");
 
-    let hermes_wasm_dir = if args.hermes_wasm_dir.is_absolute() {
-        args.hermes_wasm_dir.clone()
-    } else {
-        args.web_root.join(&args.hermes_wasm_dir)
-    };
-    let hermes_debug_available = !SPIDERMONKEY &&
-        hermes_wasm_dir.join("hermes.wasm").is_file() && hermes_wasm_dir.join("hermes.js").is_file();
-
     let store = Arc::new(
         SqliteEvidenceStore::open(data_dir.join("evidence.sqlite"), data_dir.join("artifacts"))
             .expect("open SqliteEvidenceStore"),
     );
     let grants_path = data_dir.join("grants.json");
-    #[cfg(feature = "spidermonkey")]
     let grants_path = installed.as_ref().map(|s|s.grants_path()).unwrap_or(grants_path);
     let perms = Arc::new(
         DynamicPermissionEngine::new(Some(grants_path), Some(store.clone()))
@@ -1827,15 +1497,11 @@ async fn main() {
     let echo_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind echo server");
     let echo_addr = echo_listener.local_addr().unwrap();
 
-    let build_profile = if SPIDERMONKEY {
+    let build_profile = {
         let path = args.bundle.to_string_lossy();
         if path.ends_with(".debug.js") { "web-wasi-debug" }
         else if path.ends_with(".dev.js") { "web-wasi-dev" }
         else { "web-wasi-release" }
-    } else if hermes_debug_available {
-        "web-wasm32-debug"
-    } else {
-        "web-wasm32-missing"
     };
     let session = SessionState::new(
         "cavetto-web-preview",
@@ -1857,7 +1523,6 @@ async fn main() {
         framework: args.framework.clone(),
         session_id: session_id.clone(),
         process_id,
-        hermes_debug_available,
     });
 
     let rt_core = DevRuntimeCore::new(
@@ -1902,13 +1567,10 @@ async fn main() {
             "echo_redirect_url": format!("http://{}/echo/redirect-private", echo_addr),
             "coop_coep": coop_coep,
             "engine": WORKER_ENGINE,
-            "hermes_wasm_dir": (!SPIDERMONKEY).then_some(&hermes_wasm_dir),
-            "hermes_debug_available": hermes_debug_available,
             "pid": std::process::id(),
         })
     );
 
-    #[cfg(feature = "spidermonkey")]
     let feed = args.feed.as_deref().map(cavetto_foundation::web_feed)
         .transpose().expect("load the requested local RSS or Atom file").map(Arc::new);
     let web_root = args.web_root.clone();
@@ -1921,7 +1583,6 @@ async fn main() {
             if let Ok((stream, _)) = web_listener.accept().await {
                 let wr = web_root.clone();
                 let bp = bundle_path.clone();
-                let hd = hermes_wasm_dir.clone();
                 let sh = shared_web.clone();
                 let cn = notify_web.clone();
                 let rt = rt_web.clone();
@@ -1929,10 +1590,8 @@ async fn main() {
                     stream,
                     wr,
                     bp,
-                    #[cfg(feature = "spidermonkey")] feed.clone(),
-                    #[cfg(feature = "spidermonkey")] installed.clone(),
-                    hd,
-                    hermes_debug_available,
+                    feed.clone(),
+                    installed.clone(),
                     sh,
                     cn,
                     rt,

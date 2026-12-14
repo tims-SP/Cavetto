@@ -193,9 +193,8 @@ def run_framework(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--engine", choices=["hermes", "spidermonkey"], default="spidermonkey")
-    ap.add_argument("--framework", choices=["solid", "uikit", "foundation"],
-                    help="Defaults to Foundation for SpiderMonkey and Solid for the Hermes suite")
+    ap.add_argument("--framework", choices=["solid", "uikit", "foundation"], default=None,
+                    help="Defaults to Foundation unless --all is passed")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--ios-system", action="store_true", help="Use a new disposable iPhone and test background/resume")
     ap.add_argument("--profile", default="release", choices=["debug", "release"])
@@ -207,11 +206,11 @@ def main() -> int:
     ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
     if args.framework is None:
-        args.framework = "foundation" if args.engine == "spidermonkey" and not args.all else "solid"
+        args.framework = "solid" if args.all else "foundation"
     if args.ios_system and args.framework != "foundation":
         ap.error("--ios-system requires --framework foundation")
-    if args.framework == "foundation" and (args.engine != "spidermonkey" or args.all or args.tls):
-        ap.error("Use --framework foundation with --engine spidermonkey on a fresh test simulator, without --all or --tls")
+    if args.framework == "foundation" and (args.all or args.tls):
+        ap.error("Use --framework foundation on a fresh test simulator, without --all or --tls")
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -220,7 +219,7 @@ def main() -> int:
     cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
 
     bundle_env = subprocess.check_output(
-        [sys.executable, "tools/build_mobile_hbc.py", "--out-dir", "target/dev-hbc", "--engine", args.engine],
+        [sys.executable, "tools/build_mobile_bundles.py", "--out-dir", "target/dev-sm-bundles"],
         text=True,
     )
     build_env = os.environ.copy()

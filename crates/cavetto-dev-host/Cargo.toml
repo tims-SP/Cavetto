@@ -6,8 +6,6 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = ["spidermonkey"]
-hermes = ["dep:cavetto-hermes-bridge"]
-scope-debug = ["hermes", "cavetto-hermes-bridge/scope-debug"]
 spidermonkey = ["dep:cavetto-install", "dep:cavetto-spidermonkey", "dep:cavetto-foundation"]
 
 [dependencies]
@@ -19,7 +17,6 @@ cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }
 cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }
-cavetto-hermes-bridge = { path = "../cavetto-hermes-bridge", optional = true }
 cavetto-foundation = { package = "cavetto-foundation-host", path = "../cavetto-foundation", optional = true }
 cavetto-spidermonkey = { path = "../cavetto-spidermonkey", features = ["devtools"], optional = true }
 cavetto-motion = { path = "../cavetto-motion" }

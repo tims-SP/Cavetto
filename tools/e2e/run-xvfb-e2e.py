@@ -221,7 +221,7 @@ def run_single(
                 paused = run_cli(cli_bin, endpoint, token, epoch, "debug", "pause")
                 pause_id = paused["data"]["pause"]["pause_id"]
                 assert len(paused["data"]["pause"]["frames"]) >= 1
-                bp_file = paused["data"]["pause"]["frames"][0].get("fileName") or "<cavetto-hbc>"
+                bp_file = paused["data"]["pause"]["frames"][0].get("fileName") or "<cavetto-bundle>"
                 assert run_cli(cli_bin, endpoint, token, epoch, "debug", "stack", pause_id)["ok"]
                 assert run_cli(cli_bin, endpoint, token, epoch, "debug", "step-over", pause_id)["ok"]
                 assert run_cli(cli_bin, endpoint, token, epoch, "debug", "continue", pause_id)["ok"]

@@ -6,7 +6,6 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let dest = out_dir.join("mobile_bundles.rs");
 
-    #[cfg(feature = "spidermonkey")]
     let keys = [
         ("SOLID_JS", "CAVETTO_DEV_SOLID_JS"),
         ("FEED_XML", "CAVETTO_DEV_FEED_XML"),
@@ -21,11 +20,6 @@ fn main() {
         ("SOLID_MANIFEST", "CAVETTO_DEV_SOLID_MANIFEST"),
         ("UIKIT_JS", "CAVETTO_DEV_UIKIT_JS"),
         ("UIKIT_MANIFEST", "CAVETTO_DEV_UIKIT_MANIFEST"),
-    ];
-    #[cfg(not(feature = "spidermonkey"))]
-    let keys = [
-        ("SOLID_HBC", "CAVETTO_DEV_SOLID_HBC"),
-        ("UIKIT_HBC", "CAVETTO_DEV_UIKIT_HBC"),
     ];
 
     let mut code = String::new();

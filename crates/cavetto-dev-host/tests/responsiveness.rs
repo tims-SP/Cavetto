@@ -1,33 +1,16 @@
 //! Local development VM + GPUI platform test window. No display timing claims.
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
-#[cfg(not(feature = "spidermonkey"))]
-use cavetto_dev_host::{compile_bundle_to_hbc, LiveBridge};
-#[cfg(feature = "spidermonkey")]
 use cavetto_dev_host::{start_dev_host, BundleSource, RuntimeBundle};
 use cavetto_dev_host::{JsCmd, JsQueue, SharedHostState};
 use cavetto_gpui_host_renderer::HeadlessTestWindow;
-#[cfg(feature = "spidermonkey")]
 use cavetto_scene_mutation::ui_backend::NullUiBackend;
 use parking_lot::{Condvar, Mutex};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(not(feature = "spidermonkey"))]
-type Bundle = Vec<u8>;
-#[cfg(feature = "spidermonkey")]
 type Bundle = RuntimeBundle;
 
-#[cfg(not(feature = "spidermonkey"))]
-fn compile(source: &str) -> Bundle {
-    let path = std::env::temp_dir().join(format!("cavetto-ir-{}.js", uuid::Uuid::new_v4()));
-    std::fs::write(&path, source).unwrap();
-    let bundle = compile_bundle_to_hbc(&path, "release");
-    std::fs::remove_file(path).unwrap();
-    bundle.unwrap()
-}
-
-#[cfg(feature = "spidermonkey")]
 fn manifest(source: &str) -> String {
     use sha2::{Digest, Sha256};
     serde_json::json!({
@@ -37,7 +20,6 @@ fn manifest(source: &str) -> String {
     .to_string()
 }
 
-#[cfg(feature = "spidermonkey")]
 fn compile(source: &str) -> Bundle {
     RuntimeBundle::App(
         cavetto_spidermonkey::Bundle::from_trusted_manifest(&manifest(source), source.into()).unwrap(),
@@ -72,24 +54,8 @@ type Worker = (
     Option<cavetto_dev_host::HostLifetime>,
 );
 
-#[cfg(not(feature = "spidermonkey"))]
-fn worker() -> Worker {
-    let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
-    let (wake, rx) = async_channel::bounded(1);
-    let tx = LiveBridge::spawn_js_worker(
-        compile(SOURCE),
-        false,
-        shared.clone(),
-        wake,
-        Arc::new(Mutex::new(None)),
-    )
-    .unwrap();
-    (shared, tx, rx, None)
-}
-
 // SpiderMonkey initializes once per process. A child also lets the parent
 // reclaim the running Host's data, ready descriptor and listener on all exits.
-#[cfg(feature = "spidermonkey")]
 fn isolated(test: &str) -> bool {
     if std::env::var_os("CAVETTO_IR_CHILD_ROOT").is_some() {
         return false;
@@ -110,7 +76,6 @@ fn isolated(test: &str) -> bool {
     true
 }
 
-#[cfg(feature = "spidermonkey")]
 fn worker() -> Worker {
     let root = std::path::PathBuf::from(std::env::var_os("CAVETTO_IR_CHILD_ROOT").unwrap());
     let path = root.join("app.js");
@@ -136,18 +101,15 @@ fn worker() -> Worker {
 
 fn reload(tx: &JsQueue, bundle: Bundle) -> Result<u64, String> {
     let (reply, result) = mpsc::channel();
-    #[cfg(feature = "spidermonkey")]
     let (commit, prepared) = mpsc::sync_channel(0);
     tx.send(JsCmd::HotReload {
         bundle,
         new_gen: 2,
-        #[cfg(feature = "spidermonkey")]
-        commit,
+            commit,
         reply,
     })
     .unwrap();
     // A duplicate generation is rejected before requesting permission.
-    #[cfg(feature = "spidermonkey")]
     assert_ne!(
         prepared.recv_timeout(Duration::from_secs(3)),
         Err(mpsc::RecvTimeoutError::Timeout)
@@ -171,7 +133,6 @@ fn assert_rejects_old_input(tx: &JsQueue) {
 
 #[test]
 fn rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generations() {
-    #[cfg(feature = "spidermonkey")]
     if isolated("rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generations") {
         return;
     }
@@ -217,7 +178,6 @@ fn rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generation
 #[test]
 #[ignore = "timed JS and GPUI overlap probe, run explicitly on a local desktop"]
 fn input_and_scroll_during_real_js_stalls() {
-    #[cfg(feature = "spidermonkey")]
     if isolated("input_and_scroll_during_real_js_stalls") {
         return;
     }
@@ -278,231 +238,4 @@ fn input_and_scroll_during_real_js_stalls() {
     assert_eq!(shared.0.lock().painted_generation, 2);
     assert_eq!(shared.0.lock().stale_dispatches, 1);
     assert_eq!(window.input_value(2), "");
-}
-
-// Only Hermes allows two independent Host owners in this process. SpiderMonkey
-// tests its inspector barrier in sm_host and peer isolation under one Runtime in
-// cavetto-spidermonkey/tests/runtime.rs.
-#[cfg(not(feature = "spidermonkey"))]
-#[test]
-fn separate_workers_publish_atomically_even_if_one_inspector_stalls() {
-    let source = compile(SOURCE);
-    let worker = || {
-        let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
-        let (wake, rx) = async_channel::bounded(1);
-        let inspector = Arc::new(Mutex::new(None));
-        let tx = LiveBridge::spawn_js_worker(
-            source.clone(),
-            false,
-            shared.clone(),
-            wake,
-            inspector.clone(),
-        )
-        .unwrap();
-        (shared, tx, rx, inspector)
-    };
-    let (a, tx_a, wake_a, inspector) = worker();
-    let (b, tx_b, wake_b, _) = worker();
-    let submit = |tx: &cavetto_dev_host::JsQueue, value: &str| {
-        let (reply, result) = mpsc::channel();
-        tx.send(JsCmd::EvalSource{
-            source:format!(r#"cavettoEmit(JSON.stringify([["attr",4,"label","{value}"],["attr",3,"label","{value}"]]));"ok""#),
-            source_url:"ir-publish.js".into(),
-            reply,
-        }).unwrap();
-        result
-    };
-    let read = |state: &SharedHostState| {
-        let node = state.scene.node(4).unwrap();
-        assert_eq!(
-            node.attrs["label"],
-            state.scene.node(3).unwrap().attrs["label"]
-        );
-        node.attrs["label"].as_str().unwrap().to_owned()
-    };
-    let inspector_guard = inspector.lock();
-    let old = a.0.lock().scene.clone();
-    let pending = submit(&tx_a, "held");
-    assert!(matches!(
-        pending.recv_timeout(Duration::from_millis(20)),
-        Err(mpsc::RecvTimeoutError::Timeout)
-    ));
-    submit(&tx_b, "peer")
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .unwrap();
-    assert_eq!(read(&b.0.lock()), "peer");
-    assert!(a
-        .0
-        .try_lock_for(Duration::from_millis(100))
-        .unwrap()
-        .scene
-        .same_snapshot(&old));
-    drop(inspector_guard);
-    pending
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .unwrap();
-    let mut replies = vec![];
-    for index in 0..64 {
-        for (tx, name) in [(&tx_a, "left"), (&tx_b, "right")] {
-            replies.push(submit(tx, &format!("{name}{index}")));
-        }
-    }
-    for result in replies {
-        result
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap()
-            .unwrap();
-        read(&a.0.lock());
-        read(&b.0.lock());
-    }
-    assert_eq!(wake_a.len(), 1);
-    assert_eq!(wake_b.len(), 1);
-    assert_eq!(old.node(4).unwrap().attrs["label"], "committed");
-    assert_eq!(read(&a.0.lock()), "left63");
-    assert_eq!(read(&b.0.lock()), "right63");
-    assert_eq!(a.0.lock().scene.revision(), old.revision() + 65);
-}
-
-// SpiderMonkey's bootstrap exposes Promise jobs. Its backlog regression
-// exercises a checkpoint and nested jobs in sm_host.
-#[cfg(not(feature = "spidermonkey"))]
-#[test]
-fn ready_timer_progresses_before_a_backlog_drains() {
-    let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
-    let (wake, _rx) = async_channel::bounded(1);
-    let inspector = Arc::new(Mutex::new(None));
-    let tx = LiveBridge::spawn_js_worker(compile(SOURCE), false, shared, wake, inspector.clone())
-        .unwrap();
-    let eval = |source: &str| {
-        let (reply, result) = mpsc::channel();
-        tx.send(JsCmd::EvalSource {
-            source: source.into(),
-            source_url: "ir-turn.js".into(),
-            reply,
-        })
-        .unwrap();
-        result
-    };
-    // Pre-queue all followers before the VM can complete the first turn.
-    let guard = inspector.lock();
-    let first = eval(
-        r#"
-        globalThis.fired = 0;
-        setTimeout(function() { globalThis.fired += 1; }, 5);
-        "scheduled"
-    "#,
-    );
-    let controls = (0..16)
-        .map(|_| eval("JSON.stringify(globalThis.fired)"))
-        .collect::<Vec<_>>();
-    // Let the first turn reach the blocked inspector. The timer becomes
-    // eligible after eval_source's own immediate drain and before control #1.
-    let start = Instant::now();
-    while tx.telemetry()["pending"] != 16 {
-        assert!(start.elapsed() < Duration::from_secs(3));
-        std::thread::yield_now();
-    }
-    std::thread::sleep(Duration::from_millis(25));
-    drop(guard);
-    first.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
-    for control in controls {
-        assert_eq!(
-            control
-                .recv_timeout(Duration::from_secs(3))
-                .unwrap()
-                .unwrap(),
-            "1"
-        );
-    }
-}
-
-// SpiderMonkey refuses events without a live Scene listener and retires a VM
-// after a throwing handler. Its drag, failure and recovery test is in sm_host.
-#[cfg(not(feature = "spidermonkey"))]
-#[test]
-fn stalled_worker_delivers_start_latest_move_and_release_then_reports_js_error() {
-    use cavetto_scene_mutation::Scene;
-    use serde_json::json;
-    let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
-    let (wake, _rx) = async_channel::bounded(1);
-    let inspector = Arc::new(Mutex::new(None));
-    let initial = compile(
-        r#"
-        globalThis.received = [];
-        globalThis.__cavettoDispatchEvent = function(chain) {
-            var event = chain[0].value;
-            if (event.phase === 'cancel') throw new Error('IR dispatch failed');
-            globalThis.received.push([event.phase,event.position[0]]);
-        };
-        "ready"
-    "#,
-    );
-    let tx = LiveBridge::spawn_js_worker(initial, false, shared.clone(), wake, inspector.clone())
-        .unwrap();
-    let mut scene = Scene::default();
-    scene
-        .apply_batch(&[
-            json!(["create", 1, "fragment", "", ""]),
-            json!(["create", 2, "element", "box", ""]),
-            json!(["event", 2, "drag", true]),
-            json!(["insert", 1, 2, null]),
-        ])
-        .unwrap();
-    let mut event_seq = 0u64;
-    let start_t = Instant::now();
-    let mut submit = |phase: &str, position: u64, reply| {
-        let events = cavetto_scene_mutation::ui_backend::build_dispatch_chain(
-            &scene,
-            2,
-            "drag",
-            "test",
-            None,
-            None,
-            None,
-            Some(json!({"phase":phase,"position":[position,0]})),
-            None,
-            0,
-            &mut event_seq,
-            None,
-            true,
-            start_t.elapsed().as_nanos() as u64,
-        );
-        tx.send(JsCmd::DispatchEvents {
-            generation: 1,
-            events,
-            reply,
-        })
-        .unwrap()
-    };
-    let guard = inspector.lock();
-    submit("start", 0, None);
-    for position in 1..=4_096 {
-        submit("move", position, None);
-    }
-    submit("end", 4_097, None);
-    let (reply, result) = mpsc::channel();
-    submit("cancel", 4_098, Some(reply));
-    assert_eq!(tx.telemetry()["coalesced_observations"], 4_095);
-    assert!(tx.telemetry()["peak"].as_u64().unwrap() <= 4);
-    drop(guard);
-    let error = result
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .unwrap_err();
-    assert!(error.contains("IR dispatch failed"), "{error}");
-    assert_eq!(shared.0.lock().failed_dispatches, 1);
-    let (reply, result) = mpsc::channel();
-    tx.send(JsCmd::EvalSource {
-        source: "JSON.stringify(globalThis.received)".into(),
-        source_url: "inspect.js".into(),
-        reply,
-    })
-    .unwrap();
-    let events = result
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .unwrap();
-    assert_eq!(events, r#"[["start",0],["move",4096],["end",4097]]"#);
 }

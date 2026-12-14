@@ -78,7 +78,7 @@ sequenceDiagram
   end
 ```
 
-- **线程边界**见 [RootHostView 与 LiveBridge](../crates/cavetto-dev-host/src/lib.rs)、[SpiderMonkey Host](../crates/cavetto-dev-host/src/sm_host.rs) 和 [原生实例](../crates/cavetto-spidermonkey/src/native.rs)。Host 检查代次后经 Core 或 Workspace 分发；[引擎执行循环](../crates/cavetto-spidermonkey/src/spidermonkey.rs) 调用 `__cavettoDispatchEvent`、运行 Promise jobs 与 `__cavettoCheckpoint`。监听器闭包留在 JS。Foundation 的多应用协调见第 08 节。保留的 Hermes 路径通过 [JSI 分发](../crates/cavetto-hermes-bridge/src/hermes_shim.cc) 与 `__cavettoTick` 执行。
+- **线程边界**见 [RootHostView 与 LiveBridge](../crates/cavetto-dev-host/src/lib.rs)、[SpiderMonkey Host](../crates/cavetto-dev-host/src/sm_host.rs) 和 [原生实例](../crates/cavetto-spidermonkey/src/native.rs)。Host 检查代次后经 Core 或 Workspace 分发；[引擎执行循环](../crates/cavetto-spidermonkey/src/spidermonkey.rs) 调用 `__cavettoDispatchEvent`、运行 Promise jobs 与 `__cavettoCheckpoint`。监听器闭包留在 JS。Foundation 的多应用协调见第 08 节（Hermes 路径已在 SM7 移除）。
 - **事务边界**见 [flush 与 dispatchHostEvent](../shared/scene.js)、[SpiderMonkey 执行循环](../crates/cavetto-spidermonkey/src/spidermonkey.rs) 和 [Scene::apply_mutations](../crates/cavetto-scene-mutation/src/lib.rs)。一次提交只覆盖当前批次。批次失败时保留原 Scene，已发生的 JS 业务副作用不会自动回滚。
 - **取证边界**要区分已分发、已提交和已绘制。需要几何或截图时核对 generation、revision 和帧标识。直接调用 JS 监听器无法验证窗口命中、焦点或 IME。参见 [Host 契约](FRAMEWORK_HOST_CONTRACT.md)。
 
@@ -136,9 +136,9 @@ flowchart TB
 ```
 
 - **开发版**使用 [Babel 与 esbuild](../tools/build.mjs) 生成源码包。原生由 [SpiderMonkey 宿主](../crates/cavetto-dev-host/src/sm_host.rs) 加载，Web 由[应用协调器](../platforms/web/cavetto-foundation.js) 分别管理四个 [Worker](../platforms/web/cavetto-spidermonkey-worker.js)。
-- **Hermes 分发基线**使用 [HBC 编译器](../crates/cavetto-hermes-bridge/src/bin/compile-hbc.rs) 和[引擎矩阵](../tools/matrix_spec.json)。原生 Full Hermes 默认使用项目托管的归档和分目标校验值。旧 `release_tag` 用于缓存。Windows ARM64 和 Android armeabi-v7a 仍缺已验证的 Full Hermes 目标。
+- **工具链分发基线**使用[引擎矩阵](../tools/matrix_spec.json)与[移动包构建器](../tools/build_mobile_bundles.py)。SpiderMonkey 原生与 WASI 构件由平台构建准备流水线校验后使用；Windows ARM64 与 Android armeabi-v7a 仍标记为 unsupported（Hermes/HBC 已在 SM7 退役）。
 - **原生**的 [Android](../crates/cavetto-dev-host-android/src/lib.rs) 和 [iOS](../crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs) 复用开发宿主。[Android 后端](../crates/cavetto-gpui-android-backend/) 适配平台，通用语义留在 [共享渲染器](../crates/cavetto-gpui-host-renderer/src/renderer.rs)。
-- **Web** 的 [SpiderMonkey 协调器](../platforms/web/cavetto-spidermonkey.js) 或 [Hermes Worker](../platforms/web/cavetto-hermes-worker.js) 与[浏览器桥](../platforms/web/cavetto-web-runtime.js)交换批次和事件。[Web Host](../crates/cavetto-gpui-web-host/src/lib.rs) 执行提交及绘制。开发调试另经 [WebProxyHostDriver](../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs)，它不承担浏览器绘制。
+- **Web** 的 [SpiderMonkey 协调器](../platforms/web/cavetto-spidermonkey.js) 与[浏览器桥](../platforms/web/cavetto-web-runtime.js)通过 WASI Worker 交换批次和事件。[Web Host](../crates/cavetto-gpui-web-host/src/lib.rs) 执行提交及绘制。开发调试另经 [WebProxyHostDriver](../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs)，它不承担浏览器绘制。
 
 ## 04 平台能力与授权
 

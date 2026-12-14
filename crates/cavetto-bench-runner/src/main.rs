@@ -14,9 +14,9 @@ use std::time::Instant;
 #[derive(Parser)]
 #[command(name = "cavetto-bench-runner")]
 struct Args {
-    /// Optional external .hbc override path (defaults to compile-time embedded single framework HBC)
-    #[arg(long)]
-    hbc: Option<PathBuf>,
+    /// Optional external JS bundle override path (defaults to compile-time embedded single framework bundle)
+    #[arg(long, alias = "hbc")]
+    bundle: Option<PathBuf>,
     /// Output JSON path
     #[arg(long)]
     out: Option<PathBuf>,
@@ -61,7 +61,7 @@ fn main() {
 
     let session = start_bench_session(
         process_start,
-        args.hbc,
+        args.bundle,
         args.out,
         hold_ms,
         backend_label(),

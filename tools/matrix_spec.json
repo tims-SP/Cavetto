@@ -1,88 +1,6 @@
 {
   "schema": "cavetto-runtime-matrix-spec/v1",
-  "hermes_engine": {
-    "upstream_repo": "https://github.com/facebook/hermes.git",
-    "source_commit": "d412d3bd851278712c20cca25d094e32641a0465",
-    "source_ref": "hermes-v260318099.0.4",
-    "source_version": "260318099.0.4",
-    "bytecode_version": 99,
-    "vm_mode": "full",
-    "android_ndk_version": "30.0.16248370",
-    "emscripten_sdk_version": "3.1.74",
-    "icu": {
-      "upstream_repo": "https://github.com/unicode-org/icu",
-      "source_commit": "2d029329c82c7792b985024b2bdab5fc7278fbc8",
-      "source_version": "74.2",
-      "data_tier": "trimmed"
-    },
-    "prebuilt_release": {
-      "release_tag": "hermes-vanilla-d412d3bd8512-v7",
-      "release_base_url": "https://github.com/tims-SP/Cavetto/releases/download/hermes-d412d3bd8512-cavetto-v1",
-      "cavetto_release_base_url": "https://github.com/tims-SP/Cavetto/releases/download/hermes-d412d3bd8512-cavetto-v1",
-      "targets": {
-        "x86_64-unknown-linux-gnu": {
-          "archive": "hermes-vanilla-x86_64-unknown-linux-gnu.tar.gz",
-          "sha256": "e954b2559b8546b5e3889707c40001818198b5742b96381b07ad2851b5370c6e",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "x86_64-unknown-linux-gnu"
-        },
-        "aarch64-unknown-linux-gnu": {
-          "archive": "hermes-vanilla-aarch64-unknown-linux-gnu.tar.gz",
-          "sha256": "dfb71ac47c60c9280509219825e2744804924663ea667199dd1a9d5272287466",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "aarch64-unknown-linux-gnu"
-        },
-        "x86_64-apple-darwin": {
-          "archive": "hermes-vanilla-x86_64-apple-darwin.tar.gz",
-          "sha256": "0194c14de6fed5151d8aacea40a792d2568de5a12b0eab1e3027569f31d17a70",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "x86_64-apple-darwin"
-        },
-        "aarch64-apple-darwin": {
-          "archive": "hermes-vanilla-aarch64-apple-darwin.tar.gz",
-          "sha256": "a834f85f4f4d1b86b49865e91092d5fb4a7e89338dd923cbac6a5c22da81f57a",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "aarch64-apple-darwin"
-        },
-        "aarch64-apple-ios": {
-          "archive": "hermes-vanilla-aarch64-apple-ios.tar.gz",
-          "sha256": "f9a04904d7087485a550cc9bbd4814d383a7005aada38f14c49307eb4b53adeb",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "aarch64-apple-ios"
-        },
-        "aarch64-apple-ios-sim": {
-          "archive": "hermes-vanilla-universal-apple-ios-simulator.tar.gz",
-          "sha256": "a686c52257f7bf5fefa9725bbe76da8c2abc9b9ac808270c4202e108b6cffc35",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "universal-apple-ios-simulator"
-        },
-        "x86_64-apple-ios": {
-          "archive": "hermes-vanilla-universal-apple-ios-simulator.tar.gz",
-          "sha256": "a686c52257f7bf5fefa9725bbe76da8c2abc9b9ac808270c4202e108b6cffc35",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "universal-apple-ios-simulator"
-        },
-        "x86_64-pc-windows-msvc": {
-          "archive": "hermes-vanilla-x86_64-pc-windows-msvc.tar.gz",
-          "sha256": "961a9e860ca75b15d3859c88b1604a396d4a0400d97a7306be8f1764f66c6675",
-          "vm_archive": "lib/hermesvm_a.lib",
-          "receipt_target": "x86_64-pc-windows-msvc"
-        },
-        "aarch64-linux-android": {
-          "archive": "hermes-vanilla-aarch64-linux-android.tar.gz",
-          "sha256": "f143b3c6ceea38f9895d11b840241cccfac82d42dc41402b514a9f235fc0f8c9",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "aarch64-linux-android"
-        },
-        "x86_64-linux-android": {
-          "archive": "hermes-vanilla-x86_64-linux-android.tar.gz",
-          "sha256": "caafd640029e26aeab569f5726f58746a0084454ffea1754c895493b45f495d9",
-          "vm_archive": "lib/libhermesvm_a.a",
-          "receipt_target": "x86_64-linux-android"
-        }
-      }
-    }
-  },
+  "android_ndk_version": "30.0.16248370",
   "targets": [
     {
       "id": "linux-x86_64",
@@ -128,7 +46,7 @@
       "gpui_backend": "zed-v1.30.2-gpui_windows",
       "backend_tier": "official-zed-v1.30.2",
       "support_status": "unsupported",
-      "unsupported_reason": "cavetto-hermes-sys does not declare or publish a verified aarch64-pc-windows-msvc Full Hermes VM target"
+      "unsupported_reason": "No prebuilt or CI-verified SpiderMonkey target is declared for aarch64-pc-windows-msvc"
     },
     {
       "id": "macos-arm64",
@@ -222,7 +140,7 @@
       "gpui_backend": "gpui-mobile-gpui-pre-0.3.6-android-gles-only",
       "backend_tier": "independent-community-backend",
       "support_status": "unsupported",
-      "unsupported_reason": "cavetto-hermes-sys does not declare or publish a verified armv7-linux-androideabi Full Hermes VM target"
+      "unsupported_reason": "No prebuilt or CI-verified SpiderMonkey target is declared for armv7-linux-androideabi"
     },
     {
       "id": "web-wasm32",
@@ -232,7 +150,7 @@
       "gpui_backend": "zed-v1.30.2-gpui_web",
       "backend_tier": "official-zed-v1.30.2",
       "support_status": "supported_build_package_run",
-      "package_format": "wasm+js+hbc-bundle",
+      "package_format": "wasm+js-bundle",
       "package_variant": "web-wasm-release",
       "execution_env": "github-hosted-ubuntu-24.04-chromium-swiftshader"
     }

@@ -85,20 +85,7 @@ jobs:
             libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool \
             imagemagick python3-pil curl
-      - uses: actions/cache@v4
-        id: hermes-wasm-debug-cache
-        with:
-          path: target/hermes-wasm-debug
-          key: cavetto-hermes-wasm-debug-d412d3bd-${{ hashFiles('platforms/web/hermes-wasm/**', 'tools/bench/build_hermes_wasm.py', 'tools/matrix_spec.json') }}
-      - name: Build pinned debugger-enabled Hermes Emscripten WASM
-        if: steps.hermes-wasm-debug-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          python3 tools/bench/build_hermes_wasm.py \
-            --enable-debugger \
-            --build-root target/hermes-wasm-debug-build \
-            --out-dir target/hermes-wasm-debug
-      - name: L1-L3 Build Solid 2.0, run TS/Rust/Python contracts & Solid Hermes spike
+      - name: Build & verify SpiderMonkey WASI Worker + JS bundles + Rust/TS/Python contracts (Linux release)
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -112,13 +99,15 @@ jobs:
           python3 tools/prepare_gpui_source.py --fetch --profile android
           python3 -m unittest discover -s tools/tests -v
           cargo test --workspace
-          cargo test -p cavetto-dev-host --no-default-features --features hermes --lib --test responsiveness
-          cargo build --manifest-path crates/cavetto-hermes-bridge/Cargo.toml --bin compile-hbc
+          cargo test -p cavetto-dev-host --lib --test responsiveness
           cargo check -p cavetto-scene-mutation --target wasm32-unknown-unknown
           cargo check -p cavetto-gpui-host-renderer --target wasm32-unknown-unknown
-          cargo build -p cavetto-dev-cli -p cavetto-dev-host --no-default-features --features cavetto-dev-host/hermes --release
+          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
+          cargo build -p cavetto-dev-host --bin cavetto-web-bridge --release
           cargo build -p cavetto-gpui-web-host --target wasm32-unknown-unknown --release
           wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
+          bash tools/build-core-web.sh
+          test -s pkg/cavetto_spidermonkey.wasm
       - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
         run: |
           set -euo pipefail
@@ -210,10 +199,10 @@ jobs:
           npm run test:protocol
           npm run test:ts
           python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
-          cargo build -p cavetto-dev-cli -p cavetto-dev-host --no-default-features --features cavetto-dev-host/hermes --release
+          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
           # The native workspace file manager depends on Linux openat2.
           cargo test --workspace --exclude cavetto-desktop
-          cargo test -p cavetto-dev-host --no-default-features --features hermes --lib --test responsiveness
+          cargo test -p cavetto-dev-host --lib --test responsiveness
           cargo check -p cavetto-scene-mutation --target aarch64-apple-ios-sim
           cargo check -p cavetto-gpui-host-renderer --target aarch64-apple-ios-sim
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev
@@ -222,7 +211,7 @@ jobs:
           python3 -m venv "$ios_venv"
           "$ios_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           mkdir -p deliverables/macos-stage/dist
-          "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --engine hermes --all --tls --profile release --build-device-ipa deliverables/CavettoDevHostIos-arm64-release.ipa --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
+          "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --profile release --build-device-ipa deliverables/CavettoDevHostIos-arm64-release.ipa --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
           cp target/release/cavetto-dev-host target/release/cavetto-dev deliverables/macos-stage/
           cp dist/*.js deliverables/macos-stage/dist/
           cat > deliverables/macos-stage/run-interactive.command <<'SH'
@@ -281,10 +270,10 @@ jobs:
           npm run test:protocol
           npm run test:ts
           python3 tools/prepare_gpui_source.py --fetch --profile base
-          cargo build -p cavetto-dev-cli -p cavetto-dev-host --no-default-features --features cavetto-dev-host/hermes --release
+          cargo build -p cavetto-dev-cli -p cavetto-dev-host --release
           # The native workspace file manager depends on Linux openat2.
           cargo test --workspace --exclude cavetto-desktop
-          cargo test -p cavetto-dev-host --no-default-features --features hermes --lib --test responsiveness
+          cargo test -p cavetto-dev-host --lib --test responsiveness
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host.exe --cli-bin target/release/cavetto-dev.exe
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
           mkdir -p deliverables/interactive-windows-amd64/dist
@@ -388,10 +377,10 @@ jobs:
           node tools/build.mjs --all --profile=debug
           python3 tools/prepare_gpui_source.py --fetch --profile android
           cargo build -p cavetto-dev-cli --release
-          python3 tools/build_mobile_hbc.py --engine hermes --out-dir target/dev-hbc --github-env
+          python3 tools/build_mobile_bundles.py --out-dir target/dev-sm-bundles --github-env
 
           mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite deliverables/android-interactive
-          "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --engine hermes --abi x86_64 --package-abis arm64-v8a,x86_64 --profile release --build-only
+          "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --abi x86_64 --package-abis arm64-v8a,x86_64 --profile release --build-only
           cp platforms/mobile/cavetto-dev-host/app/build/outputs/apk/release/app-release.apk \
             deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk
 
@@ -421,7 +410,7 @@ jobs:
           adb shell settings put secure anr_show_background 0 || true
           adb shell input keyevent 82 || true
 
-          "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --engine hermes --all --abi x86_64 --profile release \
+          "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
             --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
             --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite || {
               echo "Preserving attempt-1 Android failure evidence before recovery retry..."
@@ -454,7 +443,7 @@ jobs:
               adb shell settings put global hide_error_dialogs 1 || true
               adb shell settings put secure anr_show_background 0 || true
               adb shell input keyevent 82 || true
-              "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --engine hermes --all --abi x86_64 --profile release \
+              "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release \
                 --apk deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk \
                 --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
             }
