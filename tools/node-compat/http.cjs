@@ -1,5 +1,5 @@
-// HTTP/1.1 client semantics on the existing scoped TCP/TLS provider. No
-// additional host authority, HTTP listener, redirect policy or proxy bypass.
+// HTTP/1.1 client semantics on the scoped TCP/TLS provider. The
+// separate native listener uses Hyper; no redirect policy or proxy bypass.
 const {Writable}=require('stream'),{EventEmitter}=require('events'),{Buffer}=require('buffer');
 const {HTTPParser}=require('http-parser-js');
 const {IncomingMessage:UpstreamIncomingMessage}=require('./vendor/gjsify-http/incoming-message.ts');
@@ -102,4 +102,5 @@ class ClientRequest extends OutgoingMessage {
 function requestFor(protocol,input,o,cb){if(typeof input==='function'){cb=input;input={}}if(typeof o==='function'){cb=o;o={}}return new ClientRequest(parseOptions(input,o,protocol),cb)}
 const request=(input,o,cb)=>requestFor('http:',input,o,cb);
 function get(...args){const r=request(...args);r.end();return r}
-module.exports={request,get,requestFor,Agent,globalAgent,ClientRequest,OutgoingMessage,IncomingMessage,STATUS_CODES,METHODS,validateHeaderName,validateHeaderValue,createServer(){throw error('ENOTSUP','HTTP server provider not installed')}};
+module.exports={request,get,requestFor,Agent,globalAgent,ClientRequest,OutgoingMessage,IncomingMessage,STATUS_CODES,METHODS,validateHeaderName,validateHeaderValue};
+Object.assign(module.exports,require('./http-server.cjs')(module.exports));

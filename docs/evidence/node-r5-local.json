@@ -1,0 +1,2921 @@
+{
+  "scope": "Local Linux actual optimized release Cavetto Core; Node v24.24.0; no production GUI or Web TCP claim. CI pending for this commit.",
+  "baseline_kernel": {
+    "ListenOverflows_increment": 1585,
+    "ListenDrops_increment": 1585,
+    "note": "Observed before/after unmodified four-group HTTP/WS comparison on local Linux; system-wide in the isolated test environment."
+  },
+  "before": [
+    {
+      "protocol": "http",
+      "framework": "express",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 400.076493,
+            "qps": 2499.5220101571927,
+            "p50": 263.33058800000003,
+            "p99": 321.44661,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 141.44900999999993,
+            "qps": 7069.685394051188,
+            "p50": 77.90762399999994,
+            "p99": 94.020534,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "express",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 1258.574666,
+            "qps": 794.5496020337025,
+            "p50": 256.153596,
+            "p99": 1177.727662,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 158.73962099999994,
+            "qps": 6299.624464896514,
+            "p50": 103.75957100000005,
+            "p99": 120.90572899999984,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "before": {
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "queued_bytes": 0,
+        "waits": 79,
+        "write_copy": 131356
+      },
+      "native": {
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "queued_bytes": 0,
+        "waits": 79,
+        "write_copy": 131356
+      },
+      "revoke_ms": 8.290155
+    },
+    {
+      "protocol": "http",
+      "framework": "koa",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 256.3151,
+            "qps": 3901.4478663176697,
+            "p50": 182.91428900000002,
+            "p99": 208.68413500000003,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 117.10870599999998,
+            "qps": 8539.074797735364,
+            "p50": 72.158074,
+            "p99": 77.05515300000002,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "koa",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 1173.0608280000001,
+            "qps": 852.4707126270181,
+            "p50": 173.60432,
+            "p99": 1134.206843,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 161.20436399999994,
+            "qps": 6203.306009755421,
+            "p50": 127.66559299999994,
+            "p99": 130.235412,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "before": {
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 123352,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "queued_bytes": 0,
+        "waits": 81,
+        "write_copy": 123352
+      },
+      "native": {
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 123352,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "queued_bytes": 0,
+        "waits": 81,
+        "write_copy": 123352
+      },
+      "revoke_ms": 9.180892
+    },
+    {
+      "protocol": "http",
+      "framework": "fastify",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 277.560472,
+            "qps": 3602.818487785249,
+            "p50": 203.11029000000002,
+            "p99": 234.358866,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 73.47382900000002,
+            "qps": 13610.288365398783,
+            "p50": 41.44386800000001,
+            "p99": 53.34797600000002,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "fastify",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 1169.943479,
+            "qps": 854.7421460519975,
+            "p50": 165.46687,
+            "p99": 1136.428423,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 170.81322,
+            "qps": 5854.347807505766,
+            "p50": 111.55839100000003,
+            "p99": 124.3804070000001,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "before": {
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "queued_bytes": 0,
+        "waits": 87,
+        "write_copy": 131356
+      },
+      "native": {
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "queued_bytes": 0,
+        "waits": 87,
+        "write_copy": 131356
+      },
+      "revoke_ms": 7.645557
+    },
+    {
+      "protocol": "http",
+      "framework": "ws",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 226.80891099999997,
+        "open_p99": 178.238842,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 58.531338000000005,
+            "qps": 17084.864863331844,
+            "p50": 32.32221300000003,
+            "p99": 41.37781899999999
+          },
+          {
+            "count": 1000,
+            "ms": 58.69686300000001,
+            "qps": 17036.68558914298,
+            "p50": 33.73725499999995,
+            "p99": 44.244778999999994
+          }
+        ],
+        "echo": 4096,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "ws",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 1225.6648969999999,
+        "open_p99": 1176.615005,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 111.27962300000013,
+            "qps": 8986.371206523578,
+            "p50": 56.10722499999997,
+            "p99": 61.17168700000002
+          },
+          {
+            "count": 1000,
+            "ms": 102.30859600000008,
+            "qps": 9774.349752585787,
+            "p50": 54.07696400000009,
+            "p99": 69.60013200000003
+          }
+        ],
+        "echo": 4096,
+        "revoked": true
+      },
+      "before": {
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 8208000,
+        "bytes_written": 8200000,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 9000,
+        "external_bytes": 8208000,
+        "external_capacity": 24576000,
+        "external_freed": 0,
+        "external_peak": 24576000,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1003,
+        "permission_handles": 1001,
+        "queued_bytes": 0,
+        "waits": 91,
+        "write_copy": 8200000
+      },
+      "native": {
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 8208000,
+        "bytes_written": 8200000,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 10000,
+        "external_bytes": 8208000,
+        "external_capacity": 24576000,
+        "external_freed": 0,
+        "external_peak": 24576000,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1003,
+        "permission_handles": 0,
+        "queued_bytes": 0,
+        "waits": 91,
+        "write_copy": 8200000
+      },
+      "revoke_ms": 7.069871
+    }
+  ],
+  "after": [
+    {
+      "protocol": "http",
+      "framework": "express",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 320.244051,
+            "qps": 3122.6185057220623,
+            "p50": 215.29355800000002,
+            "p99": 247.56269100000003,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 158.325463,
+            "qps": 6316.103430564419,
+            "p50": 82.28250299999996,
+            "p99": 133.89006400000005,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "express",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 355.165454,
+            "qps": 2815.589153555458,
+            "p50": 245.168421,
+            "p99": 304.025209,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 150.30825099999998,
+            "qps": 6652.994718167535,
+            "p50": 92.66093699999993,
+            "p99": 126.148368,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      },
+      "before": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6008,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "pump_calls": 16,
+        "pump_ns": 365980140,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 28,
+        "write_copy": 131356
+      },
+      "native": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 16,
+        "pump_ns": 365980140,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 28,
+        "write_copy": 131356
+      },
+      "post_close": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 17,
+        "pump_ns": 366466007,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 38,
+        "write_copy": 131356
+      },
+      "revoke_ms": 10.519076
+    },
+    {
+      "protocol": "http",
+      "framework": "koa",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 511.82834900000006,
+            "qps": 1953.78001619836,
+            "p50": 222.112052,
+            "p99": 418.475594,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 82.959878,
+            "qps": 12054.0196551398,
+            "p50": 45.31112399999995,
+            "p99": 61.44277699999998,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "koa",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 263.770542,
+            "qps": 3791.1739211575796,
+            "p50": 207.130331,
+            "p99": 218.66230800000002,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 107.00176600000003,
+            "qps": 9345.640145789741,
+            "p50": 75.28261100000003,
+            "p99": 81.53751899999997,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      },
+      "before": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 123352,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6008,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "pump_calls": 22,
+        "pump_ns": 191993990,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 34,
+        "write_copy": 123352
+      },
+      "native": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 123352,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 22,
+        "pump_ns": 191993990,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 34,
+        "write_copy": 123352
+      },
+      "post_close": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 123352,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 23,
+        "pump_ns": 192432157,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 44,
+        "write_copy": 123352
+      },
+      "revoke_ms": 7.201343
+    },
+    {
+      "protocol": "http",
+      "framework": "fastify",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 229.425425,
+            "qps": 4358.71481985922,
+            "p50": 156.564564,
+            "p99": 188.698802,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 77.93418200000002,
+            "qps": 12831.340168554021,
+            "p50": 47.74281400000001,
+            "p99": 56.466297999999995,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "fastify",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 318.61215300000003,
+            "qps": 3138.612229898211,
+            "p50": 273.440066,
+            "p99": 276.699384,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 84.007497,
+            "qps": 11903.699499581568,
+            "p50": 54.33619599999997,
+            "p99": 64.05468300000001,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      },
+      "before": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6008,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "pump_calls": 20,
+        "pump_ns": 155785452,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 36,
+        "write_copy": 131356
+      },
+      "native": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 20,
+        "pump_ns": 155785452,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 36,
+        "write_copy": 131356
+      },
+      "post_close": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 21,
+        "pump_ns": 156183128,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 46,
+        "write_copy": 131356
+      },
+      "revoke_ms": 9.102623000000001
+    },
+    {
+      "protocol": "http",
+      "framework": "ws",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 200.975116,
+        "open_p99": 150.68769300000002,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 56.14081799999997,
+            "qps": 17812.351790100398,
+            "p50": 31.964684000000034,
+            "p99": 40.355841999999996
+          },
+          {
+            "count": 1000,
+            "ms": 41.806753000000015,
+            "qps": 23919.580647652776,
+            "p50": 19.599783000000002,
+            "p99": 23.330546999999967
+          }
+        ],
+        "echo": 4096,
+        "revoked": false
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "ws",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 350.495457,
+        "open_p99": 300.547224,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 118.64284099999998,
+            "qps": 8428.658582105263,
+            "p50": 77.89840500000003,
+            "p99": 88.80161900000002
+          },
+          {
+            "count": 1000,
+            "ms": 93.47756699999991,
+            "qps": 10697.753825792246,
+            "p50": 52.18318499999998,
+            "p99": 65.33633299999997
+          }
+        ],
+        "echo": 4096,
+        "revoked": true
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      },
+      "before": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 8208000,
+        "bytes_written": 8200000,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 11000,
+        "external_bytes": 8208000,
+        "external_capacity": 24576000,
+        "external_freed": 0,
+        "external_peak": 24576000,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1001,
+        "pump_calls": 24,
+        "pump_ns": 388894493,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 37,
+        "write_copy": 8200000
+      },
+      "native": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 8208000,
+        "bytes_written": 8200000,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 12001,
+        "external_bytes": 8208000,
+        "external_capacity": 24576000,
+        "external_freed": 0,
+        "external_peak": 24576000,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 24,
+        "pump_ns": 388894493,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 37,
+        "write_copy": 8200000
+      },
+      "post_close": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 8208000,
+        "bytes_written": 8200000,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 12001,
+        "external_bytes": 8208000,
+        "external_capacity": 0,
+        "external_freed": 4000,
+        "external_peak": 24576000,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 25,
+        "pump_ns": 426403596,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 47,
+        "write_copy": 8200000
+      },
+      "revoke_ms": 9.018373
+    },
+    {
+      "protocol": "https",
+      "framework": "express",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 1082.882728,
+            "qps": 923.4610305835444,
+            "p50": 700.544209,
+            "p99": 902.5481929999999,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 160.68027200000006,
+            "qps": 6223.539377628136,
+            "p50": 106.36093600000004,
+            "p99": 138.67562999999996,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "express",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 3335.874562,
+            "qps": 299.77146364893804,
+            "p50": 3069.97142,
+            "p99": 3211.697925,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 127.43521799999962,
+            "qps": 7847.124332615831,
+            "p50": 90.56978300000037,
+            "p99": 100.61862100000008,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      },
+      "before": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6008,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "pump_calls": 2027,
+        "pump_ns": 537446901,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2660196955,
+        "tls_handshake_ns": 2003393398604,
+        "tls_handshakes": 1000,
+        "waits": 2128,
+        "write_copy": 131356
+      },
+      "native": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 2027,
+        "pump_ns": 537446901,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2660196955,
+        "tls_handshake_ns": 2003393398604,
+        "tls_handshakes": 1000,
+        "waits": 2128,
+        "write_copy": 131356
+      },
+      "post_close": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 2028,
+        "pump_ns": 537900560,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2660196955,
+        "tls_handshake_ns": 2003393398604,
+        "tls_handshakes": 1000,
+        "waits": 2138,
+        "write_copy": 131356
+      },
+      "revoke_ms": 11.2928
+    },
+    {
+      "protocol": "https",
+      "framework": "koa",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 1106.495099,
+            "qps": 903.7545678275073,
+            "p50": 762.2217070000002,
+            "p99": 921.90174,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 116.5554860000002,
+            "qps": 8579.60473863923,
+            "p50": 75.55708699999991,
+            "p99": 94.03599099999997,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "koa",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 3358.749009,
+            "qps": 297.72989804252444,
+            "p50": 3093.010316,
+            "p99": 3243.326075,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 207.293811,
+            "qps": 4824.070700306629,
+            "p50": 169.85103500000014,
+            "p99": 180.62676999999985,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      },
+      "before": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 123352,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6008,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "pump_calls": 2017,
+        "pump_ns": 497202071,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2724122552,
+        "tls_handshake_ns": 2109290102421,
+        "tls_handshakes": 1000,
+        "waits": 2126,
+        "write_copy": 123352
+      },
+      "native": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 123352,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 2017,
+        "pump_ns": 497202071,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2724122552,
+        "tls_handshake_ns": 2109290102421,
+        "tls_handshakes": 1000,
+        "waits": 2126,
+        "write_copy": 123352
+      },
+      "post_close": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 123352,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 2018,
+        "pump_ns": 497807635,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2724122552,
+        "tls_handshake_ns": 2109290102421,
+        "tls_handshakes": 1000,
+        "waits": 2136,
+        "write_copy": 123352
+      },
+      "revoke_ms": 13.855701
+    },
+    {
+      "protocol": "https",
+      "framework": "fastify",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 1120.9637209999999,
+            "qps": 892.0895308796529,
+            "p50": 787.0617930000001,
+            "p99": 960.0950339999999,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 186.65878199999997,
+            "qps": 5357.369148589002,
+            "p50": 137.28209199999992,
+            "p99": 142.15962100000002,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "fastify",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 3515.643786,
+            "qps": 284.4429245028182,
+            "p50": 3226.8615369999998,
+            "p99": 3386.876348,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 148.54338899999993,
+            "qps": 6732.039754391227,
+            "p50": 111.42052000000012,
+            "p99": 123.53125500000033,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      },
+      "before": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 1,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6008,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1,
+        "pump_calls": 2038,
+        "pump_ns": 421522474,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2811294805,
+        "tls_handshake_ns": 2167772371730,
+        "tls_handshakes": 1000,
+        "waits": 2152,
+        "write_copy": 131356
+      },
+      "native": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 97772,
+        "external_freed": 0,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 2038,
+        "pump_ns": 421522474,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2811294805,
+        "tls_handshake_ns": 2167772371730,
+        "tls_handshakes": 1000,
+        "waits": 2152,
+        "write_copy": 131356
+      },
+      "post_close": {
+        "accepted_sockets": 1001,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 65536,
+        "bytes_written": 131356,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 6010,
+        "external_bytes": 65536,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 97772,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 2039,
+        "pump_ns": 422012168,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2811294805,
+        "tls_handshake_ns": 2167772371730,
+        "tls_handshakes": 1000,
+        "waits": 2162,
+        "write_copy": 131356
+      },
+      "revoke_ms": 10.235746
+    },
+    {
+      "protocol": "https",
+      "framework": "ws",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 1535.510143,
+        "open_p99": 1090.5879250000003,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 99.40263100000016,
+            "qps": 10060.095894242462,
+            "p50": 55.65299700000014,
+            "p99": 60.926489000000174
+          },
+          {
+            "count": 1000,
+            "ms": 62.50391200000013,
+            "qps": 15998.99859068018,
+            "p50": 32.8791819999999,
+            "p99": 37.51333199999999
+          }
+        ],
+        "echo": 4096,
+        "revoked": false
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "ws",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 3365.782338,
+        "open_p99": 3292.6807169999997,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 104.77987200000007,
+            "qps": 9543.817728656886,
+            "p50": 57.79520300000013,
+            "p99": 74.32074199999988
+          },
+          {
+            "count": 1000,
+            "ms": 74.14595299999974,
+            "qps": 13486.912765151235,
+            "p50": 38.19628899999998,
+            "p99": 53.09181200000012
+          }
+        ],
+        "echo": 4096,
+        "revoked": true
+      },
+      "kernel_listen_delta": {
+        "ListenOverflows": 0,
+        "ListenDrops": 0,
+        "TCPReqQFullDrop": 0
+      },
+      "before": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 1,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 8208000,
+        "bytes_written": 8200000,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 11000,
+        "external_bytes": 8208000,
+        "external_capacity": 24576000,
+        "external_freed": 0,
+        "external_peak": 24576000,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1001,
+        "pump_calls": 2067,
+        "pump_ns": 527359944,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2776561856,
+        "tls_handshake_ns": 2150249504420,
+        "tls_handshakes": 1000,
+        "waits": 2172,
+        "write_copy": 8200000
+      },
+      "native": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 8208000,
+        "bytes_written": 8200000,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 12001,
+        "external_bytes": 8208000,
+        "external_capacity": 24576000,
+        "external_freed": 0,
+        "external_peak": 24576000,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 2067,
+        "pump_ns": 527359944,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2776561856,
+        "tls_handshake_ns": 2150249504420,
+        "tls_handshakes": 1000,
+        "waits": 2172,
+        "write_copy": 8200000
+      },
+      "post_close": {
+        "accepted_sockets": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 8208000,
+        "bytes_written": 8200000,
+        "copied_reads": 0,
+        "event_overflow": false,
+        "events": 12001,
+        "external_bytes": 8208000,
+        "external_capacity": 0,
+        "external_freed": 4000,
+        "external_peak": 24576000,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 2068,
+        "pump_ns": 554184241,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 2776561856,
+        "tls_handshake_ns": 2150249504420,
+        "tls_handshakes": 1000,
+        "waits": 2182,
+        "write_copy": 8200000
+      },
+      "revoke_ms": 13.080374
+    }
+  ],
+  "tls_diagnosis": {
+    "source": "rustls 0.23.49 server/hs.rs choose_suite_and_kx_group ranks NamedGroup::rank; ring provider allowed P-384, X25519, P-256",
+    "actual_trace": [
+      "ClientHello key_share X25519MLKEM768 and X25519",
+      "ServerHello key_share length=2 P-384 (HelloRetryRequest)",
+      "second ClientHello P-384 share",
+      "final ServerHello P-384 share"
+    ],
+    "rejected_experiments": {
+      "four_threads": [
+        {
+          "protocol": "https",
+          "framework": "express",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "express",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1013.894624,
+                "qps": 986.2957908335846,
+                "p50": 669.406747,
+                "p99": 827.841801,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 176.27538600000003,
+                "qps": 5672.941768512139,
+                "p50": 104.93739700000015,
+                "p99": 117.51738499999988,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": false
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "express",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "express",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 3696.7296650000003,
+                "qps": 270.50936655385647,
+                "p50": 3238.0053329999996,
+                "p99": 3560.250898,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 152.10323999999991,
+                "qps": 6574.481911101963,
+                "p50": 92.66634999999997,
+                "p99": 123.97487799999999,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": true
+          },
+          "revoke_ms": 5.7777829999999994
+        },
+        {
+          "protocol": "https",
+          "framework": "koa",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "koa",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1304.9734819999999,
+                "qps": 766.2990963367331,
+                "p50": 896.08175,
+                "p99": 1204.5749879999998,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 192.090827,
+                "qps": 5205.87065825897,
+                "p50": 111.3598649999999,
+                "p99": 123.80542700000001,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": false
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "koa",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "koa",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 3546.432872,
+                "qps": 281.9734747822967,
+                "p50": 3242.210208,
+                "p99": 3395.2203990000003,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 146.85646899999983,
+                "qps": 6809.369766339684,
+                "p50": 92.68769100000009,
+                "p99": 117.25989299999992,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": true
+          },
+          "revoke_ms": 12.453693999999999
+        },
+        {
+          "protocol": "https",
+          "framework": "fastify",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "fastify",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1240.43204,
+                "qps": 806.1707274184888,
+                "p50": 867.535054,
+                "p99": 986.684032,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 113.24057700000003,
+                "qps": 8830.756840809807,
+                "p50": 65.18201900000008,
+                "p99": 92.08324700000003,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": false
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "fastify",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "fastify",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 3618.556182,
+                "qps": 276.35331599226225,
+                "p50": 3307.025206,
+                "p99": 3489.609896,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 130.93544199999997,
+                "qps": 7637.351543060437,
+                "p50": 92.67999899999995,
+                "p99": 98.631484,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": true
+          },
+          "revoke_ms": 8.029012999999999
+        },
+        {
+          "protocol": "https",
+          "framework": "ws",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "ws",
+            "count": 1000,
+            "open_ms": 1711.985802,
+            "open_p99": 1515.106898,
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 86.99561000000017,
+                "qps": 11494.832900188849,
+                "p50": 46.79130599999985,
+                "p99": 52.84230099999991
+              },
+              {
+                "count": 1000,
+                "ms": 76.16555900000003,
+                "qps": 13129.293779620257,
+                "p50": 45.11078900000007,
+                "p99": 48.44271800000001
+              }
+            ],
+            "echo": 4096,
+            "revoked": false
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "ws",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "ws",
+            "count": 1000,
+            "open_ms": 3248.745337,
+            "open_p99": 3177.5805530000002,
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 112.53515500000003,
+                "qps": 8886.112077599215,
+                "p50": 67.3446670000003,
+                "p99": 81.99640499999987
+              },
+              {
+                "count": 1000,
+                "ms": 151.11935700000004,
+                "qps": 6617.285964232893,
+                "p50": 111.03469899999982,
+                "p99": 116.65591899999981
+              }
+            ],
+            "echo": 4096,
+            "revoked": true
+          },
+          "revoke_ms": 10.936744
+        }
+      ],
+      "ecdsa_identity": [
+        {
+          "protocol": "https",
+          "framework": "express",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "express",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1555.058816,
+                "qps": 643.0624936568315,
+                "p50": 1040.769683,
+                "p99": 1288.43702,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 138.74510499999997,
+                "qps": 7207.461481253701,
+                "p50": 89.41744799999992,
+                "p99": 109.20237799999995,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": false
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "express",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "express",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 3307.437439,
+                "qps": 302.348878381914,
+                "p50": 3039.1967759999998,
+                "p99": 3175.665954,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 172.1805690000001,
+                "qps": 5807.856286036546,
+                "p50": 112.51415300000008,
+                "p99": 150.19127500000013,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": true
+          },
+          "revoke_ms": 11.319297
+        },
+        {
+          "protocol": "https",
+          "framework": "koa",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "koa",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1146.812006,
+                "qps": 871.9824999809078,
+                "p50": 759.610856,
+                "p99": 978.9228300000001,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 223.360684,
+                "qps": 4477.063653691175,
+                "p50": 155.95762400000012,
+                "p99": 163.45715999999993,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": false
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "koa",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "koa",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 3843.33394,
+                "qps": 260.19076552062506,
+                "p50": 3380.6197270000002,
+                "p99": 3704.2802819999997,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 151.27672399999983,
+                "qps": 6610.4022717996,
+                "p50": 109.70101300000033,
+                "p99": 122.42169000000013,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": true
+          },
+          "revoke_ms": 15.280788999999999
+        },
+        {
+          "protocol": "https",
+          "framework": "fastify",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "fastify",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1413.3448839999999,
+                "qps": 707.5413873292091,
+                "p50": 1048.375908,
+                "p99": 1221.110625,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 108.77122199999985,
+                "qps": 9193.608213760817,
+                "p50": 62.31441999999993,
+                "p99": 88.0543090000001,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": false
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "fastify",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "fastify",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 3887.054266,
+                "qps": 257.26422415734805,
+                "p50": 3484.9727500000004,
+                "p99": 3726.7022739999998,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 121.31227599999966,
+                "qps": 8243.188842652682,
+                "p50": 82.33789300000035,
+                "p99": 97.23009700000057,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": true
+          },
+          "revoke_ms": 10.304475
+        },
+        {
+          "protocol": "https",
+          "framework": "ws",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "ws",
+            "count": 1000,
+            "open_ms": 1381.5836550000001,
+            "open_p99": 1063.6479,
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 90.14792000000011,
+                "qps": 11092.879347632188,
+                "p50": 51.24873700000012,
+                "p99": 55.86333300000001
+              },
+              {
+                "count": 1000,
+                "ms": 99.87574400000017,
+                "qps": 10012.441058761959,
+                "p50": 53.57804299999998,
+                "p99": 57.21361200000001
+              }
+            ],
+            "echo": 4096,
+            "revoked": false
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "ws",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "ws",
+            "count": 1000,
+            "open_ms": 3477.9768200000003,
+            "open_p99": 3390.511519,
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 104.3274809999998,
+                "qps": 9585.202196150043,
+                "p50": 58.40014799999972,
+                "p99": 71.081952
+              },
+              {
+                "count": 1000,
+                "ms": 109.22404499999993,
+                "qps": 9155.493188335962,
+                "p50": 58.79592300000013,
+                "p99": 63.717975000000024
+              }
+            ],
+            "echo": 4096,
+            "revoked": true
+          },
+          "revoke_ms": 13.066803
+        }
+      ],
+      "reorder_kx_groups": {
+        "result": "No effect; OpenSSL trace still showed P-384 HRR. Reverted; no groups disabled or weakened."
+      }
+    },
+    "decision": "No downgrade or fork to favor performance. Consider native provider with post-quantum keyshare as separate measured decision, not an R5 claim."
+  },
+  "official": {
+    "node_source": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+    "node_version": "v24.24.0",
+    "baseline": {
+      "dns": {
+        "sample": 10,
+        "nodePass": 10,
+        "corePass": 1,
+        "pairedPass": 1
+      },
+      "fs": {
+        "sample": 14,
+        "nodePass": 13,
+        "corePass": 4,
+        "pairedPass": 4
+      },
+      "http": {
+        "sample": 12,
+        "nodePass": 12,
+        "corePass": 2,
+        "pairedPass": 2
+      },
+      "https": {
+        "sample": 9,
+        "nodePass": 7,
+        "corePass": 0,
+        "pairedPass": 0
+      },
+      "zlib": {
+        "sample": 11,
+        "nodePass": 11,
+        "corePass": 5,
+        "pairedPass": 5
+      }
+    },
+    "extended": {
+      "fs": {
+        "sample": 15,
+        "nodePass": 15,
+        "corePass": 7,
+        "pairedPass": 7
+      },
+      "zlib": {
+        "sample": 1,
+        "nodePass": 1,
+        "corePass": 0,
+        "pairedPass": 0
+      }
+    },
+    "r5": {
+      "http": {
+        "sample": 6,
+        "nodePass": 6,
+        "corePass": 1,
+        "pairedPass": 1
+      },
+      "https": {
+        "sample": 2,
+        "nodePass": 2,
+        "corePass": 0,
+        "pairedPass": 0
+      }
+    },
+    "cases": [
+      {
+        "name": "test-dns-cancel-reverse-lookup.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-dns-cancel-reverse-lookup.js:6:22: ERROR: Could not resolve \"dgram\""
+      },
+      {
+        "name": "test-dns-default-order-ipv4.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-dns-default-order-ipv4.js:5:36: ERROR: Could not resolve \"internal/test/binding\""
+      },
+      {
+        "name": "test-dns-default-order-verbatim.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-dns-default-order-verbatim.js:5:36: ERROR: Could not resolve \"internal/test/binding\""
+      },
+      {
+        "name": "test-dns-lookup-promises-options-deprecated.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-dns-lookup-promises-options-deprecated.js:5:36: ERROR: Could not resolve \"internal/test/binding\""
+      },
+      {
+        "name": "test-dns-lookup.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-dns-lookup.js:5:36: ERROR: Could not resolve \"internal/test/binding\""
+      },
+      {
+        "name": "test-dns-lookupService.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-dns-lookupService.js:5:36: ERROR: Could not resolve \"internal/test/binding\""
+      },
+      {
+        "name": "test-dns-promises-exists.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": ":0,\"file_written_bytes\":1547,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":5,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-dns-resolveany-ttl-overflow.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-dns-resolveany-ttl-overflow.js:5:22: ERROR: Could not resolve \"dgram\""
+      },
+      {
+        "name": "test-dns-resolvesrv-econnrefused.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-dns-resolvesrv-econnrefused.js:18:22: ERROR: Could not resolve \"dgram\""
+      },
+      {
+        "name": "test-dns-setservers-type-check.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-fs-access.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-fs-access.js:17:36: ERROR: Could not resolve \"internal/test/binding\""
+      },
+      {
+        "name": "test-fs-close-errors.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-fs-close.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "file_written_bytes\":250,\"peak_files\":1,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":1,\"pump_ns\":721606,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":6,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-fsync.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-fs-mkdir-recursive-eaccess.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-fs-mkdir-recursive-eaccess.js:19:29: ERROR: Could not resolve \"child_process\""
+      },
+      {
+        "name": "test-fs-mkdir-rmdir.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-fs-open-flags.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-fs-open-flags.js:42:34: ERROR: Could not resolve \"internal/fs/utils\""
+      },
+      {
+        "name": "test-fs-open-numeric-flags.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "\":0,\"file_written_bytes\":367,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":5,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-open.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-fs-promises-file-handle-close.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-fs-promises-file-handle-read.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-fs-promises-file-handle-truncate.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "le_written_bytes\":727,\"peak_files\":1,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":6,\"pump_ns\":1307082,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":11,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-promises-file-handle-write.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-fs-promises-mkdtempDisposable.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-fs-promises-mkdtempDisposable.js:8:33: ERROR: Could not resolve \"worker_threads\""
+      },
+      {
+        "name": "test-fs-promises-readfile-empty.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "file_written_bytes\":484,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":1,\"pump_ns\":505557,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":6,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-promises-writefile.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "ten_bytes\":6447163,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":14,\"pump_ns\":571339667,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":19,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-read-stream-fd-leak.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "itten_bytes\":1229,\"peak_files\":1,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":303,\"pump_ns\":43725925,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":314,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-read-stream-pos.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"TypeError: process.exit is not a function\"\n"
+      },
+      {
+        "name": "test-fs-readdir-recursive.js",
+        "cohort": "baseline",
+        "node": "FAIL",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-fs-readdir-recursive.js:5:25: ERROR: [plugin: one-node-module-instance] Unsupported builtin node:test"
+      },
+      {
+        "name": "test-fs-readdir.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-fs-readfile-empty.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "ile_written_bytes\":1747,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":1,\"pump_ns\":286263,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":6,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-readv-sync.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "36,\"file_written_bytes\":2348,\"peak_files\":1,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":5,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-rename-type-check.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-fs-rmdir-recursive-throws-not-found.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "file_written_bytes\":676,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":1,\"pump_ns\":385890,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":6,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-watch-encoding.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-fs-watch.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-fs-write-stream-close-without-callback.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "ile_written_bytes\":234,\"peak_files\":1,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":3,\"pump_ns\":1193523,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":8,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-writev-promises.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "_written_bytes\":2771,\"peak_files\":2,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":11,\"pump_ns\":4811049,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":16,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-fs-writev.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-http-1.0-keep-alive.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-bind-twice.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"Error: EACCES: listener endpoint not granted\"\n"
+      },
+      {
+        "name": "test-http-client-abort-no-agent.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-client-headers-array.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-client-timeout.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-get-raw-header-names.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": ":0,\"file_written_bytes\":1501,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":5,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-http-hostname-typechecking.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-listening.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "file_written_bytes\":387,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":1,\"pump_ns\":264190,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":6,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-http-methods.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": ":0,\"file_written_bytes\":1816,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":5,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-http-outgoing-finish.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-outgoing-message-inheritance.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "engine=JavaScript-C153.9.0\n\nError: \"Error: base outgoing message has no transport\"\n"
+      },
+      {
+        "name": "test-http-response-cork.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-server-async-dispose.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-http-server-async-dispose.js:5:49: ERROR: Could not resolve \"_http_server\""
+      },
+      {
+        "name": "test-http-server-request-timeout-interrupted-headers.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-server-response-standalone.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-server-timeouts-validation.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-status-code.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-http-zerolengthbuffer.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-abortcontroller.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-agent-servername.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-argument-of-creating.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-autoselectfamily.js",
+        "cohort": "baseline",
+        "node": "FAIL",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-https-autoselectfamily.js:13:22: ERROR: Could not resolve \"dgram\""
+      },
+      {
+        "name": "test-https-client-reject.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-drain.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-localaddress.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-server-close-destroy-timeout.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-https-server-close-destroy-timeout.js:9:49: ERROR: Could not resolve \"_http_server\""
+      },
+      {
+        "name": "test-https-server-headers-timeout.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-server-request-timeout.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-https-unix-socket-self-signed.js",
+        "cohort": "baseline",
+        "node": "FAIL",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-zlib-brotli-dictionary.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-zlib-close-after-write.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "le_written_bytes\":1363,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":1,\"pump_ns\":2459872,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":6,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-zlib-create-raw.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "\":0,\"file_written_bytes\":301,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":5,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-zlib-deflate-constructors.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-zlib-destroy-pipe.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "file_written_bytes\":456,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":1,\"pump_ns\":334794,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":6,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-zlib-flush.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-zlib-flush.js:7:25: ERROR: [plugin: one-node-module-instance] Unsupported builtin node:test"
+      },
+      {
+        "name": "test-zlib-maxOutputLength.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-zlib-negative-zero.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "\":0,\"file_written_bytes\":162,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":5,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-zlib-reset-incomplete-output.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "diagnostic": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-zlib-reset-incomplete-output.js:17:21: ERROR: [plugin: one-node-module-instance] Unsupported builtin node:test"
+      },
+      {
+        "name": "test-zlib-unzip-one-byte-chunks.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "diagnostic": "\":0,\"file_written_bytes\":749,\"peak_files\":0,\"peak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":5,\"write_copy\":0}\n\n"
+      },
+      {
+        "name": "test-zlib-zero-byte.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      },
+      {
+        "name": "test-zlib-zstd.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "diagnostic": "eak_sockets\":0,\"permission_handles\":0,\"pump_calls\":0,\"pump_ns\":0,\"queued_bytes\":0,\"tls_handshake_max_ns\":0,\"tls_handshake_ns\":0,\"tls_handshakes\":0,\"waits\":3,\"write_copy\":0}\n\nError: \"driver or resource acceptance failed\"\n"
+      }
+    ]
+  },
+  "native_regression": {
+    "command": "cargo test --offline --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --lib --test node_server --test node_async --test node_p0 --test node_fs --test runtime -- --nocapture",
+    "result": "PASS",
+    "frameworks": [
+      "Express",
+      "Koa",
+      "Fastify",
+      "ws"
+    ],
+    "protocols": [
+      "HTTP",
+      "HTTPS",
+      "WS",
+      "WSS"
+    ],
+    "undelivered_64KiB_request_revoke": true,
+    "physical_socket_lease_quota": 1200
+  }
+}

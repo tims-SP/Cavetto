@@ -7,6 +7,8 @@ mod node_host;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_io;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_server;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_tasks;
 mod spidermonkey;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]

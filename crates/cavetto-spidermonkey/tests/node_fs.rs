@@ -41,6 +41,8 @@ fn native_descriptors_streams_and_revoke() -> Result<(), String> {
             env,
             app_files: true,
             dns_hosts: vec![],
+            listen: None,
+            server_identity: None,
         },
     )?;
     let observer = core.node_observer(t)?;
@@ -78,6 +80,8 @@ fn native_descriptors_streams_and_revoke() -> Result<(), String> {
                         env: BTreeMap::from([("PROBE_FOREIGN".into(), foreign.to_string())]),
                         app_files: true,
                         dns_hosts: vec![],
+                        listen: None,
+                        server_identity: None,
                     },
                 )?;
                 assert_eq!(core.scene(other)?.text_content(1), "isolated");
@@ -149,6 +153,8 @@ fn native_descriptors_streams_and_revoke() -> Result<(), String> {
             env: BTreeMap::new(),
             app_files: true,
             dns_hosts: vec![],
+            listen: None,
+            server_identity: None,
         },
     )?;
     let leaked_observer = core.node_observer(leaked)?;

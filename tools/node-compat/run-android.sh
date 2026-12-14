@@ -16,3 +16,8 @@ fd="$(cat results/node-compat/android-fs-exe.txt)"
 adb push "$fd" /data/local/tmp/cavetto-node-fs
 adb shell chmod 755 /data/local/tmp/cavetto-node-fs
 adb shell 'TMPDIR=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/cavetto-node-fs --nocapture' | tee results/node-compat/android-fs-test.log
+
+server="$(cat results/node-compat/android-server-exe.txt)"
+adb push "$server" /data/local/tmp/cavetto-node-server
+adb shell chmod 755 /data/local/tmp/cavetto-node-server
+adb shell 'TMPDIR=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/cavetto-node-server --nocapture' | tee results/node-compat/android-server-test.log

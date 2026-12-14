@@ -9,6 +9,8 @@ const url=require('whatwg-url');globalThis.URL=url.URL;globalThis.URLSearchParam
 const crypto=require('./crypto.cjs');globalThis.crypto=crypto.webcrypto;const {rpc}=require('./bridge.cjs');globalThis.performance={now:()=>rpc('now')};
 const o=require('./optional.cjs');
 const modules={buffer,events:require('events'),stream:require('stream'),'stream/promises':require('stream/promises'),string_decoder:require('string_decoder'),path:require('path'),util:require('util'),assert:require('assert'),process:globalThis.process,timers:require('./timers.cjs'),'timers/promises':require('./timer-promises.cjs'),net:require('./net.cjs'),tls:require('./tls.cjs'),crypto,url:{...require('url'),...url},constants:require('./fs.cjs').constants,fs:require('./fs.cjs'),'fs/promises':require('./fs.cjs').promises,http:require('./http.cjs'),https:require('./https.cjs'),os:o.os,dns:require('./dns.cjs'),'dns/promises':require('./dns.cjs').promises,'diagnostics_channel':o.diagnostics,async_hooks:o.async_hooks,zlib:require('./zlib-native.cjs'),perf_hooks:{performance:globalThis.performance}};
+modules.querystring=require('./querystring.cjs');
+modules.http2={createServer:o.unsupported,createSecureServer:o.unsupported,connect:o.unsupported};
 modules['util/types']=modules.util.types||{};
 modules['assert/strict']=modules.assert.strict||modules.assert;
 Object.defineProperty(globalThis,'__cavettoNodeModules',{value:Object.freeze(modules),writable:false,configurable:false});

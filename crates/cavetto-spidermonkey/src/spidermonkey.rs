@@ -455,7 +455,7 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
             .borrow_mut()
             .op(req);
         let out = match r {
-            Ok(v) => serde_json::json!({"ok":v}),
+            Ok(v) => serde_json::Value::Object(serde_json::Map::from_iter([("ok".into(), v)])),
             Err(e) => serde_json::json!({"error":e}),
         };
         if !parse_json(
@@ -471,25 +471,27 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 unsafe extern "C" fn node_write(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     callback(cx, argc, vp, |state, cx, args| {
-        let ok =
-            (|| {
-                let id = node_id(args, 0)?;
-                let cb = node_id(args, 1)?;
-                let v = args.get(2).get();
-                if !v.is_object() {
-                    return None;
-                }
-                let a = mozjs::typedarray::Uint8Array::from(v.to_object()).ok()?;
-                if a.is_shared() {
-                    return None;
-                }
-                Some(state.host.node.as_ref()?.borrow().io.write(
-                    id,
-                    cb,
-                    a.as_slice_safe(cx.no_gc())?,
-                ))
-            })()
-            .unwrap_or(false);
+        let ok = (|| {
+            let id = node_id(args, 0)?;
+            let cb = node_id(args, 1)?;
+            let v = args.get(2).get();
+            if !v.is_object() {
+                return None;
+            }
+            let a = mozjs::typedarray::Uint8Array::from(v.to_object()).ok()?;
+            if a.is_shared() {
+                return None;
+            }
+            Some(
+                state
+                    .host
+                    .node
+                    .as_ref()?
+                    .borrow()
+                    .write(id, cb, a.as_slice_safe(cx.no_gc())?),
+            )
+        })()
+        .unwrap_or(false);
         args.rval().set(mozjs::jsval::BooleanValue(ok));
         Ok(())
     })
@@ -562,7 +564,7 @@ unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
     callback(cx, argc, vp, |state, cx, args| {
         let id = node_id(args, 0).ok_or("invalid id")?;
         let task = args.get(2).get().is_boolean() && args.get(2).get().to_boolean();
-        let max = if task {
+        let max = if task || id >= super::node_server::SERVER_ID_BASE {
             super::node_tasks::MAX_BINARY as u64
         } else {
             65536
@@ -577,7 +579,7 @@ unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
         let bytes = if task {
             host.tasks.take(id, n)
         } else {
-            host.io.take_read(id, n)
+            host.take_read(id, n)
         };
         let Some(bytes) = bytes else {
             args.rval().set(mozjs::jsval::NullValue());

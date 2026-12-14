@@ -77,6 +77,8 @@ fn native_http_fs_dns_zlib_npm() -> Result<(), String> {
                 env,
                 app_files: true,
                 dns_hosts: vec!["localhost".into()],
+                listen: None,
+                server_identity: None,
             },
         )?;
         let observer = core.node_observer(target)?;

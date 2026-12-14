@@ -1,4 +1,6 @@
 #[cfg(feature = "node-compat")]
+use super::node_server::{NodeServer, LISTEN_CAPABILITY};
+#[cfg(feature = "node-compat")]
 use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
 use super::spidermonkey::{self, Input, Worker};
 use super::{encode_events, Bundle};
@@ -204,7 +206,10 @@ impl Core {
         target: Target,
         capability: &str,
     ) -> Result<(), String> {
-        if !matches!(capability, FS_CAPABILITY | DNS_CAPABILITY | TCP_CAPABILITY) {
+        if !matches!(
+            capability,
+            FS_CAPABILITY | DNS_CAPABILITY | TCP_CAPABILITY | LISTEN_CAPABILITY
+        ) {
             return Err("unknown Node capability".into());
         }
         let n = self
@@ -226,13 +231,23 @@ impl Core {
         if !observer.wait(timeout) {
             return Ok(false);
         }
-        self.turn(
+        let started = std::time::Instant::now();
+        let result = self.turn(
             target,
             Input::Call {
                 name: c"__cavettoNodePump",
                 argument: "null".into(),
             },
-        )?;
+        );
+        observer
+            .metrics
+            .pump_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        observer.metrics.pump_ns.fetch_add(
+            started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        result?;
         Ok(true)
     }
     fn start(
@@ -302,6 +317,26 @@ impl Core {
                     },
                 )?;
             }
+            permissions.register_capability(
+                CapabilityDescriptor {
+                    id: LISTEN_CAPABILITY.into(),
+                    category: "network".into(),
+                    description: "Operator-scoped loopback listener".into(),
+                    requires_permission: true,
+                },
+                CapabilitySupport::Supported {
+                    backend: "Hyper HTTP/1 + Tokio".into(),
+                },
+            );
+            if let Some(endpoint) = config.listen {
+                permissions.grant(
+                    &context,
+                    LISTEN_CAPABILITY,
+                    GrantScope::HostLocked {
+                        hosts: vec![endpoint.to_string()],
+                    },
+                )?;
+            }
             for (id, category, description, backend) in [
                 (
                     FS_CAPABILITY,
@@ -358,7 +393,16 @@ impl Core {
                 io.wake.clone(),
                 io.metrics.clone(),
             )?;
-            let node = NodeHost::new(config, io, tasks);
+            let server = NodeServer::new(
+                self.reactor.as_ref().unwrap().handle().clone(),
+                permissions.clone(),
+                context.clone(),
+                config.listen,
+                config.server_identity.clone(),
+                io.wake.clone(),
+                io.metrics.clone(),
+            );
+            let node = NodeHost::new(config, io, tasks, server);
             (
                 Some(std::cell::RefCell::new(node)),
                 Some(NodeControl {

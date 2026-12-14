@@ -54,6 +54,9 @@ fn main() -> Result<(), String> {
             ca_pem,
             env: fixture,
             app_files: env::var("BENCH_APP_FILES").as_deref() == Ok("1"),
+            listen: (env::var("BENCH_OFFICIAL_LISTEN").as_deref() == Ok("1"))
+                .then(|| "127.0.0.1:0".parse().unwrap()),
+            server_identity: None,
             dns_hosts: env::var("BENCH_DNS_HOSTS")
                 .unwrap_or_default()
                 .split(",")
@@ -76,6 +79,8 @@ fn main() -> Result<(), String> {
                 if !advanced
                     && snap["active_tasks"] == 0
                     && snap["active_sockets"] == 0
+                    && snap["active_listeners"] == 0
+                    && snap["active_http_requests"] == 0
                     && snap["active_timers"] == 0
                     && snap["queued_bytes"] == 0
                 {
@@ -131,6 +136,8 @@ fn main() -> Result<(), String> {
     let active = |m: &serde_json::Value| {
         [
             "active_sockets",
+            "active_listeners",
+            "active_http_requests",
             "active_timers",
             "active_tasks",
             "active_files",

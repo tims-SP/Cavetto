@@ -39,6 +39,8 @@ fn config(endpoint: Option<SocketAddr>) -> NodeConfig {
         env: BTreeMap::new(),
         app_files: false,
         dns_hosts: vec![],
+        listen: None,
+        server_identity: None,
     }
 }
 fn expect(core: &mut Core, t: Target, want: &str) -> Result<(), String> {
