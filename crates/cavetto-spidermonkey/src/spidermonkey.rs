@@ -781,10 +781,8 @@ unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
                 &req,
                 &mut host.crypto,
                 &metrics,
-                Some(&mut |id, meta, owned| {
-                    host.tasks
-                        .submit(id, "crypto.execute".into(), meta, owned, true)
-                        .map(|_| ())
+                Some(&mut |id, meta, owned, key| {
+                    host.tasks.submit_crypto(id, meta, owned, key).map(|_| ())
                 }),
             );
             (result, metrics)
@@ -828,7 +826,14 @@ fn crypto_operation(
     req: &serde_json::Value,
     table: &mut super::node_crypto::CryptoTable,
     metrics: &super::node_binary::BinaryMetrics,
-    mut submit: Option<&mut dyn FnMut(u64, serde_json::Value, Vec<u8>) -> Result<(), String>>,
+    mut submit: Option<
+        &mut dyn FnMut(
+            u64,
+            serde_json::Value,
+            Vec<u8>,
+            Option<std::sync::Arc<super::node_asymmetric::AsymKey>>,
+        ) -> Result<(), String>,
+    >,
 ) -> super::node_binary::TaskResult {
     use super::node_binary::{empty, MAX_BINARY};
     let op = req["op"].as_str().ok_or("EINVAL: crypto op")?;
@@ -882,7 +887,13 @@ fn crypto_operation(
             .fetch_add(n as u64, Ordering::Relaxed);
         return table.execute(op, &req["args"], a, b, c, d);
     }
-    let (a, b) = if let Some(id) = req["key"].as_u64() {
+    let asym = if matches!(op, "asym.sign" | "asym.verify") {
+        let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
+        Some(table.asym_key(id, op, &req["args"], req["usage"].as_str().unwrap_or(""))?)
+    } else {
+        None
+    };
+    let (a, b) = if let Some(id) = req["key"].as_u64().filter(|_| asym.is_none()) {
         let key = table.key_material(id, op, req["usage"].as_str().unwrap_or(""))?;
         if op == "pbkdf2" {
             (key, b)
@@ -914,12 +925,15 @@ fn crypto_operation(
             .crypto_input_copied
             .fetch_add(n as u64, Ordering::Relaxed);
         let meta = serde_json::json!([op, req["args"], a.len(), b.len(), c.len(), derived]);
-        enqueue(id, meta, owned)?;
+        enqueue(id, meta, owned, asym)?;
         empty(serde_json::Value::Null)
     } else {
         metrics
             .crypto_input_borrowed
             .fetch_add(n as u64, Ordering::Relaxed);
+        if let Some(key) = asym {
+            return key.operation(op, &req["args"], a, b);
+        }
         let mut result = super::node_crypto::stateless(op, &req["args"], a, b, c, d)?;
         if !derived.is_null() {
             table.key_insert(

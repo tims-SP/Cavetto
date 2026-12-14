@@ -427,3 +427,5 @@ R6：Crypto 的增量状态、随机数、密钥与有界密码计算进入 gene
 
 
 R4：Node 文件能力在同一 App 私有目录与 Capability Engine 下增加 generation 所有的虚拟描述符；文件资源的授权登记和撤销回调统一由现有权限引擎负责，原生清理在有界独立任务中执行而不在授权锁内做 OS I/O。文件流按块调度，不再读取整个文件；读取输出继续使用 External ArrayBuffer，公开 Read API 按 Node 语义填充调用者缓冲区。流式压缩的便携实现增加固定版本校验和输出/单次计算上限，以支持可控取消；Node 官方测试参考进程隔离于 Cavetto ESM 配置。HTTP Server、完整 DNS 查询与 Web 宿主 I/O 仍待接入。
+
+R7：非对称 KeyObject / CryptoKey 仍使用同一 generation Rust 密钥表与有界任务队列。RSA/ECDSA/Ed25519 签名委托 ring，RustCrypto 仅负责标准密钥编码、曲线点校验与签名编码转换。KeyObject→CryptoKey 与原生异步任务共享 Rust 密钥引用，宿主检查算法、用途、可导出属性；仅明确导出操作向 JS 返回密钥材料。同步消息直接借用，异步消息一次所有权复制；关闭 generation 时拒绝后续任务并回收密钥及外部缓冲区。Web Worker 无原生后台密码计算，兼容性通过不等于吞吐量对齐。详见 [R7 实现范围](../tools/node-compat/README.md#r7-asymmetric-signing-and-key-interoperability)。

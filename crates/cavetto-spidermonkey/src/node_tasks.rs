@@ -1,6 +1,7 @@
 //! Bounded native filesystem/DNS jobs. The Node layer never receives a real
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
+use super::node_asymmetric::AsymKey;
 use super::node_files::FileTable;
 use super::node_io::{Metrics, Wake};
 use cap_std::{
@@ -216,7 +217,14 @@ impl Authority {
                     .evaluate(&self.ctx, &scope.0, scope.1.as_deref(), None, false)
                     .allowed)
     }
-    fn run(&self, op: &str, args: &Value, input: Vec<u8>, scope: &Scope) -> TaskResult {
+    fn run(
+        &self,
+        op: &str,
+        args: &Value,
+        input: Vec<u8>,
+        scope: &Scope,
+        key: Option<Arc<AsymKey>>,
+    ) -> TaskResult {
         if !self.allowed(scope) {
             return Err("EACCES: capability not granted".into());
         }
@@ -224,7 +232,7 @@ impl Authority {
         let result = if op.starts_with("fs.fd.") {
             self.files.run(self.root.as_ref(), op, args, input)
         } else if op == "crypto.execute" {
-            super::node_crypto::task(args, input)
+            super::node_crypto::task(args, input, key)
         } else if op.starts_with("zlib.") {
             codec(op, args, input)
         } else if op == "dns.lookup" {
@@ -468,7 +476,14 @@ impl NodeTasks {
         if !self.authority.allowed(&scope) {
             return Err("EACCES: capability revoked".into());
         }
-        let ResultData { value, bytes } = result?;
+        let ResultData {
+            value,
+            bytes,
+            generated,
+        } = result?;
+        if generated.is_some() {
+            return Err("EIO: undelivered generated key".into());
+        }
         let len = bytes.as_ref().map(Vec::len);
         if let Some(bytes) = bytes {
             let crypto = scope.0 == CRYPTO;
@@ -501,6 +516,26 @@ impl NodeTasks {
         input: Vec<u8>,
         async_job: bool,
     ) -> Result<Value, String> {
+        self.submit_inner(id, op, args, input, async_job, None)
+    }
+    pub(super) fn submit_crypto(
+        &mut self,
+        id: u64,
+        args: Value,
+        input: Vec<u8>,
+        key: Option<Arc<AsymKey>>,
+    ) -> Result<Value, String> {
+        self.submit_inner(id, "crypto.execute".into(), args, input, true, key)
+    }
+    fn submit_inner(
+        &mut self,
+        id: u64,
+        op: String,
+        args: Value,
+        input: Vec<u8>,
+        async_job: bool,
+        key: Option<Arc<AsymKey>>,
+    ) -> Result<Value, String> {
         if op.starts_with("fs.") {
             self.metrics
                 .file_input_copied
@@ -514,7 +549,7 @@ impl NodeTasks {
             return Err("EACCES: capability not granted".into());
         }
         if !async_job {
-            let result = self.authority.run(&op, &args, input, &scope);
+            let result = self.authority.run(&op, &args, input, &scope, None);
             return self.deliver(id, scope, result);
         }
         let crypto = scope.0 == CRYPTO;
@@ -544,6 +579,8 @@ impl NodeTasks {
             // permit 1000+ small authentication jobs without unbounded memory.
             let output = if args[0] == "random" {
                 args[1][0].as_u64().unwrap_or(0).min(MAX_BINARY as u64) as usize
+            } else if args[0] == "asym.generate" {
+                4096
             } else if args[0] == "hkdf" {
                 args[1][1].as_u64().unwrap_or(0).min(64 * 255) as usize
             } else if args[0].as_str().is_some_and(|s| s.starts_with("aes-gcm")) {
@@ -551,7 +588,7 @@ impl NodeTasks {
             } else {
                 512
             };
-            reservation = input.len() + output;
+            reservation = input.len() + output + key.as_ref().map_or(0, |k| k.weight());
             let delivered = self.crypto_data_bytes;
             if self.crypto_reserved + reservation + delivered > MAX_CRYPTO_BYTES {
                 return Err("ENOBUFS: crypto byte budget".into());
@@ -576,7 +613,7 @@ impl NodeTasks {
                         let scope2 = scope.clone();
                         tokio::task::spawn_blocking(move || {
                             let _permit = permit;
-                            authority.run(&op, &args, std::mem::take(&mut *input), &scope2)
+                            authority.run(&op, &args, std::mem::take(&mut *input), &scope2, key)
                         })
                         .await
                         .unwrap_or_else(|_| Err("EIO: crypto worker failed".into()))
@@ -598,7 +635,7 @@ impl NodeTasks {
             });
         } else {
             self.runtime.spawn_blocking(move || {
-                let result = authority.run(&op, &args, input, &scope);
+                let result = authority.run(&op, &args, input, &scope, None);
                 metrics.active_tasks.fetch_sub(1, Ordering::Relaxed);
                 if tx
                     .send(Pending {
@@ -630,7 +667,12 @@ impl NodeTasks {
                 self.pending -= 1;
             }
             let result = result.and_then(|mut r| {
-                if scope.0 == CRYPTO && !r.value["derived_key"].is_null() {
+                if !self.authority.allowed(&scope) {
+                    return Err("EACCES: capability revoked".into());
+                }
+                if let Some((spec, der)) = r.generated.take() {
+                    crypto.generated_pair(&spec, &der)
+                } else if scope.0 == CRYPTO && !r.value["derived_key"].is_null() {
                     let bytes = r.bytes.take().ok_or("EIO: missing derived key")?;
                     crypto.key_insert(&r.value["derived_key"], bytes)
                 } else {

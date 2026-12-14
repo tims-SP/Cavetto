@@ -41,6 +41,7 @@ jobs:
           mkdir -p results/node-compat
           set -o pipefail
           cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+          node tools/node-compat/r7-verify-node.cjs results/node-compat/core-test.log
       - name: Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)
         if: matrix.platform == 'linux'
         env:
@@ -212,6 +213,7 @@ jobs:
           mkdir -p results/node-compat
           CAVETTO_NODE_WEB=1 bash tools/build-core-web.sh
           python tools/node-compat/web-browser.py | tee results/node-compat/web-worker.log
+          node tools/node-compat/r7-verify-node.cjs results/node-compat/web-worker.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

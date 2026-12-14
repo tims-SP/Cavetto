@@ -6,16 +6,22 @@ const MAX_EXTERNAL: usize = 32 * 1024 * 1024;
 pub(super) struct ResultData {
     pub(super) value: Value,
     pub(super) bytes: Option<Vec<u8>>,
+    pub(super) generated: Option<(Value, zeroize::Zeroizing<Vec<u8>>)>,
 }
 pub(super) type TaskResult = Result<ResultData, String>;
 
 pub(super) fn empty(value: Value) -> TaskResult {
-    Ok(ResultData { value, bytes: None })
+    Ok(ResultData {
+        value,
+        bytes: None,
+        generated: None,
+    })
 }
 pub(super) fn body(bytes: Vec<u8>) -> TaskResult {
     Ok(ResultData {
         value: Value::Null,
         bytes: Some(bytes),
+        generated: None,
     })
 }
 #[derive(Default)]

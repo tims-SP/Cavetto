@@ -1,6 +1,7 @@
 //! Generation-owned cryptographic state. All primitives come from audited
 //! dependencies; synchronous inputs are borrowed for the duration of JSAPI's
 //! no-GC scope. No JS references or borrowed pointers cross a worker boundary.
+use super::node_asymmetric::{self, AsymKey};
 use super::node_binary::{body, empty, BinaryMetrics, TaskResult, MAX_BINARY};
 use hmac::{Hmac, Mac};
 use ring::{
@@ -95,7 +96,15 @@ struct Secret {
     extractable: bool,
     usages: Vec<String>,
 }
+struct AsymEntry {
+    key: Arc<AsymKey>,
+    spec: Value,
+    weight: usize,
+}
 pub(super) struct CryptoTable {
+    asym: HashMap<u64, AsymEntry>,
+    signatures: HashMap<u64, Zeroizing<Vec<u8>>>,
+    signature_bytes: usize,
     keys: HashMap<u64, Secret>,
     key_bytes: usize,
     states: HashMap<u64, Box<dyn HashState>>,
@@ -106,6 +115,9 @@ impl CryptoTable {
     pub fn new(metrics: Arc<BinaryMetrics>) -> Self {
         Self {
             keys: HashMap::new(),
+            asym: HashMap::new(),
+            signatures: HashMap::new(),
+            signature_bytes: 0,
             key_bytes: 0,
             states: HashMap::new(),
             next: 1,
@@ -113,7 +125,7 @@ impl CryptoTable {
         }
     }
     fn insert(&mut self, s: Box<dyn HashState>) -> TaskResult {
-        if self.states.len() >= 256 {
+        if self.states.len() + self.signatures.len() >= 256 {
             return Err("ENOBUFS: live hash budget".into());
         }
         let id = self.next;
@@ -161,7 +173,7 @@ impl CryptoTable {
         {
             return Err("EINVAL: key parameters".into());
         }
-        if self.keys.len() >= 16384
+        if self.keys.len() + self.asym.len() >= 16384
             || bytes.len() > 64 * 1024
             || self.key_bytes + bytes.len() > 16 * 1024 * 1024
         {
@@ -203,6 +215,129 @@ impl CryptoTable {
         }
         Ok(&k.bytes)
     }
+    fn insert_asym(&mut self, key: AsymKey, spec: &Value) -> TaskResult {
+        self.insert_asym_arc(Arc::new(key), spec)
+    }
+    fn insert_asym_arc(&mut self, key: Arc<AsymKey>, spec: &Value) -> TaskResult {
+        key.check_spec(spec)?;
+        let weight = key.weight();
+        if self.keys.len() + self.asym.len() >= 16384 || self.key_bytes + weight > 16 * 1024 * 1024
+        {
+            return Err("ENOBUFS: crypto key budget".into());
+        }
+        let id = self.next;
+        self.next = self.next.checked_add(1).ok_or("ENOBUFS: key identifiers")?;
+        let mut desc = key.description();
+        desc["id"] = json!(id);
+        self.key_bytes += weight;
+        self.asym.insert(
+            id,
+            AsymEntry {
+                key,
+                spec: spec.clone(),
+                weight,
+            },
+        );
+        let active = self
+            .metrics
+            .active_crypto_keys
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        self.metrics
+            .peak_crypto_keys
+            .fetch_max(active, Ordering::Relaxed);
+        empty(desc)
+    }
+    fn drop_asym(&mut self, id: u64) {
+        if let Some(k) = self.asym.remove(&id) {
+            self.key_bytes -= k.weight;
+            self.metrics
+                .active_crypto_keys
+                .fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    pub(super) fn generated_pair(&mut self, spec: &Value, der: &[u8]) -> TaskResult {
+        let mut private = spec.clone();
+        private["format"] = json!("pkcs8");
+        private["type"] = json!("private");
+        let mut public = spec.clone();
+        public["type"] = json!("public");
+        public["extractable"] = json!(true);
+        if spec["algorithm"] != "NODE" {
+            let usages = spec["usages"].as_array().ok_or("EINVAL: key usages")?;
+            if !usages.contains(&json!("sign"))
+                || usages.iter().any(|u| u != "sign" && u != "verify")
+            {
+                return Err("EACCES: key generation usages".into());
+            }
+            private["usages"] = json!(["sign"]);
+            public["usages"] = json!(if usages.contains(&json!("verify")) {
+                vec!["verify"]
+            } else {
+                vec![]
+            });
+        }
+        let key = node_asymmetric::import(&private, der)?;
+        let pubkey = key.public_only();
+        let private_desc = self.insert_asym(key, &private)?.value;
+        match self.insert_asym(pubkey, &public) {
+            Ok(public_desc) => {
+                empty(json!({"privateKey":private_desc,"publicKey":public_desc.value}))
+            }
+            Err(e) => {
+                self.drop_asym(private_desc["id"].as_u64().unwrap());
+                Err(e)
+            }
+        }
+    }
+    pub(super) fn asym_key(
+        &self,
+        id: u64,
+        op: &str,
+        args: &Value,
+        usage: &str,
+    ) -> Result<Arc<AsymKey>, String> {
+        let k = self.asym.get(&id).ok_or("EINVAL: asymmetric key handle")?;
+        let algorithm = k.spec["algorithm"]
+            .as_str()
+            .ok_or("EINVAL: key algorithm")?;
+        let expected = match op {
+            "asym.sign" => "sign",
+            "asym.verify" => "verify",
+            _ => return Err("EINVAL: signature operation".into()),
+        };
+        if usage != expected {
+            return Err("EACCES: signature usage".into());
+        }
+        if algorithm != "NODE" {
+            if !k.spec["usages"]
+                .as_array()
+                .is_some_and(|u| u.iter().any(|v| v == usage))
+                || k.key.private() != (usage == "sign")
+            {
+                return Err("EACCES: key usage".into());
+            }
+            let valid = match algorithm {
+                "RSASSA-PKCS1-V1_5" => args["hash"] == k.spec["hash"] && args["padding"] == "pkcs1",
+                "RSA-PSS" => args["hash"] == k.spec["hash"] && args["padding"] == "pss",
+                "ECDSA" => args["encoding"] == "p1363",
+                "ED25519" => args["hash"] == "",
+                _ => false,
+            };
+            if !valid {
+                return Err("EACCES: key algorithm".into());
+            }
+        }
+        Ok(k.key.clone())
+    }
+    fn remove_sig(&mut self, id: u64) -> Option<Zeroizing<Vec<u8>>> {
+        let v = self.signatures.remove(&id)?;
+        self.signature_bytes -= v.capacity();
+        self.metrics
+            .active_crypto_states
+            .fetch_sub(1, Ordering::Relaxed);
+        Some(v)
+    }
     pub fn execute(
         &mut self,
         op: &str,
@@ -214,6 +349,131 @@ impl CryptoTable {
     ) -> TaskResult {
         let id = args[0].as_u64().unwrap_or(0);
         match op {
+            "asym.import" => self.insert_asym(node_asymmetric::import(args, a)?, args),
+            "asym.generate" => self.generated_pair(args, &node_asymmetric::generate(args)?),
+            "asym.public" => {
+                let k = self.asym.get(&id).ok_or("EINVAL: asymmetric key handle")?;
+                if k.spec["algorithm"] != "NODE" {
+                    return Err("EACCES: private key conversion".into());
+                }
+                self.insert_asym(
+                    k.key.public_only(),
+                    &json!({"algorithm":"NODE","type":"public","extractable":true,"usages":[]}),
+                )
+            }
+            "asym.equals" => {
+                let a = self.asym.get(&id).ok_or("EINVAL: asymmetric key handle")?;
+                let b = self
+                    .asym
+                    .get(&args[1].as_u64().unwrap_or(0))
+                    .ok_or("EINVAL: asymmetric key handle")?;
+                if a.spec["algorithm"] != "NODE" || b.spec["algorithm"] != "NODE" {
+                    return Err("EACCES: key comparison".into());
+                }
+                empty(json!(a.key.equals(&b.key)))
+            }
+            "asym.toCryptoKey" => {
+                let entry = self
+                    .asym
+                    .get(&args["id"].as_u64().unwrap_or(0))
+                    .ok_or("EINVAL: asymmetric key handle")?;
+                let spec = &args["spec"];
+                if entry.spec["algorithm"] != "NODE"
+                    || spec["algorithm"] == "NODE"
+                    || entry.spec["extractable"] != true && spec["extractable"] == true
+                {
+                    return Err("EACCES: key conversion".into());
+                }
+                self.insert_asym_arc(entry.key.clone(), spec)
+            }
+            "asym.export" => {
+                let k = self
+                    .asym
+                    .get(&args["id"].as_u64().unwrap_or(0))
+                    .ok_or("EINVAL: asymmetric key handle")?;
+                if k.spec["extractable"] != true {
+                    return Err("EACCES: key is nonextractable".into());
+                }
+                k.key.export(
+                    args["format"].as_str().unwrap_or(""),
+                    args["type"].as_str().unwrap_or(""),
+                )
+            }
+            "asym.sign" | "asym.verify" => self
+                .asym_key(
+                    args["id"].as_u64().unwrap_or(0),
+                    op,
+                    &args["params"],
+                    if op == "asym.sign" { "sign" } else { "verify" },
+                )?
+                .operation(op, &args["params"], a, b),
+            "sig.new" => {
+                if self.states.len() + self.signatures.len() >= 256 {
+                    return Err("ENOBUFS: live crypto state budget".into());
+                }
+                let id = self.next;
+                self.next = self
+                    .next
+                    .checked_add(1)
+                    .ok_or("ENOBUFS: signature identifiers")?;
+                self.signatures.insert(id, Zeroizing::new(Vec::new()));
+                self.metrics
+                    .active_crypto_states
+                    .fetch_add(1, Ordering::Relaxed);
+                empty(json!(id))
+            }
+            "sig.update" => {
+                let v = self
+                    .signatures
+                    .get_mut(&id)
+                    .ok_or("EINVAL: signature state")?;
+                let len = v.len() + a.len();
+                if len > MAX_BINARY || self.signature_bytes - v.capacity() + len > 32 * 1024 * 1024
+                {
+                    return Err("ENOBUFS: signature buffer budget".into());
+                }
+                let old = v.capacity();
+                if len > old {
+                    let remaining = 32 * 1024 * 1024 - (self.signature_bytes - old);
+                    let capacity = len
+                        .max(old.saturating_mul(2))
+                        .min(MAX_BINARY)
+                        .min(remaining);
+                    let mut next = Zeroizing::new(Vec::new());
+                    next.try_reserve_exact(capacity)
+                        .map_err(|_| "ENOBUFS: signature allocation")?;
+                    next.extend_from_slice(v);
+                    self.metrics
+                        .crypto_input_copied
+                        .fetch_add(v.len() as u64, Ordering::Relaxed);
+                    *v = next;
+                }
+                self.signature_bytes = self.signature_bytes - old + v.capacity();
+                if self.signature_bytes > 32 * 1024 * 1024 {
+                    self.remove_sig(id);
+                    return Err("ENOBUFS: signature buffer budget".into());
+                }
+                v.extend_from_slice(a);
+                self.metrics
+                    .crypto_input_copied
+                    .fetch_add(a.len() as u64, Ordering::Relaxed);
+                empty(Value::Null)
+            }
+            "sig.finish" => {
+                let data = self.remove_sig(id).ok_or("EINVAL: signature state")?;
+                let op = args[1].as_str().ok_or("EINVAL: signature operation")?;
+                self.asym_key(
+                    args[2].as_u64().unwrap_or(0),
+                    op,
+                    &args[3],
+                    if op == "asym.sign" { "sign" } else { "verify" },
+                )?
+                .operation(op, &args[3], &data, a)
+            }
+            "sig.drop" => {
+                self.remove_sig(id);
+                empty(Value::Null)
+            }
             "key.import" => self.key_insert(args, a.to_vec()),
             "key.generate" => {
                 let mut v = vec![0; number(&args[3], 1, 512)?];
@@ -228,6 +488,7 @@ impl CryptoTable {
                 body(k.bytes.to_vec())
             }
             "key.drop" => {
+                self.drop_asym(id);
                 if let Some(k) = self.keys.remove(&id) {
                     self.key_bytes -= k.bytes.len();
                     self.metrics
@@ -270,10 +531,10 @@ impl Drop for CryptoTable {
     fn drop(&mut self) {
         self.metrics
             .active_crypto_states
-            .fetch_sub(self.states.len(), Ordering::Relaxed);
+            .fetch_sub(self.states.len() + self.signatures.len(), Ordering::Relaxed);
         self.metrics
             .active_crypto_keys
-            .fetch_sub(self.keys.len(), Ordering::Relaxed);
+            .fetch_sub(self.keys.len() + self.asym.len(), Ordering::Relaxed);
     }
 }
 pub(super) fn fill(out: &mut [u8]) -> Result<(), String> {
@@ -405,7 +666,7 @@ pub(super) fn stateless(
     }
 }
 #[cfg(not(target_os = "wasi"))]
-pub(super) fn task(args: &Value, input: Vec<u8>) -> TaskResult {
+pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<Arc<AsymKey>>) -> TaskResult {
     let input = Zeroizing::new(input);
     let split = number(&args[2], 0, input.len() as u64)?;
     let (a, rest) = input.split_at(split);
@@ -414,6 +675,14 @@ pub(super) fn task(args: &Value, input: Vec<u8>) -> TaskResult {
     let split = number(&args[4], 0, rest.len() as u64)?;
     let (c, aad) = rest.split_at(split);
     let op = args[0].as_str().ok_or("EINVAL: crypto task")?;
+    if let Some(key) = key {
+        return key.operation(op, &args[1], a, b);
+    }
+    if op == "asym.generate" {
+        let mut r = empty(Value::Null)?;
+        r.generated = Some((args[1].clone(), node_asymmetric::generate(&args[1])?));
+        return Ok(r);
+    }
     let mut result = stateless(op, &args[1], a, b, c, aad)?;
     if op == "pbkdf2" && !args[5].is_null() {
         result.value = json!({"derived_key":args[5]});

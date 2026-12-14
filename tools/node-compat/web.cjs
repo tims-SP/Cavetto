@@ -23,6 +23,7 @@ const check=(v,m)=>{if(!v)throw Error(m)};
  const secret=Buffer.alloc(32,7);const jwt=await new jose.SignJWT({sub:'wasi'}).setProtectedHeader({alg:'HS256'}).sign(secret);check((await jose.jwtVerify(jwt,secret)).payload.sub==='wasi','JOSE HMAC');
  const jwe=await new jose.CompactEncrypt(Buffer.from('wasi payload')).setProtectedHeader({alg:'dir',enc:'A256GCM'}).encrypt(secret);check(Buffer.from((await jose.compactDecrypt(jwe,secret)).plaintext).toString()==='wasi payload','JOSE AES-GCM');
  let bad=jwe.split('.');bad[4]=(bad[4][0]==='A'?'B':'A')+bad[4].slice(1);let rejected=false;try{await jose.compactDecrypt(bad.join('.'),secret)}catch{rejected=true}check(rejected,'authentication failure');
+ const r7=await require("./r7-asym-workload.cjs")(crypto,jose);
  const crypto_ms=Date.now()-cryptoStart,contextStart=Date.now();
  check(require('./async-hooks.cjs').scope===undefined&&require('./async-hooks.cjs').snapshot===undefined,'private context snapshots');
  const als=new AsyncLocalStorage(),mgr=new AsyncLocalStorageContextManager().enable(),contextKey=otel.createContextKey('web-r6');
@@ -30,5 +31,5 @@ const check=(v,m)=>{if(!v)throw Error(m)};
  const stores=Array.from({length:1000},(_,i)=>als.run(i,()=>mgr.with(otel.ROOT_CONTEXT.setValue(contextKey,i),async()=>{await pending;await Promise.resolve();await {then(r){r()}};check(als.getStore()===i&&mgr.active().getValue(contextKey)===i,'WASI ALS isolation');return i})));
  release();check((await Promise.all(stores)).length===1000&&als.getStore()===undefined,'WASI ALS complete');mgr.disable();
 
- cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','',JSON.stringify({status:'PASS',bytes,compressed_bytes:compressed.length,codec_budget:true,r6_crypto:true,r6_contexts:1000,crypto_ms,context_ms:Date.now()-contextStart,crypto_provider:'shared Rust ring/RustCrypto',background_crypto_workers:false,elapsed_ms:Date.now()-start,transport:'unsupported on Web'})],['insert',1,2,null]]));
+ cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','',JSON.stringify({status:'PASS',bytes,compressed_bytes:compressed.length,codec_budget:true,r7_asym:r7,r6_crypto:true,r6_contexts:1000,crypto_ms,context_ms:Date.now()-contextStart,crypto_provider:'shared Rust ring/RustCrypto',background_crypto_workers:false,elapsed_ms:Date.now()-start,transport:'unsupported on Web'})],['insert',1,2,null]]));
 })().catch(e=>{throw e});

@@ -25,6 +25,7 @@ const secrets=new WeakMap();
 class KeyObject{
  constructor(){if(new.target===KeyObject)throw invalid('Use createSecretKey')}
  get type(){return 'secret'}
+ get [Symbol.toStringTag](){return 'KeyObject'}
  get symmetricKeySize(){return secret(this).length}
  export(options){if(options?.format==='jwk')return {kty:'oct',k:buffer(secret(this)).toString('base64').replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')};return Buffer.from(secret(this))}
  equals(other){return other instanceof KeyObject&&this.symmetricKeySize===other.symmetricKeySize&&timingSafeEqual(secret(this),secret(other))}
@@ -58,12 +59,13 @@ const keys=new WeakMap(),token={};
 const keyClean=typeof FinalizationRegistry==='function'?new FinalizationRegistry(id=>{try{sync('key.drop',[id])}catch{}}):null;
 class CryptoKey{
  constructor(t){if(t!==token)throw new TypeError('Illegal constructor')}
- get type(){return 'secret'}
+ get type(){return keyInfo(this).type??'secret'}
+ get [Symbol.toStringTag](){return 'CryptoKey'}
  get algorithm(){return structuredAlgorithm(keyInfo(this).algorithm)}
  get extractable(){return keyInfo(this).extractable}
  get usages(){return [...keyInfo(this).usages]}
 }
-function structuredAlgorithm(a){return {...a,...(a.hash?{hash:{...a.hash}}:{})}}
+function structuredAlgorithm(a){return {...a,...(a.hash?{hash:{...a.hash}}:{}),...(a.publicExponent?{publicExponent:Uint8Array.from(a.publicExponent)}:{})}}
 function keyInfo(k){const info=keys.get(k);if(!info)throw invalid('Expected CryptoKey');return info}
 function dom(name,message){return typeof DOMException==='function'?new DOMException(message,name):Object.assign(Error(message),{name})}
 function webHash(a){const h=normalized(a);if(!['sha1','sha256','sha384','sha512'].includes(h))throw dom('NotSupportedError','Unsupported WebCrypto digest');return 'SHA-'+h.slice(3)}
@@ -77,27 +79,27 @@ function keyDescription(length,alg,extractable,usages){
  if(usages.some(x=>!allowed.includes(x)))throw dom('SyntaxError','Invalid key usage');
  const u=[...new Set(usages)];return {algorithm:canonical,extractable:!!extractable,usages:u,args:[name,!!extractable,u,length]};
 }
-function adoptKey(id,description){const k=new CryptoKey(token);keys.set(k,{id,algorithm:description.algorithm,extractable:description.extractable,usages:description.usages});keyClean?.register(k,id,k);return k}
+function adoptKey(id,description){const k=new CryptoKey(token);keys.set(k,{id,type:description.type,algorithm:description.algorithm,extractable:description.extractable,usages:description.usages});keyClean?.register(k,id,k);return k}
 function makeKey(raw,alg,extractable,usages,generatedLength){
  const description=keyDescription(generatedLength??raw.length,alg,extractable,usages);
  const id=generatedLength===undefined?sync('key.import',description.args,raw):sync('key.generate',description.args);
  return adoptKey(id,description);
 }
 
-function usable(k,a,usage){const info=keyInfo(k);if(info.algorithm.name!==algo(a)?.toUpperCase()||!info.usages.includes(usage))throw dom('InvalidAccessError','Key algorithm or usage mismatch');return info}
+function usable(k,a,usage){const info=keyInfo(k);if(info.algorithm.name.toUpperCase()!==algo(a)?.toUpperCase()||!info.usages.includes(usage))throw dom('InvalidAccessError','Key algorithm or usage mismatch');return info}
+const asymmetric=require("./crypto-asymmetric.cjs")({KeyObject,bytes,buffer,ab,sync,asyncOp,keyOp,error,invalid,dom,keyClean,adoptKey,webHash});
 const subtle={
  async digest(a,v){return ab(await asyncOp('digest',[webHash(a)],bytes(v)))},
- async importKey(fmt,v,a,extractable,usages){if(fmt!=='raw')throw dom('NotSupportedError','Only raw secret keys supported');return makeKey(bytes(v),a,extractable,usages)},
- async exportKey(fmt,k){const info=keyInfo(k);if(!info.extractable)throw dom('InvalidAccessError','Key is not extractable');if(fmt==='raw')return ab(sync('key.export',[info.id]));throw dom('NotSupportedError','Only raw export supported')},
- async sign(a,k,v){const info=usable(k,a,'sign');if(info.algorithm.name!=='HMAC')throw dom('NotSupportedError','Only HMAC signing supported');return ab(await keyOp(info.id,'sign','hmac',[info.algorithm.hash.name],bytes(v)))},
- async verify(a,k,s,v){const info=usable(k,a,'verify');if(info.algorithm.name!=='HMAC')throw dom('NotSupportedError','Only HMAC verification supported');const sign=await keyOp(info.id,'verify','hmac',[info.algorithm.hash.name],bytes(v)),sig=bytes(s);return sign.length===sig.length&&timingSafeEqual(sign,sig)},
+ async importKey(fmt,v,a,extractable,usages){if(asymmetric.isAsym(a))return asymmetric.webImport(fmt,v,a,extractable,usages);if(fmt!=='raw')throw dom('NotSupportedError','Only raw secret keys supported');return makeKey(bytes(v),a,extractable,usages)},
+ async exportKey(fmt,k){const info=keyInfo(k);if(!info.extractable)throw dom('InvalidAccessError','Key is not extractable');if(info.type&&info.type!=='secret')return asymmetric.webExport(fmt,info);if(fmt==='raw')return ab(sync('key.export',[info.id]));throw dom('NotSupportedError','Only raw export supported')},
+ async sign(a,k,v){const info=usable(k,a,'sign');if(info.type&&info.type!=='secret')return asymmetric.webSign(a,info,v);if(info.algorithm.name!=='HMAC')throw dom('NotSupportedError','Only HMAC signing supported');return ab(await keyOp(info.id,'sign','hmac',[info.algorithm.hash.name],bytes(v)))},
+ async verify(a,k,s,v){const info=usable(k,a,'verify');if(info.type&&info.type!=='secret')return asymmetric.webVerify(a,info,s,v);if(info.algorithm.name!=='HMAC')throw dom('NotSupportedError','Only HMAC verification supported');const sign=await keyOp(info.id,'verify','hmac',[info.algorithm.hash.name],bytes(v)),sig=bytes(s);return sign.length===sig.length&&timingSafeEqual(sign,sig)},
  async deriveBits(p,k,n){const info=usable(k,p,'deriveBits');if(info.algorithm.name!=='PBKDF2'||n%8!==0)throw dom('NotSupportedError','Unsupported derivation');return ab(await keyOp(info.id,'deriveBits','pbkdf2',pbkdfArgs(p.iterations,n/8,webHash(p.hash)),undefined,bytes(p.salt)))},
  async deriveKey(p,k,a,extractable,usages){const info=usable(k,p,'deriveKey');if(info.algorithm.name!=='PBKDF2')throw dom('NotSupportedError','Unsupported derivation');const n=integer(a.length,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');const description=keyDescription(n/8,a,extractable,usages);const id=await keyOp(info.id,'deriveKey','pbkdf2',pbkdfArgs(p.iterations,n/8,webHash(p.hash)),undefined,bytes(p.salt),undefined,undefined,description.args);return adoptKey(id,description)},
  async encrypt(a,k,v){return cipher('encrypt',a,k,v)},
  async decrypt(a,k,v){return cipher('decrypt',a,k,v)},
- async generateKey(a,extractable,usages){const name=algo(a)?.toUpperCase(),n=a.length??(name==='HMAC'?(['SHA-384','SHA-512'].includes(webHash(a.hash))?1024:512):0);integer(n,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');return makeKey(undefined,a,extractable,usages,n/8)}
+ async generateKey(a,extractable,usages){if(asymmetric.isAsym(a))return asymmetric.webGenerate(a,extractable,usages);const name=algo(a)?.toUpperCase(),n=a.length??(name==='HMAC'?(['SHA-384','SHA-512'].includes(webHash(a.hash))?1024:512):0);integer(n,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');return makeKey(undefined,a,extractable,usages,n/8)}
 };
 async function cipher(op,a,k,v){const info=usable(k,a,op);if(info.algorithm.name!=='AES-GCM'||a.tagLength!==undefined&&a.tagLength!==128)throw dom('NotSupportedError','Only AES-GCM with 128-bit tag supported');try{return ab(await keyOp(info.id,op,'aes-gcm.'+op,[],bytes(v),undefined,bytes(a.iv),a.additionalData===undefined?undefined:bytes(a.additionalData)))}catch(e){throw dom('OperationError',e.message)}}
 const webcrypto={subtle,CryptoKey,getRandomValues(v){if(!ArrayBuffer.isView(v)||v instanceof DataView||v instanceof Float32Array||v instanceof Float64Array||v.byteLength>65536)throw dom('QuotaExceededError','Integer TypedArray up to 65536 bytes required');return randomFillSync(v)},randomUUID};
-const unsupportedKey=()=>{throw error('ENOTSUP','Asymmetric key provider not installed')};
-module.exports={createPublicKey:unsupportedKey,createPrivateKey:unsupportedKey,createHash:(a,o)=>new Hash(a,undefined,o),createHmac:(a,k,o)=>new Hash(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};
+module.exports={...asymmetric.node,createHash:(a,o)=>new Hash(a,undefined,o),createHmac:(a,k,o)=>new Hash(a,k,o),createSecretKey,KeyObject,CryptoKey,randomBytes,randomFill,randomFillSync,randomInt,randomUUID,webcrypto,subtle,getRandomValues:webcrypto.getRandomValues,pbkdf2Sync,pbkdf2,hkdfSync,hkdf,timingSafeEqual,getHashes:()=>[...names],getFips:()=>0};

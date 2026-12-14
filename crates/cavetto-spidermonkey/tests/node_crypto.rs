@@ -14,10 +14,29 @@ fn crypto_and_async_context_real_npm_and_lifetime() -> Result<(), String> {
     run(&mut core, CRYPTO, true)?;
     run(
         &mut core,
+        include_str!("../../../tools/node-compat/dist/r7-asym.js"),
+        true,
+    )?;
+    run(
+        &mut core,
         include_str!("../../../tools/node-compat/dist/r6-context.js"),
         false,
     )?;
-    close_queued_crypto(&mut core)
+    close_queued_crypto(&mut core, APP, 1, false)?;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tools/node-compat/r7-key-fixtures.json"
+    ))
+    .map_err(|e| e.to_string())?;
+    let app = format!(
+        r#"
+const c=globalThis.__cavettoNodeModules.crypto;
+const k=c.createPrivateKey({});
+for(let i=0;i<1000;i++)c.sign('sha256',new Uint8Array(16),k,()=>{{}});
+cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','READY_CANCEL'],['insert',1,2,null]]));
+"#,
+        fixture["entries"][0]["privatePem"]
+    );
+    close_queued_crypto(&mut core, &app, 0, true)
 }
 fn run(core: &mut Core, source: &str, crypto: bool) -> Result<(), String> {
     let manifest = serde_json::json!({"artifact_id":"node-r6-crypto","artifact_digest":format!("{:x}",Sha256::digest(source.as_bytes()))});
@@ -56,7 +75,7 @@ fn run(core: &mut Core, source: &str, crypto: bool) -> Result<(), String> {
                 println!("crypto npm: {v}");
                 let m = observer.snapshot();
                 println!("crypto metrics: {m}");
-                if crypto {
+                if crypto && source == CRYPTO {
                     assert!(m["crypto_input_borrowed"].as_u64().unwrap() >= 4 * 1024 * 1024);
                     assert!(m["crypto_input_copied"].as_u64().unwrap() < 64 * 1024);
                     assert!(m["crypto_pressure_gc"].as_u64().unwrap() > 0);
@@ -93,10 +112,15 @@ const hash=crypto.createHash('sha256').update('retained');globalThis.retained=ha
 for(let i=0;i<1000;i++)crypto.pbkdf2('key','salt',200000,32,'sha256',()=>{});
 cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','READY_CANCEL'],['insert',1,2,null]]));
 "#;
-fn close_queued_crypto(core: &mut Core) -> Result<(), String> {
-    let m = serde_json::json!({"artifact_id":"r6-cancel","artifact_digest":format!("{:x}",Sha256::digest(APP.as_bytes()))});
+fn close_queued_crypto(
+    core: &mut Core,
+    app: &str,
+    states: u64,
+    asymmetric: bool,
+) -> Result<(), String> {
+    let m = serde_json::json!({"artifact_id":"r6-cancel","artifact_digest":format!("{:x}",Sha256::digest(app.as_bytes()))});
     let t = core.activate_node_compat(
-        Bundle::from_trusted_manifest(&m.to_string(), APP.into())?,
+        Bundle::from_trusted_manifest(&m.to_string(), app.into())?,
         NodeConfig {
             bootstrap: BOOT.into(),
             endpoint: None,
@@ -112,7 +136,14 @@ fn close_queued_crypto(core: &mut Core) -> Result<(), String> {
     let before = o.snapshot();
     println!("before_cancel={before}");
     assert!(before["active_tasks"].as_u64().unwrap() > 0);
-    assert_eq!(before["active_crypto_states"], 1);
+    assert_eq!(before["active_crypto_states"], states);
+    if asymmetric {
+        assert_eq!(before["active_crypto_keys"], 1);
+        assert_eq!(
+            before["crypto_input_copied"], 16000,
+            "only message bytes, not private key, enter the job queue"
+        );
+    }
     let start = Instant::now();
     core.close(t)?;
     while o.snapshot()["active_tasks"] != 0 {

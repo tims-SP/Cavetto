@@ -4,6 +4,11 @@
     all(feature = "node-compat", not(target_os = "wasi")),
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
+mod node_asymmetric;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 mod node_binary;
 #[cfg(any(
     all(feature = "node-compat", not(target_os = "wasi")),
