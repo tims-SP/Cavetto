@@ -7,8 +7,8 @@ publish = false
 # Keep the headless migration target buildable without a GPUI checkout or Hermes.
 [features]
 devtools = []
-node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:cap-std","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:base64"]
-node-compat-web = ["dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:base64"]
+node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:cap-std","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
+node-compat-web = ["dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
 node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs","rustls/prefer-post-quantum"]
 
 [workspace]
@@ -48,6 +48,10 @@ sec1 = {version="0.7",default-features=false,features=["der","alloc"],optional=t
 p256 = {version="0.13",default-features=false,features=["arithmetic","pkcs8","ecdsa","alloc"],optional=true}
 p384 = {version="0.13",default-features=false,features=["arithmetic","pkcs8","ecdsa","alloc"],optional=true}
 base64 = {version="0.22",optional=true}
+aes = {version="0.8",features=["zeroize"],optional=true}
+cbc = {version="0.1",features=["zeroize"],optional=true}
+ctr = {version="0.9",features=["zeroize"],optional=true}
+cipher = {version="0.4",features=["block-padding"],optional=true}
 ring = {version="0.17",optional=true}
 sha1 = {version="0.10",optional=true}
 md-5 = {version="0.10",optional=true}

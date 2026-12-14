@@ -4,10 +4,7 @@
 use super::node_asymmetric::{self, AsymKey};
 use super::node_binary::{body, empty, BinaryMetrics, TaskResult, MAX_BINARY};
 use hmac::{Hmac, Mac};
-use ring::{
-    aead,
-    rand::{SecureRandom, SystemRandom},
-};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Value};
 use sha2::Digest;
 use std::{
@@ -91,10 +88,22 @@ fn number(v: &Value, min: u64, max: u64) -> Result<usize, String> {
         .ok_or_else(|| "ERR_OUT_OF_RANGE: crypto budget or invalid integer".into())
 }
 struct Secret {
-    bytes: Zeroizing<Vec<u8>>,
+    bytes: Arc<Zeroizing<Vec<u8>>>,
     algorithm: String,
     extractable: bool,
     usages: Vec<String>,
+}
+pub(super) enum CryptoLease {
+    Asym(Arc<AsymKey>),
+    Secret(Arc<Zeroizing<Vec<u8>>>, Arc<BinaryMetrics>),
+}
+impl CryptoLease {
+    pub(super) fn weight(&self) -> usize {
+        match self {
+            Self::Asym(k) => k.weight(),
+            Self::Secret(k, _) => k.len(),
+        }
+    }
 }
 struct AsymEntry {
     key: Arc<AsymKey>,
@@ -103,6 +112,7 @@ struct AsymEntry {
 }
 pub(super) struct CryptoTable {
     asym: HashMap<u64, AsymEntry>,
+    ciphers: super::node_cipher::CipherTable,
     signatures: HashMap<u64, Zeroizing<Vec<u8>>>,
     signature_bytes: usize,
     keys: HashMap<u64, Secret>,
@@ -114,6 +124,7 @@ pub(super) struct CryptoTable {
 impl CryptoTable {
     pub fn new(metrics: Arc<BinaryMetrics>) -> Self {
         Self {
+            ciphers: super::node_cipher::CipherTable::new(metrics.clone()),
             keys: HashMap::new(),
             asym: HashMap::new(),
             signatures: HashMap::new(),
@@ -147,12 +158,16 @@ impl CryptoTable {
         Some(s)
     }
     pub(super) fn key_insert(&mut self, args: &Value, bytes: Vec<u8>) -> TaskResult {
-        let bytes = Zeroizing::new(bytes);
+        self.insert_secret(args, Arc::new(Zeroizing::new(bytes)))
+    }
+    fn insert_secret(&mut self, args: &Value, bytes: Arc<Zeroizing<Vec<u8>>>) -> TaskResult {
         let algorithm = args[0].as_str().ok_or("EINVAL: key algorithm")?;
         let extractable = args[1].as_bool().ok_or("EINVAL: key extractability")?;
         let allowed: &[&str] = match algorithm {
             "HMAC" => &["sign", "verify"],
             "AES-GCM" if matches!(bytes.len(), 16 | 32) => &["encrypt", "decrypt"],
+            "AES-CBC" | "AES-CTR" if matches!(bytes.len(), 16 | 24 | 32) => &["encrypt", "decrypt"],
+            "NODE-SECRET" if extractable => &["sign", "verify", "encrypt", "decrypt", "deriveBits"],
             "PBKDF2" if !extractable => &["deriveBits", "deriveKey"],
             _ => return Err("EINVAL: unsupported secret key parameters".into()),
         };
@@ -168,7 +183,7 @@ impl CryptoTable {
             })
             .collect::<Result<Vec<_>, _>>()?;
         if usages.is_empty()
-            || bytes.is_empty() && algorithm != "PBKDF2"
+            || bytes.is_empty() && !matches!(algorithm, "PBKDF2" | "NODE-SECRET")
             || bytes.len() > MAX_BINARY
         {
             return Err("EINVAL: key parameters".into());
@@ -201,19 +216,24 @@ impl CryptoTable {
             .fetch_max(active, Ordering::Relaxed);
         empty(json!(id))
     }
-    pub fn key_material(&self, id: u64, op: &str, usage: &str) -> Result<&[u8], String> {
+    pub fn key_material(&self, id: u64, op: &str, usage: &str) -> Result<CryptoLease, String> {
         let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
         let valid = match (k.algorithm.as_str(), op, usage) {
             ("HMAC", "hmac", "sign" | "verify")
             | ("AES-GCM", "aes-gcm.encrypt", "encrypt")
             | ("AES-GCM", "aes-gcm.decrypt", "decrypt")
+            | ("AES-CBC", "aes-cbc.encrypt", "encrypt")
+            | ("AES-CBC", "aes-cbc.decrypt", "decrypt")
+            | ("AES-CTR", "aes-ctr.encrypt", "encrypt")
+            | ("AES-CTR", "aes-ctr.decrypt", "decrypt")
+            | ("NODE-SECRET", "hkdf", "deriveBits")
             | ("PBKDF2", "pbkdf2", "deriveBits" | "deriveKey") => true,
             _ => false,
         };
         if !valid || !k.usages.iter().any(|u| u == usage) {
             return Err("EACCES: key usage".into());
         }
-        Ok(&k.bytes)
+        Ok(CryptoLease::Secret(k.bytes.clone(), self.metrics.clone()))
     }
     fn insert_asym(&mut self, key: AsymKey, spec: &Value) -> TaskResult {
         self.insert_asym_arc(Arc::new(key), spec)
@@ -349,6 +369,63 @@ impl CryptoTable {
     ) -> TaskResult {
         let id = args[0].as_u64().unwrap_or(0);
         match op {
+            "cipher.new" => {
+                let name = args["name"].as_str().ok_or("EINVAL: cipher name")?;
+                let enc = args["encrypt"].as_bool().ok_or("EINVAL: cipher mode")?;
+                let key = if let Some(id) = args["key"].as_u64() {
+                    let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
+                    if k.algorithm != "NODE-SECRET" {
+                        return Err("EACCES: Node cipher requires a Node secret key".into());
+                    }
+                    k.bytes.as_slice()
+                } else {
+                    a
+                };
+                let id = self.next;
+                self.next = self
+                    .next
+                    .checked_add(1)
+                    .ok_or("ENOBUFS: cipher identifier")?;
+                self.ciphers.insert(id, name, key, b, enc)
+            }
+            op if op.starts_with("cipher.") => self.ciphers.execute(op, args, a),
+            "key.alias" => {
+                let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
+                if k.algorithm != "NODE-SECRET" || !k.extractable || args[1][0] == "NODE-SECRET" {
+                    return Err("EACCES: secret key conversion".into());
+                }
+                self.insert_secret(&args[1], k.bytes.clone())
+            }
+            "key.equals" => {
+                let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
+                let l = self
+                    .keys
+                    .get(&args[1].as_u64().unwrap_or(0))
+                    .ok_or("EINVAL: key handle")?;
+                if k.algorithm != "NODE-SECRET" || l.algorithm != "NODE-SECRET" {
+                    return Err("EACCES: key comparison".into());
+                }
+                empty(json!(
+                    k.bytes.len() == l.bytes.len() && bool::from(k.bytes.ct_eq(l.bytes.as_slice()))
+                ))
+            }
+            "hmac.key.new" => {
+                let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
+                if k.algorithm != "NODE-SECRET" {
+                    return Err("EACCES: Node HMAC key".into());
+                }
+                self.insert(state(
+                    args[1].as_str().ok_or("EINVAL: digest")?,
+                    Some(k.bytes.as_slice()),
+                )?)
+            }
+            "hkdf.key" => {
+                let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
+                if k.algorithm != "NODE-SECRET" {
+                    return Err("EACCES: Node HKDF key".into());
+                }
+                stateless("hkdf", &args[1], k.bytes.as_slice(), a, b, &[])
+            }
             "asym.import" => self.insert_asym(node_asymmetric::import(args, a)?, args),
             "asym.generate" => self.generated_pair(args, &node_asymmetric::generate(args)?),
             "asym.public" => {
@@ -474,7 +551,12 @@ impl CryptoTable {
                 self.remove_sig(id);
                 empty(Value::Null)
             }
-            "key.import" => self.key_insert(args, a.to_vec()),
+            "key.import" => {
+                self.metrics
+                    .crypto_key_imported
+                    .fetch_add(a.len() as u64, Ordering::Relaxed);
+                self.key_insert(args, a.to_vec())
+            }
             "key.generate" => {
                 let mut v = vec![0; number(&args[3], 1, 512)?];
                 fill(&mut v)?;
@@ -548,7 +630,7 @@ pub(super) fn stateless(
     a: &[u8],
     b: &[u8],
     c: &[u8],
-    aad: &[u8],
+    _aad: &[u8],
 ) -> TaskResult {
     match op {
         "random" => {
@@ -638,35 +720,57 @@ pub(super) fn stateless(
                 .map_err(|_| "EIO: HKDF expansion")?;
             body(out)
         }
-        "aes-gcm.encrypt" | "aes-gcm.decrypt" => {
-            let alg = match b.len() {
-                16 => &aead::AES_128_GCM,
-                32 => &aead::AES_256_GCM,
-                _ => return Err("EINVAL: AES-GCM key length".into()),
-            };
-            let nonce = aead::Nonce::try_assume_unique_for_key(c)
-                .map_err(|_| "EINVAL: AES-GCM nonce must be 12 bytes")?;
-            let key = aead::LessSafeKey::new(
-                aead::UnboundKey::new(alg, b).map_err(|_| "EINVAL: AES key")?,
-            );
-            let mut out = a.to_vec(); // algorithm mutates output, never caller-owned input
-            if op == "aes-gcm.encrypt" {
-                key.seal_in_place_append_tag(nonce, aead::Aad::from(aad), &mut out)
-                    .map_err(|_| "EIO: AES-GCM encryption")?;
-            } else {
-                let len = key
-                    .open_in_place(nonce, aead::Aad::from(aad), &mut out)
-                    .map_err(|_| "ERR_CRYPTO_AUTH_FAILED: AES-GCM authentication")?
-                    .len();
-                out.truncate(len);
-            }
-            body(out)
-        }
         _ => Err("ENOTSUP: crypto operation".into()),
     }
 }
+pub(super) fn is_cipher(op: &str) -> bool {
+    matches!(
+        op,
+        "aes-gcm.encrypt"
+            | "aes-gcm.decrypt"
+            | "aes-cbc.encrypt"
+            | "aes-cbc.decrypt"
+            | "aes-ctr.encrypt"
+            | "aes-ctr.decrypt"
+    )
+}
+pub(super) fn lease_sync(
+    lease: CryptoLease,
+    op: &str,
+    args: &Value,
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    d: &[u8],
+) -> TaskResult {
+    match lease {
+        CryptoLease::Asym(k) => k.operation(op, args, a, b),
+        CryptoLease::Secret(k, m) => {
+            if is_cipher(op) {
+                if !b.is_empty() {
+                    return Err("EINVAL: cipher key payload".into());
+                }
+                let mut input =
+                    Zeroizing::new(Vec::with_capacity(a.len() + c.len() + d.len() + 32));
+                for s in [a, c, d] {
+                    input.extend_from_slice(s)
+                }
+                m.crypto_input_copied
+                    .fetch_add(input.len() as u64, Ordering::Relaxed);
+                super::node_cipher::owned(op, k.as_slice(), input, a.len(), c.len(), &m)
+            } else {
+                let (a, b) = if matches!(op, "pbkdf2" | "hkdf") {
+                    (k.as_slice(), b)
+                } else {
+                    (a, k.as_slice())
+                };
+                stateless(op, args, a, b, c, d)
+            }
+        }
+    }
+}
 #[cfg(not(target_os = "wasi"))]
-pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<Arc<AsymKey>>) -> TaskResult {
+pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<CryptoLease>) -> TaskResult {
     let input = Zeroizing::new(input);
     let split = number(&args[2], 0, input.len() as u64)?;
     let (a, rest) = input.split_at(split);
@@ -675,14 +779,33 @@ pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<Arc<AsymKey>>) -> T
     let split = number(&args[4], 0, rest.len() as u64)?;
     let (c, aad) = rest.split_at(split);
     let op = args[0].as_str().ok_or("EINVAL: crypto task")?;
-    if let Some(key) = key {
+    if let Some(CryptoLease::Asym(key)) = &key {
         return key.operation(op, &args[1], a, b);
+    }
+    if let Some(CryptoLease::Secret(k, m)) = &key {
+        if is_cipher(op) {
+            if !b.is_empty() {
+                return Err("EINVAL: cipher key payload".into());
+            }
+            let al = a.len();
+            let cl = c.len();
+            return super::node_cipher::owned(op, k.as_slice(), input, al, cl, m);
+        }
     }
     if op == "asym.generate" {
         let mut r = empty(Value::Null)?;
         r.generated = Some((args[1].clone(), node_asymmetric::generate(&args[1])?));
         return Ok(r);
     }
+    let (a, b) = if let Some(CryptoLease::Secret(k, _)) = &key {
+        if matches!(op, "pbkdf2" | "hkdf") {
+            (k.as_slice(), b)
+        } else {
+            (a, k.as_slice())
+        }
+    } else {
+        (a, b)
+    };
     let mut result = stateless(op, &args[1], a, b, c, aad)?;
     if op == "pbkdf2" && !args[5].is_null() {
         result.value = json!({"derived_key":args[5]});

@@ -14,6 +14,11 @@ mod node_binary;
     all(feature = "node-compat", not(target_os = "wasi")),
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
+mod node_cipher;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 mod node_crypto;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_files;

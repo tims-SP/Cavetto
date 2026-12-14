@@ -28,6 +28,11 @@ pub(super) fn body(bytes: Vec<u8>) -> TaskResult {
 pub struct BinaryMetrics {
     pub crypto_input_borrowed: AtomicU64,
     pub crypto_input_copied: AtomicU64,
+    pub crypto_key_imported: AtomicU64,
+    pub crypto_cipher_direct: AtomicU64,
+    pub crypto_inplace_bytes: AtomicU64,
+    pub crypto_cipher_buffered: AtomicUsize,
+    pub crypto_cipher_buffered_peak: AtomicUsize,
     pub active_crypto_states: AtomicUsize,
     pub active_crypto_keys: AtomicUsize,
     pub peak_crypto_keys: AtomicUsize,

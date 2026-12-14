@@ -44,6 +44,13 @@ const r7Selection=[
  'test-webcrypto-sign-verify-rsa.js','test-webcrypto-sign-verify-ecdsa.js','test-webcrypto-sign-verify-eddsa.js','test-webcrypto-export-import-rsa.js','test-webcrypto-ec-pkcs8-public-key.js','test-webcrypto-key-ops-duplicates.js'
 ];
 for(const name of r7Selection){if(!fs.existsSync(path.join(root,name))||selected.has(name))throw Error('invalid R7 cohort '+name);selected.add(name)}
+// R8.1 predeclared symmetric-mode/stream/AEAD validation cohort.
+const r81Selection=[
+ 'test-crypto-cipheriv-decipheriv.js','test-crypto-padding.js','test-crypto-padding-aes256.js','test-crypto-cipherbase-options-fast-path.js',
+ 'test-crypto-gcm-explicit-short-tag.js','test-crypto-gcm-implicit-short-tag.js','test-crypto-getcipherinfo.js','test-crypto-cipheriv-xts.js',
+ 'test-webcrypto-encrypt-decrypt-aes.js','test-webcrypto-encrypt-decrypt-chacha20-poly1305.js','test-webcrypto-aes-gcm-iv-length.js','test-crypto-webcrypto-aes-decrypt-tag-too-small.js'
+];
+for(const name of r81Selection){if(!fs.existsSync(path.join(root,name))||selected.has(name))throw Error('invalid R8.1 cohort '+name);selected.add(name)}
 for(const group of ['crypto','webcrypto','async-local-storage','async-hooks']){inventory[group]=fs.readdirSync(root).filter(n=>n.startsWith('test-'+group+'-')).sort();cjsInventory[group]=inventory[group].filter(n=>n.endsWith('.js'))}
 fs.mkdirSync(out,{recursive:true});const dataRoot=fs.mkdtempSync(path.join(os.tmpdir(),'official-core-'));
 const shimPath=path.join(here,'official-common.cjs');
@@ -57,7 +64,7 @@ const referenceRoot=fs.mkdtempSync(path.join(os.tmpdir(),'official-node-referenc
 fs.cpSync(path.join(checkout,'test'),path.join(referenceRoot,'test'),{recursive:true,verbatimSymlinks:true});
 const referenceParallel=path.join(referenceRoot,'test','parallel');
 
-const report={node_source:actual,node_version:process.version,inventory,cjsInventory,baseline_selected:baselineSelection,extended_selected:extendedSelection,r5_selected:r5Selection,r6_selected:r6Selection,r7_selected:r7Selection,selected:[...selected].sort(),sampling:'8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.',results:[]};
+const report={node_source:actual,node_version:process.version,inventory,cjsInventory,baseline_selected:baselineSelection,extended_selected:extendedSelection,r5_selected:r5Selection,r6_selected:r6Selection,r7_selected:r7Selection,r81_selected:r81Selection,selected:[...selected].sort(),sampling:'8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.',results:[]};
 function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encoding:'utf8',timeout,env:{...process.env,...env},maxBuffer:8*1024*1024});return {status:r.status,signal:r.signal,error:r.error?.code,output:(r.stdout||'')+'\n'+(r.stderr||'')};}
 (async()=>{
  for(const name of report.selected){
@@ -108,7 +115,7 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
    core={status:r.status,verdict:result?.verdict==='PASS'&&r.status!==0?'FAIL_RESOURCE':result?.verdict||(r.error==='ETIMEDOUT'?'TIMEOUT':'FAIL'),result,output:r.output.slice(-2000)};
   }catch(e){core={verdict:'BUNDLE_UNSUPPORTED',output:String(e).slice(0,2000)}}
   const nodeVerdict=node.error==='REFERENCE_FLAG_UNSUPPORTED'?'REFERENCE_FLAG_UNSUPPORTED':node.error==='ETIMEDOUT'?'TIMEOUT':node.status===0?(/\bSKIP\b/i.test(node.output)?'SKIP':'PASS'):'FAIL';
-  report.results.push({name,cohort:baselineSelection.includes(name)?'baseline':r5Selection.includes(name)?'r5':r6Selection.includes(name)?'r6':r7Selection.includes(name)?'r7':'extended',node_flags:flags,node:{verdict:nodeVerdict,output:node.output.slice(-600)},core});
+  report.results.push({name,cohort:baselineSelection.includes(name)?'baseline':r5Selection.includes(name)?'r5':r6Selection.includes(name)?'r6':r7Selection.includes(name)?'r7':r81Selection.includes(name)?'r81':'extended',node_flags:flags,node:{verdict:nodeVerdict,output:node.output.slice(-600)},core});
   fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
   fs.rmSync(target,{force:true});
   console.log(name,nodeVerdict,core.verdict);
@@ -119,7 +126,8 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
  report.r5_summary=summarize(report.results.filter(r=>r.cohort==='r5'));
  report.r6_summary=summarize(report.results.filter(r=>r.cohort==='r6'));
  report.r7_summary=summarize(report.results.filter(r=>r.cohort==='r7'));
- console.log('SUMMARY',JSON.stringify(report.summary));console.log('EXTENDED_SUMMARY',JSON.stringify(report.extended_summary));console.log('R5_SUMMARY',JSON.stringify(report.r5_summary));console.log('R6_SUMMARY',JSON.stringify(report.r6_summary));console.log('R7_SUMMARY',JSON.stringify(report.r7_summary));
+ report.r81_summary=summarize(report.results.filter(r=>r.cohort==='r81'));
+ console.log('SUMMARY',JSON.stringify(report.summary));console.log('EXTENDED_SUMMARY',JSON.stringify(report.extended_summary));console.log('R5_SUMMARY',JSON.stringify(report.r5_summary));console.log('R6_SUMMARY',JSON.stringify(report.r6_summary));console.log('R7_SUMMARY',JSON.stringify(report.r7_summary));console.log('R81_SUMMARY',JSON.stringify(report.r81_summary));
  fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
  fs.rmSync(dataRoot,{recursive:true,force:true});
  fs.rmSync(referenceRoot,{recursive:true,force:true});

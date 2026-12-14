@@ -1,7 +1,7 @@
 //! Bounded native filesystem/DNS jobs. The Node layer never receives a real
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
-use super::node_asymmetric::AsymKey;
+use super::node_crypto::CryptoLease;
 use super::node_files::FileTable;
 use super::node_io::{Metrics, Wake};
 use cap_std::{
@@ -223,9 +223,14 @@ impl Authority {
         args: &Value,
         input: Vec<u8>,
         scope: &Scope,
-        key: Option<Arc<AsymKey>>,
+        key: Option<CryptoLease>,
     ) -> TaskResult {
         if !self.allowed(scope) {
+            if op == "crypto.execute" {
+                use zeroize::Zeroize;
+                let mut input = input;
+                input.zeroize();
+            }
             return Err("EACCES: capability not granted".into());
         }
         let input_len = input.len();
@@ -523,7 +528,7 @@ impl NodeTasks {
         id: u64,
         args: Value,
         input: Vec<u8>,
-        key: Option<Arc<AsymKey>>,
+        key: Option<CryptoLease>,
     ) -> Result<Value, String> {
         self.submit_inner(id, "crypto.execute".into(), args, input, true, key)
     }
@@ -534,8 +539,9 @@ impl NodeTasks {
         args: Value,
         input: Vec<u8>,
         async_job: bool,
-        key: Option<Arc<AsymKey>>,
+        key: Option<CryptoLease>,
     ) -> Result<Value, String> {
+        let mut input = zeroize::Zeroizing::new(input);
         if op.starts_with("fs.") {
             self.metrics
                 .file_input_copied
@@ -549,7 +555,9 @@ impl NodeTasks {
             return Err("EACCES: capability not granted".into());
         }
         if !async_job {
-            let result = self.authority.run(&op, &args, input, &scope, None);
+            let result = self
+                .authority
+                .run(&op, &args, std::mem::take(&mut *input), &scope, None);
             return self.deliver(id, scope, result);
         }
         let crypto = scope.0 == CRYPTO;
@@ -583,12 +591,12 @@ impl NodeTasks {
                 4096
             } else if args[0] == "hkdf" {
                 args[1][1].as_u64().unwrap_or(0).min(64 * 255) as usize
-            } else if args[0].as_str().is_some_and(|s| s.starts_with("aes-gcm")) {
+            } else if args[0].as_str().is_some_and(super::node_crypto::is_cipher) {
                 2 * input.len() + 32
             } else {
                 512
             };
-            reservation = input.len() + output + key.as_ref().map_or(0, |k| k.weight());
+            reservation = input.capacity() + output + key.as_ref().map_or(0, |k| k.weight());
             let delivered = self.crypto_data_bytes;
             if self.crypto_reserved + reservation + delivered > MAX_CRYPTO_BYTES {
                 return Err("ENOBUFS: crypto byte budget".into());
@@ -606,8 +614,6 @@ impl NodeTasks {
         if crypto {
             let workers = self.crypto_workers.clone();
             self.runtime.spawn(async move {
-                use zeroize::Zeroizing;
-                let mut input = Zeroizing::new(input);
                 let result = match workers.acquire_owned().await {
                     Ok(permit) => {
                         let scope2 = scope.clone();
@@ -635,7 +641,7 @@ impl NodeTasks {
             });
         } else {
             self.runtime.spawn_blocking(move || {
-                let result = authority.run(&op, &args, input, &scope, None);
+                let result = authority.run(&op, &args, std::mem::take(&mut *input), &scope, None);
                 metrics.active_tasks.fetch_sub(1, Ordering::Relaxed);
                 if tx
                     .send(Pending {

@@ -16,7 +16,7 @@ if [ "${CAVETTO_NODE_WEB:-0}" = 1 ]; then
   features=(--features node-compat-web)
   # Keep the broader Worker build debuggable. Crypto provider primitives
   # must be optimized, otherwise portable RSA dominates by an order of magnitude.
-  cargo_config=(--config 'profile.dev.package.ring.opt-level=3')
+  cargo_config=(--config 'profile.dev.package.ring.opt-level=3' --config 'profile.dev.package.aes.opt-level=3')
 fi
 cargo "${cargo_config[@]}" rustc "${features[@]}" --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --target wasm32-wasip1 \
   --example "${1:-web}" -- -L "native=$lib" -C link-arg=-zstack-size=4194304 \

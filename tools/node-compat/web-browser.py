@@ -28,6 +28,6 @@ with sync_playwright() as p:
     if isinstance(part,str) and part.startswith('{'):
      try: witness.append(json.loads(part))
      except ValueError: pass
- assert any(v.get('status')=='PASS' and v.get('r6_crypto') is True and v.get('r6_contexts')==1000 and v.get('r7_asym',{}).get('concurrent')==1000 for v in witness),result
+ assert any(v.get('status')=='PASS' and v.get('r6_crypto') is True and v.get('r6_contexts')==1000 and v.get('r7_asym',{}).get('concurrent')==1000 and v.get('r81_cipher',{}).get('concurrent')==1000 for v in witness),result
  browser.close()
 server.shutdown()

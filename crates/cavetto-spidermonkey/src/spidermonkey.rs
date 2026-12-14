@@ -831,7 +831,7 @@ fn crypto_operation(
             u64,
             serde_json::Value,
             Vec<u8>,
-            Option<std::sync::Arc<super::node_asymmetric::AsymKey>>,
+            Option<super::node_crypto::CryptoLease>,
         ) -> Result<(), String>,
     >,
 ) -> super::node_binary::TaskResult {
@@ -887,21 +887,18 @@ fn crypto_operation(
             .fetch_add(n as u64, Ordering::Relaxed);
         return table.execute(op, &req["args"], a, b, c, d);
     }
-    let asym = if matches!(op, "asym.sign" | "asym.verify") {
+    let lease = if matches!(op, "asym.sign" | "asym.verify") {
         let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
-        Some(table.asym_key(id, op, &req["args"], req["usage"].as_str().unwrap_or(""))?)
+        Some(super::node_crypto::CryptoLease::Asym(table.asym_key(
+            id,
+            op,
+            &req["args"],
+            req["usage"].as_str().unwrap_or(""),
+        )?))
+    } else if let Some(id) = req["key"].as_u64() {
+        Some(table.key_material(id, op, req["usage"].as_str().unwrap_or(""))?)
     } else {
         None
-    };
-    let (a, b) = if let Some(id) = req["key"].as_u64().filter(|_| asym.is_none()) {
-        let key = table.key_material(id, op, req["usage"].as_str().unwrap_or(""))?;
-        if op == "pbkdf2" {
-            (key, b)
-        } else {
-            (a, key)
-        }
-    } else {
-        (a, b)
     };
     let n = a.len() + b.len() + c.len() + d.len();
     if n > MAX_BINARY {
@@ -917,7 +914,13 @@ fn crypto_operation(
             .as_mut()
             .ok_or("ENOTSUP: background crypto worker unavailable")?;
         let id = req["id"].as_u64().ok_or("EINVAL: crypto task id")?;
-        let mut owned = Vec::with_capacity(n);
+        let mut owned = Vec::with_capacity(
+            n + if super::node_crypto::is_cipher(op) {
+                32
+            } else {
+                0
+            },
+        );
         for s in [a, b, c, d] {
             owned.extend_from_slice(s)
         }
@@ -925,16 +928,17 @@ fn crypto_operation(
             .crypto_input_copied
             .fetch_add(n as u64, Ordering::Relaxed);
         let meta = serde_json::json!([op, req["args"], a.len(), b.len(), c.len(), derived]);
-        enqueue(id, meta, owned, asym)?;
+        enqueue(id, meta, owned, lease)?;
         empty(serde_json::Value::Null)
     } else {
         metrics
             .crypto_input_borrowed
             .fetch_add(n as u64, Ordering::Relaxed);
-        if let Some(key) = asym {
-            return key.operation(op, &req["args"], a, b);
-        }
-        let mut result = super::node_crypto::stateless(op, &req["args"], a, b, c, d)?;
+        let mut result = if let Some(key) = lease {
+            super::node_crypto::lease_sync(key, op, &req["args"], a, b, c, d)?
+        } else {
+            super::node_crypto::stateless(op, &req["args"], a, b, c, d)?
+        };
         if !derived.is_null() {
             table.key_insert(
                 &derived,
