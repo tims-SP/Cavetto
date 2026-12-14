@@ -415,6 +415,8 @@ python3 tools/docs_catalog.py --check
 
 ## Node.js API 兼容研究（独立、显式启用，未成为默认运行时）
 
+**后续执行规划（待执行）：** [Linux 优先 / 六端集中对齐](NODE_API_COMPAT_LINUX_FIRST_PLAN.md)。A01–A08 建立 Linux 基线与 CI 分流，R8.2–R13 先在 Linux 实现及验收共同契约，整体收束后集中完成六端 Provider 对齐及实际运行，最后单独验收生产 Runtime/GPUI/DevTools 接入。此为迭代和验收节奏调整，不表示现有六端工作流已经分流或未实现能力已经上线。
+
 研究入口：[Node async compatibility](../tools/node-compat/README.md)。真实 Core 的 generation worker 仍独占 SpiderMonkey JSAPI；共享 Tokio reactor 负责具备 Capability 授权的 TCP/TLS I/O 和计时器，并以就绪事件唤醒宿主。现有 DynamicPermissionEngine 持有 endpoint scope、handle 与撤销取消通知；Rust 接收缓冲区所有权交给 JS 外部 ArrayBuffer，异步写入保留一次安全复制。当前 headless coordinator 尚未接入 GUI 的生产调度；Web 仅验证纯 JS 模块，不承诺浏览器直连 TCP。六端证据由独立 CI 分别记录运行或构建，不能将历史六端 Core 验证视为新兼容层结果。
 
 

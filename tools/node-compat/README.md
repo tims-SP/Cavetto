@@ -2,6 +2,10 @@
 
 This is an independent research feature on the actual Cavetto Core (SpiderMonkey 153.9.0), not the default runtime. Earlier uncommitted Node compatibility scratch files could not be recovered after the environment was rebuilt. This implementation intentionally uses a fresh single-authority module graph; earlier 67/94 test results are not regression evidence for this tree.
 
+## Execution handoff (Linux-first)
+
+The confirmed next-stage plan is [Linux-first Node.js API compatibility / six-target alignment](../../docs/NODE_API_COMPAT_LINUX_FIRST_PLAN.md). Begin A01–A08, then R8.2 through R13 with Linux acceptance before the consolidated six-target gate. This is a planned execution change only; the existing workflow and runtime are not changed by this document.
+
 ## Architecture
 
 The permission engine atomically registers a scoped endpoint handle and its trusted nonblocking cancellation callback. Denial, revocation, lifecycle exit and generation teardown invalidate the handle and wake native cancellation. One Tokio reactor per Core drives connect, TLS/STARTTLS, partial writes, reads, and coalesced timers; generation workers never invoke JSAPI from reactor threads. The headless coordinator waits on ready notifications (no fixed-frequency I/O scans). It is not yet wired to GPUI's production scheduler.
