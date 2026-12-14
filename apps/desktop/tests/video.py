@@ -41,9 +41,19 @@ def visible(title):
     ).stdout.strip()
 
 
-def decoded_player(reason):
+def decoded_player(reason, previous_pid=None):
     """Start playback assertions only after mpv presents a decoded frame."""
-    player = wait_for(lambda: visible("Cavetto Video"), reason, timeout=60)
+    # At EOF the playlist can advance before the old mpv window disappears.
+    # X11 can also reuse its window ID for the next process.
+    def current_player():
+        for window in visible("Cavetto Video").splitlines():
+            result = subprocess.run(["xdotool", "getwindowpid", window],
+                                    capture_output=True, text=True)
+            pid = result.stdout.strip()
+            if result.returncode == 0 and pid.isdigit() and pid != previous_pid:
+                return window, pid
+
+    player, pid = wait_for(current_player, reason, timeout=60)
     subprocess.run(["xdotool", "windowmove", player, "700", "330"], check=True)
     subprocess.run(["xdotool", "windowsize", player, "480", "270"], check=True)
 
@@ -56,7 +66,7 @@ def decoded_player(reason):
                    zip(pixels[::3], pixels[1::3], pixels[2::3])) > 500
 
     wait_for(color_frame, "no decoded frame in the player window", timeout=60)
-    return player
+    return player, pid
 
 
 def configure_xvfb_player(root):
@@ -105,7 +115,7 @@ def exercise(binary, root, server):
                 wait_for(lambda: playlist().get("queue") == ["first.mp4", "second.mp4"],
                          "queue missing selected files")
                 click(235, 387)
-                player = decoded_player("mpv did not open")
+                player, _ = decoded_player("mpv did not open")
                 time.sleep(1)
                 click(265, 198)  # Pause, seek halfway and keep the frame still.
                 click(690, 168)
@@ -136,11 +146,11 @@ def exercise(binary, root, server):
                          "missing checkpoint at selected time")
             else:
                 click(331, 478)  # The two entries and resume position come from the prior process.
-                decoded_player("queue did not restart playback")
+                _, previous_pid = decoded_player("queue did not restart playback")
                 # Software rendering in Xvfb can take longer than the clip duration.
                 wait_for(lambda: playlist().get("queue") == ["second.mp4"],
                          "no advance at EOF", timeout=60)
-                decoded_player("second clip did not open")
+                decoded_player("second clip did not open", previous_pid)
                 wait_for(lambda: playlist().get("queue") == [],
                          "second clip never finished", timeout=60)
                 if playlist()["progress"]:
