@@ -222,6 +222,7 @@ class TestDevice:
         else:
             self.tool = ["xcrun", "simctl"]
             self.udid = args.ios_udid
+            self.fresh_install = args.ios_system
             container = self.execute("get_app_container", self.udid, PACKAGE, "data").decode().strip()
             self.root = Path(container, "Documents/cavetto-dev-host-ios-foundation/apps/foundation")
             self.platform = "ios-simulator"
@@ -290,7 +291,10 @@ class TestDevice:
                        SIMCTL_CHILD_CAVETTO_LISTEN=listen, SIMCTL_CHILD_CAVETTO_TLS="0",
                        SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN="local-dev-token")
             previous = getattr(self, "pid", None)
-            launch = self.execute("launch", "--terminate-running-process", self.udid, PACKAGE, env=env)
+            # A newly created --ios-system simulator has no process to terminate.
+            # On restarts and pre-existing simulators insist on a cold launch.
+            flags = [] if self.fresh_install and previous is None else ["--terminate-running-process"]
+            launch = self.execute("launch", *flags, self.udid, PACKAGE, env=env)
             self.pid = simulator_pid(launch, PACKAGE)
             if previous == self.pid:
                 raise RuntimeError("Cold launch reused the running simulator process")

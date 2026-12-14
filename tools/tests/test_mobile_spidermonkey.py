@@ -236,11 +236,16 @@ class IosSystemFlowTest(unittest.TestCase):
         from types import SimpleNamespace
 
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+
+        expected = iter([
+            [self.created],
+            ["--terminate-running-process", self.created],
+            ["--terminate-running-process", self.existing],
+        ])
 
         def launch(argv, *, stdout, check, timeout, env):
-            self.assertEqual(argv, ["xcrun", "simctl", "launch", "--terminate-running-process",
-                                    self.created, PACKAGE])
+            self.assertEqual(argv, ["xcrun", "simctl", "launch", *next(expected), PACKAGE])
             self.assertTrue(check)
             self.assertEqual(timeout, 180)
             self.assertEqual(env["SIMCTL_CHILD_CAVETTO_FRAMEWORK"], "foundation")
@@ -253,11 +258,16 @@ class IosSystemFlowTest(unittest.TestCase):
                 with device.launch():
                     self.fail("Cold start must have a new process")
 
+            with patch.object(TestDevice, "execute", return_value=b"/test"):
+                existing = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.existing, ios_system=False))
+            with existing.launch():
+                self.assertEqual(existing.pid, 381)
+
     def test_app_switch_cannot_hide_process_restart(self):
         from tools.e2e.foundation_mobile import TestDevice
         from types import SimpleNamespace
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
         device.pid = 381
         with patch.object(device, "screenshot"), \
              patch.object(device, "execute", side_effect=[b"com.apple.Preferences: 77", b"app.cavetto.devhost: 382"]):
