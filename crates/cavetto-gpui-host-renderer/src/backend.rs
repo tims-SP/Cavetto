@@ -11,11 +11,12 @@ use cavetto_scene_mutation::ui_backend::{
 };
 use cavetto_scene_mutation::Scene;
 use gpui::{
-    canvas, div, point, prelude::*, px, size, App, Bounds, Context, KeyDownEvent, KeyUpEvent,
+    canvas, div, point, prelude::*, px, App, Bounds, Context, KeyDownEvent, KeyUpEvent,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window, WindowBounds,
-    WindowOptions,
+    PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window, WindowOptions,
 };
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use gpui::{size, WindowBounds};
 use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -898,6 +899,7 @@ impl UiBackendHost for GpuiUiBackend {
         event_sink: Arc<dyn UiEventSink>,
         wake_rx: async_channel::Receiver<()>,
     ) -> Result<(), String> {
+        let _ = &spec;
         #[cfg(target_os = "linux")]
         let app = if std::env::var_os("DISPLAY").is_some() {
             gpui_platform::linux(gpui::WindowingModes::X11)

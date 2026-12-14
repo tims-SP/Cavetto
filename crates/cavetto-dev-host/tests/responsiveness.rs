@@ -7,6 +7,7 @@ use cavetto_dev_host::{compile_bundle_to_hbc, LiveBridge};
 use cavetto_dev_host::{start_dev_host, BundleSource, RuntimeBundle};
 use cavetto_dev_host::{JsCmd, JsQueue, SharedHostState};
 use cavetto_gpui_host_renderer::HeadlessTestWindow;
+#[cfg(feature = "spidermonkey")]
 use cavetto_scene_mutation::ui_backend::NullUiBackend;
 use parking_lot::{Condvar, Mutex};
 use std::sync::{mpsc, Arc};

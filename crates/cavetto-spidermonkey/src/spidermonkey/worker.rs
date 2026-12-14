@@ -172,7 +172,10 @@ impl Worker {
         Ok(start)
     }
 
-    pub(crate) fn receive(&self, mut start: Instant) -> Reply {
+    pub(crate) fn receive(
+        &self,
+        #[cfg_attr(not(feature = "devtools"), allow(unused_mut))] mut start: Instant,
+    ) -> Reply {
         loop {
             #[cfg(feature = "devtools")]
             let wait_for = if self.debug.is_paused_flag() {

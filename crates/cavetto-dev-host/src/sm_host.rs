@@ -101,7 +101,6 @@ struct App {
     core: Runtime,
     target: Target,
     workspace: Option<Workspace>,
-    root: PathBuf,
     generation: u64,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
@@ -382,7 +381,7 @@ pub(super) fn spawn(
                         (None, core.activate(bundle, &[])?)
                     }
                     RuntimeBundle::Foundation(sources) => {
-                        let app = Workspace::start(&mut core, sources, root.clone())?;
+                        let app = Workspace::start(&mut core, sources, root)?;
                         let target = app.shell();
                         (Some(app), target)
                     }
@@ -394,7 +393,6 @@ pub(super) fn spawn(
                     core,
                     target,
                     workspace,
-                    root,
                     generation: 1,
                     shared,
                     wake,
