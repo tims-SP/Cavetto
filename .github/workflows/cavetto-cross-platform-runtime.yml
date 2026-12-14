@@ -57,7 +57,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: '1.98.1'
-          target: wasm32-unknown-unknown
+          target: wasm32-unknown-unknown,wasm32-wasip1
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
@@ -66,10 +66,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
-      - uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: '3.1.74'
-          actions-cache-folder: 'emsdk-cache'
+      - name: Install WASI SDK 35
+        run: |
+          curl -fLsS --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$RUNNER_TEMP/wasi.tar.gz"
+          echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $RUNNER_TEMP/wasi.tar.gz" | sha256sum --check
+          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
       - name: Install Linux Xvfb, Mesa Vulkan Lavapipe & Chrome deps
         run: |
           # Only Ubuntu packages are needed. An unrelated vendor index can

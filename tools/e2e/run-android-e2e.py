@@ -304,9 +304,7 @@ def main() -> int:
         for a in pkg_abis:
             ndk_cmd.extend(["-t", a])
         ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "rustc", "-p", "cavetto-dev-host-android", "--lib"])
-        ndk_cmd.extend(["--no-default-features", "--features", args.engine])
-        if args.engine == "spidermonkey":
-            build_env["CXXSTDLIB"] = "c++_shared"
+        build_env["CXXSTDLIB"] = "c++_shared"
         if args.profile == "release":
             ndk_cmd.append("--release")
         # Check engine and libc++ imports before Android loads the cdylib.
@@ -356,7 +354,7 @@ def main() -> int:
     frameworks = ("solid", "uikit") if args.all else (args.framework,)
     for fw in frameworks:
         rep = args.replays if fw == "solid" else 3
-        res = run_framework(cli_bin, pkg_id, activity, fw, args.abi, args.tls, rep, args.steps, out_dir, suite_dir, args.engine)
+        res = run_framework(cli_bin, pkg_id, activity, fw, args.abi, args.tls, rep, args.steps, out_dir, suite_dir, "spidermonkey")
         print("ANDROID_E2E_PASS:" + json.dumps(res))
     return 0
 

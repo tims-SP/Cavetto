@@ -239,7 +239,6 @@ def main() -> int:
             "cavetto-dev-host-ios",
             "--target",
             target_triple,
-            "--no-default-features", "--features", args.engine,
         ]
         if source_override:
             cargo_cmd.extend(["--locked", "--config", source_override])
@@ -271,11 +270,9 @@ def main() -> int:
 
     bundle_id = "app.cavetto.devhost"
     with tempfile.TemporaryDirectory(prefix="cavetto-ios-build-") as scratch:
-        source_override = None
-        if args.engine == "spidermonkey":
-            import ios_spidermonkey
-            source_override = ios_spidermonkey.prepare(Path(scratch))
-            build_env = ios_spidermonkey.target_environment(build_env)
+        import ios_spidermonkey
+        source_override = ios_spidermonkey.prepare(Path(scratch))
+        build_env = ios_spidermonkey.target_environment(build_env)
         if args.build_device_ipa:
             dev_exe = build_target_exe("aarch64-apple-ios", source_override)
             dev_app_dir = Path("target/ios-dev-app-device/CavettoDevHost.app")
@@ -303,7 +300,7 @@ def main() -> int:
     frameworks = ("solid", "uikit") if args.all else (args.framework,)
     for fw in frameworks:
         rep = args.replays if fw == "solid" else 3
-        res = run_framework(udid, bundle_id, cli_bin, fw, args.tls, rep, args.steps, out_dir, suite_dir, args.engine)
+        res = run_framework(udid, bundle_id, cli_bin, fw, args.tls, rep, args.steps, out_dir, suite_dir, "spidermonkey")
         print("IOS_E2E_PASS:" + json.dumps(res))
     return 0
 
