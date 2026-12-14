@@ -226,7 +226,7 @@ fn task_phase_name(snap: &cavetto_core::tasks::Snapshot) -> &'static str {
         Status::Accepted => "waiting",
         Status::Running => {
             if snap.completed == 0 {
-                "preparing"
+                "waiting"
             } else {
                 "committing"
             }
@@ -246,15 +246,16 @@ fn task_to_json(snap: &cavetto_core::tasks::Snapshot) -> Value {
     })
 }
 
-fn receipt_from_status(folder: Folder, status: &Status) -> Option<Receipt> {
+fn receipt_from_status(rel_file: &str, status: &Status) -> Option<Receipt> {
+    let folder = rel_file.split('/').next().unwrap_or("Documents");
     match status {
         Status::Succeeded(saved) => Some(Receipt::Saved {
-            file: format!("{}/{}", folder.name(), saved.name),
+            file: format!("{folder}/{}", saved.name),
             sha256: saved.sha256.clone(),
             bytes: saved.bytes as usize,
         }),
         Status::Failed(SaveError::Conflict) => Some(Receipt::Conflict {
-            file: format!("{}/", folder.name()),
+            file: rel_file.to_string(),
         }),
         Status::Failed(SaveError::UnknownOutcome) => Some(Receipt::Unknown),
         Status::Failed(SaveError::Io) => Some(Receipt::Failed {
@@ -263,6 +264,28 @@ fn receipt_from_status(folder: Folder, status: &Status) -> Option<Receipt> {
         Status::Cancelled => Some(Receipt::Cancelled),
         _ => None,
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LastSave {
+    file: String,
+    sha256: String,
+    result: Option<Receipt>,
+}
+
+fn write_last_save(root: &Path, entry: &LastSave) -> Result<(), String> {
+    let bytes = serde_json::to_vec(entry).map_err(|e| e.to_string())?;
+    let path = root.join("last-save.json");
+    let tmp = root.join(format!(".last-save-{}.tmp", std::process::id()));
+    fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+fn remove_last_save(root: &Path) {
+    let _ = fs::remove_file(root.join("last-save.json"));
 }
 
 pub struct Workspace {
@@ -278,7 +301,7 @@ pub struct Workspace {
     board: Vec<String>,
     active: usize,
     picker: Option<Picker>,
-    active_task: Option<(TaskId, Folder)>,
+    active_task: Option<(TaskId, String)>,
     snapshot: Option<Value>,
     last_task_rev: u64,
     receipt: Option<Receipt>,
@@ -292,6 +315,189 @@ fn read_private<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn reconcile_startup_receipt(
+    root: &Path,
+    core: &mut Core,
+    files_sub: &Subject,
+) -> Result<(Option<Receipt>, String), String> {
+    let mut receipt = None;
+    let mut status = "Ready".to_string();
+    let last_save: Option<LastSave> = read_private(&root.join("last-save.json"))?;
+    if let Some(last) = last_save {
+        if let Some(saved_receipt) = last.result {
+            receipt = Some(saved_receipt);
+        } else {
+            let target = root.join(&last.file);
+            let matched = fs::read(&target)
+                .ok()
+                .filter(|bytes| sha256_hex(bytes) == last.sha256);
+            if let Some(bytes) = matched {
+                receipt = Some(Receipt::Recovered {
+                    file: last.file,
+                    sha256: last.sha256,
+                    bytes: bytes.len(),
+                });
+            } else {
+                receipt = Some(Receipt::Unknown);
+                status = "Save result unknown. Check Files.".into();
+            }
+        }
+    } else if !core.recovery_issues().is_empty() {
+        receipt = Some(Receipt::Unknown);
+        status = "Save result unknown. Check Files.".into();
+    } else if let Ok(history) = core.tasks().history(files_sub) {
+        if let Some(last) = history.last() {
+            if let Some(restored) = receipt_from_status("Documents/", &last.status) {
+                if matches!(restored, Receipt::Unknown) {
+                    status = "Save result unknown. Check Files.".into();
+                }
+                receipt = Some(restored);
+            }
+        }
+    }
+    Ok((receipt, status))
+}
+
+fn setup_core_generation(
+    core: &mut Core,
+    runtime: &mut Runtime,
+    targets: &mut [Target; 4],
+    shell_bundles: &BTreeMap<String, Bundle>,
+    articles: &mut [Article],
+) -> Result<([Subject; 4], [MountId; 4], Vec<ResourceRef>, String), String> {
+    let collect = Feature::new(Operation::Collect, 1);
+    let save = Feature::new(Operation::Save, 1);
+    let shell_sub = activate_core_app(
+        core,
+        "shell",
+        "shell:foundation",
+        Vec::new(),
+        vec![
+            Dependency::new("staging-board", collect, Requirement::Optional, Phase::OnDemand),
+            Dependency::new("file-manager", save, Requirement::Optional, Phase::OnDemand),
+        ],
+        Vec::new(),
+    )?;
+    let reader_sub = activate_core_app(
+        core,
+        "feed-reader",
+        "feed-reader:foundation",
+        Vec::new(),
+        vec![Dependency::new(
+            "staging-board",
+            collect,
+            Requirement::Optional,
+            Phase::OnDemand,
+        )],
+        Vec::new(),
+    )?;
+    let board_sub = activate_core_app(
+        core,
+        "staging-board",
+        "staging-board:foundation",
+        vec![collect],
+        vec![Dependency::new(
+            "file-manager",
+            save,
+            Requirement::Optional,
+            Phase::OnDemand,
+        )],
+        vec!["storage.app".into()],
+    )?;
+    let files_sub = activate_core_app(
+        core,
+        "file-manager",
+        "file-manager:foundation",
+        vec![save],
+        Vec::new(),
+        vec!["file.picker".into()],
+    )?;
+    let mut subjects = [shell_sub, reader_sub, board_sub, files_sub];
+
+    core.exchange().register(&subjects[BOARD], Operation::Collect, 1)?;
+    core.exchange().register(&subjects[FILES], Operation::Save, 1)?;
+    core.exchange().resolve(Operation::Collect, 1, None)?;
+    core.exchange().resolve(Operation::Save, 1, None)?;
+    core.exchange()
+        .grant(&subjects[READER], &subjects[BOARD], Operation::Collect, 1)?;
+    core.exchange()
+        .grant(&subjects[BOARD], &subjects[FILES], Operation::Save, 1)?;
+    let resources = articles
+        .iter_mut()
+        .map(|a| {
+            core.exchange()
+                .publish(&subjects[READER], &a.id, std::mem::take(&mut a.bytes))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let desired_skin = core
+        .presentation()
+        .preferred()
+        .map(|(_, s)| s.clone())
+        .unwrap_or_else(Skin::columns);
+    let mut active_shell_app = "shell".to_string();
+
+    if desired_skin == Skin::deck() {
+        if let Some(deck_bundle) = shell_bundles.get("shell-deck").cloned() {
+            let probe = (|| -> Result<(), String> {
+                let cand_target = runtime.activate(deck_bundle, &[])?;
+                let cand_scene = runtime.scene(cand_target)?.clone();
+                if cand_scene.find_by_public_id("app-surface").is_none()
+                    || cand_scene.find_by_public_id("aux-surface").is_none()
+                {
+                    let _ = runtime.close(cand_target);
+                    return Err("shell-deck missing app-surface or aux-surface".into());
+                }
+                core.close("shell");
+                let cand_sub = activate_core_app(
+                    core,
+                    "shell-deck",
+                    "shell-deck:foundation",
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )?;
+                core.presentation().switch_skin(&cand_sub, Skin::deck(), |_| Ok(()))?;
+                let old_target = std::mem::replace(&mut targets[SHELL], cand_target);
+                let _ = runtime.close(old_target);
+                subjects[SHELL] = cand_sub;
+                active_shell_app = "shell-deck".into();
+                Ok(())
+            })();
+            if probe.is_err() {
+                let _ = core.presentation().recover();
+            }
+        } else {
+            let _ = core
+                .presentation()
+                .switch_skin(&subjects[SHELL], Skin::deck(), |_| Ok(()));
+        }
+    } else {
+        let _ = core
+            .presentation()
+            .switch_skin(&subjects[SHELL], desired_skin, |_| Ok(()));
+    }
+
+    let home_mount = {
+        let sc = runtime.scene(targets[SHELL])?.clone();
+        core.presentation().mount_home(&subjects[SHELL], sc)?
+    };
+    let reader_mount = {
+        let sc = runtime.scene(targets[READER])?.clone();
+        core.presentation().mount(&subjects[READER], sc, true)?
+    };
+    let board_mount = {
+        let sc = runtime.scene(targets[BOARD])?.clone();
+        core.presentation().mount(&subjects[BOARD], sc, true)?
+    };
+    let files_mount = {
+        let sc = runtime.scene(targets[FILES])?.clone();
+        core.presentation().mount(&subjects[FILES], sc, true)?
+    };
+    let mounts = [home_mount, reader_mount, board_mount, files_mount];
+    Ok((subjects, mounts, resources, active_shell_app))
 }
 
 impl Workspace {
@@ -319,162 +525,19 @@ impl Workspace {
             for bundle in bundles {
                 live.push(runtime.activate(bundle, &[])?);
             }
-            let targets: [Target; 4] = live
+            let mut targets: [Target; 4] = live
                 .as_slice()
                 .try_into()
                 .map_err(|_| "missing foundation app")?;
-
-            let collect = Feature::new(Operation::Collect, 1);
-            let save = Feature::new(Operation::Save, 1);
-            let shell_sub = activate_core_app(
+            let (subjects, mounts, resources, active_shell_app) = setup_core_generation(
                 &mut core,
-                "shell",
-                "shell:foundation",
-                Vec::new(),
-                vec![
-                    Dependency::new("staging-board", collect, Requirement::Optional, Phase::OnDemand),
-                    Dependency::new("file-manager", save, Requirement::Optional, Phase::OnDemand),
-                ],
-                Vec::new(),
+                runtime,
+                &mut targets,
+                &shell_bundles,
+                &mut articles,
             )?;
-            let reader_sub = activate_core_app(
-                &mut core,
-                "feed-reader",
-                "feed-reader:foundation",
-                Vec::new(),
-                vec![Dependency::new(
-                    "staging-board",
-                    collect,
-                    Requirement::Optional,
-                    Phase::OnDemand,
-                )],
-                Vec::new(),
-            )?;
-            let board_sub = activate_core_app(
-                &mut core,
-                "staging-board",
-                "staging-board:foundation",
-                vec![collect],
-                vec![Dependency::new(
-                    "file-manager",
-                    save,
-                    Requirement::Optional,
-                    Phase::OnDemand,
-                )],
-                vec!["storage.app".into()],
-            )?;
-            let files_sub = activate_core_app(
-                &mut core,
-                "file-manager",
-                "file-manager:foundation",
-                vec![save],
-                Vec::new(),
-                vec!["file.picker".into()],
-            )?;
-            let subjects = [shell_sub, reader_sub, board_sub, files_sub];
-
-            // Register providers and host-explicit capability-independent Exchange grants.
-            core.exchange().register(&subjects[BOARD], Operation::Collect, 1)?;
-            core.exchange().register(&subjects[FILES], Operation::Save, 1)?;
-            core.exchange().resolve(Operation::Collect, 1, None)?;
-            core.exchange().resolve(Operation::Save, 1, None)?;
-            core.exchange()
-                .grant(&subjects[READER], &subjects[BOARD], Operation::Collect, 1)?;
-            core.exchange()
-                .grant(&subjects[BOARD], &subjects[FILES], Operation::Save, 1)?;
-            let resources = articles
-                .iter_mut()
-                .map(|a| {
-                    core.exchange()
-                        .publish(&subjects[READER], &a.id, std::mem::take(&mut a.bytes))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-
-            // Restore preferred Skin or recover cleanly to default Columns shell.
-            let desired_skin = core
-                .presentation()
-                .preferred()
-                .map(|(_, s)| s.clone())
-                .unwrap_or_else(Skin::columns);
-            let mut active_shell_app = "shell".to_string();
-            let mut targets = targets;
-            let mut subjects = subjects;
-
-            if desired_skin == Skin::deck() {
-                if let Some(deck_bundle) = shell_bundles.get("shell-deck").cloned() {
-                    let probe = (|| -> Result<(), String> {
-                        let cand_target = runtime.activate(deck_bundle, &[])?;
-                        let cand_scene = runtime.scene(cand_target)?.clone();
-                        if cand_scene.find_by_public_id("app-surface").is_none()
-                            || cand_scene.find_by_public_id("aux-surface").is_none()
-                        {
-                            let _ = runtime.close(cand_target);
-                            return Err("shell-deck missing app-surface or aux-surface".into());
-                        }
-                        core.close("shell");
-                        let cand_sub = activate_core_app(
-                            &mut core,
-                            "shell-deck",
-                            "shell-deck:foundation",
-                            Vec::new(),
-                            Vec::new(),
-                            Vec::new(),
-                        )?;
-                        core.presentation().switch_skin(&cand_sub, Skin::deck(), |_| Ok(()))?;
-                        let old_target = std::mem::replace(&mut targets[SHELL], cand_target);
-                        let _ = runtime.close(old_target);
-                        subjects[SHELL] = cand_sub;
-                        active_shell_app = "shell-deck".into();
-                        Ok(())
-                    })();
-                    if probe.is_err() {
-                        let _ = core.presentation().recover();
-                    }
-                } else {
-                    let _ = core
-                        .presentation()
-                        .switch_skin(&subjects[SHELL], Skin::deck(), |_| Ok(()));
-                }
-            } else {
-                let _ = core
-                    .presentation()
-                    .switch_skin(&subjects[SHELL], desired_skin, |_| Ok(()));
-            }
-
-            let home_mount = {
-                let sc = runtime.scene(targets[SHELL])?.clone();
-                core.presentation().mount_home(&subjects[SHELL], sc)?
-            };
-            let reader_mount = {
-                let sc = runtime.scene(targets[READER])?.clone();
-                core.presentation().mount(&subjects[READER], sc, true)?
-            };
-            let board_mount = {
-                let sc = runtime.scene(targets[BOARD])?.clone();
-                core.presentation().mount(&subjects[BOARD], sc, true)?
-            };
-            let files_mount = {
-                let sc = runtime.scene(targets[FILES])?.clone();
-                core.presentation().mount(&subjects[FILES], sc, true)?
-            };
-            let mounts = [home_mount, reader_mount, board_mount, files_mount];
-
-            // Inspect Core::tasks history for interrupted/unknown outcomes upon restart.
-            let mut receipt = None;
-            let mut status = "Ready".to_string();
-            if !core.recovery_issues().is_empty() {
-                receipt = Some(Receipt::Unknown);
-                status = "Save result unknown. Check Files.".into();
-            } else if let Ok(history) = core.tasks().history(&subjects[FILES]) {
-                if let Some(last) = history.last() {
-                    if let Some(restored) = receipt_from_status(Folder::Documents, &last.status) {
-                        if matches!(restored, Receipt::Unknown) {
-                            status = "Save result unknown. Check Files.".into();
-                        }
-                        receipt = Some(restored);
-                    }
-                }
-            }
+            let (receipt, status) =
+                reconcile_startup_receipt(&root, &mut core, &subjects[FILES])?;
 
             let mut app = Self {
                 core,
@@ -507,6 +570,97 @@ impl Workspace {
             }
         }
         start
+    }
+
+    /// Stage candidate JS generations before invoking `on_staged`; once `on_staged`
+    /// authorizes commit, swap targets cleanly within the existing owning `Core`.
+    pub fn reload_with<T>(
+        &mut self,
+        runtime: &mut Runtime,
+        sources: Sources,
+        on_staged: impl FnOnce(&mut Runtime, Target) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self.saving() {
+            return Err("save in progress".into());
+        }
+        let mut live = Vec::new();
+        let mut shell_bundles = BTreeMap::new();
+        let Sources {
+            bundles,
+            skins,
+            mut articles,
+        } = sources;
+
+        if let Some(shell_b) = bundles.first() {
+            shell_bundles.insert("shell".to_string(), shell_b.clone());
+        }
+        for (name, bundle) in skins {
+            shell_bundles.insert(name, bundle);
+        }
+
+        let staged = (|| -> Result<([Target; 4], T), String> {
+            for bundle in bundles {
+                live.push(runtime.activate(bundle, &[])?);
+            }
+            let cand_targets: [Target; 4] = live
+                .as_slice()
+                .try_into()
+                .map_err(|_| "missing foundation app")?;
+            let out = on_staged(runtime, cand_targets[SHELL])?;
+            Ok((cand_targets, out))
+        })();
+
+        let (mut cand_targets, staged_out) = match staged {
+            Ok(res) => res,
+            Err(err) => {
+                for target in live {
+                    let _ = runtime.close(target);
+                }
+                return Err(err);
+            }
+        };
+
+        if let Some(picker) = self.picker.take() {
+            self.core.exchange().release(&picker.lease);
+        }
+        for old_target in self.targets {
+            let _ = runtime.close(old_target);
+        }
+        let old_shell = self.active_shell_app.clone();
+        self.core.close(&old_shell);
+        for app in ["feed-reader", "staging-board", "file-manager"] {
+            self.core.close(app);
+        }
+
+        let (subjects, mounts, resources, active_shell_app) = setup_core_generation(
+            &mut self.core,
+            runtime,
+            &mut cand_targets,
+            &shell_bundles,
+            &mut articles,
+        )?;
+        let board: Vec<String> = read_private(&self.root.join("board.json"))?;
+        let (receipt, status) =
+            reconcile_startup_receipt(&self.root, &mut self.core, &subjects[FILES])?;
+
+        self.targets = cand_targets;
+        self.subjects = subjects;
+        self.mounts = mounts;
+        self.shell_bundles = shell_bundles;
+        self.active_shell_app = active_shell_app;
+        self.resources = resources;
+        self.articles = articles;
+        self.board = board;
+        self.active = READER;
+        self.snapshot = None;
+        self.last_task_rev = 0;
+        self.receipt = receipt;
+        self.status = status;
+
+        let articles_view: Vec<_> = self.articles.iter().map(reader_article).collect();
+        self.update(runtime, READER, json!({"articles":articles_view}))?;
+        self.publish(runtime)?;
+        Ok(staged_out)
     }
 
     pub fn shell(&self) -> Target {
@@ -980,6 +1134,8 @@ impl Workspace {
                     }
                 };
                 let file_name = format!("article-{}.txt", &sha256_hex(&data)[..16]);
+                let expected_sha = sha256_hex(&data);
+                let rel_file = format!("{}/{file_name}", folder.name());
                 let board_sub = self.subjects[BOARD].clone();
                 let files_sub = self.subjects[FILES].clone();
                 let task_id = match self
@@ -994,10 +1150,18 @@ impl Workspace {
                         return Ok(());
                     }
                 };
+                write_last_save(
+                    &self.root,
+                    &LastSave {
+                        file: rel_file.clone(),
+                        sha256: expected_sha,
+                        result: None,
+                    },
+                )?;
                 let snap = self.core.tasks().snapshot(&files_sub, &task_id)?;
                 self.last_task_rev = snap.revision;
                 self.snapshot = Some(task_to_json(&snap));
-                self.active_task = Some((task_id, folder));
+                self.active_task = Some((task_id, rel_file));
                 self.status = "Saving…".into();
             }
             _ => return Err("operation denied for this provider or task state".into()),
@@ -1014,7 +1178,7 @@ impl Workspace {
     }
 
     pub fn poll(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
-        let Some((ref task_id, folder)) = self.active_task else {
+        let Some((ref task_id, _)) = self.active_task else {
             return Ok(false);
         };
         let snap = self
@@ -1033,10 +1197,29 @@ impl Workspace {
             self.publish(runtime)?;
             return Ok(true);
         }
-        self.active_task = None;
+        let (_, rel_file) = self.active_task.take().unwrap();
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));
-        let receipt = receipt_from_status(folder, &snap.status).unwrap_or(Receipt::Unknown);
+        let receipt = receipt_from_status(&rel_file, &snap.status).unwrap_or(Receipt::Unknown);
+        match &receipt {
+            Receipt::Cancelled => remove_last_save(&self.root),
+            Receipt::Saved { file, sha256, .. } => {
+                let _ = write_last_save(
+                    &self.root,
+                    &LastSave {
+                        file: file.clone(),
+                        sha256: sha256.clone(),
+                        result: Some(receipt.clone()),
+                    },
+                );
+            }
+            Receipt::Conflict { .. } | Receipt::Unknown | Receipt::Failed { .. } | Receipt::Recovered { .. } => {
+                if let Ok(Some(mut existing)) = read_private::<Option<LastSave>>(&self.root.join("last-save.json")) {
+                    existing.result = Some(receipt.clone());
+                    let _ = write_last_save(&self.root, &existing);
+                }
+            }
+        }
         self.status = match &receipt {
             Receipt::Saved { file, .. } => format!("Saved · {file}"),
             Receipt::Conflict { .. } => "Already exists. Existing file unchanged.".into(),

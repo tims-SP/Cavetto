@@ -67,7 +67,7 @@ def test_shell(binary, root):
                     assert set(committed) == {"skin", "app_id", "generation_id"}
                     if committed["app_id"] != layout or report["active_app"] != active:
                         return
-                    assert committed["skin"] == ("Rows" if layout == "tabs" else "Columns")
+                    assert committed["skin"] == ("rows" if layout == "tabs" else "columns")
                     if layout is None:
                         assert committed["generation_id"] is None
                     else:

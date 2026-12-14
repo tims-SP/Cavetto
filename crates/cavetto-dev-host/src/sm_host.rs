@@ -109,6 +109,11 @@ struct App {
     debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
 }
 
+fn inspector_updates_for(core: &mut Runtime, target: Target) -> Result<InspectorUpdates, String> {
+    let updates = core.dev_call(target, c"__cavettoTakeInspectorUpdates", Value::Null)?;
+    serde_json::from_str(&updates).map_err(|e| e.to_string())
+}
+
 impl App {
     fn scene(&self) -> Result<&Scene, String> {
         match &self.workspace {
@@ -151,10 +156,7 @@ impl App {
         if self.inspector.lock().is_none() {
             return Ok(Vec::new());
         }
-        let updates = self
-            .core
-            .dev_call(target, c"__cavettoTakeInspectorUpdates", Value::Null)?;
-        serde_json::from_str(&updates).map_err(|e| e.to_string())
+        inspector_updates_for(&mut self.core, target)
     }
 
     fn publish(&mut self, start: Option<Instant>) -> Result<(), String> {
@@ -222,30 +224,31 @@ impl App {
                 Ok(self.scene()?.revision())
             }
             RuntimeBundle::Foundation(sources) if self.workspace.is_some() => {
-                if self.workspace.as_ref().is_some_and(|w| w.saving()) {
-                    return Err("save in progress".into());
-                }
-                let next = Workspace::start(&mut self.core, sources, self.root.clone())?;
-                // Finish fallible JS work while the old workspace still owns
-                // the scene. Do not expose candidate inspector handles yet.
-                let updates = self.inspector_updates(next.shell()).and_then(|updates| {
+                let App {
+                    ref mut core,
+                    ref mut workspace,
+                    ref inspector,
+                    ..
+                } = *self;
+                let ws = workspace.as_mut().unwrap();
+                let has_inspector = inspector.lock().is_some();
+                let updates = ws.reload_with(core, sources, |rt, shell_target| {
+                    let updates = if has_inspector {
+                        inspector_updates_for(rt, shell_target)?
+                    } else {
+                        Vec::new()
+                    };
                     authorize()?;
                     Ok(updates)
-                });
-                let updates = match updates {
-                    Ok(updates) => updates,
-                    Err(error) => {
-                        next.close(&mut self.core);
-                        return Err(error);
-                    }
-                };
-                self.target = next.shell();
-                self.generation = generation;
-                let rev = next.scene().revision();
-                self.publish_scene(next.scene(), updates, None);
-                if let Some(old) = self.workspace.replace(next) {
-                    old.close(&mut self.core);
+                })?;
+                self.target = ws.shell();
+                if let Some(ref holder) = self.debug_ctrl {
+                    *holder.lock() = self.core.debug_control(self.target).ok();
                 }
+                self.generation = generation;
+                let rev = ws.scene().revision();
+                let scene_clone = ws.scene().clone();
+                self.publish_scene(&scene_clone, updates, None);
                 Ok(rev)
             }
             _ => Err("reload cannot replace the host role".into()),

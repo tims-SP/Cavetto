@@ -67,6 +67,9 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
             .filter(|s| !s.is_empty())
             .unwrap_or("Untitled")
             .to_owned();
+        let link = text("link")
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let body = text("description")
             .or_else(|| text("content"))
             .or_else(|| text("summary"))
@@ -93,7 +96,11 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
         if body.len() > 256 * 1024 {
             return Err("article exceeds 256 KiB".into());
         }
-        let bytes = format!("{title}\n\n{body}\n").into_bytes();
+        let bytes = match &link {
+            Some(url) => format!("{title}\n{url}\n\n{body}\n"),
+            None => format!("{title}\n\n{body}\n"),
+        }
+        .into_bytes();
         let id = digest(&bytes);
         if out.iter().any(|existing: &Article| existing.id == id) {
             return Err(format!("duplicate article digest {id}"));
@@ -147,7 +154,7 @@ impl Folder {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Receipt {
     Saved {

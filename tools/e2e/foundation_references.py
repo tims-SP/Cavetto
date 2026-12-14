@@ -6,9 +6,9 @@ import json
 def invalid_selection(page, library, storage, backend):
     """Invalidate only the test library's existing selection, never a user path."""
     if not page:
-        path = storage / "skin.json"
-        assert json.loads(path.read_text())["rail"] is True
-        path.write_text('{"rail":"broken"}')
+        path = storage / "presentation" / "shell.json"
+        assert json.loads(path.read_text())["skin"] == "rows"
+        path.write_text('{"skin":"broken","app":123}')
         return
     page.evaluate("""async ([library, backend]) => {
       const name = "skin.json";
