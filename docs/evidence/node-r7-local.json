@@ -157,40 +157,6 @@
     "elapsed_ms": 210,
     "jsonwebtoken": true
   },
-  "wasi_final": {
-    "status": "PASS",
-    "bytes": 1024000,
-    "compressed_bytes": 1027,
-    "codec_budget": true,
-    "r7_asym": {
-      "algorithms": [
-        "RS256",
-        "PS256",
-        "ES256",
-        "ES384",
-        "EdDSA"
-      ],
-      "signatures": {
-        "RS256": "BPbhhNxT1RsBmKApzujLPgW6pN97R/lF7UKTubEmwTxleiIW6SItkdzi5wK5FkaV6dje+C7gZPbNDwPKL8MMGXAuLN8GDncvaDWy1BCGGcrR1dsPSs1XlxZ7hed9rbD3dVkKVoC1T5PWq/0jZZlNPOcR/01hyRX9L2oo+TkFWi0B5kzEUgN9/ryLRce7qU0d3SASogQ9zSa5oMxhtF3Ax21F0rPCr8EPLpdqA/I0dp0pCvVd2aQs2gHekIuopaH6Lyr8a6o3MsuWFwOuERLV5sD3+96P501hoU2z3Aqpw5K70YQsAwzySFpfKsPj83w6ynhMtjPBTcT1tespbze6XQ==",
-        "PS256": "JoU5MngFbuX9Mm49Q2LOYsrjAv0B6XSWEOj6a6udX8rhhxZNT/rSR4upBlGOr2+0zc0G3SkcS8okGIpnmK8xkll6K1xthu7BoOnnytzpa/c1XtesPPeV+qYxxzu7WcCv35ICZIoWgiFjId6iFFG6bwqv6tMkEziBeVvgd/qfXI/W0xu05oa89jAFtEbMV5AwxRaMmcmrSAKoy8Ndr+KxCfTBmd/gzujSdyFVfB6nKgmFf6wF7Lm9a1z0xoNc0vHeDU4eco9HEbYG+xvS0AlBkvn2RbE/sNo1A9Wgi6/jIfduaZwx5QZ0u+Ivjlqr/um2znPy6aQW1Rg4BFYr+jzXAQ==",
-        "ES256": "zRnaWjLLJwr/vPomqNk6Q2V24pIfJyOAQS7krQNgpX3PWmHIorxur9AruC+chskmV4VRx0pNZ4dwSYQBchAVJA==",
-        "ES384": "N0Dpr4kSTlfP8f5wMQz9H9m26q3a0wj22U8VZMbptozIwz1e3XzMqhFVwt3TE1RG7fBg4fzNsS0BFl7GKDE0MMFNW+ydCKsneqTKf5AlpfmZJh86NRk60xEVQ2gLPw2Z",
-        "EdDSA": "G8jXpZJ2cUAoVJZm5nZvKij9QoP5a6vlDAfEzW3iWyEOFhaENj+kzLzEcbenRqJw0PitC7JtlRoXRUf226g9Dg=="
-      },
-      "concurrent": 16,
-      "concurrent_ms": 2224,
-      "elapsed_ms": 6897,
-      "jsonwebtoken": false
-    },
-    "r6_crypto": true,
-    "r6_contexts": 1000,
-    "crypto_ms": 6955,
-    "context_ms": 82,
-    "crypto_provider": "shared Rust ring/RustCrypto",
-    "background_crypto_workers": false,
-    "elapsed_ms": 10075,
-    "transport": "unsupported on Web"
-  },
   "wasi_earlier_1000": {
     "source": "earlier R7 implementation before SEC1/toCryptoKey refinements; not final tree",
     "result": {
@@ -229,5 +195,40 @@
     }
   },
   "cross_verification": "Node OpenSSL verified all five live signatures from native and WASI logs; fixtures independently verified by both Core providers",
-  "limitations": "Local Linux debug and Node WASI adapter, not browser/6-target CI. Timings are one observation, not comparable optimized builds."
+  "limitations": "Local Linux debug and Node WASI adapter, not browser/6-target CI. Timings are one observation, not comparable optimized builds.",
+  "wasi_initial_16": {
+    "status": "PASS",
+    "bytes": 1024000,
+    "compressed_bytes": 1027,
+    "codec_budget": true,
+    "r7_asym": {
+      "algorithms": [
+        "RS256",
+        "PS256",
+        "ES256",
+        "ES384",
+        "EdDSA"
+      ],
+      "signatures": {
+        "RS256": "BPbhhNxT1RsBmKApzujLPgW6pN97R/lF7UKTubEmwTxleiIW6SItkdzi5wK5FkaV6dje+C7gZPbNDwPKL8MMGXAuLN8GDncvaDWy1BCGGcrR1dsPSs1XlxZ7hed9rbD3dVkKVoC1T5PWq/0jZZlNPOcR/01hyRX9L2oo+TkFWi0B5kzEUgN9/ryLRce7qU0d3SASogQ9zSa5oMxhtF3Ax21F0rPCr8EPLpdqA/I0dp0pCvVd2aQs2gHekIuopaH6Lyr8a6o3MsuWFwOuERLV5sD3+96P501hoU2z3Aqpw5K70YQsAwzySFpfKsPj83w6ynhMtjPBTcT1tespbze6XQ==",
+        "PS256": "JoU5MngFbuX9Mm49Q2LOYsrjAv0B6XSWEOj6a6udX8rhhxZNT/rSR4upBlGOr2+0zc0G3SkcS8okGIpnmK8xkll6K1xthu7BoOnnytzpa/c1XtesPPeV+qYxxzu7WcCv35ICZIoWgiFjId6iFFG6bwqv6tMkEziBeVvgd/qfXI/W0xu05oa89jAFtEbMV5AwxRaMmcmrSAKoy8Ndr+KxCfTBmd/gzujSdyFVfB6nKgmFf6wF7Lm9a1z0xoNc0vHeDU4eco9HEbYG+xvS0AlBkvn2RbE/sNo1A9Wgi6/jIfduaZwx5QZ0u+Ivjlqr/um2znPy6aQW1Rg4BFYr+jzXAQ==",
+        "ES256": "zRnaWjLLJwr/vPomqNk6Q2V24pIfJyOAQS7krQNgpX3PWmHIorxur9AruC+chskmV4VRx0pNZ4dwSYQBchAVJA==",
+        "ES384": "N0Dpr4kSTlfP8f5wMQz9H9m26q3a0wj22U8VZMbptozIwz1e3XzMqhFVwt3TE1RG7fBg4fzNsS0BFl7GKDE0MMFNW+ydCKsneqTKf5AlpfmZJh86NRk60xEVQ2gLPw2Z",
+        "EdDSA": "G8jXpZJ2cUAoVJZm5nZvKij9QoP5a6vlDAfEzW3iWyEOFhaENj+kzLzEcbenRqJw0PitC7JtlRoXRUf226g9Dg=="
+      },
+      "concurrent": 16,
+      "concurrent_ms": 2224,
+      "elapsed_ms": 6897,
+      "jsonwebtoken": false
+    },
+    "r6_crypto": true,
+    "r6_contexts": 1000,
+    "crypto_ms": 6955,
+    "context_ms": 82,
+    "crypto_provider": "shared Rust ring/RustCrypto",
+    "background_crypto_workers": false,
+    "elapsed_ms": 10075,
+    "transport": "unsupported on Web"
+  },
+  "scope": "Initial R7 local runtime before the follow-up ring profile optimization; see node-r7-perf-local.json for matched 1000-case final-source A/B."
 }
