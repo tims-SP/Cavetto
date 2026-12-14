@@ -1,0 +1,3733 @@
+{
+  "scope": "Final R8.1 opt-in actual Cavetto Core, pinned Node/npm test bundle; no physical device or production GUI integration claim. Android emulator and iOS arm64 JITless simulator; Chromium actual WASI Worker executes submitted work sequentially, not native parallel threads.",
+  "runtime_commit": "c477617442721af594f90eb929f99c10a5d9ebba",
+  "tree": "da348f6952dffb499dbcb7b06f43cc0c1bfd3583",
+  "workflow_run": 49206313228,
+  "workflow_url": "https://github.com/tims-SP/Cavetto/actions/runs/49206313228",
+  "jobs": [
+    {
+      "name": "Android x86_64 emulator native Core",
+      "id": 151375416985,
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run dtolnay/rust-toolchain@stable",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run android-actions/setup-android@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run python tools/prepare_android_ndk.py",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build Node Core test for emulator ABI",
+          "conclusion": "success"
+        },
+        {
+          "name": "Enable KVM",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run reactivecircus/android-emulator-runner@v2",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "iOS simulator JITless native Core",
+      "id": 151375417206,
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run dtolnay/rust-toolchain@stable",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm ci --prefix tools/node-compat --no-audit --no-fund",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build using existing audited iOS SpiderMonkey source patch",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actual JITless Core in iOS simulator",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "Browser SpiderMonkey WASI Crypto and async context runtime",
+      "id": 151375417238,
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run dtolnay/rust-toolchain@stable",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Prepare WASI and Chromium",
+          "conclusion": "success"
+        },
+        {
+          "name": "Actual Web Worker pure stream, Crypto and async context workload",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "windows native Core",
+      "id": 151375417241,
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run dtolnay/rust-toolchain@stable",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build pinned module bundles",
+          "conclusion": "success"
+        },
+        {
+          "name": "Native Core permissions and lifecycle (actual engine)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Official Node source baseline (stratified sample)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "R6 request context and AWS-LC TLS comparison (Linux)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "macos native Core",
+      "id": 151375417301,
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run dtolnay/rust-toolchain@stable",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build pinned module bundles",
+          "conclusion": "success"
+        },
+        {
+          "name": "Native Core permissions and lifecycle (actual engine)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Official Node source baseline (stratified sample)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "R6 request context and AWS-LC TLS comparison (Linux)",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "linux native Core",
+      "id": 151375417338,
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run dtolnay/rust-toolchain@stable",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build pinned module bundles",
+          "conclusion": "success"
+        },
+        {
+          "name": "Native Core permissions and lifecycle (actual engine)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Official Node source baseline (stratified sample)",
+          "conclusion": "success"
+        },
+        {
+          "name": "R6 request context and AWS-LC TLS comparison (Linux)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": 16715855621,
+      "name": "node-async-ios",
+      "digest": "sha256:68c13b0ffdcaa4183579f4bd3b31cea0c238f7e9db0af1f8ccc259ba31c57b56",
+      "bytes": 34619,
+      "head": "c477617442721af594f90eb929f99c10a5d9ebba"
+    },
+    {
+      "id": 16715515549,
+      "name": "node-async-linux",
+      "digest": "sha256:1ca59a885598d15a9e6e73ecfeeafbea65d47908e804e452ce7cda79f981d05f",
+      "bytes": 72497,
+      "head": "c477617442721af594f90eb929f99c10a5d9ebba"
+    },
+    {
+      "id": 16715435153,
+      "name": "node-async-android",
+      "digest": "sha256:bc6f762f68265d8cf8ed759ba8c3d70543affce7725330bc4abdd54dba72e01c",
+      "bytes": 34292,
+      "head": "c477617442721af594f90eb929f99c10a5d9ebba"
+    },
+    {
+      "id": 16714088727,
+      "name": "node-async-web",
+      "digest": "sha256:7ab7d8f66ee664bbc77e4f5f9a98276c3eed7ca79790dbaabe528c6f363dbefa",
+      "bytes": 3207,
+      "head": "c477617442721af594f90eb929f99c10a5d9ebba"
+    },
+    {
+      "id": 16714063995,
+      "name": "node-async-windows",
+      "digest": "sha256:70c6289b7cb2ee042b5e6b72fce1bf8bfa014204c9a4da28c80a3c5cef63298b",
+      "bytes": 11270,
+      "head": "c477617442721af594f90eb929f99c10a5d9ebba"
+    },
+    {
+      "id": 16713994044,
+      "name": "node-async-macos",
+      "digest": "sha256:d136a81ba5265a7fb358877eaac842ddcc4e7b7c28e81eece314bb9283afef53",
+      "bytes": 10975,
+      "head": "c477617442721af594f90eb929f99c10a5d9ebba"
+    }
+  ],
+  "native": {
+    "linux": {
+      "job": 151375417338,
+      "workload": {
+        "algorithms": [
+          "aes-128-cbc",
+          "aes-192-cbc",
+          "aes-256-cbc",
+          "aes-128-ctr",
+          "aes-192-ctr",
+          "aes-256-ctr",
+          "aes-128-gcm",
+          "aes-256-gcm",
+          "chacha20-poly1305"
+        ],
+        "batch_ms": {
+          "AES-CBC": 100,
+          "AES-CTR": 126,
+          "AES-GCM": 76
+        },
+        "concurrent": 1000,
+        "elapsed_ms": 1493,
+        "jose_ms": 430,
+        "large_batch_ms": 125,
+        "large_payload_bytes": 16384,
+        "nodeJose": true,
+        "nodeJoseNativeCalls": {
+          "decrypt": 2,
+          "encrypt": 2
+        },
+        "outputs": [
+          {
+            "ciphertext": "83999037441a3b9bf4808dd326145a9e3c2c61d7e82d0fd45dd02db2e8f76137f329390a25fef0691b522595926650d8bd6ff4ad991e1006a0f1c63a920212298f3adc0475357ae826af34ad68d59a75ca5c01610dc0166f46d1c2a4d02580c38d4be9ee2694b5c9f331b539fc858b8fecd2233f1380729021e64e8f013692f9",
+            "name": "aes-128-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "fd4a6b117a240dd97c4d4e9bab65dcddcf386154be2afcc2c6b8bd8fbd80005c90dc35ae687723cd1954ead24edc8a0f62db0a1d4dab29e9ba67effa4b2878afee35ebdd801604236ab45f06e90691b1bee48b1d38439f890cf9141816ffc07cc12ad664c9fbe1750cccdd774e07ae55b6114753f76bde34d8ab0113ea16a9cc",
+            "name": "aes-192-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "3f0a0c363bff3342c71ee44fe0a35f1537a7f0dcd484c7fa94b85c2e65aaac96369136626e8b1a8385a2d1bb111bceee5f69da166c9b91f4a747a1ec2905c21ac59f4716efe26ef1a19b150d1e2e2f0f14d09f569fc12180b1aad8c006d0b9066411c5bc6ded79cf4a8a5a7d6a153d4de1b774d4fea649fc028909a19b927117",
+            "name": "aes-256-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "80723c3546b7182a9b97387d4aa23926219412e8fceefb1170748bb56a240110f4e278d2d6a559fcb76b8704bcfb56049f781c6410b83c462b32890e9ef5f22b6f331bd807790c8f8231ea8452174179a3bc7c27735a41b7c64f39a3a252585d1a5088575619ae24aaae97b95c8b516a2e",
+            "name": "aes-128-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "db6ce0b4907b3023db479f76116558025b9a3314b45c51614a5bc0cf9b963b9bdf362d0a07fcb10e6c0efee22e631a7cde993ff41b8e88e437558297fb3d6736cb10024bd073144e90e272c77997ea07ca85d965fcfa64491de3cb0845b4679fdea962c708e5502d2bc0aa5bce79c6ba61",
+            "name": "aes-192-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "30c6d87beed8180856856f5b1e45e03088575478fa0dc526b6c49ee7bcde401986f4d2ca62ea9988742cdaaf15d9ca957865b79e9eec77db3036d9c2a6aa4f055c6f75569ba640a26df9e966a02fb4409ea44ef65d571bd2881959e4a4114f9acfe40797a3a1d4a6293c8a3484a990fbce",
+            "name": "aes-256-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "f8a4bf12b59fefc96c636623667449d2d956fd5f71baa6b99e8f28ce53948fb715440d0480662dda857b6899ece44d7103ea204557abd7ff463e973ab55dfcbd316f41dfa1025dbfd7929515b52a3b2038ef62c7774037318866948fc9db72f6697727be1dd436539008dbff712468d621",
+            "name": "aes-128-gcm",
+            "tag": "559a38cf463278173c25eac1f7b4a158"
+          },
+          {
+            "ciphertext": "e2bf73ad516d9e22acebdb5cd828614b431069a920572dd1942c77ad8f0b5a3c6b04bc8e0560938d695ceb512a9f41042d45e45888c154eec8f78972084cd0fabcc4b22b093330ef0c2c8e2a64e7a57cd27eec5271625af277dc154252cb0bbbd65aa5c8ad1a30db8a22495e24c2a9c9cb",
+            "name": "aes-256-gcm",
+            "tag": "56733ab6e5cd7dcf83ad25192550e85c"
+          },
+          {
+            "ciphertext": "2beeff14b469de73a908f4b94edf1a55ed453eb2efffce78dce1d9593ad91dbe039d0b129bf57dcd355f34fe259e49ef66cbf16011d3258295cd2aa7baa8387ac74784483c974f689c62870191462b8868a0f4c7311a6df78ca1517143b75b7e278d47f9804b781bfae3200421be16d560",
+            "name": "chacha20-poly1305",
+            "tag": "f59831c5b38aaa93b5253d03c9dad26a"
+          }
+        ],
+        "status": "PASS",
+        "streamBytes": 4194304,
+        "streamResults": {
+          "aes-256-cbc": {
+            "bytes": 4194320,
+            "sha256": "a24002262cf79fe33a565bf64ca0876f1b63eafd8032151518d21bfd2f5bb047"
+          },
+          "aes-256-ctr": {
+            "bytes": 4194304,
+            "sha256": "cc909431b3bd2ba24ebd4e8d360d5b8ba5eb2d1c129542a668146f63ff0eb391"
+          }
+        },
+        "stream_ms": 576
+      },
+      "metrics": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 3003,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 18808384,
+        "external_freed": 8399,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 35,
+        "pump_ns": 905783623,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 35,
+        "write_copy": 0
+      },
+      "gc": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 0,
+        "external_freed": 12535,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 35,
+        "pump_ns": 905783623,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 35,
+        "write_copy": 0
+      },
+      "gcPending": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 1015,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 1024,
+        "crypto_inplace_bytes": 1024,
+        "crypto_input_borrowed": 1056,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 16,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 2048,
+        "external_capacity": 1072,
+        "external_freed": 1,
+        "external_peak": 2096,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 1,
+        "pump_ns": 1991695,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 1,
+        "write_copy": 0
+      },
+      "cancelBefore": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 2,
+        "active_crypto_states": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 1016,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "cancelAfter": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "verifiedNode": true
+    },
+    "windows": {
+      "job": 151375417241,
+      "workload": {
+        "algorithms": [
+          "aes-128-cbc",
+          "aes-192-cbc",
+          "aes-256-cbc",
+          "aes-128-ctr",
+          "aes-192-ctr",
+          "aes-256-ctr",
+          "aes-128-gcm",
+          "aes-256-gcm",
+          "chacha20-poly1305"
+        ],
+        "batch_ms": {
+          "AES-CBC": 296,
+          "AES-CTR": 326,
+          "AES-GCM": 238
+        },
+        "concurrent": 1000,
+        "elapsed_ms": 3782,
+        "jose_ms": 1510,
+        "large_batch_ms": 360,
+        "large_payload_bytes": 16384,
+        "nodeJose": true,
+        "nodeJoseNativeCalls": {
+          "decrypt": 2,
+          "encrypt": 2
+        },
+        "outputs": [
+          {
+            "ciphertext": "83999037441a3b9bf4808dd326145a9e3c2c61d7e82d0fd45dd02db2e8f76137f329390a25fef0691b522595926650d8bd6ff4ad991e1006a0f1c63a920212298f3adc0475357ae826af34ad68d59a75ca5c01610dc0166f46d1c2a4d02580c38d4be9ee2694b5c9f331b539fc858b8fecd2233f1380729021e64e8f013692f9",
+            "name": "aes-128-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "fd4a6b117a240dd97c4d4e9bab65dcddcf386154be2afcc2c6b8bd8fbd80005c90dc35ae687723cd1954ead24edc8a0f62db0a1d4dab29e9ba67effa4b2878afee35ebdd801604236ab45f06e90691b1bee48b1d38439f890cf9141816ffc07cc12ad664c9fbe1750cccdd774e07ae55b6114753f76bde34d8ab0113ea16a9cc",
+            "name": "aes-192-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "3f0a0c363bff3342c71ee44fe0a35f1537a7f0dcd484c7fa94b85c2e65aaac96369136626e8b1a8385a2d1bb111bceee5f69da166c9b91f4a747a1ec2905c21ac59f4716efe26ef1a19b150d1e2e2f0f14d09f569fc12180b1aad8c006d0b9066411c5bc6ded79cf4a8a5a7d6a153d4de1b774d4fea649fc028909a19b927117",
+            "name": "aes-256-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "80723c3546b7182a9b97387d4aa23926219412e8fceefb1170748bb56a240110f4e278d2d6a559fcb76b8704bcfb56049f781c6410b83c462b32890e9ef5f22b6f331bd807790c8f8231ea8452174179a3bc7c27735a41b7c64f39a3a252585d1a5088575619ae24aaae97b95c8b516a2e",
+            "name": "aes-128-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "db6ce0b4907b3023db479f76116558025b9a3314b45c51614a5bc0cf9b963b9bdf362d0a07fcb10e6c0efee22e631a7cde993ff41b8e88e437558297fb3d6736cb10024bd073144e90e272c77997ea07ca85d965fcfa64491de3cb0845b4679fdea962c708e5502d2bc0aa5bce79c6ba61",
+            "name": "aes-192-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "30c6d87beed8180856856f5b1e45e03088575478fa0dc526b6c49ee7bcde401986f4d2ca62ea9988742cdaaf15d9ca957865b79e9eec77db3036d9c2a6aa4f055c6f75569ba640a26df9e966a02fb4409ea44ef65d571bd2881959e4a4114f9acfe40797a3a1d4a6293c8a3484a990fbce",
+            "name": "aes-256-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "f8a4bf12b59fefc96c636623667449d2d956fd5f71baa6b99e8f28ce53948fb715440d0480662dda857b6899ece44d7103ea204557abd7ff463e973ab55dfcbd316f41dfa1025dbfd7929515b52a3b2038ef62c7774037318866948fc9db72f6697727be1dd436539008dbff712468d621",
+            "name": "aes-128-gcm",
+            "tag": "559a38cf463278173c25eac1f7b4a158"
+          },
+          {
+            "ciphertext": "e2bf73ad516d9e22acebdb5cd828614b431069a920572dd1942c77ad8f0b5a3c6b04bc8e0560938d695ceb512a9f41042d45e45888c154eec8f78972084cd0fabcc4b22b093330ef0c2c8e2a64e7a57cd27eec5271625af277dc154252cb0bbbd65aa5c8ad1a30db8a22495e24c2a9c9cb",
+            "name": "aes-256-gcm",
+            "tag": "56733ab6e5cd7dcf83ad25192550e85c"
+          },
+          {
+            "ciphertext": "2beeff14b469de73a908f4b94edf1a55ed453eb2efffce78dce1d9593ad91dbe039d0b129bf57dcd355f34fe259e49ef66cbf16011d3258295cd2aa7baa8387ac74784483c974f689c62870191462b8868a0f4c7311a6df78ca1517143b75b7e278d47f9804b781bfae3200421be16d560",
+            "name": "chacha20-poly1305",
+            "tag": "f59831c5b38aaa93b5253d03c9dad26a"
+          }
+        ],
+        "status": "PASS",
+        "streamBytes": 4194304,
+        "streamResults": {
+          "aes-256-cbc": {
+            "bytes": 4194320,
+            "sha256": "a24002262cf79fe33a565bf64ca0876f1b63eafd8032151518d21bfd2f5bb047"
+          },
+          "aes-256-ctr": {
+            "bytes": 4194304,
+            "sha256": "cc909431b3bd2ba24ebd4e8d360d5b8ba5eb2d1c129542a668146f63ff0eb391"
+          }
+        },
+        "stream_ms": 937
+      },
+      "metrics": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 3003,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 18808384,
+        "external_freed": 8399,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 30,
+        "pump_ns": 2825682700,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 30,
+        "write_copy": 0
+      },
+      "gc": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 0,
+        "external_freed": 12535,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 30,
+        "pump_ns": 2825682700,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 30,
+        "write_copy": 0
+      },
+      "gcPending": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 714,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 1024,
+        "crypto_inplace_bytes": 309248,
+        "crypto_input_borrowed": 1056,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 16,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 310272,
+        "external_capacity": 323744,
+        "external_freed": 1,
+        "external_peak": 324768,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 1,
+        "pump_ns": 7939800,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 1,
+        "write_copy": 0
+      },
+      "cancelBefore": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 2,
+        "active_crypto_states": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 855,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 164864,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "cancelAfter": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 164864,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "verifiedNode": true
+    },
+    "macos": {
+      "job": 151375417301,
+      "workload": {
+        "algorithms": [
+          "aes-128-cbc",
+          "aes-192-cbc",
+          "aes-256-cbc",
+          "aes-128-ctr",
+          "aes-192-ctr",
+          "aes-256-ctr",
+          "aes-128-gcm",
+          "aes-256-gcm",
+          "chacha20-poly1305"
+        ],
+        "batch_ms": {
+          "AES-CBC": 261,
+          "AES-CTR": 181,
+          "AES-GCM": 114
+        },
+        "concurrent": 1000,
+        "elapsed_ms": 3367,
+        "jose_ms": 485,
+        "large_batch_ms": 208,
+        "large_payload_bytes": 16384,
+        "nodeJose": true,
+        "nodeJoseNativeCalls": {
+          "decrypt": 2,
+          "encrypt": 2
+        },
+        "outputs": [
+          {
+            "ciphertext": "83999037441a3b9bf4808dd326145a9e3c2c61d7e82d0fd45dd02db2e8f76137f329390a25fef0691b522595926650d8bd6ff4ad991e1006a0f1c63a920212298f3adc0475357ae826af34ad68d59a75ca5c01610dc0166f46d1c2a4d02580c38d4be9ee2694b5c9f331b539fc858b8fecd2233f1380729021e64e8f013692f9",
+            "name": "aes-128-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "fd4a6b117a240dd97c4d4e9bab65dcddcf386154be2afcc2c6b8bd8fbd80005c90dc35ae687723cd1954ead24edc8a0f62db0a1d4dab29e9ba67effa4b2878afee35ebdd801604236ab45f06e90691b1bee48b1d38439f890cf9141816ffc07cc12ad664c9fbe1750cccdd774e07ae55b6114753f76bde34d8ab0113ea16a9cc",
+            "name": "aes-192-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "3f0a0c363bff3342c71ee44fe0a35f1537a7f0dcd484c7fa94b85c2e65aaac96369136626e8b1a8385a2d1bb111bceee5f69da166c9b91f4a747a1ec2905c21ac59f4716efe26ef1a19b150d1e2e2f0f14d09f569fc12180b1aad8c006d0b9066411c5bc6ded79cf4a8a5a7d6a153d4de1b774d4fea649fc028909a19b927117",
+            "name": "aes-256-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "80723c3546b7182a9b97387d4aa23926219412e8fceefb1170748bb56a240110f4e278d2d6a559fcb76b8704bcfb56049f781c6410b83c462b32890e9ef5f22b6f331bd807790c8f8231ea8452174179a3bc7c27735a41b7c64f39a3a252585d1a5088575619ae24aaae97b95c8b516a2e",
+            "name": "aes-128-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "db6ce0b4907b3023db479f76116558025b9a3314b45c51614a5bc0cf9b963b9bdf362d0a07fcb10e6c0efee22e631a7cde993ff41b8e88e437558297fb3d6736cb10024bd073144e90e272c77997ea07ca85d965fcfa64491de3cb0845b4679fdea962c708e5502d2bc0aa5bce79c6ba61",
+            "name": "aes-192-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "30c6d87beed8180856856f5b1e45e03088575478fa0dc526b6c49ee7bcde401986f4d2ca62ea9988742cdaaf15d9ca957865b79e9eec77db3036d9c2a6aa4f055c6f75569ba640a26df9e966a02fb4409ea44ef65d571bd2881959e4a4114f9acfe40797a3a1d4a6293c8a3484a990fbce",
+            "name": "aes-256-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "f8a4bf12b59fefc96c636623667449d2d956fd5f71baa6b99e8f28ce53948fb715440d0480662dda857b6899ece44d7103ea204557abd7ff463e973ab55dfcbd316f41dfa1025dbfd7929515b52a3b2038ef62c7774037318866948fc9db72f6697727be1dd436539008dbff712468d621",
+            "name": "aes-128-gcm",
+            "tag": "559a38cf463278173c25eac1f7b4a158"
+          },
+          {
+            "ciphertext": "e2bf73ad516d9e22acebdb5cd828614b431069a920572dd1942c77ad8f0b5a3c6b04bc8e0560938d695ceb512a9f41042d45e45888c154eec8f78972084cd0fabcc4b22b093330ef0c2c8e2a64e7a57cd27eec5271625af277dc154252cb0bbbd65aa5c8ad1a30db8a22495e24c2a9c9cb",
+            "name": "aes-256-gcm",
+            "tag": "56733ab6e5cd7dcf83ad25192550e85c"
+          },
+          {
+            "ciphertext": "2beeff14b469de73a908f4b94edf1a55ed453eb2efffce78dce1d9593ad91dbe039d0b129bf57dcd355f34fe259e49ef66cbf16011d3258295cd2aa7baa8387ac74784483c974f689c62870191462b8868a0f4c7311a6df78ca1517143b75b7e278d47f9804b781bfae3200421be16d560",
+            "name": "chacha20-poly1305",
+            "tag": "f59831c5b38aaa93b5253d03c9dad26a"
+          }
+        ],
+        "status": "PASS",
+        "streamBytes": 4194304,
+        "streamResults": {
+          "aes-256-cbc": {
+            "bytes": 4194320,
+            "sha256": "a24002262cf79fe33a565bf64ca0876f1b63eafd8032151518d21bfd2f5bb047"
+          },
+          "aes-256-ctr": {
+            "bytes": 4194304,
+            "sha256": "cc909431b3bd2ba24ebd4e8d360d5b8ba5eb2d1c129542a668146f63ff0eb391"
+          }
+        },
+        "stream_ms": 2049
+      },
+      "metrics": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 3003,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 18808384,
+        "external_freed": 8399,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 81,
+        "pump_ns": 1305122167,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 81,
+        "write_copy": 0
+      },
+      "gc": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 0,
+        "external_freed": 12535,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 81,
+        "pump_ns": 1305122167,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 81,
+        "write_copy": 0
+      },
+      "gcPending": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 1016,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 1024,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 1056,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 16,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 1024,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 1024,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 1,
+        "write_copy": 0
+      },
+      "cancelBefore": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 2,
+        "active_crypto_states": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 1016,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "cancelAfter": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "verifiedNode": true
+    },
+    "android": {
+      "job": 151375416985,
+      "workload": {
+        "algorithms": [
+          "aes-128-cbc",
+          "aes-192-cbc",
+          "aes-256-cbc",
+          "aes-128-ctr",
+          "aes-192-ctr",
+          "aes-256-ctr",
+          "aes-128-gcm",
+          "aes-256-gcm",
+          "chacha20-poly1305"
+        ],
+        "batch_ms": {
+          "AES-CBC": 172,
+          "AES-CTR": 249,
+          "AES-GCM": 140
+        },
+        "concurrent": 1000,
+        "elapsed_ms": 3203,
+        "jose_ms": 1042,
+        "large_batch_ms": 209,
+        "large_payload_bytes": 16384,
+        "nodeJose": true,
+        "nodeJoseNativeCalls": {
+          "decrypt": 2,
+          "encrypt": 2
+        },
+        "outputs": [
+          {
+            "ciphertext": "83999037441a3b9bf4808dd326145a9e3c2c61d7e82d0fd45dd02db2e8f76137f329390a25fef0691b522595926650d8bd6ff4ad991e1006a0f1c63a920212298f3adc0475357ae826af34ad68d59a75ca5c01610dc0166f46d1c2a4d02580c38d4be9ee2694b5c9f331b539fc858b8fecd2233f1380729021e64e8f013692f9",
+            "name": "aes-128-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "fd4a6b117a240dd97c4d4e9bab65dcddcf386154be2afcc2c6b8bd8fbd80005c90dc35ae687723cd1954ead24edc8a0f62db0a1d4dab29e9ba67effa4b2878afee35ebdd801604236ab45f06e90691b1bee48b1d38439f890cf9141816ffc07cc12ad664c9fbe1750cccdd774e07ae55b6114753f76bde34d8ab0113ea16a9cc",
+            "name": "aes-192-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "3f0a0c363bff3342c71ee44fe0a35f1537a7f0dcd484c7fa94b85c2e65aaac96369136626e8b1a8385a2d1bb111bceee5f69da166c9b91f4a747a1ec2905c21ac59f4716efe26ef1a19b150d1e2e2f0f14d09f569fc12180b1aad8c006d0b9066411c5bc6ded79cf4a8a5a7d6a153d4de1b774d4fea649fc028909a19b927117",
+            "name": "aes-256-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "80723c3546b7182a9b97387d4aa23926219412e8fceefb1170748bb56a240110f4e278d2d6a559fcb76b8704bcfb56049f781c6410b83c462b32890e9ef5f22b6f331bd807790c8f8231ea8452174179a3bc7c27735a41b7c64f39a3a252585d1a5088575619ae24aaae97b95c8b516a2e",
+            "name": "aes-128-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "db6ce0b4907b3023db479f76116558025b9a3314b45c51614a5bc0cf9b963b9bdf362d0a07fcb10e6c0efee22e631a7cde993ff41b8e88e437558297fb3d6736cb10024bd073144e90e272c77997ea07ca85d965fcfa64491de3cb0845b4679fdea962c708e5502d2bc0aa5bce79c6ba61",
+            "name": "aes-192-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "30c6d87beed8180856856f5b1e45e03088575478fa0dc526b6c49ee7bcde401986f4d2ca62ea9988742cdaaf15d9ca957865b79e9eec77db3036d9c2a6aa4f055c6f75569ba640a26df9e966a02fb4409ea44ef65d571bd2881959e4a4114f9acfe40797a3a1d4a6293c8a3484a990fbce",
+            "name": "aes-256-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "f8a4bf12b59fefc96c636623667449d2d956fd5f71baa6b99e8f28ce53948fb715440d0480662dda857b6899ece44d7103ea204557abd7ff463e973ab55dfcbd316f41dfa1025dbfd7929515b52a3b2038ef62c7774037318866948fc9db72f6697727be1dd436539008dbff712468d621",
+            "name": "aes-128-gcm",
+            "tag": "559a38cf463278173c25eac1f7b4a158"
+          },
+          {
+            "ciphertext": "e2bf73ad516d9e22acebdb5cd828614b431069a920572dd1942c77ad8f0b5a3c6b04bc8e0560938d695ceb512a9f41042d45e45888c154eec8f78972084cd0fabcc4b22b093330ef0c2c8e2a64e7a57cd27eec5271625af277dc154252cb0bbbd65aa5c8ad1a30db8a22495e24c2a9c9cb",
+            "name": "aes-256-gcm",
+            "tag": "56733ab6e5cd7dcf83ad25192550e85c"
+          },
+          {
+            "ciphertext": "2beeff14b469de73a908f4b94edf1a55ed453eb2efffce78dce1d9593ad91dbe039d0b129bf57dcd355f34fe259e49ef66cbf16011d3258295cd2aa7baa8387ac74784483c974f689c62870191462b8868a0f4c7311a6df78ca1517143b75b7e278d47f9804b781bfae3200421be16d560",
+            "name": "chacha20-poly1305",
+            "tag": "f59831c5b38aaa93b5253d03c9dad26a"
+          }
+        ],
+        "status": "PASS",
+        "streamBytes": 4194304,
+        "streamResults": {
+          "aes-256-cbc": {
+            "bytes": 4194320,
+            "sha256": "a24002262cf79fe33a565bf64ca0876f1b63eafd8032151518d21bfd2f5bb047"
+          },
+          "aes-256-ctr": {
+            "bytes": 4194304,
+            "sha256": "cc909431b3bd2ba24ebd4e8d360d5b8ba5eb2d1c129542a668146f63ff0eb391"
+          }
+        },
+        "stream_ms": 1278
+      },
+      "metrics": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 3003,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 18808384,
+        "external_freed": 8399,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 57,
+        "pump_ns": 1884690235,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 57,
+        "write_copy": 0
+      },
+      "gc": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 0,
+        "external_freed": 12535,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 57,
+        "pump_ns": 1884690235,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 57,
+        "write_copy": 0
+      },
+      "gcPending": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 1016,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 1024,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 1056,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 16,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 1024,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 1024,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 1,
+        "write_copy": 0
+      },
+      "cancelBefore": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 2,
+        "active_crypto_states": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 1013,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 3072,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "cancelAfter": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 3072,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "verifiedNode": false,
+      "verifiedNodeByLocal": true
+    },
+    "ios": {
+      "job": 151375417206,
+      "workload": {
+        "algorithms": [
+          "aes-128-cbc",
+          "aes-192-cbc",
+          "aes-256-cbc",
+          "aes-128-ctr",
+          "aes-192-ctr",
+          "aes-256-ctr",
+          "aes-128-gcm",
+          "aes-256-gcm",
+          "chacha20-poly1305"
+        ],
+        "batch_ms": {
+          "AES-CBC": 739,
+          "AES-CTR": 497,
+          "AES-GCM": 392
+        },
+        "concurrent": 1000,
+        "elapsed_ms": 11307,
+        "jose_ms": 1998,
+        "large_batch_ms": 2526,
+        "large_payload_bytes": 16384,
+        "nodeJose": true,
+        "nodeJoseNativeCalls": {
+          "decrypt": 2,
+          "encrypt": 2
+        },
+        "outputs": [
+          {
+            "ciphertext": "83999037441a3b9bf4808dd326145a9e3c2c61d7e82d0fd45dd02db2e8f76137f329390a25fef0691b522595926650d8bd6ff4ad991e1006a0f1c63a920212298f3adc0475357ae826af34ad68d59a75ca5c01610dc0166f46d1c2a4d02580c38d4be9ee2694b5c9f331b539fc858b8fecd2233f1380729021e64e8f013692f9",
+            "name": "aes-128-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "fd4a6b117a240dd97c4d4e9bab65dcddcf386154be2afcc2c6b8bd8fbd80005c90dc35ae687723cd1954ead24edc8a0f62db0a1d4dab29e9ba67effa4b2878afee35ebdd801604236ab45f06e90691b1bee48b1d38439f890cf9141816ffc07cc12ad664c9fbe1750cccdd774e07ae55b6114753f76bde34d8ab0113ea16a9cc",
+            "name": "aes-192-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "3f0a0c363bff3342c71ee44fe0a35f1537a7f0dcd484c7fa94b85c2e65aaac96369136626e8b1a8385a2d1bb111bceee5f69da166c9b91f4a747a1ec2905c21ac59f4716efe26ef1a19b150d1e2e2f0f14d09f569fc12180b1aad8c006d0b9066411c5bc6ded79cf4a8a5a7d6a153d4de1b774d4fea649fc028909a19b927117",
+            "name": "aes-256-cbc",
+            "tag": null
+          },
+          {
+            "ciphertext": "80723c3546b7182a9b97387d4aa23926219412e8fceefb1170748bb56a240110f4e278d2d6a559fcb76b8704bcfb56049f781c6410b83c462b32890e9ef5f22b6f331bd807790c8f8231ea8452174179a3bc7c27735a41b7c64f39a3a252585d1a5088575619ae24aaae97b95c8b516a2e",
+            "name": "aes-128-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "db6ce0b4907b3023db479f76116558025b9a3314b45c51614a5bc0cf9b963b9bdf362d0a07fcb10e6c0efee22e631a7cde993ff41b8e88e437558297fb3d6736cb10024bd073144e90e272c77997ea07ca85d965fcfa64491de3cb0845b4679fdea962c708e5502d2bc0aa5bce79c6ba61",
+            "name": "aes-192-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "30c6d87beed8180856856f5b1e45e03088575478fa0dc526b6c49ee7bcde401986f4d2ca62ea9988742cdaaf15d9ca957865b79e9eec77db3036d9c2a6aa4f055c6f75569ba640a26df9e966a02fb4409ea44ef65d571bd2881959e4a4114f9acfe40797a3a1d4a6293c8a3484a990fbce",
+            "name": "aes-256-ctr",
+            "tag": null
+          },
+          {
+            "ciphertext": "f8a4bf12b59fefc96c636623667449d2d956fd5f71baa6b99e8f28ce53948fb715440d0480662dda857b6899ece44d7103ea204557abd7ff463e973ab55dfcbd316f41dfa1025dbfd7929515b52a3b2038ef62c7774037318866948fc9db72f6697727be1dd436539008dbff712468d621",
+            "name": "aes-128-gcm",
+            "tag": "559a38cf463278173c25eac1f7b4a158"
+          },
+          {
+            "ciphertext": "e2bf73ad516d9e22acebdb5cd828614b431069a920572dd1942c77ad8f0b5a3c6b04bc8e0560938d695ceb512a9f41042d45e45888c154eec8f78972084cd0fabcc4b22b093330ef0c2c8e2a64e7a57cd27eec5271625af277dc154252cb0bbbd65aa5c8ad1a30db8a22495e24c2a9c9cb",
+            "name": "aes-256-gcm",
+            "tag": "56733ab6e5cd7dcf83ad25192550e85c"
+          },
+          {
+            "ciphertext": "2beeff14b469de73a908f4b94edf1a55ed453eb2efffce78dce1d9593ad91dbe039d0b129bf57dcd355f34fe259e49ef66cbf16011d3258295cd2aa7baa8387ac74784483c974f689c62870191462b8868a0f4c7311a6df78ca1517143b75b7e278d47f9804b781bfae3200421be16d560",
+            "name": "chacha20-poly1305",
+            "tag": "f59831c5b38aaa93b5253d03c9dad26a"
+          }
+        ],
+        "status": "PASS",
+        "streamBytes": 4194304,
+        "streamResults": {
+          "aes-256-cbc": {
+            "bytes": 4194320,
+            "sha256": "a24002262cf79fe33a565bf64ca0876f1b63eafd8032151518d21bfd2f5bb047"
+          },
+          "aes-256-ctr": {
+            "bytes": 4194304,
+            "sha256": "cc909431b3bd2ba24ebd4e8d360d5b8ba5eb2d1c129542a668146f63ff0eb391"
+          }
+        },
+        "stream_ms": 4945
+      },
+      "metrics": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 3003,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 18808384,
+        "external_freed": 8399,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 44,
+        "pump_ns": 6333373124,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 44,
+        "write_copy": 0
+      },
+      "gc": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 14216640,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 216,
+        "crypto_cipher_direct": 8420894,
+        "crypto_inplace_bytes": 39024022,
+        "crypto_input_borrowed": 16909993,
+        "crypto_input_copied": 39409251,
+        "crypto_key_imported": 64864,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 33359814,
+        "external_capacity": 0,
+        "external_freed": 12535,
+        "external_peak": 33554423,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 4041,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 44,
+        "pump_ns": 6333373124,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 44,
+        "write_copy": 0
+      },
+      "gcPending": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 1016,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 1024,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 1056,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 16,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 1024,
+        "external_capacity": 0,
+        "external_freed": 1,
+        "external_peak": 1024,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 1,
+        "write_copy": 0
+      },
+      "cancelBefore": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 2,
+        "active_crypto_states": 1000,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 1016,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "cancelAfter": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 0,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 0,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 12032,
+        "crypto_input_copied": 1040112,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 0,
+        "external_capacity": 0,
+        "external_freed": 0,
+        "external_peak": 0,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 0,
+        "write_copy": 0
+      },
+      "verifiedNode": false,
+      "verifiedNodeByLocal": true
+    }
+  },
+  "web": {
+    "job": 151375417238,
+    "result": {
+      "status": "PASS",
+      "bytes": 1024000,
+      "compressed_bytes": 1027,
+      "codec_budget": true,
+      "r81_cipher": {
+        "algorithms": [
+          "aes-128-cbc",
+          "aes-192-cbc",
+          "aes-256-cbc",
+          "aes-128-ctr",
+          "aes-192-ctr",
+          "aes-256-ctr",
+          "aes-128-gcm",
+          "aes-256-gcm",
+          "chacha20-poly1305"
+        ],
+        "outputs": [
+          {
+            "name": "aes-128-cbc",
+            "ciphertext": "83999037441a3b9bf4808dd326145a9e3c2c61d7e82d0fd45dd02db2e8f76137f329390a25fef0691b522595926650d8bd6ff4ad991e1006a0f1c63a920212298f3adc0475357ae826af34ad68d59a75ca5c01610dc0166f46d1c2a4d02580c38d4be9ee2694b5c9f331b539fc858b8fecd2233f1380729021e64e8f013692f9",
+            "tag": null
+          },
+          {
+            "name": "aes-192-cbc",
+            "ciphertext": "fd4a6b117a240dd97c4d4e9bab65dcddcf386154be2afcc2c6b8bd8fbd80005c90dc35ae687723cd1954ead24edc8a0f62db0a1d4dab29e9ba67effa4b2878afee35ebdd801604236ab45f06e90691b1bee48b1d38439f890cf9141816ffc07cc12ad664c9fbe1750cccdd774e07ae55b6114753f76bde34d8ab0113ea16a9cc",
+            "tag": null
+          },
+          {
+            "name": "aes-256-cbc",
+            "ciphertext": "3f0a0c363bff3342c71ee44fe0a35f1537a7f0dcd484c7fa94b85c2e65aaac96369136626e8b1a8385a2d1bb111bceee5f69da166c9b91f4a747a1ec2905c21ac59f4716efe26ef1a19b150d1e2e2f0f14d09f569fc12180b1aad8c006d0b9066411c5bc6ded79cf4a8a5a7d6a153d4de1b774d4fea649fc028909a19b927117",
+            "tag": null
+          },
+          {
+            "name": "aes-128-ctr",
+            "ciphertext": "80723c3546b7182a9b97387d4aa23926219412e8fceefb1170748bb56a240110f4e278d2d6a559fcb76b8704bcfb56049f781c6410b83c462b32890e9ef5f22b6f331bd807790c8f8231ea8452174179a3bc7c27735a41b7c64f39a3a252585d1a5088575619ae24aaae97b95c8b516a2e",
+            "tag": null
+          },
+          {
+            "name": "aes-192-ctr",
+            "ciphertext": "db6ce0b4907b3023db479f76116558025b9a3314b45c51614a5bc0cf9b963b9bdf362d0a07fcb10e6c0efee22e631a7cde993ff41b8e88e437558297fb3d6736cb10024bd073144e90e272c77997ea07ca85d965fcfa64491de3cb0845b4679fdea962c708e5502d2bc0aa5bce79c6ba61",
+            "tag": null
+          },
+          {
+            "name": "aes-256-ctr",
+            "ciphertext": "30c6d87beed8180856856f5b1e45e03088575478fa0dc526b6c49ee7bcde401986f4d2ca62ea9988742cdaaf15d9ca957865b79e9eec77db3036d9c2a6aa4f055c6f75569ba640a26df9e966a02fb4409ea44ef65d571bd2881959e4a4114f9acfe40797a3a1d4a6293c8a3484a990fbce",
+            "tag": null
+          },
+          {
+            "name": "aes-128-gcm",
+            "ciphertext": "f8a4bf12b59fefc96c636623667449d2d956fd5f71baa6b99e8f28ce53948fb715440d0480662dda857b6899ece44d7103ea204557abd7ff463e973ab55dfcbd316f41dfa1025dbfd7929515b52a3b2038ef62c7774037318866948fc9db72f6697727be1dd436539008dbff712468d621",
+            "tag": "559a38cf463278173c25eac1f7b4a158"
+          },
+          {
+            "name": "aes-256-gcm",
+            "ciphertext": "e2bf73ad516d9e22acebdb5cd828614b431069a920572dd1942c77ad8f0b5a3c6b04bc8e0560938d695ceb512a9f41042d45e45888c154eec8f78972084cd0fabcc4b22b093330ef0c2c8e2a64e7a57cd27eec5271625af277dc154252cb0bbbd65aa5c8ad1a30db8a22495e24c2a9c9cb",
+            "tag": "56733ab6e5cd7dcf83ad25192550e85c"
+          },
+          {
+            "name": "chacha20-poly1305",
+            "ciphertext": "2beeff14b469de73a908f4b94edf1a55ed453eb2efffce78dce1d9593ad91dbe039d0b129bf57dcd355f34fe259e49ef66cbf16011d3258295cd2aa7baa8387ac74784483c974f689c62870191462b8868a0f4c7311a6df78ca1517143b75b7e278d47f9804b781bfae3200421be16d560",
+            "tag": "f59831c5b38aaa93b5253d03c9dad26a"
+          }
+        ],
+        "streamBytes": 4194304,
+        "streamResults": {
+          "aes-256-cbc": {
+            "bytes": 4194320,
+            "sha256": "a24002262cf79fe33a565bf64ca0876f1b63eafd8032151518d21bfd2f5bb047"
+          },
+          "aes-256-ctr": {
+            "bytes": 4194304,
+            "sha256": "cc909431b3bd2ba24ebd4e8d360d5b8ba5eb2d1c129542a668146f63ff0eb391"
+          }
+        },
+        "stream_ms": 1408,
+        "concurrent": 1000,
+        "batch_ms": {
+          "AES-CBC": 416,
+          "AES-CTR": 413,
+          "AES-GCM": 204
+        },
+        "large_payload_bytes": 16384,
+        "large_batch_ms": 1917,
+        "jose_ms": 1014,
+        "nodeJose": false,
+        "nodeJoseNativeCalls": {
+          "encrypt": 0,
+          "decrypt": 0
+        },
+        "elapsed_ms": 5552
+      },
+      "r7_asym": {
+        "algorithms": [
+          "RS256",
+          "PS256",
+          "ES256",
+          "ES384",
+          "EdDSA"
+        ],
+        "signatures": {
+          "RS256": "BPbhhNxT1RsBmKApzujLPgW6pN97R/lF7UKTubEmwTxleiIW6SItkdzi5wK5FkaV6dje+C7gZPbNDwPKL8MMGXAuLN8GDncvaDWy1BCGGcrR1dsPSs1XlxZ7hed9rbD3dVkKVoC1T5PWq/0jZZlNPOcR/01hyRX9L2oo+TkFWi0B5kzEUgN9/ryLRce7qU0d3SASogQ9zSa5oMxhtF3Ax21F0rPCr8EPLpdqA/I0dp0pCvVd2aQs2gHekIuopaH6Lyr8a6o3MsuWFwOuERLV5sD3+96P501hoU2z3Aqpw5K70YQsAwzySFpfKsPj83w6ynhMtjPBTcT1tespbze6XQ==",
+          "PS256": "GJfzOxxlM8hop+T94QLbDci0U9igcTaXFXBbHolKSRkilI9kYIIabSe5ykvEx44V0U5KUcc7JV/SyRN6Xq0qBsb8+cBQnJLb+0PF6ILUh1Wh3FxQbI6pKoMi/4moI9jMKz1mPMOWhBd3G4Y7o10abSPRo0sPyUFfAt22klpDxZFVfxx0iBu54wanaJ5Ej3Yi2VjSI8kTaFCsQf712F4+JsbyqLzJBsgOrNRU1W5jO7tv762V0dlxybcknB5QgtjNjRI35ThRxcp/jo7TthN2exocoJ+ZYrrsHpkJDCD3iprkREO91A/6XXQRKTbNB1WoBMzTpSlx1a9KJkvFWpTTvg==",
+          "ES256": "ZWh/y5EzWAAjW6bZiDPFKyu57we10VHk6ISj0yDDymBgKx4QzQNpLJOAFnpi5Ft5EfWE7Rf/NACNtPsOAXNjvA==",
+          "ES384": "FjmVCZRHkTeMr2F2tD9XTHQ+SYVDczvtzC/NEBOqJfmBjs2H5jAEa0V8rlWT9o2+Efdlpf70d5fZ0lrpAa39z8gMU4NViQAYUOklr2yKQF3zPa7aeUjwzt6ZsrhpAsw8",
+          "EdDSA": "G8jXpZJ2cUAoVJZm5nZvKij9QoP5a6vlDAfEzW3iWyEOFhaENj+kzLzEcbenRqJw0PitC7JtlRoXRUf226g9Dg=="
+        },
+        "concurrent": 1000,
+        "concurrent_ms": 9379,
+        "elapsed_ms": 10838,
+        "jsonwebtoken": false
+      },
+      "r6_crypto": true,
+      "r6_contexts": 1000,
+      "crypto_ms": 16409,
+      "context_ms": 39,
+      "crypto_provider": "shared Rust ring/RustCrypto",
+      "background_crypto_workers": false,
+      "elapsed_ms": 18222,
+      "transport": "unsupported on Web"
+    },
+    "verifiedNode": true,
+    "execution": "one WASI Worker; 1000 submitted jobs, no claim of native parallel scheduling."
+  },
+  "official": {
+    "source": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+    "node": "v24.24.0",
+    "sample": 128,
+    "counts": {
+      "PASS": 30,
+      "BUNDLE_UNSUPPORTED": 27,
+      "FAIL": 55,
+      "HARNESS_UNSUPPORTED": 14,
+      "SKIP": 1,
+      "TIMEOUT": 1
+    },
+    "cohorts": {
+      "SUMMARY": {
+        "dns": {
+          "sample": 10,
+          "nodePass": 10,
+          "corePass": 1,
+          "pairedPass": 1
+        },
+        "fs": {
+          "sample": 14,
+          "nodePass": 14,
+          "corePass": 4,
+          "pairedPass": 4
+        },
+        "http": {
+          "sample": 12,
+          "nodePass": 12,
+          "corePass": 2,
+          "pairedPass": 2
+        },
+        "https": {
+          "sample": 9,
+          "nodePass": 9,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "zlib": {
+          "sample": 11,
+          "nodePass": 11,
+          "corePass": 5,
+          "pairedPass": 5
+        }
+      },
+      "EXTENDED_SUMMARY": {
+        "fs": {
+          "sample": 15,
+          "nodePass": 14,
+          "corePass": 7,
+          "pairedPass": 7
+        },
+        "zlib": {
+          "sample": 1,
+          "nodePass": 1,
+          "corePass": 0,
+          "pairedPass": 0
+        }
+      },
+      "R5_SUMMARY": {
+        "http": {
+          "sample": 6,
+          "nodePass": 6,
+          "corePass": 1,
+          "pairedPass": 1
+        },
+        "https": {
+          "sample": 2,
+          "nodePass": 2,
+          "corePass": 0,
+          "pairedPass": 0
+        }
+      },
+      "R6_SUMMARY": {
+        "async-local-storage": {
+          "sample": 12,
+          "nodePass": 12,
+          "corePass": 7,
+          "pairedPass": 7
+        },
+        "crypto": {
+          "sample": 10,
+          "nodePass": 10,
+          "corePass": 2,
+          "pairedPass": 2
+        }
+      },
+      "R7_SUMMARY": {
+        "crypto": {
+          "sample": 8,
+          "nodePass": 8,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "webcrypto": {
+          "sample": 6,
+          "nodePass": 6,
+          "corePass": 0,
+          "pairedPass": 0
+        }
+      },
+      "R81_SUMMARY": {
+        "crypto": {
+          "sample": 9,
+          "nodePass": 9,
+          "corePass": 1,
+          "pairedPass": 1
+        },
+        "webcrypto": {
+          "sample": 3,
+          "nodePass": 3,
+          "corePass": 0,
+          "pairedPass": 0
+        }
+      }
+    },
+    "rows": [
+      {
+        "name": "test-async-local-storage-bind.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-async-local-storage-contexts.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-async-local-storage-deep-stack.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-async-local-storage-enter-with.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-async-local-storage-exit-does-not-leak.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-async-local-storage-http-agent.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-async-local-storage-http-multiclients.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-async-local-storage-http-parser-leak.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-async-local-storage-isolation.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-async-local-storage-run-scope.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-async-local-storage-snapshot.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-async-local-storage-weak-asyncwrap-leak.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-crypto-async-sign-verify.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-cipherbase-options-fast-path.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-cipheriv-decipheriv.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-cipheriv-xts.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-crypto-gcm-explicit-short-tag.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-crypto-gcm-implicit-short-tag.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-crypto-getcipherinfo.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-hash-stream-error.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-crypto-hash-stream-pipe.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-hash.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-crypto-hkdf.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-hmac.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-key-objects-ec-jwk-private.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-key-objects.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-keygen-async-rsa.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-keygen-eddsa.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-padding-aes256.js",
+        "node": "PASS",
+        "core": "SKIP"
+      },
+      {
+        "name": "test-crypto-padding.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-pbkdf2.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-random.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-crypto-randomfill-properties.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-randomfillsync-regression.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-crypto-randomuuid.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-crypto-rsa-pkcs1-public-key.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-rsa-pss-default-salt-length.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-crypto-sign-verify.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-crypto-webcrypto-aes-decrypt-tag-too-small.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-dns-cancel-reverse-lookup.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-dns-default-order-ipv4.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-dns-default-order-verbatim.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-dns-lookup-promises-options-deprecated.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-dns-lookup.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-dns-lookupService.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-dns-promises-exists.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-dns-resolveany-ttl-overflow.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-dns-resolvesrv-econnrefused.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-dns-setservers-type-check.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-fs-access.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-fs-close-errors.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-fs-close.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-fsync.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-mkdir-recursive-eaccess.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-fs-mkdir-rmdir.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-open-flags.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-fs-open-numeric-flags.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-open.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-promises-file-handle-close.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-promises-file-handle-read.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-promises-file-handle-truncate.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-promises-file-handle-write.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-promises-mkdtempDisposable.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-fs-promises-readfile-empty.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-promises-writefile.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-read-stream-fd-leak.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-read-stream-pos.js",
+        "node": "TIMEOUT",
+        "core": "TIMEOUT"
+      },
+      {
+        "name": "test-fs-readdir-recursive.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-fs-readdir.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-readfile-empty.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-readv-sync.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-rename-type-check.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-fs-rmdir-recursive-throws-not-found.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-watch-encoding.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-watch.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-fs-write-stream-close-without-callback.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-writev-promises.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-fs-writev.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-1.0-keep-alive.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-bind-twice.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-client-abort-no-agent.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-client-headers-array.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-client-timeout.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-get-raw-header-names.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-http-hostname-typechecking.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-http-listening.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-http-methods.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-http-outgoing-finish.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-outgoing-message-inheritance.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-response-cork.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-server-async-dispose.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-http-server-request-timeout-interrupted-headers.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-http-server-response-standalone.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-server-timeouts-validation.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-http-status-code.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-http-zerolengthbuffer.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-https-abortcontroller.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-https-agent-servername.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-https-argument-of-creating.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-https-autoselectfamily.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-https-client-reject.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-https-drain.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-https-localaddress.js",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED"
+      },
+      {
+        "name": "test-https-server-close-destroy-timeout.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-https-server-headers-timeout.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-https-server-request-timeout.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-https-unix-socket-self-signed.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-webcrypto-aes-gcm-iv-length.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-webcrypto-ec-pkcs8-public-key.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-webcrypto-encrypt-decrypt-aes.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-webcrypto-encrypt-decrypt-chacha20-poly1305.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-webcrypto-export-import-rsa.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-webcrypto-key-ops-duplicates.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-webcrypto-sign-verify-ecdsa.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-webcrypto-sign-verify-eddsa.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-webcrypto-sign-verify-rsa.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-zlib-brotli-dictionary.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-zlib-close-after-write.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-zlib-create-raw.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-zlib-deflate-constructors.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-zlib-destroy-pipe.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-zlib-flush.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-zlib-maxOutputLength.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-zlib-negative-zero.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-zlib-reset-incomplete-output.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED"
+      },
+      {
+        "name": "test-zlib-unzip-one-byte-chunks.js",
+        "node": "PASS",
+        "core": "PASS"
+      },
+      {
+        "name": "test-zlib-zero-byte.js",
+        "node": "PASS",
+        "core": "FAIL"
+      },
+      {
+        "name": "test-zlib-zstd.js",
+        "node": "PASS",
+        "core": "FAIL"
+      }
+    ],
+    "referenceTimeout": "test-fs-read-stream-pos.js timed out for both Node and Core in final CI; earlier run 49205923009 reference passed; isolated local stock Node v24.24.0 re-run of original pinned test exited 0. No change to final CI verdict or denominator."
+  },
+  "performance": {
+    "scope": "Same Linux release Core and stock Node, 5 alternating whole-workload rounds; timings include JS, provider and scheduling, not isolated primitives.",
+    "runs": [
+      {
+        "engine": "Node",
+        "round": 1,
+        "stream_ms": 18,
+        "jose_ms": 159,
+        "large_batch_ms": 29,
+        "elapsed_ms": 311,
+        "AES-CBC": 27,
+        "AES-CTR": 25,
+        "AES-GCM": 25
+      },
+      {
+        "engine": "Core",
+        "round": 1,
+        "stream_ms": 24,
+        "jose_ms": 279,
+        "large_batch_ms": 90,
+        "elapsed_ms": 536,
+        "AES-CBC": 36,
+        "AES-CTR": 36,
+        "AES-GCM": 37
+      },
+      {
+        "engine": "Core",
+        "round": 2,
+        "stream_ms": 24,
+        "jose_ms": 267,
+        "large_batch_ms": 87,
+        "elapsed_ms": 520,
+        "AES-CBC": 36,
+        "AES-CTR": 38,
+        "AES-GCM": 35
+      },
+      {
+        "engine": "Node",
+        "round": 2,
+        "stream_ms": 19,
+        "jose_ms": 152,
+        "large_batch_ms": 25,
+        "elapsed_ms": 302,
+        "AES-CBC": 28,
+        "AES-CTR": 26,
+        "AES-GCM": 27
+      },
+      {
+        "engine": "Node",
+        "round": 3,
+        "stream_ms": 18,
+        "jose_ms": 159,
+        "large_batch_ms": 28,
+        "elapsed_ms": 313,
+        "AES-CBC": 29,
+        "AES-CTR": 25,
+        "AES-GCM": 26
+      },
+      {
+        "engine": "Core",
+        "round": 3,
+        "stream_ms": 24,
+        "jose_ms": 258,
+        "large_batch_ms": 88,
+        "elapsed_ms": 509,
+        "AES-CBC": 36,
+        "AES-CTR": 35,
+        "AES-GCM": 35
+      },
+      {
+        "engine": "Core",
+        "round": 4,
+        "stream_ms": 23,
+        "jose_ms": 269,
+        "large_batch_ms": 86,
+        "elapsed_ms": 518,
+        "AES-CBC": 37,
+        "AES-CTR": 37,
+        "AES-GCM": 33
+      },
+      {
+        "engine": "Node",
+        "round": 4,
+        "stream_ms": 18,
+        "jose_ms": 153,
+        "large_batch_ms": 29,
+        "elapsed_ms": 306,
+        "AES-CBC": 28,
+        "AES-CTR": 26,
+        "AES-GCM": 26
+      },
+      {
+        "engine": "Node",
+        "round": 5,
+        "stream_ms": 18,
+        "jose_ms": 151,
+        "large_batch_ms": 28,
+        "elapsed_ms": 302,
+        "AES-CBC": 28,
+        "AES-CTR": 25,
+        "AES-GCM": 26
+      },
+      {
+        "engine": "Core",
+        "round": 5,
+        "stream_ms": 23,
+        "jose_ms": 260,
+        "large_batch_ms": 89,
+        "elapsed_ms": 513,
+        "AES-CBC": 38,
+        "AES-CTR": 36,
+        "AES-GCM": 35
+      }
+    ],
+    "median": {
+      "Node": {
+        "stream_ms": 18,
+        "AES-CBC": 28,
+        "AES-CTR": 25,
+        "AES-GCM": 26,
+        "large_batch_ms": 28,
+        "jose_ms": 153,
+        "elapsed_ms": 306
+      },
+      "Core": {
+        "stream_ms": 24,
+        "AES-CBC": 36,
+        "AES-CTR": 36,
+        "AES-GCM": 35,
+        "large_batch_ms": 88,
+        "jose_ms": 267,
+        "elapsed_ms": 518
+      }
+    }
+  },
+  "db": [
+    {
+      "status": "PASS",
+      "driver": "redis",
+      "connections": 1000,
+      "connect_ms": 1450.041403,
+      "query_ms": 55.543498,
+      "errors": 0
+    },
+    {
+      "connect_ms": 2601.1150810000004,
+      "connections": 1000,
+      "driver": "redis",
+      "errors": 0,
+      "query_ms": 92.01533000000018,
+      "status": "PASS"
+    },
+    {
+      "connect_ms": 2544.7732579999997,
+      "connections": 1000,
+      "driver": "redis",
+      "errors": 1001,
+      "query_ms": 94.4210879999996,
+      "rejected": 1000,
+      "status": "PASS"
+    },
+    {
+      "connect_ms": 14.726609999999994,
+      "driver": "redis",
+      "pool_limit": 16,
+      "query_ms": [
+        233.864696,
+        198.5742960000001
+      ],
+      "requests_per_wave": 1000,
+      "status": "PASS",
+      "workload": "pool"
+    },
+    {
+      "status": "PASS",
+      "driver": "pg",
+      "connections": 1000,
+      "connect_ms": 2284.225658,
+      "query_ms": 84.53269600000021,
+      "errors": 0
+    },
+    {
+      "connect_ms": 1838.759732,
+      "connections": 1000,
+      "driver": "pg",
+      "errors": 0,
+      "query_ms": 92.84102299999972,
+      "status": "PASS"
+    },
+    {
+      "connect_ms": 1842.279762,
+      "connections": 1000,
+      "driver": "pg",
+      "errors": 2000,
+      "query_ms": 95.60440900000005,
+      "rejected": 1000,
+      "status": "PASS"
+    },
+    {
+      "connect_ms": 1.105132999999995,
+      "driver": "pg",
+      "pool_limit": 16,
+      "query_ms": [
+        129.603657,
+        75.056803
+      ],
+      "requests_per_wave": 1000,
+      "status": "PASS",
+      "workload": "pool"
+    },
+    {
+      "status": "PASS",
+      "driver": "mysql2",
+      "connections": 1000,
+      "connect_ms": 1637.6399880000001,
+      "query_ms": 79.15411900000004,
+      "errors": 0
+    },
+    {
+      "connect_ms": 982.933048,
+      "connections": 1000,
+      "driver": "mysql2",
+      "errors": 0,
+      "query_ms": 80.84696700000018,
+      "status": "PASS"
+    },
+    {
+      "connect_ms": 995.2670039999998,
+      "connections": 1000,
+      "driver": "mysql2",
+      "errors": 0,
+      "query_ms": 83.81747999999993,
+      "rejected": 1000,
+      "status": "PASS"
+    },
+    {
+      "connect_ms": 5.927905999999979,
+      "driver": "mysql2",
+      "pool_limit": 16,
+      "query_ms": [
+        126.03229399999998,
+        77.76375300000007
+      ],
+      "requests_per_wave": 1000,
+      "status": "PASS",
+      "workload": "pool"
+    }
+  ],
+  "http": [
+    {
+      "protocol": "http",
+      "framework": "express",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 214.701849,
+            "qps": 4657.621742232876,
+            "p50": 152.871844,
+            "p99": 177.976451,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 67.80125799999999,
+            "qps": 14748.988875693134,
+            "p50": 41.88893599999997,
+            "p99": 51.79839399999997,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "express",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 208.365366,
+            "qps": 4799.262080820092,
+            "p50": 151.568253,
+            "p99": 174.57040600000002,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 89.02592700000002,
+            "qps": 11232.682811603858,
+            "p50": 56.987720000000024,
+            "p99": 71.789918,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "koa",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 169.01997699999998,
+            "qps": 5916.46039568447,
+            "p50": 119.963543,
+            "p99": 136.292212,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 62.252410000000026,
+            "qps": 16063.635126736452,
+            "p50": 38.72346400000001,
+            "p99": 46.192590999999965,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "koa",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 189.170842,
+            "qps": 5286.226933429836,
+            "p50": 142.94917700000002,
+            "p99": 151.766361,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 84.72227799999999,
+            "qps": 11803.27091771541,
+            "p50": 62.163160000000005,
+            "p99": 69.59139499999998,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "fastify",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 178.998442,
+            "qps": 5586.640804393146,
+            "p50": 141.01441100000002,
+            "p99": 144.17814,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 62.14412299999998,
+            "qps": 16091.626234712498,
+            "p50": 38.750685000000004,
+            "p99": 45.77750099999997,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "fastify",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 176.773311,
+            "qps": 5656.962549058098,
+            "p50": 130.83770800000002,
+            "p99": 142.149394,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 69.43046900000002,
+            "qps": 14402.898531479022,
+            "p50": 51.92493399999998,
+            "p99": 55.11271000000002,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "ws",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 151.74330700000002,
+        "open_p99": 124.05407199999999,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 48.129670000000004,
+            "qps": 20777.204580874954,
+            "p50": 28.853216000000003,
+            "p99": 34.37903399999999
+          },
+          {
+            "count": 1000,
+            "ms": 34.53640599999997,
+            "qps": 28954.952637515347,
+            "p50": 18.664558999999997,
+            "p99": 22.470283999999992
+          }
+        ],
+        "echo": 4096,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "ws",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 226.49323800000002,
+        "open_p99": 187.573037,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 87.56879599999996,
+            "qps": 11419.592887859282,
+            "p50": 53.753174,
+            "p99": 61.397333
+          },
+          {
+            "count": 1000,
+            "ms": 69.227217,
+            "qps": 14445.185626918963,
+            "p50": 33.643822,
+            "p99": 41.84078900000003
+          }
+        ],
+        "echo": 4096,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "express",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 717.0210830000001,
+            "qps": 1394.6591302671638,
+            "p50": 499.7782619999999,
+            "p99": 611.7229159999999,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 83.83908400000007,
+            "qps": 11927.61123201202,
+            "p50": 54.404314,
+            "p99": 64.51642600000002,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "express",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 2163.194126,
+            "qps": 462.27936179223894,
+            "p50": 1760.25058,
+            "p99": 1953.322373,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 109.0138649999999,
+            "qps": 9173.14508571915,
+            "p50": 81.6670210000002,
+            "p99": 85.74357199999986,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "koa",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 705.800368,
+            "qps": 1416.8312250015715,
+            "p50": 509.8772379999999,
+            "p99": 611.5023289999999,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 88.080557,
+            "qps": 11353.24337242781,
+            "p50": 57.153188,
+            "p99": 66.72124900000006,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "koa",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "koa",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 2506.414674,
+            "qps": 398.97627889486256,
+            "p50": 2320.351525,
+            "p99": 2433.578957,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 100.08185000000003,
+            "qps": 9991.821693943504,
+            "p50": 74.16102000000001,
+            "p99": 81.15851500000008,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "fastify",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 673.71686,
+            "qps": 1484.303064643506,
+            "p50": 470.854653,
+            "p99": 585.287958,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 91.95235200000002,
+            "qps": 10875.197624091223,
+            "p50": 64.32034899999996,
+            "p99": 70.21270100000004,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "fastify",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "fastify",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 2519.163206,
+            "qps": 396.95721087790446,
+            "p50": 2333.9987800000004,
+            "p99": 2434.737678,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 99.30090400000017,
+            "qps": 10070.401775999928,
+            "p50": 68.5209960000002,
+            "p99": 81.3983360000002,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "ws",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 958.140369,
+        "open_p99": 855.3522700000001,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 71.08225400000003,
+            "qps": 14068.208923144159,
+            "p50": 35.81247300000007,
+            "p99": 43.90784400000007
+          },
+          {
+            "count": 1000,
+            "ms": 40.46984300000008,
+            "qps": 24709.75733708673,
+            "p50": 20.40331900000001,
+            "p99": 24.159810000000107
+          }
+        ],
+        "echo": 4096,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "ws",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "ws",
+        "count": 1000,
+        "open_ms": 2126.321762,
+        "open_p99": 1904.951388,
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 85.3152869999999,
+            "qps": 11721.228810963283,
+            "p50": 49.47855400000026,
+            "p99": 54.78303199999982
+          },
+          {
+            "count": 1000,
+            "ms": 74.91042500000003,
+            "qps": 13349.276819614888,
+            "p50": 39.44297800000004,
+            "p99": 53.178288000000066
+          }
+        ],
+        "echo": 4096,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "express",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 185.689678,
+            "qps": 5385.328957272466,
+            "p50": 136.591435,
+            "p99": 150.827406,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 67.92772,
+            "qps": 14721.530473862513,
+            "p50": 41.28961799999999,
+            "p99": 52.588381,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "http",
+      "framework": "express",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 229.14651,
+            "qps": 4364.0202069846055,
+            "p50": 177.34732499999998,
+            "p99": 197.913286,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 121.233157,
+            "qps": 8248.568500117504,
+            "p50": 83.37037299999997,
+            "p99": 103.18351999999999,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "express",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 708.6712749999999,
+            "qps": 1411.0914824366207,
+            "p50": 487.437109,
+            "p99": 601.70438,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 83.464067,
+            "qps": 11981.203839491789,
+            "p50": 54.491608999999926,
+            "p99": 62.48900800000001,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "express",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 2191.823741,
+            "qps": 456.2410659644369,
+            "p50": 1811.272613,
+            "p99": 1987.2727710000001,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 105.35254799999984,
+            "qps": 9491.939388119987,
+            "p50": 68.25471100000004,
+            "p99": 80.61396999999988,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "express",
+      "engine": "node",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 741.5453980000001,
+            "qps": 1348.535103443525,
+            "p50": 548.241589,
+            "p99": 623.5620260000001,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 99.29878299999996,
+            "qps": 10070.616877550256,
+            "p50": 69.53770000000009,
+            "p99": 75.9994089999999,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": false
+      }
+    },
+    {
+      "protocol": "https",
+      "framework": "express",
+      "engine": "core",
+      "status": "PASS",
+      "client": {
+        "framework": "express",
+        "rounds": [
+          {
+            "count": 1000,
+            "ms": 1084.968116,
+            "qps": 921.686071003399,
+            "p50": 853.288548,
+            "p99": 968.7944009999999,
+            "freeSockets": 1000
+          },
+          {
+            "count": 1000,
+            "ms": 102.64226200000007,
+            "qps": 9742.575626402302,
+            "p50": 63.395221999999876,
+            "p99": 83.70278499999995,
+            "freeSockets": 1000
+          }
+        ],
+        "echo": 65536,
+        "revoked": true
+      }
+    }
+  ],
+  "limitations": [
+    "CBC/CTR real incremental processing; ring AEAD (GCM/ChaCha) whole-message authenticated buffering with empty update output, not exact Node early-output compatibility. Restricted 12-byte nonce, 16-byte tag, 8 MiB-minus-tag message. No AES-192-GCM, XTS, legacy aliases or complete Node error semantics.",
+    "WebCrypto CTR supports 128-bit counter length only. ChaCha WebCrypto not provided. Web executes serially; no native network or filesystem provider.",
+    "No global zero-copy claim: borrowed aligned blocks, reused owned asynchronous allocation, External ArrayBuffer with bounded copy fallback; raw key import and initial input snapshot copy, provider internal state independent. Separate 64 MiB local streams evidence and process memory in node-r81-perf-local.json.",
+    "GC releases JS key handles; admitted Rust leases persist only until tasks complete. Generation close cancels pending work, denies delivery, retires state. No unsupported public selective key revocation API.",
+    "Official pass 30/128 including added 1/12; name/type matches 34/77 distinct from complete API compatibility."
+  ]
+}
