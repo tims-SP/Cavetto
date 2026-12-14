@@ -134,7 +134,7 @@ impl CryptoTable {
             .fetch_sub(1, Ordering::Relaxed);
         Some(s)
     }
-    fn key_insert(&mut self, args: &Value, bytes: Vec<u8>) -> TaskResult {
+    pub(super) fn key_insert(&mut self, args: &Value, bytes: Vec<u8>) -> TaskResult {
         let bytes = Zeroizing::new(bytes);
         let algorithm = args[0].as_str().ok_or("EINVAL: key algorithm")?;
         let extractable = args[1].as_bool().ok_or("EINVAL: key extractability")?;
@@ -161,7 +161,7 @@ impl CryptoTable {
         {
             return Err("EINVAL: key parameters".into());
         }
-        if self.keys.len() >= 4096
+        if self.keys.len() >= 16384
             || bytes.len() > 64 * 1024
             || self.key_bytes + bytes.len() > 16 * 1024 * 1024
         {
@@ -179,9 +179,14 @@ impl CryptoTable {
                 usages,
             },
         );
-        self.metrics
+        let active = self
+            .metrics
             .active_crypto_keys
-            .fetch_add(1, Ordering::Relaxed);
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        self.metrics
+            .peak_crypto_keys
+            .fetch_max(active, Ordering::Relaxed);
         empty(json!(id))
     }
     pub fn key_material(&self, id: u64, op: &str, usage: &str) -> Result<&[u8], String> {
@@ -407,12 +412,10 @@ pub(super) fn task(args: &Value, input: Vec<u8>) -> TaskResult {
     let (b, rest) = rest.split_at(split);
     let split = number(&args[4], 0, rest.len() as u64)?;
     let (c, aad) = rest.split_at(split);
-    stateless(
-        args[0].as_str().ok_or("EINVAL: crypto task")?,
-        &args[1],
-        a,
-        b,
-        c,
-        aad,
-    )
+    let op = args[0].as_str().ok_or("EINVAL: crypto task")?;
+    let mut result = stateless(op, &args[1], a, b, c, aad)?;
+    if op == "pbkdf2" && !args[5].is_null() {
+        result.value = json!({"derived_key":args[5]});
+    }
+    Ok(result)
 }

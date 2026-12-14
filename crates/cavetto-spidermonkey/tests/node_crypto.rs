@@ -58,6 +58,7 @@ fn run(core: &mut Core, source: &str, crypto: bool) -> Result<(), String> {
                 if crypto {
                     assert!(m["crypto_input_borrowed"].as_u64().unwrap() >= 4 * 1024 * 1024);
                     assert!(m["crypto_input_copied"].as_u64().unwrap() < 64 * 1024);
+                    assert!(m["crypto_pressure_gc"].as_u64().unwrap() > 0);
                 }
                 assert_eq!(m["active_crypto_states"], 0);
                 assert_eq!(m["active_tasks"], 0);

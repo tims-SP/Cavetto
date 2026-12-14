@@ -330,8 +330,11 @@ unsafe extern "C" fn run_jobs(raw: *mut RawJSContext) {
             }
             let fallback = a.next()?;
             rooted!(&in(&mut cx) let fallback_value=fallback.get());
-            let task = js::DequeueNextRegularMicroTask(raw);
-            let job = js::ToMaybeWrappedJSMicroTask(&task);
+            // Use upstream glue's out-handle ABI, not a C++ JS::Value
+            // return-by-value. MSVC returns nontrivial aggregates differently.
+            rooted!(&in(&mut cx) let mut task=mozjs::jsval::UndefinedValue());
+            api::JS_DequeueNextMicroTask(&cx, task.handle_mut());
+            let job = js::ToMaybeWrappedJSMicroTask(&task.get());
             if job.is_null() {
                 return Err("unexpected host microtask".into());
             }

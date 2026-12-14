@@ -29,8 +29,14 @@ async function main(){
  await assert.rejects(()=>subtle.exportKey('raw',generated));const signature=await subtle.sign('HMAC',generated,Buffer.from('generated'));assert(await subtle.verify('HMAC',generated,signature,Buffer.from('generated')));
  // 1000 native PBKDF2 jobs in one turn exercise bounded admission and
  // completion delivery (low iteration vector, not a password policy).
+ const base=await subtle.importKey('raw',Buffer.from('password'),'PBKDF2',false,['deriveKey']);
+ const dk=await subtle.deriveKey({name:'PBKDF2',salt:Buffer.from('salt'),iterations:2,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);await assert.rejects(()=>subtle.exportKey('raw',dk));const iv=new Uint8Array(12);const encrypted=await subtle.encrypt({name:'AES-GCM',iv},dk,Buffer.from('derived key'));assert.strictEqual(Buffer.from(await subtle.decrypt({name:'AES-GCM',iv},dk,encrypted)).toString(),'derived key');
  const group=await Promise.all(Array.from({length:1000},()=>new Promise((resolve,reject)=>crypto.pbkdf2('password','salt',2,32,'sha256',(e,b)=>e?reject(e):resolve(b)))));
  assert(group.every(x=>x.equals(derived)));
+ // Native key allocations are mostly invisible to the JS heap. Exercise
+ // pressure-triggered GC between host turns without an unbounded handle table.
+ for(let round=0;round<3;round++){for(let i=0;i<1500;i++)await subtle.importKey('raw',aes,{name:'HMAC',hash:'SHA-256'},false,['sign']);await new Promise(r=>setTimeout(r,1))}
+
  return {status:'PASS',large,cryptoJobs:1000,packages:['jsonwebtoken HS256','jose HS384','jose A256GCM'],asyncPbkdf2:true,authenticatedEncryption:true,nonExtractable:true};
 }
 main().then(status,e=>status({status:'FAIL',error:String(e),stack:e.stack}));

@@ -630,7 +630,7 @@ impl NodeTasks {
         }
         Ok(Value::Null)
     }
-    pub fn poll(&mut self, out: &mut Vec<Value>) {
+    pub fn poll(&mut self, out: &mut Vec<Value>, crypto: &mut super::node_crypto::CryptoTable) {
         while let Ok(Pending {
             id,
             scope,
@@ -644,6 +644,14 @@ impl NodeTasks {
             } else {
                 self.pending -= 1;
             }
+            let result = result.and_then(|mut r| {
+                if scope.0 == CRYPTO && !r.value["derived_key"].is_null() {
+                    let bytes = r.bytes.take().ok_or("EIO: missing derived key")?;
+                    crypto.key_insert(&r.value["derived_key"], bytes)
+                } else {
+                    Ok(r)
+                }
+            });
             let result = match self.deliver(id, scope, result) {
                 Ok(v) => json!({"ok":v}),
                 Err(e) => json!({"error":e}),

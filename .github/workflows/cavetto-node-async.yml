@@ -43,6 +43,9 @@ jobs:
           cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
       - name: Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)
         if: matrix.platform == 'linux'
+        env:
+          NODE_ASYNC_SQL_CONNECTIONS: '1000'
+          NODE_ASYNC_POOL_QUERIES: '1000'
         run: |
           set -o pipefail
           cargo build --release --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example node_async --example node_server

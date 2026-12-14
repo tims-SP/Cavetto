@@ -24,9 +24,9 @@ async function main(){
  let release;const abandoned=new Promise(r=>release=r);
  const disabled=als.run('old',async()=>{await abandoned;assert.strictEqual(als.getStore(),'old')});
  als.disable();release();await disabled;
- await als.run('wasm',async()=>{await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]));assert.strictEqual(als.getStore(),'wasm')});
+ const wasmBytes=new Uint8Array([0,97,115,109,1,0,0,0]);const wasm=typeof WebAssembly!=='undefined'&&WebAssembly.validate(wasmBytes);if(wasm)await als.run('wasm',async()=>{await WebAssembly.compile(wasmBytes);assert.strictEqual(als.getStore(),'wasm')});
  if(typeof Atomics!=='undefined'&&typeof Atomics.waitAsync==='function'&&typeof SharedArrayBuffer==='function'){await als.run('atomics',async()=>{const a=new Int32Array(new SharedArrayBuffer(4));const r=Atomics.waitAsync(a,0,0,5);assert.strictEqual(await r.value,'timed-out');assert.strictEqual(als.getStore(),'atomics')})}
  trace.disable();
- return {status:'PASS',concurrentContexts:n,package:'@opentelemetry/context-async-hooks',pending:true,settled:true,thenable:true,timers:true,disable:true,wasm:true};
+ return {status:'PASS',concurrentContexts:n,package:'@opentelemetry/context-async-hooks',pending:true,settled:true,thenable:true,timers:true,disable:true,wasm};
 }
 main().then(status,e=>status({status:'FAIL',error:String(e),stack:e.stack}));

@@ -12,7 +12,7 @@ function taskAsync(op,args,input){const id=next++;return new Promise((resolve,re
 const zero=new Uint8Array();
 function cryptoSync(op,args=[],a=zero,b=zero,c=zero,d=zero){const r=crypto(JSON.stringify({op,args}),a,b,c,d);return r instanceof Uint8Array?r:result(r)}
 function cryptoAsync(op,args=[],a=zero,b=zero,c=zero,d=zero){const id=next++;return new Promise((resolve,reject)=>{try{result(crypto(JSON.stringify({id,op,args,async:true}),a,b,c,d));tasks.set(id,{resolve,reject});}catch(e){reject(e)}});}
-function cryptoKeyAsync(key,usage,op,args=[],a=zero,b=zero,c=zero,d=zero){const id=next++;return new Promise((resolve,reject)=>{try{result(crypto(JSON.stringify({id,op,args,async:true,key,usage}),a,b,c,d));tasks.set(id,{resolve,reject});}catch(e){reject(e)}});}
+function cryptoKeyAsync(key,usage,op,args=[],a=zero,b=zero,c=zero,d=zero,derive=null){const id=next++;return new Promise((resolve,reject)=>{try{result(crypto(JSON.stringify({id,op,args,async:true,key,usage,derive}),a,b,c,d));tasks.set(id,{resolve,reject});}catch(e){reject(e)}});}
 
 const timers=new Map(),sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
 function timer(fn,ms=1,repeat=false,args=[]){if(typeof fn!=='function')throw TypeError('callback must be a function');ms=Math.trunc(+ms)||1;ms=ms>0&&ms<=2147483647?ms:1;const id=next++;

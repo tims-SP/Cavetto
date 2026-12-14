@@ -95,7 +95,7 @@ impl NodeHost {
                 // Move the already-owned event list; avoid deep clone of
                 // socket events, and let the server append HTTP metadata.
                 let mut out = self.io.drain()?;
-                self.tasks.poll(&mut out);
+                self.tasks.poll(&mut out, &mut self.crypto);
                 self.server.drain(&mut out);
                 Value::Array(out)
             }

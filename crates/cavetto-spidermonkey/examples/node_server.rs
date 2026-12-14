@@ -26,6 +26,9 @@ fn main() -> Result<(), String> {
         _ => return Err("incomplete TLS identity".into()),
     };
     let mut fixture = BTreeMap::new();
+    if env::var("BENCH_R6_CONTEXT").as_deref() == Ok("1") {
+        fixture.insert("BENCH_R6_CONTEXT".into(), "1".into());
+    }
     if identity.is_some() {
         fixture.insert("BENCH_TLS".into(), "1".into());
     }

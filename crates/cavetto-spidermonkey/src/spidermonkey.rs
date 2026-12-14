@@ -270,10 +270,34 @@ pub(super) fn run(
     .map_err(|_| exception(cx))?;
     drop(bundle);
     let mut value = Ok(String::new());
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    let mut last_key_gc = 0usize;
     loop {
         // Drain real engine jobs, then let Solid publish any pending work.
         unsafe {
             api::RunJobs(cx);
+            if let Some(error) = state.error.take() {
+                return Err(error);
+            }
+            // Native keys have far less JS heap pressure than their original
+            // ArrayBuffer representation. Collect only at the host checkpoint,
+            // never re-enter JS while a native crypto callback borrows memory.
+            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+            if let Some(node) = &state.host.node {
+                let metrics = node.borrow().io.metrics.clone();
+                let live = metrics.active_crypto_keys.load(Ordering::Relaxed);
+                if live < 2048 {
+                    last_key_gc = 0;
+                } else if live >= last_key_gc.saturating_add(512) {
+                    metrics.crypto_pressure_gc.fetch_add(1, Ordering::Relaxed);
+                    api::JS_GC(cx, js::GCReason::API);
+                    api::RunJobs(cx);
+                    last_key_gc = metrics.active_crypto_keys.load(Ordering::Relaxed);
+                    if let Some(error) = state.error.take() {
+                        return Err(error);
+                    }
+                }
+            }
             let empty = HandleValueArray {
                 length_: 0,
                 elements_: ptr::null(),
@@ -750,7 +774,14 @@ unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
                 metrics
                     .crypto_input_copied
                     .fetch_add(n as u64, Ordering::Relaxed);
-                let task_args = serde_json::json!([op, req["args"], a.len(), b.len(), c.len()]);
+                let derived =
+                    if op == "pbkdf2" && req["key"].is_u64() && req["usage"] == "deriveKey" {
+                        req["derive"].clone()
+                    } else {
+                        serde_json::Value::Null
+                    };
+                let task_args =
+                    serde_json::json!([op, req["args"], a.len(), b.len(), c.len(), derived]);
                 host.tasks
                     .submit(id, "crypto.execute".into(), task_args, owned, true)?;
                 super::node_tasks::empty(serde_json::Value::Null)

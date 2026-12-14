@@ -67,8 +67,7 @@ function structuredAlgorithm(a){return {...a,...(a.hash?{hash:{...a.hash}}:{})}}
 function keyInfo(k){const info=keys.get(k);if(!info)throw invalid('Expected CryptoKey');return info}
 function dom(name,message){return typeof DOMException==='function'?new DOMException(message,name):Object.assign(Error(message),{name})}
 function webHash(a){const h=normalized(a);if(!['sha1','sha256','sha384','sha512'].includes(h))throw dom('NotSupportedError','Unsupported WebCrypto digest');return 'SHA-'+h.slice(3)}
-function makeKey(raw,alg,extractable,usages,generatedLength){
- const length=generatedLength??raw.length;
+function keyDescription(length,alg,extractable,usages){
  if(!Array.isArray(usages)||usages.length===0)throw dom('SyntaxError','Key usages must not be empty');
  const name=algo(alg)?.toUpperCase();let canonical,allowed;
  if(name==='HMAC'){const hash=webHash(alg.hash);if(!length||alg.length!==undefined&&alg.length!==length*8)throw dom('DataError','Unsupported HMAC key length');canonical={name,hash:{name:hash},length:length*8};allowed=['sign','verify']}
@@ -76,8 +75,15 @@ function makeKey(raw,alg,extractable,usages,generatedLength){
  else if(name==='AES-GCM'){if(![16,32].includes(length))throw dom('DataError','Only 128 and 256 bit AES-GCM supported');canonical={name,length:length*8};allowed=['encrypt','decrypt']}
  else throw dom('NotSupportedError','Unsupported key algorithm');
  if(usages.some(x=>!allowed.includes(x)))throw dom('SyntaxError','Invalid key usage');
- const k=new CryptoKey(token),u=[...new Set(usages)],args=[name,!!extractable,u,length];const id=generatedLength===undefined?sync('key.import',args,raw):sync('key.generate',args);keys.set(k,{id,algorithm:canonical,extractable:!!extractable,usages:u});keyClean?.register(k,id,k);return k;
+ const u=[...new Set(usages)];return {algorithm:canonical,extractable:!!extractable,usages:u,args:[name,!!extractable,u,length]};
 }
+function adoptKey(id,description){const k=new CryptoKey(token);keys.set(k,{id,algorithm:description.algorithm,extractable:description.extractable,usages:description.usages});keyClean?.register(k,id,k);return k}
+function makeKey(raw,alg,extractable,usages,generatedLength){
+ const description=keyDescription(generatedLength??raw.length,alg,extractable,usages);
+ const id=generatedLength===undefined?sync('key.import',description.args,raw):sync('key.generate',description.args);
+ return adoptKey(id,description);
+}
+
 function usable(k,a,usage){const info=keyInfo(k);if(info.algorithm.name!==algo(a)?.toUpperCase()||!info.usages.includes(usage))throw dom('InvalidAccessError','Key algorithm or usage mismatch');return info}
 const subtle={
  async digest(a,v){return ab(await asyncOp('digest',[webHash(a)],bytes(v)))},
@@ -86,7 +92,7 @@ const subtle={
  async sign(a,k,v){const info=usable(k,a,'sign');if(info.algorithm.name!=='HMAC')throw dom('NotSupportedError','Only HMAC signing supported');return ab(await keyOp(info.id,'sign','hmac',[info.algorithm.hash.name],bytes(v)))},
  async verify(a,k,s,v){const info=usable(k,a,'verify');if(info.algorithm.name!=='HMAC')throw dom('NotSupportedError','Only HMAC verification supported');const sign=await keyOp(info.id,'verify','hmac',[info.algorithm.hash.name],bytes(v)),sig=bytes(s);return sign.length===sig.length&&timingSafeEqual(sign,sig)},
  async deriveBits(p,k,n){const info=usable(k,p,'deriveBits');if(info.algorithm.name!=='PBKDF2'||n%8!==0)throw dom('NotSupportedError','Unsupported derivation');return ab(await keyOp(info.id,'deriveBits','pbkdf2',pbkdfArgs(p.iterations,n/8,webHash(p.hash)),undefined,bytes(p.salt)))},
- async deriveKey(p,k,a,extractable,usages){const info=usable(k,p,'deriveKey');if(info.algorithm.name!=='PBKDF2')throw dom('NotSupportedError','Unsupported derivation');const n=integer(a.length,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');if(!extractable)throw dom('NotSupportedError','Nonextractable derived keys require native key-result delivery');return makeKey(await keyOp(info.id,'deriveKey','pbkdf2',pbkdfArgs(p.iterations,n/8,webHash(p.hash)),undefined,bytes(p.salt)),a,extractable,usages)},
+ async deriveKey(p,k,a,extractable,usages){const info=usable(k,p,'deriveKey');if(info.algorithm.name!=='PBKDF2')throw dom('NotSupportedError','Unsupported derivation');const n=integer(a.length,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');const description=keyDescription(n/8,a,extractable,usages);const id=await keyOp(info.id,'deriveKey','pbkdf2',pbkdfArgs(p.iterations,n/8,webHash(p.hash)),undefined,bytes(p.salt),undefined,undefined,description.args);return adoptKey(id,description)},
  async encrypt(a,k,v){return cipher('encrypt',a,k,v)},
  async decrypt(a,k,v){return cipher('decrypt',a,k,v)},
  async generateKey(a,extractable,usages){const name=algo(a)?.toUpperCase(),n=a.length??(name==='HMAC'?(['SHA-384','SHA-512'].includes(webHash(a.hash))?1024:512):0);integer(n,8,4096);if(n%8!==0)throw dom('DataError','Invalid key length');return makeKey(undefined,a,extractable,usages,n/8)}
