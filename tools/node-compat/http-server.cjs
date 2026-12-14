@@ -49,7 +49,7 @@ module.exports=function install(http){
     else{
      if(!this.headersSent)this._implicitHeader();
      if(this.req.method!=='HEAD'&&this.statusCode!==204&&this.statusCode!==304&&chunk.length!==0){
-      pendingId=b.nextId();this._pending.set(pendingId,cb);
+      pendingId=b.nextId();this._pending.set(pendingId,require('./async-context.cjs').bind(cb));
       if(b.write(this._id,pendingId,chunk))return;
       this._pending.delete(pendingId);failure=fail('EACCES','response closed, revoked or over budget')
      }

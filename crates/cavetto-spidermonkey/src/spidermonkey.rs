@@ -2,6 +2,8 @@
 #[cfg(not(target_os = "wasi"))]
 use super::native::Host;
 use super::Bundle;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod async_context;
 #[cfg(not(target_os = "wasi"))]
 mod worker;
 use cavetto_scene_mutation::Scene;
@@ -55,13 +57,24 @@ impl<'a> Context<'a> {
             };
             let cx = &mut owner.cx;
             js::JS_SetNativeStackQuota(raw.as_ptr(), 1 << 20, 0, 0);
-            if !api::UseInternalJobQueues(cx)
+            let data = ptr::from_ref(state).cast_mut().cast();
+            api::JS_SetContextPrivate(cx, data);
+            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+            let use_custom = if let Some(a) = &state.async_context {
+                if !a.install(cx, state) {
+                    return Err("async queue initialization failed".into());
+                }
+                true
+            } else {
+                false
+            };
+            #[cfg(not(all(feature = "node-compat", not(target_os = "wasi"))))]
+            let use_custom = false;
+            if (!use_custom && !api::UseInternalJobQueues(cx))
                 || !api::InitSelfHostedCode(cx, Default::default(), None)
             {
                 return Err("SpiderMonkey initialization failed".into());
             }
-            let data = ptr::from_ref(state).cast_mut().cast();
-            api::JS_SetContextPrivate(cx, data);
             api::SetPromiseRejectionTrackerCallback(cx, Some(track_rejection), data);
             #[cfg(not(target_os = "wasi"))]
             {
@@ -82,6 +95,10 @@ impl Drop for Context<'_> {
     fn drop(&mut self) {
         #[cfg(not(target_os = "wasi"))]
         self._state.interrupt.target.lock().unwrap().take();
+        #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+        if let Some(a) = &self._state.async_context {
+            unsafe { a.close(&mut self.cx, self._state) }
+        }
         // All rooted handles and realm guards have left scope by now.
         unsafe { js::JS_DestroyContext(self.cx.raw_cx()) };
     }
@@ -91,6 +108,8 @@ impl Drop for Context<'_> {
 pub(super) struct State {
     #[cfg(not(target_os = "wasi"))]
     host: Host,
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    async_context: Option<async_context::AsyncContext>,
     #[cfg(not(target_os = "wasi"))]
     interrupt: Arc<worker::Interrupt>,
     scene: RefCell<Scene>,
@@ -106,6 +125,11 @@ pub(super) struct State {
 unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
     let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
     if state.interrupt.requested.load(Ordering::Acquire) {
+        #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+        if state.async_context.is_none() {
+            js::StopDrainingJobQueue(cx);
+        }
+        #[cfg(not(all(feature = "node-compat", not(target_os = "wasi"))))]
         js::StopDrainingJobQueue(cx);
         return false;
     }
@@ -128,6 +152,8 @@ unsafe extern "C" fn track_rejection(
 
 pub(crate) enum Input {
     Events(String),
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    CollectGarbage,
     #[cfg(feature = "devtools")]
     Evaluate {
         source: String,
@@ -218,6 +244,9 @@ pub(super) fn run(
             (c"__cavettoNodeWrite", node_write, 3),
             (c"__cavettoNodeRead", node_read, 3),
             (c"__cavettoNodeTask", node_task, 2),
+            (c"__cavettoNodeCrypto", node_crypto, 5),
+            (c"structuredClone", structured_clone, 1),
+            (c"__cavettoAsyncSwap", async_context::swap, 1),
         ] {
             if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null()
             {
@@ -275,6 +304,11 @@ pub(super) fn run(
         };
         state.scene.replace(scene);
         value = match input {
+            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+            Input::CollectGarbage => {
+                unsafe { api::JS_GC(cx, js::GCReason::API) };
+                Ok(String::new())
+            }
             Input::Events(payload) => {
                 call(
                     cx,
@@ -587,31 +621,181 @@ unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
         };
         let metrics = host.io.metrics.clone();
         drop(host);
-        if n == 0 || !metrics.reserve_external(bytes.capacity(), n) {
-            rooted!(&in(cx) let view=api::JS_NewUint8Array(cx,n));
-            if view.get().is_null() {
-                return Err("array allocation failed".into());
-            }
-            let mut a =
-                mozjs::typedarray::Uint8Array::from(view.get()).map_err(|_| "array type")?;
-            a.as_mut_slice_safe(cx.no_gc())
-                .ok_or("detached buffer")?
-                .copy_from_slice(&bytes);
-            args.rval().set(mozjs::jsval::ObjectValue(view.get()));
-            return Ok(());
-        }
-        let mut o = Box::new(ExternalRead { bytes, metrics });
-        let data = o.bytes.as_mut_ptr().cast();
-        let owner = Box::into_raw(o).cast();
-        rooted!(&in(cx) let ab=api::NewExternalArrayBuffer(cx,n,data,Some(drop_external),owner));
-        if ab.get().is_null() {
-            return Err("external allocation failed".into());
-        }
-        rooted!(&in(cx) let view=api::JS_NewUint8ArrayWithBuffer(cx,ab.handle(),0,n as i64));
-        if view.get().is_null() {
-            return Err("view allocation failed".into());
-        }
-        args.rval().set(mozjs::jsval::ObjectValue(view.get()));
+        return_external(cx, args, bytes, metrics)?;
         Ok(())
     })
+}
+
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe fn return_external(
+    cx: &mut JSContext,
+    args: &CallArgs,
+    bytes: Vec<u8>,
+    metrics: Arc<super::node_io::Metrics>,
+) -> Result<(), String> {
+    let n = bytes.len();
+    if n == 0 || !metrics.reserve_external(bytes.capacity(), n) {
+        rooted!(&in(cx) let view=api::JS_NewUint8Array(cx,n));
+        if view.get().is_null() {
+            return Err("array allocation failed".into());
+        }
+        let mut a = mozjs::typedarray::Uint8Array::from(view.get()).map_err(|_| "array type")?;
+        a.as_mut_slice_safe(cx.no_gc())
+            .ok_or("detached buffer")?
+            .copy_from_slice(&bytes);
+        args.rval().set(mozjs::jsval::ObjectValue(view.get()));
+        return Ok(());
+    }
+    let mut o = Box::new(ExternalRead { bytes, metrics });
+    let data = o.bytes.as_mut_ptr().cast();
+    let owner = Box::into_raw(o).cast();
+    rooted!(&in(cx) let ab=api::NewExternalArrayBuffer(cx,n,data,Some(drop_external),owner));
+    if ab.get().is_null() {
+        return Err("external allocation failed".into());
+    }
+    rooted!(&in(cx) let view=api::JS_NewUint8ArrayWithBuffer(cx,ab.handle(),0,n as i64));
+    if view.get().is_null() {
+        return Err("view allocation failed".into());
+    }
+    args.rval().set(mozjs::jsval::ObjectValue(view.get()));
+    Ok(())
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        use super::node_tasks::{ResultData, MAX_BINARY};
+        let req: serde_json::Value =
+            serde_json::from_str(&string_arg(cx, args, 0)?).map_err(|e| e.to_string())?;
+        let op = req["op"].as_str().ok_or("invalid crypto op")?;
+        let mut host = state
+            .host
+            .node
+            .as_ref()
+            .ok_or("Node compatibility disabled")?
+            .borrow_mut();
+        let metrics = host.io.metrics.clone();
+        let result = (|| -> super::node_tasks::TaskResult {
+            let view = |i| {
+                let v = args.get(i).get();
+                if !v.is_object() {
+                    return Err("EINVAL: expected byte view");
+                }
+                let a = mozjs::typedarray::Uint8Array::from(v.to_object())
+                    .map_err(|_| "EINVAL: byte view")?;
+                if a.is_shared() {
+                    return Err("EINVAL: shared crypto input");
+                }
+                Ok(a)
+            };
+            let mut a = view(1)?;
+            if op == "random.fill" {
+                let slice = a
+                    .as_mut_slice_safe(cx.no_gc())
+                    .ok_or("EINVAL: detached crypto input")?;
+                if slice.len() > MAX_BINARY {
+                    return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+                }
+                super::node_crypto::fill(slice)?;
+                metrics
+                    .crypto_input_borrowed
+                    .fetch_add(slice.len() as u64, Ordering::Relaxed);
+                return super::node_tasks::empty(serde_json::Value::Null);
+            }
+            let (b, c, d) = (view(2)?, view(3)?, view(4)?);
+            let a = a
+                .as_slice_safe(cx.no_gc())
+                .ok_or("EINVAL: detached crypto input")?;
+            let b = b
+                .as_slice_safe(cx.no_gc())
+                .ok_or("EINVAL: detached crypto input")?;
+            let c = c
+                .as_slice_safe(cx.no_gc())
+                .ok_or("EINVAL: detached crypto input")?;
+            let d = d
+                .as_slice_safe(cx.no_gc())
+                .ok_or("EINVAL: detached crypto input")?;
+            let asynchronous = req["async"].as_bool() == Some(true);
+            if !asynchronous && !req["key"].is_u64() {
+                let n = a.len() + b.len() + c.len() + d.len();
+                if n > MAX_BINARY {
+                    return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+                }
+                metrics
+                    .crypto_input_borrowed
+                    .fetch_add(n as u64, Ordering::Relaxed);
+                return host.crypto.execute(op, &req["args"], a, b, c, d);
+            }
+            let (a, b) = if let Some(id) = req["key"].as_u64() {
+                let key = host
+                    .crypto
+                    .key_material(id, op, req["usage"].as_str().unwrap_or(""))?;
+                if op == "pbkdf2" {
+                    (key, b)
+                } else {
+                    (a, key)
+                }
+            } else {
+                (a, b)
+            };
+            let n = a.len() + b.len() + c.len() + d.len();
+            if n > MAX_BINARY {
+                return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+            }
+            if asynchronous {
+                let id = req["id"].as_u64().ok_or("EINVAL: crypto task id")?;
+                let mut owned = Vec::with_capacity(n);
+                for s in [a, b, c, d] {
+                    owned.extend_from_slice(s);
+                }
+                metrics
+                    .crypto_input_copied
+                    .fetch_add(n as u64, Ordering::Relaxed);
+                let task_args = serde_json::json!([op, req["args"], a.len(), b.len(), c.len()]);
+                host.tasks
+                    .submit(id, "crypto.execute".into(), task_args, owned, true)?;
+                super::node_tasks::empty(serde_json::Value::Null)
+            } else {
+                metrics
+                    .crypto_input_borrowed
+                    .fetch_add(n as u64, Ordering::Relaxed);
+                super::node_crypto::stateless(op, &req["args"], a, b, c, d)
+            }
+        })();
+        drop(host);
+        let out = match result {
+            Ok(ResultData {
+                bytes: Some(bytes), ..
+            }) => return return_external(cx, args, bytes, metrics),
+            Ok(ResultData { value, .. }) => serde_json::json!({"ok":value}),
+            Err(e) => serde_json::json!({"error":e}),
+        };
+        if !parse_json(
+            cx,
+            &out.to_string(),
+            mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ) {
+            return Err("crypto result encoding".into());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn structured_clone(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    let mut cx = JSContext::from_ptr(NonNull::new_unchecked(cx));
+    let args = CallArgs::from_vp(vp, argc);
+    if argc > 1 && !args.get(1).get().is_undefined() {
+        js::JS_ReportErrorASCII(
+            cx.raw_cx(),
+            c"structuredClone transfer options not supported".as_ptr(),
+        );
+        return false;
+    }
+    api::JS_StructuredClone(
+        &mut cx,
+        mozjs::rust::Handle::from_raw(args.get(0)),
+        mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ptr::null(),
+        ptr::null_mut(),
+    )
 }

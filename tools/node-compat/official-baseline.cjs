@@ -33,6 +33,12 @@ const extendedSelection=[...selected].filter(n=>!baselineSelection.includes(n)).
 // Predeclared R5 cohort; keep the previous two denominators unchanged.
 const r5Selection=['test-http-listening.js','test-http-bind-twice.js','test-http-server-response-standalone.js','test-http-server-timeouts-validation.js','test-http-outgoing-message-inheritance.js','test-http-server-async-dispose.js','test-https-argument-of-creating.js','test-https-server-headers-timeout.js'];
 for(const name of r5Selection){if(!fs.existsSync(path.join(root,name))||selected.has(name))throw Error('invalid R5 cohort '+name);selected.add(name)}
+const r6Selection=[
+ 'test-crypto-hash.js','test-crypto-hash-stream-pipe.js','test-crypto-hash-stream-error.js','test-crypto-hmac.js','test-crypto-pbkdf2.js','test-crypto-hkdf.js','test-crypto-random.js','test-crypto-randomuuid.js','test-crypto-randomfill-properties.js','test-crypto-randomfillsync-regression.js',
+ 'test-async-local-storage-bind.js','test-async-local-storage-contexts.js','test-async-local-storage-deep-stack.js','test-async-local-storage-enter-with.js','test-async-local-storage-exit-does-not-leak.js','test-async-local-storage-http-agent.js','test-async-local-storage-http-multiclients.js','test-async-local-storage-http-parser-leak.js','test-async-local-storage-isolation.js','test-async-local-storage-run-scope.js','test-async-local-storage-snapshot.js','test-async-local-storage-weak-asyncwrap-leak.js'
+];
+for(const name of r6Selection){if(!fs.existsSync(path.join(root,name))||selected.has(name))throw Error('invalid R6 cohort '+name);selected.add(name)}
+for(const group of ['crypto','async-local-storage','async-hooks']){inventory[group]=fs.readdirSync(root).filter(n=>n.startsWith('test-'+group+'-')).sort();cjsInventory[group]=inventory[group].filter(n=>n.endsWith('.js'))}
 fs.mkdirSync(out,{recursive:true});const dataRoot=fs.mkdtempSync(path.join(os.tmpdir(),'official-core-'));
 const shimPath=path.join(here,'official-common.cjs');
 const fixtureDir=path.join(checkout,'test','fixtures');
@@ -45,7 +51,7 @@ const referenceRoot=fs.mkdtempSync(path.join(os.tmpdir(),'official-node-referenc
 fs.cpSync(path.join(checkout,'test'),path.join(referenceRoot,'test'),{recursive:true,verbatimSymlinks:true});
 const referenceParallel=path.join(referenceRoot,'test','parallel');
 
-const report={node_source:actual,node_version:process.version,inventory,cjsInventory,baseline_selected:baselineSelection,extended_selected:extendedSelection,r5_selected:r5Selection,selected:[...selected].sort(),sampling:'8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.',results:[]};
+const report={node_source:actual,node_version:process.version,inventory,cjsInventory,baseline_selected:baselineSelection,extended_selected:extendedSelection,r5_selected:r5Selection,r6_selected:r6Selection,selected:[...selected].sort(),sampling:'8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.',results:[]};
 function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encoding:'utf8',timeout,env:{...process.env,...env},maxBuffer:8*1024*1024});return {status:r.status,signal:r.signal,error:r.error?.code,output:(r.stdout||'')+'\n'+(r.stderr||'')};}
 (async()=>{
  for(const name of report.selected){
@@ -75,22 +81,23 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
   }};
   try{
    await esbuild.build({...base,stdin:{contents:`const h=require(${JSON.stringify(shimPath)});try{h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(fs.readFileSync(source).toString('base64'))});require(${JSON.stringify(source)});h.bodyDone()}catch(e){h.fail(e)}`,resolveDir:here},outfile:target,define:{__filename:JSON.stringify('/official-source/'+name),__dirname:JSON.stringify('/official-source')},plugins:[harness,app],logLevel:'silent'});
-   const r=run(exe,[path.join(here,'dist/bootstrap.js'),target,path.join(dataRoot,name)],{BENCH_DENY:'1',BENCH_OFFICIAL_LISTEN:r5Selection.includes(name)?'1':'0',BENCH_APP_FILES:'1',BENCH_DNS_HOSTS:'localhost',BENCH_TEST_PLATFORM:process.platform},4000);
+   const r=run(exe,[path.join(here,'dist/bootstrap.js'),target,path.join(dataRoot,name)],{BENCH_DENY:'1',BENCH_OFFICIAL_LISTEN:(r5Selection.includes(name)||name.startsWith('test-async-local-storage-http'))?'1':'0',BENCH_APP_FILES:'1',BENCH_DNS_HOSTS:'localhost',BENCH_TEST_PLATFORM:process.platform},4000);
    const item=r.output.match(/^result=(\{.*\})$/m);
    let result;try{result=item?JSON.parse(item[1]):null}catch{}
-   core={status:r.status,verdict:result?.verdict==='PASS'&&r.status!==0?'FAIL_RESOURCE':result?.verdict||(r.error==='ETIMEDOUT'?'TIMEOUT':'FAIL'),output:r.output.slice(-2000)};
+   core={status:r.status,verdict:result?.verdict==='PASS'&&r.status!==0?'FAIL_RESOURCE':result?.verdict||(r.error==='ETIMEDOUT'?'TIMEOUT':'FAIL'),result,output:r.output.slice(-2000)};
   }catch(e){core={verdict:'BUNDLE_UNSUPPORTED',output:String(e).slice(0,2000)}}
   const nodeVerdict=node.error==='REFERENCE_FLAG_UNSUPPORTED'?'REFERENCE_FLAG_UNSUPPORTED':node.error==='ETIMEDOUT'?'TIMEOUT':node.status===0?(/\bSKIP\b/i.test(node.output)?'SKIP':'PASS'):'FAIL';
-  report.results.push({name,cohort:baselineSelection.includes(name)?'baseline':r5Selection.includes(name)?'r5':'extended',node_flags:flags,node:{verdict:nodeVerdict,output:node.output.slice(-600)},core});
+  report.results.push({name,cohort:baselineSelection.includes(name)?'baseline':r5Selection.includes(name)?'r5':r6Selection.includes(name)?'r6':'extended',node_flags:flags,node:{verdict:nodeVerdict,output:node.output.slice(-600)},core});
   fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
   fs.rmSync(target,{force:true});
   console.log(name,nodeVerdict,core.verdict);
  }
- function summarize(rows){const summary={};for(const r of rows){const g=r.name.split('-')[1];summary[g]||={sample:0,nodePass:0,corePass:0,pairedPass:0};const s=summary[g];s.sample++;if(r.node.verdict==='PASS')s.nodePass++;if(r.core.verdict==='PASS')s.corePass++;if(r.node.verdict==='PASS'&&r.core.verdict==='PASS')s.pairedPass++;}return summary}
+ function summarize(rows){const summary={};for(const r of rows){const g=r.name.startsWith('test-async-local-storage-')?'async-local-storage':r.name.split('-')[1];summary[g]||={sample:0,nodePass:0,corePass:0,pairedPass:0};const s=summary[g];s.sample++;if(r.node.verdict==='PASS')s.nodePass++;if(r.core.verdict==='PASS')s.corePass++;if(r.node.verdict==='PASS'&&r.core.verdict==='PASS')s.pairedPass++;}return summary}
  report.summary=summarize(report.results.filter(r=>r.cohort==='baseline'));
  report.extended_summary=summarize(report.results.filter(r=>r.cohort==='extended'));
  report.r5_summary=summarize(report.results.filter(r=>r.cohort==='r5'));
- console.log('SUMMARY',JSON.stringify(report.summary));console.log('EXTENDED_SUMMARY',JSON.stringify(report.extended_summary));console.log('R5_SUMMARY',JSON.stringify(report.r5_summary));
+ report.r6_summary=summarize(report.results.filter(r=>r.cohort==='r6'));
+ console.log('SUMMARY',JSON.stringify(report.summary));console.log('EXTENDED_SUMMARY',JSON.stringify(report.extended_summary));console.log('R5_SUMMARY',JSON.stringify(report.r5_summary));console.log('R6_SUMMARY',JSON.stringify(report.r6_summary));
  fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
  fs.rmSync(dataRoot,{recursive:true,force:true});
  fs.rmSync(referenceRoot,{recursive:true,force:true});

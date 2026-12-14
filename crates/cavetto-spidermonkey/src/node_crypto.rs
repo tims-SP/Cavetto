@@ -1,0 +1,418 @@
+//! Generation-owned cryptographic state. All primitives come from audited
+//! dependencies; synchronous inputs are borrowed for the duration of JSAPI's
+//! no-GC scope. No JS references or borrowed pointers cross a worker boundary.
+use super::node_io::Metrics;
+use super::node_tasks::{body, empty, TaskResult, MAX_BINARY};
+use hmac::{Hmac, Mac};
+use ring::{
+    aead,
+    rand::{SecureRandom, SystemRandom},
+};
+use serde_json::{json, Value};
+use sha2::Digest;
+use std::{
+    collections::HashMap,
+    sync::{atomic::Ordering, Arc},
+};
+use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
+
+pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
+    #[cfg(feature = "node-compat-aws-lc")]
+    {
+        rustls::crypto::aws_lc_rs::default_provider()
+    }
+    #[cfg(not(feature = "node-compat-aws-lc"))]
+    {
+        rustls::crypto::ring::default_provider()
+    }
+}
+
+trait HashState: Send {
+    fn update(&mut self, input: &[u8]);
+    fn finish(self: Box<Self>) -> Vec<u8>;
+    fn duplicate(&self) -> Box<dyn HashState>;
+}
+struct DigestState<D>(D);
+impl<D: Digest + Clone + Send + 'static> HashState for DigestState<D> {
+    fn update(&mut self, input: &[u8]) {
+        self.0.update(input);
+    }
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.0.finalize().to_vec()
+    }
+    fn duplicate(&self) -> Box<dyn HashState> {
+        Box::new(Self(self.0.clone()))
+    }
+}
+struct MacState<M>(M);
+impl<M: Mac + Clone + Send + 'static> HashState for MacState<M> {
+    fn update(&mut self, input: &[u8]) {
+        self.0.update(input);
+    }
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.0.finalize().into_bytes().to_vec()
+    }
+    fn duplicate(&self) -> Box<dyn HashState> {
+        Box::new(Self(self.0.clone()))
+    }
+}
+fn state(algorithm: &str, key: Option<&[u8]>) -> Result<Box<dyn HashState>, String> {
+    macro_rules! digest {
+        ($d:ty) => {{
+            match key {
+                Some(k) => Box::new(MacState(
+                    <Hmac<$d> as Mac>::new_from_slice(k).map_err(|_| "EINVAL: HMAC key")?,
+                )),
+                None => Box::new(DigestState(<$d>::new())),
+            }
+        }};
+    }
+    Ok(
+        match algorithm.to_ascii_lowercase().replace('-', "").as_str() {
+            "sha1" => digest!(sha1::Sha1),
+            "sha224" => digest!(sha2::Sha224),
+            "sha256" => digest!(sha2::Sha256),
+            "sha384" => digest!(sha2::Sha384),
+            "sha512" => digest!(sha2::Sha512),
+            "md5" => digest!(md5::Md5),
+            _ => return Err("ERR_CRYPTO_INVALID_DIGEST: unsupported digest".into()),
+        },
+    )
+}
+fn algorithm(args: &Value) -> Result<&str, String> {
+    args[0].as_str().ok_or_else(|| "EINVAL: digest".into())
+}
+fn number(v: &Value, min: u64, max: u64) -> Result<usize, String> {
+    v.as_u64()
+        .filter(|n| (min..=max).contains(n))
+        .map(|n| n as usize)
+        .ok_or_else(|| "ERR_OUT_OF_RANGE: crypto budget or invalid integer".into())
+}
+struct Secret {
+    bytes: Zeroizing<Vec<u8>>,
+    algorithm: String,
+    extractable: bool,
+    usages: Vec<String>,
+}
+pub(super) struct CryptoTable {
+    keys: HashMap<u64, Secret>,
+    key_bytes: usize,
+    states: HashMap<u64, Box<dyn HashState>>,
+    next: u64,
+    metrics: Arc<Metrics>,
+}
+impl CryptoTable {
+    pub fn new(metrics: Arc<Metrics>) -> Self {
+        Self {
+            keys: HashMap::new(),
+            key_bytes: 0,
+            states: HashMap::new(),
+            next: 1,
+            metrics,
+        }
+    }
+    fn insert(&mut self, s: Box<dyn HashState>) -> TaskResult {
+        if self.states.len() >= 256 {
+            return Err("ENOBUFS: live hash budget".into());
+        }
+        let id = self.next;
+        self.next = self
+            .next
+            .checked_add(1)
+            .ok_or("ENOBUFS: hash identifiers")?;
+        self.states.insert(id, s);
+        self.metrics
+            .active_crypto_states
+            .fetch_add(1, Ordering::Relaxed);
+        empty(json!(id))
+    }
+    fn remove(&mut self, id: u64) -> Option<Box<dyn HashState>> {
+        let s = self.states.remove(&id)?;
+        self.metrics
+            .active_crypto_states
+            .fetch_sub(1, Ordering::Relaxed);
+        Some(s)
+    }
+    fn key_insert(&mut self, args: &Value, bytes: Vec<u8>) -> TaskResult {
+        let bytes = Zeroizing::new(bytes);
+        let algorithm = args[0].as_str().ok_or("EINVAL: key algorithm")?;
+        let extractable = args[1].as_bool().ok_or("EINVAL: key extractability")?;
+        let allowed: &[&str] = match algorithm {
+            "HMAC" => &["sign", "verify"],
+            "AES-GCM" if matches!(bytes.len(), 16 | 32) => &["encrypt", "decrypt"],
+            "PBKDF2" if !extractable => &["deriveBits", "deriveKey"],
+            _ => return Err("EINVAL: unsupported secret key parameters".into()),
+        };
+        let usages = args[2]
+            .as_array()
+            .ok_or("EINVAL: key usages")?
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .filter(|s| allowed.contains(s))
+                    .map(str::to_owned)
+                    .ok_or("EINVAL: key usage")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if usages.is_empty()
+            || bytes.is_empty() && algorithm != "PBKDF2"
+            || bytes.len() > MAX_BINARY
+        {
+            return Err("EINVAL: key parameters".into());
+        }
+        if self.keys.len() >= 4096
+            || bytes.len() > 64 * 1024
+            || self.key_bytes + bytes.len() > 16 * 1024 * 1024
+        {
+            return Err("ENOBUFS: crypto key budget".into());
+        }
+        let id = self.next;
+        self.next = self.next.checked_add(1).ok_or("ENOBUFS: key identifiers")?;
+        self.key_bytes += bytes.len();
+        self.keys.insert(
+            id,
+            Secret {
+                bytes,
+                algorithm: algorithm.into(),
+                extractable,
+                usages,
+            },
+        );
+        self.metrics
+            .active_crypto_keys
+            .fetch_add(1, Ordering::Relaxed);
+        empty(json!(id))
+    }
+    pub fn key_material(&self, id: u64, op: &str, usage: &str) -> Result<&[u8], String> {
+        let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
+        let valid = match (k.algorithm.as_str(), op, usage) {
+            ("HMAC", "hmac", "sign" | "verify")
+            | ("AES-GCM", "aes-gcm.encrypt", "encrypt")
+            | ("AES-GCM", "aes-gcm.decrypt", "decrypt")
+            | ("PBKDF2", "pbkdf2", "deriveBits" | "deriveKey") => true,
+            _ => false,
+        };
+        if !valid || !k.usages.iter().any(|u| u == usage) {
+            return Err("EACCES: key usage".into());
+        }
+        Ok(&k.bytes)
+    }
+    pub fn execute(
+        &mut self,
+        op: &str,
+        args: &Value,
+        a: &[u8],
+        b: &[u8],
+        c: &[u8],
+        aad: &[u8],
+    ) -> TaskResult {
+        let id = args[0].as_u64().unwrap_or(0);
+        match op {
+            "key.import" => self.key_insert(args, a.to_vec()),
+            "key.generate" => {
+                let mut v = vec![0; number(&args[3], 1, 512)?];
+                fill(&mut v)?;
+                self.key_insert(args, v)
+            }
+            "key.export" => {
+                let k = self.keys.get(&id).ok_or("EINVAL: key handle")?;
+                if !k.extractable {
+                    return Err("EACCES: key is nonextractable".into());
+                }
+                body(k.bytes.to_vec())
+            }
+            "key.drop" => {
+                if let Some(k) = self.keys.remove(&id) {
+                    self.key_bytes -= k.bytes.len();
+                    self.metrics
+                        .active_crypto_keys
+                        .fetch_sub(1, Ordering::Relaxed);
+                }
+                empty(Value::Null)
+            }
+            "hash.new" => self.insert(state(algorithm(args)?, None)?),
+            "hmac.new" => self.insert(state(algorithm(args)?, Some(a))?),
+            "hash.update" => {
+                self.states
+                    .get_mut(&id)
+                    .ok_or("ERR_CRYPTO_HASH_FINALIZED: invalid hash")?
+                    .update(a);
+                empty(Value::Null)
+            }
+            "hash.copy" => {
+                let s = self
+                    .states
+                    .get(&id)
+                    .ok_or("ERR_CRYPTO_HASH_FINALIZED: invalid hash")?
+                    .duplicate();
+                self.insert(s)
+            }
+            "hash.digest" => body(
+                self.remove(id)
+                    .ok_or("ERR_CRYPTO_HASH_FINALIZED: invalid hash")?
+                    .finish(),
+            ),
+            "hash.drop" => {
+                self.remove(id);
+                empty(Value::Null)
+            }
+            _ => stateless(op, args, a, b, c, aad),
+        }
+    }
+}
+impl Drop for CryptoTable {
+    fn drop(&mut self) {
+        self.metrics
+            .active_crypto_states
+            .fetch_sub(self.states.len(), Ordering::Relaxed);
+        self.metrics
+            .active_crypto_keys
+            .fetch_sub(self.keys.len(), Ordering::Relaxed);
+    }
+}
+pub(super) fn fill(out: &mut [u8]) -> Result<(), String> {
+    SystemRandom::new()
+        .fill(out)
+        .map_err(|_| "EIO: OS randomness unavailable".into())
+}
+pub(super) fn stateless(
+    op: &str,
+    args: &Value,
+    a: &[u8],
+    b: &[u8],
+    c: &[u8],
+    aad: &[u8],
+) -> TaskResult {
+    match op {
+        "random" => {
+            let mut out = vec![0; number(&args[0], 0, MAX_BINARY as u64)?];
+            fill(&mut out)?;
+            body(out)
+        }
+        "digest" | "hmac" => {
+            let mut s = state(algorithm(args)?, (op == "hmac").then_some(b))?;
+            s.update(a);
+            body(s.finish())
+        }
+        "equal" => {
+            if a.len() != b.len() {
+                return Err("ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH: unequal buffer lengths".into());
+            }
+            empty(json!(bool::from(a.ct_eq(b))))
+        }
+        "pbkdf2" => {
+            // Bound blocking work, including derived-block count. The async
+            // path uses the existing bounded native job queue.
+            let iterations = number(&args[1], 1, 1_000_000)?;
+            let len = number(&args[2], 1, 512)?;
+            let mut out = vec![0; len];
+            let alg = algorithm(args)?.to_ascii_lowercase().replace('-', "");
+            let size = match alg.as_str() {
+                "sha1" => 20,
+                "sha224" => 28,
+                "sha256" => 32,
+                "sha384" => 48,
+                "sha512" => 64,
+                _ => return Err("ERR_CRYPTO_INVALID_DIGEST: PBKDF2 digest".into()),
+            };
+            if iterations * len.div_ceil(size) > 2_000_000 {
+                return Err("ERR_OUT_OF_RANGE: PBKDF2 work budget".into());
+            }
+            // ring's optimized implementation for its supported algorithms.
+            let r = match alg.as_str() {
+                "sha1" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA1),
+                "sha256" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA256),
+                "sha384" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA384),
+                "sha512" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA512),
+                _ => None,
+            };
+            if let Some(alg) = r {
+                ring::pbkdf2::derive(
+                    alg,
+                    std::num::NonZeroU32::new(iterations as u32).unwrap(),
+                    b,
+                    a,
+                    &mut out,
+                );
+            } else {
+                pbkdf2::pbkdf2_hmac::<sha2::Sha224>(a, b, iterations as u32, &mut out);
+            }
+            body(out)
+        }
+        "hkdf" => {
+            use ring::hkdf;
+            struct Length(usize);
+            impl hkdf::KeyType for Length {
+                fn len(&self) -> usize {
+                    self.0
+                }
+            }
+            let (alg, hashlen) = match algorithm(args)?
+                .to_ascii_lowercase()
+                .replace('-', "")
+                .as_str()
+            {
+                "sha1" => (hkdf::HKDF_SHA1_FOR_LEGACY_USE_ONLY, 20),
+                "sha256" => (hkdf::HKDF_SHA256, 32),
+                "sha384" => (hkdf::HKDF_SHA384, 48),
+                "sha512" => (hkdf::HKDF_SHA512, 64),
+                _ => return Err("ERR_CRYPTO_INVALID_DIGEST: HKDF digest".into()),
+            };
+            let n = number(&args[1], 0, hashlen * 255)?;
+            if c.len() > 1024 {
+                return Err("ERR_OUT_OF_RANGE: HKDF info".into());
+            }
+            let prk = hkdf::Salt::new(alg, b).extract(a);
+            let info = [c];
+            let mut out = vec![0; n];
+            prk.expand(&info, Length(n))
+                .map_err(|_| "EINVAL: HKDF length")?
+                .fill(&mut out)
+                .map_err(|_| "EIO: HKDF expansion")?;
+            body(out)
+        }
+        "aes-gcm.encrypt" | "aes-gcm.decrypt" => {
+            let alg = match b.len() {
+                16 => &aead::AES_128_GCM,
+                32 => &aead::AES_256_GCM,
+                _ => return Err("EINVAL: AES-GCM key length".into()),
+            };
+            let nonce = aead::Nonce::try_assume_unique_for_key(c)
+                .map_err(|_| "EINVAL: AES-GCM nonce must be 12 bytes")?;
+            let key = aead::LessSafeKey::new(
+                aead::UnboundKey::new(alg, b).map_err(|_| "EINVAL: AES key")?,
+            );
+            let mut out = a.to_vec(); // algorithm mutates output, never caller-owned input
+            if op == "aes-gcm.encrypt" {
+                key.seal_in_place_append_tag(nonce, aead::Aad::from(aad), &mut out)
+                    .map_err(|_| "EIO: AES-GCM encryption")?;
+            } else {
+                let len = key
+                    .open_in_place(nonce, aead::Aad::from(aad), &mut out)
+                    .map_err(|_| "ERR_CRYPTO_AUTH_FAILED: AES-GCM authentication")?
+                    .len();
+                out.truncate(len);
+            }
+            body(out)
+        }
+        _ => Err("ENOTSUP: crypto operation".into()),
+    }
+}
+pub(super) fn task(args: &Value, input: Vec<u8>) -> TaskResult {
+    let input = Zeroizing::new(input);
+    let split = number(&args[2], 0, input.len() as u64)?;
+    let (a, rest) = input.split_at(split);
+    let split = number(&args[3], 0, rest.len() as u64)?;
+    let (b, rest) = rest.split_at(split);
+    let split = number(&args[4], 0, rest.len() as u64)?;
+    let (c, aad) = rest.split_at(split);
+    stateless(
+        args[0].as_str().ok_or("EINVAL: crypto task")?,
+        &args[1],
+        a,
+        b,
+        c,
+        aad,
+    )
+}

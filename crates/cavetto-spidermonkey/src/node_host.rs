@@ -3,7 +3,6 @@ use super::node_server::NodeServer;
 use super::node_tasks::NodeTasks;
 use cavetto_capability_gateway::DynamicPermissionEngine;
 use serde_json::{json, Value};
-use sha2::Digest;
 use std::{
     collections::BTreeMap,
     net::SocketAddr,
@@ -57,11 +56,13 @@ pub(super) struct NodeHost {
     pub io: NodeIo,
     pub tasks: NodeTasks,
     pub server: NodeServer,
+    pub crypto: super::node_crypto::CryptoTable,
     start: Instant,
 }
 impl NodeHost {
     pub fn new(config: NodeConfig, io: NodeIo, tasks: NodeTasks, server: NodeServer) -> Self {
         Self {
+            crypto: super::node_crypto::CryptoTable::new(io.metrics.clone()),
             config,
             io,
             tasks,
@@ -87,29 +88,6 @@ impl NodeHost {
         let op = req[0].as_str().ok_or("invalid operation")?;
         let a = &req[1];
         let id = a[0].as_u64().unwrap_or(0);
-        let binary = |v: &Value| -> Result<Vec<u8>, String> {
-            let a = v.as_array().ok_or("expected bytes")?;
-            if a.len() > 1024 * 1024 {
-                return Err("crypto input budget".into());
-            }
-            a.iter()
-                .map(|x| {
-                    x.as_u64()
-                        .filter(|x| *x <= 255)
-                        .map(|x| x as u8)
-                        .ok_or("invalid byte".into())
-                })
-                .collect()
-        };
-        let hash = |algo: &str, b: &[u8]| -> Result<Vec<u8>, String> {
-            Ok(match algo.to_ascii_lowercase().replace('-', "").as_str() {
-                "sha1" => sha1::Sha1::digest(b).to_vec(),
-                "sha256" => sha2::Sha256::digest(b).to_vec(),
-                "sha512" => sha2::Sha512::digest(b).to_vec(),
-                "md5" => md5::Md5::digest(b).to_vec(),
-                _ => return Err("unsupported digest".into()),
-            })
-        };
         Ok(match op {
             "env" => json!(self.config.env),
             "now" => json!(self.start.elapsed().as_secs_f64() * 1000.),
@@ -176,66 +154,6 @@ impl NodeHost {
             "clear" => {
                 self.io.clear_timer(id);
                 Value::Null
-            }
-            "random" => {
-                let n = id.min(65536) as usize;
-                let mut b = vec![0; n];
-                ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b)
-                    .map_err(|_| "random source failed")?;
-                json!(b)
-            }
-            "hash" => json!(hash(a[0].as_str().unwrap_or(""), &binary(&a[1])?)?),
-            "hmac" => {
-                use hmac::{Hmac, Mac};
-                let k = binary(&a[1])?;
-                let b = binary(&a[2])?;
-                let out = match a[0]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_ascii_lowercase()
-                    .replace('-', "")
-                    .as_str()
-                {
-                    "sha256" => {
-                        let mut h =
-                            Hmac::<sha2::Sha256>::new_from_slice(&k).map_err(|e| e.to_string())?;
-                        h.update(&b);
-                        h.finalize().into_bytes().to_vec()
-                    }
-                    "sha1" => {
-                        let mut h =
-                            Hmac::<sha1::Sha1>::new_from_slice(&k).map_err(|e| e.to_string())?;
-                        h.update(&b);
-                        h.finalize().into_bytes().to_vec()
-                    }
-                    _ => return Err("unsupported HMAC".into()),
-                };
-                json!(out)
-            }
-            "pbkdf2" => {
-                let k = binary(&a[0])?;
-                let s = binary(&a[1])?;
-                let it = a[2]
-                    .as_u64()
-                    .filter(|v| *v > 0 && *v <= 100000)
-                    .ok_or("PBKDF2 budget")?;
-                let n = a[3]
-                    .as_u64()
-                    .filter(|v| *v > 0 && *v <= 512)
-                    .ok_or("PBKDF2 length")?;
-                let mut out = vec![0; n as usize];
-                match a[4]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_ascii_lowercase()
-                    .replace('-', "")
-                    .as_str()
-                {
-                    "sha256" => pbkdf2::pbkdf2_hmac::<sha2::Sha256>(&k, &s, it as u32, &mut out),
-                    "sha1" => pbkdf2::pbkdf2_hmac::<sha1::Sha1>(&k, &s, it as u32, &mut out),
-                    _ => return Err("unsupported PBKDF2".into()),
-                };
-                json!(out)
             }
             _ => return Err(format!("unsupported host op {op}")),
         })

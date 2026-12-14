@@ -479,6 +479,13 @@ impl Core {
         serde_json::from_str(&reply).map_err(|e| e.to_string())
     }
 
+    /// Trusted host maintenance only; no app-facing capability exposes a GC
+    /// request. Run on the generation's owning JS thread.
+    #[cfg(feature = "node-compat")]
+    pub fn collect_node_garbage(&mut self, target: Target) -> Result<(), String> {
+        self.turn(target, Input::CollectGarbage).map(|_| ())
+    }
+
     /// Only an authorized Dev Runtime may admit code into this live target.
     #[cfg(feature = "devtools")]
     pub fn dev_eval(

@@ -27,6 +27,9 @@ pub const FS_CAPABILITY: &str = "storage.app.files";
 pub const DNS_CAPABILITY: &str = "network.dns.lookup";
 pub const MAX_BINARY: usize = 8 * 1024 * 1024;
 const MAX_TASKS: usize = 8;
+const MAX_CRYPTO_TASKS: usize = 4096;
+const MAX_CRYPTO_BYTES: usize = 32 * 1024 * 1024;
+const CRYPTO: &str = "compute.crypto";
 const CODEC: &str = "compute.zlib";
 const FILE_CLEANUP: &str = "storage.app.files.cleanup";
 type Scope = (String, Option<String>);
@@ -221,6 +224,7 @@ impl Authority {
     fn allowed(&self, scope: &Scope) -> bool {
         !self.closed.load(Ordering::Acquire)
             && (scope.0 == CODEC
+                || scope.0 == CRYPTO
                 || scope.0 == FILE_CLEANUP
                 || self
                     .permissions
@@ -234,6 +238,8 @@ impl Authority {
         let input_len = input.len();
         let result = if op.starts_with("fs.fd.") {
             self.files.run(self.root.as_ref(), op, args, input)
+        } else if op == "crypto.execute" {
+            super::node_crypto::task(args, input)
         } else if op.starts_with("zlib.") {
             codec(op, args, input)
         } else if op == "dns.lookup" {
@@ -393,6 +399,7 @@ struct Pending {
     id: u64,
     scope: Scope,
     result: TaskResult,
+    crypto_reservation: usize,
 }
 pub struct NodeTasks {
     authority: Arc<Authority>,
@@ -402,6 +409,11 @@ pub struct NodeTasks {
     tx: mpsc::Sender<Pending>,
     rx: mpsc::Receiver<Pending>,
     pending: usize,
+    crypto_pending: usize,
+    crypto_reserved: usize,
+    crypto_data_count: usize,
+    crypto_data_bytes: usize,
+    crypto_workers: Arc<tokio::sync::Semaphore>,
     data: HashMap<u64, (Scope, Vec<u8>)>,
 }
 impl NodeTasks {
@@ -440,6 +452,11 @@ impl NodeTasks {
             tx,
             rx,
             pending: 0,
+            crypto_pending: 0,
+            crypto_reserved: 0,
+            crypto_data_count: 0,
+            crypto_data_bytes: 0,
+            crypto_workers: Arc::new(tokio::sync::Semaphore::new(8)),
             data: HashMap::new(),
         })
     }
@@ -450,6 +467,8 @@ impl NodeTasks {
                 .filter(|s| !s.is_empty() && s.len() <= 253 && !s.contains('\0'))
                 .ok_or("EINVAL: DNS host")?;
             Ok((DNS_CAPABILITY.into(), Some(host.to_string())))
+        } else if op == "crypto.execute" {
+            Ok((CRYPTO.into(), None))
         } else if op.starts_with("zlib.") {
             Ok((CODEC.into(), None))
         } else if op == "fs.fd.close" {
@@ -467,8 +486,23 @@ impl NodeTasks {
         let ResultData { value, bytes } = result?;
         let len = bytes.as_ref().map(Vec::len);
         if let Some(bytes) = bytes {
-            if self.data.len() >= MAX_TASKS {
+            let crypto = scope.0 == CRYPTO;
+            let count = if crypto {
+                self.crypto_data_count
+            } else {
+                self.data.len() - self.crypto_data_count
+            };
+            if count >= if crypto { MAX_CRYPTO_TASKS } else { MAX_TASKS } {
                 return Err("ENOBUFS: unread task results".into());
+            }
+            if crypto {
+                if self.crypto_reserved + self.crypto_data_bytes + bytes.capacity()
+                    > MAX_CRYPTO_BYTES
+                {
+                    return Err("ENOBUFS: crypto result budget".into());
+                }
+                self.crypto_data_count += 1;
+                self.crypto_data_bytes += bytes.capacity();
             }
             self.data.insert(id, (scope, bytes));
         }
@@ -498,32 +532,118 @@ impl NodeTasks {
             let result = self.authority.run(&op, &args, input, &scope);
             return self.deliver(id, scope, result);
         }
-        let limit = if scope.0 == FILE_CLEANUP {
+        let crypto = scope.0 == CRYPTO;
+        let data_count = if crypto {
+            self.crypto_data_count
+        } else {
+            self.data.len() - self.crypto_data_count
+        };
+        let limit = if crypto {
+            MAX_CRYPTO_TASKS
+        } else if scope.0 == FILE_CLEANUP {
             MAX_TASKS + 128
         } else {
             MAX_TASKS
         };
-        if self.pending + self.data.len() >= limit {
+        let pending = if crypto {
+            self.crypto_pending
+        } else {
+            self.pending
+        };
+        if pending + data_count >= limit {
             return Err("ENOBUFS: native task budget".into());
         }
-        self.pending += 1;
+        let mut reservation = 0;
+        if crypto {
+            // Reserve both input and an upper bound for output until delivery;
+            // permit 1000+ small authentication jobs without unbounded memory.
+            let output = if args[0] == "random" {
+                args[1][0].as_u64().unwrap_or(0).min(MAX_BINARY as u64) as usize
+            } else if args[0] == "hkdf" {
+                args[1][1].as_u64().unwrap_or(0).min(64 * 255) as usize
+            } else if args[0].as_str().is_some_and(|s| s.starts_with("aes-gcm")) {
+                2 * input.len() + 32
+            } else {
+                512
+            };
+            reservation = input.len() + output;
+            let delivered = self.crypto_data_bytes;
+            if self.crypto_reserved + reservation + delivered > MAX_CRYPTO_BYTES {
+                return Err("ENOBUFS: crypto byte budget".into());
+            }
+            self.crypto_reserved += reservation;
+            self.crypto_pending += 1;
+        } else {
+            self.pending += 1;
+        }
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let authority = self.authority.clone();
         let metrics = self.metrics.clone();
         metrics.active_tasks.fetch_add(1, Ordering::Relaxed);
-        self.runtime.spawn_blocking(move || {
-            let result = authority.run(&op, &args, input, &scope);
-            metrics.active_tasks.fetch_sub(1, Ordering::Relaxed);
-            if tx.send(Pending { id, scope, result }).is_ok() {
-                wake.notify()
-            }
-        });
+        if crypto {
+            let workers = self.crypto_workers.clone();
+            self.runtime.spawn(async move {
+                use zeroize::Zeroizing;
+                let mut input = Zeroizing::new(input);
+                let result = match workers.acquire_owned().await {
+                    Ok(permit) => {
+                        let scope2 = scope.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let _permit = permit;
+                            authority.run(&op, &args, std::mem::take(&mut *input), &scope2)
+                        })
+                        .await
+                        .unwrap_or_else(|_| Err("EIO: crypto worker failed".into()))
+                    }
+                    Err(_) => Err("EACCES: crypto generation closed".into()),
+                };
+                metrics.active_tasks.fetch_sub(1, Ordering::Relaxed);
+                if tx
+                    .send(Pending {
+                        id,
+                        scope,
+                        result,
+                        crypto_reservation: reservation,
+                    })
+                    .is_ok()
+                {
+                    wake.notify()
+                }
+            });
+        } else {
+            self.runtime.spawn_blocking(move || {
+                let result = authority.run(&op, &args, input, &scope);
+                metrics.active_tasks.fetch_sub(1, Ordering::Relaxed);
+                if tx
+                    .send(Pending {
+                        id,
+                        scope,
+                        result,
+                        crypto_reservation: 0,
+                    })
+                    .is_ok()
+                {
+                    wake.notify()
+                }
+            });
+        }
         Ok(Value::Null)
     }
     pub fn poll(&mut self, out: &mut Vec<Value>) {
-        while let Ok(Pending { id, scope, result }) = self.rx.try_recv() {
-            self.pending = self.pending.saturating_sub(1);
+        while let Ok(Pending {
+            id,
+            scope,
+            result,
+            crypto_reservation,
+        }) = self.rx.try_recv()
+        {
+            if scope.0 == CRYPTO {
+                self.crypto_pending -= 1;
+                self.crypto_reserved -= crypto_reservation;
+            } else {
+                self.pending -= 1;
+            }
             let result = match self.deliver(id, scope, result) {
                 Ok(v) => json!({"ok":v}),
                 Err(e) => json!({"error":e}),
@@ -533,12 +653,17 @@ impl NodeTasks {
     }
     pub fn take(&mut self, id: u64, n: usize) -> Option<Vec<u8>> {
         let (scope, buf) = self.data.remove(&id)?;
+        if scope.0 == CRYPTO {
+            self.crypto_data_count -= 1;
+            self.crypto_data_bytes -= buf.capacity();
+        }
         (buf.len() == n && self.authority.allowed(&scope)).then_some(buf)
     }
 }
 impl Drop for NodeTasks {
     fn drop(&mut self) {
         self.authority.closed.store(true, Ordering::Release);
+        self.crypto_workers.close();
         self.authority.files.shutdown();
     }
 }

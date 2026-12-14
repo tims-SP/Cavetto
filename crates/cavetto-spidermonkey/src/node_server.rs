@@ -558,7 +558,7 @@ impl NodeServer {
             // offering only an initial X25519 share; reordering kx_groups
             // does not override rustls 0.23.49 NamedGroup::rank().
             let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
+                super::node_crypto::tls_provider(),
             ))
             .with_safe_default_protocol_versions()
             .map_err(|_| "EINVAL: TLS version")?

@@ -7,7 +7,8 @@ publish = false
 # Keep the headless migration target buildable without a GPUI checkout or Hermes.
 [features]
 devtools = []
-node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:cap-std","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:bytes","dep:socket2"]
+node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:cap-std","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:bytes","dep:socket2","dep:subtle","dep:zeroize"]
+node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs","rustls/prefer-post-quantum"]
 
 [workspace]
 resolver = "2"
@@ -31,6 +32,8 @@ hyper-util = {version="0.1",features=["tokio"],optional=true}
 http-body = {version="1",optional=true}
 bytes = {version="1",optional=true}
 socket2 = {version="0.6",optional=true}
+subtle={version="2",optional=true}
+zeroize={version="1",optional=true}
 
 [target.'cfg(all(unix, not(target_os = "wasi")))'.dependencies]
 libc = {version="0.2",optional=true}

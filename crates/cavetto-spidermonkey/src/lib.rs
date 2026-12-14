@@ -1,6 +1,8 @@
 //! Headless Cavetto execution for trusted, bundled applications.
 //! A process owns one Core. Each live generation owns a SpiderMonkey worker.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_crypto;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_files;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_host;

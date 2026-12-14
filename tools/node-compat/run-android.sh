@@ -21,3 +21,8 @@ server="$(cat results/node-compat/android-server-exe.txt)"
 adb push "$server" /data/local/tmp/cavetto-node-server
 adb shell chmod 755 /data/local/tmp/cavetto-node-server
 adb shell 'TMPDIR=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/cavetto-node-server --nocapture' | tee results/node-compat/android-server-test.log
+
+crypto="$(cat results/node-compat/android-crypto-exe.txt)"
+adb push "$crypto" /data/local/tmp/cavetto-node-crypto
+adb shell chmod 755 /data/local/tmp/cavetto-node-crypto
+adb shell 'TMPDIR=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/cavetto-node-crypto --nocapture' | tee results/node-compat/android-crypto-test.log

@@ -423,4 +423,7 @@ python3 tools/docs_catalog.py --check
 R5 HTTP/1.1 入站由 Hyper + Tokio 解析和管理，JS 适配 Node 接口和 npm 框架；TLS 身份、精确回环监听权限、限额与撤销由 Rust 宿主决定。HTTP→WebSocket 使用同一物理连接资源凭证（SocketLease），待处理 JS 请求仅持弱引用；入站和出站共享原子限额，监听 backlog 不等于活动连接权限。真实 HTTP/HTTPS/WS/WSS 运行与原生资源撤销由跨端测试验证。Web 仅验证纯模块及宿主边界，尚未接入网络网关；生产 GUI 调度集成仍待验证。
 
 
+R6：Crypto 的增量状态、随机数、密钥与有界密码计算进入 generation 所有的 Rust provider；同步 TypedArray 借用仅发生在 SpiderMonkey no-GC 区域，异步任务持一次 owned copy，结果沿用 External ArrayBuffer。AsyncLocalStorage 通过 mozjs JobQueue 宿主数据与微任务调度保留原生 await 上下文，生命周期由 GC 跟踪和 generation 关闭管理，不将上下文视为能力授权。TLS 可显式选择 rustls AWS-LC provider（ring 仍为默认兼容路径）；证书校验和权限边界不变。Web 的宿主 Crypto/ALS 路径与完整 async_hooks 生命周期尚未实现。详见 [R6 实现范围](../tools/node-compat/README.md#r6-cryptography-and-native-async-context)。
+
+
 R4：Node 文件能力在同一 App 私有目录与 Capability Engine 下增加 generation 所有的虚拟描述符；文件资源的授权登记和撤销回调统一由现有权限引擎负责，原生清理在有界独立任务中执行而不在授权锁内做 OS I/O。文件流按块调度，不再读取整个文件；读取输出继续使用 External ArrayBuffer，公开 Read API 按 Node 语义填充调用者缓冲区。流式压缩的便携实现增加固定版本校验和输出/单次计算上限，以支持可控取消；Node 官方测试参考进程隔离于 Cavetto ESM 配置。HTTP Server、完整 DNS 查询与 Web 宿主 I/O 仍待接入。
