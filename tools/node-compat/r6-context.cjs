@@ -3,6 +3,7 @@ const core=typeof cavettoEmit==='function';
 if(core)cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
 const status=v=>{if(core)cavettoEmit(JSON.stringify([['text',2,JSON.stringify(v)]]));else{console.log(JSON.stringify(v));if(v.status!=='PASS')process.exitCode=1}};
 async function main(){
+ assert.strictEqual(require('async_hooks').scope,undefined);assert.strictEqual(require('async_hooks').snapshot,undefined);
  const als=new AsyncLocalStorage(),other=new AsyncLocalStorage(),trace=new AsyncLocalStorageContextManager().enable();
  const key=api.createContextKey('r6'),n=1000;
  let resolve;const pending=new Promise(r=>resolve=r);

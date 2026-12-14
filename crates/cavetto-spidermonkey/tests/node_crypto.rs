@@ -16,7 +16,8 @@ fn crypto_and_async_context_real_npm_and_lifetime() -> Result<(), String> {
         &mut core,
         include_str!("../../../tools/node-compat/dist/r6-context.js"),
         false,
-    )
+    )?;
+    close_queued_crypto(&mut core)
 }
 fn run(core: &mut Core, source: &str, crypto: bool) -> Result<(), String> {
     let manifest = serde_json::json!({"artifact_id":"node-r6-crypto","artifact_digest":format!("{:x}",Sha256::digest(source.as_bytes()))});
@@ -83,5 +84,50 @@ fn run(core: &mut Core, source: &str, crypto: bool) -> Result<(), String> {
     assert_eq!(m["external_capacity"], 0);
     assert_eq!(m["active_crypto_states"], 0);
     assert_eq!(m["active_crypto_keys"], 0);
+    Ok(())
+}
+
+const APP: &str = r#"
+const crypto=globalThis.__cavettoNodeModules.crypto;
+const hash=crypto.createHash('sha256').update('retained');globalThis.retained=hash;
+for(let i=0;i<1000;i++)crypto.pbkdf2('key','salt',200000,32,'sha256',()=>{});
+cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','READY_CANCEL'],['insert',1,2,null]]));
+"#;
+fn close_queued_crypto(core: &mut Core) -> Result<(), String> {
+    let m = serde_json::json!({"artifact_id":"r6-cancel","artifact_digest":format!("{:x}",Sha256::digest(APP.as_bytes()))});
+    let t = core.activate_node_compat(
+        Bundle::from_trusted_manifest(&m.to_string(), APP.into())?,
+        NodeConfig {
+            bootstrap: BOOT.into(),
+            endpoint: None,
+            ca_pem: String::new(),
+            env: BTreeMap::new(),
+            app_files: false,
+            dns_hosts: vec![],
+            listen: None,
+            server_identity: None,
+        },
+    )?;
+    let o = core.node_observer(t)?;
+    let before = o.snapshot();
+    println!("before_cancel={before}");
+    assert!(before["active_tasks"].as_u64().unwrap() > 0);
+    assert_eq!(before["active_crypto_states"], 1);
+    let start = Instant::now();
+    core.close(t)?;
+    while o.snapshot()["active_tasks"] != 0 {
+        if start.elapsed() > Duration::from_secs(10) {
+            return Err(format!("queued crypto not reclaimed: {}", o.snapshot()));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after = o.snapshot();
+    println!(
+        "cancel_elapsed_ms={} after_cancel={after}",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    assert_eq!(after["active_crypto_states"], 0);
+    assert_eq!(after["active_crypto_keys"], 0);
+    assert_eq!(after["external_capacity"], 0);
     Ok(())
 }

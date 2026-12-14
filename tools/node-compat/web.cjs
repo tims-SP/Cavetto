@@ -3,7 +3,7 @@ const abort=require('abort-controller');globalThis.AbortController=abort.AbortCo
 const {EventEmitter}=require('events'),{Readable,Writable,Transform}=require('stream'),{pipeline}=require('stream/promises');
 const zlib=require('./zlib.cjs');
 const globals=require('./host-globals.cjs');globals.installEncoding();const crypto=require('./crypto.cjs');globals.installCrypto(crypto);
-const {AsyncLocalStorage}=require('./async-context.cjs'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
+const {AsyncLocalStorage}=require('./async-hooks.cjs'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
 const check=(v,m)=>{if(!v)throw Error(m)};
 (async()=>{const start=Date.now();let seen=0;let ee=new EventEmitter();ee.once('x',()=>seen++);ee.emit('x');ee.emit('x');check(seen===1,'events');
  const a=new ArrayBuffer(8),v=Buffer.from(a);v[1]=99;check(new Uint8Array(a)[1]===99,'Buffer alias');
@@ -24,6 +24,7 @@ const check=(v,m)=>{if(!v)throw Error(m)};
  const jwe=await new jose.CompactEncrypt(Buffer.from('wasi payload')).setProtectedHeader({alg:'dir',enc:'A256GCM'}).encrypt(secret);check(Buffer.from((await jose.compactDecrypt(jwe,secret)).plaintext).toString()==='wasi payload','JOSE AES-GCM');
  let bad=jwe.split('.');bad[4]=(bad[4][0]==='A'?'B':'A')+bad[4].slice(1);let rejected=false;try{await jose.compactDecrypt(bad.join('.'),secret)}catch{rejected=true}check(rejected,'authentication failure');
  const crypto_ms=Date.now()-cryptoStart,contextStart=Date.now();
+ check(require('./async-hooks.cjs').scope===undefined&&require('./async-hooks.cjs').snapshot===undefined,'private context snapshots');
  const als=new AsyncLocalStorage(),mgr=new AsyncLocalStorageContextManager().enable(),contextKey=otel.createContextKey('web-r6');
  let release;const pending=new Promise(r=>release=r);
  const stores=Array.from({length:1000},(_,i)=>als.run(i,()=>mgr.with(otel.ROOT_CONTEXT.setValue(contextKey,i),async()=>{await pending;await Promise.resolve();await {then(r){r()}};check(als.getStore()===i&&mgr.active().getValue(contextKey)===i,'WASI ALS isolation');return i})));
