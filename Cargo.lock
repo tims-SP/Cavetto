@@ -901,12 +901,14 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "cavetto-gpui-host-renderer",
- "cavetto-hermes-bridge",
  "cavetto-scene-mutation",
+ "cavetto-spidermonkey",
  "gpui",
  "parking_lot",
  "serde",
  "serde_json",
+ "sha2",
+ "uuid",
 ]
 
 [[package]]
@@ -1018,15 +1020,11 @@ dependencies = [
  "cavetto-evidence-store",
  "cavetto-foundation-host",
  "cavetto-gpui-host-renderer",
- "cavetto-hermes-bridge",
  "cavetto-install",
  "cavetto-motion",
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
  "clap",
- "gpui",
- "gpui_ios",
- "gpui_platform",
  "parking_lot",
  "serde",
  "serde_json",
@@ -1041,9 +1039,8 @@ version = "0.1.0"
 dependencies = [
  "android-activity",
  "cavetto-dev-host",
- "cavetto-gpui-android-backend",
- "gpui",
- "gpui_platform",
+ "cavetto-gpui-host-renderer",
+ "cavetto-scene-mutation",
  "log",
  "serde_json",
 ]
@@ -1150,16 +1147,20 @@ dependencies = [
 name = "cavetto-gpui-host-renderer"
 version = "0.1.0"
 dependencies = [
+ "android-activity",
  "anyhow",
+ "async-channel",
  "base64 0.22.1",
  "cavetto-core",
  "cavetto-dev-runtime",
  "cavetto-foundation",
+ "cavetto-gpui-android-backend",
  "cavetto-motion",
  "cavetto-platform-core",
  "cavetto-scene-mutation",
  "gpui",
  "gpui_apple",
+ "gpui_ios",
  "gpui_platform",
  "gpui_wgpu",
  "gpui_windows",
@@ -1186,28 +1187,6 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "web-sys",
-]
-
-[[package]]
-name = "cavetto-hermes-bridge"
-version = "0.1.0"
-dependencies = [
- "cavetto-hermes-sys",
- "cavetto-scene-mutation",
- "cc",
- "serde_json",
-]
-
-[[package]]
-name = "cavetto-hermes-sys"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "hex",
- "serde",
- "serde_json",
- "sha2",
- "tar",
 ]
 
 [[package]]
@@ -1241,9 +1220,12 @@ dependencies = [
 name = "cavetto-scene-mutation"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "cavetto-motion",
+ "parking_lot",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]

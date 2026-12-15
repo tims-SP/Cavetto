@@ -2,9 +2,9 @@
 
 本文是 Cavetto 的统一、持续维护的架构介绍，不是第二份架构契约。Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量、可组合、可演进应用环境；运行时、GUI 库及平台服务是可替换的实现手段。架构方向见 [AGENTS.md](../AGENTS.md)，职责与行为以所属领域的有效契约为准。
 
-本轮架构核对基线：[`b93fc8a`](https://github.com/tims-SP/Cavetto/commit/b93fc8a5c08fe661048ceb2587380683216c25c7)（#51 合并点）。以下区分默认开发路径、保留的分发基线、已接受方向和研究方案；具体实现与验收状态以[产品目录](product/catalog.json)和对应版本的证据为准。
+本轮架构核对基线：PR #55 `feat/core-architecture-convergence`（收敛 [#44](https://github.com/tims-SP/Cavetto/pull/44)、[#45](https://github.com/tims-SP/Cavetto/pull/45)、[#48](https://github.com/tims-SP/Cavetto/pull/48) 与 SM7，取代 [#51](https://github.com/tims-SP/Cavetto/commit/b93fc8a5c08fe661048ceb2587380683216c25c7) 过渡基线）。以下区分现行实现、已接受方向和研究方案；现行运行时已全量收敛至 SpiderMonkey（Native + Web WASI Worker），现行代码与 CI 已移除 Hermes；历史 Hermes 评测数据与文档仅作存档保留。具体实现与验收状态以[产品目录](product/catalog.json)和对应版本的证据为准。
 
-用 `npm run dev` 启动 [SpiderMonkey 开发版](CORE_VERIFICATION.zh-CN.md)，可操作 Reader、Board 和 Files。Linux 上的 [Desktop](../apps/desktop/src/main.rs) 和 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 通过 [Core](../crates/cavetto-core/README.md) 组合可信 Rust 应用。原有分发基线保留 Hermes，切换条件见[迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。原始 [09101cb 快照](ARCHITECTURE_PR_REVIEW.zh-CN.md) 保留当时的 PR 状态。
+用 `npm run dev` 启动 [SpiderMonkey 开发版](CORE_VERIFICATION.zh-CN.md)，可操作 Reader、Board 和 Files。Linux 上的 [Desktop](../apps/desktop/src/main.rs) 和 [Reading desk](product/features/FTR-ECO-001-reading-desk.md) 通过 [Core](../crates/cavetto-core/README.md) 组合可信 Rust 应用。迁移收敛条件与门禁见[迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)；原始 [09101cb 快照](ARCHITECTURE_PR_REVIEW.zh-CN.md) 保留历史 PR 状态。
 
 **本地验证入口**　[桌面操作和恢复](product/features/FTR-ECO-002-desktop-workspace.md) · [主页组件授权](../apps/desktop/HOME.md) · [IR01–IR20](RESPONSIVENESS_IMPLEMENTATION.md) · [单面板与 20 面板](../benchmarks/panel-cost/README.md) · [裁剪和合成](../benchmarks/surface-effects/README.md) · [B4 与 T5.6](../benchmarks/results/motion-host/README.md)。这些记录来自 Linux 软件渲染环境，T4 保持空值。
 
@@ -78,7 +78,7 @@ sequenceDiagram
   end
 ```
 
-- **线程边界**见 [RootHostView 与 LiveBridge](../crates/cavetto-dev-host/src/lib.rs)、[SpiderMonkey Host](../crates/cavetto-dev-host/src/sm_host.rs) 和 [原生实例](../crates/cavetto-spidermonkey/src/native.rs)。Host 检查代次后经 Core 或 Workspace 分发；[引擎执行循环](../crates/cavetto-spidermonkey/src/spidermonkey.rs) 调用 `__cavettoDispatchEvent`、运行 Promise jobs 与 `__cavettoCheckpoint`。监听器闭包留在 JS。Foundation 的多应用协调见第 08 节。保留的 Hermes 路径通过 [JSI 分发](../crates/cavetto-hermes-bridge/src/hermes_shim.cc) 与 `__cavettoTick` 执行。
+- **线程边界**见 [RootHostView 与 LiveBridge](../crates/cavetto-dev-host/src/lib.rs)、[SpiderMonkey Host](../crates/cavetto-dev-host/src/sm_host.rs) 和 [原生实例](../crates/cavetto-spidermonkey/src/native.rs)。Host 检查代次后经 Core 或 Workspace 分发；[引擎执行循环](../crates/cavetto-spidermonkey/src/spidermonkey.rs) 调用 `__cavettoDispatchEvent`、运行 Promise jobs 与 `__cavettoCheckpoint`。监听器闭包留在 JS。Foundation 的多应用协调见第 08 节（Hermes 路径已在 SM7 移除）。
 - **事务边界**见 [flush 与 dispatchHostEvent](../shared/scene.js)、[SpiderMonkey 执行循环](../crates/cavetto-spidermonkey/src/spidermonkey.rs) 和 [Scene::apply_mutations](../crates/cavetto-scene-mutation/src/lib.rs)。一次提交只覆盖当前批次。批次失败时保留原 Scene，已发生的 JS 业务副作用不会自动回滚。
 - **取证边界**要区分已分发、已提交和已绘制。需要几何或截图时核对 generation、revision 和帧标识。直接调用 JS 监听器无法验证窗口命中、焦点或 IME。参见 [Host 契约](FRAMEWORK_HOST_CONTRACT.md)。
 
@@ -116,11 +116,6 @@ flowchart TB
   Build["JSX → JS Bundle"]
   Build --> NativeVM["原生 · JS 工作线程<br/>SpiderMonkey"]
   Build --> WebWorker["Web · 应用 Worker<br/>SpiderMonkey WASI"]
-  Build --> HBC["Hermes 分发基线<br/>hermesc → HBC"]
-  HBC --> NativeHermes["原生 · Hermes + JSI"]
-  HBC --> WebHermes["Web · Hermes WASM"]
-  NativeHermes --> NativeScene
-  WebHermes --> WebScene
   NativeVM -->|进程内回调| NativeScene["Rust Scene 提交<br/>SharedHostState"]
   WebWorker -->|批次消息| WebScene["浏览器主线程 · Rust WASM<br/>cavetto_web_commit_batch"]
   NativeScene --> RootHostView["RootHostView<br/>render_scene_tree"]
@@ -131,14 +126,14 @@ flowchart TB
   WebHost --> Browser["Web<br/>gpui_web"]
   classDef native fill:#e1eee5,stroke:#5f826a,color:#193727
   classDef web fill:#e2ebf5,stroke:#607e9d,color:#192f48
-  class NativeVM,NativeHermes,NativeScene,RootHostView,Desktop,iOS,Android native
-  class WebWorker,WebHermes,WebScene,WebHost,Browser web
+  class NativeVM,NativeScene,RootHostView,Desktop,iOS,Android native
+  class WebWorker,WebScene,WebHost,Browser web
 ```
 
 - **开发版**使用 [Babel 与 esbuild](../tools/build.mjs) 生成源码包。原生由 [SpiderMonkey 宿主](../crates/cavetto-dev-host/src/sm_host.rs) 加载，Web 由[应用协调器](../platforms/web/cavetto-foundation.js) 分别管理四个 [Worker](../platforms/web/cavetto-spidermonkey-worker.js)。
-- **Hermes 分发基线**使用 [HBC 编译器](../crates/cavetto-hermes-bridge/src/bin/compile-hbc.rs) 和[引擎矩阵](../tools/matrix_spec.json)。原生 Full Hermes 默认使用项目托管的归档和分目标校验值。旧 `release_tag` 用于缓存。Windows ARM64 和 Android armeabi-v7a 仍缺已验证的 Full Hermes 目标。
+- **工具链分发基线**使用[引擎矩阵](../tools/matrix_spec.json)与[移动包构建器](../tools/build_mobile_bundles.py)。SpiderMonkey 原生与 WASI 构件由平台构建准备流水线校验后使用；Windows ARM64 与 Android armeabi-v7a 仍标记为 unsupported（Hermes/HBC 已在 SM7 退役）。
 - **原生**的 [Android](../crates/cavetto-dev-host-android/src/lib.rs) 和 [iOS](../crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs) 复用开发宿主。[Android 后端](../crates/cavetto-gpui-android-backend/) 适配平台，通用语义留在 [共享渲染器](../crates/cavetto-gpui-host-renderer/src/renderer.rs)。
-- **Web** 的 [SpiderMonkey 协调器](../platforms/web/cavetto-spidermonkey.js) 或 [Hermes Worker](../platforms/web/cavetto-hermes-worker.js) 与[浏览器桥](../platforms/web/cavetto-web-runtime.js)交换批次和事件。[Web Host](../crates/cavetto-gpui-web-host/src/lib.rs) 执行提交及绘制。开发调试另经 [WebProxyHostDriver](../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs)，它不承担浏览器绘制。
+- **Web** 的 [SpiderMonkey 协调器](../platforms/web/cavetto-spidermonkey.js) 与[浏览器桥](../platforms/web/cavetto-web-runtime.js)通过 WASI Worker 交换批次和事件（构建启用 `devtools` feature 时受控开放干预/求值与 inspector 增量）。[Web Host](../crates/cavetto-gpui-web-host/src/lib.rs) 执行提交及绘制。开发调试另经 [WebProxyHostDriver](../crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs)，它不承担浏览器绘制。
 
 ## 04 平台能力与授权
 
@@ -215,11 +210,11 @@ flowchart TB
 
 - **界面变更**需区分 [协议测试](../tools/test-protocol.mjs)、[离屏 Golden](../crates/cavetto-gpui-host-renderer/tests/visual_golden.rs) 和 [目标端 E2E](../tools/e2e/)。若改的是命中或焦点，补实际窗口输入和同帧断言。基准回调不能替代这条路径。
 - **性能结论**按 [验收标准](ACCEPTANCE.md) 解释基准阶段。T0 为桥入口，T1 为 Scene 提交，T2/T3 为 Render 进入和完成。开发宿主的事件耗时有不同起点。标准矩阵未测的 GPU Present 与端到端显示延迟保留 `null`。
-- **平台支持**：[#51 六端开发验收](CORE_ACTIONS.zh-CN.md) 在提交 `25a4d04` 上覆盖 Windows、Linux、macOS、Android 模拟器、iOS 模拟器及 Web（Chromium、Firefox、WebKit），共 772 次 CLI 输入与 209 张画面；这是 Foundation 开发版的版本限定证据，不代表正式分发、物理呈现或全部能力通过。旧 Hermes 标准矩阵仍独立保留。另需核对 [DOM-PLT](product/domains/platform-benchmark.md)、[运行工作流](../.github/workflows/cavetto-cross-platform-runtime.yml)、[性能工作流](../.github/workflows/cavetto-performance-suite.yml) 与 [包检查器](../tools/verify_package.py)。[标准基线](../benchmarks/results/standard-baseline.json) 记录的是 `c87e8fc`，不能替后续提交背书。
+- **平台支持**：PR #55（`feat/core-architecture-convergence`）在提交主干收敛后同步覆盖 Linux、Windows、macOS、Android 模拟器、iOS 模拟器及 Chrome Web；[#51 六端开发验收](CORE_ACTIONS.zh-CN.md) 记录了此前提交 `25a4d04` 上的 772 次 CLI 输入与 209 张画面。真机 iOS / Android、独立正式 Safari 及物理显示延迟仍属未直接实测范围，旧 Hermes 历史证据继续在存档目录中独立保留。另需核对 [DOM-PLT](product/domains/platform-benchmark.md)、[运行工作流](../.github/workflows/cavetto-cross-platform-runtime.yml)、[性能工作流](../.github/workflows/cavetto-performance-suite.yml) 与 [包检查器](../tools/verify_package.py)。[标准基线](../benchmarks/results/standard-baseline.json) 记录的是历史提交 `c87e8fc`，不能替后续提交背书。
 
 ## 07 Core 与架构替换边界
 
-**职责与实际入口。** 下图沿用 [PR #48](https://github.com/tims-SP/Cavetto/pull/48) 的六项职责。[Core](../crates/cavetto-core/src/lib.rs) 已接入可信应用的安装、激活、授权、资源租约、任务和呈现。该图为逻辑职责关系，不要求六个 crate 或每次调用穿过全部层级。可信 Rust 应用与 SpiderMonkey Foundation 是不同实现入口；通用 SDK、动态提供方及跨设备运行仍有设计工作。
+**职责与实际入口。** 下图沿用 [PR #48](https://github.com/tims-SP/Cavetto/pull/48) 并在 PR #55 收敛落实六项职责。[Core](../crates/cavetto-core/src/lib.rs) 已接入可信应用的安装、激活、授权、资源租约、任务和呈现；#44（[UI 后端边界](UI_BACKEND_ARCHITECTURE.md)）与 #45（[Shell](../apps/desktop/src/main.rs)）已合入同一主线。该图为逻辑职责关系，不要求六个 crate 或每次调用穿过全部层级。通用第三方 SDK、动态提供方及跨设备运行仍有后续演进工作。
 
 ```mermaid
 flowchart TB
@@ -246,17 +241,17 @@ flowchart TB
   class Execution,Services,UIHost host
 ```
 
-- [UI 后端设计](UI_BACKEND_ARCHITECTURE.md)（[#44](https://github.com/tims-SP/Cavetto/pull/44)）保留已接受的长期替换边界，当前仅使用 GPUI；不因此引入第二个后端、强制转换或重复布局。[Host 契约](FRAMEWORK_HOST_CONTRACT.md) 已获接受，能力的实现状态仍按功能记录。
-- [#45 Shell](https://github.com/tims-SP/Cavetto/pull/45) 讨论用户可替换的首页。Desktop 支持侧栏、标签页和固定暂存板。它在下一帧回调检查视口尺寸和已加载的应用，再持久化选择。重启时可用 `--recover` 清除选择。Reading desk 支持并排与纵向布局。通用首页发布、可配置组件、真实输入探测和进程外自动恢复仍需单独验证。
+- [UI 后端设计](UI_BACKEND_ARCHITECTURE.md)（[#44](https://github.com/tims-SP/Cavetto/pull/44)）确立已接受的长期替换边界，当前仅使用 GPUI；不因此引入第二个后端、强制转换或重复布局。[Host 契约](FRAMEWORK_HOST_CONTRACT.md) 已获接受，能力的实现状态仍按功能记录。
+- [#45 Shell](https://github.com/tims-SP/Cavetto/pull/45) 引入用户可替换首页。Desktop 支持侧栏、标签页和固定暂存板，在下一帧回调检查视口尺寸和已加载的应用后持久化选择，重启可用 `--recover` 清除。Reading desk 支持并排与纵向布局。通用首页发布、可配置组件及进程外自动恢复仍需单独演进验证。
 - [包导入](../crates/cavetto-core/src/package.rs) 通过独立 SHA-256 或受信发布者的 Ed25519 签名校验包，再核对版本和依赖。安装和启动按阶段检查必需依赖，按需调用再解析具体提供方。匹配契约后仍需授权。[安装记录](../crates/cavetto-core/src/install.rs) 保留前一版本，更新首次激活失败或进程中断时恢复兼容选择。[数据迁移](../crates/cavetto-core/src/migration.rs) 仅支持停机转换有界的应用私有文件。外部操作和用户文件不会因此回滚。
 
 ### 引擎迁移的验证顺序
 
-[#46](https://github.com/tims-SP/Cavetto/pull/46) 已确定 [SpiderMonkey 迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)。[引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md) 验证了独立宿主中的部分执行与调试路径。[#50](https://github.com/tims-SP/Cavetto/pull/50) 的 [Linux CLI 验收](DEVTOOLS_CLI_ERGONOMICS_LOG.md#spidermonkey-and-linux-cli-acceptance) 使用 SpiderMonkey 128 无窗口目标，覆盖源码更新和目标身份检查。[Foundation 开发版](CORE_VERIFICATION.zh-CN.md) 使用 SpiderMonkey 153 实测 GPUI 输入、渲染、动画和文章保存。[#51 六端集成](CORE_ACTIONS.zh-CN.md) 已覆盖三桌面、两移动模拟器及三个浏览器。真机 iOS 与 Android、正式 Safari、相同负载的 Hermes 对照、Stencil 缓存及实际应用暂停调试仍需对应证据。默认开发引擎已切换，正式分发替换仍以 SM7 为准。
+[#46](https://github.com/tims-SP/Cavetto/pull/46) 确定 [SpiderMonkey 迁移计划](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)，经 [#50](https://github.com/tims-SP/Cavetto/pull/50)、[#51](CORE_ACTIONS.zh-CN.md) 与 PR #55 完成 SM7 收敛：现行工作区已全量切换为 SpiderMonkey（Native 线程模型 + Web WASI Worker），并移除了现行 `cavetto-hermes-*` crate、`hermesc`/HBC 构建脚本与 Hermes CI 路径；历史 `benchmarks/results/` 与归档文档仍保留作对照。真机 iOS / Android 及独立 Safari 仍未实测。
 
 ```mermaid
 flowchart TD
-  Base["SM0 固定引擎版本、工具链和对照基线"] --> Devices["SM1 验证原生嵌入、iOS 无 JIT 真机、Web Worker 与 Android"]
+  Base["SM0 固定引擎版本、工具链和对照基线"] --> Devices["SM1 验证原生嵌入、iOS 无 JIT 架构、Web Worker 与 Android"]
   Devices --> Costs["SM2 同负载比较性能、内存与包体"]
   Costs --> Feasible{"关键目标可行且成本可接受？"}
   Feasible -->|证据不足| Hold["保留现行路径，记录具体阻塞点"]
@@ -266,7 +261,7 @@ flowchart TD
   Debug --> Integrate["SM6 接回 Solid、事件、Scene、Motion 与开发工具"]
   Integrate --> Gate{"SM7 同一提交的六端制品与真实运行通过？"}
   Gate -->|否| Hold
-  Gate -->|是| Replace["切换现行引擎，移除退役路径，保留原始证据"]
+  Gate -->|SM7 已合入 PR #55| Replace["已切换至 SpiderMonkey 并移除 Hermes 现行路径（保留历史证据）"]
 ```
 
 执行引擎拥有 VM 对象、编译格式、作业与调试机制。Rust Host 继续负责能力、平台语义和实际 UI。切换引擎无需同时引入第二个 UI 后端。评审时把「选用哪种引擎」和「哪些目标已通过切换条件」分别记录。
@@ -409,7 +404,7 @@ python3 tools/docs_catalog.py --check
 | [#31](https://github.com/tims-SP/Cavetto/pull/31) · [#32](https://github.com/tims-SP/Cavetto/pull/32) · [#33](https://github.com/tims-SP/Cavetto/pull/33) · [#35](https://github.com/tims-SP/Cavetto/pull/35) | 前两项关闭说明指向 #33。#35 保存该轮标准基线。开发工具和性能数据需按提交对应。 |
 | [#40](https://github.com/tims-SP/Cavetto/pull/40) · [#43](https://github.com/tims-SP/Cavetto/pull/43) | 原生预构建已切到项目自托管发布，Android 对齐 NDK。旧 Ibex 说明不能用作当前构建参数。 |
 
-**核对历史快照时**，[评审记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) 描述的是 #44–48 当时的分支状态。#46 的引擎决策、#47 的研究以及 #51 的六端开发版已进入主干；#48 的总体设计仍为工作基线，未因交付首个切片而整体冻结。文档合并与产品验收分别记录，原评审中的待办需结合当前代码重新判断。
+**核对历史快照时**，[评审记录](ARCHITECTURE_PR_REVIEW.zh-CN.md) 描述的是 #44–48 当时的历史分支状态。#46 的引擎决策、#47 的研究、#51 的六端开发版以及 #44 / #45 / #48 / SM7 的核心收敛工作已由 PR #55 合入主干；原评审中的未决项仅作为历史背景参考，需以当前源码、契约与最新 CI 证据为准。
 
 **维护图源**时直接编辑正文中的 Mermaid。变更时只复核受影响的入口和消费者，更新基线与对应连线，预览图形并运行 `python3 tools/docs_catalog.py --check`。目录检查只证明元数据及链接符合规则，架构语义需核对源码、有效契约和证据。保留实现、已接受方向与候选研究的边界，删除失效的当前描述，而非维护第二份架构总览。保留 [历史证据](../benchmarks/results/README.md) 的原始上下文。
 

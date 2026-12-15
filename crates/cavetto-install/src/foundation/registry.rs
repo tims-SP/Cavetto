@@ -347,6 +347,16 @@ impl Session {
         ROLES.iter().map(|role| self.source(role)).collect()
     }
 
+    pub fn skin(&self, role: &str) -> Result<Option<(&str, String)>> {
+        let Some(app) = self.package.skins.iter().find(|app| app.role == role) else {
+            return Ok(None);
+        };
+        let manifest = json!({"artifact_id":format!("{}:release",app.role),
+            "installation":format!("{}:{}:{}", self.id(), self.registry.state.grant_epoch, app.role),
+            "artifact_digest":app.sha256,"build_profile":"release","version":self.version()});
+        Ok(Some((&app.source, manifest.to_string())))
+    }
+
     pub fn needs_confirmation(&self) -> bool {
         self.registry.state.trial.is_some() && self.confirmation.get().is_none()
     }

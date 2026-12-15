@@ -2,7 +2,7 @@
 //! Only complete turns are forwarded to the GPUI Host, in commit order.
 #[cfg(target_os = "wasi")]
 fn main() -> Result<(), String> {
-    use cavetto_spidermonkey::{run_worker, Bundle};
+    use cavetto_spidermonkey::Bundle;
     use std::io::{self, BufRead, Write};
     #[derive(serde::Deserialize)]
     struct Boot {
@@ -17,21 +17,52 @@ fn main() -> Result<(), String> {
     let boot: Boot = serde_json::from_str(&line).map_err(|e| e.to_string())?;
     let bundle = Bundle::from_trusted_manifest(&boot.manifest, boot.source)?;
     drop(line);
-    run_worker(bundle, |engine, scene, batches, reply| {
-        println!(
-            "{}",
-            serde_json::json!({
-                "engine": engine, "revision": scene.revision(), "nodes": scene.node_count(), "batches": batches, "reply":reply
-            })
-        );
-        io::stdout().flush().map_err(|e| e.to_string())?;
+    let read_next = |lines: &mut io::Lines<io::StdinLock<'_>>| {
         let Some(next) = lines.next() else {
             return Ok(None);
         };
         serde_json::from_str(&next.map_err(|e| e.to_string())?)
             .map(Some)
             .map_err(|e| e.to_string())
-    })
+    };
+    #[cfg(feature = "devtools")]
+    {
+        cavetto_spidermonkey::run_dev_worker(bundle, |engine, scene, batches, inspector, reply| {
+            let mut msg = serde_json::json!({
+                "engine": engine,
+                "revision": scene.revision(),
+                "nodes": scene.node_count(),
+                "batches": batches,
+            });
+            match reply {
+                Ok(text) => msg["reply"] = serde_json::json!(text),
+                Err(err) => msg["dev_error"] = serde_json::json!(err),
+            }
+            if !inspector.is_empty() {
+                msg["inspector"] = serde_json::json!(inspector);
+            }
+            println!("{msg}");
+            io::stdout().flush().map_err(|e| e.to_string())?;
+            read_next(&mut lines)
+        })
+    }
+    #[cfg(not(feature = "devtools"))]
+    {
+        cavetto_spidermonkey::run_worker(bundle, |engine, scene, batches, reply| {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "engine": engine,
+                    "revision": scene.revision(),
+                    "nodes": scene.node_count(),
+                    "batches": batches,
+                    "reply": reply,
+                })
+            );
+            io::stdout().flush().map_err(|e| e.to_string())?;
+            read_next(&mut lines)
+        })
+    }
 }
 
 #[cfg(not(target_os = "wasi"))]

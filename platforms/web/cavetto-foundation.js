@@ -247,9 +247,18 @@ export async function foundation(boot, open, wake) {
     vms.forEach(vm => vm.close());
     library.close?.();
   };
-  let rail = false;
-  try { rail = (await library.read("skin.json", {})).rail === true; }
+  let skin = "columns";
+  const VALID_SKINS = new Set(["columns", "rows", "deck"]);
+  try {
+    const savedShell = await library.read("shell.json", null);
+    if (savedShell && typeof savedShell === "object" && !Array.isArray(savedShell) &&
+        VALID_SKINS.has(savedShell.skin) &&
+        (savedShell.app === undefined || typeof savedShell.app === "string")) {
+      skin = savedShell.skin;
+    }
+  }
   catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  let rail = skin === "rows";
   let board = await library.read("board.json", []);
   if (!Array.isArray(board) || !board.every(value => typeof value === "string")) {
     throw Error("Invalid board data");
@@ -258,6 +267,12 @@ export async function foundation(boot, open, wake) {
   let active = 1, picker = null, revision = 0;
   let status = receipt?.status === "recovered" ? "Recovered file. Check Files." :
     receipt?.status === "unknown" ? "Save result unknown. Check Files." : "Ready";
+  let shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
+
+  function companionFor(primary) {
+    if (skin !== "deck") return null;
+    return primary === 1 ? 2 : primary === 2 ? 3 : 2;
+  }
 
   function collect(index, result) {
     changes[index].push(...result.batches);
@@ -269,6 +284,54 @@ export async function foundation(boot, open, wake) {
     return collect(index, await vms[index].dispatch({message}));
   }
   const state = (index, value) => message(index, {type:"state", value});
+  async function loadShellBundle(skinId) {
+    const targetApp = skinId === "deck" ? "shell-deck" : "shell";
+    if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
+    const response = await fetch("/bridge/source?bundle=dist/" + targetApp + suffix, {cache:"no-store"});
+    if (!response.ok) return null;
+    const bundle = await response.json();
+    if (bundle.installation !== boot.installation) throw Error("Mixed installation");
+    if (JSON.parse(bundle.manifest).artifact_id !== targetApp + ":" + profile) {
+      throw Error("Unexpected shell skin package");
+    }
+    shellBundleCache.set(targetApp, bundle);
+    return bundle;
+  }
+  async function switchSkin(requestedSkin) {
+    const nextSkin = typeof requestedSkin === "string" && requestedSkin
+      ? requestedSkin.toLowerCase()
+      : (skin === "columns" ? "rows" : "columns");
+    const nextRail = nextSkin === "rows";
+    const wantApp = nextSkin === "deck" ? "shell-deck" : "shell";
+    const currentApp = JSON.parse(vms[0].initial.manifest || boot.manifest)?.artifact_id?.split(":")[0] || "shell";
+    let candidate = null;
+    if (wantApp !== currentApp) {
+      const bundle = await loadShellBundle(nextSkin);
+      if (bundle) {
+        candidate = await open(bundle);
+        try {
+          const aux = nextSkin === "deck" ? companionFor(active) || 2 : null;
+          await candidate.dispatch({
+            message:{type:"state", value:{rail:nextRail, skin:nextSkin, selected:["", "reader", "board", "files"][active], status}},
+          });
+        } catch (err) {
+          candidate.close();
+          throw err;
+        }
+      }
+    }
+    await library.store("shell.json", {skin:nextSkin});
+    if (candidate) {
+      const previous = vms[0];
+      vms[0] = candidate;
+      changes[0] = [];
+      collect(0, candidate.initial);
+      previous.close();
+    }
+    skin = nextSkin;
+    rail = nextRail;
+    status = "Skin · " + skin;
+  }
   function observe() {
     if (!task || task.snapshot === snapshot) return false;
     snapshot = task.snapshot;
@@ -281,38 +344,46 @@ export async function foundation(boot, open, wake) {
         receipt.status === "unknown" ? "Save result unknown. Check Files." : "Save failed";
       return true;
     }
-    return active === 3;
+    return active === 3 || companionFor(active) === 3;
+  }
+  async function providerPayload(index) {
+    if (index === 2) {
+      const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
+      return {items};
+    }
+    if (index === 3) {
+      return {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend};
+    }
+    return null;
   }
   async function publish() {
     observe();
-    let provider;
-    if (active === 2) {
-      const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
-      provider = {items};
-    } else if (active === 3) {
-      provider = {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend};
+    const aux = companionFor(active);
+    const pending = [state(0, {rail, skin, selected:["", "reader", "board", "files"][active], status})];
+    const mounted = [0, active];
+    for (const idx of (aux && aux !== active ? [active, aux] : [active])) {
+      const payload = await providerPayload(idx);
+      if (payload) pending.push(state(idx, payload));
+      if (!mounted.includes(idx)) mounted.push(idx);
     }
-    const shell = state(0, {rail, selected:["", "reader", "board", "files"][active], status});
-    if (provider) {
-      // Each dispatch owns its Worker mailbox until the reply arrives, even
-      // if a sibling failed. Never publish a partial group of Scene updates.
-      const results = await Promise.allSettled([state(active, provider), shell]);
-      const failure = results.find(result => result.status === "rejected");
-      if (failure) throw failure.reason;
-    } else await shell;
+    const results = await Promise.allSettled(pending);
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
     const surfaces = changes.map(batches => batches.splice(0));
-    return {batches:[{active, surfaces}], revision:++revision, engine:vms[0].initial.engine,
-      nodes:vms[0].nodes + vms[active].nodes - 1, instances:vms.length, storage:library.backend};
+    const mounts = [{slot:"app-surface", surface:active}];
+    if (aux && aux !== active) mounts.push({slot:"aux-surface", surface:aux});
+    const nodeTotal = mounted.reduce((acc, idx) => acc + vms[idx].nodes, 0) - mounts.length;
+    return {batches:[{active, mounts, surfaces}], revision:++revision, engine:vms[0].initial.engine,
+      nodes:nodeTotal, instances:vms.length, storage:library.backend};
   }
   function cancel() {
     picker = null;
     receipt = {status:"cancelled"};
     status = "Save cancelled";
   }
-  async function apply(owner, {action, id}) {
+  async function apply(owner, {action, id, skin: requestedSkin}) {
     if (owner === 0 && action === "switch_skin") {
-      await library.store("skin.json", {rail:!rail});
-      rail = !rail;
+      await switchSkin(requestedSkin);
     } else if (owner === 0 && ["reader","board","files"].includes(action)) {
       if (picker) cancel();
       active = ["","reader","board","files"].indexOf(action);
@@ -321,7 +392,7 @@ export async function foundation(boot, open, wake) {
       await library.store("board.json", next);
       board = next;
       status = "Added to board";
-      active = 2;
+      if (skin !== "deck") active = 2;
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
       const next = board.filter(item => item !== id);
       await library.store("board.json", next);
@@ -367,7 +438,8 @@ export async function foundation(boot, open, wake) {
   async function dispatch(events) {
     if (closed) throw Error("Retired workspace");
     const owner = Math.floor(events[0].target_node_id / NAMESPACE);
-    if (owner !== 0 && owner !== active) throw Error("Inactive surface");
+    const aux = companionFor(active);
+    if (owner !== 0 && owner !== active && owner !== aux) throw Error("Inactive surface");
     const local = events.map(event => {
       if (event.scene_revision !== revision || Math.floor(event.target_node_id / NAMESPACE) !== owner) {
         throw Error("Stale or mixed surface input");

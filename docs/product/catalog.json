@@ -169,23 +169,6 @@
       "summary": "Typed Mutation enum decoder and transactional retained Scene graph."
     },
     {
-      "id": "CMP-HERMES-SPIKE",
-      "name": "cavetto-hermes-bridge crate & C++ shim",
-      "kind": "runtime",
-      "status": "existing",
-      "owner_domain": "DOM-FRM",
-      "source_paths": [
-        "crates/cavetto-hermes-bridge/Cargo.toml",
-        "crates/cavetto-hermes-bridge/build.rs",
-        "crates/cavetto-hermes-bridge/include/cavetto_hermes_common.hpp",
-        "crates/cavetto-hermes-bridge/src/lib.rs",
-        "crates/cavetto-hermes-bridge/src/hermes_shim.cc",
-        "platforms/web/hermes-wasm/hermes_wasm_bridge.cpp",
-        "tools/bench/build_hermes_wasm.py"
-      ],
-      "summary": "Thread-affine Full Hermes VM bridge + shared C++ convergence header with Emscripten WASM bridge, JSI cavettoEmit sink, isolated EvalRuntime/EvalWorker, and HBC compiler."
-    },
-    {
       "id": "CMP-SHARED-SCENE",
       "name": "Shared JS Scene & Workload",
       "kind": "runtime",
@@ -241,16 +224,8 @@
         "crates/cavetto-bench-web/src/lib.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
         "platforms/web/bench-index.html",
-        "platforms/web/browser-bench.html",
-        "platforms/web/hermes-wasm/hermes_wasm_bridge.cpp",
-        "platforms/web/bootstrap-web.js",
-        "platforms/web/cavetto-hermes-worker.js",
-        "platforms/web/cavetto-hermes-eval-worker.js",
         "platforms/web/cavetto-web-runtime.html",
         "platforms/web/cavetto-web-runtime.js",
-        "platforms/web/index.html",
-        "platforms/web/node-hbc.cjs",
-        "platforms/web/verify-browser.py",
         "platforms/web/verify-cavetto-canvas.py",
         "platforms/web/verify-cavetto-live.py"
       ],
@@ -294,7 +269,6 @@
         "tools/build_bench.mjs",
         "tools/matrix_spec.json",
         "tools/verify_package.py",
-        "tools/collect_matrix.py",
         "tools/docs_catalog.py",
         "tools/extract_apple_present.py",
         "tools/patch_zed_macos.py",
@@ -302,21 +276,19 @@
         "tools/test-protocol.mjs",
         "tools/verify-mobile-live-image.py",
         "tools/verify-node.mjs",
-        "tools/bench/build_bench_hbc.py",
         "tools/bench/run-desktop-bench.py",
         "tools/bench/run-web-bench.py",
         "tools/bench/run-ios-bench.py",
         "tools/bench/run-android-bench.py",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-sdk-and-replay.mjs",
-        "tools/verify-hermes-scope-debugger.py",
         "tools/tests/test_uikit_parity.mjs",
         "tools/e2e/run-web-chrome-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         ".github/workflows/cavetto-performance-suite.yml",
         "tools/patch_zed_android.py",
-        "tools/build_mobile_hbc.py",
+        "tools/build_mobile_bundles.py",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
         "tools/tests/test_patch_zed_android.py",
@@ -325,12 +297,6 @@
         "tools/tests/test_collect_standard_baseline.py",
         "tools/collect_perf_baseline.py",
         "tools/tests/test_collect_perf_baseline.py",
-        "tools/bench/build_hermes_wasm.py",
-        "tools/bench/build_browser_bench.py",
-        "tools/bench/run_browser_matrix.py",
-        "tools/collect_browser_benchmark.py",
-        "tools/tests/test_collect_browser_benchmark.py",
-        ".github/workflows/cavetto-browser-extreme-bench.yml",
         "tests/ts/run-contract-and-parity.ts",
         "tests/ts/run-runtime-suite.ts",
         "tools/upstream/gpui.toml",
@@ -373,8 +339,8 @@
         "crates/cavetto-scene-mutation/src/contract.rs",
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
         "crates/cavetto-gpui-host-renderer/src/renderer.rs",
-        "crates/cavetto-hermes-bridge/src/lib.rs",
-        "crates/cavetto-hermes-bridge/src/hermes_shim.cc",
+        "crates/cavetto-spidermonkey/src/lib.rs",
+        "crates/cavetto-dev-host/src/sm_host.rs",
         "shared/scene.js"
       ],
       "summary": "Host event normalization, Target+Bubble listener propagation, owner-thread command queue, Dual JSI (JSON + binary TypedArray), and JS __cavettoDispatchEvent bridge (P2)."
@@ -582,21 +548,6 @@
         "tools/build.mjs"
       ],
       "summary": "Build-Artifact-bound Full Reload and framework-specific module update orchestration with App Generation, Code Revision, Module Revision, update receipts and safe recovery."
-    },
-    {
-      "id": "CMP-HERMES-SYS",
-      "name": "cavetto-hermes-sys crate & release workflow",
-      "kind": "crate",
-      "status": "existing",
-      "owner_domain": "DOM-FRM",
-      "source_paths": [
-        "crates/cavetto-hermes-sys/Cargo.toml",
-        "crates/cavetto-hermes-sys/build.rs",
-        "crates/cavetto-hermes-sys/src/lib.rs",
-        "crates/cavetto-hermes-sys/src/spec.rs",
-        ".github/workflows/hermes-build-release.yml"
-      ],
-      "summary": "Cavetto-owned Full Hermes VM sys crate resolving matrix_spec.json targets, verifying SHA-256 + canonical Receipts, supporting CMake source builds, and emitting platform link closures without Ibex Cargo dependencies."
     },
     {
       "id": "CMP-PLATFORM-CORE",
@@ -1296,9 +1247,9 @@
       "summary": "Full Hermes VM lifecycle, HBC execution, isolated EvalWorker, and authorized host-controlled SceneRuntime development evaluation; verify runtime/profile semantics and isolation.",
       "complexity": "complex",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": "docs/product/features/FTR-FRM-001-lean-hermes-vm-lifecycle.md",
       "phase_refs": [
@@ -1322,19 +1273,12 @@
           "FTR-FRM-002"
         ]
       },
-      "implemented_by": [
-        "CMP-HERMES-SPIKE",
-        "CMP-PLATFORM-WEB",
-        "CMP-PLATFORM-MOBILE"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-MATRIX-SPEC-V1",
         "CTR-RUNTIME-EVAL"
       ],
-      "verified_by": [
-        "crates/cavetto-hermes-bridge/tests/conformance.rs",
-        ".github/workflows/cavetto-cross-platform-runtime.yml"
-      ],
+      "verified_by": [],
       "evidence": [
         "Run 46936065076 (18/18 live cells — historical Lean VM baseline prior to Full VM eval_source alignment)",
         "benchmarks/results/live-hermes.json",
@@ -1350,9 +1294,9 @@
       "summary": "Compile JS/framework bundles from HEAD into Hermes v99 bytecode using pinned hermesc.",
       "complexity": "simple",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1371,17 +1315,11 @@
           "FTR-PLT-001"
         ]
       },
-      "implemented_by": [
-        "CMP-CI-TOOLS",
-        "CMP-HERMES-SPIKE"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-MATRIX-SPEC-V1"
       ],
-      "verified_by": [
-        "tools/verify_package.py",
-        "tools/tests/test_verify_and_collect_matrix.py"
-      ],
+      "verified_by": [],
       "evidence": [
         "Run 46936065076 (19/19 packages verified)"
       ],
@@ -1554,9 +1492,9 @@
       "summary": "Synchronous in-process JSI cavettoEmit host function (and WASM host polyfill) forwarding mutation batches from Hermes to Rust.",
       "complexity": "simple",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1577,16 +1515,11 @@
           "FTR-FRM-004"
         ]
       },
-      "implemented_by": [
-        "CMP-HERMES-SPIKE",
-        "CMP-PLATFORM-WEB"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [
-        ".github/workflows/cavetto-cross-platform-runtime.yml"
-      ],
+      "verified_by": [],
       "evidence": [
         "Run 46936065076 (live_jsi_to_gpui=true on 18/18 cells)"
       ],
@@ -1867,7 +1800,8 @@
       ],
       "verified_by": [
         "crates/cavetto-gpui-host-renderer/src/host_state.rs",
-        "crates/cavetto-hermes-bridge/src/lib.rs",
+        "crates/cavetto-dev-host/src/sm_host.rs",
+        "crates/cavetto-spidermonkey/src/native.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-cross-platform-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py",
@@ -1889,9 +1823,9 @@
       "summary": "Thread-affine command queue ensuring GPUI host events drain safely into Hermes without runtime re-entry during eval_hbc.",
       "complexity": "simple",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -1909,19 +1843,11 @@
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": [
-        "CMP-EVENT-BRIDGE",
-        "CMP-HERMES-SPIKE"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-HOST-CONTRACT-0.1"
       ],
-      "verified_by": [
-        "crates/cavetto-dev-host/src/main.rs",
-        "crates/cavetto-hermes-bridge/src/lib.rs",
-        "tools/e2e/run-xvfb-e2e.py",
-        "crates/cavetto-dev-host/tests/responsiveness.rs"
-      ],
+      "verified_by": [],
       "evidence": [
         "python3 tools/e2e/run-xvfb-e2e.py (thread-affine hermes-js-worker command queue & X11 click dispatch)"
       ],
@@ -2250,7 +2176,7 @@
         ]
       },
       "implemented_by": [
-        "CMP-HERMES-SPIKE",
+        "CMP-CAVETTO-SPIDERMONKEY",
         "CMP-AGENT-RUNTIME"
       ],
       "contracts": [
@@ -2258,8 +2184,9 @@
         "CTR-REMOTE-DEBUG"
       ],
       "verified_by": [
-        "tools/verify-hermes-scope-debugger.py",
-        "crates/cavetto-hermes-bridge/src/lib.rs",
+        "crates/cavetto-spidermonkey/tests/debugger.py",
+        "tools/test-core-debugger.sh",
+        "crates/cavetto-dev-host/src/sm_host.rs",
         "tools/e2e/run-xvfb-e2e.py",
         "tools/e2e/run-web-chrome-e2e.py"
       ],
@@ -3337,26 +3264,17 @@
         "CTR-BROWSER-BENCH-V1"
       ],
       "verified_by": [
-        "tools/collect_matrix.py",
         "platforms/native/verify-image.py",
         "platforms/native/verify-macos-image.py",
-        "platforms/web/verify-browser.py",
         "platforms/web/verify-cavetto-canvas.py",
         "platforms/web/verify-cavetto-live.py",
         "tools/tests/test_verify_and_collect_matrix.py",
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         ".github/workflows/cavetto-performance-suite.yml",
-        ".github/workflows/cavetto-browser-extreme-bench.yml",
         "tools/collect_standard_baseline.py",
         "tools/tests/test_collect_standard_baseline.py",
         "tools/collect_perf_baseline.py",
         "tools/tests/test_collect_perf_baseline.py",
-        "tools/collect_browser_benchmark.py",
-        "tools/tests/test_collect_browser_benchmark.py",
-        "tools/bench/build_hermes_wasm.py",
-        "tools/bench/build_browser_bench.py",
-        "tools/bench/run_browser_matrix.py",
-        "tools/bench/build_bench_hbc.py",
         "tools/bench/run-desktop-bench.py",
         "tools/bench/run-web-bench.py",
         "tools/bench/run-ios-bench.py",
@@ -4469,7 +4387,7 @@
         "CTR-RUNTIME-EVENT-CATALOG"
       ],
       "verified_by": [
-        "crates/cavetto-hermes-bridge/src/lib.rs",
+        "crates/cavetto-dev-host/src/sm_host.rs",
         "crates/cavetto-dev-runtime/src/lib.rs",
         "crates/cavetto-dev-runtime/src/sourcemap.rs",
         "tools/build.mjs",
@@ -4625,9 +4543,9 @@
       "summary": "Replaces external expo/ibex Cargo dependency with Cavetto-owned cavetto-hermes-sys resolving unified Full VM targets from tools/matrix_spec.json, enforcing SHA-256 and Receipt verification, supporting CMake source builds, and aligning Emscripten WASM metadata.",
       "complexity": "complex",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": null,
       "phase_refs": [
@@ -4644,19 +4562,12 @@
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": [
-        "CMP-HERMES-SYS",
-        "CMP-HERMES-SPIKE",
-        "CMP-CI-TOOLS"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-HERMES-MAINTENANCE-PLAN",
         "CTR-MATRIX-SPEC-V1"
       ],
-      "verified_by": [
-        "crates/cavetto-hermes-sys/src/lib.rs",
-        "crates/cavetto-hermes-bridge/src/lib.rs"
-      ],
+      "verified_by": [],
       "evidence": [
         "cargo test -p cavetto-hermes-sys (4/4 pass)",
         "cargo test -p cavetto-hermes-bridge (4/4 pass)"
@@ -4671,9 +4582,9 @@
       "summary": "Converges Native C++ bridge and Emscripten Web Worker runtime semantics, Host Adapters, six-platform behavioral conformance tests, and upstream Meta Hermes upgrade procedures.",
       "complexity": "complex",
       "status": {
-        "decision": "accepted",
-        "development": "implemented",
-        "verification": "verified"
+        "decision": "deprecated",
+        "development": "not_started",
+        "verification": "not_verified"
       },
       "spec_path": "docs/product/features/FTR-FRM-009-hermes-six-platform-conformance.md",
       "phase_refs": [
@@ -4691,19 +4602,11 @@
         "supersedes": [],
         "related_to": []
       },
-      "implemented_by": [
-        "CMP-HERMES-SYS",
-        "CMP-HERMES-SPIKE"
-      ],
+      "implemented_by": [],
       "contracts": [
         "CTR-HERMES-MAINTENANCE-PLAN"
       ],
-      "verified_by": [
-        "crates/cavetto-hermes-bridge/tests/conformance.rs",
-        "tools/tests/test_hermes_release_matrix.py",
-        "tools/e2e/run-web-chrome-e2e.py",
-        ".github/workflows/cavetto-cross-platform-runtime.yml"
-      ],
+      "verified_by": [],
       "evidence": [
         "cargo test -p cavetto-hermes-bridge --test conformance (5/5 pass)",
         "python3 -m unittest tools.tests.test_hermes_release_matrix",
@@ -5208,7 +5111,8 @@
         "tools/e2e/foundation_mobile.py",
         "tools/e2e/foundation_task.py",
         "tools/e2e/foundation_motion.py",
-        "crates/cavetto-foundation/src/task.rs",
+        "crates/cavetto-core/src/tasks.rs",
+        "crates/cavetto-foundation/src/permissions.rs",
         "crates/cavetto-foundation/examples/library.rs",
         "tools/tests/test_mobile_spidermonkey.py",
         "crates/cavetto-foundation/src/storage.rs",

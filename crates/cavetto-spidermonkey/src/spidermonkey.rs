@@ -1,9 +1,14 @@
 //! All JSAPI access stays on one owning thread, except interrupt requests.
 #[cfg(not(target_os = "wasi"))]
-use super::native::Host;
+use super::{
+    native::Host,
+    stencil::{compile_to_stencil_bytes, load_or_compile_and_execute, StencilCache, StencilCacheStats},
+};
 
 #[cfg(not(target_os = "wasi"))]
 mod worker;
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+use crate::debug::DebugSession;
 use cavetto_scene_mutation::Scene;
 use mozjs::{
     context::{JSContext, RawJSContext},
@@ -18,7 +23,7 @@ use mozjs::{
     },
 };
 #[cfg(not(target_os = "wasi"))]
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{atomic::Ordering, Arc, Mutex};
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_void, CStr, CString},
@@ -45,7 +50,7 @@ static APPLICATION_POLICY: js::JSSecurityCallbacks = js::JSSecurityCallbacks {
 };
 
 unsafe extern "C" fn deny_string_compilation(
-    _: *mut js::JSContext,
+    cx: *mut js::JSContext,
     _: js::RuntimeCode,
     _: js::HandleString,
     _: js::CompilationType,
@@ -55,6 +60,19 @@ unsafe extern "C" fn deny_string_compilation(
     _: js::HandleValue,
     allowed: *mut bool,
 ) -> bool {
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    if !cx.is_null() {
+        let priv_ptr = unsafe { js::JS_GetContextPrivate(cx) };
+        if !priv_ptr.is_null() {
+            let state = unsafe { &*priv_ptr.cast::<State>() };
+            if state.allow_debugger_eval.get() {
+                unsafe { *allowed = true };
+                return true;
+            }
+        }
+    }
+    #[cfg(not(all(not(target_os = "wasi"), feature = "devtools")))]
+    let _ = cx;
     // JSAPI supplies a valid out-parameter for the policy decision.
     unsafe { *allowed = false };
     true
@@ -128,9 +146,21 @@ pub(super) struct State {
     active: Cell<bool>,
     #[cfg(not(target_os = "wasi"))]
     interrupt: Arc<worker::Interrupt>,
+    #[cfg(not(target_os = "wasi"))]
+    cache: Option<Arc<StencilCache>>,
+    #[cfg(not(target_os = "wasi"))]
+    cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    debug: Option<Arc<DebugSession>>,
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    allow_debugger_eval: Cell<bool>,
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    inspector_global: Cell<*mut js::JSObject>,
     scene: RefCell<Scene>,
     #[cfg(target_os = "wasi")]
     pub(super) batches: RefCell<Vec<Vec<serde_json::Value>>>,
+    #[cfg(all(target_os = "wasi", feature = "devtools"))]
+    pub(super) inspector_updates: RefCell<Vec<(String, serde_json::Value)>>,
     error: RefCell<Option<String>>,
     unhandled: Cell<usize>,
 }
@@ -157,6 +187,30 @@ unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
         js::StopDrainingJobQueue(cx);
         return false;
     }
+    #[cfg(feature = "devtools")]
+    if let Some(ref debug) = state.debug {
+        if debug.pause_flag.swap(false, Ordering::AcqRel) && !debug.is_paused_flag() {
+            let insp = state.inspector_global.get();
+            if !insp.is_null() {
+                let mut js_cx = JSContext::from_ptr(NonNull::new_unchecked(cx));
+                rooted!(&in(&mut js_cx) let insp_root = insp);
+                let mut realm = AutoRealm::new_from_handle(&mut js_cx, insp_root.handle());
+                let (insp_global, realm_cx) = realm.global_and_reborrow();
+                rooted!(&in(realm_cx) let mut rval = UndefinedValue());
+                let empty = HandleValueArray {
+                    length_: 0,
+                    elements_: ptr::null(),
+                };
+                let _ = api::JS_CallFunctionName(
+                    realm_cx,
+                    insp_global,
+                    c"__cavettoDebugInterrupt".as_ptr(),
+                    &empty,
+                    rval.handle_mut(),
+                );
+            }
+        }
+    }
     true
 }
 
@@ -181,6 +235,8 @@ pub(crate) enum Input {
         source: String,
         url: CString,
     },
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    DebugSync,
     Call {
         name: &'static CStr,
         argument: String,
@@ -190,6 +246,82 @@ pub(crate) enum Input {
 pub(crate) struct Completed {
     pub scene: Scene,
     pub value: Result<String, String>,
+}
+
+#[cfg(not(target_os = "wasi"))]
+pub(super) fn compile_stencil_isolated(
+    engine: JSEngineHandle,
+    name: &str,
+    source: &str,
+) -> Result<Vec<u8>, String> {
+    let state = State {
+        host: None,
+        active: Cell::new(false),
+        interrupt: Arc::default(),
+        cache: None,
+        cache_stats: None,
+        #[cfg(feature = "devtools")]
+        debug: None,
+        #[cfg(feature = "devtools")]
+        allow_debugger_eval: Cell::new(false),
+        #[cfg(feature = "devtools")]
+        inspector_global: Cell::new(ptr::null_mut()),
+        scene: RefCell::default(),
+        error: RefCell::default(),
+        unhandled: Cell::new(0),
+    };
+    let mut owner = Context::new(engine, &state)?;
+    let cx = &mut owner.cx;
+    let options = RealmOptions::default();
+    rooted!(&in(cx) let global = unsafe {
+        api::JS_NewGlobalObject(cx, &SIMPLE_GLOBAL_CLASS, ptr::null_mut(),
+                               OnNewGlobalHookOption::FireOnNewGlobalHook, &*options)
+    });
+    if global.get().is_null() {
+        return Err("cannot create stencil compiler global".into());
+    }
+    let mut realm = AutoRealm::new_from_handle(cx, global.handle());
+    let (_, cx) = realm.global_and_reborrow();
+    compile_to_stencil_bytes(cx, name, source, exception)
+}
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+fn sync_inspector_debug(cx: &mut JSContext, state: &State, allow_probe: bool) {
+    let Some(ref debug) = state.debug else {
+        return;
+    };
+    let insp = state.inspector_global.get();
+    if insp.is_null() {
+        return;
+    }
+    let (bps, pause_now) = debug.snapshot_sync_inputs();
+    let bps_json = serde_json::to_string(&bps).unwrap_or_else(|_| "[]".into());
+    let should_pause = allow_probe && pause_now;
+    rooted!(&in(cx) let insp_root = insp);
+    let mut realm = AutoRealm::new_from_handle(cx, insp_root.handle());
+    let (insp_global, realm_cx) = realm.global_and_reborrow();
+    rooted!(&in(realm_cx) let mut js_bps = UndefinedValue());
+    if !new_js_string(realm_cx, &bps_json, js_bps.handle_mut()) {
+        return;
+    }
+    let arg_vals = [
+        js_bps.get(),
+        mozjs::jsval::BooleanValue(should_pause),
+    ];
+    let args = HandleValueArray {
+        length_: 2,
+        elements_: arg_vals.as_ptr(),
+    };
+    rooted!(&in(realm_cx) let mut rval = UndefinedValue());
+    unsafe {
+        let _ = api::JS_CallFunctionName(
+            realm_cx,
+            insp_global,
+            c"__cavettoDebugSync".as_ptr(),
+            &args,
+            rval.handle_mut(),
+        );
+    }
 }
 
 pub(super) fn run(
@@ -209,48 +341,131 @@ pub(super) fn run(
     if global.get().is_null() {
         return Err("cannot create application global".into());
     }
-    let mut realm = AutoRealm::new_from_handle(cx, global.handle());
-    let (global, cx) = realm.global_and_reborrow();
-    unsafe {
-        if !api::InitRealmStandardClasses(cx)
-            || (!state.isolated()
-                && api::JS_DefineFunction(cx, global, c"cavettoEmit".as_ptr(), Some(emit), 1, 0)
-                    .is_null())
-        {
-            return Err(exception(cx));
-        }
-        #[cfg(feature = "devtools")]
-        if !state.isolated()
-            && api::JS_DefineFunction(
-                cx,
-                global,
-                c"__cavettoLog".as_ptr(),
-                Some(console_log),
-                2,
-                0,
-            )
-            .is_null()
-        {
-            return Err(exception(cx));
-        }
-        #[cfg(not(target_os = "wasi"))]
-        if !state.isolated()
-            && api::JS_DefineFunction(
-                cx,
-                global,
-                c"__cavettoCapabilityCall".as_ptr(),
-                Some(capability),
-                3,
-                0,
-            )
-            .is_null()
-        {
-            return Err(exception(cx));
+    {
+        let mut realm = AutoRealm::new_from_handle(cx, global.handle());
+        let (global, cx) = realm.global_and_reborrow();
+        unsafe {
+            if !api::InitRealmStandardClasses(cx)
+                || (!state.isolated()
+                    && api::JS_DefineFunction(cx, global, c"cavettoEmit".as_ptr(), Some(emit), 1, 0)
+                        .is_null())
+            {
+                return Err(exception(cx));
+            }
+            #[cfg(feature = "devtools")]
+            if !state.isolated()
+                && api::JS_DefineFunction(
+                    cx,
+                    global,
+                    c"__cavettoLog".as_ptr(),
+                    Some(console_log),
+                    2,
+                    0,
+                )
+                .is_null()
+            {
+                return Err(exception(cx));
+            }
+            #[cfg(not(target_os = "wasi"))]
+            if !state.isolated()
+                && api::JS_DefineFunction(
+                    cx,
+                    global,
+                    c"__cavettoCapabilityCall".as_ptr(),
+                    Some(capability),
+                    3,
+                    0,
+                )
+                .is_null()
+            {
+                return Err(exception(cx));
+            }
         }
     }
 
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    rooted!(&in(cx) let inspector = unsafe {
+        if !state.isolated() && state.debug.is_some() {
+            api::JS_NewGlobalObject(
+                cx,
+                &SIMPLE_GLOBAL_CLASS,
+                ptr::null_mut(),
+                OnNewGlobalHookOption::FireOnNewGlobalHook,
+                &*options,
+            )
+        } else {
+            ptr::null_mut()
+        }
+    });
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    if !inspector.get().is_null() {
+        let mut insp_realm = AutoRealm::new_from_handle(cx, inspector.handle());
+        let (insp_global, insp_cx) = insp_realm.global_and_reborrow();
+        rooted!(&in(insp_cx) let mut target = global.get());
+        unsafe {
+            if !api::InitRealmStandardClasses(insp_cx)
+                || !api::JS_DefineDebuggerObject(insp_cx, insp_global)
+                || !api::JS_WrapObject(insp_cx, target.handle_mut())
+                || !api::JS_DefineProperty3(
+                    insp_cx,
+                    insp_global,
+                    c"application".as_ptr(),
+                    target.handle(),
+                    0,
+                )
+                || api::JS_DefineFunction(
+                    insp_cx,
+                    insp_global,
+                    c"__cavettoDebugExchangePause".as_ptr(),
+                    Some(debug_exchange_pause),
+                    1,
+                    0,
+                )
+                .is_null()
+                || api::JS_DefineFunction(
+                    insp_cx,
+                    insp_global,
+                    c"__cavettoDebugReply".as_ptr(),
+                    Some(debug_reply),
+                    2,
+                    0,
+                )
+                .is_null()
+                || api::JS_DefineFunction(
+                    insp_cx,
+                    insp_global,
+                    c"__cavettoDebugEvalWithPermit".as_ptr(),
+                    Some(debug_eval_with_permit),
+                    2,
+                    0,
+                )
+                .is_null()
+            {
+                return Err(exception(insp_cx));
+            }
+        }
+        rooted!(&in(insp_cx) let mut insp_res = UndefinedValue());
+        let opts = CompileOptionsWrapper::new(
+            insp_cx,
+            CString::new("cavetto-debugger-inspector.js").unwrap(),
+            1,
+        );
+        evaluate_script(
+            insp_cx,
+            insp_global,
+            include_str!("debugger_inspector.js"),
+            insp_res.handle_mut(),
+            opts,
+        )
+        .map_err(|_| exception(insp_cx))?;
+        state.inspector_global.set(inspector.get());
+    }
+
+    let mut realm = AutoRealm::new_from_handle(cx, global.handle());
+    let (global, cx) = realm.global_and_reborrow();
+
     rooted!(&in(cx) let mut result = UndefinedValue());
-    for (name, source) in [
+    for (boot_name, boot_src) in [
         ("cavetto-bootstrap.js", include_str!("bootstrap.js")),
         #[cfg(feature = "devtools")]
         (
@@ -261,11 +476,42 @@ pub(super) fn run(
                 include_str!("devtools.js")
             },
         ),
-        (name.as_str(), source.as_str()),
     ] {
-        let name = CString::new(name).map_err(|e| e.to_string())?;
-        let opts = CompileOptionsWrapper::new(cx, name, 1);
-        evaluate_script(cx, global, source, result.handle_mut(), opts)
+        if boot_src.is_empty() {
+            continue;
+        }
+        let cname = CString::new(boot_name).map_err(|e| e.to_string())?;
+        let opts = CompileOptionsWrapper::new(cx, cname, 1);
+        evaluate_script(cx, global, boot_src, result.handle_mut(), opts)
+            .map_err(|_| exception(cx))?;
+    }
+
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    sync_inspector_debug(cx, state, true);
+
+    #[cfg(not(target_os = "wasi"))]
+    if !state.isolated() {
+        load_or_compile_and_execute(
+            cx,
+            global,
+            &name,
+            &source,
+            result.handle_mut(),
+            state.cache.as_deref(),
+            state.cache_stats.as_deref(),
+            exception,
+        )?;
+    } else {
+        let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
+        let opts = CompileOptionsWrapper::new(cx, cname, 1);
+        evaluate_script(cx, global, &source, result.handle_mut(), opts)
+            .map_err(|_| exception(cx))?;
+    }
+    #[cfg(target_os = "wasi")]
+    {
+        let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
+        let opts = CompileOptionsWrapper::new(cx, cname, 1);
+        evaluate_script(cx, global, &source, result.handle_mut(), opts)
             .map_err(|_| exception(cx))?;
     }
     drop(source);
@@ -293,6 +539,35 @@ pub(super) fn run(
             }
             api::RunJobs(cx);
         }
+        #[cfg(all(target_os = "wasi", feature = "devtools"))]
+        if !state.isolated() {
+            rooted!(&in(cx) let mut updates_val = UndefinedValue());
+            let empty = HandleValueArray {
+                length_: 0,
+                elements_: ptr::null(),
+            };
+            if unsafe {
+                !api::JS_CallFunctionName(
+                    cx,
+                    global,
+                    c"__cavettoTakeInspectorUpdates".as_ptr(),
+                    &empty,
+                    updates_val.handle_mut(),
+                )
+            } {
+                return Err(exception(cx));
+            }
+            let raw = value_string(cx, updates_val.handle())?;
+            let parsed: Vec<(String, serde_json::Value)> =
+                serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            if !parsed.is_empty() {
+                state.inspector_updates.borrow_mut().extend(parsed);
+            }
+        }
+        #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+        if let Some(ref debug) = state.debug {
+            debug.finish_turn();
+        }
         if let Some(error) = state.error.take() {
             return Err(error);
         }
@@ -309,6 +584,8 @@ pub(super) fn run(
         #[cfg(not(target_os = "wasi"))]
         state.active.set(true);
         state.scene.replace(scene);
+        #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+        sync_inspector_debug(cx, state, true);
         value = match input {
             Input::Events(payload) => {
                 call(
@@ -327,12 +604,16 @@ pub(super) fn run(
                     .map_err(|_| exception(cx))
                     .and_then(|_| value_string(cx, result.handle()))
             }
+            #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+            Input::DebugSync => Ok(String::new()),
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut())
                     .and_then(|_| value_string(cx, result.handle()))
             }
         };
     }
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    state.inspector_global.set(ptr::null_mut());
     Ok(())
 }
 
@@ -469,3 +750,107 @@ unsafe fn callback(
     js::JS_ReportErrorASCII(cx, c"Cavetto host callback failed".as_ptr());
     false
 }
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+fn new_js_string(
+    cx: &mut JSContext,
+    text: &str,
+    mut out: mozjs::rust::MutableHandleValue,
+) -> bool {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let s = unsafe { api::JS_NewUCStringCopyN(cx, units.as_ptr(), units.len()) };
+    let Some(non_null) = NonNull::new(s) else {
+        return false;
+    };
+    out.set(mozjs::jsval::StringValue(unsafe { non_null.as_ref() }));
+    true
+}
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+unsafe extern "C" fn debug_exchange_pause(
+    cx: *mut RawJSContext,
+    argc: u32,
+    vp: *mut Value,
+) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let text = string_arg(cx, args, 0)?;
+        let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let reason = parsed["reason"].as_str().unwrap_or("pause").to_string();
+        let frames = parsed["frames"].as_array().cloned().unwrap_or_default();
+        let debug = state.debug.as_ref().ok_or("missing debug session")?;
+        if let Some(cmd_json) = debug.exchange_pause(reason, frames).and_then(|c| c.to_json()) {
+            let mut rval = mozjs::rust::MutableHandle::from_raw(args.rval());
+            if !new_js_string(cx, &cmd_json, rval.reborrow()) {
+                return Err("failed to allocate debug command string".into());
+            }
+        } else {
+            args.rval().set(UndefinedValue());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let ok = mozjs::rust::ToBoolean(mozjs::rust::Handle::from_raw(args.get(0)));
+        let payload = string_arg(cx, args, 1)?;
+        let val: serde_json::Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let debug = state.debug.as_ref().ok_or("missing debug session")?;
+        if ok {
+            debug.complete_eval(Ok(val));
+        } else {
+            let msg = val["error"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| val.to_string());
+            debug.complete_eval(Err(msg));
+        }
+        args.rval().set(UndefinedValue());
+        Ok(())
+    })
+}
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+unsafe extern "C" fn debug_eval_with_permit(
+    cx: *mut RawJSContext,
+    argc: u32,
+    vp: *mut Value,
+) -> bool {
+    struct EvalPermitGuard<'a>(&'a Cell<bool>);
+    impl Drop for EvalPermitGuard<'_> {
+        fn drop(&mut self) {
+            self.0.set(false);
+        }
+    }
+    callback(cx, argc, vp, |state, cx, args| {
+        let target_val = args.get(0).get();
+        if !target_val.is_object() {
+            return Err("expected Debugger.Frame object".into());
+        }
+        let expr = string_arg(cx, args, 1)?;
+        rooted!(&in(cx) let frame_obj = target_val.to_object());
+        rooted!(&in(cx) let mut js_expr = UndefinedValue());
+        if !new_js_string(cx, &expr, js_expr.handle_mut()) {
+            return Err("failed to allocate eval expression string".into());
+        }
+        let arg_vals = [js_expr.get()];
+        let call_args = HandleValueArray {
+            length_: 1,
+            elements_: arg_vals.as_ptr(),
+        };
+        state.allow_debugger_eval.set(true);
+        let _guard = EvalPermitGuard(&state.allow_debugger_eval);
+        if !api::JS_CallFunctionName(
+            cx,
+            frame_obj.handle(),
+            c"eval".as_ptr(),
+            &call_args,
+            mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ) {
+            return Err(exception(cx));
+        }
+        Ok(())
+    })
+}
+

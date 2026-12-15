@@ -25,12 +25,12 @@ Provide a deterministic, thread-affine, in-process **Full Hermes VM** lifecycle 
 ## 4. Behavior & Lifecycle
 
 1. **Runtime Creation (`cavetto_hermes_create_with_config` / `cavetto_hermes_wasm_create`)**: Configures `RuntimeConfig` with configurable `withEnableEval(enable_eval)` (default `false`), `withMicrotaskQueue(true)`, `withAsyncBreakCheckInEval(true)`, `withES6BlockScoping(true)`, and optional `GCConfig` heap limits (`init_heap_mb`, `max_heap_mb`) via `makeHermesRuntimeNoThrow`.
-2. **Thread Affinity**: [`HermesBridge`](../../../crates/cavetto-hermes-bridge/src/lib.rs) holds `PhantomData<Rc<()>>` (`!Send`, `!Sync`), confining all VM calls to the foreground owner thread or dedicated `cavetto-eval-worker` thread.
+2. **Thread Affinity**: Historically `HermesBridge` (`crates/cavetto-hermes-bridge/src/lib.rs`, retired in SM7) held `PhantomData<Rc<()>>` (`!Send`, `!Sync`), confining all VM calls to the foreground owner thread or dedicated `cavetto-eval-worker` thread.
 3. **Two-Tier Binding Installation**:
-   - `SceneRuntime::new` boxes `MutationState` and installs JSI `cavettoEmit` / `cavettoEmitBinary` (`apply_mutation_batch`), `requestAnimationFrame`, and base runtime shims before evaluating bytecode.
-   - `EvalRuntime::new` installs only `install_runtime_shims` (`console`, `performance`, `queueMicrotask`, `setTimeout`/`clearTimeout`, `cavettoVmProof`), leaving `cavettoEmit`, `cavettoEmitBinary`, `requestAnimationFrame`, `__cavettoInspectorPublish`, and `__cavettoCapabilityCall` undefined.
-4. **Synchronous Evaluation & Timing**: `eval_hbc` / `eval_hbc_timed` and `eval_source` execute synchronously; `cavettoEmit` callbacks record `T0` (`t0_jsi_entry`), decode and apply batches to `Scene`, and record `T1` (`t1_scene_commit`).
-5. **Drop Order Safety**: [`SceneRuntime`](../../../crates/cavetto-hermes-bridge/src/lib.rs) explicitly drops `HermesBridge` before `Box<MutationState>` so the JSI closure is destroyed prior to freeing `user_data`.
+   - `SceneRuntime::new` boxed `MutationState` and installed JSI `cavettoEmit` / `cavettoEmitBinary` (`apply_mutation_batch`), `requestAnimationFrame`, and base runtime shims before evaluating bytecode.
+   - `EvalRuntime::new` installed only `install_runtime_shims` (`console`, `performance`, `queueMicrotask`, `setTimeout`/`clearTimeout`, `cavettoVmProof`), leaving `cavettoEmit`, `cavettoEmitBinary`, `requestAnimationFrame`, `__cavettoInspectorPublish`, and `__cavettoCapabilityCall` undefined.
+4. **Synchronous Evaluation & Timing**: `eval_hbc` / `eval_hbc_timed` and `eval_source` executed synchronously; `cavettoEmit` callbacks recorded `T0` (`t0_jsi_entry`), decoded and applied batches to `Scene`, and recorded `T1` (`t1_scene_commit`).
+5. **Drop Order Safety**: Historically `SceneRuntime` (`crates/cavetto-hermes-bridge/src/lib.rs`, retired in SM7) explicitly dropped `HermesBridge` before `Box<MutationState>` so the JSI closure was destroyed prior to freeing `user_data`.
 
 ## 5. Inputs / Outputs
 

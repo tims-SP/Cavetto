@@ -1,15 +1,22 @@
 use super::spidermonkey::{self, Input, Worker};
-use super::{encode_events, Bundle};
+#[cfg(feature = "devtools")]
+use super::DebugControl;
+use super::{
+    encode_events,
+    stencil::{dir_opt, StencilCache, StencilCacheStats},
+    Bundle,
+};
 use cavetto_core::{
     execution::{Execution, SourceGeneration},
     Subject,
 };
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
-use mozjs::rust::JSEngine;
+use mozjs::rust::{JSEngine, JSEngineHandle};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -67,10 +74,55 @@ struct Instance {
     scene: Scene,
 }
 
+struct EngineHolder(JSEngine);
+
+// SAFETY: SpiderMonkey JSEngine is accessed only under SHARED_ENGINE mutex for creation
+// and shutdown via atexit after all Runtime/Worker JSEngineHandles have been dropped.
+unsafe impl Send for EngineHolder {}
+
+static SHARED_ENGINE: std::sync::Mutex<Option<EngineHolder>> = std::sync::Mutex::new(None);
+
+extern "C" fn shutdown_shared_engine() {
+    if let Ok(mut guard) = SHARED_ENGINE.lock() {
+        drop(guard.take());
+    }
+}
+
+extern "C" {
+    fn atexit(func: extern "C" fn()) -> std::os::raw::c_int;
+}
+
+unsafe extern "C" fn cavetto_build_id_op(
+    _build_id: *mut mozjs::jsapi::BuildIdCharVector,
+) -> bool {
+    true
+}
+
+fn shared_engine_handle() -> Result<JSEngineHandle, String> {
+    let mut guard = SHARED_ENGINE
+        .lock()
+        .map_err(|_| "SpiderMonkey engine lock poisoned".to_string())?;
+    if let Some(holder) = guard.as_ref() {
+        return Ok(holder.0.handle());
+    }
+    unsafe {
+        mozjs::jsapi::SetProcessBuildIdOp(Some(cavetto_build_id_op));
+    }
+    let engine = JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
+    let handle = engine.handle();
+    *guard = Some(EngineHolder(engine));
+    unsafe {
+        atexit(shutdown_shared_engine);
+    }
+    Ok(handle)
+}
+
 pub struct Runtime {
-    // Workers must join before dropping the process-wide engine.
+    // Workers must join before releasing their JSEngineHandle clones.
     instances: BTreeMap<u64, Instance>,
-    engine: JSEngine,
+    engine: JSEngineHandle,
+    cache: Arc<StencilCache>,
+    cache_stats: Arc<Mutex<StencilCacheStats>>,
     next_instance: u64,
     data_root: PathBuf,
     turn_budget: Duration,
@@ -81,10 +133,15 @@ impl Runtime {
         if turn_budget.is_zero() {
             return Err("a nonzero execution budget is required".into());
         }
-        let engine = JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
+        let engine = shared_engine_handle()?;
+        let version = spidermonkey::version();
+        let cache = Arc::new(StencilCache::open(dir_opt(&data_root), &version)?);
+        let cache_stats = Arc::new(Mutex::new(StencilCacheStats::default()));
         Ok(Self {
             instances: BTreeMap::new(),
             engine,
+            cache,
+            cache_stats,
             next_instance: 1,
             data_root,
             turn_budget,
@@ -95,10 +152,58 @@ impl Runtime {
         spidermonkey::version()
     }
 
+    pub fn stencil_cache_stats(&self) -> StencilCacheStats {
+        self.cache_stats.lock().unwrap().clone()
+    }
+
+    pub fn stencil_cache_path(&self, artifact_id: &str) -> PathBuf {
+        self.cache.path_for(artifact_id)
+    }
+
+    /// Compile JS source to SpiderMonkey Stencil bytes without instantiating
+    /// an application global or executing any target script statements (SM4).
+    pub fn compile_stencil_without_execution(
+        &self,
+        name: &str,
+        source: &str,
+    ) -> Result<Vec<u8>, String> {
+        if source.is_empty() || source.len() > 2 << 20 {
+            return Err("invalid stencil source length".into());
+        }
+        let t0 = Instant::now();
+        let bytes = Worker::compile_stencil_only(
+            self.engine.clone(),
+            name.to_string(),
+            source.to_string(),
+        )?;
+        let elapsed_us = t0.elapsed().as_micros() as u64;
+        if let Ok(mut g) = self.cache_stats.lock() {
+            g.compiles += 1;
+            g.last_compile_us = elapsed_us;
+            g.cache_bytes = bytes.len();
+        }
+        Ok(bytes)
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn debug_control(&self, target: Target) -> Result<DebugControl, String> {
+        Ok(self
+            .lookup(target)?
+            .worker
+            .as_ref()
+            .ok_or("failed application requires reload")?
+            .debug_control())
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn debug_sync(&mut self, target: Target) -> Result<(), String> {
+        self.turn(target, Input::DebugSync).map(|_| ())
+    }
+
     /// One-shot host evaluation in a fresh VM. No Subject, UI, capability
     /// endpoint or inspector is installed. The worker joins on every exit.
     pub fn eval_isolated(&self, source: String) -> Result<String, String> {
-        Worker::isolated(self.engine.handle(), source, self.turn_budget)
+        Worker::isolated(self.engine.clone(), source, self.turn_budget)
     }
 
     pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
@@ -156,7 +261,14 @@ impl Runtime {
         )?;
         let host = Host(endpoint);
         let artifact_id = bundle.artifact_id.clone();
-        let (worker, scene) = Worker::start(self.engine.handle(), bundle, host, self.turn_budget)?;
+        let (worker, scene) = Worker::start(
+            self.engine.clone(),
+            bundle,
+            host,
+            self.turn_budget,
+            Some(self.cache.clone()),
+            Some(self.cache_stats.clone()),
+        )?;
         self.instances.insert(
             target.instance,
             Instance {
@@ -205,6 +317,19 @@ impl Runtime {
             return Ok(());
         }
         let payload = encode_events(scene, events)?;
+        self.turn(target, Input::Events(payload)).map(|_| ())
+    }
+
+    /// Execute one benchmark step in the live standalone benchmark bundle (`__cavettoDispatchEvent`).
+    pub fn dispatch_bench_step(&mut self, target: Target, event: &HostEvent) -> Result<(), String> {
+        let _ = self.scene(target)?;
+        if !matches!(
+            event.event_type.as_str(),
+            "__cavetto_bench_step" | "__cavetto_matched_init" | "__cavetto_matched_step"
+        ) {
+            return Err("invalid benchmark event type".into());
+        }
+        let payload = serde_json::to_string(&[event]).map_err(|e| e.to_string())?;
         self.turn(target, Input::Events(payload)).map(|_| ())
     }
 

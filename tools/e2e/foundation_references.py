@@ -6,13 +6,13 @@ import json
 def invalid_selection(page, library, storage, backend):
     """Invalidate only the test library's existing selection, never a user path."""
     if not page:
-        path = storage / "skin.json"
-        assert json.loads(path.read_text())["rail"] is True
-        path.write_text('{"rail":"broken"}')
+        path = storage.parent.parent / "system" / "presentation" / "shell.json"
+        assert json.loads(path.read_text())["skin"] == "rows"
+        path.write_text('{"skin":"broken","app":123}')
         return
     page.evaluate("""async ([library, backend]) => {
-      const name = "skin.json";
-      const invalid = {rail:"broken"};
+      const name = "shell.json";
+      const invalid = {skin:"broken", app:123};
       if (backend === "IndexedDB") {
         const db = await new Promise((resolve, reject) => {
           const req = indexedDB.open(library);
@@ -25,7 +25,7 @@ def invalid_selection(page, library, storage, backend):
             const store = tx.objectStore("state");
             const get = store.get(name);
             get.onsuccess = () => {
-              if (get.result?.rail !== true) return tx.abort();
+              if (get.result?.skin !== "rows") return tx.abort();
               store.put(invalid, name);
             };
             tx.oncomplete = resolve;
@@ -35,7 +35,7 @@ def invalid_selection(page, library, storage, backend):
       } else {
         const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
         const file = await directory.getFileHandle(name);
-        if (JSON.parse(await (await file.getFile()).text()).rail !== true) throw Error("No persisted selection");
+        if (JSON.parse(await (await file.getFile()).text()).skin !== "rows") throw Error("No persisted selection");
         const stream = await file.createWritable();
         await stream.write(JSON.stringify(invalid));
         await stream.close();

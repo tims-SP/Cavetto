@@ -9,8 +9,6 @@ members = [
     "crates/cavetto-install",
     "crates/cavetto-motion",
     "crates/cavetto-scene-mutation",
-    "crates/cavetto-hermes-sys",
-    "crates/cavetto-hermes-bridge",
     "crates/cavetto-platform-core",
     "crates/cavetto-evidence-store",
     "crates/cavetto-capability-gateway",

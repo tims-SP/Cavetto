@@ -368,6 +368,9 @@ impl Core {
     pub fn presentation(&mut self) -> &mut Presentation {
         &mut self.presentation
     }
+    pub fn presentation_state(&self) -> &Presentation {
+        &self.presentation
+    }
     pub fn tasks(&mut self) -> &mut Tasks {
         &mut self.tasks
     }

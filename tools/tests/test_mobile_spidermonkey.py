@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.build_mobile_hbc import build_all
+from tools.build_mobile_bundles import build_all
 
 
 class MobileSourceTest(unittest.TestCase):
@@ -134,12 +134,13 @@ class MobileSessionTest(unittest.TestCase):
         for platform in ["android", "ios"]:
             matrix = {"activeTarget":{"os":platform, "engine":"spidermonkey", "arch":"aarch64",
                        "buildProfile":"debug", "framework":"foundation", "freshVmReplay":False,
-                       "l0_l4_tiers":{"L4_paused_frame_eval":False}, "t4_gpu_present_latency_ms":None},
+                       "l0_l4_tiers":{"L2_eval_hooks_fakes":False, "L4_paused_frame_eval":False}, "t4_gpu_present_latency_ms":None},
                       "platforms":[{"platform":os, "active":os == platform, "hostInput":None,
                           "offscreenRender":None, "windowCapture":None, "l4Eval":None,
                           "multitouch":"platform_delegated" if os == platform else None}
                           for os in ("windows", "macos", "linux", "web", "android", "ios")]}
             responses = {"matrix":matrix, "capabilities":{"target_os":platform, "capabilities":[
+                {"capability":"dev_eval","supported":False},
                 {"capability":"debugger_eval_in_frame","supported":False},
                 {"capability":"fresh_vm_replay","supported":False}]}}
             read_matrix(responses.__getitem__, platform)
@@ -262,6 +263,32 @@ class IosSystemFlowTest(unittest.TestCase):
                 existing = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.existing, ios_system=False))
             with existing.launch():
                 self.assertEqual(existing.pid, 381)
+
+    def test_ios_launch_retries_once_after_simctl_timeout(self):
+        import subprocess
+        from tools.e2e.foundation_mobile import TestDevice, PACKAGE
+        from types import SimpleNamespace
+
+        with patch.object(TestDevice, "execute", return_value=b"/test"):
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+
+        calls = []
+
+        def side_effect(cmd, *args, **kwargs):
+            calls.append((cmd, args))
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(["xcrun", "simctl", "launch"], 180)
+            return b"app.cavetto.devhost: 412\n"
+
+        with patch.object(device, "execute", side_effect=side_effect), \
+             patch("subprocess.run") as cleanup, \
+             patch("time.sleep"):
+            with device.launch():
+                self.assertEqual(device.pid, 412)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][1], (self.created, PACKAGE))
+        self.assertEqual(calls[1][1], ("--terminate-running-process", self.created, PACKAGE))
+        self.assertEqual(cleanup.call_count, 2)
 
     def test_app_switch_cannot_hide_process_restart(self):
         from tools.e2e.foundation_mobile import TestDevice

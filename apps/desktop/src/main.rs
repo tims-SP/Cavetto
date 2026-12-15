@@ -149,7 +149,7 @@ impl Shell {
             .core
             .presentation()
             .preferred()
-            .map(|(_, skin)| skin)
+            .map(|(_, skin)| skin.clone())
             .unwrap_or_default();
         if let Err(e) = shell.switch(skin, true) {
             let _ = shell.core.presentation().recover();
@@ -174,14 +174,15 @@ impl Shell {
         shell
     }
     fn switch(&mut self, skin: Skin, restore: bool) -> Result<(), String> {
-        let app = match skin {
-            Skin::Columns => "sidebar",
-            Skin::Rows => "tabs",
+        let app = match skin.as_str() {
+            "columns" => "sidebar",
+            "rows" => "tabs",
+            other => return Err(format!("Unsupported desktop skin '{other}'")),
         };
         let subject = start(&mut self.core, app)?;
         if restore
             && self.core.presentation().preferred().is_some()
-            && self.core.presentation().desired_skin(&subject) != Some(skin)
+            && self.core.presentation().desired_skin(&subject).as_ref() != Some(&skin)
         {
             return Err("Previous home no longer installed".into());
         }
@@ -225,9 +226,9 @@ impl Shell {
                 let skin = self
                     .pending_skin
                     .as_ref()
-                    .map(|(_, s)| *s)
+                    .map(|(_, s)| s.clone())
                     .unwrap_or_else(|| self.core.presentation().skin());
-                let name = if skin == Skin::Columns {
+                let name = if skin == Skin::columns() {
                     "home-sidebar"
                 } else {
                     "home-tabs"
@@ -689,10 +690,10 @@ impl Shell {
             "w" => self.close_app(cx),
             "b" => self.pin_board(cx),
             "l" => {
-                let next = if self.core.presentation().skin() == Skin::Columns {
-                    Skin::Rows
+                let next = if self.core.presentation().skin() == Skin::columns() {
+                    Skin::rows()
                 } else {
-                    Skin::Columns
+                    Skin::columns()
                 };
                 self.notice = self.switch(next, false).err().unwrap_or_default();
             }
@@ -747,15 +748,16 @@ impl Render for Shell {
         inspect::snapshot(self);
         let horizontal = if let Some((shell, skin)) = self.pending_skin.clone() {
             let view = cx.weak_entity();
+            let probe_skin = skin.clone();
             w.on_next_frame(move |window, cx| {
                 let _ = view.update(cx, |s, cx| {
-                    if s.pending_skin.as_ref() != Some(&(shell.clone(), skin)) {
+                    if s.pending_skin.as_ref() != Some(&(shell.clone(), probe_skin.clone())) {
                         return;
                     }
                     s.pending_skin = None;
                     let size = window.viewport_size();
                     let loaded = s.views.contains_key(s.active);
-                    if let Err(error) = s.core.presentation().switch_skin(&shell, skin, |_| {
+                    if let Err(error) = s.core.presentation().switch_skin(&shell, probe_skin.clone(), |_| {
                         if loaded && size.width > px(0.) && size.height > px(0.) {
                             Ok(())
                         } else {
@@ -764,7 +766,7 @@ impl Render for Shell {
                     }) {
                         s.notice = error;
                     } else {
-                        s.core.close(if skin == Skin::Columns {
+                        s.core.close(if probe_skin == Skin::columns() {
                             "tabs"
                         } else {
                             "sidebar"
@@ -774,9 +776,9 @@ impl Render for Shell {
                     cx.notify();
                 });
             });
-            skin == Skin::Rows
+            skin == Skin::rows()
         } else {
-            self.core.presentation().skin() == Skin::Rows
+            self.core.presentation().skin() == Skin::rows()
         };
         let mut nav = div()
             .flex()
@@ -882,9 +884,9 @@ impl Render for Shell {
                             this.notice = this
                                 .switch(
                                     if horizontal {
-                                        Skin::Columns
+                                        Skin::columns()
                                     } else {
-                                        Skin::Rows
+                                        Skin::rows()
                                     },
                                     false,
                                 )

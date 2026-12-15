@@ -202,7 +202,7 @@ async function main() {
           featureId: "FTR-DEV-008",
           behaviorId: "settings-redux.save-retry-and-hmr",
           dimension: "e2e_live_host",
-          targetProfile: "hermes",
+          targetProfile: "spidermonkey",
           state: "evidenced",
           runRef: `test://${runId}`,
           evidenceRefs: [`rec://${recordingId}`, `test://${runId}`],

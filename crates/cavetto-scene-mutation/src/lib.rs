@@ -4,6 +4,7 @@
 //! (`{"op":"create", ...}`) into [`Mutation`] before applying batches transactionally.
 pub mod contract;
 mod surface;
+pub mod ui_backend;
 pub use surface::WebSurfaces;
 
 use contract::{

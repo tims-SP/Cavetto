@@ -9,6 +9,7 @@ default = []
 headless-capture = ["gpui/test-support", "gpui_wgpu/test-support", "dep:gpui_wgpu", "dep:image"]
 
 [dependencies]
+async-channel = "2"
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
 cavetto-motion = { path = "../cavetto-motion" }
 cavetto-platform-core = { path = "../cavetto-platform-core" }
@@ -20,6 +21,9 @@ uuid = { version = "1", features = ["v4"] }
 web-time = "1"
 base64 = "0.22"
 
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
+
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["font-kit"] }
 gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu", optional = true }
@@ -27,6 +31,20 @@ image = { version = "0.25", default-features = false, features = ["png"], option
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["x11", "wayland"] }
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { path = "../../.zed-source/crates/gpui_platform", features = ["font-kit"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["windows-manifest"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_ios = { path = "../../.zed-source/crates/gpui_ios" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", features = ["test-support"] }

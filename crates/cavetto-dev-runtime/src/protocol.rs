@@ -23,43 +23,9 @@ fn default_principal() -> String {
     "local-dev".to_string()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum InputAnchor {
-    #[default]
-    Center,
-    TopLeft,
-    Top,
-    TopRight,
-    Left,
-    Right,
-    BottomLeft,
-    Bottom,
-    BottomRight,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HostInputRequest {
-    #[serde(rename = "targetId", default)]
-    pub target_id: Option<String>,
-    #[serde(default)]
-    pub point: Option<[f32; 2]>,
-    #[serde(default)]
-    pub anchor: InputAnchor,
-    #[serde(default)]
-    pub offset: Option<[f32; 2]>,
-    pub action: String,
-    #[serde(default)]
-    pub value: Option<Value>,
-    #[serde(rename = "clickCount", default)]
-    pub click_count: Option<usize>,
-    #[serde(default)]
-    pub modifiers: Option<Value>,
-    #[serde(rename = "scrollDelta", default)]
-    pub scroll_delta: Option<[f32; 2]>,
-    #[serde(rename = "allowAmbiguous", default)]
-    pub allow_ambiguous: bool,
-}
+pub use cavetto_scene_mutation::ui_backend::{
+    UiInputAnchor as InputAnchor, UiInputRequest as HostInputRequest,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostInputOutcome {

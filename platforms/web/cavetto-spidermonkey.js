@@ -46,6 +46,7 @@ async function openVM(boot, deadline) {
       worker.onmessage = ({data}) => {
         clearTimeout(timer);
         if (data.error) fail(data.error);
+        else if (data.dev_error) reject(Error(data.dev_error));
         else resolve(data);
       };
       send();
@@ -55,14 +56,17 @@ async function openVM(boot, deadline) {
   return {
     initial,
     close: () => worker.terminate(),
-    dispatch(events) {
-      const bytes = new TextEncoder().encode(JSON.stringify(events) + "\n");
+    send(payload, timeout = 5000) {
+      const bytes = new TextEncoder().encode(JSON.stringify(payload) + "\n");
       if (bytes.byteLength > mailbox.byteLength - 4) throw Error("Input batch too large");
       return turn(() => {
         new Uint8Array(mailbox, 4).set(bytes);
         Atomics.store(size, 0, bytes.byteLength);
         Atomics.notify(size, 0);
-      }, 5000);
+      }, timeout);
+    },
+    dispatch(events) {
+      return this.send(events, 5000);
     },
   };
 }
@@ -90,6 +94,13 @@ export class SpiderMonkeyWorker {
 
   #emit(turn) {
     for (const batchJson of turn.batches) this.onmessage({data:{type:"emit", batchJson}});
+    if (Array.isArray(turn.inspector)) {
+      for (const [moduleId, value] of turn.inspector) {
+        this.onmessage({
+          data: { type: "inspector", payloadJson: JSON.stringify({ moduleId, value }) },
+        });
+      }
+    }
     this.#revision = turn.revision;
   }
 
@@ -108,9 +119,11 @@ export class SpiderMonkeyWorker {
     }).finally(() => { this.#queued--; });
   }
 
-  async #handle({type, id, sourceUrl, events}, expires) {
+  async #handle(command, expires) {
+    const {type, id, sourceUrl, events} = command;
     const send = data => this.onmessage({data});
     let turn;
+    let payloadData;
     if (type === "init" || type === "hot_reload") {
       if (this.#vm?.saving?.()) throw Error("Save in progress");
       const next = await prepare(sourceUrl, expires, () => this.#wake(next));
@@ -129,12 +142,42 @@ export class SpiderMonkeyWorker {
         throw Error("Stale input revision");
       }
       turn = await this.#vm.dispatch(events);
+    } else if (
+      type === "read_providers" ||
+      type === "edit_provider" ||
+      type === "dispatch_store_action" ||
+      type === "install_host_override" ||
+      type === "remove_host_override"
+    ) {
+      if (!this.#vm?.send) throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
+      const argument =
+        type === "read_providers"
+          ? command.providerId ?? null
+          : type === "edit_provider"
+            ? { providerId: command.providerId, field: command.field, value: command.value }
+            : type === "dispatch_store_action"
+              ? { storeId: command.storeId ?? "default", action: command.action }
+              : type === "install_host_override"
+                ? command.config ?? {}
+                : { id: command.overrideId ?? command.id ?? "" };
+      turn = await this.#vm.send({ dev_call: type, argument }, 8000);
+      payloadData = turn.reply ? JSON.parse(turn.reply) : {};
+    } else if (type === "eval_source" || type === "apply_hmr_module") {
+      if (!this.#vm?.send) throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
+      turn = await this.#vm.send(
+        {
+          eval_source: String(command.source || ""),
+          url: String(sourceUrl || "cavetto://dev-eval.js"),
+        },
+        10000
+      );
+      payloadData = { ok: true, raw: turn.reply };
     } else {
       throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
     }
     this.#emit(turn);
     const proof = {engine: turn.engine, instances:turn.instances ?? 1, storage:turn.storage, nodes: turn.nodes, revision: turn.revision};
     if (type === "init") send({type:"ready", proof, debuggerSupported:false});
-    else send({type:"cmd_result", id, ok:true, data:{proof}});
+    else send({type:"cmd_result", id, ok:true, data: payloadData !== undefined ? payloadData : {proof}});
   }
 }

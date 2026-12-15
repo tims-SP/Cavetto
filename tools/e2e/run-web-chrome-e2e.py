@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Full Local Cavetto Web Preview + Real Google Chrome WASM (`gpui_web` + `cavetto-gpui-host-renderer` + Hermes WASM Worker) E2E Verifier.
+"""Full Local Cavetto Web Preview + Real Google Chrome WASM (`gpui_web` + `cavetto-gpui-host-renderer` + SpiderMonkey WASI Worker) E2E Verifier.
 
 Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
 1. Serves real Zed v1.30.2 single-threaded `gpui_web` + `cavetto-gpui-host-renderer` WASM (`pkg/cavetto_gpui_web_host*`)
-   alongside Dedicated Worker `hermes.wasm` (`-DHERMES_ENABLE_DEBUGGER=true`, HBC v99) via `cavetto-web-bridge`.
+   alongside Dedicated Worker `cavetto_spidermonkey.wasm` via `cavetto-web-bridge`.
 2. Launches real `/usr/bin/google-chrome` in Xvfb with ANGLE/SwiftShader WebGL2 enabled.
 3. Drives real OS mouse clicks via `xdotool` computed directly from `gpui_web` prepaint `BoundsRect`
-   queried through real `cavetto-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`, `debug`).
+   queried through real `cavetto-dev` CLI (`acquire`, `observe`, `query`, `wait`, `reload`, `cap list`, `trace`, `debug targets`).
 4. Verifies:
    - Solid 2.0, Settings Redux, and 81-Component UI Kit Showcase (`uikit-showcase`) in Chrome WebGL2
    - Mandatory Cross-Origin Isolation (`COOP`/`COEP`) -> real Browser `OPFS` + `IndexedDB` (`DB5`) persistence across
-     an actual `window.location.reload()` and Dedicated Worker `SharedArrayBuffer` + `Atomics` debugger IPC
-   - Full `cavetto-dev debug` closure (`targets`, `breakpoint`, `pause`, `stack`, `step-over`, `continue`) inside Hermes WASM Worker
+     an actual `window.location.reload()`
    - Read-only `Cavetto Preview Inspector` endpoint (`/bridge/preview-inspector` + dynamic `/bridge/bundles`)
    - Browser `Fetch` Network Gateway host-locking, SSRF private/metadata block, and 302 redirect SSRF block
    - Honest `unsupported` Web capabilities (`media.camera`, `device.nfc`) and `storage.app` / `clipboard` probe
@@ -142,11 +141,10 @@ def verify_single_target(
     tls: bool,
     full_suite: bool,
     suite_dir: Path,
-    hermes_wasm_dir: Path = Path("target/hermes-wasm-debug"),
 ) -> dict:
     assert bundle_path.exists(), f"Missing bundle: {bundle_path}"
     assert Path("pkg/cavetto_gpui_web_host_bg.wasm").exists(), "Missing pkg/cavetto_gpui_web_host_bg.wasm (run wasm-bindgen)"
-    assert (hermes_wasm_dir / "hermes.wasm").exists(), f"Missing {hermes_wasm_dir / 'hermes.wasm'}"
+    assert Path("pkg/cavetto_spidermonkey.wasm").exists(), "Missing pkg/cavetto_spidermonkey.wasm (run tools/build-core-web.sh)"
 
     display = find_free_display()
     with tempfile.TemporaryDirectory(prefix=f"cavetto-web-wasm-{framework}-", ignore_cleanup_errors=True) as td:
@@ -167,7 +165,6 @@ def verify_single_target(
             "--bundle", str(bundle_path),
             "--framework", framework,
             "--web-root", str(Path.cwd()),
-            "--hermes-wasm-dir", str(hermes_wasm_dir),
             "--data-dir", str(data_dir),
             "--token", "local-dev-token",
         ]
@@ -197,7 +194,7 @@ def verify_single_target(
                     ready = json.loads(line[len("CAVETTO_WEB_BRIDGE_READY:"):])
                     break
             assert ready, "Timed out waiting for CAVETTO_WEB_BRIDGE_READY"
-            assert ready.get("hermes_debug_available") is True, f"Hermes debug artifacts missing: {ready}"
+            assert ready.get("engine") == "spidermonkey-worker", f"Unexpected engine: {ready}"
 
             rpc_endpoint = ready["rpc_endpoint"]
             web_url = ready["web_url"]
@@ -225,7 +222,7 @@ def verify_single_target(
                 stderr=subprocess.STDOUT,
             )
 
-            # Wait for real gpui_web WASM paint & Hermes Worker bounds telemetry via cavetto-dev CLI
+            # Wait for real gpui_web WASM paint & SpiderMonkey Worker bounds telemetry via cavetto-dev CLI
             target_probe_id = (
                 "uikit-showcase-root"
                 if framework == "uikit"
@@ -248,7 +245,7 @@ def verify_single_target(
                 except Exception:
                     pass
                 time.sleep(0.15)
-            assert ready_frame, f"Timed out waiting for Chrome gpui_web WebGL2 render + Hermes Worker bounds for {framework}"
+            assert ready_frame, f"Timed out waiting for Chrome gpui_web WebGL2 render + SpiderMonkey Worker bounds for {framework}"
 
             acq = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
             epoch = acq["data"]["lease_epoch"]
@@ -261,15 +258,12 @@ def verify_single_target(
             assert max_stddev > 8.0, f"Chrome gpui_web canvas appears blank (max_stddev={max_stddev})"
 
             state_before = http_json(f"{web_url}bridge/state")
-            assert state_before.get("engine") == "hermes-worker", f"Expected hermes-worker engine: {state_before}"
-            assert state_before.get("hermesDebugAvailable") is True
+            assert state_before.get("engine") == "spidermonkey-worker", f"Expected spidermonkey-worker engine: {state_before}"
             db5_probe = (state_before.get("browserReports") or {}).get("db5Probe") or {}
             assert db5_probe.get("crossOriginIsolated") is True, f"Expected mandatory COOP/COEP isolation: {db5_probe}"
             assert db5_probe.get("db5Backend") == "web_opfs_worker", f"Expected OPFS DB5 backend: {db5_probe}"
-            hermes_proof = (state_before.get("browserReports") or {}).get("hermesProof") or {}
-            assert hermes_proof.get("inHermesRuntime") is True and hermes_proof.get("bytecode_version") == 99, (
-                f"Expected HBC v99 Hermes proof: {hermes_proof}"
-            )
+            sm_proof = (state_before.get("browserReports") or {}).get("spiderMonkeyProof") or {}
+            assert sm_proof, f"Expected SpiderMonkey proof in browserReports: {state_before.get('browserReports')}"
 
             # Verify dynamic /bridge/bundles & read-only /bridge/preview-inspector
             bundles_info = http_json(f"{web_url}bridge/bundles")
@@ -277,7 +271,7 @@ def verify_single_target(
                 f"Expected UIKit Showcase (81) in /bridge/bundles: {bundles_info}"
             )
             insp_info = http_json(f"{web_url}bridge/preview-inspector")
-            assert insp_info.get("readOnly") is True and insp_info.get("engine") == "hermes-worker"
+            assert insp_info.get("readOnly") is True and insp_info.get("engine") == "spidermonkey-worker"
             assert insp_info.get("gcp", {}).get("root") is not None
             assert insp_info.get("motion") is not None
             assert len(insp_info.get("boundsByNode", {})) > 0
@@ -320,118 +314,18 @@ def verify_single_target(
                 assert inv_web["ok"] and inv_web["data"]["outcome"]["route"] == "framework_invoke", inv_web
                 assert inv_web["data"]["receipt"]["stages"]["HostDispatchComplete"]["status"] == "not_required", inv_web
 
-                # 5. Hot reload gen-1 -> gen-2 over live Chrome Hermes WASM Worker bridge
+                # 5. Hot reload gen-1 -> gen-2 over live Chrome SpiderMonkey WASI Worker bridge
                 rel = run_cli(cli_bin, rpc_endpoint, token, epoch, "reload")
                 assert rel["ok"] and rel["data"]["new_generation"] == "gen-2", f"hot reload failed: {rel}"
 
-                # 6. Full Hermes WASM Worker Scope Debugger verification via cavetto-dev debug CLI
+                # 6. Verify debug targets reports SpiderMonkey WASI execution mode cleanly
                 if full_suite:
                     tgt_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "targets")
                     tgt = tgt_res["data"]["targets"][0]
-                    assert tgt["scope_debug_supported"] is True and tgt["source_breakpoints_supported"] is True, (
-                        f"Expected Hermes WASM debug support in targets: {tgt}"
-                    )
-                    assert tgt["bytecode_version"] == "99"
-
-                    pause_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "pause")
-                    assert pause_res["ok"] and pause_res["data"]["status"] == "paused", f"debug pause failed: {pause_res}"
-                    pause_id = pause_res["data"]["pause"]["pause_id"]
-                    frames = pause_res["data"]["pause"]["frames"]
-                    assert len(frames) >= 1, f"Expected JS frames while paused: {pause_res}"
-
-                    stack_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "stack", pause_id)
-                    assert stack_res["ok"] and len(stack_res["data"]["pause"]["frames"]) >= 1
-
-                    insp_paused = http_json(f"{web_url}bridge/preview-inspector")
-                    assert insp_paused.get("activePause") is not None, "Expected activePause in /bridge/preview-inspector"
-
-                    step_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "step-over", pause_id)
-                    assert step_res["ok"], f"debug step-over failed: {step_res}"
-                    next_pause = step_res["data"].get("pause")
-                    if next_pause and next_pause.get("pause_id"):
-                        cont_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "continue", next_pause["pause_id"])
-                        assert cont_res["ok"], f"debug continue failed: {cont_res}"
-
-                    # Also verify source breakpoint set -> dispatch trigger -> pause at breakpoint -> L4 eval-frame -> continue
-                    src_lines = bundle_path.read_text(encoding="utf-8", errors="ignore").splitlines()
-                    bp_line = next(
-                        (idx + 1 for idx, ln in enumerate(src_lines) if "function dispatchHostEvent(" in ln),
-                        None,
-                    )
-                    assert bp_line is not None, f"Missing dispatchHostEvent in {bundle_path}"
-                    fn_snippet = "\n".join(src_lines[bp_line - 1 : min(len(src_lines), bp_line + 15)])
-                    list_m = re.search(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*Array\.isArray\(", fn_snippet)
-                    stop_m = re.search(r"\blet\s+([A-Za-z_$][\w$]*)\s*=\s*false\b", fn_snippet)
-                    list_var = list_m.group(1) if list_m else "list"
-                    stop_var = stop_m.group(1) if stop_m else "stopped"
-                    stop_bp_line = next(
-                        (
-                            idx + 1
-                            for idx in range(bp_line - 1, min(len(src_lines), bp_line + 15))
-                            if f"if ({stop_var} || !ev)" in src_lines[idx]
-                        ),
-                        bp_line + 3,
-                    )
-                    rel_bp_file = str(bundle_path)
-                    bp_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "breakpoint", rel_bp_file, str(stop_bp_line))
-                    assert bp_res["ok"], f"debug breakpoint failed: {bp_res}"
-                    bp_id = bp_res["data"]["breakpoint"]["breakpoint_id"]
-                    rev_pre_bp = run_cli(cli_bin, rpc_endpoint, token, epoch, "observe")["data"]["sceneRevision"]
-                    act_bp = run_cli(cli_bin, rpc_endpoint, token, epoch, "act", "theme-toggle-btn", "--action", "click")
-                    assert act_bp["ok"], f"ui act before breakpoint pause failed: {act_bp}"
-                    bp_pause = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "pause")
-                    assert bp_pause["ok"] and bp_pause["data"]["status"] == "paused"
-                    assert bp_pause["data"]["pause"]["frames"][0]["functionName"] == "dispatchHostEvent", (
-                        f"Expected pause inside dispatchHostEvent: {bp_pause}"
-                    )
-                    bp_pause_id = bp_pause["data"]["pause"]["pause_id"]
-                    bp_stack = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "stack", bp_pause_id)
-                    assert len(bp_stack["data"]["pause"]["frames"]) >= 1
-
-                    # L4 paused-frame debugger eval (read -> in-place mutate -> const reject -> stale revision reject)
-                    eval_read = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", stop_var)
-                    assert eval_read["ok"] and eval_read["data"]["eval"]["ok"] is True, f"eval read failed: {eval_read}"
-                    assert eval_read["data"]["eval"]["value"].get("value") is False, f"expected {stop_var}===false: {eval_read}"
-
-                    eval_mut = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", f"{stop_var} = true")
-                    assert eval_mut["ok"] and eval_mut["data"]["eval"]["ok"] is True, f"eval mutate failed: {eval_mut}"
-                    assert eval_mut["data"]["eval"]["value"].get("value") is True, f"expected {stop_var}=true return: {eval_mut}"
-
-                    eval_const_err = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", f"{list_var} = []")
-                    assert eval_const_err["ok"] and eval_const_err["data"]["eval"]["ok"] is False, (
-                        f"const reassignment must return eval.ok=false: {eval_const_err}"
-                    )
-
-                    eval_stale = run_cli_allow_fail(
-                        cli_bin, rpc_endpoint, token, epoch, "debug", "eval-frame", bp_pause_id, "0", stop_var, "--revision", "rev-stale"
-                    )
-                    assert eval_stale.get("ok") is False and (eval_stale.get("error") or {}).get("code") == "REVISION_MISMATCH", (
-                        f"expected REVISION_MISMATCH on stale revision: {eval_stale}"
-                    )
-
-                    bp_cont = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "continue", bp_pause_id)
-                    assert bp_cont["ok"]
-                    time.sleep(0.12)
-                    rev_post_bp = run_cli(cli_bin, rpc_endpoint, token, epoch, "observe")["data"]["sceneRevision"]
-                    assert rev_post_bp == rev_pre_bp, (
-                        f"expected stopped=true L4 mutation to short-circuit click handler (rev {rev_pre_bp} vs {rev_post_bp})"
-                    )
-
+                    assert "spidermonkey" in tgt.get("engine", {}), f"Expected spidermonkey engine in targets: {tgt}"
                     debug_report = {
                         "target": tgt,
-                        "pauseFrames": len(frames),
-                        "stepPausedAgain": bool(next_pause),
-                        "breakpointLine": stop_bp_line,
-                        "breakpointId": bp_id,
-                        "breakpointFrames": len(bp_stack["data"]["pause"]["frames"]),
-                        "breakpointTopFrame": {
-                            "functionName": bp_stack["data"]["pause"]["frames"][0].get("functionName"),
-                            "fileName": bp_stack["data"]["pause"]["frames"][0].get("fileName"),
-                            "line": bp_stack["data"]["pause"]["frames"][0].get("line"),
-                            "scopeCount": len(bp_stack["data"]["pause"]["frames"][0].get("scopes", [])),
-                        },
-                        "evalFrameVerified": True,
-                        "shortCircuitedByStopped": rev_post_bp == rev_pre_bp,
+                        "scopeDebugSupported": bool(tgt.get("scope_debug_supported")),
                     }
 
                 # 7. Capability registry + trace checks
@@ -583,8 +477,7 @@ def verify_single_target(
             out_json = suite_dir / out_tag
             smoke_payload = {
                 "coop_coep": True,
-                "engine": "hermes-worker",
-                "hermes_debug_available": True,
+                "engine": "spidermonkey-worker",
                 "png_size": list(im.size),
                 "max_stddev": max_stddev,
                 "xdotool_clicks": len(clicks),
@@ -612,8 +505,8 @@ def verify_single_target(
             summary = json.loads(out_json.read_text(encoding="utf-8"))
             summary["wasm_gpui_web"] = True
             summary["coop_coep"] = True
-            summary["hermes_worker"] = True
-            summary["hermes_debugger"] = debug_report
+            summary["spidermonkey_worker"] = True
+            summary["spidermonkey_debug_info"] = debug_report
             summary["fetch_gateway_verified"] = bool(gateway_res)
             summary["db5_reload_persisted"] = reload_persisted
             out_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -637,9 +530,8 @@ def verify_single_target(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--framework", default="solid", choices=["solid", "uikit", "redux"])
-    ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across Solid 2.0, settings-redux, 81-component UIKit, DB5 reload & Hermes Worker Debugger")
+    ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across Solid 2.0, settings-redux, 81-component UIKit & DB5 reload")
     ap.add_argument("--bundle", default=None)
-    ap.add_argument("--hermes-wasm-dir", default="target/hermes-wasm-debug")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--full-suite", action="store_true")
     ap.add_argument("--bridge-bin", default=None)
@@ -655,13 +547,12 @@ def main() -> int:
     suite_dir.mkdir(parents=True, exist_ok=True)
     bridge_bin = args.bridge_bin or ("target/release/cavetto-web-bridge" if Path("target/release/cavetto-web-bridge").exists() else "target/debug/cavetto-web-bridge")
     cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
-    hermes_wasm_dir = Path(args.hermes_wasm_dir)
 
     if args.all:
         results = []
-        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, suite_dir, hermes_wasm_dir))
-        results.append(verify_single_target("redux", Path("dist/settings-redux.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
-        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir, hermes_wasm_dir))
+        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, suite_dir))
+        results.append(verify_single_target("redux", Path("dist/settings-redux.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir))
+        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir))
         for r in results:
             print("WEB_CHROME_E2E_PASS:" + json.dumps(r))
         return 0
@@ -680,7 +571,6 @@ def main() -> int:
         args.tls,
         args.full_suite or args.framework == "solid",
         suite_dir,
-        hermes_wasm_dir,
     )
     print("WEB_CHROME_E2E_PASS:" + json.dumps(res))
     return 0
