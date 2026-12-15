@@ -205,6 +205,12 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
     }
     return { status: "invoked" };
   }
+  if (capId === "storage.sync") {
+    return {
+      status: "unsupported",
+      reason: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web included)",
+    };
+  }
   if (capId === "file.picker") {
     return { status: "invoked", picked: "config-backup.json", backend: "web-file-picker-sim" };
   }
@@ -1640,6 +1646,14 @@ async function handleBridgeCommand(cmd) {
       } catch (_e) {
         data = { removed: true };
       }
+    } else if (cmd_type === "storage_usage") {
+      data = await callWorker("storage_usage", {}, 8000);
+    } else if (cmd_type === "storage_cleanup") {
+      data = await callWorker("storage_cleanup", { scope: payload?.scope || "all_caches", app: payload?.app ?? null }, 8000);
+      await sleep(50);
+      await pushTelemetryNow();
+    } else if (cmd_type === "storage_uninstall") {
+      data = await callWorker("storage_uninstall", { app: payload?.app || "foundation", level: payload?.level || "retain" }, 8000);
     }
     await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {

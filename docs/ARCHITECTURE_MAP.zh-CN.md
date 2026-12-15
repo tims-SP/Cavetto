@@ -350,6 +350,13 @@ sequenceDiagram
 
 **桌面调用路径。** Desktop 处理暂存板自有内容时调用 `Core::save_owned`。提供方需通过 Save v1 授权和文件选择检查。对于其他应用借出的内容，仍需原始所有者的委托。较大的资源可由 [Exchange](../crates/cavetto-core/src/exchange.rs) 先生成有界副本，再按租约分块读取。每次读取都重新检查授权。
 
+**统一三空间存储容器（System / App Sandbox / Cavetto Home）。** [storage.rs](../crates/cavetto-core/src/storage.rs) 与 [InstallStore](../crates/cavetto-core/src/install.rs) 将运行时存储严格隔离为三层：
+- `System`：安装记录、防降级/吊销 tombstones、任务日志、Shell Presentation 与可再生系统缓存；应用代码无法直接写入。
+- `App Sandbox`：按应用摘要严格隔离的私有沙箱（`storage/` KV 与安全凭据、分级迁移 `business/`、`cache/`）；通过 [storage.app](../crates/cavetto-capability-gateway/src/persistence.rs) 网关暴露，`Dev` 与 `Foundation` 面板可通过 `storage.usage` / `storage.cleanup` / `storage.uninstall` 查询和清理。
+- `Cavetto Home`：独立于任何应用安装周期的用户个人文件区（`Documents/`、`Archive/`、`Exports/`）；所有卸载级别均**不**删除其中的用户文件，支持按需创建式（create-only）SHA-256 核验导出。
+- **分级卸载（Tiered Uninstall）**：Level 1（`RetainAppData`）停止执行并撤销租约，仅移除活动包并保留应用沙箱与 Home；Level 2（`DeleteAppData`）物理回收整个应用沙箱与系统可再生状态，仅保留最小版本与吊销 tombstone 且不触碰 Home；Level 3（`CleanupScope`）按需清理可再生缓存或已卸载应用的遗留沙箱。
+- **宿主机目录同步明确延后**：为避免副本冗余与陈旧引用不一致，六个平台（Linux / macOS / Windows / iOS / Android / Web）均未实现 `storage.sync`，在网关层（[StorageSyncProvider](../crates/cavetto-capability-gateway/src/providers.rs)）、Runtime/MCP/CLI 与 Foundation 文件管理器面板均诚实返回 `UNSUPPORTED_CAPABILITY`。
+
 **两个产品入口的范围。** [基础应用计划](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) 和[生态架构第 16 节](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) 以三应用协作为最小验收。Desktop 另提供图片、视频和电子书等入口，文件管理器可以连接 WebDAV。桌面应用的共享目录、剪贴板和外部播放器不在 Reading desk 的验收范围内。笔记与音频播放器仍是候选。
 
 ## 09 迭代与评审清单

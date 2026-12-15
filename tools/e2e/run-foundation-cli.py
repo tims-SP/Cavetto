@@ -586,10 +586,33 @@ def verify(args, env, root, browser=None, *, driver=None):
         archive = until(receipt)
         assert archive["status"] == "saved"
         assert read_file(storage / archive["file"]) == contents
+        if not device:
+            storage_summary_node = until(lambda: query("storage-spaces-summary"))
+            storage_payload = json.loads(storage_summary_node["value"])
+            assert storage_payload["host_directory_sync_supported"] is False, storage_payload
+            assert "Unsupported" in node("storage-sync-status")["name"]
+            if not browser:
+                rpc_usage = cli("storage", "usage")
+                assert rpc_usage["host_directory_sync_supported"] is False, rpc_usage
+                assert rpc_usage["cavetto_home"]["file_count"] >= 2, rpc_usage
+                click("storage-cleanup-caches")
+                sync_proc = subprocess.run(
+                    [args.cli, "--ready-file", ready, "storage", "sync-status"],
+                    text=True, capture_output=True, timeout=15, env=env,
+                )
+                assert sync_proc.returncode != 0, sync_proc.stdout
         click("nav-board")
         click("board-remove")
         assert not query("board-title")
         assert read_file(file) == preserved
+    if install and not device and not browser:
+        deleted = install.command("uninstall", "--level", "delete-app-data")
+        assert deleted["data_policy"] == "delete" and deleted["app_data_deleted"] is True
+        assert deleted["cavetto_home_preserved"] is True
+        assert not (install.registry / "data" / install.identity / "system").exists()
+        assert not (install.registry / "data" / install.identity / "sandboxes").exists()
+        assert read_file(file) == preserved
+        assert read_file(storage / archive["file"]) == contents
     report = {"platform":"web" if browser else "desktop", "engine_checks":engine_checks, "engine": "spidermonkey", "title": title, "receipt": saved, "actions": trace,
               "indicator_widths": indicators, "blank_captures": blank_frames, "profile": args.profile,
               "feed_sha256": hashlib.sha256(args.feed.read_bytes()).hexdigest(),

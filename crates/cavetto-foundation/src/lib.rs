@@ -6,6 +6,7 @@ use cavetto_core::{
     exchange::{Lease, Operation, ResourceRef, SaveRequest},
     package::{Dependency, Feature, Manifest, Phase, Requirement},
     presentation::{MountId, Skin},
+    storage::{CleanupScope, StorageSpaces, UninstallLevel},
     tasks::{SaveError, Status, TaskId},
     Core, Subject,
 };
@@ -180,6 +181,7 @@ enum Action {
     },
     Documents,
     Archive,
+    CleanupCaches,
 }
 
 // A picker is an outstanding offer to one Files generation. No article
@@ -514,7 +516,13 @@ impl Workspace {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         fs::create_dir_all(&system_root).map_err(|e| e.to_string())?;
         let board: Vec<String> = read_private(&root.join("board.json"))?;
-        let mut core = Core::open(&system_root)?;
+        let mut core = if root != system_root {
+            let sandbox_root = system_root.parent().unwrap_or(&system_root).join("sandboxes");
+            let spaces = StorageSpaces::from_roots(system_root.clone(), sandbox_root, root.clone())?;
+            Core::open_spaces(spaces)?
+        } else {
+            Core::open(&system_root)?
+        };
 
         let mut live = Vec::new();
         let mut shell_bundles = BTreeMap::new();
@@ -780,15 +788,72 @@ impl Workspace {
             }
             FILES => {
                 let files = storage::files(&self.root).map_err(|e| e.to_string())?;
+                let storage_report = self.storage_usage().ok();
                 Ok(Some(json!({
                     "files": files,
                     "picker": self.picker.as_ref().map(|p| &self.articles[p.article].title),
                     "receipt": self.receipt,
                     "task": self.snapshot,
+                    "storage": storage_report,
                 })))
             }
             _ => Ok(None),
         }
+    }
+
+    pub fn storage_usage(&self) -> Result<Value, String> {
+        let mut report = self.core.storage_usage()?;
+        report.cavetto_home.entries.retain(|entry| {
+            entry.relative_path != "board.json" && entry.relative_path != "last-save.json"
+        });
+        report.cavetto_home.file_count = report.cavetto_home.entries.len() as u64;
+        report.cavetto_home.total_bytes = report.cavetto_home.entries.iter().map(|e| e.bytes).sum();
+        serde_json::to_value(report).map_err(|e| e.to_string())
+    }
+
+    pub fn cleanup_storage(&mut self, scope: &str, app: Option<&str>) -> Result<Value, String> {
+        let parsed = match scope {
+            "system_caches" | "system" => CleanupScope::SystemCaches,
+            "app_caches" | "apps" => CleanupScope::AppCaches {
+                app: app.map(str::to_string),
+            },
+            "all_caches" | "caches" => CleanupScope::AllCaches,
+            "retained_app_sandbox" | "retained" => CleanupScope::RetainedAppSandbox {
+                app: app
+                    .ok_or_else(|| "retained_app_sandbox cleanup requires --app <id>".to_string())?
+                    .to_string(),
+            },
+            other => {
+                return Err(format!(
+                    "unknown cleanup scope '{other}' (expected system_caches | app_caches | all_caches | retained_app_sandbox)"
+                ))
+            }
+        };
+        let receipt = self.core.cleanup_storage(parsed)?;
+        serde_json::to_value(receipt).map_err(|e| e.to_string())
+    }
+
+    pub fn export_home(
+        &self,
+        dest_dir: &str,
+        paths: Option<&[String]>,
+    ) -> Result<Value, String> {
+        let receipt = self.core.export_home(paths, Path::new(dest_dir))?;
+        serde_json::to_value(receipt).map_err(|e| e.to_string())
+    }
+
+    pub fn uninstall_app(&mut self, app: &str, level: &str) -> Result<Value, String> {
+        let parsed = match level {
+            "retain" | "retain_app_data" | "retain-app-data" => UninstallLevel::RetainAppData,
+            "delete_app_data" | "delete-app-data" | "delete" => UninstallLevel::DeleteAppData,
+            other => {
+                return Err(format!(
+                    "unknown uninstall level '{other}' (expected retain | delete-app-data)"
+                ))
+            }
+        };
+        let receipt = self.core.uninstall_tiered(app, parsed)?;
+        serde_json::to_value(receipt).map_err(|e| e.to_string())
     }
 
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
@@ -1173,6 +1238,13 @@ impl Workspace {
                 self.snapshot = Some(task_to_json(&snap));
                 self.active_task = Some((task_id, rel_file));
                 self.status = "Saving…".into();
+            }
+            (FILES, CleanupCaches) if !self.saving() => {
+                let receipt = self.core.cleanup_storage(CleanupScope::AllCaches)?;
+                self.status = format!(
+                    "Cleaned {} B caches · Home preserved",
+                    receipt.reclaimed_bytes
+                );
             }
             _ => return Err("operation denied for this provider or task state".into()),
         }

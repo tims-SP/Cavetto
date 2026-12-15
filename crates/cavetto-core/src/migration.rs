@@ -17,10 +17,9 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_DEPTH: usize = 16;
 
 pub(crate) fn path(dir: &Path, id: Option<Uuid>) -> PathBuf {
-    let data = dir.join("data");
     match id {
-        None => data.join("business"),
-        Some(id) => data.join("versions").join(id.to_string()),
+        None => dir.join("business"),
+        Some(id) => dir.join("versions").join(id.to_string()),
     }
 }
 
@@ -74,7 +73,7 @@ pub(crate) fn stage(
     if next.len() > MAX_ENTRIES {
         return Err("too many migrated files".into());
     }
-    let versions = dir.join("data/versions");
+    let versions = dir.join("versions");
     fs::create_dir_all(&versions).map_err(err)?;
     let id = Uuid::new_v4();
     let stage = tempfile::Builder::new()
@@ -120,7 +119,7 @@ pub(crate) fn stage(
     sync_dir(stage.path()).map_err(err)?;
     fs::rename(stage.path(), path(dir, Some(id))).map_err(err)?;
     sync_dir(&versions).map_err(err)?;
-    sync_dir(&dir.join("data")).map_err(err)?;
+    sync_dir(dir).map_err(err)?;
     Ok(id)
 }
 
@@ -130,7 +129,7 @@ pub(crate) fn cleanup(
     current: Option<Uuid>,
     previous: Option<Uuid>,
 ) -> std::io::Result<()> {
-    let versions = dir.join("data/versions");
+    let versions = dir.join("versions");
     if !versions.try_exists()? {
         return Ok(());
     }

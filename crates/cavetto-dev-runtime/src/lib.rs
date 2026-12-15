@@ -4493,6 +4493,92 @@ impl DevRuntimeCore {
                 });
                 Ok(("Connected target capabilities. Other platforms are unmeasured.".into(), matrix, vec![]))
             }
+            "storage.usage" => {
+                let data = self.host.storage_usage().map_err(|e| {
+                    if e.contains("UNSUPPORTED_CAPABILITY") {
+                        ("UNSUPPORTED_CAPABILITY", e, false)
+                    } else {
+                        ("INTERNAL", e, true)
+                    }
+                })?;
+                Ok(("storage usage breakdown collected".into(), data, vec![]))
+            }
+            "storage.cleanup" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let scope = p
+                    .get("scope")
+                    .and_then(Value::as_str)
+                    .unwrap_or("all_caches");
+                let app = p.get("app").and_then(Value::as_str);
+                let data = self
+                    .host
+                    .storage_cleanup(scope, app)
+                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                Ok((format!("storage cleanup ({scope}) completed"), data, vec![]))
+            }
+            "storage.export" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let dest_dir = p
+                    .get("destDir")
+                    .or_else(|| p.get("dest_dir"))
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing destDir parameter".into(), false))?;
+                let paths: Option<Vec<String>> = p
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    });
+                let data = self
+                    .host
+                    .storage_export_home(dest_dir, paths.as_deref())
+                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                Ok((format!("exported Cavetto Home to {dest_dir}"), data, vec![]))
+            }
+            "storage.uninstall" => {
+                {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                }
+                let app = p
+                    .get("app")
+                    .and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing app parameter".into(), false))?;
+                let level = p
+                    .get("level")
+                    .and_then(Value::as_str)
+                    .unwrap_or("retain");
+                let data = self
+                    .host
+                    .storage_uninstall(app, level)
+                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                Ok((format!("uninstalled {app} (level={level})"), data, vec![]))
+            }
+            "storage.sync" => {
+                let session_snap = self.session.lock().clone();
+                let ctx = session_snap.execution_context(Some(op_id.to_string()));
+                let err = self
+                    .capability_backend
+                    .invoke(&ctx, "storage.sync", "status", &json!({}))
+                    .err()
+                    .unwrap_or_else(|| {
+                        "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms"
+                            .to_string()
+                    });
+                Err(("UNSUPPORTED_CAPABILITY", err, false))
+            }
 
             other => Err(("METHOD_NOT_FOUND", format!("unknown runtime method '{other}'"), false)),
         }
@@ -8216,6 +8302,33 @@ mod tests {
         assert_eq!(rows.iter().filter(|row| row["active"] == true).count(), 1);
         assert!(rows.iter().filter(|row| row["active"] == false)
             .all(|row| row["l4Eval"].is_null() && row["windowCapture"].is_null()));
+    }
+
+    #[test]
+    fn storage_rpc_enforces_leases_and_deferred_sync_unsupported() {
+        let (_dir, rt) = make_runtime(true);
+        let sync = rt.handle_request(RuntimeRequest {
+            request_id: "st-sync".into(),
+            principal_id: "st-agent".into(),
+            lease_epoch: None,
+            method: "storage.sync".into(),
+            params: json!({}),
+        });
+        assert_eq!(sync["ok"], false);
+        assert_eq!(sync["error"]["code"], "UNSUPPORTED_CAPABILITY");
+
+        // Observer cannot mutate storage.cleanup/export/uninstall
+        for mut_method in ["storage.cleanup", "storage.export", "storage.uninstall"] {
+            let denied = rt.handle_request(RuntimeRequest {
+                request_id: format!("st-deny-{mut_method}"),
+                principal_id: "st-obs".into(),
+                lease_epoch: None,
+                method: mut_method.into(),
+                params: json!({ "app": "foundation", "destDir": "/tmp" }),
+            });
+            assert_eq!(denied["ok"], false, "{mut_method}");
+            assert_eq!(denied["error"]["code"], "PERMISSION_DENIED", "{mut_method}");
+        }
     }
 }
 

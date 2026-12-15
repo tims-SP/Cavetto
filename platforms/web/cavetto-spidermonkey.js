@@ -172,6 +172,37 @@ export class SpiderMonkeyWorker {
         10000
       );
       payloadData = { ok: true, raw: turn.reply };
+    } else if (type === "storage_usage") {
+      if (this.#vm?.storageUsage) {
+        payloadData = await this.#vm.storageUsage();
+        send({ type: "cmd_result", id, ok: true, data: payloadData });
+        return;
+      }
+      payloadData = {
+        spaces: ["system:web:system", "app_sandbox:web:sandbox", "cavetto_home:web:home"],
+        system: { root: "web:system", metadata_bytes: 0, cache_bytes: 0, total_bytes: 0 },
+        app_sandboxes: [],
+        cavetto_home: { root: "web:home", total_bytes: 0, file_count: 0, entries: [] },
+        host_directory_sync_supported: false,
+        host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms",
+      };
+      send({ type: "cmd_result", id, ok: true, data: payloadData });
+      return;
+    } else if (type === "storage_cleanup") {
+      if (this.#vm?.storageCleanup) {
+        const res = await this.#vm.storageCleanup(command.scope || "all_caches");
+        turn = res.turn;
+        payloadData = res.receipt;
+      } else {
+        throw Error("storage.cleanup requires an active foundation workspace");
+      }
+    } else if (type === "storage_uninstall") {
+      if (this.#vm?.storageUninstall) {
+        payloadData = await this.#vm.storageUninstall(command.app || "foundation", command.level || "retain");
+        send({ type: "cmd_result", id, ok: true, data: payloadData });
+        return;
+      }
+      throw Error("storage.uninstall requires an active foundation workspace");
     } else {
       throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
     }

@@ -4,7 +4,7 @@
 //! on headless Linux VMs returns honest `Unsupported` (test simulation only via D4).
 
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
-use crate::providers::{ComposedHostBackend, DomainCapabilityProvider};
+use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
@@ -505,6 +505,10 @@ impl LinuxHostBackend {
 
         let providers: Vec<Arc<dyn DomainCapabilityProvider>> = vec![
             Arc::new(LinuxStorageAppProvider { app_storage_root }),
+            Arc::new(StorageSyncProvider {
+                provider_id: "linux.storage.sync",
+                platform_label: "linux",
+            }),
             Arc::new(LinuxFilePickerProvider),
             Arc::new(LinuxCredentialsProvider { secrets_file }),
             Arc::new(LinuxClipboardProvider {
