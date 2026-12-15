@@ -1,22 +1,13 @@
 //! Trusted local distribution. An independent host pin covers the complete
 //! package, including publisher, release identity, declarations and payload.
 //! The envelope contains no filesystem paths and extraction executes no code.
-use crate::{exchange::Operation, install::digest, migration::BusinessFiles, Core, Subject};
+use crate::{exchange::Operation, migration::BusinessFiles, Core, Subject};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 
-/// Trust inputs come from the Host, never from an imported package. A key is
-/// scoped to one publisher. The Host controls key rotation and source policy.
-pub enum Source<'a> {
-    Sha256(&'a str),
-    Ed25519 {
-        publisher: &'a str,
-        public_key: &'a [u8],
-        signature: &'a [u8],
-    },
-}
+pub use cavetto_install::Source;
 
 const MAGIC: &[u8; 8] = b"CAVETTO\x01";
 const HEADER: usize = MAGIC.len() + 4;
@@ -157,24 +148,7 @@ impl Manifest {
         if bytes.len() < HEADER || bytes.len() > MAX_PACKAGE || !bytes.starts_with(MAGIC) {
             return Err("unsupported or untrusted package".into());
         }
-        let publisher = match source {
-            Source::Sha256(pin) => {
-                if digest(bytes) != pin {
-                    return Err("untrusted package digest".into());
-                }
-                None
-            }
-            Source::Ed25519 {
-                publisher,
-                public_key,
-                signature,
-            } => {
-                ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key)
-                    .verify(bytes, signature)
-                    .map_err(|_| "invalid package signature")?;
-                Some(publisher)
-            }
-        };
+        let publisher = source.verify(bytes)?;
         let len = u32::from_be_bytes(bytes[MAGIC.len()..HEADER].try_into().unwrap()) as usize;
         if len > MAX_MANIFEST || HEADER + len >= bytes.len() {
             return Err("invalid package length".into());

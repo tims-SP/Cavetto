@@ -1,5 +1,5 @@
 #![cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-use cavetto_spidermonkey::{Bundle, Core, NodeConfig, Target};
+use cavetto_spidermonkey::{Bundle, Runtime, NodeConfig, Target};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -43,7 +43,7 @@ fn config(endpoint: Option<SocketAddr>) -> NodeConfig {
         server_identity: None,
     }
 }
-fn expect(core: &mut Core, t: Target, want: &str) -> Result<(), String> {
+fn expect(core: &mut Runtime, t: Target, want: &str) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let got = core.scene(t)?.text_content(1);
@@ -88,7 +88,7 @@ fn scoped_event_driven_transport_isolation() -> Result<(), String> {
         }
     });
     let temp = tempfile::tempdir().unwrap();
-    let mut core = Core::new(temp.path().into(), Duration::from_secs(10))?;
+    let mut core = Runtime::new(temp.path().into(), Duration::from_secs(10))?;
     let result = (|| -> Result<(), String> {
         let a = core.activate_node_compat(bundle("a", addr), config(Some(addr)))?;
         let b = core.activate_node_compat(bundle("b", addr), config(Some(addr)))?;

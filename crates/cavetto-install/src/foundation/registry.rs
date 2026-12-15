@@ -3,7 +3,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -39,6 +39,50 @@ fn load(root: &Path) -> Result<State> {
     if !valid_digest(&state.publisher) || !valid_digest(&state.installation) {
         return Err("invalid installation identity".into());
     }
+    if state.grant_epoch == 0
+        || (state.pending.is_some() && state.trial.is_some())
+        || (state.previous.is_some() && state.active.is_none())
+    {
+        return Err("invalid installation lifecycle".into());
+    }
+    for rev in [
+        &state.highest,
+        &state.active,
+        &state.previous,
+        &state.pending,
+        &state.trial,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if rev.version == 0 || !valid_digest(&rev.digest) {
+            return Err("invalid release identity".into());
+        }
+    }
+    for confirmed in state.active.iter().chain(&state.previous) {
+        let highest = state
+            .highest
+            .as_ref()
+            .ok_or("missing confirmed version pin")?;
+        if confirmed.version > highest.version
+            || (confirmed.version == highest.version && confirmed != highest)
+        {
+            return Err("inconsistent confirmed version pin".into());
+        }
+    }
+    // A staged candidate below the pin is legal only for an explicit rollback.
+    if let (Some(candidate), Some(highest)) = (
+        state.pending.as_ref().or(state.trial.as_ref()),
+        &state.highest,
+    ) {
+        if state.previous.as_ref() != Some(candidate) {
+            crate::check_version(
+                candidate.version,
+                highest.version,
+                state.active.is_none() && candidate == highest,
+            )?;
+        }
+    }
     Ok(state)
 }
 
@@ -50,7 +94,7 @@ struct Registry {
     root: PathBuf,
     public: Vec<u8>,
     state: State,
-    _lease: File,
+    _lease: crate::Lease,
 }
 
 impl Registry {
@@ -58,16 +102,7 @@ impl Registry {
         if create {
             fs::create_dir_all(root).map_err(|e| e.to_string())?;
         }
-        let lease = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.join(".lock"))
-            .map_err(|e| e.to_string())?;
-        lease
-            .try_lock()
-            .map_err(|_| "installation busy, close its host before modifying it")?;
+        let lease = crate::Lease::acquire(&root.join(".lock"))?;
         let publisher = hash(&public);
         let state = if create
             && !root
@@ -153,9 +188,7 @@ pub fn stage(root: &Path, key: &Path, package: &Path) -> Result<Value> {
     let mut registry = Registry::open(root, public, true)?;
     if let Some(highest) = &registry.state.highest {
         let restore = registry.state.active.is_none() && *highest == rev;
-        if !restore && rev.version <= highest.version {
-            return Err("expected a newer release, use rollback for the previous version".into());
-        }
+        crate::check_version(rev.version, highest.version, restore)?;
     }
     let releases = root.join("releases");
     fs::create_dir_all(&releases).map_err(|e| e.to_string())?;
@@ -190,10 +223,23 @@ pub fn rollback(root: &Path, key: &Path) -> Result<Value> {
     registry.stage(rev)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UninstallPolicy {
+    RetainAppData,
+    DeleteAppData,
+}
+
 /// Stop selection first. Only packages signed by this publisher and bearing
 /// their content-addressed filenames are eligible for cleanup. Data, receipts
-/// and independent exports remain under the same installation identity.
+/// and independent exports remain under the same installation identity when
+/// `RetainAppData` is chosen; `DeleteAppData` reclaims app sandbox and cache
+/// directories while preserving `Cavetto Home` (`Documents/`, `Archive/`, `Exports/`)
+/// and the minimal publisher/version tombstone in `installation.json`.
 pub fn uninstall(root: &Path, key: &Path) -> Result<Value> {
+    uninstall_with_policy(root, key, UninstallPolicy::RetainAppData)
+}
+
+pub fn uninstall_with_policy(root: &Path, key: &Path, policy: UninstallPolicy) -> Result<Value> {
     let mut registry = Registry::open(root, read(key, 32)?, false)?;
     registry.state.pending = None;
     registry.state.trial = None;
@@ -230,9 +276,76 @@ pub fn uninstall(root: &Path, key: &Path) -> Result<Value> {
             removed += 1;
         }
     }
-    Ok(
-        json!({"packages_removed":removed,"data_policy":"retain","installation":registry.state.installation}),
-    )
+    if policy == UninstallPolicy::RetainAppData {
+        return Ok(json!({
+            "packages_removed": removed,
+            "data_policy": "retain",
+            "cavetto_home_preserved": true,
+            "installation": registry.state.installation,
+        }));
+    }
+
+    let install_data = root.join("data").join(&registry.state.installation);
+    let mut reclaimed_bytes = 0u64;
+    let mut reclaimed_files = 0u64;
+    let targets = [
+        install_data.join("system"),
+        install_data.join("sandboxes"),
+        install_data.join("app_storage"),
+        install_data.join("cache"),
+        install_data.join("artifacts"),
+        install_data.join("evidence.sqlite"),
+        install_data.join("grants.json"),
+        install_data.join("apps/foundation/system"),
+        install_data.join("apps/foundation/sandbox"),
+        install_data.join("apps/foundation/cache"),
+        install_data.join("apps/foundation/app_storage"),
+        install_data.join("apps/foundation/board.json"),
+        install_data.join("apps/foundation/last-save.json"),
+    ];
+    for target in targets {
+        reclaim_path(&target, &mut reclaimed_bytes, &mut reclaimed_files)?;
+    }
+    Ok(json!({
+        "packages_removed": removed,
+        "data_policy": "delete",
+        "app_data_deleted": true,
+        "cavetto_home_preserved": true,
+        "reclaimed_bytes": reclaimed_bytes,
+        "reclaimed_files": reclaimed_files,
+        "installation": registry.state.installation,
+    }))
+}
+
+fn reclaim_path(path: &Path, reclaimed_bytes: &mut u64, reclaimed_files: &mut u64) -> Result<()> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    if meta.is_symlink() || meta.is_file() {
+        *reclaimed_bytes = reclaimed_bytes.saturating_add(meta.len());
+        *reclaimed_files = reclaimed_files.saturating_add(1);
+        fs::remove_file(path).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if meta.is_dir() {
+        let mut stack = vec![path.to_path_buf()];
+        while let Some(cur) = stack.pop() {
+            for entry in fs::read_dir(&cur).map_err(|e| e.to_string())? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let ft = entry.file_type().map_err(|e| e.to_string())?;
+                if ft.is_dir() {
+                    stack.push(entry.path());
+                } else if ft.is_file() {
+                    if let Ok(m) = entry.metadata() {
+                        *reclaimed_bytes = reclaimed_bytes.saturating_add(m.len());
+                        *reclaimed_files = reclaimed_files.saturating_add(1);
+                    }
+                }
+            }
+        }
+        fs::remove_dir_all(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub struct Session {
@@ -305,12 +418,23 @@ impl Session {
             .find(|app| app.role == role)
             .ok_or("unknown installed application")?;
         let manifest = json!({"artifact_id":format!("{}:release",app.role),
+            "installation":format!("{}:{}:{}", self.id(), self.registry.state.grant_epoch, app.role),
             "artifact_digest":app.sha256,"build_profile":"release","version":self.version()});
         Ok((&app.source, manifest.to_string()))
     }
 
     pub fn sources(&self) -> Result<Vec<(&str, String)>> {
         ROLES.iter().map(|role| self.source(role)).collect()
+    }
+
+    pub fn skin(&self, role: &str) -> Result<Option<(&str, String)>> {
+        let Some(app) = self.package.skins.iter().find(|app| app.role == role) else {
+            return Ok(None);
+        };
+        let manifest = json!({"artifact_id":format!("{}:release",app.role),
+            "installation":format!("{}:{}:{}", self.id(), self.registry.state.grant_epoch, app.role),
+            "artifact_digest":app.sha256,"build_profile":"release","version":self.version()});
+        Ok(Some((&app.source, manifest.to_string())))
     }
 
     pub fn needs_confirmation(&self) -> bool {

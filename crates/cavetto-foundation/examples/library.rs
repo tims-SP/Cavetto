@@ -1,6 +1,6 @@
 //! Platform bring-up without a window. Pass a directory containing the four
 //! release bundles and their manifests. No rendering or OS input is asserted.
-use cavetto_core::Core;
+use cavetto_spidermonkey::Runtime;
 use cavetto_foundation_host::{Sources, Workspace};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
@@ -48,7 +48,7 @@ fn receipt(app: &Workspace) -> Result<serde_json::Value, String> {
     serde_json::from_str(receipt).map_err(|e| e.to_string())
 }
 
-fn press(app: &mut Workspace, core: &mut Core, id: &str) -> Result<(), String> {
+fn press(app: &mut Workspace, core: &mut Runtime, id: &str) -> Result<(), String> {
     let event = click(app, id)?;
     app.dispatch(core, &[event])
 }
@@ -64,8 +64,8 @@ fn main() -> Result<(), String> {
     let dist = std::env::args().nth(1).unwrap_or_else(|| "dist".into());
     let root = dir.path().join("library");
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    std::fs::write(root.join("skin.json"), b"broken").map_err(|e| e.to_string())?;
-    let mut core = Core::new(dir.path().into(), Duration::from_secs(30))?;
+    std::fs::write(root.join("shell.json"), b"broken").map_err(|e| e.to_string())?;
+    let mut core = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
     println!(
         "{} {} {} headless",
         std::env::consts::OS,

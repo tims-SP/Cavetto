@@ -1,18 +1,17 @@
 # Node.js API 兼容建设：Linux 优先 / 六端集中对齐
 
-> 状态：已确认的执行规划，尚未开始执行。对应 [PR #52](https://github.com/tims-SP/Cavetto/pull/52)。本文件是后续独立会话的执行入口；现行架构和实际实现仍以源码、[Architecture Map](ARCHITECTURE_MAP.zh-CN.md) 与 [Node compatibility README](../tools/node-compat/README.md) 为准。
+> 状态：A04 工作流分流与架构收敛已在 [PR #52](https://github.com/tims-SP/Cavetto/pull/52) 中落地（合入主分支后作为 R8.1 收敛基线，后续按 R8.2–R13 拆分为独立功能 PR 推进）；现行架构和实际实现仍以源码、[Architecture Map](ARCHITECTURE_MAP.zh-CN.md) 与 [Node compatibility README](../tools/node-compat/README.md) 为准。
 
 ## 1. 决策、范围与起点
 
-**本轮决策：先在 Linux 完成当前 Node.js API 兼容建设的完整目标范围，再集中对齐六端。** 不再以每个开发子阶段的六端完整 CI 成功作为推进条件。Linux 用于快速实现、调试、回归、性能和权限验证；其他端在开发期间遵守同一可移植契约，最终再实现平台 Provider 并实际运行验收。若遇到只能由其他平台回答的关键设计不确定性，可做有明确问题的最小探针，但不恢复每轮六端全量构建。
+**本轮决策：先在 Linux 完成当前 Node.js API 兼容建设的完整目标范围，再集中对齐六端。** 日常 `push` 仅执行 Linux 快速实现、调试、回归与权限验证，完整六端验收通过 `workflow_dispatch` 按需触发；合并前必须针对最终候选提交跑通完整六端验收。
 
-- 对照版本：Node.js v24.24.0；Core 实验使用 SpiderMonkey 153.9.0，依赖精确锁定，现有官方样本固定。
-- 已验收的运行时代码：`c477617442721af594f90eb929f99c10a5d9ebba`，后续证据提交 `6f0e2f3c5fbba1605dff784bbc5881cb84aa2e14`。 [R8.1 六端 CI 49206313228](https://github.com/tims-SP/Cavetto/actions/runs/49206313228) 为 6/6；[最终证据](evidence/node-r81-ci-final.json)、[性能与缺口](evidence/node-r81-perf-local.json)。
-- 当前官方固定样本 128 个，Core 通过 30 个（原 116 个中的 29 个，加上 R8.1 的 1 个）；参考 Node 本次 127/128，一项历史 FS 流测试超时，独立参考重跑成功。保留原始 CI 结果和分母。Crypto 导出名称/类型匹配 34/77，不是完整功能覆盖率。
-- P0/R4/R5/R6/R7/R8.1 已有实际实现和阶段证据：TCP/TLS、HTTP(S)/WS(S)、作用域文件系统、DNS lookup、压缩、计时器、异步上下文、签名验签、对称加密及密钥句柄等。既有实现不是完整 Node 兼容，不重复建设已验证部分。
-- 当前光标：**先执行 A01–A08，建立 Linux-first 机制和覆盖清单，再执行 R8.2。** R8.1 已完成阶段验收；其未完成的 AEAD 早期输出语义、参数及其他兼容差异保留至 R8.6 等相应阶段。
-- 目标是 JavaScript/TypeScript npm 生态需要的 Node.js API、能力代理和行为契约；不是复制 Node.js 整个运行时。保持已定的 `vm` 不适配边界，Node-API/N-API 原生插件 ABI 不是当前目标。全部内置模块都纳入盘点，但不承诺每个内部接口、弃用功能、平台权限或进程模型均可等价开放。
-- 本项目仍是显式启用的实际 Core 兼容研究，非默认生产 Runtime；当前不宣称 GPUI 生产调度、真机移动端或 Web 网络网关已验收。
+- 对照版本：Node.js v24.24.0；Node 兼容层已收敛至正式 `Runtime` / `SourceGeneration` / `Subject`、`AppGateway` 与三空间 `StorageSpaces`（`node-files` 固定挂载于 `<app_sandbox>/storage/node-files`），不再保留独立 `Core` 适配器。
+- 严格 CSP 约束：全局 `APPLICATION_POLICY` 持续阻止 `eval`、`new Function` 与运行期 `WebAssembly.compile`（无旁路）。实测 Fastify 5.6 核心路由 `find-my-way`（`compilePrefixMatch` 与 `HandlerStorage.compile`）在无解释回退路径下无条件调用 `new Function`，因此记录为当前版本 CSP 受限框架（Express、Koa、ws、pg、mysql2、redis、jose、node-jose、jsonwebtoken 均在严格 CSP 下完整运行）；`ajv` 与 `fast-json-stringify` 虽有 standalone 预编译模式，但无法绕过 `find-my-way` 路由树构造。
+- P0/R4/R5/R6/R7/R8.1 已有实际实现和阶段证据：TCP/TLS、HTTP(S)/WS(S)、作用域文件系统、DNS lookup、压缩、计时器、异步上下文、签名验签、对称加密及密钥句柄等。既有实现不是完整 Node 兼容，后续按独立功能 PR 推进 R8.2–R13。
+- 当前光标：PR #52 完成 R8.1 架构收敛、安全边界与六端最终验收后合并至 `main`；后续独立 PR 从 A01–A03（完整盘点台账）及 R8.2 按序推进。
+- 目标是 JavaScript/TypeScript npm 生态需要的 Node.js API、能力代理和行为契约；不是复制 Node.js 整个运行时。保持已定的 `vm` 不适配边界，Node-API/N-API 原生插件 ABI 不是当前目标。
+- 本项目仍是显式启用的兼容研究，非默认生产 GUI Runtime；当前不宣称 GPUI 生产调度、真机移动端或 Web 网络网关已验收。
 
 ## 2. 总体路线与门槛
 

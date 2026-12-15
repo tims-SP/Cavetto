@@ -110,6 +110,8 @@ struct EngineInner {
     active_handles: BTreeMap<String, ResourceHandleEntry>,
     // Trusted native callbacks only; cancellation must be nonblocking and must not reenter the engine.
     handle_cancellations: BTreeMap<String, Arc<dyn Fn() + Send + Sync>>,
+    // Dropping the sender wakes the native reactor even when JS is paused.
+    requests: BTreeMap<uuid::Uuid, (String, String, tokio::sync::oneshot::Sender<()>)>,
     lifecycle_phase: AppLifecyclePhase,
     grant_store_path: Option<PathBuf>,
     audit_seq: u64,
@@ -146,6 +148,7 @@ impl DynamicPermissionEngine {
                 pending_prompts: VecDeque::new(),
                 active_handles: BTreeMap::new(),
                 handle_cancellations: BTreeMap::new(),
+                requests: BTreeMap::new(),
                 lifecycle_phase: AppLifecyclePhase::Active,
                 grant_store_path,
                 audit_seq: 0,
@@ -502,6 +505,8 @@ impl DynamicPermissionEngine {
                     g.session_grants.remove(capability_id);
                 }
             }
+            // A replacement grant can narrow scope while an old hop is in flight.
+            g.requests.retain(|_, (cap, _, _)| cap != capability_id);
             g.audit_seq += 1;
             g.audit_seq
         };
@@ -559,7 +564,7 @@ impl DynamicPermissionEngine {
         } else {
             PermissionState::Denied
         };
-        let (terminated_handles, seq) = {
+        let (terminated_handles, cancels, persist_res, seq) = {
             let mut g = self.inner.lock();
             g.session_grants.remove(capability_id);
             g.pending_prompts
@@ -573,6 +578,7 @@ impl DynamicPermissionEngine {
             g.grants.insert(capability_id.to_string(), stored);
 
             let mut dropped = Vec::new();
+            let mut cancels = Vec::new();
             for handle in g.active_handles.values_mut() {
                 if handle.capability_id == capability_id && handle.active {
                     handle.active = false;
@@ -581,13 +587,18 @@ impl DynamicPermissionEngine {
             }
             for id in &dropped {
                 if let Some(cancel) = g.handle_cancellations.remove(id) {
-                    cancel();
+                    cancels.push(cancel);
                 }
             }
-            Self::persist_grants(&g, true)?;
+            g.requests.retain(|_, (cap, _, _)| cap != capability_id);
+            let persist_res = Self::persist_grants(&g, true);
             g.audit_seq += 1;
-            (dropped, g.audit_seq)
+            (dropped, cancels, persist_res, g.audit_seq)
         };
+        for cancel in cancels {
+            cancel();
+        }
+        persist_res?;
         self.emit_audit(
             ctx,
             capability_id,
@@ -598,6 +609,26 @@ impl DynamicPermissionEngine {
             seq,
         );
         Ok(())
+    }
+
+    /// Register before evaluating a grant. Revocation between admission
+    /// and the first poll therefore also cancels the request (#52).
+    pub(crate) fn begin_request(
+        &self, capability: &str, generation: &str,
+    ) -> Result<(Uuid, tokio::sync::oneshot::Receiver<()>), String> {
+        let mut g = self.inner.lock();
+        if g.lifecycle_phase != AppLifecyclePhase::Active || g.requests.len() >= 32 {
+            return Err("inactive application or request budget exhausted".into());
+        }
+        let id = Uuid::new_v4();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        g.requests.insert(id, (capability.into(), generation.into(), tx));
+        Ok((id, rx))
+    }
+
+    /// Serialize completion against withdrawal. A late result cannot win.
+    pub(crate) fn finish_request(&self, id: Uuid) -> bool {
+        self.inner.lock().requests.remove(&id).is_some()
     }
 
     pub fn register_handle(
@@ -733,45 +764,59 @@ impl DynamicPermissionEngine {
     /// Unified `AppLifecyclePhase` transition: leaving `Active` pauses/terminates active
     /// media, audio, BT, location, and sensor handles so OS sessions never leak.
     pub fn set_lifecycle_phase(&self, phase: AppLifecyclePhase) -> usize {
-        let mut g = self.inner.lock();
-        g.lifecycle_phase = phase;
-        if phase != AppLifecyclePhase::Active {
-            let mut deactivated = 0;
-            for h in g.active_handles.values_mut() {
-                if h.active {
-                    h.active = false;
-                    deactivated += 1;
+        let (deactivated, callbacks) = {
+            let mut g = self.inner.lock();
+            g.lifecycle_phase = phase;
+            if phase != AppLifecyclePhase::Active {
+                let mut deactivated = g.requests.len();
+                g.requests.clear();
+                for h in g.active_handles.values_mut() {
+                    if h.active {
+                        h.active = false;
+                        deactivated += 1;
+                    }
                 }
+                let callbacks = std::mem::take(&mut g.handle_cancellations);
+                (deactivated, callbacks.into_values().collect::<Vec<_>>())
+            } else {
+                (0, Vec::new())
             }
-            let callbacks = std::mem::take(&mut g.handle_cancellations);
-            for (_, cancel) in callbacks {
-                cancel();
-            }
-            return deactivated;
+        };
+        for cancel in callbacks {
+            cancel();
         }
-        0
+        deactivated
     }
 
     /// Drops all resource handles bound to an ended `App Generation` (on hot reload/restart).
     pub fn teardown_generation(&self, generation_id: &str) -> usize {
-        let mut g = self.inner.lock();
-        let before = g.active_handles.len();
-        let ids: Vec<_> = g
-            .active_handles
-            .values()
-            .filter(|h| h.generation_id == generation_id)
-            .map(|h| h.handle_id.clone())
-            .collect();
-        for id in ids {
-            if let Some(cancel) = g.handle_cancellations.remove(&id) {
-                cancel();
+        let (removed, cancels) = {
+            let mut g = self.inner.lock();
+            let before = g.active_handles.len() + g.requests.len();
+            let ids: Vec<_> = g
+                .active_handles
+                .values()
+                .filter(|h| h.generation_id == generation_id)
+                .map(|h| h.handle_id.clone())
+                .collect();
+            let mut cancels = Vec::new();
+            for id in ids {
+                if let Some(cancel) = g.handle_cancellations.remove(&id) {
+                    cancels.push(cancel);
+                }
             }
+            g.requests
+                .retain(|_, (_, generation, _)| generation != generation_id);
+            g.active_handles
+                .retain(|_, h| h.generation_id != generation_id);
+            g.pending_prompts
+                .retain(|p| p.generation_id != generation_id);
+            (before - g.active_handles.len() - g.requests.len(), cancels)
+        };
+        for cancel in cancels {
+            cancel();
         }
-        g.active_handles
-            .retain(|_, h| h.generation_id != generation_id);
-        g.pending_prompts
-            .retain(|p| p.generation_id != generation_id);
-        before - g.active_handles.len()
+        removed
     }
 
     /// Synchronizes an OS/browser authorization observation from `OsPermissionProvider`

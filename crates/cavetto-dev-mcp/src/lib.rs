@@ -198,6 +198,11 @@ pub fn mcp_tools_manifest() -> Value {
         ("fuzz.explore", "Run seeded deterministic random action explorer over active UI targets capturing failing trace (Controller required)"),
         ("replay.shrink", "Minimize failing step sequence via delta-debugging into smallest reproducible regression (Controller required)"),
         ("platform.matrix", "Report 6-platform L0-L4 capability matrix and honest unsupported flags"),
+        ("storage.usage", "Inspect Three-Space storage usage breakdown (System, App Sandbox, Cavetto Home)"),
+        ("storage.cleanup", "Clean regenerable System/App caches or retained uninstalled app sandboxes without touching Cavetto Home (Controller required)"),
+        ("storage.export", "Export user-owned Cavetto Home files to destination with SHA-256 verification (Controller required)"),
+        ("storage.uninstall", "Uninstall an app with explicit retain or delete-app-data tier (preserving Cavetto Home; Controller required)"),
+        ("storage.sync", "Inspect host-directory sync status (explicitly UNSUPPORTED_CAPABILITY across all 6 platforms)"),
     ];
     let defs: Vec<Value> = tools
         .into_iter()
@@ -299,6 +304,9 @@ pub fn handle_mcp_jsonrpc(
                     | "replay.fork"
                     | "replay.close"
                     | "coverage.record"
+                    | "storage.cleanup"
+                    | "storage.export"
+                    | "storage.uninstall"
             );
             if requires_controller && principal.max_role < LeaseRole::Controller {
                 return json!({
@@ -454,10 +462,10 @@ pub async fn spawn_http_server(
             tokio::spawn(async move {
                 if let Some(tls_acc) = acc {
                     if let Ok(tls_stream) = tls_acc.accept(stream).await {
-                        let _ = serve_one_http(tls_stream, &rt, &cfg).await;
+                        let _ = serve_one_http(tls_stream, rt, &cfg).await;
                     }
                 } else {
-                    let _ = serve_one_http(stream, &rt, &cfg).await;
+                    let _ = serve_one_http(stream, rt, &cfg).await;
                 }
             });
         }
@@ -471,7 +479,7 @@ pub async fn spawn_http_server(
 
 async fn serve_one_http<S>(
     mut stream: S,
-    runtime: &DevRuntimeCore,
+    runtime: Arc<DevRuntimeCore>,
     config: &RemoteEndpointConfig,
 ) -> Result<(), String>
 where
@@ -539,7 +547,13 @@ where
 
     // Validate Origin if supplied
     if let Some(ref orig) = origin_header {
-        if !config.allowed_origins.iter().any(|a| orig.starts_with(a)) {
+        // Permit an ephemeral port, never another host with the same prefix.
+        if !config.allowed_origins.iter().any(|allowed| {
+            orig == allowed || orig.strip_prefix(allowed)
+                .and_then(|suffix| suffix.strip_prefix(':'))
+                .is_some_and(|port| port.bytes().all(|c| c.is_ascii_digit())
+                    && port.parse::<u16>().is_ok())
+        }) {
             write_http(&mut stream, 403, json!({"error": "origin not allowed", "origin": orig})).await;
             return Ok(());
         }
@@ -565,7 +579,12 @@ where
     };
 
     if method == "POST" && path == "/mcp" {
-        let resp = handle_mcp_jsonrpc(runtime, principal, &parsed_body);
+        // Synchronous Host calls (including ui.wait) can depend on browser
+        // telemetry delivered by this very same Tokio reactor.
+        let principal = principal.clone();
+        let resp = tokio::task::spawn_blocking(move || {
+            handle_mcp_jsonrpc(&runtime, &principal, &parsed_body)
+        }).await.map_err(|e| e.to_string())?;
         write_http(&mut stream, 200, resp).await;
     } else if method == "POST" && path == "/runtime/v1/rpc" {
         let mut rt_req: RuntimeRequest = match serde_json::from_value(parsed_body) {
@@ -589,7 +608,8 @@ where
                 return Ok(());
             }
         }
-        let resp = runtime.handle_request(rt_req);
+        let resp = tokio::task::spawn_blocking(move || runtime.handle_request(rt_req))
+            .await.map_err(|e| e.to_string())?;
         write_http(&mut stream, 200, resp).await;
     } else {
         write_http(&mut stream, 404, json!({"error": "not found"})).await;
@@ -631,7 +651,11 @@ mod tests {
     use std::io::Cursor;
     use tempfile::TempDir;
 
-    struct DummyHost;
+    #[derive(Default)]
+    struct DummyHost {
+        incoming: Option<tokio::sync::mpsc::UnboundedSender<std::sync::mpsc::Sender<()>>>,
+        frame: std::sync::atomic::AtomicU64,
+    }
     impl HostDriver for DummyHost {
         fn snapshot_scene(&self) -> Scene {
             let mut s = Scene::default();
@@ -645,7 +669,19 @@ mod tests {
         }
         fn layout_bounds(&self) -> BTreeMap<u64, BoundsRect> { BTreeMap::new() }
         fn focused_node(&self) -> Option<u64> { None }
-        fn frame_id(&self) -> Option<String> { Some("f1".into()) }
+        fn frame_id(&self) -> Option<String> {
+            Some(format!("frame-{}", self.frame.load(std::sync::atomic::Ordering::SeqCst)))
+        }
+        fn wait_for_host_change(&self, timeout: std::time::Duration) -> bool {
+            let Some(incoming) = &self.incoming else { return false };
+            let (tx, rx) = std::sync::mpsc::channel();
+            incoming.send(tx).unwrap();
+            if rx.recv_timeout(timeout).is_err() {
+                return false;
+            }
+            self.frame.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        }
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> { Err("unsupported".into()) }
         fn dispatch_host_input(
             &self,
@@ -710,6 +746,10 @@ mod tests {
     }
 
     fn make_rt() -> (TempDir, Arc<DevRuntimeCore>) {
+        with_host(DummyHost::default())
+    }
+
+    fn with_host(host: DummyHost) -> (TempDir, Arc<DevRuntimeCore>) {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
         let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
@@ -717,7 +757,7 @@ mod tests {
         let cap = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
         let rt = DevRuntimeCore::new(
             SessionState::new("lab", "linux", "demo", "solid", "debug"),
-            store, perms, net, cap, Arc::new(DummyHost),
+            store, perms, net, cap, Arc::new(host),
         );
         (dir, rt)
     }
@@ -739,6 +779,34 @@ mod tests {
         assert_eq!(lines[2]["result"]["structuredContent"]["ok"], true);
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn ui_wait_allows_frame_delivery_on_the_same_reactor() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_dir, rt) = with_host(DummyHost { incoming: Some(tx), ..Default::default() });
+        let cfg = Arc::new(RemoteEndpointConfig::loopback_dev("owner".into(), "observer".into()));
+        let server = spawn_http_server(rt, cfg, "127.0.0.1:0", None).await.unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (frame, path) in ["runtime/v1/rpc", "mcp"].into_iter().enumerate() {
+            let args = json!({"afterFrameSeq":frame,"timeoutMs":1500});
+            let body = if path == "mcp" {
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"ui.wait","arguments":args}})
+            } else {
+                json!({"request_id":"wait","method":"ui.wait","params":args})
+            };
+            // Only an async task on this very reactor can deliver the frame.
+            // The synchronous Host asks for it after the wait begins.
+            let request = client.post(format!("http://{}/{path}", server.addr))
+                .bearer_auth("owner").json(&body).send();
+            let (response, _) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::join!(request, async { rx.recv().await.unwrap().send(()).unwrap() })
+            }).await.unwrap();
+            let data = response.unwrap().json::<Value>().await.unwrap();
+            let result = if path == "mcp" { &data["result"]["structuredContent"] } else { &data };
+            assert_eq!(result["ok"], true, "{data}");
+        }
+    }
+
     #[tokio::test]
     async fn rd3_loopback_https_streamable_http_enforces_bearer_origin_and_observer_default() {
         let (_dir, rt) = make_rt();
@@ -758,21 +826,23 @@ mod tests {
         assert_eq!(r401.status().as_u16(), 401);
 
         // Bad origin rejected (403)
-        let r403 = client
-            .post(&url)
-            .header("Authorization", "Bearer obs-tok")
-            .header("Origin", "https://evil.example.com")
-            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r403.status().as_u16(), 403);
+        for origin in ["https://evil.example.com", "https://localhost.invalid", "http://127.0.0.1:99999"] {
+            let r403 = client
+                .post(&url)
+                .header("Authorization", "Bearer obs-tok")
+                .header("Origin", origin)
+                .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r403.status().as_u16(), 403, "{origin}");
+        }
 
         // Observer can inspect, but CANNOT perform mutating host.input
         let r_obs = client
             .post(&url)
             .header("Authorization", "Bearer obs-tok")
-            .header("Origin", "https://127.0.0.1")
+            .header("Origin", format!("https://127.0.0.1:{}", srv.addr.port()))
             .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ui.observe","arguments":{}}}))
             .send()
             .await
@@ -808,7 +878,14 @@ mod tests {
                 .unwrap();
             assert_ne!(r_ro["result"]["isError"], true, "expected read-only {ro_tool} allowed for observer");
         }
-        for mut_tool in ["state.edit", "record.start", "coverage.record"] {
+        for mut_tool in [
+            "state.edit",
+            "record.start",
+            "coverage.record",
+            "storage.cleanup",
+            "storage.export",
+            "storage.uninstall",
+        ] {
             let r_mut = client
                 .post(&url)
                 .header("Authorization", "Bearer obs-tok")

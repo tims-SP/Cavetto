@@ -37,8 +37,9 @@ def validate_cell(cell: dict, path: Path) -> None:
         raise ValueError(f"{path}: T4 must be strictly null, got {cell.get('t4_gpu_present_latency_ms')!r}")
     if not isinstance(cell.get("artifact_bytes"), int) or cell["artifact_bytes"] <= 0:
         raise ValueError(f"{path}: invalid artifact_bytes {cell.get('artifact_bytes')!r}")
-    if not isinstance(cell.get("hbc_bytes"), int) or cell["hbc_bytes"] <= 0:
-        raise ValueError(f"{path}: invalid hbc_bytes {cell.get('hbc_bytes')!r}")
+    bundle_bytes = cell.get("bundle_bytes") if cell.get("bundle_bytes") is not None else cell.get("hbc_bytes")
+    if not isinstance(bundle_bytes, int) or bundle_bytes <= 0:
+        raise ValueError(f"{path}: invalid bundle_bytes {cell.get('bundle_bytes')!r}")
 
     cases = {c["case_id"]: c for c in (cell.get("cases") or []) if isinstance(c, dict) and "case_id" in c}
     for cid in REQUIRED_CASE_IDS:
@@ -158,17 +159,18 @@ def render_markdown(doc: dict) -> str:
         f"- **Commit SHA**: `{doc['commit_sha']}`",
         f"- **CI Run ID**: `{doc['ci_run_id']}`",
         f"- **Generated (UTC)**: `{doc['generated_at_utc']}`",
-        "- **Packaging**: standalone Release `solid` package per platform (stripped of dev RPC/Inspector/debugger; minified `NODE_ENV=production` HBC/WASM)",
+        "- **Packaging**: standalone Release `solid` package per platform (stripped of dev RPC/Inspector/debugger; minified `NODE_ENV=production` JS/WASM)",
         "- **T4 Hardware Present Metric**: `null` (honest boundary; never fabricated)",
         "",
         "## 1. Footprint, Cold Start, Memory & UIKit Symmetry",
         "",
-        "| Platform | Arch | Backend | Framework | Package Size | HBC/JS Size | Cold Start (ms) | Peak RSS (MiB) | UIKit Theme Ops / JS P50 | Burst 120× JS Total (ms) |",
+        "| Platform | Arch | Backend | Framework | Package Size | JS Bundle Size | Cold Start (ms) | Peak RSS (MiB) | UIKit Theme Ops / JS P50 | Burst 120× JS Total (ms) |",
         "|---|---|---|---|---:|---:|---:|---:|---:|---:|",
     ]
     for c in doc["cells"]:
         pkg_mb = f"{c['artifact_bytes'] / (1024 * 1024):.2f} MiB" if c["artifact_bytes"] >= 1024 * 1024 else f"{c['artifact_bytes'] / 1024:.1f} KiB"
-        hbc_kb = f"{c['hbc_bytes'] / 1024:.1f} KiB"
+        raw_bundle = c.get("bundle_bytes") if c.get("bundle_bytes") is not None else c.get("hbc_bytes", 0)
+        bundle_kb = f"{raw_bundle / 1024:.1f} KiB"
         cold = str(c.get("cold_start_ms", "-"))
         rss = f"{c['peak_rss_kib'] / 1024:.1f}" if c.get("peak_rss_kib") else "-"
         cases = {x["case_id"]: x for x in c["cases"]}
@@ -176,7 +178,7 @@ def render_markdown(doc: dict) -> str:
         uik_s = f"{uik['op_count_per_step']} ops / {uik['js_scene']['p50_us']} µs"
         burst_ms = f"{c['immediate_burst_120']['js_scene_total_us'] / 1000:.2f}"
         lines.append(
-            f"| {c['os']} | `{c['arch']}` | `{c['backend']}` | `{c['framework']}` | {pkg_mb} | {hbc_kb} | {cold} | {rss} | {uik_s} | {burst_ms} |"
+            f"| {c['os']} | `{c['arch']}` | `{c['backend']}` | `{c['framework']}` | {pkg_mb} | {bundle_kb} | {cold} | {rss} | {uik_s} | {burst_ms} |"
         )
 
     lines.extend([

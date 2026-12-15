@@ -457,6 +457,19 @@ enum Cmd {
         sub: String, // stats | blur-algorithm
         arg1: Option<String>,
     },
+    Storage {
+        sub: String, // usage | cleanup | export | uninstall | sync-status
+        #[arg(long)]
+        scope: Option<String>,
+        #[arg(long)]
+        app: Option<String>,
+        #[arg(long)]
+        dest: Option<String>,
+        #[arg(long, value_delimiter = ',')]
+        paths: Option<Vec<String>>,
+        #[arg(long, value_parser = ["retain", "delete-app-data"])]
+        level: Option<String>,
+    },
     McpStdio,
     Doctor,
 }
@@ -1677,6 +1690,54 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 json!({ "algorithm": arg1.as_deref().unwrap_or("auto") }),
             ),
             other => Err(format!("unknown render subcommand '{other}' (expected stats | blur-algorithm)")),
+        },
+        Cmd::Storage {
+            sub,
+            scope,
+            app,
+            dest,
+            paths,
+            level,
+        } => match sub.as_str() {
+            "usage" => rpc(&cli, "storage.usage", json!({})),
+            "cleanup" => rpc(
+                &cli,
+                "storage.cleanup",
+                json!({
+                    "scope": scope.as_deref().unwrap_or("all_caches"),
+                    "app": app,
+                }),
+            ),
+            "export" => {
+                let dest_dir = dest
+                    .as_deref()
+                    .ok_or("storage export requires --dest <dir>")?;
+                rpc(
+                    &cli,
+                    "storage.export",
+                    json!({
+                        "destDir": dest_dir,
+                        "paths": paths,
+                    }),
+                )
+            }
+            "uninstall" => {
+                let target_app = app
+                    .as_deref()
+                    .ok_or("storage uninstall requires --app <id>")?;
+                rpc(
+                    &cli,
+                    "storage.uninstall",
+                    json!({
+                        "app": target_app,
+                        "level": level.as_deref().unwrap_or("retain"),
+                    }),
+                )
+            }
+            "sync-status" | "sync" => rpc(&cli, "storage.sync", json!({})),
+            other => Err(format!(
+                "unknown storage subcommand '{other}' (expected usage | cleanup | export | uninstall | sync-status)"
+            )),
         },
         Cmd::McpStdio => {
             let endpoint = resolve_endpoint(cli)?;

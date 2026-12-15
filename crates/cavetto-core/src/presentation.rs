@@ -50,12 +50,69 @@ impl Root {
     }
 }
 
-/// The two bundled layouts arrange provider roots side by side or vertically.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Skin {
-    #[default]
-    Columns,
-    Rows,
+/// Open replaceable Skin identity. Built-in defaults are `"columns"`, `"rows"`, and
+/// `"deck"`, while any installed shell/skin package may register its own identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize)]
+pub struct Skin(String);
+
+impl<'de> Deserialize<'de> for Skin {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Skin::new(raw).map_err(serde::de::Error::custom)
+    }
+}
+
+impl Default for Skin {
+    fn default() -> Self {
+        Self::columns()
+    }
+}
+
+impl std::fmt::Display for Skin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Skin {
+    pub fn columns() -> Self {
+        Self("columns".to_string())
+    }
+
+    pub fn rows() -> Self {
+        Self("rows".to_string())
+    }
+
+    pub fn deck() -> Self {
+        Self("deck".to_string())
+    }
+
+    pub fn new(id: impl Into<String>) -> Result<Self, String> {
+        let raw = id.into();
+        let trimmed = raw.trim();
+        let normalized = match trimmed {
+            "Columns" => "columns".to_string(),
+            "Rows" => "rows".to_string(),
+            "Deck" => "deck".to_string(),
+            other => other.to_ascii_lowercase(),
+        };
+        if normalized.is_empty()
+            || normalized.len() > 64
+            || !normalized
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(format!("invalid skin identifier '{raw}'"));
+        }
+        Ok(Self(normalized))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// A restart suggestion only. Never persist a Subject or a mount grant.
@@ -96,8 +153,8 @@ impl Presentation {
     }
 
     /// Discovery hint only. Use `desired_skin` after resolving the installation.
-    pub fn preferred(&self) -> Option<(&str, Skin)> {
-        self.selection.as_ref().map(|s| (s.app.as_str(), s.skin))
+    pub fn preferred(&self) -> Option<(&str, &Skin)> {
+        self.selection.as_ref().map(|s| (s.app.as_str(), &s.skin))
     }
 
     pub fn desired_skin(&self, shell: &Subject) -> Option<Skin> {
@@ -106,7 +163,7 @@ impl Presentation {
             .filter(|s| {
                 shell.is_live() && s.app == shell.app() && s.installation == shell.installation()
             })
-            .map(|s| s.skin)
+            .map(|s| s.skin.clone())
     }
 
     pub fn shell(&self) -> Option<&Subject> {
@@ -125,12 +182,12 @@ impl Presentation {
         &mut self,
         shell: &Subject,
         skin: Skin,
-        probe: impl FnOnce(Skin) -> Result<(), String>,
+        probe: impl FnOnce(&Skin) -> Result<(), String>,
     ) -> Result<(), String> {
         if !shell.is_live() {
             return Err("retired shell".into());
         }
-        probe(skin)?;
+        probe(&skin)?;
         if !shell.is_live() {
             return Err("shell retired during activation".into());
         }
@@ -262,6 +319,31 @@ impl Presentation {
         Ok(())
     }
 
+    /// Synchronizes an externally committed provider `Scene` (e.g. from a worker VM)
+    /// into an existing live `MountId`, keeping focus/capture on surviving elements.
+    pub fn sync_scene(
+        &mut self,
+        provider: &Subject,
+        id: MountId,
+        scene: Scene,
+    ) -> Result<(), String> {
+        let root = self.roots.get_mut(&id).ok_or("expired mount")?;
+        if &root.owner != provider || !provider.is_live() {
+            return Err("wrong or retired provider".into());
+        }
+        if scene.root_id().is_none() {
+            return Err("empty scene".into());
+        }
+        root.scene = scene;
+        if let Some((mount, node)) = self.capture {
+            if mount == id && !root.input_target(node) {
+                self.capture = None;
+            }
+        }
+        self.restore_focus();
+        Ok(())
+    }
+
     /// Resolve a Host event from the specific revision used to build the
     /// listener. A replacement listener cannot inherit an old pending event.
     pub fn route(
@@ -346,6 +428,56 @@ impl Presentation {
             self.capture = self.captured();
             self.restore_focus();
         }
+    }
+
+    /// Composes a home shell MountId and one or more provider MountIds into a single
+    /// snapshot while preserving namespace isolation and independent private scenes.
+    pub fn compose(
+        &self,
+        home: MountId,
+        mounts: &[(&str, MountId, u16)],
+        revision: u64,
+    ) -> Result<Scene, String> {
+        let home_root = self.root(home)?;
+        if !home_root.home || self.shell() != Some(&home_root.owner) {
+            return Err("home mount must belong to active shell".into());
+        }
+        let mut specs = Vec::with_capacity(mounts.len());
+        for &(slot, mid, ns) in mounts {
+            let root = self.root(mid)?;
+            specs.push((slot, &root.scene, ns));
+        }
+        home_root.scene.mount_surfaces(&specs, revision)
+    }
+
+    /// Resolves a composed node ID `(namespace << 32) | local_id` back to its owning
+    /// live provider Subject, MountId, and local node ID for target/bubble routing.
+    pub fn route_slot(
+        &self,
+        home: MountId,
+        mounts: &[(&str, MountId, u16)],
+        target_node_id: u64,
+        composed_revision: u64,
+        expected_composed_revision: u64,
+        event: &str,
+    ) -> Result<(&Subject, MountId, u64), String> {
+        if composed_revision != expected_composed_revision {
+            return Err("stale composed scene revision".into());
+        }
+        let ns = (target_node_id >> 32) as u16;
+        let local_id = target_node_id & u64::from(u32::MAX);
+        let mount_id = if ns == 0 {
+            home
+        } else {
+            mounts
+                .iter()
+                .find(|(_, _, slot_ns)| *slot_ns == ns)
+                .map(|(_, id, _)| *id)
+                .ok_or_else(|| "inactive or unmounted surface slot".to_string())?
+        };
+        let root = self.root(mount_id)?;
+        let owner = self.route(mount_id, root.scene.revision(), local_id, event)?;
+        Ok((owner, mount_id, local_id))
     }
 }
 
@@ -493,7 +625,7 @@ mod tests {
         let mut host = Presentation::open(dir.path()).unwrap();
         let a = Subject::test("home");
         let b = Subject::test("alt");
-        host.switch_skin(&a, Skin::Columns, |_| Ok(())).unwrap();
+        host.switch_skin(&a, Skin::columns(), |_| Ok(())).unwrap();
         let app_root = host.mount(&a, button(), true).unwrap();
         let chrome = host.mount_home(&a, button()).unwrap();
         assert!(host.mount_home(&b, button()).is_err());
@@ -501,27 +633,27 @@ mod tests {
         host.focus(chrome, 2).unwrap();
         host.capture(chrome, 1, 2).unwrap();
         assert!(host
-            .switch_skin(&b, Skin::Rows, |_| Err("probe rejected".into()))
+            .switch_skin(&b, Skin::rows(), |_| Err("probe rejected".into()))
             .is_err());
         assert_eq!(host.captured(), Some((chrome, 2)));
         assert_eq!(host.shell(), Some(&a));
         assert_eq!(
             Presentation::open(dir.path()).unwrap().desired_skin(&a),
-            Some(Skin::Columns)
+            Some(Skin::columns())
         );
 
-        host.switch_skin(&b, Skin::Rows, |_| Ok(())).unwrap();
+        host.switch_skin(&b, Skin::rows(), |_| Ok(())).unwrap();
         assert!(host.scene(chrome).is_err());
         assert_eq!(host.focused(), Some((app_root, 2)));
         assert_eq!(host.captured(), None);
-        assert_eq!(host.skin(), Skin::Rows);
+        assert_eq!(host.skin(), Skin::rows());
         let mut restart = Presentation::open(dir.path()).unwrap();
-        assert_eq!(restart.desired_skin(&b), Some(Skin::Rows));
+        assert_eq!(restart.desired_skin(&b), Some(Skin::rows()));
         assert_eq!(restart.desired_skin(&a), None);
         assert_eq!(restart.shell(), None);
         assert!(restart.scene(app_root).is_err());
         host.retire(&b);
-        assert_eq!(host.skin(), Skin::Columns);
+        assert_eq!(host.skin(), Skin::columns());
         assert_eq!(host.route(app_root, 1, 2, "click").unwrap(), &a);
         restart.recover().unwrap();
         assert_eq!(Presentation::open(dir.path()).unwrap().preferred(), None);
@@ -545,7 +677,7 @@ mod tests {
         };
         let old = install(&mut core);
         let host = core.presentation();
-        host.switch_skin(&old, Skin::Rows, |_| Ok(())).unwrap();
+        host.switch_skin(&old, Skin::rows(), |_| Ok(())).unwrap();
         let id = host.mount_home(&old, button()).unwrap();
         host.focus(id, 2).unwrap();
         host.capture(id, 1, 2).unwrap();
@@ -554,12 +686,12 @@ mod tests {
         let host = core.presentation();
         assert!(host.route(id, 1, 2, "click").is_err());
         assert!(host.mount(&old, button(), true).is_err());
-        assert!(host.switch_skin(&old, Skin::Rows, |_| Ok(())).is_err());
+        assert!(host.switch_skin(&old, Skin::rows(), |_| Ok(())).is_err());
         assert_eq!(host.shell(), None);
         assert_eq!(host.focused(), None);
         assert_eq!(host.captured(), None);
-        assert_eq!(host.desired_skin(&current), Some(Skin::Rows));
-        host.switch_skin(&current, Skin::Rows, |_| Ok(())).unwrap();
+        assert_eq!(host.desired_skin(&current), Some(Skin::rows()));
+        host.switch_skin(&current, Skin::rows(), |_| Ok(())).unwrap();
         let new_id = host.mount_home(&current, button()).unwrap();
         assert!(host
             .commit(&old, new_id, &[json!(["remove", 1, 2])])
@@ -571,6 +703,60 @@ mod tests {
         let mut core = Core::open(dir.path()).unwrap();
         let reinstalled = install(&mut core);
         assert_eq!(core.presentation().desired_skin(&reinstalled), None);
-        assert_eq!(core.presentation().skin(), Skin::Columns);
+        assert_eq!(core.presentation().skin(), Skin::columns());
+    }
+
+    #[test]
+    fn custom_skin_and_multi_slot_composition_isolate_provider_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Presentation::open(dir.path()).unwrap();
+        let shell_sub = Subject::test("shell-deck");
+        let reader_sub = Subject::test("feed-reader");
+        let board_sub = Subject::test("staging-board");
+
+        let custom = Skin::new("deck-split").unwrap();
+        assert!(Skin::new("bad/skin").is_err());
+        host.switch_skin(&shell_sub, custom.clone(), |_| Ok(()))
+            .unwrap();
+        assert_eq!(host.skin(), custom);
+
+        let mut home_scene = Scene::default();
+        home_scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "row", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "column", ""]),
+                json!(["attr", 3, "id", "app-surface"]),
+                json!(["insert", 2, 3, null]),
+                json!(["create", 4, "element", "column", ""]),
+                json!(["attr", 4, "id", "aux-surface"]),
+                json!(["insert", 2, 4, null]),
+            ])
+            .unwrap();
+        let home_id = host.mount_home(&shell_sub, home_scene).unwrap();
+        let reader_id = host.mount(&reader_sub, button(), true).unwrap();
+        let board_id = host.mount(&board_sub, button(), true).unwrap();
+
+        let bindings = [("app-surface", reader_id, 1), ("aux-surface", board_id, 2)];
+        let composed = host.compose(home_id, &bindings, 10).unwrap();
+        let (owner1, mount1, local1) = host
+            .route_slot(home_id, &bindings, (1u64 << 32) | 2, 10, 10, "click")
+            .unwrap();
+        assert_eq!(owner1, &reader_sub);
+        assert_eq!(mount1, reader_id);
+        assert_eq!(local1, 2);
+
+        let (owner2, mount2, local2) = host
+            .route_slot(home_id, &bindings, (2u64 << 32) | 2, 10, 10, "click")
+            .unwrap();
+        assert_eq!(owner2, &board_sub);
+        assert_eq!(mount2, board_id);
+        assert_eq!(local2, 2);
+        assert!(composed.node((1u64 << 32) | 2).is_some());
+        assert!(composed.node((2u64 << 32) | 2).is_some());
+        assert!(host
+            .route_slot(home_id, &bindings, (3u64 << 32) | 2, 10, 10, "click")
+            .is_err());
     }
 }

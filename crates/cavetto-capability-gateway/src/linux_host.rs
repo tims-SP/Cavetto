@@ -4,7 +4,7 @@
 //! on headless Linux VMs returns honest `Unsupported` (test simulation only via D4).
 
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
-use crate::providers::{ComposedHostBackend, DomainCapabilityProvider};
+use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
@@ -13,7 +13,7 @@ use cavetto_platform_core::{
 };
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -94,18 +94,6 @@ fn monotonic_ns_approx() -> u64 {
         .unwrap_or(0)
 }
 
-// A fresh installation starts empty. A malformed or unreadable store must
-// never be overwritten by treating it as a new one.
-fn read_app_map<V: serde::de::DeserializeOwned>(
-    path: &std::path::Path,
-) -> Result<BTreeMap<String, V>, String> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("parse app store: {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(e) => Err(format!("read app store: {e}")),
-    }
-}
-
 struct LinuxStorageAppProvider {
     app_storage_root: PathBuf,
 }
@@ -155,23 +143,7 @@ impl DomainCapabilityProvider for LinuxStorageAppProvider {
         args: &Value,
         _picked_path: Option<&str>,
     ) -> Result<Value, String> {
-        let store_path = self.app_storage_root.join("kv.json");
-        let mut map: BTreeMap<String, Value> = read_app_map(&store_path)?;
-        match action {
-            "get" => {
-                let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-                Ok(json!({ "key": key, "value": map.get(key).cloned().unwrap_or(Value::Null) }))
-            }
-            "set" => {
-                let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-                let val = args.get("value").cloned().unwrap_or(Value::Null);
-                map.insert(key.to_string(), val);
-                let bytes = serde_json::to_vec_pretty(&map).map_err(|e| e.to_string())?;
-                crate::persistence::publish(&store_path, &bytes).map_err(|e| e.to_string())?;
-                Ok(json!({ "ok": true, "key": key }))
-            }
-            _ => Err(format!("unknown storage.app action '{action}'")),
-        }
+        crate::persistence::kv_app_storage(&self.app_storage_root, action, args)
     }
 }
 
@@ -296,22 +268,7 @@ impl DomainCapabilityProvider for LinuxCredentialsProvider {
         args: &Value,
         _picked_path: Option<&str>,
     ) -> Result<Value, String> {
-        let mut map: BTreeMap<String, String> = read_app_map(&self.secrets_file)?;
-        match action {
-            "get" => {
-                let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-                Ok(json!({ "key": key, "present": map.contains_key(key), "value": map.get(key).cloned() }))
-            }
-            "set" => {
-                let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-                let val = args.get("value").and_then(Value::as_str).ok_or("missing value")?;
-                map.insert(key.to_string(), val.to_string());
-                fs::write(&self.secrets_file, serde_json::to_string_pretty(&map).unwrap())
-                    .map_err(|e| format!("persist secure credentials: {e}"))?;
-                Ok(json!({ "ok": true, "key": key }))
-            }
-            _ => Err(format!("unknown credentials action '{action}'")),
-        }
+        crate::persistence::scoped_secrets(&self.secrets_file, action, args)
     }
 }
 
@@ -548,6 +505,10 @@ impl LinuxHostBackend {
 
         let providers: Vec<Arc<dyn DomainCapabilityProvider>> = vec![
             Arc::new(LinuxStorageAppProvider { app_storage_root }),
+            Arc::new(StorageSyncProvider {
+                provider_id: "linux.storage.sync",
+                platform_label: "linux",
+            }),
             Arc::new(LinuxFilePickerProvider),
             Arc::new(LinuxCredentialsProvider { secrets_file }),
             Arc::new(LinuxClipboardProvider {

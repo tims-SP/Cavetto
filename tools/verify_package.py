@@ -73,16 +73,6 @@ def inspect_macho(data: bytes) -> list[str]:
     raise ValueError(f"Not a valid 64-bit/fat Mach-O binary (magic=0x{magic_be:08x})")
 
 
-def check_hbc_headers(directory: Path) -> dict[str, int]:
-    sizes = {}
-    for p in sorted(directory.glob("*.hbc")):
-        head = p.read_bytes()[:4]
-        if head != b"\xc6\x1f\xbc\x03":
-            raise ValueError(f"Invalid HBC magic in {p}: {head!r}")
-        sizes[p.name] = p.stat().st_size
-    return sizes
-
-
 def verify_linux_dir(pkg_dir: Path, expected_arch: str) -> dict:
     exe = pkg_dir / "cavetto-dev-host"
     if not exe.is_file():

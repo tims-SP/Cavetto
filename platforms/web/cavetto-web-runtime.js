@@ -22,14 +22,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const params = new URLSearchParams(window.location.search);
 const requestedBundle = params.get("bundle") || "";
 const bridgeEngine = (await (await fetch("/bridge/state")).json()).engine;
-if (!["spidermonkey-worker", "hermes-worker"].includes(bridgeEngine)) {
+if (bridgeEngine !== "spidermonkey-worker") {
   throw new Error(`Unsupported Web runtime: ${bridgeEngine}`);
 }
-const spiderMonkey = bridgeEngine === "spidermonkey-worker";
-const bundleUrl = requestedBundle || (spiderMonkey ? "/bundle.js" : "/bundle.hbc");
+const bundleUrl = requestedBundle || "/bundle.js";
 const sourceUrl = bundle => !bundle || bundle === "/bundle.js" ? "/bridge/source"
   : `/bridge/source?bundle=${encodeURIComponent(bundle)}`;
-const toHbcUrl = (b) => (!b || b === "/bundle.hbc" ? "/bundle.hbc" : `/bundle.hbc?bundle=${encodeURIComponent(b)}`);
 
 // ---------------------------------------------------------------------------
 // 1. DB5 Honest Web Persistence (OPFS + IndexedDB when CrossOriginIsolated)
@@ -207,6 +205,12 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
     }
     return { status: "invoked" };
   }
+  if (capId === "storage.sync") {
+    return {
+      status: "unsupported",
+      reason: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web included)",
+    };
+  }
   if (capId === "file.picker") {
     return { status: "invoked", picked: "config-backup.json", backend: "web-file-picker-sim" };
   }
@@ -223,7 +227,6 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
 // ---------------------------------------------------------------------------
 // 4. Bridge Sync, WASM Worker & Read-Only Cavetto Preview Inspector
 // ---------------------------------------------------------------------------
-const WORKER_SCRIPT_URL = "/platforms/web/cavetto-hermes-worker.js";
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -303,7 +306,7 @@ function hasPendingTelemetry() {
     Boolean(pendingDebuggerPause) ||
     pendingDebuggerCleared ||
     dirtyBrowserReports ||
-    (needSceneReset && bridgeBatchQueue.length > 0) ||
+    (!needSceneReset && Object.keys(window.__CAVETTO_PENDING_INSPECTOR__).length > 0) ||
     latestFrameSeq !== lastSentFrameSeq
   );
 }
@@ -352,8 +355,11 @@ async function doPushTelemetryOnce() {
   latestBrowserReports.crossOriginIsolated = Boolean(window.crossOriginIsolated);
   latestBrowserReports.engine = bridgeEngine;
 
-  const insp = window.__CAVETTO_PENDING_INSPECTOR__ || {};
-  window.__CAVETTO_PENDING_INSPECTOR__ = {};
+  // Redux publishes during store construction, before the first Scene.
+  // A timer or unrelated frame can flush between these two Worker messages.
+  // Deliver the new snapshot with resetScene, never to the retiring generation.
+  const insp = needSceneReset ? {} : window.__CAVETTO_PENDING_INSPECTOR__;
+  if (!needSceneReset) window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
 
   await fetch("/bridge/telemetry", {
     method: "POST",
@@ -418,11 +424,9 @@ window.__cavettoWebHostOnEvents = function (eventsJson) {
       cap.routedPublicId = first.public_id ?? null;
     }
     cap.listenerInvoked = true;
-    if (spiderMonkey) {
-      cap.events.push(...evsList);
-      pendingHostEvents.push(...evsList);
-      return;
-    }
+    cap.events.push(...evsList);
+    pendingHostEvents.push(...evsList);
+    return;
   }
   const p = Promise.resolve()
     .then(async () => {
@@ -633,7 +637,6 @@ function renderInspectorBody() {
       readOnly: true,
       engine: data.engine,
       crossOriginIsolated: data.crossOriginIsolated,
-      hermesDebugAvailable: data.hermesDebugAvailable,
       generationId: data.generationId,
       sceneRevision: data.sceneRevision,
       frameSeq: data.frameSeq,
@@ -944,7 +947,7 @@ function handleCapabilityCallFromWorker(reqJson) {
     });
 }
 
-function bootWorker(initialHbcUrl) {
+function bootWorker(bundleUrl) {
   if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
     const msg = "CrossOriginIsolated + SharedArrayBuffer required (COOP/COEP headers missing)";
     showHostErrorBanner(msg);
@@ -954,7 +957,7 @@ function bootWorker(initialHbcUrl) {
   sharedBuffer = new SharedArrayBuffer(65536);
   ctrlI32 = new Int32Array(sharedBuffer, 0, 8);
   sharedU8 = new Uint8Array(sharedBuffer);
-  runtimeWorker = spiderMonkey ? new SpiderMonkeyWorker() : new Worker(WORKER_SCRIPT_URL, { type: "module" });
+  runtimeWorker = new SpiderMonkeyWorker();
 
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
@@ -1010,6 +1013,7 @@ function bootWorker(initialHbcUrl) {
 
       if (msg.type === "reset_scene") {
         needSceneReset = true;
+        window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
         bridgeBatchQueue = [];
         try {
           cavetto_web_reset_scene();
@@ -1119,13 +1123,7 @@ function bootWorker(initialHbcUrl) {
       }
     };
 
-    runtimeWorker.postMessage(spiderMonkey ? {type: "init", sourceUrl: sourceUrl(bundleUrl)} : {
-      type: "init",
-      sharedBuffer,
-      wasmDir: "/hermes-wasm/",
-      wasmJsUrl: "/hermes-wasm/hermes.js",
-      bundleHbcUrl: initialHbcUrl,
-    });
+    runtimeWorker.postMessage({type: "init", sourceUrl: sourceUrl(bundleUrl)});
   });
 }
 
@@ -1446,7 +1444,7 @@ async function handleBridgeCommand(cmd) {
     } else if (cmd_type === "hot_reload") {
       const preReloadFrame = latestFrameSeq;
       const target = payload?.bundle || activeBundlePath;
-      const reloadRes = await callWorker("hot_reload", spiderMonkey ? {sourceUrl: sourceUrl(target)} : {bundleHbcUrl: toHbcUrl(target)}, spiderMonkey ? 32000 : 15000);
+      const reloadRes = await callWorker("hot_reload", { sourceUrl: sourceUrl(target) }, 32000);
       const snap = await waitForPaintedFrame(preReloadFrame, true, 2000);
       if (payload?.generation) {
         window.__CAVETTO_PREVIEW_GEN__ = `gen-${payload.generation}`;
@@ -1572,6 +1570,23 @@ async function handleBridgeCommand(cmd) {
       data = JSON.parse(cavetto_web_set_render_blur_override(String(payload?.algorithm || "auto")));
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       await pushTelemetryNow();
+    } else if (cmd_type === "eval_source") {
+      const preEvalFrame = latestFrameSeq;
+      const preEvalRev = Number(JSON.parse(cavetto_web_snapshot())?.sceneRevision ?? 0);
+      const evalRes = await callWorker(
+        "eval_source",
+        {
+          source: String(payload?.source || ""),
+          sourceUrl: String(payload?.sourceUrl || "cavetto://dev-eval.js"),
+        },
+        10000
+      );
+      const postEvalSnap = JSON.parse(cavetto_web_snapshot());
+      if (Number(postEvalSnap?.sceneRevision ?? 0) > preEvalRev) {
+        await waitForPaintedFrame(preEvalFrame, true, 1200);
+      }
+      await pushTelemetryNow();
+      data = evalRes;
     } else if (cmd_type === "apply_hmr_module") {
       const hmrRes = await callWorker(
         "apply_hmr_module",
@@ -1579,7 +1594,6 @@ async function handleBridgeCommand(cmd) {
           moduleId: payload?.moduleId || null,
           source: String(payload?.source || ""),
           sourceUrl: String(payload?.sourceUrl || "cavetto-hmr://module.js"),
-          hbcBase64: payload?.hbcBase64 || null,
         },
         10000
       );
@@ -1632,6 +1646,14 @@ async function handleBridgeCommand(cmd) {
       } catch (_e) {
         data = { removed: true };
       }
+    } else if (cmd_type === "storage_usage") {
+      data = await callWorker("storage_usage", {}, 8000);
+    } else if (cmd_type === "storage_cleanup") {
+      data = await callWorker("storage_cleanup", { scope: payload?.scope || "all_caches", app: payload?.app ?? null }, 8000);
+      await sleep(50);
+      await pushTelemetryNow();
+    } else if (cmd_type === "storage_uninstall") {
+      data = await callWorker("storage_uninstall", { app: payload?.app || "foundation", level: payload?.level || "retain" }, 8000);
     }
     await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {
@@ -1643,24 +1665,20 @@ async function main() {
   latestBrowserReports.pageBootId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   latestBrowserReports.workerBooted = false;
   const started = performance.now();
-  if (spiderMonkey) await Promise.all([initWasm(), prepareEngine()]);
-  else await initWasm();
+  await Promise.all([initWasm(), prepareEngine()]);
   const modulesReady = performance.now();
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800);
 
   latestBrowserReports.db5Probe = await probeDb5Storage();
   initPreviewHud();
 
-  const initialHbcUrl = toHbcUrl(bundleUrl);
-  const readyMsg = await bootWorker(initialHbcUrl);
-  latestBrowserReports[spiderMonkey ? "spiderMonkeyProof" : "hermesProof"] = readyMsg.proof || null;
+  const readyMsg = await bootWorker(bundleUrl);
+  latestBrowserReports.spiderMonkeyProof = readyMsg.proof || null;
   latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
-  if (spiderMonkey) {
-    latestBrowserReports.spiderMonkeyBoot = {
-      modulesMs: modulesReady - started,
-      hostAndAppsMs: performance.now() - modulesReady,
-    };
-  }
+  latestBrowserReports.spiderMonkeyBoot = {
+    modulesMs: modulesReady - started,
+    hostAndAppsMs: performance.now() - modulesReady,
+  };
 
   await sleep(150);
   latestBrowserReports.workerBooted = true;

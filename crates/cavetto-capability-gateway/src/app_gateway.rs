@@ -1,8 +1,8 @@
-//! Installation-scoped Linux host capabilities. Core selects a private, trusted
+//! Installation-scoped platform host capabilities. Core selects a private, trusted
 //! directory and a fresh generation before handing an app its invocation path.
 //! Only the Host may grant, revoke, or supply OS policy and native resources.
 
-use crate::{CapabilityBackend, DynamicPermissionEngine, GrantScope, LinuxHostBackend};
+use crate::{default_host_backend, CapabilityBackend, DynamicPermissionEngine, GrantScope};
 use cavetto_evidence_store::ExecutionContext;
 use parking_lot::{Mutex, MutexGuard};
 use serde_json::Value;
@@ -15,13 +15,23 @@ use uuid::Uuid;
 pub struct AppGateway {
     ctx: ExecutionContext,
     permissions: Arc<DynamicPermissionEngine>,
-    backend: LinuxHostBackend,
+    backend: Arc<dyn CapabilityBackend>,
+    network: crate::NetworkGateway,
     state: Mutex<State>,
 }
 
-struct InstallationLock(File);
+/// Exclusive file lease. Closing a descriptor alone may leave the lock
+/// held by a concurrent child process until it completes exec.
+pub struct FileLock(File);
 
-impl Drop for InstallationLock {
+impl FileLock {
+    pub fn acquire(file: File) -> Result<Self, String> {
+        file.try_lock().map_err(|e| e.to_string())?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for FileLock {
     fn drop(&mut self) {
         // A concurrent fork may briefly retain the descriptor after close.
         let _ = self.0.unlock();
@@ -32,7 +42,8 @@ struct State {
     resources: BTreeMap<String, BTreeMap<String, Box<dyn Send>>>,
     os_denied: BTreeSet<String>,
     // Release the installation lock only after dropping its resources.
-    installation: Option<InstallationLock>,
+    installation: Option<FileLock>,
+    closed: bool,
 }
 
 impl AppGateway {
@@ -57,9 +68,8 @@ impl AppGateway {
             .truncate(false)
             .open(root.join("gateway.lock"))
             .map_err(|e| e.to_string())?;
-        lock.try_lock()
+        let lock = FileLock::acquire(lock)
             .map_err(|e| format!("cannot acquire application installation: {e}"))?;
-        let lock = InstallationLock(lock);
         let owner = root.join("grant-owner");
         let grants = root.join("grants.json");
         if !owner.try_exists().map_err(|e| e.to_string())?
@@ -76,8 +86,34 @@ impl AppGateway {
             crate::persistence::publish(&owner, installation.as_bytes())
                 .map_err(|e| e.to_string())?;
         }
-        let permissions = Arc::new(DynamicPermissionEngine::new(Some(grants), None)?);
-        let backend = LinuxHostBackend::new(root.join("storage"), permissions.clone())?;
+        Self::bind(root.join("storage"), generation, Some(grants), Some(lock))
+    }
+
+    /// A staged source generation cannot inherit durable grants from a VM
+    /// running alongside it. The host supplies the private storage root.
+    pub fn session(storage: std::path::PathBuf, generation: &str) -> Result<Self, String> {
+        Self::bind(storage, generation, None, None)
+    }
+
+    pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
+        &self.permissions
+    }
+
+    pub fn execution_context(&self) -> &ExecutionContext {
+        &self.ctx
+    }
+
+    fn bind(
+        storage: std::path::PathBuf,
+        generation: &str,
+        grants: Option<std::path::PathBuf>,
+        installation: Option<FileLock>,
+    ) -> Result<Self, String> {
+        if generation.trim().is_empty() {
+            return Err("missing app generation".into());
+        }
+        let permissions = Arc::new(DynamicPermissionEngine::new(grants, None)?);
+        let backend = default_host_backend(storage, permissions.clone())?;
         Ok(Self {
             ctx: ExecutionContext {
                 runtime_process_instance_id: std::process::id().to_string(),
@@ -88,19 +124,21 @@ impl AppGateway {
                 trace_id: Uuid::new_v4().to_string(),
                 current_span_id: None,
             },
+            network: crate::NetworkGateway::new(permissions.clone(), None)?,
             permissions,
             backend,
             state: Mutex::new(State {
                 resources: BTreeMap::new(),
                 os_denied: BTreeSet::new(),
-                installation: Some(lock),
+                installation,
+                closed: false,
             }),
         })
     }
 
     fn active(&self, generation: &str) -> Result<MutexGuard<'_, State>, String> {
         let state = self.state.lock();
-        if self.ctx.generation_id != generation || state.installation.is_none() {
+        if self.ctx.generation_id != generation || state.closed {
             return Err("stale app generation".into());
         }
         Ok(state)
@@ -134,6 +172,17 @@ impl AppGateway {
         self.backend.invoke(&self.ctx, capability, action, args)
     }
 
+    /// Typed transport entry point so a storage-only headless application
+    /// need not link the HTTP client through generic platform dispatch.
+    pub fn request_http(
+        &self,
+        generation: &str,
+        spec: crate::HttpRequestSpec,
+    ) -> Result<crate::HttpResponseData, String> {
+        let admission = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        self.network.execute_guarded(&self.ctx, spec, admission)
+    }
+
     /// Confirm a single Host-supplied selection. This does not open a file
     /// or grant future access to arbitrary paths supplied by the app.
     pub fn picked_file(&self, generation: &str, path: &Path) -> Result<(), String> {
@@ -161,6 +210,13 @@ impl AppGateway {
         scope: GrantScope,
     ) -> Result<(), String> {
         let _state = self.admitted(generation, capability)?;
+        if capability == crate::CAP_NET_HTTP {
+            if !matches!(&scope, GrantScope::HostLocked { hosts } if !hosts.is_empty() && hosts.iter().all(|h| !h.is_empty()))
+            {
+                return Err("application HTTP requires explicit allowed hosts".into());
+            }
+            return self.permissions.grant(&self.ctx, capability, scope);
+        }
         if matches!(
             scope,
             GrantScope::UserPickedPath { .. } | GrantScope::HostLocked { .. }
@@ -276,14 +332,59 @@ impl AppGateway {
 
     pub fn shutdown(&self) {
         let mut state = self.state.lock();
-        let Some(installation) = state.installation.take() else {
+        if state.closed {
             return;
-        };
+        }
+        state.closed = true;
+        let installation = state.installation.take();
         self.permissions
             .teardown_generation(&self.ctx.generation_id);
         let retired = std::mem::take(&mut state.resources);
         drop(state);
         drop(retired);
         drop(installation);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CAP_NET_HTTP;
+
+    #[test]
+    fn application_egress_requires_host_scope_and_live_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
+        let invoke = |generation| {
+            gateway.request_http(
+                generation,
+                serde_json::from_value(
+                    serde_json::json!({"method":"GET","url":"http://127.0.0.1/"}),
+                )
+                .unwrap(),
+            )
+        };
+        assert!(gateway
+            .grant("g", CAP_NET_HTTP, GrantScope::Session)
+            .is_err());
+        let grant = |name: &str| {
+            gateway
+                .grant(
+                    "g",
+                    CAP_NET_HTTP,
+                    GrantScope::HostLocked {
+                        hosts: vec![name.into()],
+                    },
+                )
+                .unwrap()
+        };
+        grant("example.org");
+        assert!(invoke("g").unwrap_err().contains("denied"));
+        grant("127.0.0.1");
+        assert!(invoke("g").unwrap_err().contains("restricted"));
+        gateway.set_os_denied("g", CAP_NET_HTTP, true).unwrap();
+        assert!(invoke("g").unwrap_err().contains("OS policy"));
+        gateway.shutdown();
+        assert!(invoke("g").unwrap_err().contains("stale"));
     }
 }

@@ -14,7 +14,7 @@ class TestAndroidNdk(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.sdk = Path(temp.name)
         spec = json.loads((Path(__file__).parents[1] / "matrix_spec.json").read_text())
-        self.version = spec["hermes_engine"]["android_ndk_version"]
+        self.version = spec["android_ndk_version"]
         self.ndk = self.sdk / "ndk" / self.version
 
     def install(self, revision):

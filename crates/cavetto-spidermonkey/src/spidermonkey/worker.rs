@@ -1,4 +1,10 @@
-use super::{run, Bundle, Completed, Host, Input, State};
+use super::{compile_stencil_isolated, run, Completed, Host, Input, State};
+#[cfg(feature = "devtools")]
+use crate::debug::{DebugControl, DebugSession};
+use crate::{
+    stencil::{StencilCache, StencilCacheStats},
+    Bundle,
+};
 use cavetto_scene_mutation::Scene;
 use mozjs::{context::RawJSContext, jsapi as js, rust::JSEngineHandle};
 use std::{
@@ -10,7 +16,7 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 type Reply = Result<Completed, String>;
@@ -19,6 +25,8 @@ pub(crate) struct Worker {
     commands: Option<SyncSender<(Scene, Input)>>,
     replies: Receiver<Reply>,
     interrupt: Arc<Interrupt>,
+    #[cfg(feature = "devtools")]
+    debug: Arc<DebugSession>,
     budget: Duration,
     thread: Option<JoinHandle<()>>,
 }
@@ -29,18 +37,97 @@ impl Worker {
         bundle: Bundle,
         host: Host,
         budget: Duration,
+        cache: Option<Arc<StencilCache>>,
+        cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
     ) -> Result<(Self, Scene), String> {
+        let (worker, reply) = Self::launch(
+            engine,
+            bundle.artifact_id,
+            bundle.source,
+            Some(host),
+            budget,
+            cache,
+            cache_stats,
+        )?;
+        Ok((worker, reply.scene))
+    }
+
+    pub(crate) fn isolated(
+        engine: JSEngineHandle,
+        source: String,
+        budget: Duration,
+    ) -> Result<String, String> {
+        if source.is_empty() || source.len() > 2 << 20 {
+            return Err("invalid isolated source length".into());
+        }
+        let (_worker, reply) = Self::launch(
+            engine,
+            "isolated.js".into(),
+            source,
+            None,
+            budget,
+            None,
+            None,
+        )?;
+        reply.value
+    }
+
+    pub(crate) fn compile_stencil_only(
+        engine: JSEngineHandle,
+        name: String,
+        source: String,
+    ) -> Result<Vec<u8>, String> {
+        let (tx, rx) = sync_channel(1);
+        let thread = thread::Builder::new()
+            .name("cavetto-js-stencil".into())
+            .stack_size(4 << 20)
+            .spawn(move || {
+                let _ = tx.send(compile_stencil_isolated(engine, &name, &source));
+            })
+            .map_err(|e| e.to_string())?;
+        let res = rx.recv().map_err(|_| "stencil compiler thread exited".to_string())?;
+        let _ = thread.join();
+        res
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn debug_control(&self) -> DebugControl {
+        DebugControl::new(self.debug.clone())
+    }
+
+    fn launch(
+        engine: JSEngineHandle,
+        name: String,
+        source: String,
+        host: Option<Host>,
+        budget: Duration,
+        cache: Option<Arc<StencilCache>>,
+        cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
+    ) -> Result<(Self, Completed), String> {
         let (tx, commands) = sync_channel(1);
         let (replies, rx) = sync_channel(1);
         let interrupt = Arc::<Interrupt>::default();
         let stop = interrupt.clone();
+        #[cfg(feature = "devtools")]
+        let debug = Arc::<DebugSession>::default();
+        #[cfg(feature = "devtools")]
+        {
+            let int_hook = Arc::downgrade(&stop);
+            debug.set_interrupt_hook(move || {
+                if let Some(int) = int_hook.upgrade() {
+                    int.poke();
+                }
+            });
+        }
+        #[cfg(feature = "devtools")]
+        let debug_for_thread = debug.clone();
         let thread = thread::Builder::new()
             .name("cavetto-js".into())
             .stack_size(4 << 20)
             .spawn(move || {
                 let state = State {
                     #[cfg(feature = "node-compat")]
-                    async_context: host.node.as_ref().map(|n| {
+                    async_context: host.as_ref().and_then(|h| h.node.as_ref()).map(|n| {
                         let n = n.borrow();
                         super::async_context::AsyncContext::new(
                             n.io.wake.clone(),
@@ -48,13 +135,22 @@ impl Worker {
                         )
                     }),
                     host,
+                    active: Cell::new(false),
                     interrupt: stop,
+                    cache,
+                    cache_stats,
+                    #[cfg(feature = "devtools")]
+                    debug: Some(debug_for_thread),
+                    #[cfg(feature = "devtools")]
+                    allow_debugger_eval: Cell::new(false),
+                    #[cfg(feature = "devtools")]
+                    inspector_global: Cell::new(ptr_null_mut()),
                     scene: RefCell::default(),
                     error: RefCell::default(),
                     unhandled: Cell::new(0),
                 };
-                if let Err(e) = run(engine, &state, bundle, |scene| {
-                    replies.send(Ok(scene)).map_err(|_| "Core closed")?;
+                if let Err(e) = run(engine, &state, name, source, |scene| {
+                    replies.send(Ok(scene)).map_err(|_| "runtime closed")?;
                     Ok(commands.recv().ok())
                 }) {
                     let _ = replies.send(Err(e));
@@ -65,29 +161,57 @@ impl Worker {
             commands: Some(tx),
             replies: rx,
             interrupt,
+            #[cfg(feature = "devtools")]
+            debug,
             budget,
             thread: Some(thread),
         };
-        let scene = worker.receive()?;
-        Ok((worker, scene.scene))
+        let scene = worker.receive(Instant::now())?;
+        Ok((worker, scene))
     }
 
-    pub(crate) fn dispatch(&self, scene: Scene, payload: Input) -> Reply {
+    pub(crate) fn send(&self, scene: Scene, payload: Input) -> Result<Instant, String> {
+        let start = Instant::now();
         self.commands
             .as_ref()
             .unwrap()
             .send((scene, payload))
             .map_err(|_| "JS worker closed")?;
-        self.receive()
+        Ok(start)
     }
 
-    fn receive(&self) -> Reply {
-        match self.replies.recv_timeout(self.budget) {
-            Ok(result) => result,
-            Err(RecvTimeoutError::Disconnected) => Err("SpiderMonkey worker exited".into()),
-            Err(RecvTimeoutError::Timeout) => {
-                self.interrupt.request();
-                Err("SpiderMonkey execution budget exceeded".into())
+    pub(crate) fn receive(
+        &self,
+        #[cfg_attr(not(feature = "devtools"), allow(unused_mut))] mut start: Instant,
+    ) -> Reply {
+        loop {
+            #[cfg(feature = "devtools")]
+            let wait_for = if self.debug.is_paused_flag() {
+                Duration::from_millis(50)
+            } else {
+                self.budget
+                    .saturating_sub(start.elapsed())
+                    .min(Duration::from_millis(50))
+            };
+            #[cfg(not(feature = "devtools"))]
+            let wait_for = self.budget.saturating_sub(start.elapsed());
+
+            match self.replies.recv_timeout(wait_for) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("SpiderMonkey worker exited".into());
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    #[cfg(feature = "devtools")]
+                    if self.debug.is_paused_flag() {
+                        start = Instant::now();
+                        continue;
+                    }
+                    if start.elapsed() >= self.budget {
+                        self.interrupt.request();
+                        return Err("SpiderMonkey execution budget exceeded".into());
+                    }
+                }
             }
         }
     }
@@ -95,11 +219,21 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
+        #[cfg(feature = "devtools")]
+        {
+            self.debug.clear_interrupt_hook();
+            self.debug.detach();
+        }
         self.commands.take();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
+}
+
+#[cfg(feature = "devtools")]
+fn ptr_null_mut<T>() -> *mut T {
+    std::ptr::null_mut()
 }
 
 // SAFETY: This pointer is only used by JS_RequestInterruptCallback, which
@@ -116,6 +250,10 @@ pub(super) struct Interrupt {
 impl Interrupt {
     fn request(&self) {
         self.requested.store(true, Ordering::Release);
+        self.poke();
+    }
+
+    pub(super) fn poke(&self) {
         if let Some(target) = self.target.lock().unwrap().as_ref() {
             unsafe { js::JS_RequestInterruptCallback(target.0.as_ptr()) };
         }

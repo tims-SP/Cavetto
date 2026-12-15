@@ -2,7 +2,7 @@
 //! No UI thread is blocked; the coordinator waits for real event readiness.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 fn main() -> Result<(), String> {
-    use cavetto_spidermonkey::{Bundle, Core, NodeConfig};
+    use cavetto_spidermonkey::{Bundle, NodeConfig, Runtime};
     use sha2::{Digest, Sha256};
     use std::{
         collections::BTreeMap,
@@ -43,7 +43,7 @@ fn main() -> Result<(), String> {
     };
     let ca_pem = env::var("BENCH_HOST_CA").unwrap_or_default();
     let manifest = json!({"artifact_id":"node-async-probe","artifact_digest":format!("{:x}",Sha256::digest(source.as_bytes()))});
-    let mut core = Core::new(data, Duration::from_secs(30))?;
+    let mut core = Runtime::new(data, Duration::from_secs(30))?;
     println!("engine={}", core.engine_version());
     let start = Instant::now();
     let target = core.activate_node_compat(

@@ -192,9 +192,16 @@ mod wasm_host {
                 rt.surfaces.borrow_mut().commit(&mut sc, &batch)
                     .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch error: {e}")))?;
                 let mut hs = rt.host_state.borrow_mut();
+                let removed: Vec<_> = hs.element_id_by_node.keys().copied()
+                    .filter(|id| sc.node(*id).is_none()).collect();
+                for id in removed {
+                    if let Some(eid) = hs.element_id_by_node.remove(&id) {
+                        hs.motion_domain.evict_virtualized_element(&eid, "node removed from scene");
+                    }
+                }
+                hs.node_id_by_element.clear();
                 for (&nid, node) in sc.nodes() {
-                    let eid = cavetto_scene_mutation::contract::extract_public_id(&node.attrs)
-                        .unwrap_or_else(|| format!("node-{nid}"));
+                    let eid = sc.motion_element_id(nid, node);
                     hs.element_id_by_node.insert(nid, eid.clone());
                     hs.node_id_by_element.insert(eid, nid);
                 }
@@ -546,12 +553,27 @@ pub fn web_host_wasm_target_triple() -> &'static str {
     "wasm32-unknown-unknown"
 }
 
+/// Self-describing UI backend identity for the Web WASM (`gpui_web`) host.
+pub fn web_ui_backend_identity() -> cavetto_scene_mutation::ui_backend::UiBackendIdentity {
+    cavetto_scene_mutation::ui_backend::UiBackendIdentity {
+        backend_id: "gpui-web".to_string(),
+        implementation: "official-zed-v1.30.2-gpui_web".to_string(),
+        backend_label: "web-gpui-wasm32".to_string(),
+        supports_offscreen_capture: false,
+        supports_window_loop: true,
+        platform_os: "web".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn host_reports_wasm_target_triple() {
+    fn host_reports_wasm_target_triple_and_backend_identity() {
         assert_eq!(web_host_wasm_target_triple(), "wasm32-unknown-unknown");
+        let id = web_ui_backend_identity();
+        assert_eq!(id.backend_id, "gpui-web");
+        assert_eq!(id.backend_label, "web-gpui-wasm32");
     }
 }

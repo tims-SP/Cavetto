@@ -15,6 +15,7 @@ node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs","rustls/prefer-post-quant
 resolver = "2"
 
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
+cavetto-core = { path = "../cavetto-core" }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }
 tokio = { version="1", features=["rt-multi-thread","net","sync","time","io-util","macros"], optional=true }

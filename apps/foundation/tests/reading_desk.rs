@@ -49,7 +49,7 @@ fn export_survives_shell_switch_and_restart_without_overwriting_user_files() {
     let reader = apps.subject(FEED).unwrap();
     let rows = apps.subject(ROWS).unwrap();
     apps.presentation()
-        .switch_skin(&rows, Skin::Rows, |_| Ok(()))
+        .switch_skin(&rows, Skin::rows(), |_| Ok(()))
         .unwrap();
     assert_eq!(apps.subject(FEED).unwrap(), reader);
     let result = task.wait(WAIT).unwrap();
@@ -69,7 +69,7 @@ fn export_survives_shell_switch_and_restart_without_overwriting_user_files() {
 
     let mut apps = desk.open();
     let rows = apps.subject(ROWS).unwrap();
-    assert_eq!(apps.presentation().desired_skin(&rows), Some(Skin::Rows));
+    assert_eq!(apps.presentation().desired_skin(&rows), Some(Skin::rows()));
     assert_eq!(apps.collected().unwrap().id, "station");
     assert_eq!(apps.history().unwrap(), [result]);
     apps.collect(0).unwrap();
@@ -138,7 +138,7 @@ fn unavailable_selected_skin_does_not_prevent_collection_or_recovery() {
     let mut apps = desk.open();
     let rows = apps.subject(ROWS).unwrap();
     apps.presentation()
-        .switch_skin(&rows, Skin::Rows, |_| Ok(()))
+        .switch_skin(&rows, Skin::rows(), |_| Ok(()))
         .unwrap();
     drop(apps);
     // A newer installation must never get silently downgraded by this binary.
@@ -157,7 +157,7 @@ fn unavailable_selected_skin_does_not_prevent_collection_or_recovery() {
     let mut recovered = desk.open();
     assert!(recovered.subject(ROWS).is_err());
     assert!(recovered.presentation().preferred().is_none());
-    assert_eq!(recovered.presentation().skin(), Skin::Columns);
+    assert_eq!(recovered.presentation().skin(), Skin::columns());
     recovered.collect(1).unwrap();
     assert_eq!(recovered.collected().unwrap().id, "station");
 }

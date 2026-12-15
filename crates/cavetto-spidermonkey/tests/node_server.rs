@@ -1,5 +1,5 @@
 #![cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-use cavetto_spidermonkey::{Bundle, Core, NodeConfig, Target};
+use cavetto_spidermonkey::{Bundle, Runtime, NodeConfig, Target};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -25,7 +25,7 @@ fn config(allowed: bool) -> NodeConfig {
         server_identity: None,
     }
 }
-fn port(core: &mut Core, t: Target) -> Result<u16, String> {
+fn port(core: &mut Runtime, t: Target) -> Result<u16, String> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let s = core.scene(t)?.text_content(1);
@@ -126,7 +126,7 @@ fn bad_request(port: u16, tls: bool, request: &[u8]) {
 #[test]
 fn real_frameworks_and_scoped_revoke() -> Result<(), String> {
     let root = tempfile::tempdir().unwrap();
-    let mut core = Core::new(root.path().into(), Duration::from_secs(20))?;
+    let mut core = Runtime::new(root.path().into(), Duration::from_secs(20))?;
     let denied=core.activate_node_compat(bundle("listener-denied",r#"
  cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
  let result='unexpected';try{__cavettoNodeModules.http.createServer().listen(0,'127.0.0.1')}catch(e){result=e.code}
@@ -134,6 +134,22 @@ fn real_frameworks_and_scoped_revoke() -> Result<(), String> {
  "#),config(false))?;
     assert_eq!(core.scene(denied)?.text_content(1), "EACCES");
     core.close(denied)?;
+    // Fastify 5.6 (`find-my-way` / `fast-json-stringify` / `ajv`) invokes `new Function()` at
+    // route registration and must remain blocked under strict APPLICATION_POLICY CSP.
+    let fastify_err = core
+        .activate_node_compat(
+            bundle(
+                "fastify-csp",
+                include_str!("../../../tools/node-compat/dist/r5-fastify.js"),
+            ),
+            config(true),
+        )
+        .err()
+        .expect("Fastify 5.6 runtime codegen must be blocked by CSP");
+    assert!(
+        fastify_err.contains("EvalError") && fastify_err.contains("blocked by CSP"),
+        "unexpected Fastify error: {fastify_err}"
+    );
     for tls in [false, true] {
         for (name, source) in [
             (
@@ -143,10 +159,6 @@ fn real_frameworks_and_scoped_revoke() -> Result<(), String> {
             (
                 "koa",
                 include_str!("../../../tools/node-compat/dist/r5-koa.js"),
-            ),
-            (
-                "fastify",
-                include_str!("../../../tools/node-compat/dist/r5-fastify.js"),
             ),
             (
                 "ws",
@@ -319,7 +331,7 @@ fn real_frameworks_and_scoped_revoke() -> Result<(), String> {
     Ok(())
 }
 
-fn revoke_buffered_request_without_engine_turn(core: &mut Core) -> Result<(), String> {
+fn revoke_buffered_request_without_engine_turn(core: &mut Runtime) -> Result<(), String> {
     let target = core.activate_node_compat(
         bundle(
             "pending-request",
@@ -371,7 +383,7 @@ fn revoke_buffered_request_without_engine_turn(core: &mut Core) -> Result<(), St
     Ok(())
 }
 
-fn revoke_buffered_response_without_engine_turn(core: &mut Core) -> Result<(), String> {
+fn revoke_buffered_response_without_engine_turn(core: &mut Runtime) -> Result<(), String> {
     let source = r#"
     cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
     const state=v=>cavettoEmit(JSON.stringify([['text',2,JSON.stringify(v)]]));

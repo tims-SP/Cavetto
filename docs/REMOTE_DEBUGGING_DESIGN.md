@@ -78,6 +78,7 @@ Rules:
 - Terminate TLS at the MCP endpoint or a trusted reverse proxy.
 - Authenticate remote clients using the deployment's approved OAuth/bearer-token mechanism or an equivalent strong credential system.
 - Map the authenticated principal to a target, app generation and explicit Observer / Debug Controller / Session Owner permission.
+- In the local HTTP adapter, a supplied Origin must match the configured scheme and host exactly, allowing a numeric port for the ephemeral development server. Bearer authentication also applies to native requests without Origin.
 - Validate the HTTP `Origin` header, host/forwarded-host values and allowed origins; apply request-size limits, rate limits and audit logging.
 - Do not expose the internal Rust Runtime endpoint, Hermes DebuggerAPI or a raw debugger socket as the remote network interface.
 - Do not put credentials in MCP tool arguments, logs, Trace payloads or source-controlled configuration.

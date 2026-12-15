@@ -116,6 +116,23 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
             "{expected_name}: credentials.secure must deny without grant"
         );
 
+        // Host-directory sync is deferred across ALL 6 platforms and must honestly report Unsupported.
+        let (_, sync_sup) = probed
+            .iter()
+            .find(|(d, _)| d.id == "storage.sync")
+            .unwrap_or_else(|| panic!("{expected_name}: storage.sync descriptor missing"));
+        assert!(
+            matches!(sync_sup, CapabilitySupport::Unsupported { .. }),
+            "{expected_name}: expected Unsupported for storage.sync, got {sync_sup:?}"
+        );
+        let sync_err = backend
+            .invoke(&ctx, "storage.sync", "enable", &json!({}))
+            .expect_err("storage.sync invoke must fail on all platforms");
+        assert!(
+            sync_err.contains("Unsupported") || sync_err.contains("UNSUPPORTED_CAPABILITY"),
+            "{expected_name}: unexpected storage.sync error: {sync_err}"
+        );
+
         // Web never fabricates native NFC; desktop backends honestly report absent NFC as Unsupported
         if let Some((_, nfc_sup)) = probed.iter().find(|(d, _)| d.id == "device.nfc") {
             if expected_name == "web" {

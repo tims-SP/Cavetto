@@ -289,7 +289,11 @@ fn blocked_owner_has_a_bounded_queue_independent_progress_and_stale_reply_reject
         queued.push(core.dispatch(&a, |_| Ok(1)).unwrap());
     }
     assert!(core.dispatch(&a, |_| Ok(2)).is_err());
-    let crash = core.dispatch::<()>(&b, |_| panic!("worker fault")).unwrap();
+    // Exercise the worker unwind boundary without spending the peer's deadline
+    // symbolizing the test harness backtrace on Windows.
+    let crash = core
+        .dispatch::<()>(&b, |_| std::panic::resume_unwind(Box::new("worker fault")))
+        .unwrap();
     assert!(crash.wait(WAIT).unwrap_err().contains("panicked"));
     let board_thread = core
         .dispatch(&b, |ctx| {

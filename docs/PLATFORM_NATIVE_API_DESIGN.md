@@ -163,3 +163,7 @@ This design does not aim to:
 - Bypass OS entitlements, system permission prompts, or browser CORS/CSP security models.
 - Allow JS application code to self-grant permissions or silently downgrade denied/unsupported capabilities into fake successes.
 - Merge OS hardware capabilities with Development Runtime Debug/Test Providers.
+
+### Installation-scoped local storage and retirement
+
+Native AppGateway selects the configured platform backend. Local file-backed providers use the same atomic publication and fail-closed parsing for existing KV and credential maps. These files do not establish hardware-backed secret protection. Exclusive file leases explicitly unlock before descriptor drop because a child process may transiently share the descriptor. macOS reuses hardware inventory observations for up to 30 seconds across activations. Permission checks, grant revocations and OS consent remain independent of this cache.

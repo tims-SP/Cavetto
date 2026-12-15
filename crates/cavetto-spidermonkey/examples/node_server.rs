@@ -1,7 +1,7 @@
 //! Trusted headless operator for real Node-package ingress acceptance.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 fn main() -> Result<(), String> {
-    use cavetto_spidermonkey::{Bundle, Core, NodeConfig};
+    use cavetto_spidermonkey::{Bundle, NodeConfig, Runtime};
     use sha2::{Digest, Sha256};
     use std::{
         collections::BTreeMap,
@@ -33,7 +33,7 @@ fn main() -> Result<(), String> {
         fixture.insert("BENCH_TLS".into(), "1".into());
     }
     let manifest = serde_json::json!({"artifact_id":"r5-server","artifact_digest":format!("{:x}",Sha256::digest(source.as_bytes()))});
-    let mut core = Core::new(data, Duration::from_secs(30))?;
+    let mut core = Runtime::new(data, Duration::from_secs(30))?;
     let target = core.activate_node_compat(
         Bundle::from_trusted_manifest(&manifest.to_string(), source)?,
         NodeConfig {

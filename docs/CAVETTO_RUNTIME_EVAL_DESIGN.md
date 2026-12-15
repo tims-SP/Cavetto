@@ -34,10 +34,12 @@ An explicitly enabled, authenticated Development Session grants its authorized C
 
 Cavetto Runtime separates **UI/Scene execution** from **isolated dynamic eval execution**:
 
+> **Historical Hermes Design (superseded by SM7):** Active runtime evaluation and isolated worker architecture live in [SpiderMonkey Runtime Design](SPIDERMONKEY_RUNTIME_DESIGN.md). The entries below document the retired Hermes topology using historical file paths.
+
 | Dimension | `SceneRuntime` (UI / Scene Host) | Isolated Eval (`EvalRuntime` / `EvalWorker` / Web Eval Worker) |
 |---|---|---|
-| **Native Entry** | [`SceneRuntime`](../crates/cavetto-hermes-bridge/src/lib.rs) | [`EvalRuntime`](../crates/cavetto-hermes-bridge/src/lib.rs) / [`EvalWorker`](../crates/cavetto-hermes-bridge/src/lib.rs) |
-| **Web WASM Entry** | [`cavetto-hermes-worker.js`](../platforms/web/cavetto-hermes-worker.js) (`isolated = 0`) | [`cavetto-hermes-eval-worker.js`](../platforms/web/cavetto-hermes-eval-worker.js) (`isolated = 1`) |
+| **Native Entry** | `SceneRuntime` (`crates/cavetto-hermes-bridge/src/lib.rs`, retired in SM7) | `EvalRuntime` / `EvalWorker` (`crates/cavetto-hermes-bridge/src/lib.rs`, retired in SM7) |
+| **Web WASM Entry** | `platforms/web/cavetto-hermes-worker.js` (`isolated = 0`, retired in SM7) | `platforms/web/cavetto-hermes-eval-worker.js` (`isolated = 1`, retired in SM7) |
 | **Thread / Worker** | UI / Scene owner thread (`!Send + !Sync`) | Dedicated worker thread (`cavetto-eval-worker`) or dedicated Web Worker |
 | **VM Engine** | Full Hermes VM (`HBC v99` + `eval_source`) | Full Hermes VM (`HBC v99` + `eval_source`) |
 | **`withEnableEval`** | false in ordinary execution; explicit development-only opt-in where supported and verified | false by default; configurable per instance by host (enable_eval) |
@@ -46,7 +48,7 @@ Cavetto Runtime separates **UI/Scene execution** from **isolated dynamic eval ex
 
 ### 2.1 Why base shims are decoupled from `install_mutation_sink`
 
-Previously, [`hermes_shim.cc`](../crates/cavetto-hermes-bridge/src/hermes_shim.cc) installed `console`, `performance`, `queueMicrotask`, and `setTimeout` only inside `cavetto_hermes_install_mutation_sink`, and [`hermes_wasm_bridge.cpp`](../platforms/web/hermes-wasm/hermes_wasm_bridge.cpp) installed `cavettoEmit` and `__cavettoCapabilityCall` unconditionally in `cavetto_hermes_wasm_create`.
+Previously, `hermes_shim.cc` (`crates/cavetto-hermes-bridge/src/hermes_shim.cc`) installed `console`, `performance`, `queueMicrotask`, and `setTimeout` only inside `cavetto_hermes_install_mutation_sink`, and `hermes_wasm_bridge.cpp` (`platforms/web/hermes-wasm/hermes_wasm_bridge.cpp`) installed `cavettoEmit` and `__cavettoCapabilityCall` unconditionally in `cavetto_hermes_wasm_create`.
 
 Both bridges now separate base runtime shims from UI/Scene/Capability bindings:
 
@@ -66,15 +68,15 @@ Both bridges now separate base runtime shims from UI/Scene/Capability bindings:
 
 ### 3.2 Web WASM (`hermes_wasm_bridge.cpp` & `build_hermes_wasm.py`)
 
-- **Build target:** [`tools/bench/build_hermes_wasm.py`](../tools/bench/build_hermes_wasm.py) compiles upstream Hermes target `hermesvm_a` (`libhermesvm_a.a`, Full VM with JS compiler) instead of `hermesvmlean_a`, exports `_cavetto_hermes_wasm_eval_source`, and records `"vm_mode": "full"` and `"eval_source_supported": true` in `manifest.json`.
+- **Build target:** `tools/bench/build_hermes_wasm.py` (retired in SM7) compiled upstream Hermes target `hermesvm_a` (`libhermesvm_a.a`, Full VM with JS compiler) instead of `hermesvmlean_a`, exported `_cavetto_hermes_wasm_eval_source`, and recorded `"vm_mode": "full"` and `"eval_source_supported": true` in `manifest.json`.
 - **C exports:**
   - `cavetto_hermes_wasm_create(init_heap_mb, max_heap_mb, enable_eval, isolated)`
   - `cavetto_hermes_wasm_eval_source(handle, bytes, len, source_url)` -> JSON `{ ok, eval_us, result, proof }` or `{ ok: false, failure_kind, error }`.
-- **Worker boundary:** [`platforms/web/cavetto-hermes-eval-worker.js`](../platforms/web/cavetto-hermes-eval-worker.js) runs an isolated Full Hermes WASM VM (`isolated = 1`) completely separate from [`platforms/web/cavetto-hermes-worker.js`](../platforms/web/cavetto-hermes-worker.js) (`isolated = 0` UI preview worker).
+- **Worker boundary:** `platforms/web/cavetto-hermes-eval-worker.js` ran an isolated Full Hermes WASM VM (`isolated = 1`) completely separate from `platforms/web/cavetto-hermes-worker.js` (`isolated = 0` UI preview worker).
 
 ### 3.3 `call_global` and `eval_source` serialization contract
 
-Both Native [`cavetto_hermes_call_global`](../crates/cavetto-hermes-bridge/src/hermes_shim.cc) and Web [`cavetto_hermes_wasm_call_global`](../platforms/web/hermes-wasm/hermes_wasm_bridge.cpp) parse `arg_json` via `JSON.parse()` and stringify the return value via `ret.toString(rt)`. Any JS function invoked through `call_global` that returns structured data **must** explicitly return a `JSON.stringify(...)` string (returning a plain JS object yields `"[object Object]"`).
+Both Native `cavetto_hermes_call_global` (`crates/cavetto-hermes-bridge/src/hermes_shim.cc`) and Web `cavetto_hermes_wasm_call_global` (`platforms/web/hermes-wasm/hermes_wasm_bridge.cpp`) parse `arg_json` via `JSON.parse()` and stringify the return value via `ret.toString(rt)`. Any JS function invoked through `call_global` that returns structured data **must** explicitly return a `JSON.stringify(...)` string (returning a plain JS object yields `"[object Object]"`).
 
 ## 4. Security, Resource Bounds, and Honest Timeout Semantics
 
@@ -96,3 +98,7 @@ Switching Cavetto Runtime globally from Lean VM (`hermesvmlean_a` / `DEP_HERMES_
 4. `max_source_bytes` and `max_heap_mb` bounds reject oversized inputs / OOM cleanly without crashing the host process.
 5. `EvalWorker` returns `eval_timeout` on runaway synchronous JS without hanging the caller and executes subsequent requests cleanly on a recreated worker.
 6. Web `build_hermes_wasm.py` builds `hermesvm_a` (`vm_mode: "full"`), exports `_cavetto_hermes_wasm_eval_source`, and `cavetto-hermes-eval-worker.js` runs isolated (`isolated = 1`) from the UI worker.
+
+### SpiderMonkey development implementation
+
+Native [Runtime::eval_isolated](../crates/cavetto-spidermonkey/src/native.rs) uses the same worker startup and interrupt path with a fresh context and no application endpoint. It accepts nonempty UTF-8 source up to 2 MiB, sets a 64 MiB JS heap limit and uses the Runtime turn budget. It returns the synchronous JS string result after a job checkpoint. There is no application global, UI mutation, capability, Inspector, native logging or timer binding. Nested string compilation stays disabled. The worker joins on return, including after an interrupt. The [real-worker regression](../crates/cavetto-spidermonkey/tests/runtime.rs) exercises isolation, interruption and a subsequent clean evaluation alongside two live applications. This is a native host API. Browser isolated evaluation, public SDK parity and hard process memory containment remain unverified for this engine.

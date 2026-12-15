@@ -6,7 +6,9 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns real Host input normalization (pointer, keyboard, text/IME, focus, scroll), reverse Host-to-Hermes event routing, thread-affine Hermes command queuing, listener registration/disposal lifecycle, and framework flush/commit completion signals. GPUI is the current implementation. The [UI backend reservation](../../UI_BACKEND_ARCHITECTURE.md) preserves actual hit/routing authority and event semantics without adding an alternate input path.
+Owns real Host input normalization (pointer, keyboard, text/IME, focus, scroll), reverse Host-to-runtime event routing, owner-thread or Worker command queuing, listener registration/disposal lifecycle, and framework flush/commit completion signals. GPUI is the current implementation. The [UI backend reservation](../../UI_BACKEND_ARCHITECTURE.md) preserves actual hit/routing authority and event semantics without adding an alternate input path.
+
+FTR-INP-001/002 retain the Hermes implementation and its verification scope. SpiderMonkey delivery uses the same listener and revision checks with its own owner thread or Web Worker. Verify it under FTR-FRM-010 before migration. A permission prompt can consume Host input, but headless permission decisions have no input dependency.
 
 ## 2. Explicit Non-Goals
 

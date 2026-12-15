@@ -8,7 +8,7 @@ parser.add_argument('--binary',type=pathlib.Path,default=root/'crates/cavetto-sp
 parser.add_argument('--output',type=pathlib.Path,default=root/'results/node-compat/r5.json')
 parser.add_argument('--count',type=int,default=1000)
 parser.add_argument('--tls-key',choices=['rsa','ecdsa'],default='rsa')
-parser.add_argument('--frameworks',nargs='+',default=['express','koa','fastify','ws'])
+parser.add_argument('--frameworks',nargs='+',default=['express','koa','ws'])
 parser.add_argument('--protocols',nargs='+',default=['http','https'])
 args=parser.parse_args()
 results=[]

@@ -1,7 +1,7 @@
 //! Execute both workspace settings apps with semantic input and no GUI.
 use cavetto_spidermonkey::Bundle;
 #[cfg(not(target_os = "wasi"))]
-use cavetto_spidermonkey::{Core, HostAccess, Target};
+use cavetto_spidermonkey::{Runtime, Target};
 use cavetto_scene_mutation::contract::HostEvent;
 #[cfg(not(target_os = "wasi"))]
 use std::{fs, path::Path, time::Duration};
@@ -20,7 +20,7 @@ fn load(name: &str) -> Result<Bundle, String> {
 }
 
 #[cfg(not(target_os = "wasi"))]
-fn toggle(core: &mut Core, target: Target) -> Result<(), String> {
+fn toggle(core: &mut Runtime, target: Target) -> Result<(), String> {
     let scene = core.scene(target)?;
     let id = scene
         .find_by_public_id("theme-toggle-btn")
@@ -46,10 +46,10 @@ fn toggle(core: &mut Core, target: Target) -> Result<(), String> {
 #[cfg(not(target_os = "wasi"))]
 fn main() -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let mut core = Core::new(dir.path().into(), Duration::from_secs(5))?;
+    let mut core = Runtime::new(dir.path().into(), Duration::from_secs(5))?;
     println!("{} (headless)", core.engine_version());
-    let solid = core.activate(load("settings-solid")?, HostAccess::default())?;
-    let redux = core.activate(load("settings-redux")?, HostAccess::default())?;
+    let solid = core.activate(load("settings-solid")?, &[])?;
+    let redux = core.activate(load("settings-redux")?, &[])?;
     let original = core.scene(redux)?.snapshot()?;
     toggle(&mut core, solid)?;
     assert_eq!(core.scene(redux)?.snapshot()?, original);

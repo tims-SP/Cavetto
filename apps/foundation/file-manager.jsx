@@ -31,8 +31,18 @@ function taskText({task, receipt}) {
   return `${phases[task.phase]}  ·  ${task.totalBytes} bytes`;
 }
 
+function storageSummary(storage) {
+  if (!storage) return "";
+  const sysBytes = storage.system?.total_bytes ?? 0;
+  const appCount = storage.app_sandboxes?.length ?? 0;
+  const sbxBytes = (storage.app_sandboxes || []).reduce((acc, s) => acc + (s.total_bytes || 0), 0);
+  const homeBytes = storage.cavetto_home?.total_bytes ?? 0;
+  const homeCount = storage.cavetto_home?.file_count ?? 0;
+  return `Sys ${sysBytes}B · App(${appCount}) ${sbxBytes}B · Home(${homeCount}) ${homeBytes}B`;
+}
+
 start({files: []}, (state, request) => (
-  <column id="files" gap={14}>
+  <column id="files" gap={8}>
     <Heading>File manager</Heading>
     <Show when={state().backend}>
       <label id="file-storage" color="#46655F">{`Browser library · ${state().backend}`}</label>
@@ -55,5 +65,16 @@ start({files: []}, (state, request) => (
     </Show>
     <label id="file-list" color="#354C47">{state().files.join("\n") || "No saved files yet."}</label>
     <label id="file-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{detail(state().receipt)}</label>
+    <Show when={state().storage}>
+      <column id="storage-spaces-panel" gap={4}>
+        <label id="storage-spaces-summary" value={JSON.stringify(state().storage)} color="#46655F">
+          {storageSummary(state().storage)}
+        </label>
+        <label id="storage-sync-status" color="#5C6F6B">
+          {state().storage?.host_directory_sync_supported ? "Host sync: On" : "Host sync: Unsupported"}
+        </label>
+        <Action id="storage-cleanup-caches" onClick={() => request("cleanup_caches")}>Clean caches</Action>
+      </column>
+    </Show>
   </column>
 ));

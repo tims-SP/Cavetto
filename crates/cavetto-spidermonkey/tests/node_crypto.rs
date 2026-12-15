@@ -1,5 +1,5 @@
 #![cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-use cavetto_spidermonkey::{Bundle, Core, NodeConfig};
+use cavetto_spidermonkey::{Bundle, Runtime, NodeConfig};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -10,7 +10,7 @@ const CRYPTO: &str = include_str!("../../../tools/node-compat/dist/r6-crypto.js"
 #[test]
 fn crypto_and_async_context_real_npm_and_lifetime() -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let mut core = Core::new(tmp.path().into(), Duration::from_secs(30))?;
+    let mut core = Runtime::new(tmp.path().into(), Duration::from_secs(30))?;
     run(&mut core, CRYPTO, true)?;
     run(
         &mut core,
@@ -50,7 +50,7 @@ cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','',
         Some((2, 16 * 7 + 1000 * (1024 + 16))),
     )
 }
-fn run(core: &mut Core, source: &str, crypto: bool) -> Result<(), String> {
+fn run(core: &mut Runtime, source: &str, crypto: bool) -> Result<(), String> {
     let manifest = serde_json::json!({"artifact_id":"node-r6-crypto","artifact_digest":format!("{:x}",Sha256::digest(source.as_bytes()))});
     let target = core.activate_node_compat(
         Bundle::from_trusted_manifest(&manifest.to_string(), source.into())?,
@@ -145,7 +145,7 @@ for(let i=0;i<1000;i++)crypto.pbkdf2('key','salt',200000,32,'sha256',()=>{});
 cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','READY_CANCEL'],['insert',1,2,null]]));
 "#;
 fn close_queued_crypto(
-    core: &mut Core,
+    core: &mut Runtime,
     app: &str,
     states: u64,
     keys_and_copies: Option<(u64, u64)>,

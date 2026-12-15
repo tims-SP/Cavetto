@@ -103,3 +103,36 @@ def navigation(cli, click, query, until, capture, out):
         persist()
     check_navigation(report)
     return report
+
+
+def reader_progress(cli, click, query, until, count):
+    """Reverse a provider-owned track after remount and check actual GPUI bounds."""
+    if count < 2:
+        raise ValueError("progress requires two articles")
+    cli("clock", "mode", "deterministic_test")
+    try:
+        samples = []
+        for button, ms in (("article-next", 90), ("article-prev", 45), (None, 135)):
+            if button:
+                click(button)
+            channels = cli("clock", "advance", str(ms))["presentation"]["resolved_channels"]
+            match = [c for c in channels if c["channel"] == "width"
+                     and c["element_id"] == "@surface/1/reader-progress"
+                     and c["winning_track_id"] == "@surface/1/reader-progress-width"]
+            if len(match) != 1:
+                raise ValueError(f"missing Reader progress track: {channels}")
+            width = match[0]["value"]["value"]
+
+            def measured():
+                hit = query("reader-progress")
+                if hit and math.isclose(hit["bounds"]["width"], width, abs_tol=1):
+                    return hit["bounds"]["width"]
+                return None
+
+            samples.append({"delta_ms":ms, "resolved":width, "bounds":until(measured)})
+        a, b, c = [row["resolved"] for row in samples]
+        if not (64 / count > a > b > c and math.isclose(c, 32 / count, abs_tol=0.01)):
+            raise ValueError(f"unexpected progress reversal: {samples}")
+        return samples
+    finally:
+        cli("clock", "mode", "live_debug")

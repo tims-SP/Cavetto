@@ -6,7 +6,8 @@
 
 use crate::linux_host::{CapabilityBackend, LinuxHostBackend};
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
-use crate::providers::{ComposedHostBackend, DomainCapabilityProvider};
+use crate::persistence::{kv_app_storage, scoped_secrets};
+use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AuthorizationState, AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
@@ -15,9 +16,9 @@ use cavetto_platform_core::{
 };
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,68 +30,23 @@ fn monotonic_ns_approx() -> u64 {
         .unwrap_or(0)
 }
 
-fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<Value, String> {
-    fs::create_dir_all(root).map_err(|e| format!("create app storage root: {e}"))?;
-    let store_path = root.join("kv.json");
-    let mut map: BTreeMap<String, Value> = fs::read_to_string(&store_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    match action {
-        "get" => {
-            let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-            Ok(json!({ "key": key, "value": map.get(key).cloned().unwrap_or(Value::Null) }))
-        }
-        "set" => {
-            let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-            let val = args.get("value").cloned().unwrap_or(Value::Null);
-            map.insert(key.to_string(), val);
-            fs::write(&store_path, serde_json::to_string_pretty(&map).unwrap())
-                .map_err(|e| e.to_string())?;
-            Ok(json!({ "ok": true, "key": key }))
-        }
-        _ => Err(format!("unknown storage.app action '{action}'")),
-    }
-}
-
-fn scoped_secrets(secrets_file: &Path, action: &str, args: &Value) -> Result<Value, String> {
-    let mut map: BTreeMap<String, String> = fs::read_to_string(secrets_file)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    match action {
-        "get" => {
-            let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-            Ok(json!({ "key": key, "present": map.contains_key(key), "value": map.get(key).cloned() }))
-        }
-        "set" => {
-            let key = args.get("key").and_then(Value::as_str).ok_or("missing key")?;
-            let val = args.get("value").and_then(Value::as_str).ok_or("missing value")?;
-            map.insert(key.to_string(), val.to_string());
-            if let Some(parent) = secrets_file.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            fs::write(secrets_file, serde_json::to_string_pretty(&map).unwrap())
-                .map_err(|e| format!("persist secure credentials: {e}"))?;
-            Ok(json!({ "ok": true, "key": key }))
-        }
-        _ => Err(format!("unknown credentials action '{action}'")),
-    }
-}
-
-fn cmd_ok(bin: &str, args: &[&str]) -> bool {
-    Command::new(bin)
-        .args(args)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-fn system_profiler_has(data_type: &str, needle: &str) -> bool {
+fn system_profiler_has(data_type: &'static str, needle: &'static str) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
-    Command::new("system_profiler")
+    // Opening several applications must not launch the same hardware
+    // discovery processes for each generation. Cache inventory briefly,
+    // never user consent, authorization, or a provider operation.
+    type Inventory = std::collections::BTreeMap<(&'static str, &'static str), (std::time::Instant, bool)>;
+    static INVENTORY: std::sync::LazyLock<Mutex<Inventory>> =
+        std::sync::LazyLock::new(Mutex::default);
+    let mut inventory = INVENTORY.lock();
+    if let Some((observed, value)) = inventory.get(&(data_type, needle)) {
+        if observed.elapsed() < std::time::Duration::from_secs(30) {
+            return *value;
+        }
+    }
+    let available = Command::new("/usr/sbin/system_profiler")
         .arg(data_type)
         .output()
         .map(|o| {
@@ -99,7 +55,9 @@ fn system_profiler_has(data_type: &str, needle: &str) -> bool {
                     .to_ascii_lowercase()
                     .contains(&needle.to_ascii_lowercase())
         })
-        .unwrap_or(false)
+        .unwrap_or(false);
+    inventory.insert((data_type, needle), (std::time::Instant::now(), available));
+    available
 }
 
 // ── Shared Typed Domain Capability Providers parameterized by Platform Semantics ──
@@ -554,6 +512,12 @@ impl PlatformOsPermissionProvider {
                     details: "Web NFC restricted on non-Android/non-HTTPS contexts".into(),
                 },
             ),
+            (_, "storage.sync") => (
+                AuthorizationState::Restricted,
+                DeploymentReadiness::RestrictedByPolicy {
+                    details: "UNSUPPORTED_CAPABILITY: host-directory sync deferred across all 6 platforms".into(),
+                },
+            ),
             _ => (AuthorizationState::NotRequested, DeploymentReadiness::Ready),
         }
     }
@@ -647,6 +611,10 @@ impl MacosHostBackend {
                 description: "macOS Application Support app-sandboxed KV/file storage",
                 app_storage_root,
             }),
+            Arc::new(StorageSyncProvider {
+                provider_id: "macos.storage.sync",
+                platform_label: "macos",
+            }),
             Arc::new(FilePickerProvider {
                 provider_id: "macos.file.picker",
                 implementation: "macos-nsopenpanel",
@@ -662,7 +630,7 @@ impl MacosHostBackend {
                 description: "macOS Keychain Services (SecItem / security CLI)",
                 secrets_file,
                 probe_backend: || {
-                    if cfg!(target_os = "macos") && cmd_ok("which", &["security"]) {
+                    if cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/security").is_file() {
                         "macos-keychain-services"
                     } else {
                         "macos-app-scoped-keyring"
@@ -673,7 +641,7 @@ impl MacosHostBackend {
                 provider_id: "macos.ui.clipboard",
                 implementation: "macos-nspasteboard",
                 description: "NSPasteboard / pbcopy / pbpaste",
-                is_supported: cfg!(target_os = "macos") && cmd_ok("which", &["pbcopy"]),
+                is_supported: cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/pbcopy").is_file(),
                 backend_label: "macos-nspasteboard-pbcopy",
                 unsupported_reason: "macOS pbcopy/NSPasteboard unavailable on non-macOS host",
                 use_macos_pbpaste: true,
@@ -689,7 +657,7 @@ impl MacosHostBackend {
                 description: "macOS UserNotifications / osascript notification center",
                 platform_label: "macos",
                 probe_fn: || {
-                    if cfg!(target_os = "macos") && cmd_ok("which", &["osascript"]) {
+                    if cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/osascript").is_file() {
                         (
                             CapabilitySupport::Supported {
                                 backend: "macos-notification-center".into(),
@@ -977,6 +945,10 @@ impl WindowsHostBackend {
                 backend_label: "windows-localappdata-fs",
                 description: "Windows LocalAppData application storage",
                 app_storage_root,
+            }),
+            Arc::new(StorageSyncProvider {
+                provider_id: "windows.storage.sync",
+                platform_label: "windows",
             }),
             Arc::new(FilePickerProvider {
                 provider_id: "windows.file.picker",
@@ -1280,6 +1252,10 @@ impl TargetProfileHostBackend {
                         description: "iOS NSDocumentDirectory / NSApplicationSupportDirectory sandbox",
                         app_storage_root,
                     }),
+                    Arc::new(StorageSyncProvider {
+                        provider_id: "ios.storage.sync",
+                        platform_label: "ios",
+                    }),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "ios.credentials.keychain",
                         domain_id: "credentials.secure",
@@ -1366,6 +1342,10 @@ impl TargetProfileHostBackend {
                         description: "Android Context.getFilesDir() app-private storage",
                         app_storage_root,
                     }),
+                    Arc::new(StorageSyncProvider {
+                        provider_id: "android.storage.sync",
+                        platform_label: "android",
+                    }),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "android.credentials.keystore",
                         domain_id: "credentials.secure",
@@ -1451,6 +1431,10 @@ impl TargetProfileHostBackend {
                         backend_label: "web-opfs-or-storage-volatile",
                         description: "Browser Storage / OPFS Worker VFS (subject to origin quota)",
                         app_storage_root,
+                    }),
+                    Arc::new(StorageSyncProvider {
+                        provider_id: "web.storage.sync",
+                        platform_label: "web",
                     }),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "web.ui.clipboard",

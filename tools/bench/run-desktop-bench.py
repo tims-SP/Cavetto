@@ -36,9 +36,9 @@ def host_platform_and_arch() -> tuple[str, str]:
 def build_standalone_binary(fw: str, pkg_dir: Path, profile: str) -> Path:
     exe_suffix = ".exe" if os.name == "nt" else ""
     env = os.environ.copy()
-    hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
-    assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
-    env["CAVETTO_BENCH_HBC"] = str(hbc_abs)
+    js_abs = (Path("dist") / f"bench-{fw}.prod.js").resolve()
+    assert js_abs.is_file(), f"Missing JS bundle: {js_abs}"
+    env["CAVETTO_BENCH_JS"] = str(js_abs)
     cmd = [
         "cargo",
         "build",
@@ -51,7 +51,8 @@ def build_standalone_binary(fw: str, pkg_dir: Path, profile: str) -> Path:
         f"fw-{fw}",
     ]
     subprocess.check_call(cmd, env=env)
-    built = Path("target") / profile / f"cavetto-bench-runner{exe_suffix}"
+    target_sub = "debug" if profile == "dev" else profile
+    built = Path("target") / target_sub / f"cavetto-bench-runner{exe_suffix}"
     assert built.is_file(), f"Missing built binary: {built}"
     pkg_dir.mkdir(parents=True, exist_ok=True)
     out_bin = pkg_dir / f"cavetto-bench-{fw}{exe_suffix}"
@@ -126,7 +127,7 @@ def main() -> int:
     ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--profile", default="bench-release")
     ap.add_argument("--out-dir", default="results/perf-suite")
-    ap.add_argument("--skip-hbc", action="store_true")
+    ap.add_argument("--skip-js", "--skip-hbc", dest="skip_js", action="store_true")
     args = ap.parse_args()
 
     plat, arch = host_platform_and_arch()
@@ -136,8 +137,8 @@ def main() -> int:
     screenshot_dir = Path("results/perf-screenshots")
     screenshot_dir.mkdir(parents=True, exist_ok=True)
 
-    if not args.skip_hbc:
-        subprocess.check_call(["python3", "tools/bench/build_bench_hbc.py", "--out-dir", "target/bench-hbc"])
+    if not args.skip_js:
+        subprocess.check_call(["node", "tools/build_bench.mjs"])
 
     fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]
     for fw in fws:

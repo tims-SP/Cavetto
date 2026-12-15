@@ -1,93 +1,169 @@
-//! Compose one provider into a shell without changing either private Scene.
+//! Compose providers into a shell without changing either private Scene.
 use super::Scene;
 use std::sync::Arc;
 
 impl Scene {
+    pub fn mounted_motion(&self) -> &std::collections::BTreeMap<u16, Scene> {
+        &self.data.mounted_motion
+    }
+
+    /// Public query selectors stay unchanged. Motion resolves private element
+    /// IDs in the same host-assigned namespace as their input targets.
+    pub fn motion_element_id(&self, id: u64, node: &super::SceneNode) -> String {
+        let namespace = (id >> 32) as u16;
+        let scoped =
+            id >> 32 == u64::from(namespace) && self.data.mounted_motion.contains_key(&namespace);
+        let local = if scoped { id & u64::from(u32::MAX) } else { id };
+        let name = super::contract::extract_public_id(&node.attrs)
+            .unwrap_or_else(|| format!("node-{local}"));
+        if scoped {
+            format!("@surface/{namespace}/{name}")
+        } else {
+            name
+        }
+    }
+
     /// Local node numbers are u32 in this composition. The host assigns the
     /// high bits, retaining exact JS integer representation across the bridge.
     /// The slot is a leaf owned by the shell. Only mounted nodes are published.
-    pub fn mount_surface(
+    pub fn mount_surfaces(
         &self,
-        slot: &str,
-        provider: &Self,
-        namespace: u16,
+        mounts: &[(&str, &Self, u16)],
         revision: u64,
     ) -> Result<Self, String> {
-        if namespace == 0 || self.nodes().keys().any(|id| *id > u32::MAX as u64) {
+        if self
+            .nodes()
+            .last_key_value()
+            .is_some_and(|(id, _)| *id > u32::MAX as u64)
+        {
             return Err("invalid surface namespace or shell node ID".into());
         }
-        if provider.motion_seq() != 0 {
-            return Err("provider motion tracks require scoped track IDs".into());
-        }
-        let slot = self.find_by_public_id(slot).ok_or("missing surface slot")?;
-        let root = provider.root_id().ok_or("missing provider root")?;
-        let prefix = u64::from(namespace) << 32;
-        // Stage a private revision just like Scene::apply_batch. The original
-        // shell remains available to in-flight frames and event handlers.
+        // Clone the shell index once. Every slot resolves against the unmodified
+        // shell, so a provider cannot shadow a later mount with its public ID.
         let mut result = (*self.data).clone();
-        let mount = result.node_mut(slot).ok_or("invalid surface slot")?;
-        if !mount.children.is_empty() {
-            return Err("surface slot is occupied".into());
-        }
-        let children = &provider.node(root).ok_or("invalid provider root")?.children;
-        mount.children.extend(children.iter().map(|id| prefix | id));
-        let mut pending = children.clone();
-        while let Some(local) = pending.pop() {
-            let mut node = provider
-                .node(local)
-                .ok_or("invalid provider child")?
-                .clone();
-            if local > u32::MAX as u64 || result.nodes.contains_key(&(prefix | local)) {
-                return Err("invalid or repeated provider node ID".into());
+        let mut namespaces = std::collections::BTreeSet::new();
+        let mut slots = std::collections::BTreeSet::new();
+        for &(slot, provider, namespace) in mounts {
+            if namespace == 0 || !namespaces.insert(namespace) {
+                return Err("invalid or repeated surface namespace".into());
             }
-            node.id = prefix | local;
-            node.parent = match node.parent {
-                Some(id) if id == root => Some(slot),
-                Some(id) => Some(prefix | id),
-                None => return Err("missing provider parent".into()),
-            };
-            pending.extend_from_slice(&node.children);
-            for id in &mut node.children {
-                *id |= prefix;
+            if provider.data.requires_root_motion || !provider.data.mounted_motion.is_empty() {
+                return Err("unsupported root motion in provider".into());
             }
-            result.nodes.insert(node.id, Arc::new(node));
+            // Keep the private bounded log by reference. The Host consumes
+            // its own cursor, even when intermediate publications coalesce.
+            result.mounted_motion.insert(namespace, provider.clone());
+            let slot = self.find_by_public_id(slot).ok_or("missing surface slot")?;
+            let root = provider.root_id().ok_or("missing provider root")?;
+            let prefix = u64::from(namespace) << 32;
+            if !slots.insert(slot) {
+                return Err("repeated surface slot".into());
+            }
+            let mount = result.node_mut(slot).ok_or("invalid surface slot")?;
+            if !mount.children.is_empty() {
+                return Err("surface slot is occupied".into());
+            }
+            let children = &provider.node(root).ok_or("invalid provider root")?.children;
+            mount.children.extend(children.iter().map(|id| prefix | id));
+            let mut pending = children.clone();
+            while let Some(local) = pending.pop() {
+                let mut node = provider
+                    .node(local)
+                    .ok_or("invalid provider child")?
+                    .clone();
+                if local > u32::MAX as u64 || result.nodes.contains_key(&(prefix | local)) {
+                    return Err("invalid or repeated provider node ID".into());
+                }
+                node.id = prefix | local;
+                node.parent = match node.parent {
+                    Some(id) if id == root => Some(slot),
+                    Some(id) => Some(prefix | id),
+                    None => return Err("missing provider parent".into()),
+                };
+                pending.extend_from_slice(&node.children);
+                for id in &mut node.children {
+                    *id |= prefix;
+                }
+                result.nodes.insert(node.id, Arc::new(node));
+            }
         }
         result.revision = revision;
         result.recompute_diagnostics();
-        Ok(Self { data: Arc::new(result) })
+        Ok(Self {
+            data: Arc::new(result),
+        })
     }
 }
 
 /// A browser sends the same group of private batches to GPUI and its Dev
 /// bridge. Publish only after the entire group and its mount have succeeded.
 #[derive(Clone, Default)]
-pub struct WebSurfaces([Scene; 4]);
+pub struct WebSurfaces(Vec<Scene>);
 
 impl WebSurfaces {
     pub fn commit(&mut self, output: &mut Scene, packet: &serde_json::Value) -> Result<(), String> {
         if let Some(single) = packet.as_array() {
             return output.apply_batch(single);
         }
-        let active = packet
-            .get("active")
-            .and_then(serde_json::Value::as_u64)
-            .filter(|index| (1..=3).contains(index))
-            .ok_or("invalid active surface")?;
         let changes = packet
             .get("surfaces")
             .and_then(serde_json::Value::as_array)
-            .filter(|list| list.len() == self.0.len())
-            .ok_or("expected four surfaces")?;
-        let mut next = self.clone();
+            .filter(|list| !list.is_empty() && list.len() <= usize::from(u16::MAX) + 1)
+            .ok_or("invalid surface set")?;
+        let mounts_spec: Vec<(String, usize)> =
+            if let Some(explicit) = packet.get("mounts").and_then(serde_json::Value::as_array) {
+                if explicit.is_empty() {
+                    return Err("empty surface mounts".into());
+                }
+                let mut parsed = Vec::with_capacity(explicit.len());
+                for item in explicit {
+                    let slot = item
+                        .get("slot")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("invalid mount slot")?;
+                    let index = item
+                        .get("surface")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|i| (1..=u64::from(u16::MAX)).contains(i))
+                        .ok_or("invalid mount surface index")?
+                        as usize;
+                    if index >= changes.len() {
+                        return Err("mount surface index out of bounds".into());
+                    }
+                    parsed.push((slot.to_string(), index));
+                }
+                parsed
+            } else {
+                let active = packet
+                    .get("active")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|index| (1..=u64::from(u16::MAX)).contains(index))
+                    .ok_or("invalid active surface")? as usize;
+                if active >= changes.len() {
+                    return Err("invalid surface set or active index".into());
+                }
+                vec![("app-surface".to_string(), active)]
+            };
+        // Namespace assignments are stable until a generation reset.
+        let mut next = if self.0.is_empty() {
+            Self(vec![Scene::default(); changes.len()])
+        } else if changes.len() == self.0.len() {
+            self.clone()
+        } else {
+            return Err("surface set changed without reset".into());
+        };
         for (scene, updates) in next.0.iter_mut().zip(changes) {
             for batch in updates.as_array().ok_or("invalid surface updates")? {
                 scene.apply_batch(batch.as_array().ok_or("invalid local batch")?)?;
             }
         }
-        *output = next.0[0].mount_surface(
-            "app-surface",
-            &next.0[active as usize],
-            active as u16,
+        let mount_refs: Vec<(&str, &Scene, u16)> = mounts_spec
+            .iter()
+            .map(|(slot, idx)| (slot.as_str(), &next.0[*idx], *idx as u16))
+            .collect();
+        *output = next.0[0].mount_surfaces(
+            &mount_refs,
             output
                 .revision()
                 .checked_add(1)
@@ -114,6 +190,14 @@ mod tests {
         ]});
         sources.commit(&mut published, &first).unwrap();
         let visible = published.clone();
+        let mut smaller = first.clone();
+        smaller["surfaces"].as_array_mut().unwrap().truncate(2);
+        assert!(sources.commit(&mut published, &smaller).is_err());
+        assert!(published.same_snapshot(&visible));
+        let mut fresh = WebSurfaces::default();
+        fresh.commit(&mut Scene::default(), &smaller).unwrap();
+        smaller["active"] = json!(2);
+        assert!(fresh.commit(&mut Scene::default(), &smaller).is_err());
         let bad = json!({"active":2,"surfaces":[
             [[["attr",2,"id","lost"]]], [], [], []
         ]});
@@ -146,7 +230,27 @@ mod tests {
             json!(["insert", 1, 2, null]),
         ])
         .unwrap();
-        let view = shell.mount_surface("slot", &app, 3, 7).unwrap();
+        shell
+            .apply_batch(&[
+                json!(["create", 3, "element", "column", "", ""]),
+                json!(["attr", 3, "id", "other"]),
+                json!(["insert", 1, 3, null]),
+            ])
+            .unwrap();
+        let pair = shell
+            .mount_surfaces(&[("slot", &app, 3), ("other", &app, 5)], 6)
+            .unwrap();
+        assert!(pair.has_listener((3u64 << 32) | 2, "click"));
+        assert!(pair.has_listener((5u64 << 32) | 2, "click"));
+        assert!(shell
+            .mount_surfaces(&[("slot", &app, 1), ("other", &app, 1)], 7)
+            .is_err());
+        assert!(shell
+            .mount_surfaces(&[("slot", &app, 1), ("slot", &app, 2)], 7)
+            .is_err());
+        let view = shell.mount_surfaces(&[("slot", &app, 3)], 7).unwrap();
+        assert!(!view.has_listener((5u64 << 32) | 2, "click"));
+        assert!(pair.has_listener((5u64 << 32) | 2, "click"));
         assert!(!view.same_snapshot(&shell));
         assert!(Arc::ptr_eq(&shell.nodes()[&1], &view.nodes()[&1]));
         let id = (3u64 << 32) | 2;
@@ -156,7 +260,65 @@ mod tests {
         assert!(!view.has_listener(2, "click"));
         assert!(shell.node(2).unwrap().children.is_empty());
         assert_eq!(app.node(2).unwrap().parent, Some(1));
-        assert!(shell.mount_surface("slot", &app, 0, 8).is_err());
-        assert!(shell.mount_surface("missing", &app, 1, 8).is_err());
+        assert!(shell.mount_surfaces(&[("slot", &app, 0)], 8).is_err());
+        assert!(shell.mount_surfaces(&[("missing", &app, 1)], 8).is_err());
+    }
+
+    #[test]
+    fn web_surfaces_supports_multi_slot_concurrent_mounts_and_rejects_bad_mounts() {
+        let mut sources = WebSurfaces::default();
+        let mut published = Scene::default();
+        let packet = json!({
+            "mounts": [
+                {"slot": "app-surface", "surface": 1},
+                {"slot": "aux-surface", "surface": 2}
+            ],
+            "surfaces": [
+                [[
+                    ["create", 1, "fragment", "", ""],
+                    ["create", 2, "element", "row", ""],
+                    ["insert", 1, 2, null],
+                    ["create", 3, "element", "column", ""],
+                    ["attr", 3, "id", "app-surface"],
+                    ["insert", 2, 3, null],
+                    ["create", 4, "element", "column", ""],
+                    ["attr", 4, "id", "aux-surface"],
+                    ["insert", 2, 4, null]
+                ]],
+                [[
+                    ["create", 1, "fragment", "", ""],
+                    ["create", 2, "element", "button", ""],
+                    ["attr", 2, "id", "reader-btn"],
+                    ["event", 2, "click", true],
+                    ["insert", 1, 2, null]
+                ]],
+                [[
+                    ["create", 1, "fragment", "", ""],
+                    ["create", 2, "element", "button", ""],
+                    ["attr", 2, "id", "board-btn"],
+                    ["event", 2, "click", true],
+                    ["insert", 1, 2, null]
+                ]]
+            ]
+        });
+        sources.commit(&mut published, &packet).unwrap();
+        assert_eq!(published.find_by_public_id("reader-btn"), Some((1u64 << 32) | 2));
+        assert_eq!(published.find_by_public_id("board-btn"), Some((2u64 << 32) | 2));
+        assert!(published.has_listener((1u64 << 32) | 2, "click"));
+        assert!(published.has_listener((2u64 << 32) | 2, "click"));
+
+        // Duplicate namespace mount fails atomically without altering published scene.
+        let bad = json!({
+            "mounts": [
+                {"slot": "app-surface", "surface": 1},
+                {"slot": "aux-surface", "surface": 1}
+            ],
+            "surfaces": [[], [["attr", 2, "label", "mutated"]], []]
+        });
+        assert!(sources.commit(&mut published, &bad).is_err());
+        assert_eq!(
+            published.node((1u64 << 32) | 2).unwrap().attrs.get("label"),
+            None
+        );
     }
 }

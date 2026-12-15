@@ -3,11 +3,13 @@
 
 #[cfg(target_os = "ios")]
 fn ios_main() {
-    use gpui::{prelude::*, App, Context, WindowOptions};
-    use cavetto_dev_host::{start_dev_host, BundleSource, RootHostView};
+    use cavetto_dev_host::{start_dev_host, BundleSource};
+    use cavetto_gpui_host_renderer::GpuiUiBackend;
+    use cavetto_scene_mutation::ui_backend::UiWindowSpec;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
-    let framework = std::env::var("CAVETTO_FRAMEWORK").unwrap_or_else(|_| if cfg!(feature = "spidermonkey") { "foundation" } else { "solid" }.into());
+    let framework = std::env::var("CAVETTO_FRAMEWORK").unwrap_or_else(|_| "foundation".into());
     let listen = std::env::var("CAVETTO_LISTEN").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let token = std::env::var("CAVETTO_DEV_RUNTIME_TOKEN").unwrap_or_else(|_| "local-dev-token".into());
     let use_tls = std::env::var("CAVETTO_TLS").ok().as_deref() == Some("1");
@@ -31,24 +33,24 @@ fn ios_main() {
         data_dir,
         token,
         None,
+        Arc::new(GpuiUiBackend::new()),
     )
     .expect("start_dev_host on iOS");
 
     let _lifetime = init.lifetime;
-    gpui_platform::application().run(move |cx: &mut App| {
-        gpui_ios::ios::set_status_bar_style(gpui_ios::StatusBarContentStyle::Dark);
-        let shared_w = init.shared.clone();
-        let js_tx_w = init.js_tx.clone();
-        let wake_rx_w = init.wake_rx.clone();
-        let _ = cx
-            .open_window(WindowOptions::default(), move |window, cx| {
-                cx.new(|cx: &mut Context<RootHostView>| {
-                    RootHostView::new(shared_w, js_tx_w, wake_rx_w, window, cx)
-                })
-            })
-            .expect("open official gpui_ios dev host window");
-        cx.activate(true);
-    });
+    init.ui_backend
+        .run_window(
+            UiWindowSpec {
+                title: "cavetto-dev-host-ios".to_string(),
+                width_px: 390.0,
+                height_px: 844.0,
+                status_bar_dark: true,
+            },
+            init.shared,
+            Arc::new(init.js_tx),
+            init.wake_rx,
+        )
+        .expect("run official gpui_ios dev host window");
 }
 
 fn main() {

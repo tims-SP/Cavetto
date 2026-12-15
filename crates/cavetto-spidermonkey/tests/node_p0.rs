@@ -1,7 +1,7 @@
 #![cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 // Actual original npm client packages on a local HTTP fixture on each native
 // target, through the same Core and native capability engine.
-use cavetto_spidermonkey::{Bundle, Core, NodeConfig};
+use cavetto_spidermonkey::{Bundle, NodeConfig, Runtime};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -47,7 +47,9 @@ fn native_http_fs_dns_zlib_npm() -> Result<(), String> {
         }
     });
     let tmp = tempfile::tempdir().unwrap();
-    let mut core = Core::new(tmp.path().into(), Duration::from_secs(30))?;
+    let mut core = Runtime::new(tmp.path().into(), Duration::from_secs(30))?;
+    let manifest = serde_json::json!({"artifact_id":"node-p0-native","artifact_digest":format!("{:x}",Sha256::digest(SOURCE.as_bytes()))});
+    let bundle = Bundle::from_trusted_manifest(&manifest.to_string(), SOURCE.into())?;
     let mut env = BTreeMap::new();
     env.insert("BENCH_PORT".into(), endpoint.port().to_string());
     env.insert("BENCH_TLS".into(), "0".into());
@@ -58,18 +60,14 @@ fn native_http_fs_dns_zlib_npm() -> Result<(), String> {
         let outside = tmp.path().join("outside");
         std::fs::create_dir(&outside).unwrap();
         std::fs::write(outside.join("secret"), b"outside").unwrap();
-        let root = tmp
-            .path()
-            .join(format!("{:x}", Sha256::digest(b"node-p0-native")))
-            .join("node-files");
+        let root = core.app_sandbox_dir(&bundle).join("storage").join("node-files");
         std::fs::create_dir_all(&root).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
         env.insert("BENCH_TEST_SYMLINK".into(), "1".into());
     }
     let result = (|| -> Result<(), String> {
-        let manifest = serde_json::json!({"artifact_id":"node-p0-native","artifact_digest":format!("{:x}",Sha256::digest(SOURCE.as_bytes()))});
         let target = core.activate_node_compat(
-            Bundle::from_trusted_manifest(&manifest.to_string(), SOURCE.into())?,
+            bundle,
             NodeConfig {
                 bootstrap: BOOT.into(),
                 endpoint: Some(endpoint),
