@@ -134,12 +134,13 @@ class MobileSessionTest(unittest.TestCase):
         for platform in ["android", "ios"]:
             matrix = {"activeTarget":{"os":platform, "engine":"spidermonkey", "arch":"aarch64",
                        "buildProfile":"debug", "framework":"foundation", "freshVmReplay":False,
-                       "l0_l4_tiers":{"L4_paused_frame_eval":False}, "t4_gpu_present_latency_ms":None},
+                       "l0_l4_tiers":{"L2_eval_hooks_fakes":False, "L4_paused_frame_eval":False}, "t4_gpu_present_latency_ms":None},
                       "platforms":[{"platform":os, "active":os == platform, "hostInput":None,
                           "offscreenRender":None, "windowCapture":None, "l4Eval":None,
                           "multitouch":"platform_delegated" if os == platform else None}
                           for os in ("windows", "macos", "linux", "web", "android", "ios")]}
             responses = {"matrix":matrix, "capabilities":{"target_os":platform, "capabilities":[
+                {"capability":"dev_eval","supported":False},
                 {"capability":"debugger_eval_in_frame","supported":False},
                 {"capability":"fresh_vm_replay","supported":False}]}}
             read_matrix(responses.__getitem__, platform)

@@ -30,7 +30,7 @@ def read_matrix(request, platform, *, destination=None):
                                                     "windowCapture", "l4Eval", "multitouch"])
     if platform == "web":
         assert target["arch"] == "wasm32" and target["buildProfile"].startswith("web-wasi-")
-        assert not target["l0_l4_tiers"]["L2_eval_hooks_fakes"]
+        assert not target["l0_l4_tiers"]["L4_paused_frame_eval"]
     if platform in ("android", "ios"):
         assert target["framework"] == "foundation" and target["buildProfile"] == "debug", target
         assert target["arch"] in ("aarch64", "x86_64"), target
@@ -40,6 +40,7 @@ def read_matrix(request, platform, *, destination=None):
     assert inventory["target_os"] == platform
     enabled = {c["capability"]: c["supported"] for c in inventory["capabilities"]}
     assert target["freshVmReplay"] == enabled["fresh_vm_replay"]
+    assert target["l0_l4_tiers"]["L2_eval_hooks_fakes"] == enabled["dev_eval"]
     assert target["l0_l4_tiers"]["L4_paused_frame_eval"] == enabled["debugger_eval_in_frame"]
     if destination:
         Path(destination).write_text(json.dumps(matrix, indent=2) + "\n")

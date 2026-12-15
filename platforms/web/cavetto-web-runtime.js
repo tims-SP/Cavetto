@@ -1566,7 +1566,7 @@ async function handleBridgeCommand(cmd) {
       await pushTelemetryNow();
     } else if (cmd_type === "eval_source") {
       const preEvalFrame = latestFrameSeq;
-      const preEvalRev = Number(cavetto_web_inspector_snapshot()?.sceneRevision ?? 0);
+      const preEvalRev = Number(JSON.parse(cavetto_web_snapshot())?.sceneRevision ?? 0);
       const evalRes = await callWorker(
         "eval_source",
         {
@@ -1575,7 +1575,7 @@ async function handleBridgeCommand(cmd) {
         },
         10000
       );
-      const postEvalSnap = cavetto_web_inspector_snapshot();
+      const postEvalSnap = JSON.parse(cavetto_web_snapshot());
       if (Number(postEvalSnap?.sceneRevision ?? 0) > preEvalRev) {
         await waitForPaintedFrame(preEvalFrame, true, 1200);
       }
