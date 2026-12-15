@@ -31,7 +31,7 @@ async function openPool() {
   }
   if (mode === 'mysql2') {
     const pool = require('mysql2/promise').createPool({
-      ...options, user: 'lab', database: 'lab', ssl, connectionLimit: size, waitForConnections: true,
+      ...options, user: 'lab', database: 'lab', ssl, connectionLimit: size, waitForConnections: true, disableEval: true,
     });
     return { query: async () => String((await pool.query('SELECT 42 AS value'))[0][0].value), close: () => pool.end(), expected: '42' };
   }

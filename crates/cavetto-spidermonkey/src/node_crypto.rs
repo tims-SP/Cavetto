@@ -21,6 +21,7 @@ pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
         rustls::crypto::aws_lc_rs::default_provider()
     }
     #[cfg(not(feature = "node-compat-aws-lc"))]
+    #[allow(deprecated)]
     {
         rustls::crypto::ring::default_provider()
     }

@@ -6,7 +6,7 @@ let errors=0;
 async function connect(){
  if(mode==='redis'){const c=require('redis').createClient({password:pass,socket:{host,port,tls,ca:cfg.BENCH_HOST_CA||undefined,rejectUnauthorized:true,reconnectStrategy:false,connectTimeout:15000}});c.on('error',()=>errors++);await c.connect();return{query:()=>c.ping(),slow:()=>c.blPop('cavetto-never-present',0),close:()=>c.destroy()}}
  if(mode==='pg'){const {Client}=require('pg');const c=new Client({host,port,user:'lab',database:'postgres',password:pass,ssl:tls?{ca:cfg.BENCH_HOST_CA||undefined,rejectUnauthorized:true}:false,connectionTimeoutMillis:15000});c.on('error',()=>errors++);await c.connect();return{query:async()=>String((await c.query('SELECT 42 AS value')).rows[0].value),slow:()=>c.query('SELECT pg_sleep(30)'),close:()=>c.end()}}
- const c=await require('mysql2/promise').createConnection({host,port,user:'lab',database:'lab',password:pass,ssl:tls?{ca:cfg.BENCH_HOST_CA||undefined,rejectUnauthorized:true}:undefined,connectTimeout:15000});c.on('error',()=>errors++);return{query:async()=>String((await c.query('SELECT 42 AS value'))[0][0].value),slow:()=>c.query('SELECT SLEEP(30)'),close:()=>c.end()}
+ const c=await require('mysql2/promise').createConnection({host,port,user:'lab',database:'lab',password:pass,ssl:tls?{ca:cfg.BENCH_HOST_CA||undefined,rejectUnauthorized:true}:undefined,connectTimeout:15000,disableEval:true});c.on('error',()=>errors++);return{query:async()=>String((await c.query('SELECT 42 AS value'))[0][0].value),slow:()=>c.query('SELECT SLEEP(30)'),close:()=>c.end()}
 }
 (async()=>{let list=[];const start=performance.now();try{
  list=await Promise.all(Array.from({length:count},connect));const connect_ms=performance.now()-start,t=performance.now();

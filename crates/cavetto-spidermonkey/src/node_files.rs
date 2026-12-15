@@ -282,7 +282,7 @@ impl FileTable {
         #[cfg(not(unix))]
         let _ = mode;
         let id = NEXT_DESCRIPTOR
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
                 (v < 9_007_199_254_740_991).then_some(v + 1)
             })
             .map_err(|_| "EMFILE: descriptor identity exhausted")?;

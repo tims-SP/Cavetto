@@ -58,6 +58,7 @@ fn socket(port: u16, tls: bool) -> Box<dyn TestIo> {
     )) {
         roots.add(c.unwrap()).unwrap();
     }
+    #[allow(deprecated)]
     let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))

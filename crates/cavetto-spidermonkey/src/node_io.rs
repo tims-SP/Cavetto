@@ -103,7 +103,7 @@ impl SocketLease {
     pub(super) fn admit(metrics: &Arc<Metrics>) -> Result<Arc<Self>, String> {
         let previous = metrics
             .live
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
                 (v < MAX_SOCKETS).then_some(v + 1)
             })
             .map_err(|_| "EMFILE: socket budget")?;
@@ -612,7 +612,7 @@ impl NodeIo {
         if self
             .metrics
             .queued
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |v| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |v| {
                 v.checked_add(n).filter(|&x| x <= MAX_QUEUED_BYTES)
             })
             .is_err()
