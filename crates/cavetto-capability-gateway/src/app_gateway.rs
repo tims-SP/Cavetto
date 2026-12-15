@@ -95,6 +95,14 @@ impl AppGateway {
         Self::bind(storage, generation, None, None)
     }
 
+    pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
+        &self.permissions
+    }
+
+    pub fn execution_context(&self) -> &ExecutionContext {
+        &self.ctx
+    }
+
     fn bind(
         storage: std::path::PathBuf,
         generation: &str,

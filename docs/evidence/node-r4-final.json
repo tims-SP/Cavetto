@@ -1,0 +1,315 @@
+{
+  "verified_runtime_commit": "b2f67e18486b3ed03aac99e307476d757334af94",
+  "ci_run": 49175242454,
+  "platforms": {
+    "linux": "PASS",
+    "windows": "PASS",
+    "macos": "PASS",
+    "android_emulator": "PASS",
+    "ios_simulator": "PASS",
+    "web_wasi_portable": "PASS"
+  },
+  "ci_reference": {
+    "fixed_sample": {
+      "node": 56,
+      "core": 12,
+      "total": 56
+    },
+    "extended_sample": {
+      "node": 16,
+      "core": 7,
+      "total": 16
+    }
+  },
+  "stress_20": {
+    "runs": 20,
+    "revoke_ms": [
+      1.212,
+      1.215,
+      1.216,
+      1.366,
+      1.205,
+      1.223,
+      1.203,
+      1.213,
+      1.208,
+      1.752,
+      1.409,
+      1.221,
+      1.221,
+      1.253,
+      1.193,
+      1.207,
+      1.255,
+      1.24,
+      1.198,
+      1.236
+    ],
+    "median": 1.2185000000000001,
+    "max": 1.752,
+    "cases": [
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 576.366072,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 452.6444479999999,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 478.00672999999995,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 526.4215250000001,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 438.37346,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 451.89961099999994,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 393.73223300000006,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 390.284281,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 354.91370200000006,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 502.0731530000001,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 430.490729,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 411.341449,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 399.607126,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 553.07878,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 380.108092,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 373.296816,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 401.610125,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 395.149817,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 369.886318,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      },
+      {
+        "bytes": 12582912,
+        "codec_budget": true,
+        "descriptor_cap": 128,
+        "elapsed_ms": 383.154907,
+        "pending_result_denied": true,
+        "range": 6,
+        "revoked": 8,
+        "status": "PASS"
+      }
+    ]
+  },
+  "file_stream_64MiB": {
+    "samples": {
+      "node": [
+        {
+          "status": "PASS",
+          "bytes": 67108864,
+          "chunk": 65536,
+          "write_ms": 135.086206,
+          "read_ms": 118.58494800000003
+        },
+        {
+          "status": "PASS",
+          "bytes": 67108864,
+          "chunk": 65536,
+          "write_ms": 117.487511,
+          "read_ms": 57.980061000000006
+        },
+        {
+          "status": "PASS",
+          "bytes": 67108864,
+          "chunk": 65536,
+          "write_ms": 95.22227900000001,
+          "read_ms": 57.963787000000025
+        }
+      ],
+      "core": [
+        {
+          "bytes": 67108864,
+          "chunk": 65536,
+          "read_ms": 162.575695,
+          "status": "PASS",
+          "write_ms": 543.86902
+        },
+        {
+          "bytes": 67108864,
+          "chunk": 65536,
+          "read_ms": 139.21540699999997,
+          "status": "PASS",
+          "write_ms": 366.244911
+        },
+        {
+          "bytes": 67108864,
+          "chunk": 65536,
+          "read_ms": 121.295523,
+          "status": "PASS",
+          "write_ms": 306.587677
+        }
+      ]
+    },
+    "median": {
+      "node": {
+        "write_ms": 117.487511,
+        "read_ms": 57.980061000000006
+      },
+      "core": {
+        "write_ms": 366.244911,
+        "read_ms": 139.21540699999997
+      }
+    },
+    "note": "Local Release, 64-KiB chunks, same workload, three sequential alternating runs. Core read external allocation cap is 32 MiB; remaining 32 MiB copied, all resources zero after close."
+  },
+  "acceptance_followup": "Only example runner hardened after CI runtime commit: require two quiet turns and active_tasks=0 before closing, benchmark emits PASS after cleanup. Replayed local P0 1000 HTTP and TLS, fixed 56 + 16 extended official sample, and 64 MiB workload. No runtime change."
+}

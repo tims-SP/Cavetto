@@ -1,0 +1,602 @@
+{
+  "scope": "Local Linux release comparison and same-source WASI package-profile A/B. Native timings are not six-end hardware-comparable.",
+  "native_batch": {
+    "runs": [
+      {
+        "name": "Node",
+        "round": 1,
+        "batch_ms": 125,
+        "workload_ms": 207
+      },
+      {
+        "name": "Core",
+        "round": 1,
+        "batch_ms": 224,
+        "workload_ms": 325
+      },
+      {
+        "name": "Core",
+        "round": 2,
+        "batch_ms": 214,
+        "workload_ms": 310
+      },
+      {
+        "name": "Node",
+        "round": 2,
+        "batch_ms": 113,
+        "workload_ms": 197
+      },
+      {
+        "name": "Node",
+        "round": 3,
+        "batch_ms": 128,
+        "workload_ms": 259
+      },
+      {
+        "name": "Core",
+        "round": 3,
+        "batch_ms": 253,
+        "workload_ms": 353
+      },
+      {
+        "name": "Core",
+        "round": 4,
+        "batch_ms": 266,
+        "workload_ms": 360
+      },
+      {
+        "name": "Node",
+        "round": 4,
+        "batch_ms": 116,
+        "workload_ms": 201
+      },
+      {
+        "name": "Node",
+        "round": 5,
+        "batch_ms": 120,
+        "workload_ms": 204
+      },
+      {
+        "name": "Core",
+        "round": 5,
+        "batch_ms": 260,
+        "workload_ms": 371
+      }
+    ],
+    "median": {
+      "Node": {
+        "batch_ms": 120,
+        "workload_ms": 204
+      },
+      "Core": {
+        "batch_ms": 253,
+        "workload_ms": 353
+      }
+    },
+    "workload": "1000 RSA-2048 SHA-256 signs followed by 1000 verifications; 5 alternating rounds on one Linux host; Node default libuv and Core default 8 workers; includes scheduling and JS bridge; not isolated crypto throughput"
+  },
+  "native_phases": {
+    "runs": [
+      {
+        "status": "PASS",
+        "syncSign": 275,
+        "syncVerify": 27,
+        "asyncSign": 96,
+        "asyncVerify": 8,
+        "asyncDigest": 17,
+        "n": 1000,
+        "platform": "Node",
+        "round": 1
+      },
+      {
+        "asyncDigest": 24,
+        "asyncSign": 182,
+        "asyncVerify": 29,
+        "n": 1000,
+        "status": "PASS",
+        "syncSign": 636,
+        "syncVerify": 37,
+        "platform": "Core",
+        "round": 1
+      },
+      {
+        "status": "PASS",
+        "syncSign": 336,
+        "syncVerify": 48,
+        "asyncSign": 160,
+        "asyncVerify": 9,
+        "asyncDigest": 22,
+        "n": 1000,
+        "platform": "Node",
+        "round": 2
+      },
+      {
+        "asyncDigest": 38,
+        "asyncSign": 175,
+        "asyncVerify": 39,
+        "n": 1000,
+        "status": "PASS",
+        "syncSign": 626,
+        "syncVerify": 31,
+        "platform": "Core",
+        "round": 2
+      },
+      {
+        "status": "PASS",
+        "syncSign": 307,
+        "syncVerify": 24,
+        "asyncSign": 119,
+        "asyncVerify": 8,
+        "asyncDigest": 15,
+        "n": 1000,
+        "platform": "Node",
+        "round": 3
+      },
+      {
+        "asyncDigest": 19,
+        "asyncSign": 179,
+        "asyncVerify": 30,
+        "n": 1000,
+        "status": "PASS",
+        "syncSign": 709,
+        "syncVerify": 32,
+        "platform": "Core",
+        "round": 3
+      }
+    ],
+    "median": {
+      "Node": {
+        "syncSign": 307,
+        "syncVerify": 27,
+        "asyncSign": 119,
+        "asyncVerify": 8,
+        "asyncDigest": 17
+      },
+      "Core": {
+        "syncSign": 636,
+        "syncVerify": 32,
+        "asyncSign": 179,
+        "asyncVerify": 30,
+        "asyncDigest": 24
+      }
+    }
+  },
+  "provider_only_ring": {
+    "rounds": [
+      {
+        "sign_ms": 704.261,
+        "verify_ms": 26.684
+      },
+      {
+        "sign_ms": 680.905,
+        "verify_ms": 23.206
+      },
+      {
+        "sign_ms": 672.077,
+        "verify_ms": 22.74
+      }
+    ],
+    "median": {
+      "sign_ms": 680.905,
+      "verify_ms": 23.206
+    },
+    "workload": "1000 direct ring RSA-2048 PKCS#1 SHA-256 signatures then 1000 direct verifies with the same fixed key and 64-byte message. No SpiderMonkey or task queue."
+  },
+  "wasm_profile_ab": {
+    "same_bundle_sha256": "82f5703ad9bcb2eb1250ba5b745cdcc3997db6d7932611a4bcc73e08e2596014",
+    "unoptimized_wasm_sha256": "f4af28b8f54635aed9a2b0f5902fa43b4413d6d2df926e701d683b52d7217fb0",
+    "optimized_wasm_sha256": "8534bba9939c67652ddac68c73345ad2609f267f7eb94335ca32e46dfa1e49f6",
+    "unoptimized": {
+      "status": "PASS",
+      "bytes": 1024000,
+      "compressed_bytes": 1027,
+      "codec_budget": true,
+      "r7_asym": {
+        "algorithms": [
+          "RS256",
+          "PS256",
+          "ES256",
+          "ES384",
+          "EdDSA"
+        ],
+        "signatures": {
+          "RS256": "BPbhhNxT1RsBmKApzujLPgW6pN97R/lF7UKTubEmwTxleiIW6SItkdzi5wK5FkaV6dje+C7gZPbNDwPKL8MMGXAuLN8GDncvaDWy1BCGGcrR1dsPSs1XlxZ7hed9rbD3dVkKVoC1T5PWq/0jZZlNPOcR/01hyRX9L2oo+TkFWi0B5kzEUgN9/ryLRce7qU0d3SASogQ9zSa5oMxhtF3Ax21F0rPCr8EPLpdqA/I0dp0pCvVd2aQs2gHekIuopaH6Lyr8a6o3MsuWFwOuERLV5sD3+96P501hoU2z3Aqpw5K70YQsAwzySFpfKsPj83w6ynhMtjPBTcT1tespbze6XQ==",
+          "PS256": "XLUJwRUvch2US5qw4LzeLkd4sXGKV4gnzoqojMsn3fVtV7uCOrFB+H96WCWs/p6AJ8pxsUrqaEaTwFcfewRHC9ss/jwh4RSzhSYD7a2OwRHMd9DYhm/wbH9dnozGS5yI3qWIt3DNGihnl5CnbwuTJLYnAMAYbFbKFNebRuEEr1aDxC6mcqopHX0JDwo9pwdFlkxOyMIYqSZuK1s07RuazITEMq6/XL+3yZf0Wtzz5bLo/soc3oWq3F53Boh2eYSCqHf6H9c7jQe1PytyeCGjuMCypLriANx+n0hs0kIAiFidKJX42w5fSFy+OZnPWHKx6vQFp/CCMXR/uJNTJXUzHw==",
+          "ES256": "0ycIQq6Z15F45PTCqSybpxALUWuXpDCeMgDkUzAbAiVt0oKO7Lp1ky6gIpJ81KBXQkbC4rEGNTYn1LS8G6T3Iw==",
+          "ES384": "fusiLlbz9KIDzNtwtfkRjhhWixlRGC3ZWPHVSih6toQa20mDIfK+KfHwxF10yUFQQqNliuUefYaPXMwo4yuXXmKC8/u7jFMQxXVNnZQxLUVSNbxqC+S4zIVKQhXyapQ0",
+          "EdDSA": "G8jXpZJ2cUAoVJZm5nZvKij9QoP5a6vlDAfEzW3iWyEOFhaENj+kzLzEcbenRqJw0PitC7JtlRoXRUf226g9Dg=="
+        },
+        "concurrent": 1000,
+        "concurrent_ms": 136768,
+        "elapsed_ms": 140931,
+        "jsonwebtoken": false
+      },
+      "r6_crypto": true,
+      "r6_contexts": 1000,
+      "crypto_ms": 140963,
+      "context_ms": 64,
+      "crypto_provider": "shared Rust ring/RustCrypto",
+      "background_crypto_workers": false,
+      "elapsed_ms": 143557,
+      "transport": "unsupported on Web"
+    },
+    "ring_opt_level_3": {
+      "status": "PASS",
+      "bytes": 1024000,
+      "compressed_bytes": 1027,
+      "codec_budget": true,
+      "r7_asym": {
+        "algorithms": [
+          "RS256",
+          "PS256",
+          "ES256",
+          "ES384",
+          "EdDSA"
+        ],
+        "signatures": {
+          "RS256": "BPbhhNxT1RsBmKApzujLPgW6pN97R/lF7UKTubEmwTxleiIW6SItkdzi5wK5FkaV6dje+C7gZPbNDwPKL8MMGXAuLN8GDncvaDWy1BCGGcrR1dsPSs1XlxZ7hed9rbD3dVkKVoC1T5PWq/0jZZlNPOcR/01hyRX9L2oo+TkFWi0B5kzEUgN9/ryLRce7qU0d3SASogQ9zSa5oMxhtF3Ax21F0rPCr8EPLpdqA/I0dp0pCvVd2aQs2gHekIuopaH6Lyr8a6o3MsuWFwOuERLV5sD3+96P501hoU2z3Aqpw5K70YQsAwzySFpfKsPj83w6ynhMtjPBTcT1tespbze6XQ==",
+          "PS256": "N1sohtdJ16clFebBnhmRXAatht87AuFI93RrjlKyBvS7fmOlGFn2xKwl8By1L8UEbWiLnGKwlcwBO4zis803F5XIEZ6HLksMpHuu9y4Gt5O0brDivzgvm+qEZxDB5ROeMNb3zpDsGBccu6ynmnwdTukjY59q/Me8ZuaqPVybfGQFo/U+tchA0EXfkanvnYtW/hrTp4N4flQCGObvtiA+klRIwXttfrIRGIBrdylJ8ts0uHm335cm+YAdnBTdgXCw5jq9/kNYJh+XzIEm7hlibJ8XgUFRe/aPsK5i1kfx7NpYQQ+ryG6JX5yI/wKY0yysjaftn3rtAx1MGOab9A/eQg==",
+          "ES256": "7K9EFKFD4DO/NMPPYWEZ+4tjZhHSsed/sGWQZq1yHGNEpyubCLS2mh3kA2spouugaSPflyEEVWJ52zfKzPVt5g==",
+          "ES384": "0ov0QJ4U8GI2gq2YJ6ofI3bxHS/kowU2fFMXo7W2+MG27bJM+YWtfYVSn/uwyHMrBxBuMBRlMdct7ztStvBPpGB8VMM/7O2UpKc6Fic+cClhIgUe3g2lPGehQwhoafle",
+          "EdDSA": "G8jXpZJ2cUAoVJZm5nZvKij9QoP5a6vlDAfEzW3iWyEOFhaENj+kzLzEcbenRqJw0PitC7JtlRoXRUf226g9Dg=="
+        },
+        "concurrent": 1000,
+        "concurrent_ms": 11708,
+        "elapsed_ms": 13300,
+        "jsonwebtoken": false
+      },
+      "r6_crypto": true,
+      "r6_contexts": 1000,
+      "crypto_ms": 13380,
+      "context_ms": 72,
+      "crypto_provider": "shared Rust ring/RustCrypto",
+      "background_crypto_workers": false,
+      "elapsed_ms": 16792,
+      "transport": "unsupported on Web"
+    },
+    "speedup": 11.681585240860949,
+    "command": "Same tools/build-core-web.sh flags, differing only cargo --config profile.dev.package.ring.opt-level=3. Same final 1000-case bundle using Node WASI adapter, not Chromium. Single observation each."
+  },
+  "official_local": {
+    "source": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+    "summary": {
+      "summary": {
+        "dns": {
+          "sample": 10,
+          "nodePass": 10,
+          "corePass": 1,
+          "pairedPass": 1
+        },
+        "fs": {
+          "sample": 14,
+          "nodePass": 13,
+          "corePass": 4,
+          "pairedPass": 4
+        },
+        "http": {
+          "sample": 12,
+          "nodePass": 12,
+          "corePass": 2,
+          "pairedPass": 2
+        },
+        "https": {
+          "sample": 9,
+          "nodePass": 7,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "zlib": {
+          "sample": 11,
+          "nodePass": 11,
+          "corePass": 5,
+          "pairedPass": 5
+        }
+      },
+      "extended_summary": {
+        "fs": {
+          "sample": 15,
+          "nodePass": 15,
+          "corePass": 7,
+          "pairedPass": 7
+        },
+        "zlib": {
+          "sample": 1,
+          "nodePass": 1,
+          "corePass": 0,
+          "pairedPass": 0
+        }
+      },
+      "r5_summary": {
+        "http": {
+          "sample": 6,
+          "nodePass": 6,
+          "corePass": 1,
+          "pairedPass": 1
+        },
+        "https": {
+          "sample": 2,
+          "nodePass": 2,
+          "corePass": 0,
+          "pairedPass": 0
+        }
+      },
+      "r6_summary": {
+        "async-local-storage": {
+          "sample": 12,
+          "nodePass": 12,
+          "corePass": 7,
+          "pairedPass": 7
+        },
+        "crypto": {
+          "sample": 10,
+          "nodePass": 10,
+          "corePass": 2,
+          "pairedPass": 2
+        }
+      },
+      "r7_summary": {
+        "crypto": {
+          "sample": 8,
+          "nodePass": 8,
+          "corePass": 0,
+          "pairedPass": 0
+        },
+        "webcrypto": {
+          "sample": 6,
+          "nodePass": 6,
+          "corePass": 0,
+          "pairedPass": 0
+        }
+      }
+    },
+    "r7_failures": [
+      {
+        "name": "test-crypto-async-sign-verify.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "Error: ENOTSUP: signature algorithm or padding parameters"
+      },
+      {
+        "name": "test-crypto-key-objects-ec-jwk-private.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "TypeError: createECDH is not a function"
+      },
+      {
+        "name": "test-crypto-key-objects.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ { name: 'Error',\n+   code: 'ERR_INVALID_ARG_TYPE',\n+   message: 'Use createSecretKey' }\n- { name: 'TypeError',\n-   code: 'ERR_INVALID_ARG_VALUE',\n-   message: 'The argument \\'type\\' is invalid. Received \\'wrong_type\\'' }"
+      },
+      {
+        "name": "test-crypto-keygen-async-rsa.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "Error: Only P-256, P-384 and Ed25519 key generation supported"
+      },
+      {
+        "name": "test-crypto-keygen-eddsa.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ { name: 'Error',\n+   code: 'ENOTSUP',\n+   message: 'Only P-256, P-384 and Ed25519 key generation supported' }\n- { name: 'TypeError',\n-   code: 'ERR_INVALID_ARG_VALUE',\n-   message: 'The argument \\'type\\' must be a supported key type. Received \\'toString\\'' }"
+      },
+      {
+        "name": "test-crypto-rsa-pkcs1-public-key.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "Error: ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE: invalid or unsupported key encoding"
+      },
+      {
+        "name": "test-crypto-rsa-pss-default-salt-length.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "TypeError: crypto.hash is not a function"
+      },
+      {
+        "name": "test-crypto-sign-verify.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "detail": "Error: Build failed with 1 error:\n../../../node-upstream/test/parallel/test-crypto-sign-verify.js:8:21: ERROR: Could not resolve \"child_process\""
+      },
+      {
+        "name": "test-webcrypto-ec-pkcs8-public-key.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-webcrypto-export-import-rsa.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-webcrypto-key-ops-duplicates.js",
+        "node": "PASS",
+        "core": "FAIL",
+        "detail": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+      },
+      {
+        "name": "test-webcrypto-sign-verify-ecdsa.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "detail": "Error: Build failed with 1 error:\n../../../node-upstream/test/common/crypto.js:168:34: ERROR: Could not resolve \"child_process\""
+      },
+      {
+        "name": "test-webcrypto-sign-verify-eddsa.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "detail": "Error: Build failed with 9 errors:\n../../../node-upstream/test/common/crypto.js:168:34: ERROR: Could not resolve \"child_process\"\n../../../node-upstream/test/common/index.js:32:33: ERROR: Could not resolve \"worker_threads\"\n../../../node-upstream/test/common/index.js:119:12: ERROR: Could not resolve \"cluster\"\n../../../node-upstream/test/common/index.js:139:34: ERROR: Could not resolve \"child_process\"\n../../../node-upstream/test/common/index.js:194:38: ERROR: Could not resolve \"internal/test/binding\"\n..."
+      },
+      {
+        "name": "test-webcrypto-sign-verify-rsa.js",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "detail": "Error: Build failed with 1 error:\n../../../node-upstream/test/common/crypto.js:168:34: ERROR: Could not resolve \"child_process\""
+      }
+    ]
+  },
+  "export_inventory": {
+    "scope": "Names/types only; no assertion of fully supported behavior; async_hooks.createHook explicitly unsupported.",
+    "modules": {
+      "crypto": {
+        "node": 77,
+        "core": 30,
+        "matching_names_types": 29,
+        "matched": [
+          "KeyObject",
+          "constants",
+          "createHash",
+          "createHmac",
+          "createPrivateKey",
+          "createPublicKey",
+          "createSecretKey",
+          "createSign",
+          "createVerify",
+          "generateKeyPair",
+          "generateKeyPairSync",
+          "getCurves",
+          "getFips",
+          "getHashes",
+          "getRandomValues",
+          "hkdf",
+          "hkdfSync",
+          "pbkdf2",
+          "pbkdf2Sync",
+          "randomBytes",
+          "randomFill",
+          "randomFillSync",
+          "randomInt",
+          "randomUUID",
+          "sign",
+          "subtle",
+          "timingSafeEqual",
+          "verify",
+          "webcrypto"
+        ],
+        "missing_or_different": [
+          "Certificate",
+          "Cipheriv",
+          "Decipheriv",
+          "DiffieHellman",
+          "DiffieHellmanGroup",
+          "ECDH",
+          "Hash",
+          "Hmac",
+          "Sign",
+          "Verify",
+          "X509Certificate",
+          "argon2",
+          "argon2Sync",
+          "checkPrime",
+          "checkPrimeSync",
+          "createCipheriv",
+          "createDecipheriv",
+          "createDiffieHellman",
+          "createDiffieHellmanGroup",
+          "createECDH",
+          "createMac",
+          "decapsulate",
+          "diffieHellman",
+          "encapsulate",
+          "fips",
+          "generateKey",
+          "generateKeySync",
+          "generatePrime",
+          "generatePrimeSync",
+          "getCipherInfo",
+          "getCiphers",
+          "getDiffieHellman",
+          "getMacs",
+          "hash",
+          "parsePKCS12",
+          "privateDecrypt",
+          "privateEncrypt",
+          "prng",
+          "pseudoRandomBytes",
+          "publicDecrypt",
+          "publicEncrypt",
+          "randomUUIDv7",
+          "rng",
+          "scrypt",
+          "scryptSync",
+          "secureHeapUsed",
+          "setEngine",
+          "setFips"
+        ]
+      },
+      "async_hooks": {
+        "node": 7,
+        "core": 3,
+        "matching_names_types": 3,
+        "matched": [
+          "AsyncLocalStorage",
+          "AsyncResource",
+          "createHook"
+        ],
+        "missing_or_different": [
+          "asyncWrapProviders",
+          "executionAsyncId",
+          "executionAsyncResource",
+          "triggerAsyncId"
+        ]
+      },
+      "webcrypto.subtle": {
+        "node": 17,
+        "core": 10,
+        "matching_names_types": 10,
+        "matched": [
+          "decrypt",
+          "deriveBits",
+          "deriveKey",
+          "digest",
+          "encrypt",
+          "exportKey",
+          "generateKey",
+          "importKey",
+          "sign",
+          "verify"
+        ],
+        "missing_or_different": [
+          "decapsulateBits",
+          "decapsulateKey",
+          "encapsulateBits",
+          "encapsulateKey",
+          "getPublicKey",
+          "unwrapKey",
+          "wrapKey"
+        ]
+      },
+      "AsyncLocalStorage.prototype": {
+        "node": 7,
+        "core": 6,
+        "matching_names_types": 6,
+        "matched": [
+          "disable",
+          "enterWith",
+          "exit",
+          "getStore",
+          "run",
+          "withScope"
+        ],
+        "missing_or_different": [
+          "name"
+        ]
+      },
+      "AsyncResource.prototype": {
+        "node": 5,
+        "core": 4,
+        "matching_names_types": 4,
+        "matched": [
+          "asyncId",
+          "bind",
+          "emitDestroy",
+          "runInAsyncScope"
+        ],
+        "missing_or_different": [
+          "triggerAsyncId"
+        ]
+      }
+    }
+  }
+}

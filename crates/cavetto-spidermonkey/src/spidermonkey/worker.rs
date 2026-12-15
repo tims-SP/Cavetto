@@ -126,6 +126,14 @@ impl Worker {
             .stack_size(4 << 20)
             .spawn(move || {
                 let state = State {
+                    #[cfg(feature = "node-compat")]
+                    async_context: host.as_ref().and_then(|h| h.node.as_ref()).map(|n| {
+                        let n = n.borrow();
+                        super::async_context::AsyncContext::new(
+                            n.io.wake.clone(),
+                            n.io.runtime.clone(),
+                        )
+                    }),
                     host,
                     active: Cell::new(false),
                     interrupt: stop,

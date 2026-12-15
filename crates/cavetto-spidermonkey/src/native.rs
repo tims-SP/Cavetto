@@ -1,13 +1,25 @@
+#[cfg(feature = "node-compat")]
+use super::node_server::{NodeServer, LISTEN_CAPABILITY};
+#[cfg(feature = "node-compat")]
+use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
 use super::spidermonkey::{self, Input, Worker};
 #[cfg(feature = "devtools")]
 use super::DebugControl;
+#[cfg(feature = "node-compat")]
+use super::{
+    node_host::{NodeConfig, NodeHost, NodeObserver},
+    node_io::{NodeIo, TCP_CAPABILITY},
+};
 use super::{
     encode_events,
     stencil::{dir_opt, StencilCache, StencilCacheStats},
     Bundle,
 };
+#[cfg(feature = "node-compat")]
+use cavetto_capability_gateway::{CapabilityDescriptor, CapabilitySupport, GrantScope};
 use cavetto_core::{
     execution::{Execution, SourceGeneration},
+    storage::StorageSpaces,
     Subject,
 };
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
@@ -27,7 +39,11 @@ pub struct Target {
     generation: u64,
 }
 
-pub(super) struct Host(Execution);
+pub(super) struct Host {
+    execution: Execution,
+    #[cfg(feature = "node-compat")]
+    pub(super) node: Option<std::cell::RefCell<NodeHost>>,
+}
 
 impl Host {
     pub(super) fn invoke(
@@ -62,7 +78,7 @@ impl Host {
             }
             _ => return Err("capability denied".into()),
         };
-        self.0.invoke(capability, action, &args)
+        self.execution.invoke(capability, action, &args)
     }
 }
 
@@ -72,6 +88,9 @@ struct Instance {
     generation: SourceGeneration,
     worker: Option<Worker>,
     scene: Scene,
+    sandbox_dir: PathBuf,
+    #[cfg(feature = "node-compat")]
+    node_observer: Option<NodeObserver>,
 }
 
 struct EngineHolder(JSEngine);
@@ -124,18 +143,24 @@ pub struct Runtime {
     cache: Arc<StencilCache>,
     cache_stats: Arc<Mutex<StencilCacheStats>>,
     next_instance: u64,
-    data_root: PathBuf,
+    spaces: StorageSpaces,
     turn_budget: Duration,
+    #[cfg(feature = "node-compat")]
+    reactor: Option<tokio::runtime::Runtime>,
 }
 
 impl Runtime {
     pub fn new(data_root: PathBuf, turn_budget: Duration) -> Result<Self, String> {
+        Self::new_with_spaces(StorageSpaces::legacy(&data_root), turn_budget)
+    }
+
+    pub fn new_with_spaces(spaces: StorageSpaces, turn_budget: Duration) -> Result<Self, String> {
         if turn_budget.is_zero() {
             return Err("a nonzero execution budget is required".into());
         }
         let engine = shared_engine_handle()?;
         let version = spidermonkey::version();
-        let cache = Arc::new(StencilCache::open(dir_opt(&data_root), &version)?);
+        let cache = Arc::new(StencilCache::open(dir_opt(&spaces.system_root), &version)?);
         let cache_stats = Arc::new(Mutex::new(StencilCacheStats::default()));
         Ok(Self {
             instances: BTreeMap::new(),
@@ -143,9 +168,19 @@ impl Runtime {
             cache,
             cache_stats,
             next_instance: 1,
-            data_root,
+            spaces,
             turn_budget,
+            #[cfg(feature = "node-compat")]
+            reactor: None,
         })
+    }
+
+    pub fn app_sandbox_dir(&self, bundle: &Bundle) -> PathBuf {
+        let key = format!(
+            "{:x}",
+            Sha256::digest(format!("{}\0{}", bundle.artifact_id, bundle.installation).as_bytes())
+        );
+        self.spaces.app_sandbox_dir(&key)
     }
 
     pub fn engine_version(&self) -> String {
@@ -215,7 +250,7 @@ impl Runtime {
             .next_instance
             .checked_add(1)
             .ok_or("instance id exhausted")?;
-        self.start(target, bundle, declarations)
+        self.start(target, bundle, declarations, None)
     }
 
     /// Prepare the new generation before replacing the old one. Access is
@@ -226,14 +261,144 @@ impl Runtime {
         bundle: Bundle,
         declarations: &[&str],
     ) -> Result<Target, String> {
-        if self.lookup(old)?.artifact_id != bundle.artifact_id {
+        let app = self.lookup(old)?;
+        #[cfg(feature = "node-compat")]
+        if app.node_observer.is_some() {
+            return Err("Node application requires explicit trusted reload configuration".into());
+        }
+        if app.artifact_id != bundle.artifact_id {
             return Err("reload cannot change application identity".into());
         }
+        let sandbox_dir = app.sandbox_dir.clone();
         let generation = old
             .generation
             .checked_add(1)
             .ok_or("generation exhausted")?;
-        self.start(Target { generation, ..old }, bundle, declarations)
+        self.start(Target { generation, ..old }, bundle, declarations, Some(sandbox_dir))
+    }
+
+    #[cfg(feature = "node-compat")]
+    pub fn activate_node_compat(
+        &mut self,
+        bundle: Bundle,
+        config: NodeConfig,
+    ) -> Result<Target, String> {
+        self.activate_node_in_sandbox(bundle, config, None)
+    }
+
+    /// Bind a Node-compatible application directly to an explicit Three-Space App Sandbox
+    /// directory (for example `Core::app_sandbox_dir(app)` from `InstallStore`), keeping
+    /// all `node-files` under `<sandbox>/storage/node-files`.
+    #[cfg(feature = "node-compat")]
+    pub fn activate_node_in_sandbox(
+        &mut self,
+        bundle: Bundle,
+        config: NodeConfig,
+        sandbox_dir: Option<PathBuf>,
+    ) -> Result<Target, String> {
+        let target = Target {
+            instance: self.next_instance,
+            generation: 1,
+        };
+        self.next_instance = self
+            .next_instance
+            .checked_add(1)
+            .ok_or("instance id exhausted")?;
+        self.start_inner(
+            target,
+            bundle,
+            &["os.health", "storage.app"],
+            sandbox_dir,
+            Some(config),
+        )
+    }
+
+    #[cfg(feature = "node-compat")]
+    pub fn reload_node_compat(
+        &mut self,
+        old: Target,
+        bundle: Bundle,
+        config: NodeConfig,
+    ) -> Result<Target, String> {
+        let app = self.lookup(old)?;
+        if app.node_observer.is_none() || app.artifact_id != bundle.artifact_id {
+            return Err("reload requires same Node application identity".into());
+        }
+        let sandbox_dir = app.sandbox_dir.clone();
+        let generation = old
+            .generation
+            .checked_add(1)
+            .ok_or("generation exhausted")?;
+        self.start_inner(
+            Target { generation, ..old },
+            bundle,
+            &["os.health", "storage.app"],
+            Some(sandbox_dir),
+            Some(config),
+        )
+    }
+
+    #[cfg(feature = "node-compat")]
+    pub fn node_observer(&self, target: Target) -> Result<NodeObserver, String> {
+        Ok(self
+            .lookup(target)?
+            .node_observer
+            .as_ref()
+            .ok_or("Node compatibility not installed")?
+            .clone())
+    }
+
+    #[cfg(feature = "node-compat")]
+    pub fn revoke_node_network(&mut self, target: Target) -> Result<(), String> {
+        self.revoke_node_capability(target, TCP_CAPABILITY)
+    }
+
+    #[cfg(feature = "node-compat")]
+    pub fn revoke_node_capability(
+        &mut self,
+        target: Target,
+        capability: &str,
+    ) -> Result<(), String> {
+        if !matches!(
+            capability,
+            FS_CAPABILITY | DNS_CAPABILITY | TCP_CAPABILITY | LISTEN_CAPABILITY
+        ) {
+            return Err("unknown Node capability".into());
+        }
+        let app = self.lookup(target)?;
+        if app.node_observer.is_none() {
+            return Err("Node compatibility not installed".into());
+        }
+        app.generation
+            .gateway()
+            .revoke(app.generation.subject().generation(), capability)
+    }
+
+    /// Headless host waits for real reactor readiness; never call this on a UI thread.
+    #[cfg(feature = "node-compat")]
+    pub fn node_wait(&mut self, target: Target, timeout: Duration) -> Result<bool, String> {
+        let observer = self.node_observer(target)?;
+        if !observer.wait(timeout) {
+            return Ok(false);
+        }
+        let started = std::time::Instant::now();
+        let result = self.turn(
+            target,
+            Input::Call {
+                name: c"__cavettoNodePump",
+                argument: "null".into(),
+            },
+        );
+        observer
+            .metrics
+            .pump_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        observer.metrics.pump_ns.fetch_add(
+            started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        result?;
+        Ok(true)
     }
 
     fn start(
@@ -241,25 +406,170 @@ impl Runtime {
         target: Target,
         bundle: Bundle,
         declarations: &[&str],
+        sandbox_override: Option<PathBuf>,
+    ) -> Result<Target, String> {
+        #[cfg(feature = "node-compat")]
+        {
+            self.start_inner(target, bundle, declarations, sandbox_override, None)
+        }
+        #[cfg(not(feature = "node-compat"))]
+        {
+            self.start_inner(target, bundle, declarations, sandbox_override)
+        }
+    }
+
+    fn start_inner(
+        &mut self,
+        target: Target,
+        bundle: Bundle,
+        declarations: &[&str],
+        sandbox_override: Option<PathBuf>,
+        #[cfg(feature = "node-compat")] node_config: Option<NodeConfig>,
     ) -> Result<Target, String> {
         let previous = self
             .instances
             .get(&target.instance)
             .map(|old| old.generation.subject());
+        let sandbox_dir = sandbox_override.unwrap_or_else(|| self.app_sandbox_dir(&bundle));
         let (generation, endpoint) = SourceGeneration::prepare(
             &bundle.artifact_id,
             &bundle.installation,
             bundle.version,
             previous,
-            self.data_root.join(format!(
-                "{:x}",
-                Sha256::digest(
-                    format!("{}\0{}", bundle.artifact_id, bundle.installation).as_bytes()
-                )
-            )),
+            sandbox_dir.clone(),
             declarations,
         )?;
-        let host = Host(endpoint);
+        #[cfg(feature = "node-compat")]
+        let (node, node_observer) = if let Some(config) = node_config {
+            if self.reactor.is_none() {
+                self.reactor = Some(
+                    tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(2)
+                        .enable_all()
+                        .build()
+                        .map_err(|e| e.to_string())?,
+                );
+            }
+            let gateway = generation.gateway();
+            let permissions = gateway.permissions().clone();
+            let context = gateway.execution_context().clone();
+            permissions.register_capability(
+                CapabilityDescriptor {
+                    id: TCP_CAPABILITY.into(),
+                    category: "network".into(),
+                    requires_permission: true,
+                    description: "Scoped asynchronous TCP client".into(),
+                },
+                CapabilitySupport::Supported {
+                    backend: "Tokio TCP + rustls".into(),
+                },
+            );
+            if let Some(endpoint) = config.endpoint {
+                permissions.grant(
+                    &context,
+                    TCP_CAPABILITY,
+                    GrantScope::HostLocked {
+                        hosts: vec![endpoint.to_string()],
+                    },
+                )?;
+            }
+            permissions.register_capability(
+                CapabilityDescriptor {
+                    id: LISTEN_CAPABILITY.into(),
+                    category: "network".into(),
+                    description: "Operator-scoped loopback listener".into(),
+                    requires_permission: true,
+                },
+                CapabilitySupport::Supported {
+                    backend: "Hyper HTTP/1 + Tokio".into(),
+                },
+            );
+            if let Some(endpoint) = config.listen {
+                permissions.grant(
+                    &context,
+                    LISTEN_CAPABILITY,
+                    GrantScope::HostLocked {
+                        hosts: vec![endpoint.to_string()],
+                    },
+                )?;
+            }
+            for (id, category, description, backend) in [
+                (
+                    FS_CAPABILITY,
+                    "storage",
+                    "App-private capability directory",
+                    "cap-std",
+                ),
+                (
+                    DNS_CAPABILITY,
+                    "network",
+                    "Host-scoped name resolution",
+                    "OS resolver",
+                ),
+            ] {
+                permissions.register_capability(
+                    CapabilityDescriptor {
+                        id: id.into(),
+                        category: category.into(),
+                        requires_permission: true,
+                        description: description.into(),
+                    },
+                    CapabilitySupport::Supported {
+                        backend: backend.into(),
+                    },
+                );
+            }
+            if config.app_files {
+                permissions.grant(&context, FS_CAPABILITY, GrantScope::Session)?;
+            }
+            if !config.dns_hosts.is_empty() {
+                permissions.grant(
+                    &context,
+                    DNS_CAPABILITY,
+                    GrantScope::HostLocked {
+                        hosts: config.dns_hosts.clone(),
+                    },
+                )?;
+            }
+            let reactor_handle = self.reactor.as_ref().unwrap().handle().clone();
+            let io = NodeIo::new(
+                reactor_handle.clone(),
+                permissions.clone(),
+                context.clone(),
+                config.endpoint,
+                &config.ca_pem,
+            )?;
+            let observer =
+                NodeObserver::new(&io, permissions.clone(), context.generation_id.clone());
+            // Keep Node FS strictly inside the owning App Sandbox private `storage/` space.
+            let node_files_root = sandbox_dir.join("storage").join("node-files");
+            let tasks = NodeTasks::new(
+                config.app_files.then_some(node_files_root.as_path()),
+                permissions.clone(),
+                context.clone(),
+                reactor_handle.clone(),
+                io.wake.clone(),
+                io.metrics.clone(),
+            )?;
+            let server = NodeServer::new(
+                reactor_handle,
+                permissions,
+                context,
+                config.listen,
+                config.server_identity.clone(),
+                io.wake.clone(),
+                io.metrics.clone(),
+            );
+            let node = NodeHost::new(config, io, tasks, server);
+            (Some(std::cell::RefCell::new(node)), Some(observer))
+        } else {
+            (None, None)
+        };
+        let host = Host {
+            execution: endpoint,
+            #[cfg(feature = "node-compat")]
+            node,
+        };
         let artifact_id = bundle.artifact_id.clone();
         let (worker, scene) = Worker::start(
             self.engine.clone(),
@@ -277,6 +587,9 @@ impl Runtime {
                 generation,
                 worker: Some(worker),
                 scene,
+                sandbox_dir,
+                #[cfg(feature = "node-compat")]
+                node_observer,
             },
         );
         Ok(target)
@@ -372,6 +685,13 @@ impl Runtime {
             let reply = self.receive(target, start)?;
             serde_json::from_str(&reply).map_err(|e| e.to_string())
         })
+    }
+
+    /// Trusted host maintenance only; no app-facing capability exposes a GC
+    /// request. Run on the generation's owning JS thread.
+    #[cfg(feature = "node-compat")]
+    pub fn collect_node_garbage(&mut self, target: Target) -> Result<(), String> {
+        self.turn(target, Input::CollectGarbage).map(|_| ())
     }
 
     /// Only an authorized Dev Runtime may admit code into this live target.

@@ -1,6 +1,38 @@
 //! Headless Cavetto execution for trusted, bundled applications.
 //! A process owns one Runtime. Each live generation owns a SpiderMonkey worker.
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_asymmetric;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_binary;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_cipher;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_crypto;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_files;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_host;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_io;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_server;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_tasks;
 mod spidermonkey;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+pub use node_host::{NodeConfig, NodeObserver};
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::Deserialize;
@@ -144,6 +176,9 @@ fn run_worker_inner(
     let engine =
         mozjs::rust::JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
     let version = spidermonkey::version();
+    #[cfg(feature = "node-compat-web")]
+    let state = spidermonkey::State::new_web();
+    #[cfg(not(feature = "node-compat-web"))]
     let state = spidermonkey::State::default();
     #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
     let mut dev_turn = false;

@@ -1,0 +1,115 @@
+{
+  "provenance": "Ephemeral test-only Node.js v24.24.0 generated keys and signatures. Never use as production credentials.",
+  "message": "Cavetto R7 interoperability fixture (public test data)",
+  "entries": [
+    {
+      "alg": "RS256",
+      "type": "rsa",
+      "hash": "sha256",
+      "privatePem": "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDUrsMM+NKo4R9y\nvjjtzFWNbo9M1wLQL9+sAsgInfkNNHh806462/degHXWh7wZ74q62NCAkfQtXUYF\nOEZnZ7iggdcGcWtn+OQfWDJmKbg3PSY7qZBPMYAuqld7SSO/H2XLEd6vSGgacKlt\nazoeGwjDyf/q7MLI5E93J9ZiPbnKid97vG7DAWGqfV1PyX6X9PERsWJS9SQi5Jhn\nLxOr9W/Q9RIWGDD5Pkhc/2oLlLtpBnuPj3Wch+5ukNExqQCfs5bY9iVu+YGzztcb\nLEj15dlV3uMPNutTngPGROuIJJvebvs3UBTPCJSEZhznlrWHayepvuW7CdhPs8ND\nwD5LTXfrAgMBAAECggEARcBZFOiIAj3u1+1d81NX3Y4cbjl34TpKM3ooC3dvxi5m\ns52i3wfkHXio7OZQQPtINtZDr17uw2/7NlwJ7wDb0rwyfpj0/kDo5ATDZrEZCvjB\nkMCgJPDZlrRkA3ltwVE1S7+9FiR7i+xWDJ4ljdkU601U4sGqckM6cpw8mbSfubYb\n6OEjBMKpT0Isuvalac9aL2lBVkTXvHWEALJ8jvY9h440PPfsc82aan4pmHzeRoAV\n/cxPaUuRTFh/qXetR1/tY484FDcUUhxeXBbA6kJd/eoaXaKPGElO08J2H9bwXK1w\nsV8tWC29NX6+x2NbKIZ2Jaxlx46dPIMdf9/gOhxoLQKBgQDqLZob9vNaSqfk4WeH\n4c4RO9rnCN4rguifOxVZH+nwgnWyIhF7BaPe79tWGwpMDAiuQJ88E29RrQtMj5Bx\nrEudCXAg8EryE8HXudXmJfnWZuHR37tyvZteu7n1n9Dixg+bu+mprrXpYZC4EDyQ\nUxrQBNyURtwAhuj1chuY3EDCjQKBgQDogGDX4AzupJsRKjIyo981XjPmNduDdoO8\ni34Q+g2ry4m4u4zfWBYKf3Vd1L9zqh65EVVRuYNM2tiKaop8cO9rdia1HJQZ7C/X\nopgaQLe6G+Jj2p1ITWYOEuUHnW69YbJIt5qH1qMboPF82fJwewmUXlldbjH9gO52\nz/EA9G9CVwKBgD2qqIx4qXi7dB73pHXJ5qPvKSPx19+JZ4yW2HZRyx8Em82+3u+Q\neqi4bP/tuvZvrNGGPuhpDcVqVjFhFN56Sqcd1yM1Y+b/gOo4C7XBhlsJWKoVypza\nhVGbCcs+vJkbIv0VrOB8G3dLs/pkfC5dVBA3V4bMah7RaANKey3zwjH5AoGAQJL3\nUr29mcJJ9zh6/Kma4t2pGHU45IhUClfLybdJeL9tHsuoUpfKd1vzIv5ltiA3rDru\nMWaO2xelMLxqfil3tab5FTA8yf5ZQ1C7Yf87iAsak5UyPdSRVbNVvQmyqhKqS5wC\n5VttrczDhWOa/DaP8I9LzrE+XSQkFwel7hf1lr0CgYB4C8VTwI+a8PQ5Jjczk1f1\nibROe/2CwSjo+vp4J+b0aR3tIlr7ksT7eyLA3Vw/sJG0Z4ECuP8f/TFB3sZKtPtU\nXYYoCxS6yYjNkdhC7iWa3ZTAxjVyx0gecBZ78HKR4Spbd72m9vZa2jvOTchxp3Ws\na11fmzTw69TDo4PpGRebKA==\n-----END PRIVATE KEY-----\n",
+      "publicPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1K7DDPjSqOEfcr447cxV\njW6PTNcC0C/frALICJ35DTR4fNOuOtv3XoB11oe8Ge+KutjQgJH0LV1GBThGZ2e4\noIHXBnFrZ/jkH1gyZim4Nz0mO6mQTzGALqpXe0kjvx9lyxHer0hoGnCpbWs6HhsI\nw8n/6uzCyORPdyfWYj25yonfe7xuwwFhqn1dT8l+l/TxEbFiUvUkIuSYZy8Tq/Vv\n0PUSFhgw+T5IXP9qC5S7aQZ7j491nIfubpDRMakAn7OW2PYlbvmBs87XGyxI9eXZ\nVd7jDzbrU54DxkTriCSb3m77N1AUzwiUhGYc55a1h2snqb7luwnYT7PDQ8A+S013\n6wIDAQAB\n-----END PUBLIC KEY-----\n",
+      "privateJwk": {
+        "kty": "RSA",
+        "n": "1K7DDPjSqOEfcr447cxVjW6PTNcC0C_frALICJ35DTR4fNOuOtv3XoB11oe8Ge-KutjQgJH0LV1GBThGZ2e4oIHXBnFrZ_jkH1gyZim4Nz0mO6mQTzGALqpXe0kjvx9lyxHer0hoGnCpbWs6HhsIw8n_6uzCyORPdyfWYj25yonfe7xuwwFhqn1dT8l-l_TxEbFiUvUkIuSYZy8Tq_Vv0PUSFhgw-T5IXP9qC5S7aQZ7j491nIfubpDRMakAn7OW2PYlbvmBs87XGyxI9eXZVd7jDzbrU54DxkTriCSb3m77N1AUzwiUhGYc55a1h2snqb7luwnYT7PDQ8A-S0136w",
+        "e": "AQAB",
+        "d": "RcBZFOiIAj3u1-1d81NX3Y4cbjl34TpKM3ooC3dvxi5ms52i3wfkHXio7OZQQPtINtZDr17uw2_7NlwJ7wDb0rwyfpj0_kDo5ATDZrEZCvjBkMCgJPDZlrRkA3ltwVE1S7-9FiR7i-xWDJ4ljdkU601U4sGqckM6cpw8mbSfubYb6OEjBMKpT0Isuvalac9aL2lBVkTXvHWEALJ8jvY9h440PPfsc82aan4pmHzeRoAV_cxPaUuRTFh_qXetR1_tY484FDcUUhxeXBbA6kJd_eoaXaKPGElO08J2H9bwXK1wsV8tWC29NX6-x2NbKIZ2Jaxlx46dPIMdf9_gOhxoLQ",
+        "p": "6i2aG_bzWkqn5OFnh-HOETva5wjeK4LonzsVWR_p8IJ1siIRewWj3u_bVhsKTAwIrkCfPBNvUa0LTI-QcaxLnQlwIPBK8hPB17nV5iX51mbh0d-7cr2bXru59Z_Q4sYPm7vpqa616WGQuBA8kFMa0ATclEbcAIbo9XIbmNxAwo0",
+        "q": "6IBg1-AM7qSbESoyMqPfNV4z5jXbg3aDvIt-EPoNq8uJuLuM31gWCn91XdS_c6oeuRFVUbmDTNrYimqKfHDva3YmtRyUGewv16KYGkC3uhviY9qdSE1mDhLlB51uvWGySLeah9ajG6DxfNnycHsJlF5ZXW4x_YDuds_xAPRvQlc",
+        "dp": "PaqojHipeLt0Hvekdcnmo-8pI_HX34lnjJbYdlHLHwSbzb7e75B6qLhs_-269m-s0YY-6GkNxWpWMWEU3npKpx3XIzVj5v-A6jgLtcGGWwlYqhXKnNqFUZsJyz68mRsi_RWs4Hwbd0uz-mR8Ll1UEDdXhsxqHtFoA0p7LfPCMfk",
+        "dq": "QJL3Ur29mcJJ9zh6_Kma4t2pGHU45IhUClfLybdJeL9tHsuoUpfKd1vzIv5ltiA3rDruMWaO2xelMLxqfil3tab5FTA8yf5ZQ1C7Yf87iAsak5UyPdSRVbNVvQmyqhKqS5wC5VttrczDhWOa_DaP8I9LzrE-XSQkFwel7hf1lr0",
+        "qi": "eAvFU8CPmvD0OSY3M5NX9Ym0Tnv9gsEo6Pr6eCfm9Gkd7SJa-5LE-3siwN1cP7CRtGeBArj_H_0xQd7GSrT7VF2GKAsUusmIzZHYQu4lmt2UwMY1csdIHnAWe_BykeEqW3e9pvb2Wto7zk3Icad1rGtdX5s08OvUw6OD6RkXmyg"
+      },
+      "publicJwk": {
+        "kty": "RSA",
+        "n": "1K7DDPjSqOEfcr447cxVjW6PTNcC0C_frALICJ35DTR4fNOuOtv3XoB11oe8Ge-KutjQgJH0LV1GBThGZ2e4oIHXBnFrZ_jkH1gyZim4Nz0mO6mQTzGALqpXe0kjvx9lyxHer0hoGnCpbWs6HhsIw8n_6uzCyORPdyfWYj25yonfe7xuwwFhqn1dT8l-l_TxEbFiUvUkIuSYZy8Tq_Vv0PUSFhgw-T5IXP9qC5S7aQZ7j491nIfubpDRMakAn7OW2PYlbvmBs87XGyxI9eXZVd7jDzbrU54DxkTriCSb3m77N1AUzwiUhGYc55a1h2snqb7luwnYT7PDQ8A-S0136w",
+        "e": "AQAB"
+      },
+      "signature": "BPbhhNxT1RsBmKApzujLPgW6pN97R/lF7UKTubEmwTxleiIW6SItkdzi5wK5FkaV6dje+C7gZPbNDwPKL8MMGXAuLN8GDncvaDWy1BCGGcrR1dsPSs1XlxZ7hed9rbD3dVkKVoC1T5PWq/0jZZlNPOcR/01hyRX9L2oo+TkFWi0B5kzEUgN9/ryLRce7qU0d3SASogQ9zSa5oMxhtF3Ax21F0rPCr8EPLpdqA/I0dp0pCvVd2aQs2gHekIuopaH6Lyr8a6o3MsuWFwOuERLV5sD3+96P501hoU2z3Aqpw5K70YQsAwzySFpfKsPj83w6ynhMtjPBTcT1tespbze6XQ=="
+    },
+    {
+      "alg": "PS256",
+      "type": "rsa",
+      "hash": "sha256",
+      "privatePem": "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDUrsMM+NKo4R9y\nvjjtzFWNbo9M1wLQL9+sAsgInfkNNHh806462/degHXWh7wZ74q62NCAkfQtXUYF\nOEZnZ7iggdcGcWtn+OQfWDJmKbg3PSY7qZBPMYAuqld7SSO/H2XLEd6vSGgacKlt\nazoeGwjDyf/q7MLI5E93J9ZiPbnKid97vG7DAWGqfV1PyX6X9PERsWJS9SQi5Jhn\nLxOr9W/Q9RIWGDD5Pkhc/2oLlLtpBnuPj3Wch+5ukNExqQCfs5bY9iVu+YGzztcb\nLEj15dlV3uMPNutTngPGROuIJJvebvs3UBTPCJSEZhznlrWHayepvuW7CdhPs8ND\nwD5LTXfrAgMBAAECggEARcBZFOiIAj3u1+1d81NX3Y4cbjl34TpKM3ooC3dvxi5m\ns52i3wfkHXio7OZQQPtINtZDr17uw2/7NlwJ7wDb0rwyfpj0/kDo5ATDZrEZCvjB\nkMCgJPDZlrRkA3ltwVE1S7+9FiR7i+xWDJ4ljdkU601U4sGqckM6cpw8mbSfubYb\n6OEjBMKpT0Isuvalac9aL2lBVkTXvHWEALJ8jvY9h440PPfsc82aan4pmHzeRoAV\n/cxPaUuRTFh/qXetR1/tY484FDcUUhxeXBbA6kJd/eoaXaKPGElO08J2H9bwXK1w\nsV8tWC29NX6+x2NbKIZ2Jaxlx46dPIMdf9/gOhxoLQKBgQDqLZob9vNaSqfk4WeH\n4c4RO9rnCN4rguifOxVZH+nwgnWyIhF7BaPe79tWGwpMDAiuQJ88E29RrQtMj5Bx\nrEudCXAg8EryE8HXudXmJfnWZuHR37tyvZteu7n1n9Dixg+bu+mprrXpYZC4EDyQ\nUxrQBNyURtwAhuj1chuY3EDCjQKBgQDogGDX4AzupJsRKjIyo981XjPmNduDdoO8\ni34Q+g2ry4m4u4zfWBYKf3Vd1L9zqh65EVVRuYNM2tiKaop8cO9rdia1HJQZ7C/X\nopgaQLe6G+Jj2p1ITWYOEuUHnW69YbJIt5qH1qMboPF82fJwewmUXlldbjH9gO52\nz/EA9G9CVwKBgD2qqIx4qXi7dB73pHXJ5qPvKSPx19+JZ4yW2HZRyx8Em82+3u+Q\neqi4bP/tuvZvrNGGPuhpDcVqVjFhFN56Sqcd1yM1Y+b/gOo4C7XBhlsJWKoVypza\nhVGbCcs+vJkbIv0VrOB8G3dLs/pkfC5dVBA3V4bMah7RaANKey3zwjH5AoGAQJL3\nUr29mcJJ9zh6/Kma4t2pGHU45IhUClfLybdJeL9tHsuoUpfKd1vzIv5ltiA3rDru\nMWaO2xelMLxqfil3tab5FTA8yf5ZQ1C7Yf87iAsak5UyPdSRVbNVvQmyqhKqS5wC\n5VttrczDhWOa/DaP8I9LzrE+XSQkFwel7hf1lr0CgYB4C8VTwI+a8PQ5Jjczk1f1\nibROe/2CwSjo+vp4J+b0aR3tIlr7ksT7eyLA3Vw/sJG0Z4ECuP8f/TFB3sZKtPtU\nXYYoCxS6yYjNkdhC7iWa3ZTAxjVyx0gecBZ78HKR4Spbd72m9vZa2jvOTchxp3Ws\na11fmzTw69TDo4PpGRebKA==\n-----END PRIVATE KEY-----\n",
+      "publicPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1K7DDPjSqOEfcr447cxV\njW6PTNcC0C/frALICJ35DTR4fNOuOtv3XoB11oe8Ge+KutjQgJH0LV1GBThGZ2e4\noIHXBnFrZ/jkH1gyZim4Nz0mO6mQTzGALqpXe0kjvx9lyxHer0hoGnCpbWs6HhsI\nw8n/6uzCyORPdyfWYj25yonfe7xuwwFhqn1dT8l+l/TxEbFiUvUkIuSYZy8Tq/Vv\n0PUSFhgw+T5IXP9qC5S7aQZ7j491nIfubpDRMakAn7OW2PYlbvmBs87XGyxI9eXZ\nVd7jDzbrU54DxkTriCSb3m77N1AUzwiUhGYc55a1h2snqb7luwnYT7PDQ8A+S013\n6wIDAQAB\n-----END PUBLIC KEY-----\n",
+      "privateJwk": {
+        "kty": "RSA",
+        "n": "1K7DDPjSqOEfcr447cxVjW6PTNcC0C_frALICJ35DTR4fNOuOtv3XoB11oe8Ge-KutjQgJH0LV1GBThGZ2e4oIHXBnFrZ_jkH1gyZim4Nz0mO6mQTzGALqpXe0kjvx9lyxHer0hoGnCpbWs6HhsIw8n_6uzCyORPdyfWYj25yonfe7xuwwFhqn1dT8l-l_TxEbFiUvUkIuSYZy8Tq_Vv0PUSFhgw-T5IXP9qC5S7aQZ7j491nIfubpDRMakAn7OW2PYlbvmBs87XGyxI9eXZVd7jDzbrU54DxkTriCSb3m77N1AUzwiUhGYc55a1h2snqb7luwnYT7PDQ8A-S0136w",
+        "e": "AQAB",
+        "d": "RcBZFOiIAj3u1-1d81NX3Y4cbjl34TpKM3ooC3dvxi5ms52i3wfkHXio7OZQQPtINtZDr17uw2_7NlwJ7wDb0rwyfpj0_kDo5ATDZrEZCvjBkMCgJPDZlrRkA3ltwVE1S7-9FiR7i-xWDJ4ljdkU601U4sGqckM6cpw8mbSfubYb6OEjBMKpT0Isuvalac9aL2lBVkTXvHWEALJ8jvY9h440PPfsc82aan4pmHzeRoAV_cxPaUuRTFh_qXetR1_tY484FDcUUhxeXBbA6kJd_eoaXaKPGElO08J2H9bwXK1wsV8tWC29NX6-x2NbKIZ2Jaxlx46dPIMdf9_gOhxoLQ",
+        "p": "6i2aG_bzWkqn5OFnh-HOETva5wjeK4LonzsVWR_p8IJ1siIRewWj3u_bVhsKTAwIrkCfPBNvUa0LTI-QcaxLnQlwIPBK8hPB17nV5iX51mbh0d-7cr2bXru59Z_Q4sYPm7vpqa616WGQuBA8kFMa0ATclEbcAIbo9XIbmNxAwo0",
+        "q": "6IBg1-AM7qSbESoyMqPfNV4z5jXbg3aDvIt-EPoNq8uJuLuM31gWCn91XdS_c6oeuRFVUbmDTNrYimqKfHDva3YmtRyUGewv16KYGkC3uhviY9qdSE1mDhLlB51uvWGySLeah9ajG6DxfNnycHsJlF5ZXW4x_YDuds_xAPRvQlc",
+        "dp": "PaqojHipeLt0Hvekdcnmo-8pI_HX34lnjJbYdlHLHwSbzb7e75B6qLhs_-269m-s0YY-6GkNxWpWMWEU3npKpx3XIzVj5v-A6jgLtcGGWwlYqhXKnNqFUZsJyz68mRsi_RWs4Hwbd0uz-mR8Ll1UEDdXhsxqHtFoA0p7LfPCMfk",
+        "dq": "QJL3Ur29mcJJ9zh6_Kma4t2pGHU45IhUClfLybdJeL9tHsuoUpfKd1vzIv5ltiA3rDruMWaO2xelMLxqfil3tab5FTA8yf5ZQ1C7Yf87iAsak5UyPdSRVbNVvQmyqhKqS5wC5VttrczDhWOa_DaP8I9LzrE-XSQkFwel7hf1lr0",
+        "qi": "eAvFU8CPmvD0OSY3M5NX9Ym0Tnv9gsEo6Pr6eCfm9Gkd7SJa-5LE-3siwN1cP7CRtGeBArj_H_0xQd7GSrT7VF2GKAsUusmIzZHYQu4lmt2UwMY1csdIHnAWe_BykeEqW3e9pvb2Wto7zk3Icad1rGtdX5s08OvUw6OD6RkXmyg"
+      },
+      "publicJwk": {
+        "kty": "RSA",
+        "n": "1K7DDPjSqOEfcr447cxVjW6PTNcC0C_frALICJ35DTR4fNOuOtv3XoB11oe8Ge-KutjQgJH0LV1GBThGZ2e4oIHXBnFrZ_jkH1gyZim4Nz0mO6mQTzGALqpXe0kjvx9lyxHer0hoGnCpbWs6HhsIw8n_6uzCyORPdyfWYj25yonfe7xuwwFhqn1dT8l-l_TxEbFiUvUkIuSYZy8Tq_Vv0PUSFhgw-T5IXP9qC5S7aQZ7j491nIfubpDRMakAn7OW2PYlbvmBs87XGyxI9eXZVd7jDzbrU54DxkTriCSb3m77N1AUzwiUhGYc55a1h2snqb7luwnYT7PDQ8A-S0136w",
+        "e": "AQAB"
+      },
+      "signature": "Sk+FCZYxPvZ0SSc6ve23xLEYatsF4Okz7Dglfk5ILL5bOqzppZZGjJNJivci8awxCaksn22Kr0b+1e7oYTV+HuG7DhJEmAN1eUsRXpZdF+rf2Su2bb5HGGLt9jL6v7gLE9i8YcmbVPeNA9h95M0vsHrFHmKjuXL/XhMUKWvgmZp9jhVS/IRjDidvDNuyPjDLTYzSsvp8ZaoEUXmn45osKHrwsewJ9jiEcTdvTe/VHzL9zgztZAMwy1dMd48CCtfS4Q81QlGfeaU714Iowz0pZJ/PjMef5B6f4r0aoj2gZxTCleaU8Xg+XYMdfEAtBAO0CMSY/Si80DPPWdEsYjTKJA=="
+    },
+    {
+      "alg": "ES256",
+      "type": "ec",
+      "hash": "sha256",
+      "privatePem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRGkn1Mg/40iG5IOG\n36CLhNSPH/Se0mfNcP9b0Mqs5LKhRANCAATnH/4FTLwYsxZOI5h6MEGWIMvwb+4j\nxN4UlqEYLNs63XYVtFacJFgpOPn2loXY7G0Eycn4mOgrWDvSMqWz5jlf\n-----END PRIVATE KEY-----\n",
+      "publicPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5x/+BUy8GLMWTiOYejBBliDL8G/u\nI8TeFJahGCzbOt12FbRWnCRYKTj59paF2OxtBMnJ+JjoK1g70jKls+Y5Xw==\n-----END PUBLIC KEY-----\n",
+      "privateJwk": {
+        "kty": "EC",
+        "x": "5x_-BUy8GLMWTiOYejBBliDL8G_uI8TeFJahGCzbOt0",
+        "y": "dhW0VpwkWCk4-faWhdjsbQTJyfiY6CtYO9IypbPmOV8",
+        "crv": "P-256",
+        "d": "RGkn1Mg_40iG5IOG36CLhNSPH_Se0mfNcP9b0Mqs5LI"
+      },
+      "publicJwk": {
+        "kty": "EC",
+        "x": "5x_-BUy8GLMWTiOYejBBliDL8G_uI8TeFJahGCzbOt0",
+        "y": "dhW0VpwkWCk4-faWhdjsbQTJyfiY6CtYO9IypbPmOV8",
+        "crv": "P-256"
+      },
+      "signature": "fhN7xKTGmgrhODiSRAIO8rFzOyaHExwydJaB9GAQt2TI/oklkALkkTOWSBvNY3zBtqdZ0Uv66Q1ZeGu3RJrCPQ=="
+    },
+    {
+      "alg": "ES384",
+      "type": "ec",
+      "hash": "sha384",
+      "privatePem": "-----BEGIN PRIVATE KEY-----\nMIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDBbf0OKIp3HfNh7xzUl\ne/8cW71xMegg31XVnYCjOSZ0FkpkihAJ+KYF428tnKOv406hZANiAAQS6Po0GCF9\nv9dEF3qe+H0rKLFZqOtpRc6PIgNnPmHiLcR03/538W1JKaZwpSUfRk+aNiUUD+6Z\ng2QwaezqVJos195XAiW9njRnNjnhFuHjoJaYR+tI6wrZoEdtQv6ulfE=\n-----END PRIVATE KEY-----\n",
+      "publicPem": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEEuj6NBghfb/XRBd6nvh9KyixWajraUXO\njyIDZz5h4i3EdN/+d/FtSSmmcKUlH0ZPmjYlFA/umYNkMGns6lSaLNfeVwIlvZ40\nZzY54Rbh46CWmEfrSOsK2aBHbUL+rpXx\n-----END PUBLIC KEY-----\n",
+      "privateJwk": {
+        "kty": "EC",
+        "x": "Euj6NBghfb_XRBd6nvh9KyixWajraUXOjyIDZz5h4i3EdN_-d_FtSSmmcKUlH0ZP",
+        "y": "mjYlFA_umYNkMGns6lSaLNfeVwIlvZ40ZzY54Rbh46CWmEfrSOsK2aBHbUL-rpXx",
+        "crv": "P-384",
+        "d": "W39DiiKdx3zYe8c1JXv_HFu9cTHoIN9V1Z2AozkmdBZKZIoQCfimBeNvLZyjr-NO"
+      },
+      "publicJwk": {
+        "kty": "EC",
+        "x": "Euj6NBghfb_XRBd6nvh9KyixWajraUXOjyIDZz5h4i3EdN_-d_FtSSmmcKUlH0ZP",
+        "y": "mjYlFA_umYNkMGns6lSaLNfeVwIlvZ40ZzY54Rbh46CWmEfrSOsK2aBHbUL-rpXx",
+        "crv": "P-384"
+      },
+      "signature": "0FSGNG/AqPe0ffkE1Kx/b2LY43yr7cNtUDwIb+44VA8hUmW5NvuGOwLZOTJsnS42cdwLUrZ8TVYvSELY1xmG0bRfEVyil1aWlJjx9fIJoajBBYOipqIsNOLAUjM4v9s8"
+    },
+    {
+      "alg": "EdDSA",
+      "type": "ed25519",
+      "hash": null,
+      "privatePem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIOXVsonFDlSTxvl8ln6tobxx4XM5aRIjLtwo2RXVywwT\n-----END PRIVATE KEY-----\n",
+      "publicPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACTuqOQBT7DhBanhDS6RYfB3+Vw0KotQkwn9p2aD99nw=\n-----END PUBLIC KEY-----\n",
+      "privateJwk": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "CTuqOQBT7DhBanhDS6RYfB3-Vw0KotQkwn9p2aD99nw",
+        "d": "5dWyicUOVJPG-XyWfq2hvHHhczlpEiMu3CjZFdXLDBM"
+      },
+      "publicJwk": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "CTuqOQBT7DhBanhDS6RYfB3-Vw0KotQkwn9p2aD99nw"
+      },
+      "signature": "G8jXpZJ2cUAoVJZm5nZvKij9QoP5a6vlDAfEzW3iWyEOFhaENj+kzLzEcbenRqJw0PitC7JtlRoXRUf226g9Dg=="
+    }
+  ]
+}

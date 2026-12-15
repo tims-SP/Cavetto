@@ -418,3 +418,9 @@ python3 tools/docs_catalog.py --check
 ### #53 原生源码应用的身份与权限
 
 [安装组件](../crates/cavetto-install/src/lib.rs) 统一校验包来源、版本下限和独占租约。Core 默认不启用 Foundation 打包功能。Rust 包使用自己的迁移记录，签名 JS 安装由 [Session](../crates/cavetto-install/src/foundation/registry.rs) 固定已验签快照，在首帧确认后提交试运行版本，保留数据目录。授权身份包含安装随机值、授权代次与应用角色。开发包使用单独的本地标识。[Core](../crates/cavetto-core/src/execution.rs) 创建 Subject 和受限 Execution 端点。[Runtime](../crates/cavetto-spidermonkey/src/native.rs) 持有 VM 句柄、Worker 与 Scene，重载时先准备新代，失败则保留原代。原生 JS 可使用已声明的健康探针或受限键值存储，调用需经过 AppGateway 与当前平台后端。准备新代时禁止写入。原生执行端点可在授权后发出 HTTP 请求，JS 没有通用文件和网络接口。Web Worker 仍由浏览器协调器管理。
+
+## Node.js API 兼容研究（独立、显式启用，已收敛至 Runtime / Subject / 三空间沙盒）
+
+**执行路线：** [Linux 优先 / 六端集中对齐](NODE_API_COMPAT_LINUX_FIRST_PLAN.md)。PR #52 收束 R4–R8.1 基线至 `Runtime` / `SourceGeneration` / `Subject`、`AppGateway` 权限/取消引擎及三空间 `StorageSpaces` 后合并主分支；日常推送默认 Linux 回归，六端完整验收经 `workflow_dispatch` 显式触发；R8.2–R13 按功能拆分独立 PR 推进。
+
+研究入口：[Node async compatibility](../tools/node-compat/README.md)。Node 兼容会话通过同一 `Runtime` 与 `SourceGeneration` 获取 `Subject` 身份、`AppGateway` 与 `DynamicPermissionEngine`，不再维护独立 Core 适配器或独立根目录计算；`node-files` 默认严格挂载于当前应用三空间沙盒的 `<app_sandbox>/storage/node-files`，受 `DeleteAppData` 卸载回收与多应用隔离约束，而 `Cavetto Home` 与宿主外部目录默认不可达。共享 Tokio reactor 负责具备 Capability 授权的 TCP/TLS I/O、Hyper HTTP/WS 入站（`SocketLease`）与有界任务队列；同步/异步密码计算、非对称/对称密钥租约与 `AsyncLocalStorage` 绑定 generation 生命周期及 `AppGateway::shutdown` 自动撤销。Web 通过显式 `node-compat-web` 复用同一 Rust Crypto/二进制路径与 JobQueue，不宣称浏览器直连网络或系统 FS。

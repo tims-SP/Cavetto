@@ -1,0 +1,1046 @@
+{
+  "scope": "Same Linux host, release Core and Node 24.24.0; local WASI adapter executes final bundle, no Chromium claim. Native CI separately records exact final tested commit. Local official diagnostics were from the initial R8.1 run, final CI verdicts authoritative.",
+  "runtime_commit": "c477617442721af594f90eb929f99c10a5d9ebba",
+  "native": {
+    "workload": {
+      "algorithms": [
+        "aes-128-cbc",
+        "aes-192-cbc",
+        "aes-256-cbc",
+        "aes-128-ctr",
+        "aes-192-ctr",
+        "aes-256-ctr",
+        "aes-128-gcm",
+        "aes-256-gcm",
+        "chacha20-poly1305"
+      ],
+      "batch_ms": {
+        "AES-CBC": 147,
+        "AES-CTR": 117,
+        "AES-GCM": 93
+      },
+      "concurrent": 1000,
+      "elapsed_ms": 2701,
+      "jose_ms": 931,
+      "large_batch_ms": 255,
+      "large_payload_bytes": 16384,
+      "nodeJose": true,
+      "nodeJoseNativeCalls": {
+        "decrypt": 2,
+        "encrypt": 2
+      },
+      "outputs": [
+        {
+          "ciphertext": "83999037441a3b9bf4808dd326145a9e3c2c61d7e82d0fd45dd02db2e8f76137f329390a25fef0691b522595926650d8bd6ff4ad991e1006a0f1c63a920212298f3adc0475357ae826af34ad68d59a75ca5c01610dc0166f46d1c2a4d02580c38d4be9ee2694b5c9f331b539fc858b8fecd2233f1380729021e64e8f013692f9",
+          "name": "aes-128-cbc",
+          "tag": null
+        },
+        {
+          "ciphertext": "fd4a6b117a240dd97c4d4e9bab65dcddcf386154be2afcc2c6b8bd8fbd80005c90dc35ae687723cd1954ead24edc8a0f62db0a1d4dab29e9ba67effa4b2878afee35ebdd801604236ab45f06e90691b1bee48b1d38439f890cf9141816ffc07cc12ad664c9fbe1750cccdd774e07ae55b6114753f76bde34d8ab0113ea16a9cc",
+          "name": "aes-192-cbc",
+          "tag": null
+        },
+        {
+          "ciphertext": "3f0a0c363bff3342c71ee44fe0a35f1537a7f0dcd484c7fa94b85c2e65aaac96369136626e8b1a8385a2d1bb111bceee5f69da166c9b91f4a747a1ec2905c21ac59f4716efe26ef1a19b150d1e2e2f0f14d09f569fc12180b1aad8c006d0b9066411c5bc6ded79cf4a8a5a7d6a153d4de1b774d4fea649fc028909a19b927117",
+          "name": "aes-256-cbc",
+          "tag": null
+        },
+        {
+          "ciphertext": "80723c3546b7182a9b97387d4aa23926219412e8fceefb1170748bb56a240110f4e278d2d6a559fcb76b8704bcfb56049f781c6410b83c462b32890e9ef5f22b6f331bd807790c8f8231ea8452174179a3bc7c27735a41b7c64f39a3a252585d1a5088575619ae24aaae97b95c8b516a2e",
+          "name": "aes-128-ctr",
+          "tag": null
+        },
+        {
+          "ciphertext": "db6ce0b4907b3023db479f76116558025b9a3314b45c51614a5bc0cf9b963b9bdf362d0a07fcb10e6c0efee22e631a7cde993ff41b8e88e437558297fb3d6736cb10024bd073144e90e272c77997ea07ca85d965fcfa64491de3cb0845b4679fdea962c708e5502d2bc0aa5bce79c6ba61",
+          "name": "aes-192-ctr",
+          "tag": null
+        },
+        {
+          "ciphertext": "30c6d87beed8180856856f5b1e45e03088575478fa0dc526b6c49ee7bcde401986f4d2ca62ea9988742cdaaf15d9ca957865b79e9eec77db3036d9c2a6aa4f055c6f75569ba640a26df9e966a02fb4409ea44ef65d571bd2881959e4a4114f9acfe40797a3a1d4a6293c8a3484a990fbce",
+          "name": "aes-256-ctr",
+          "tag": null
+        },
+        {
+          "ciphertext": "f8a4bf12b59fefc96c636623667449d2d956fd5f71baa6b99e8f28ce53948fb715440d0480662dda857b6899ece44d7103ea204557abd7ff463e973ab55dfcbd316f41dfa1025dbfd7929515b52a3b2038ef62c7774037318866948fc9db72f6697727be1dd436539008dbff712468d621",
+          "name": "aes-128-gcm",
+          "tag": "559a38cf463278173c25eac1f7b4a158"
+        },
+        {
+          "ciphertext": "e2bf73ad516d9e22acebdb5cd828614b431069a920572dd1942c77ad8f0b5a3c6b04bc8e0560938d695ceb512a9f41042d45e45888c154eec8f78972084cd0fabcc4b22b093330ef0c2c8e2a64e7a57cd27eec5271625af277dc154252cb0bbbd65aa5c8ad1a30db8a22495e24c2a9c9cb",
+          "name": "aes-256-gcm",
+          "tag": "56733ab6e5cd7dcf83ad25192550e85c"
+        },
+        {
+          "ciphertext": "2beeff14b469de73a908f4b94edf1a55ed453eb2efffce78dce1d9593ad91dbe039d0b129bf57dcd355f34fe259e49ef66cbf16011d3258295cd2aa7baa8387ac74784483c974f689c62870191462b8868a0f4c7311a6df78ca1517143b75b7e278d47f9804b781bfae3200421be16d560",
+          "name": "chacha20-poly1305",
+          "tag": "f59831c5b38aaa93b5253d03c9dad26a"
+        }
+      ],
+      "status": "PASS",
+      "streamBytes": 4194304,
+      "streamResults": {
+        "aes-256-cbc": {
+          "bytes": 4194320,
+          "sha256": "a24002262cf79fe33a565bf64ca0876f1b63eafd8032151518d21bfd2f5bb047"
+        },
+        "aes-256-ctr": {
+          "bytes": 4194304,
+          "sha256": "cc909431b3bd2ba24ebd4e8d360d5b8ba5eb2d1c129542a668146f63ff0eb391"
+        }
+      },
+      "stream_ms": 1045
+    },
+    "metrics": {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 3003,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 0,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 14216640,
+      "crypto_cipher_buffered": 0,
+      "crypto_cipher_buffered_peak": 216,
+      "crypto_cipher_direct": 8420894,
+      "crypto_inplace_bytes": 39024022,
+      "crypto_input_borrowed": 16909993,
+      "crypto_input_copied": 39409251,
+      "crypto_key_imported": 64864,
+      "crypto_pressure_gc": 2,
+      "event_overflow": false,
+      "events": 0,
+      "external_bytes": 33359814,
+      "external_capacity": 18808384,
+      "external_freed": 8399,
+      "external_peak": 33554423,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 4041,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 31,
+      "pump_ns": 1631702741,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 31,
+      "write_copy": 0
+    },
+    "gc": {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 0,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 0,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 14216640,
+      "crypto_cipher_buffered": 0,
+      "crypto_cipher_buffered_peak": 216,
+      "crypto_cipher_direct": 8420894,
+      "crypto_inplace_bytes": 39024022,
+      "crypto_input_borrowed": 16909993,
+      "crypto_input_copied": 39409251,
+      "crypto_key_imported": 64864,
+      "crypto_pressure_gc": 2,
+      "event_overflow": false,
+      "events": 0,
+      "external_bytes": 33359814,
+      "external_capacity": 0,
+      "external_freed": 12535,
+      "external_peak": 33554423,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 4041,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 31,
+      "pump_ns": 1631702741,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 31,
+      "write_copy": 0
+    },
+    "gc_pending": {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 0,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 1016,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 0,
+      "crypto_cipher_buffered": 0,
+      "crypto_cipher_buffered_peak": 0,
+      "crypto_cipher_direct": 1024,
+      "crypto_inplace_bytes": 0,
+      "crypto_input_borrowed": 1056,
+      "crypto_input_copied": 1040112,
+      "crypto_key_imported": 16,
+      "crypto_pressure_gc": 0,
+      "event_overflow": false,
+      "events": 0,
+      "external_bytes": 1024,
+      "external_capacity": 0,
+      "external_freed": 1,
+      "external_peak": 1024,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 2,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 0,
+      "pump_ns": 0,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 1,
+      "write_copy": 0
+    },
+    "cancel_before": {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 2,
+      "active_crypto_states": 1000,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 1016,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 0,
+      "crypto_cipher_buffered": 0,
+      "crypto_cipher_buffered_peak": 0,
+      "crypto_cipher_direct": 0,
+      "crypto_inplace_bytes": 0,
+      "crypto_input_borrowed": 12032,
+      "crypto_input_copied": 1040112,
+      "crypto_key_imported": 32,
+      "crypto_pressure_gc": 0,
+      "event_overflow": false,
+      "events": 0,
+      "external_bytes": 0,
+      "external_capacity": 0,
+      "external_freed": 0,
+      "external_peak": 0,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 2,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 0,
+      "pump_ns": 0,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 0,
+      "write_copy": 0
+    },
+    "cancel_after": {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 0,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 0,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 0,
+      "crypto_cipher_buffered": 0,
+      "crypto_cipher_buffered_peak": 0,
+      "crypto_cipher_direct": 0,
+      "crypto_inplace_bytes": 0,
+      "crypto_input_borrowed": 12032,
+      "crypto_input_copied": 1040112,
+      "crypto_key_imported": 32,
+      "crypto_pressure_gc": 0,
+      "event_overflow": false,
+      "events": 0,
+      "external_bytes": 0,
+      "external_capacity": 0,
+      "external_freed": 0,
+      "external_peak": 0,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 2,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 0,
+      "pump_ns": 0,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 0,
+      "write_copy": 0
+    }
+  },
+  "web_local": {
+    "status": "PASS",
+    "bytes": 1024000,
+    "compressed_bytes": 1027,
+    "codec_budget": true,
+    "r81_cipher": {
+      "algorithms": [
+        "aes-128-cbc",
+        "aes-192-cbc",
+        "aes-256-cbc",
+        "aes-128-ctr",
+        "aes-192-ctr",
+        "aes-256-ctr",
+        "aes-128-gcm",
+        "aes-256-gcm",
+        "chacha20-poly1305"
+      ],
+      "outputs": [
+        {
+          "name": "aes-128-cbc",
+          "ciphertext": "83999037441a3b9bf4808dd326145a9e3c2c61d7e82d0fd45dd02db2e8f76137f329390a25fef0691b522595926650d8bd6ff4ad991e1006a0f1c63a920212298f3adc0475357ae826af34ad68d59a75ca5c01610dc0166f46d1c2a4d02580c38d4be9ee2694b5c9f331b539fc858b8fecd2233f1380729021e64e8f013692f9",
+          "tag": null
+        },
+        {
+          "name": "aes-192-cbc",
+          "ciphertext": "fd4a6b117a240dd97c4d4e9bab65dcddcf386154be2afcc2c6b8bd8fbd80005c90dc35ae687723cd1954ead24edc8a0f62db0a1d4dab29e9ba67effa4b2878afee35ebdd801604236ab45f06e90691b1bee48b1d38439f890cf9141816ffc07cc12ad664c9fbe1750cccdd774e07ae55b6114753f76bde34d8ab0113ea16a9cc",
+          "tag": null
+        },
+        {
+          "name": "aes-256-cbc",
+          "ciphertext": "3f0a0c363bff3342c71ee44fe0a35f1537a7f0dcd484c7fa94b85c2e65aaac96369136626e8b1a8385a2d1bb111bceee5f69da166c9b91f4a747a1ec2905c21ac59f4716efe26ef1a19b150d1e2e2f0f14d09f569fc12180b1aad8c006d0b9066411c5bc6ded79cf4a8a5a7d6a153d4de1b774d4fea649fc028909a19b927117",
+          "tag": null
+        },
+        {
+          "name": "aes-128-ctr",
+          "ciphertext": "80723c3546b7182a9b97387d4aa23926219412e8fceefb1170748bb56a240110f4e278d2d6a559fcb76b8704bcfb56049f781c6410b83c462b32890e9ef5f22b6f331bd807790c8f8231ea8452174179a3bc7c27735a41b7c64f39a3a252585d1a5088575619ae24aaae97b95c8b516a2e",
+          "tag": null
+        },
+        {
+          "name": "aes-192-ctr",
+          "ciphertext": "db6ce0b4907b3023db479f76116558025b9a3314b45c51614a5bc0cf9b963b9bdf362d0a07fcb10e6c0efee22e631a7cde993ff41b8e88e437558297fb3d6736cb10024bd073144e90e272c77997ea07ca85d965fcfa64491de3cb0845b4679fdea962c708e5502d2bc0aa5bce79c6ba61",
+          "tag": null
+        },
+        {
+          "name": "aes-256-ctr",
+          "ciphertext": "30c6d87beed8180856856f5b1e45e03088575478fa0dc526b6c49ee7bcde401986f4d2ca62ea9988742cdaaf15d9ca957865b79e9eec77db3036d9c2a6aa4f055c6f75569ba640a26df9e966a02fb4409ea44ef65d571bd2881959e4a4114f9acfe40797a3a1d4a6293c8a3484a990fbce",
+          "tag": null
+        },
+        {
+          "name": "aes-128-gcm",
+          "ciphertext": "f8a4bf12b59fefc96c636623667449d2d956fd5f71baa6b99e8f28ce53948fb715440d0480662dda857b6899ece44d7103ea204557abd7ff463e973ab55dfcbd316f41dfa1025dbfd7929515b52a3b2038ef62c7774037318866948fc9db72f6697727be1dd436539008dbff712468d621",
+          "tag": "559a38cf463278173c25eac1f7b4a158"
+        },
+        {
+          "name": "aes-256-gcm",
+          "ciphertext": "e2bf73ad516d9e22acebdb5cd828614b431069a920572dd1942c77ad8f0b5a3c6b04bc8e0560938d695ceb512a9f41042d45e45888c154eec8f78972084cd0fabcc4b22b093330ef0c2c8e2a64e7a57cd27eec5271625af277dc154252cb0bbbd65aa5c8ad1a30db8a22495e24c2a9c9cb",
+          "tag": "56733ab6e5cd7dcf83ad25192550e85c"
+        },
+        {
+          "name": "chacha20-poly1305",
+          "ciphertext": "2beeff14b469de73a908f4b94edf1a55ed453eb2efffce78dce1d9593ad91dbe039d0b129bf57dcd355f34fe259e49ef66cbf16011d3258295cd2aa7baa8387ac74784483c974f689c62870191462b8868a0f4c7311a6df78ca1517143b75b7e278d47f9804b781bfae3200421be16d560",
+          "tag": "f59831c5b38aaa93b5253d03c9dad26a"
+        }
+      ],
+      "streamBytes": 4194304,
+      "streamResults": {
+        "aes-256-cbc": {
+          "bytes": 4194320,
+          "sha256": "a24002262cf79fe33a565bf64ca0876f1b63eafd8032151518d21bfd2f5bb047"
+        },
+        "aes-256-ctr": {
+          "bytes": 4194304,
+          "sha256": "cc909431b3bd2ba24ebd4e8d360d5b8ba5eb2d1c129542a668146f63ff0eb391"
+        }
+      },
+      "stream_ms": 2449,
+      "concurrent": 1000,
+      "batch_ms": {
+        "AES-CBC": 729,
+        "AES-CTR": 852,
+        "AES-GCM": 404
+      },
+      "large_payload_bytes": 16384,
+      "large_batch_ms": 4549,
+      "jose_ms": 1861,
+      "nodeJose": false,
+      "nodeJoseNativeCalls": {
+        "encrypt": 0,
+        "decrypt": 0
+      },
+      "elapsed_ms": 11156
+    },
+    "r7_asym": {
+      "algorithms": [
+        "RS256",
+        "PS256",
+        "ES256",
+        "ES384",
+        "EdDSA"
+      ],
+      "signatures": {
+        "RS256": "BPbhhNxT1RsBmKApzujLPgW6pN97R/lF7UKTubEmwTxleiIW6SItkdzi5wK5FkaV6dje+C7gZPbNDwPKL8MMGXAuLN8GDncvaDWy1BCGGcrR1dsPSs1XlxZ7hed9rbD3dVkKVoC1T5PWq/0jZZlNPOcR/01hyRX9L2oo+TkFWi0B5kzEUgN9/ryLRce7qU0d3SASogQ9zSa5oMxhtF3Ax21F0rPCr8EPLpdqA/I0dp0pCvVd2aQs2gHekIuopaH6Lyr8a6o3MsuWFwOuERLV5sD3+96P501hoU2z3Aqpw5K70YQsAwzySFpfKsPj83w6ynhMtjPBTcT1tespbze6XQ==",
+        "PS256": "GayTkaJWQmFRc7KyU23lDU/HMrGkhqSHEru+22ENXTY0ppVTFLzkIS6C9G8q2yW5hQxjib27Nh77sKMLoLHc/fn/r08yagM2mWZY/YxspM0Hp6opy6OeIgW3ztzORwnkAmYg3uSpyqC5QfCuzHD7a/ZZaecnmflxR8F6qt/nrZt9345HHfCEi/4+LEbBURYDI8t8NxsX6GvpQ6K1QNp8CYhyeC0rQBKzkTjs+qSnCH6N3jq8L0pAw5fWITPielDR9uEtxrcX7lwtbDXe49/TSQ5nPTLaoQ8VdOxGz5V5hG3OWOV94JJFMS5P8HVyHBwf79erRxGDO1n1rw219PpY9A==",
+        "ES256": "DY9kA0ByW7QQsx9og+llHveswhGu8uQuPnZuIbP9Npjv4YuaLVw9hdcZ1LcZPXyKUiwWjRbfTr8yWbxCNzGmJw==",
+        "ES384": "Y333UL9mMiYU8L9IKZwuslpXPdBvOVkM0hJd4uZI4kl9Ks+g2CvktedJkUCe5lczfcTZJMzTncj8Oqrfn4yTHe9UrPLpRPDtPLOtnlrxn6nkmFmlbuxGzGuL7b0l/U6W",
+        "EdDSA": "G8jXpZJ2cUAoVJZm5nZvKij9QoP5a6vlDAfEzW3iWyEOFhaENj+kzLzEcbenRqJw0PitC7JtlRoXRUf226g9Dg=="
+      },
+      "concurrent": 1000,
+      "concurrent_ms": 11604,
+      "elapsed_ms": 13012,
+      "jsonwebtoken": false
+    },
+    "r6_crypto": true,
+    "r6_contexts": 1000,
+    "crypto_ms": 24220,
+    "context_ms": 51,
+    "crypto_provider": "shared Rust ring/RustCrypto",
+    "background_crypto_workers": false,
+    "elapsed_ms": 27093,
+    "transport": "unsupported on Web"
+  },
+  "performance": {
+    "scope": "Same Linux release Core and stock Node, 5 alternating whole-workload rounds; timings include JS, provider and scheduling, not isolated primitives.",
+    "runs": [
+      {
+        "engine": "Node",
+        "round": 1,
+        "stream_ms": 33,
+        "jose_ms": 187,
+        "large_batch_ms": 46,
+        "elapsed_ms": 404,
+        "AES-CBC": 32,
+        "AES-CTR": 38,
+        "AES-GCM": 32
+      },
+      {
+        "engine": "Core",
+        "round": 1,
+        "stream_ms": 25,
+        "jose_ms": 450,
+        "large_batch_ms": 253,
+        "elapsed_ms": 1121,
+        "AES-CBC": 80,
+        "AES-CTR": 181,
+        "AES-GCM": 83
+      },
+      {
+        "engine": "Core",
+        "round": 2,
+        "stream_ms": 39,
+        "jose_ms": 369,
+        "large_batch_ms": 105,
+        "elapsed_ms": 737,
+        "AES-CBC": 59,
+        "AES-CTR": 52,
+        "AES-GCM": 53
+      },
+      {
+        "engine": "Node",
+        "round": 2,
+        "stream_ms": 53,
+        "jose_ms": 210,
+        "large_batch_ms": 59,
+        "elapsed_ms": 493,
+        "AES-CBC": 42,
+        "AES-CTR": 40,
+        "AES-GCM": 38
+      },
+      {
+        "engine": "Node",
+        "round": 3,
+        "stream_ms": 19,
+        "jose_ms": 178,
+        "large_batch_ms": 46,
+        "elapsed_ms": 375,
+        "AES-CBC": 34,
+        "AES-CTR": 32,
+        "AES-GCM": 34
+      },
+      {
+        "engine": "Core",
+        "round": 3,
+        "stream_ms": 32,
+        "jose_ms": 348,
+        "large_batch_ms": 228,
+        "elapsed_ms": 792,
+        "AES-CBC": 44,
+        "AES-CTR": 47,
+        "AES-GCM": 48
+      },
+      {
+        "engine": "Core",
+        "round": 4,
+        "stream_ms": 27,
+        "jose_ms": 341,
+        "large_batch_ms": 82,
+        "elapsed_ms": 624,
+        "AES-CBC": 48,
+        "AES-CTR": 43,
+        "AES-GCM": 41
+      },
+      {
+        "engine": "Node",
+        "round": 4,
+        "stream_ms": 19,
+        "jose_ms": 186,
+        "large_batch_ms": 38,
+        "elapsed_ms": 362,
+        "AES-CBC": 34,
+        "AES-CTR": 25,
+        "AES-GCM": 26
+      },
+      {
+        "engine": "Node",
+        "round": 5,
+        "stream_ms": 26,
+        "jose_ms": 390,
+        "large_batch_ms": 49,
+        "elapsed_ms": 603,
+        "AES-CBC": 36,
+        "AES-CTR": 35,
+        "AES-GCM": 32
+      },
+      {
+        "engine": "Core",
+        "round": 5,
+        "stream_ms": 32,
+        "jose_ms": 383,
+        "large_batch_ms": 124,
+        "elapsed_ms": 726,
+        "AES-CBC": 56,
+        "AES-CTR": 34,
+        "AES-GCM": 41
+      }
+    ],
+    "median": {
+      "Node": {
+        "stream_ms": 26,
+        "AES-CBC": 34,
+        "AES-CTR": 35,
+        "AES-GCM": 32,
+        "large_batch_ms": 46,
+        "jose_ms": 187,
+        "elapsed_ms": 404
+      },
+      "Core": {
+        "stream_ms": 32,
+        "AES-CBC": 56,
+        "AES-CTR": 47,
+        "AES-GCM": 48,
+        "large_batch_ms": 124,
+        "jose_ms": 369,
+        "elapsed_ms": 737
+      }
+    }
+  },
+  "large_stream": {
+    "source": "const core=typeof cavettoEmit==='function',modules=core?globalThis.__cavettoNodeModules:null,c=core?modules.crypto:require('node:crypto'),{Readable,Writable}=core?modules.stream:require('node:stream'),{pipeline}=core?modules['stream/promises']:require('node:stream/promises');\nif(core)cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));\nconst out=v=>core?cavettoEmit(JSON.stringify([['text',2,JSON.stringify(v)]])):console.log(JSON.stringify(v));\n(async()=>{\nconst n=64*1024*1024,chunk=Buffer.alloc(65536,0x2b),key=c.createSecretKey(Buffer.alloc(32,0x63)),iv=Buffer.alloc(16,0x9d),result={status:'PASS',input_bytes:n};\nfor(const mode of ['aes-256-cbc','aes-256-ctr']){\n const start=Date.now(),hash=c.createHash('sha256');let total=0,updates=0;\n await pipeline(Readable.from(Array.from({length:n/chunk.length},()=>chunk)),c.createCipheriv(mode,key,iv),new Writable({write(v,e,cb){hash.update(v);total+=v.length;updates++;cb()}}));\n result[mode]={ms:Date.now()-start,sha256:hash.digest('hex'),output:total,updates};\n}\nout(result);\n})().catch(e=>out({status:'FAIL',error:String(e)}));\n",
+    "node": {
+      "engine": "node",
+      "result": {
+        "status": "PASS",
+        "input_bytes": 67108864,
+        "aes-256-cbc": {
+          "ms": 398,
+          "sha256": "86968899418856cf9bea5e8f1b0dd6fe7a6cd8430bb7df03c41e549e110cd27a",
+          "output": 67108880,
+          "updates": 1025
+        },
+        "aes-256-ctr": {
+          "ms": 61,
+          "sha256": "49ca68ec7035c3f8f1693257cf83c4d82c86f4e4391d6bc36f0a6f5aa196cb47",
+          "output": 67108864,
+          "updates": 1024
+        }
+      },
+      "max_rss_kib": 110020,
+      "user_cpu_s": 0.25124399999999997,
+      "system_cpu_s": 0.38736499999999996
+    },
+    "core": {
+      "engine": "core",
+      "result": {
+        "aes-256-cbc": {
+          "ms": 354,
+          "output": 67108880,
+          "sha256": "86968899418856cf9bea5e8f1b0dd6fe7a6cd8430bb7df03c41e549e110cd27a",
+          "updates": 1025
+        },
+        "aes-256-ctr": {
+          "ms": 201,
+          "output": 67108864,
+          "sha256": "49ca68ec7035c3f8f1693257cf83c4d82c86f4e4391d6bc36f0a6f5aa196cb47",
+          "updates": 1024
+        },
+        "input_bytes": 67108864,
+        "status": "PASS"
+      },
+      "max_rss_kib": 129112,
+      "user_cpu_s": 0.390521,
+      "system_cpu_s": 0.26318199999999997,
+      "before_close": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 1,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 67108944,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 134217728,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 268435536,
+        "crypto_input_copied": 0,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 67108864,
+        "external_capacity": 33554432,
+        "external_freed": 512,
+        "external_peak": 33554432,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 1,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 3,
+        "write_copy": 0
+      },
+      "after_close": {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 0,
+        "bytes_written": 0,
+        "copied_reads": 67108944,
+        "crypto_cipher_buffered": 0,
+        "crypto_cipher_buffered_peak": 0,
+        "crypto_cipher_direct": 134217728,
+        "crypto_inplace_bytes": 0,
+        "crypto_input_borrowed": 268435536,
+        "crypto_input_copied": 0,
+        "crypto_key_imported": 32,
+        "crypto_pressure_gc": 0,
+        "event_overflow": false,
+        "events": 0,
+        "external_bytes": 67108864,
+        "external_capacity": 0,
+        "external_freed": 1024,
+        "external_peak": 33554432,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 1,
+        "peak_files": 0,
+        "peak_sockets": 0,
+        "permission_handles": 0,
+        "pump_calls": 0,
+        "pump_ns": 0,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 3,
+        "write_copy": 0
+      }
+    },
+    "scope": "64 MiB each CBC/CTR ordinary Transform pipeline plus SHA-256, constant repeated input chunk, one measurement per process. Peak RSS includes runtime startup and JS heap, not just cipher. Existing external-buffer cap can force explicit copied_reads, counted independently."
+  },
+  "direct_update": {
+    "source": "const core=typeof cavettoEmit==='function',c=core?globalThis.__cavettoNodeModules.crypto:require('node:crypto');\nconst input=Buffer.alloc(65536,0x2b),key=c.createSecretKey(Buffer.alloc(32,0x63)),iv=Buffer.alloc(16,0x9d),result=[];\nif(core)cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));\nfor(let i=0;i<3;i++)for(const mode of ['aes-256-cbc','aes-256-ctr']){\n const x=c.createCipheriv(mode,key,iv);let sum=0,bytes=0,t=Date.now();for(let j=0;j<1024;j++){const v=x.update(input);sum+=v[0];bytes+=v.length;}bytes+=x.final().length;result.push({mode,ms:Date.now()-t,bytes,sum})\n}\nconst r={status:'PASS',result};if(core)cavettoEmit(JSON.stringify([['text',2,JSON.stringify(r)]]));else console.log(JSON.stringify(r));\n",
+    "node": {
+      "runs": [
+        {
+          "mode": "aes-256-cbc",
+          "ms": 184,
+          "bytes": 67108880,
+          "sum": 131173
+        },
+        {
+          "mode": "aes-256-ctr",
+          "ms": 21,
+          "bytes": 67108864,
+          "sum": 130429
+        },
+        {
+          "mode": "aes-256-cbc",
+          "ms": 83,
+          "bytes": 67108880,
+          "sum": 131173
+        },
+        {
+          "mode": "aes-256-ctr",
+          "ms": 20,
+          "bytes": 67108864,
+          "sum": 130429
+        },
+        {
+          "mode": "aes-256-cbc",
+          "ms": 83,
+          "bytes": 67108880,
+          "sum": 131173
+        },
+        {
+          "mode": "aes-256-ctr",
+          "ms": 19,
+          "bytes": 67108864,
+          "sum": 130429
+        }
+      ],
+      "median": {
+        "aes-256-cbc": 83,
+        "aes-256-ctr": 20
+      }
+    },
+    "core": {
+      "runs": [
+        {
+          "bytes": 67108880,
+          "mode": "aes-256-cbc",
+          "ms": 116,
+          "sum": 131173
+        },
+        {
+          "bytes": 67108864,
+          "mode": "aes-256-ctr",
+          "ms": 50,
+          "sum": 130429
+        },
+        {
+          "bytes": 67108880,
+          "mode": "aes-256-cbc",
+          "ms": 98,
+          "sum": 131173
+        },
+        {
+          "bytes": 67108864,
+          "mode": "aes-256-ctr",
+          "ms": 24,
+          "sum": 130429
+        },
+        {
+          "bytes": 67108880,
+          "mode": "aes-256-cbc",
+          "ms": 96,
+          "sum": 131173
+        },
+        {
+          "bytes": 67108864,
+          "mode": "aes-256-ctr",
+          "ms": 24,
+          "sum": 130429
+        }
+      ],
+      "median": {
+        "aes-256-cbc": 98,
+        "aes-256-ctr": 24
+      }
+    },
+    "provider_only": [
+      {
+        "cbc_ms": 83.644,
+        "ctr_ms": 12.759
+      },
+      {
+        "cbc_ms": 84.457,
+        "ctr_ms": 12.376
+      },
+      {
+        "cbc_ms": 87.133,
+        "ctr_ms": 13.512
+      }
+    ],
+    "provider_median": {
+      "cbc_ms": 84.457,
+      "ctr_ms": 12.759
+    },
+    "scope": "64 MiB CBC/CTR direct updates without SHA or Transform pipeline, 3 runs each. Pure Rust uses same RustCrypto primitives with reused output buffer and black_box; direct Node/Core include API allocations and JS bridge. Not a fully isolated comparable provider benchmark."
+  },
+  "inventory": {
+    "scope": "Names/types only, not behavior; async_hooks.createHook remains explicitly unsupported.",
+    "modules": {
+      "crypto": {
+        "node": 77,
+        "core": 35,
+        "matching_names_types": 34,
+        "matched": [
+          "Cipheriv",
+          "Decipheriv",
+          "KeyObject",
+          "constants",
+          "createCipheriv",
+          "createDecipheriv",
+          "createHash",
+          "createHmac",
+          "createPrivateKey",
+          "createPublicKey",
+          "createSecretKey",
+          "createSign",
+          "createVerify",
+          "generateKeyPair",
+          "generateKeyPairSync",
+          "getCiphers",
+          "getCurves",
+          "getFips",
+          "getHashes",
+          "getRandomValues",
+          "hkdf",
+          "hkdfSync",
+          "pbkdf2",
+          "pbkdf2Sync",
+          "randomBytes",
+          "randomFill",
+          "randomFillSync",
+          "randomInt",
+          "randomUUID",
+          "sign",
+          "subtle",
+          "timingSafeEqual",
+          "verify",
+          "webcrypto"
+        ],
+        "missing_or_different": [
+          "Certificate",
+          "DiffieHellman",
+          "DiffieHellmanGroup",
+          "ECDH",
+          "Hash",
+          "Hmac",
+          "Sign",
+          "Verify",
+          "X509Certificate",
+          "argon2",
+          "argon2Sync",
+          "checkPrime",
+          "checkPrimeSync",
+          "createDiffieHellman",
+          "createDiffieHellmanGroup",
+          "createECDH",
+          "createMac",
+          "decapsulate",
+          "diffieHellman",
+          "encapsulate",
+          "fips",
+          "generateKey",
+          "generateKeySync",
+          "generatePrime",
+          "generatePrimeSync",
+          "getCipherInfo",
+          "getDiffieHellman",
+          "getMacs",
+          "hash",
+          "parsePKCS12",
+          "privateDecrypt",
+          "privateEncrypt",
+          "prng",
+          "pseudoRandomBytes",
+          "publicDecrypt",
+          "publicEncrypt",
+          "randomUUIDv7",
+          "rng",
+          "scrypt",
+          "scryptSync",
+          "secureHeapUsed",
+          "setEngine",
+          "setFips"
+        ]
+      },
+      "async_hooks": {
+        "node": 7,
+        "core": 3,
+        "matching_names_types": 3,
+        "matched": [
+          "AsyncLocalStorage",
+          "AsyncResource",
+          "createHook"
+        ],
+        "missing_or_different": [
+          "asyncWrapProviders",
+          "executionAsyncId",
+          "executionAsyncResource",
+          "triggerAsyncId"
+        ]
+      },
+      "webcrypto.subtle": {
+        "node": 17,
+        "core": 10,
+        "matching_names_types": 10,
+        "matched": [
+          "decrypt",
+          "deriveBits",
+          "deriveKey",
+          "digest",
+          "encrypt",
+          "exportKey",
+          "generateKey",
+          "importKey",
+          "sign",
+          "verify"
+        ],
+        "missing_or_different": [
+          "decapsulateBits",
+          "decapsulateKey",
+          "encapsulateBits",
+          "encapsulateKey",
+          "getPublicKey",
+          "unwrapKey",
+          "wrapKey"
+        ]
+      },
+      "AsyncLocalStorage.prototype": {
+        "node": 7,
+        "core": 6,
+        "matching_names_types": 6,
+        "matched": [
+          "disable",
+          "enterWith",
+          "exit",
+          "getStore",
+          "run",
+          "withScope"
+        ],
+        "missing_or_different": [
+          "name"
+        ]
+      },
+      "AsyncResource.prototype": {
+        "node": 5,
+        "core": 4,
+        "matching_names_types": 4,
+        "matched": [
+          "asyncId",
+          "bind",
+          "emitDestroy",
+          "runInAsyncScope"
+        ],
+        "missing_or_different": [
+          "triggerAsyncId"
+        ]
+      }
+    }
+  },
+  "initial_official_diagnostics": [
+    {
+      "name": "test-crypto-cipherbase-options-fast-path.js",
+      "node": "PASS",
+      "core": "FAIL",
+      "detail": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ [ 'authTagLength', 'authTagLength' ]\n- [ 'authTagLength', 'ctsMode', 'xtsStandard' ]"
+    },
+    {
+      "name": "test-crypto-cipheriv-decipheriv.js",
+      "node": "PASS",
+      "core": "FAIL",
+      "detail": "TypeError: class constructors must be invoked with 'new'"
+    },
+    {
+      "name": "test-crypto-cipheriv-xts.js",
+      "node": "PASS",
+      "core": "HARNESS_UNSUPPORTED",
+      "detail": "Error: official harness helper not implemented: printSkipMessage"
+    },
+    {
+      "name": "test-crypto-gcm-explicit-short-tag.js",
+      "node": "PASS",
+      "core": "HARNESS_UNSUPPORTED",
+      "detail": "Error: official harness helper not implemented: expectWarning"
+    },
+    {
+      "name": "test-crypto-gcm-implicit-short-tag.js",
+      "node": "PASS",
+      "core": "HARNESS_UNSUPPORTED",
+      "detail": "Error: official harness helper not implemented: expectWarning"
+    },
+    {
+      "name": "test-crypto-getcipherinfo.js",
+      "node": "PASS",
+      "core": "FAIL",
+      "detail": "TypeError: getCipherInfo is not a function"
+    },
+    {
+      "name": "test-crypto-padding-aes256.js",
+      "node": "PASS",
+      "core": "SKIP",
+      "detail": "engine=JavaScript-C153.9.0\nresult={\"reason\":\"Error: aes256 cipher is not available\",\"status\":\"PASS\",\"verdict\":\"SKIP\"}\ndrain_ms=20.317 before_close={\"accepted_sockets\":0,\"active_crypto_keys\":0,\"active_crypto_states\":0,\"active_files\":0,\"active_http_requests\":0,\"active_listeners\":0,\"active_sockets\":0,\"active_tasks\":0,\"active_timers\":0,\"bytes_read\":0,\"bytes_written\":0,\"copied_reads\":0,\"crypto_cipher_buffered\":0,\"crypto_cipher_buffered_peak\":0,\"crypto_cipher_direct\":0,\"crypto_inplace_bytes\":0,\"crypto_input_borrowed\":0,\"crypto_input_copied\":0,\"crypto_key_imported\":0,\"crypto_pressure_gc\":0,\"event_overflow\":false,\"events\":0,\"external_bytes\":0,\"external_capacity\":0,\"external_freed\":0,\"external_peak\":0,\"file_input_copied\":2626,\"file_read_bytes\":0,\"file_written_bytes\":2626,\"peak_crypto_keys\":0,\"peak_"
+    },
+    {
+      "name": "test-crypto-padding.js",
+      "node": "PASS",
+      "core": "FAIL",
+      "detail": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ { message: 'ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH: incomplete block',\n+   code: 'ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH' }\n- { message: /data[\\s_]not[\\s_]multiple[\\s_]of[\\s_]block[\\s_]length/i,\n-   code: /ERR_OSSL(_EVP)?_DATA_NOT_MULTIPLE_OF_BLOCK_LENGTH/,\n-   reason: /data[\\s_]not[\\s_]multiple[\\s_]of[\\s_]block[\\s_]length/i }"
+    },
+    {
+      "name": "test-crypto-webcrypto-aes-decrypt-tag-too-small.js",
+      "node": "PASS",
+      "core": "PASS",
+      "detail": "engine=JavaScript-C153.9.0\nresult={\"must_calls\":1,\"status\":\"PASS\",\"verdict\":\"PASS\"}\ndrain_ms=20.296 before_close={\"accepted_sockets\":0,\"active_crypto_keys\":1,\"active_crypto_states\":0,\"active_files\":0,\"active_http_requests\":0,\"active_listeners\":0,\"active_sockets\":0,\"active_tasks\":0,\"active_timers\":0,\"bytes_read\":0,\"bytes_written\":0,\"copied_reads\":0,\"crypto_cipher_buffered\":0,\"crypto_cipher_buffered_peak\":0,\"crypto_cipher_direct\":0,\"crypto_inplace_bytes\":0,\"crypto_input_borrowed\":32,\"crypto_input_copied\":12,\"crypto_key_imported\":32,\"crypto_pressure_gc\":0,\"event_overflow\":false,\"events\":0,\"external_bytes\":0,\"external_capacity\":0,\"external_freed\":0,\"external_peak\":0,\"file_input_copied\":534,\"file_read_bytes\":0,\"file_written_bytes\":534,\"peak_crypto_keys\":1,\"peak_files\":0,\"peak_sockets\":0,\"permis"
+    },
+    {
+      "name": "test-webcrypto-aes-gcm-iv-length.js",
+      "node": "PASS",
+      "core": "FAIL",
+      "detail": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+    },
+    {
+      "name": "test-webcrypto-encrypt-decrypt-aes.js",
+      "node": "PASS",
+      "core": "FAIL",
+      "detail": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+    },
+    {
+      "name": "test-webcrypto-encrypt-decrypt-chacha20-poly1305.js",
+      "node": "PASS",
+      "core": "FAIL",
+      "detail": "engine=JavaScript-C153.9.0\n\nError: \"unhandled Promise rejection\"\n"
+    }
+  ]
+}

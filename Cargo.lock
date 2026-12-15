@@ -1232,7 +1232,9 @@ dependencies = [
 name = "cavetto-spidermonkey"
 version = "0.1.0"
 dependencies = [
+ "cavetto-capability-gateway",
  "cavetto-core",
+ "cavetto-evidence-store",
  "cavetto-scene-mutation",
  "mozjs",
  "serde",

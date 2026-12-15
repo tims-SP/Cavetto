@@ -1,0 +1,2138 @@
+{
+  "scope": "Local Linux actual headless Core. First candidate 325e090 had a Windows MSVC crash and PostgreSQL 1000-client key-quota failure; later revision uses upstream dequeue out-handle glue and pressure GC. Six-target rerun required.",
+  "source_node": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+  "node_version": "v24.24.0",
+  "crypto_npm": [
+    {
+      "asyncPbkdf2": true,
+      "authenticatedEncryption": true,
+      "cryptoJobs": 1000,
+      "large": "299285fc41a44cdb038b9fdaf494c76ca9d0c866672b2b266c1a0c17dda60a05",
+      "nonExtractable": true,
+      "packages": [
+        "jsonwebtoken HS256",
+        "jose HS384",
+        "jose A256GCM"
+      ],
+      "status": "PASS"
+    },
+    {
+      "concurrentContexts": 1000,
+      "disable": true,
+      "package": "@opentelemetry/context-async-hooks",
+      "pending": true,
+      "settled": true,
+      "status": "PASS",
+      "thenable": true,
+      "timers": true,
+      "wasm": true
+    }
+  ],
+  "crypto_metrics": [
+    {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 1504,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 0,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 0,
+      "crypto_input_borrowed": 4339431,
+      "crypto_input_copied": 12734,
+      "crypto_pressure_gc": 1,
+      "event_overflow": false,
+      "events": 3,
+      "external_bytes": 32766,
+      "external_capacity": 32133,
+      "external_freed": 15,
+      "external_peak": 32798,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 3009,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 15,
+      "pump_ns": 219135113,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 15,
+      "write_copy": 0
+    },
+    {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 0,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 0,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 0,
+      "crypto_input_borrowed": 0,
+      "crypto_input_copied": 0,
+      "crypto_pressure_gc": 0,
+      "event_overflow": false,
+      "events": 16,
+      "external_bytes": 0,
+      "external_capacity": 0,
+      "external_freed": 0,
+      "external_peak": 0,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 0,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 2,
+      "pump_ns": 1959854,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 3,
+      "write_copy": 0
+    }
+  ],
+  "crypto_forced_gc": [
+    {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 0,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 0,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 0,
+      "crypto_input_borrowed": 4339431,
+      "crypto_input_copied": 12734,
+      "crypto_pressure_gc": 1,
+      "event_overflow": false,
+      "events": 3,
+      "external_bytes": 32766,
+      "external_capacity": 0,
+      "external_freed": 1019,
+      "external_peak": 32798,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 3009,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 15,
+      "pump_ns": 219135113,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 15,
+      "write_copy": 0
+    }
+  ],
+  "crypto_closed": [
+    {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 0,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 0,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 0,
+      "crypto_input_borrowed": 4339431,
+      "crypto_input_copied": 12734,
+      "crypto_pressure_gc": 1,
+      "event_overflow": false,
+      "events": 3,
+      "external_bytes": 32766,
+      "external_capacity": 0,
+      "external_freed": 1019,
+      "external_peak": 32798,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 3009,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 15,
+      "pump_ns": 219135113,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 15,
+      "write_copy": 0
+    },
+    {
+      "accepted_sockets": 0,
+      "active_crypto_keys": 0,
+      "active_crypto_states": 0,
+      "active_files": 0,
+      "active_http_requests": 0,
+      "active_listeners": 0,
+      "active_sockets": 0,
+      "active_tasks": 0,
+      "active_timers": 0,
+      "bytes_read": 0,
+      "bytes_written": 0,
+      "copied_reads": 0,
+      "crypto_input_borrowed": 0,
+      "crypto_input_copied": 0,
+      "crypto_pressure_gc": 0,
+      "event_overflow": false,
+      "events": 16,
+      "external_bytes": 0,
+      "external_capacity": 0,
+      "external_freed": 0,
+      "external_peak": 0,
+      "file_input_copied": 0,
+      "file_read_bytes": 0,
+      "file_written_bytes": 0,
+      "peak_crypto_keys": 0,
+      "peak_files": 0,
+      "peak_sockets": 0,
+      "permission_handles": 0,
+      "pump_calls": 2,
+      "pump_ns": 1959854,
+      "queued_bytes": 0,
+      "tls_handshake_max_ns": 0,
+      "tls_handshake_ns": 0,
+      "tls_handshakes": 0,
+      "waits": 3,
+      "write_copy": 0
+    }
+  ],
+  "postgres_1000_fixed": {
+    "results": [
+      {
+        "connect_ms": 1839.45602,
+        "connections": 1000,
+        "driver": "pg",
+        "errors": 0,
+        "query_ms": 85.54775500000005,
+        "status": "PASS"
+      },
+      {
+        "connect_ms": 1337.942041,
+        "connections": 1000,
+        "driver": "pg",
+        "errors": 2000,
+        "query_ms": 86.6235230000002,
+        "rejected": 1000,
+        "status": "PASS"
+      }
+    ],
+    "before_revoke": [
+      {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 1203,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 1000,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 699000,
+        "bytes_written": 279000,
+        "copied_reads": 0,
+        "crypto_input_borrowed": 163000,
+        "crypto_input_copied": 559000,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 13001,
+        "external_bytes": 891000,
+        "external_capacity": 1985088,
+        "external_freed": 5882,
+        "external_peak": 6712224,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2494,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 1000,
+        "pump_calls": 134,
+        "pump_ns": 1287284937,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 137,
+        "write_copy": 279000
+      }
+    ],
+    "after_close": [
+      {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 699000,
+        "bytes_written": 259000,
+        "copied_reads": 0,
+        "crypto_input_borrowed": 163000,
+        "crypto_input_copied": 559000,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 15000,
+        "external_bytes": 891000,
+        "external_capacity": 0,
+        "external_freed": 11000,
+        "external_peak": 4212864,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2364,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 206,
+        "pump_ns": 1833438532,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 208,
+        "write_copy": 259000
+      },
+      {
+        "accepted_sockets": 0,
+        "active_crypto_keys": 0,
+        "active_crypto_states": 0,
+        "active_files": 0,
+        "active_http_requests": 0,
+        "active_listeners": 0,
+        "active_sockets": 0,
+        "active_tasks": 0,
+        "active_timers": 0,
+        "bytes_read": 699000,
+        "bytes_written": 279000,
+        "copied_reads": 0,
+        "crypto_input_borrowed": 163000,
+        "crypto_input_copied": 559000,
+        "crypto_pressure_gc": 2,
+        "event_overflow": false,
+        "events": 14001,
+        "external_bytes": 891000,
+        "external_capacity": 0,
+        "external_freed": 11000,
+        "external_peak": 6712224,
+        "file_input_copied": 0,
+        "file_read_bytes": 0,
+        "file_written_bytes": 0,
+        "peak_crypto_keys": 2494,
+        "peak_files": 0,
+        "peak_sockets": 1000,
+        "permission_handles": 0,
+        "pump_calls": 135,
+        "pump_ns": 1348302366,
+        "queued_bytes": 0,
+        "tls_handshake_max_ns": 0,
+        "tls_handshake_ns": 0,
+        "tls_handshakes": 0,
+        "waits": 140,
+        "write_copy": 279000
+      }
+    ]
+  },
+  "http_context_verified": {
+    "count": 1000,
+    "tls_key": "rsa",
+    "node": "v24.24.0",
+    "results": [
+      {
+        "protocol": "http",
+        "framework": "express",
+        "engine": "node",
+        "status": "PASS",
+        "client": {
+          "framework": "express",
+          "rounds": [
+            {
+              "count": 1000,
+              "ms": 529.814531,
+              "qps": 1887.452950964835,
+              "p50": 453.853379,
+              "p99": 483.67797200000007,
+              "freeSockets": 1000
+            },
+            {
+              "count": 1000,
+              "ms": 102.95867900000007,
+              "qps": 9712.63432779668,
+              "p50": 65.01615500000003,
+              "p99": 78.32455500000003,
+              "freeSockets": 1000
+            }
+          ],
+          "echo": 65536,
+          "revoked": false
+        },
+        "kernel_listen_delta": {
+          "ListenOverflows": 0,
+          "ListenDrops": 0,
+          "TCPReqQFullDrop": 0
+        }
+      },
+      {
+        "protocol": "http",
+        "framework": "express",
+        "engine": "core",
+        "status": "PASS",
+        "client": {
+          "framework": "express",
+          "rounds": [
+            {
+              "count": 1000,
+              "ms": 375.22941099999997,
+              "qps": 2665.0362969548783,
+              "p50": 286.358448,
+              "p99": 320.25219100000004,
+              "freeSockets": 1000
+            },
+            {
+              "count": 1000,
+              "ms": 154.70345399999997,
+              "qps": 6463.979789358809,
+              "p50": 117.23445900000002,
+              "p99": 133.91032199999995,
+              "freeSockets": 1000
+            }
+          ],
+          "echo": 65536,
+          "revoked": true
+        },
+        "core": {
+          "after": {
+            "accepted_sockets": 1000,
+            "active_crypto_keys": 0,
+            "active_crypto_states": 0,
+            "active_files": 0,
+            "active_http_requests": 0,
+            "active_listeners": 0,
+            "active_sockets": 0,
+            "active_tasks": 0,
+            "active_timers": 0,
+            "bytes_read": 65536,
+            "bytes_written": 161371,
+            "copied_reads": 0,
+            "crypto_input_borrowed": 161367,
+            "crypto_input_copied": 0,
+            "event_overflow": false,
+            "events": 8011,
+            "external_bytes": 105576,
+            "external_capacity": 137812,
+            "external_freed": 0,
+            "external_peak": 137812,
+            "file_input_copied": 0,
+            "file_read_bytes": 0,
+            "file_written_bytes": 0,
+            "peak_files": 0,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "pump_calls": 25,
+            "pump_ns": 338884155,
+            "queued_bytes": 0,
+            "tls_handshake_max_ns": 0,
+            "tls_handshake_ns": 0,
+            "tls_handshakes": 0,
+            "waits": 48,
+            "write_copy": 161371
+          },
+          "before": {
+            "accepted_sockets": 1000,
+            "active_crypto_keys": 0,
+            "active_crypto_states": 0,
+            "active_files": 0,
+            "active_http_requests": 1,
+            "active_listeners": 1,
+            "active_sockets": 1000,
+            "active_tasks": 0,
+            "active_timers": 0,
+            "bytes_read": 65536,
+            "bytes_written": 161371,
+            "copied_reads": 0,
+            "crypto_input_borrowed": 161367,
+            "crypto_input_copied": 0,
+            "event_overflow": false,
+            "events": 8009,
+            "external_bytes": 105576,
+            "external_capacity": 137812,
+            "external_freed": 0,
+            "external_peak": 137812,
+            "file_input_copied": 0,
+            "file_read_bytes": 0,
+            "file_written_bytes": 0,
+            "peak_files": 0,
+            "peak_sockets": 1000,
+            "permission_handles": 1,
+            "pump_calls": 24,
+            "pump_ns": 338443754,
+            "queued_bytes": 0,
+            "tls_handshake_max_ns": 0,
+            "tls_handshake_ns": 0,
+            "tls_handshakes": 0,
+            "waits": 38,
+            "write_copy": 161371
+          },
+          "native": {
+            "accepted_sockets": 1000,
+            "active_crypto_keys": 0,
+            "active_crypto_states": 0,
+            "active_files": 0,
+            "active_http_requests": 0,
+            "active_listeners": 0,
+            "active_sockets": 0,
+            "active_tasks": 0,
+            "active_timers": 0,
+            "bytes_read": 65536,
+            "bytes_written": 161371,
+            "copied_reads": 0,
+            "crypto_input_borrowed": 161367,
+            "crypto_input_copied": 0,
+            "event_overflow": false,
+            "events": 8011,
+            "external_bytes": 105576,
+            "external_capacity": 137812,
+            "external_freed": 0,
+            "external_peak": 137812,
+            "file_input_copied": 0,
+            "file_read_bytes": 0,
+            "file_written_bytes": 0,
+            "peak_files": 0,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "pump_calls": 24,
+            "pump_ns": 338443754,
+            "queued_bytes": 0,
+            "tls_handshake_max_ns": 0,
+            "tls_handshake_ns": 0,
+            "tls_handshakes": 0,
+            "waits": 38,
+            "write_copy": 161371
+          },
+          "post_close": {
+            "accepted_sockets": 1000,
+            "active_crypto_keys": 0,
+            "active_crypto_states": 0,
+            "active_files": 0,
+            "active_http_requests": 0,
+            "active_listeners": 0,
+            "active_sockets": 0,
+            "active_tasks": 0,
+            "active_timers": 0,
+            "bytes_read": 65536,
+            "bytes_written": 161371,
+            "copied_reads": 0,
+            "crypto_input_borrowed": 161367,
+            "crypto_input_copied": 0,
+            "event_overflow": false,
+            "events": 8011,
+            "external_bytes": 105576,
+            "external_capacity": 0,
+            "external_freed": 2003,
+            "external_peak": 137812,
+            "file_input_copied": 0,
+            "file_read_bytes": 0,
+            "file_written_bytes": 0,
+            "peak_files": 0,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "pump_calls": 25,
+            "pump_ns": 338884155,
+            "queued_bytes": 0,
+            "tls_handshake_max_ns": 0,
+            "tls_handshake_ns": 0,
+            "tls_handshakes": 0,
+            "waits": 48,
+            "write_copy": 161371
+          },
+          "revoke_ms": 8.163564,
+          "status": "REVOKED"
+        },
+        "kernel_listen_delta": {
+          "ListenOverflows": 0,
+          "ListenDrops": 0,
+          "TCPReqQFullDrop": 0
+        }
+      }
+    ]
+  },
+  "tls_provider_preliminary_same_source_pair": {
+    "ring": {
+      "count": 1000,
+      "tls_key": "rsa",
+      "node": "v24.24.0",
+      "results": [
+        {
+          "protocol": "https",
+          "framework": "express",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "express",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1207.999799,
+                "qps": 827.8147072771161,
+                "p50": 858.9654859999999,
+                "p99": 1050.36924,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 136.01271300000008,
+                "qps": 7352.253902912733,
+                "p50": 66.81961000000001,
+                "p99": 110.13048299999991,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": false
+          },
+          "kernel_listen_delta": {
+            "ListenOverflows": 0,
+            "ListenDrops": 0,
+            "TCPReqQFullDrop": 0
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "express",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "express",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 4613.791155999999,
+                "qps": 216.7414965672105,
+                "p50": 4221.189348,
+                "p99": 4354.03921,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 244.58557799999926,
+                "qps": 4088.548507958237,
+                "p50": 147.69816600000013,
+                "p99": 188.4571960000003,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": true
+          },
+          "core": {
+            "after": {
+              "accepted_sockets": 1001,
+              "active_crypto_states": 0,
+              "active_files": 0,
+              "active_http_requests": 0,
+              "active_listeners": 0,
+              "active_sockets": 0,
+              "active_tasks": 0,
+              "active_timers": 0,
+              "bytes_read": 65536,
+              "bytes_written": 131356,
+              "copied_reads": 0,
+              "crypto_input_borrowed": 131352,
+              "crypto_input_copied": 0,
+              "event_overflow": false,
+              "events": 6010,
+              "external_bytes": 105576,
+              "external_capacity": 137812,
+              "external_freed": 0,
+              "external_peak": 137812,
+              "file_input_copied": 0,
+              "file_read_bytes": 0,
+              "file_written_bytes": 0,
+              "peak_files": 0,
+              "peak_sockets": 1000,
+              "permission_handles": 0,
+              "pump_calls": 1232,
+              "pump_ns": 1512444397,
+              "queued_bytes": 0,
+              "tls_handshake_max_ns": 4024323085,
+              "tls_handshake_ns": 2770916063128,
+              "tls_handshakes": 1000,
+              "waits": 1359,
+              "write_copy": 131356
+            },
+            "before": {
+              "accepted_sockets": 1001,
+              "active_crypto_states": 0,
+              "active_files": 0,
+              "active_http_requests": 1,
+              "active_listeners": 1,
+              "active_sockets": 1000,
+              "active_tasks": 0,
+              "active_timers": 0,
+              "bytes_read": 65536,
+              "bytes_written": 131356,
+              "copied_reads": 0,
+              "crypto_input_borrowed": 131352,
+              "crypto_input_copied": 0,
+              "event_overflow": false,
+              "events": 6008,
+              "external_bytes": 105576,
+              "external_capacity": 137812,
+              "external_freed": 0,
+              "external_peak": 137812,
+              "file_input_copied": 0,
+              "file_read_bytes": 0,
+              "file_written_bytes": 0,
+              "peak_files": 0,
+              "peak_sockets": 1000,
+              "permission_handles": 1,
+              "pump_calls": 1231,
+              "pump_ns": 1512027090,
+              "queued_bytes": 0,
+              "tls_handshake_max_ns": 4024323085,
+              "tls_handshake_ns": 2770916063128,
+              "tls_handshakes": 1000,
+              "waits": 1349,
+              "write_copy": 131356
+            },
+            "native": {
+              "accepted_sockets": 1001,
+              "active_crypto_states": 0,
+              "active_files": 0,
+              "active_http_requests": 0,
+              "active_listeners": 0,
+              "active_sockets": 0,
+              "active_tasks": 0,
+              "active_timers": 0,
+              "bytes_read": 65536,
+              "bytes_written": 131356,
+              "copied_reads": 0,
+              "crypto_input_borrowed": 131352,
+              "crypto_input_copied": 0,
+              "event_overflow": false,
+              "events": 6010,
+              "external_bytes": 105576,
+              "external_capacity": 137812,
+              "external_freed": 0,
+              "external_peak": 137812,
+              "file_input_copied": 0,
+              "file_read_bytes": 0,
+              "file_written_bytes": 0,
+              "peak_files": 0,
+              "peak_sockets": 1000,
+              "permission_handles": 0,
+              "pump_calls": 1231,
+              "pump_ns": 1512027090,
+              "queued_bytes": 0,
+              "tls_handshake_max_ns": 4024323085,
+              "tls_handshake_ns": 2770916063128,
+              "tls_handshakes": 1000,
+              "waits": 1349,
+              "write_copy": 131356
+            },
+            "post_close": {
+              "accepted_sockets": 1001,
+              "active_crypto_states": 0,
+              "active_files": 0,
+              "active_http_requests": 0,
+              "active_listeners": 0,
+              "active_sockets": 0,
+              "active_tasks": 0,
+              "active_timers": 0,
+              "bytes_read": 65536,
+              "bytes_written": 131356,
+              "copied_reads": 0,
+              "crypto_input_borrowed": 131352,
+              "crypto_input_copied": 0,
+              "event_overflow": false,
+              "events": 6010,
+              "external_bytes": 105576,
+              "external_capacity": 0,
+              "external_freed": 2003,
+              "external_peak": 137812,
+              "file_input_copied": 0,
+              "file_read_bytes": 0,
+              "file_written_bytes": 0,
+              "peak_files": 0,
+              "peak_sockets": 1000,
+              "permission_handles": 0,
+              "pump_calls": 1232,
+              "pump_ns": 1512444397,
+              "queued_bytes": 0,
+              "tls_handshake_max_ns": 4024323085,
+              "tls_handshake_ns": 2770916063128,
+              "tls_handshakes": 1000,
+              "waits": 1359,
+              "write_copy": 131356
+            },
+            "revoke_ms": 13.26029,
+            "status": "REVOKED"
+          },
+          "kernel_listen_delta": {
+            "ListenOverflows": 0,
+            "ListenDrops": 0,
+            "TCPReqQFullDrop": 0
+          }
+        }
+      ]
+    },
+    "aws_lc": {
+      "count": 1000,
+      "tls_key": "rsa",
+      "node": "v24.24.0",
+      "results": [
+        {
+          "protocol": "https",
+          "framework": "express",
+          "engine": "node",
+          "status": "PASS",
+          "client": {
+            "framework": "express",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1299.176544,
+                "qps": 769.7183301363544,
+                "p50": 1011.0035210000001,
+                "p99": 1197.5242719999999,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 147.89151100000004,
+                "qps": 6761.713321057351,
+                "p50": 91.7692689999999,
+                "p99": 117.60407600000008,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": false
+          },
+          "kernel_listen_delta": {
+            "ListenOverflows": 0,
+            "ListenDrops": 0,
+            "TCPReqQFullDrop": 0
+          }
+        },
+        {
+          "protocol": "https",
+          "framework": "express",
+          "engine": "core",
+          "status": "PASS",
+          "client": {
+            "framework": "express",
+            "rounds": [
+              {
+                "count": 1000,
+                "ms": 1628.915837,
+                "qps": 613.9052597350369,
+                "p50": 1247.523197,
+                "p99": 1414.994874,
+                "freeSockets": 1000
+              },
+              {
+                "count": 1000,
+                "ms": 153.29820300000006,
+                "qps": 6523.233674174247,
+                "p50": 88.43902400000002,
+                "p99": 125.91868799999997,
+                "freeSockets": 1000
+              }
+            ],
+            "echo": 65536,
+            "revoked": true
+          },
+          "core": {
+            "after": {
+              "accepted_sockets": 1001,
+              "active_crypto_states": 0,
+              "active_files": 0,
+              "active_http_requests": 0,
+              "active_listeners": 0,
+              "active_sockets": 0,
+              "active_tasks": 0,
+              "active_timers": 0,
+              "bytes_read": 65536,
+              "bytes_written": 131356,
+              "copied_reads": 0,
+              "crypto_input_borrowed": 131352,
+              "crypto_input_copied": 0,
+              "event_overflow": false,
+              "events": 6010,
+              "external_bytes": 105576,
+              "external_capacity": 137812,
+              "external_freed": 0,
+              "external_peak": 137812,
+              "file_input_copied": 0,
+              "file_read_bytes": 0,
+              "file_written_bytes": 0,
+              "peak_files": 0,
+              "peak_sockets": 1000,
+              "permission_handles": 0,
+              "pump_calls": 1211,
+              "pump_ns": 565988441,
+              "queued_bytes": 0,
+              "tls_handshake_max_ns": 1055168538,
+              "tls_handshake_ns": 643821849747,
+              "tls_handshakes": 1000,
+              "waits": 1277,
+              "write_copy": 131356
+            },
+            "before": {
+              "accepted_sockets": 1001,
+              "active_crypto_states": 0,
+              "active_files": 0,
+              "active_http_requests": 1,
+              "active_listeners": 1,
+              "active_sockets": 1000,
+              "active_tasks": 0,
+              "active_timers": 0,
+              "bytes_read": 65536,
+              "bytes_written": 131356,
+              "copied_reads": 0,
+              "crypto_input_borrowed": 131352,
+              "crypto_input_copied": 0,
+              "event_overflow": false,
+              "events": 6008,
+              "external_bytes": 105576,
+              "external_capacity": 137812,
+              "external_freed": 0,
+              "external_peak": 137812,
+              "file_input_copied": 0,
+              "file_read_bytes": 0,
+              "file_written_bytes": 0,
+              "peak_files": 0,
+              "peak_sockets": 1000,
+              "permission_handles": 1,
+              "pump_calls": 1210,
+              "pump_ns": 565586306,
+              "queued_bytes": 0,
+              "tls_handshake_max_ns": 1055168538,
+              "tls_handshake_ns": 643821849747,
+              "tls_handshakes": 1000,
+              "waits": 1267,
+              "write_copy": 131356
+            },
+            "native": {
+              "accepted_sockets": 1001,
+              "active_crypto_states": 0,
+              "active_files": 0,
+              "active_http_requests": 0,
+              "active_listeners": 0,
+              "active_sockets": 0,
+              "active_tasks": 0,
+              "active_timers": 0,
+              "bytes_read": 65536,
+              "bytes_written": 131356,
+              "copied_reads": 0,
+              "crypto_input_borrowed": 131352,
+              "crypto_input_copied": 0,
+              "event_overflow": false,
+              "events": 6010,
+              "external_bytes": 105576,
+              "external_capacity": 137812,
+              "external_freed": 0,
+              "external_peak": 137812,
+              "file_input_copied": 0,
+              "file_read_bytes": 0,
+              "file_written_bytes": 0,
+              "peak_files": 0,
+              "peak_sockets": 1000,
+              "permission_handles": 0,
+              "pump_calls": 1210,
+              "pump_ns": 565586306,
+              "queued_bytes": 0,
+              "tls_handshake_max_ns": 1055168538,
+              "tls_handshake_ns": 643821849747,
+              "tls_handshakes": 1000,
+              "waits": 1267,
+              "write_copy": 131356
+            },
+            "post_close": {
+              "accepted_sockets": 1001,
+              "active_crypto_states": 0,
+              "active_files": 0,
+              "active_http_requests": 0,
+              "active_listeners": 0,
+              "active_sockets": 0,
+              "active_tasks": 0,
+              "active_timers": 0,
+              "bytes_read": 65536,
+              "bytes_written": 131356,
+              "copied_reads": 0,
+              "crypto_input_borrowed": 131352,
+              "crypto_input_copied": 0,
+              "event_overflow": false,
+              "events": 6010,
+              "external_bytes": 105576,
+              "external_capacity": 0,
+              "external_freed": 2003,
+              "external_peak": 137812,
+              "file_input_copied": 0,
+              "file_read_bytes": 0,
+              "file_written_bytes": 0,
+              "peak_files": 0,
+              "peak_sockets": 1000,
+              "permission_handles": 0,
+              "pump_calls": 1211,
+              "pump_ns": 565988441,
+              "queued_bytes": 0,
+              "tls_handshake_max_ns": 1055168538,
+              "tls_handshake_ns": 643821849747,
+              "tls_handshakes": 1000,
+              "waits": 1277,
+              "write_copy": 131356
+            },
+            "revoke_ms": 10.186835,
+            "status": "REVOKED"
+          },
+          "kernel_listen_delta": {
+            "ListenOverflows": 0,
+            "ListenDrops": 0,
+            "TCPReqQFullDrop": 0
+          }
+        }
+      ]
+    }
+  },
+  "official_local_pre_pressure_followup": {
+    "summary": {
+      "dns": {
+        "sample": 10,
+        "nodePass": 10,
+        "corePass": 1,
+        "pairedPass": 1
+      },
+      "fs": {
+        "sample": 14,
+        "nodePass": 13,
+        "corePass": 4,
+        "pairedPass": 4
+      },
+      "http": {
+        "sample": 12,
+        "nodePass": 12,
+        "corePass": 2,
+        "pairedPass": 2
+      },
+      "https": {
+        "sample": 9,
+        "nodePass": 7,
+        "corePass": 0,
+        "pairedPass": 0
+      },
+      "zlib": {
+        "sample": 11,
+        "nodePass": 11,
+        "corePass": 5,
+        "pairedPass": 5
+      }
+    },
+    "extended_summary": {
+      "fs": {
+        "sample": 15,
+        "nodePass": 15,
+        "corePass": 7,
+        "pairedPass": 7
+      },
+      "zlib": {
+        "sample": 1,
+        "nodePass": 1,
+        "corePass": 0,
+        "pairedPass": 0
+      }
+    },
+    "r5_summary": {
+      "http": {
+        "sample": 6,
+        "nodePass": 6,
+        "corePass": 1,
+        "pairedPass": 1
+      },
+      "https": {
+        "sample": 2,
+        "nodePass": 2,
+        "corePass": 0,
+        "pairedPass": 0
+      }
+    },
+    "r6_summary": {
+      "async-local-storage": {
+        "sample": 12,
+        "nodePass": 12,
+        "corePass": 7,
+        "pairedPass": 7
+      },
+      "crypto": {
+        "sample": 10,
+        "nodePass": 9,
+        "corePass": 2,
+        "pairedPass": 2
+      }
+    },
+    "results": [
+      {
+        "name": "test-async-local-storage-bind.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 2,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-async-local-storage-contexts.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-async-local-storage-deep-stack.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-async-local-storage-enter-with.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-async-local-storage-exit-does-not-leak.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-async-local-storage-http-agent.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-async-local-storage-http-multiclients.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/countdown",
+          "stack": "common:../common/countdown@node-async-probe:148:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-async-local-storage-http-multiclients.js@node-async-probe:171:23\n__require@node-async-probe:4:52\n@node-async-probe:220:5\n@node-async-probe:225:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-async-local-storage-http-parser-leak.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-async-local-storage-isolation.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 4,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-async-local-storage-run-scope.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-async-local-storage-snapshot.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 2,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-async-local-storage-weak-asyncwrap-leak.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-crypto-hash-stream-error.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-crypto-hash-stream-pipe.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/crypto",
+          "stack": "common:../common/crypto@node-async-probe:148:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-crypto-hash-stream-pipe.js@node-async-probe:171:29\n__require@node-async-probe:4:52\n@node-async-probe:192:5\n@node-async-probe:197:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-crypto-hash.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/crypto",
+          "stack": "common:../common/crypto@node-async-probe:148:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-crypto-hash.js@node-async-probe:172:29\n__require@node-async-probe:4:52\n@node-async-probe:432:5\n@node-async-probe:437:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-crypto-hkdf.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/crypto",
+          "stack": "common:../common/crypto@node-async-probe:162:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-crypto-hkdf.js@node-async-probe:181:41\n__require@node-async-probe:4:52\n@node-async-probe:442:5\n@node-async-probe:447:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-crypto-hmac.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/crypto",
+          "stack": "common:../common/crypto@node-async-probe:155:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-crypto-hmac.js@node-async-probe:169:25\n__require@node-async-probe:4:52\n@node-async-probe:585:5\n@node-async-probe:590:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-crypto-pbkdf2.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/crypto",
+          "stack": "common:../common/crypto@node-async-probe:155:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-crypto-pbkdf2.js@node-async-probe:171:11\n__require@node-async-probe:4:52\n@node-async-probe:618:5\n@node-async-probe:623:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-crypto-random.js",
+        "cohort": "r6",
+        "node": "REFERENCE_FLAG_UNSUPPORTED",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: official harness helper not implemented: expectWarning",
+          "stack": "unsupported@node-async-probe:42:29\nget@node-async-probe:90:16\n../../../node-upstream/test/parallel/test-crypto-random.js@node-async-probe:171:7\n__require@node-async-probe:4:52\n@node-async-probe:646:5\n@node-async-probe:651:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-crypto-randomfill-properties.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "ReferenceError: SharedArrayBuffer is not defined",
+          "stack": "../../../node-upstream/test/parallel/test-crypto-randomfill-properties.js@node-async-probe:177:43\n__require@node-async-probe:4:52\n@node-async-probe:274:5\n@node-async-probe:279:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-crypto-randomfillsync-regression.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-crypto-randomuuid.js",
+        "cohort": "r6",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-dns-cancel-reverse-lookup.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-dns-default-order-ipv4.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-dns-default-order-verbatim.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-dns-lookup-promises-options-deprecated.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-dns-lookup.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-dns-lookupService.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-dns-promises-exists.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-dns-resolveany-ttl-overflow.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-dns-resolvesrv-econnrefused.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-dns-setservers-type-check.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/internet",
+          "stack": "common:../common/internet@node-async-probe:148:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-dns-setservers-type-check.js@node-async-probe:171:27\n__require@node-async-probe:4:52\n@node-async-probe:294:5\n@node-async-probe:299:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-fs-access.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-fs-close-errors.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: official harness helper not implemented: invalidArgTypeHelper",
+          "stack": "unsupported@node-async-probe:42:29\nget@node-async-probe:90:16\n../../../node-upstream/test/parallel/test-fs-close-errors.js/<@node-async-probe:156:66\n../../../node-upstream/test/parallel/test-fs-close-errors.js@node-async-probe:152:41\n__require@node-async-probe:4:52\n@node-async-probe:179:5\n@node-async-probe:184:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-fs-close.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-fsync.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fs.copyFileSync is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-fs-fsync.js@node-async-probe:180:10\n__require@node-async-probe:4:52\n@node-async-probe:207:5\n@node-async-probe:212:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-fs-mkdir-recursive-eaccess.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-fs-mkdir-rmdir.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-fs-open-flags.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-fs-open-numeric-flags.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-open.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-fs-promises-file-handle-close.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-fs-promises-file-handle-read.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-fs-promises-file-handle-truncate.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-promises-file-handle-write.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-fs-promises-mkdtempDisposable.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-fs-promises-readfile-empty.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 3,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-promises-writefile.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-read-stream-fd-leak.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-read-stream-pos.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-fs-readdir-recursive.js",
+        "cohort": "baseline",
+        "node": "FAIL",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-fs-readdir.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-fs-readfile-empty.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 3,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-readv-sync.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-rename-type-check.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: official harness helper not implemented: invalidArgTypeHelper",
+          "stack": "unsupported@node-async-probe:42:29\nget@node-async-probe:90:16\n../../../node-upstream/test/parallel/test-fs-rename-type-check.js/<@node-async-probe:153:74\n../../../node-upstream/test/parallel/test-fs-rename-type-check.js@node-async-probe:152:40\n__require@node-async-probe:4:52\n@node-async-probe:194:5\n@node-async-probe:199:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-fs-rmdir-recursive-throws-not-found.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 2,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-watch-encoding.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fs.watch is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-fs-watch-encoding.js@node-async-probe:186:28\n__require@node-async-probe:4:52\n@node-async-probe:232:5\n@node-async-probe:237:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-fs-watch.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fs.watch is not a function",
+          "stack": "doWatchTest@node-async-probe:205:28\n../../../node-upstream/test/parallel/test-fs-watch.js@node-async-probe:245:22\n__require@node-async-probe:4:52\n@node-async-probe:264:5\n@node-async-probe:269:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-fs-write-stream-close-without-callback.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-writev-promises.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-fs-writev.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-http-1.0-keep-alive.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "Error: EACCES: listener endpoint not granted",
+          "stack": "nu@node-compat-bootstrap.js:1:3071\nAr@node-compat-bootstrap.js:1:3179\nlisten@node-compat-bootstrap.js:76:3455\ncheck@node-async-probe:237:53\n../../../node-upstream/test/parallel/test-http-1.0-keep-alive.js@node-async-probe:166:12\n__require@node-async-probe:4:52\n@node-async-probe:287:5\n@node-async-probe:292:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-http-bind-twice.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-http-client-abort-no-agent.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "Error: EACCES: listener endpoint not granted",
+          "stack": "nu@node-compat-bootstrap.js:1:3071\nAr@node-compat-bootstrap.js:1:3179\nlisten@node-compat-bootstrap.js:76:3455\n../../../node-upstream/test/parallel/test-http-client-abort-no-agent.js@node-async-probe:167:14\n__require@node-async-probe:4:52\n@node-async-probe:185:5\n@node-async-probe:190:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-http-client-headers-array.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "Error: EACCES: listener endpoint not granted",
+          "stack": "nu@node-compat-bootstrap.js:1:3071\nAr@node-compat-bootstrap.js:1:3179\nlisten@node-compat-bootstrap.js:76:3455\nexecute@node-async-probe:177:13\n../../../node-upstream/test/parallel/test-http-client-headers-array.js@node-async-probe:186:14\n__require@node-async-probe:4:52\n@node-async-probe:220:5\n@node-async-probe:225:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-http-client-timeout.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "Error: EACCES: listener endpoint not granted",
+          "stack": "nu@node-compat-bootstrap.js:1:3071\nAr@node-compat-bootstrap.js:1:3179\nlisten@node-compat-bootstrap.js:76:3455\n../../../node-upstream/test/parallel/test-http-client-timeout.js@node-async-probe:167:14\n__require@node-async-probe:4:52\n@node-async-probe:190:5\n@node-async-probe:195:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-http-get-raw-header-names.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-http-hostname-typechecking.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: official harness helper not implemented: invalidArgTypeHelper",
+          "stack": "unsupported@node-async-probe:42:29\nget@node-async-probe:90:16\n../../../node-upstream/test/parallel/test-http-hostname-typechecking.js@node-async-probe:161:26\n__require@node-async-probe:4:52\n@node-async-probe:193:5\n@node-async-probe:198:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-http-listening.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 2,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-http-methods.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-http-outgoing-finish.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "Error: EACCES: listener endpoint not granted",
+          "stack": "nu@node-compat-bootstrap.js:1:3071\nAr@node-compat-bootstrap.js:1:3179\nlisten@node-compat-bootstrap.js:76:3455\n../../../node-upstream/test/parallel/test-http-outgoing-finish.js@node-async-probe:165:10\n__require@node-async-probe:4:52\n@node-async-probe:206:5\n@node-async-probe:211:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-http-outgoing-message-inheritance.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": null
+      },
+      {
+        "name": "test-http-response-cork.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "Error: EACCES: listener endpoint not granted",
+          "stack": "nu@node-compat-bootstrap.js:1:3071\nAr@node-compat-bootstrap.js:1:3179\nlisten@node-compat-bootstrap.js:76:3455\n../../../node-upstream/test/parallel/test-http-response-cork.js@node-async-probe:178:14\n__require@node-async-probe:4:52\n@node-async-probe:193:5\n@node-async-probe:198:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-http-server-async-dispose.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-http-server-request-timeout-interrupted-headers.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: official harness helper not implemented: platformTimeout",
+          "stack": "unsupported@node-async-probe:42:29\nget@node-async-probe:90:16\n../../../node-upstream/test/parallel/test-http-server-request-timeout-interrupted-headers.js@node-async-probe:168:28\n__require@node-async-probe:4:52\n@node-async-probe:213:5\n@node-async-probe:218:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-http-server-response-standalone.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: can't access property \"id\", l.socket is undefined",
+          "stack": "a@node-compat-bootstrap.js:76:788\n../../../node-upstream/test/parallel/test-http-server-response-standalone.js@node-async-probe:167:17\n__require@node-async-probe:4:52\n@node-async-probe:192:5\n@node-async-probe:197:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-http-server-timeouts-validation.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n+ actual - expected\n\n+ undefined\n- 60000",
+          "stack": "../../../node-upstream/test/parallel/test-http-server-timeouts-validation.js@node-async-probe:161:16\n__require@node-async-probe:4:52\n@node-async-probe:202:5\n@node-async-probe:207:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-http-status-code.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/countdown",
+          "stack": "common:../common/countdown@node-async-probe:155:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-http-status-code.js@node-async-probe:166:23\n__require@node-async-probe:4:52\n@node-async-probe:198:5\n@node-async-probe:203:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-http-zerolengthbuffer.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "Error: EACCES: listener endpoint not granted",
+          "stack": "nu@node-compat-bootstrap.js:1:3071\nAr@node-compat-bootstrap.js:1:3179\nlisten@node-compat-bootstrap.js:76:3455\n../../../node-upstream/test/parallel/test-http-zerolengthbuffer.js@node-async-probe:166:14\n__require@node-async-probe:4:52\n@node-async-probe:181:5\n@node-async-probe:186:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-https-abortcontroller.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fixtures.readKey is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-https-abortcontroller.js@node-async-probe:179:23\n__require@node-async-probe:4:52\n@node-async-probe:266:5\n@node-async-probe:271:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-https-agent-servername.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fixtures.readKey is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-https-agent-servername.js@node-async-probe:171:23\n__require@node-async-probe:4:52\n@node-async-probe:199:5\n@node-async-probe:204:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-https-argument-of-creating.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: official harness helper not implemented: mustNotMutateObjectDeep",
+          "stack": "unsupported@node-async-probe:42:29\nget@node-async-probe:90:16\n../../../node-upstream/test/parallel/test-https-argument-of-creating.js@node-async-probe:171:22\n__require@node-async-probe:4:52\n@node-async-probe:217:5\n@node-async-probe:222:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-https-autoselectfamily.js",
+        "cohort": "baseline",
+        "node": "FAIL",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-https-client-reject.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fixtures.readKey is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-https-client-reject.js@node-async-probe:171:23\n__require@node-async-probe:4:52\n@node-async-probe:227:5\n@node-async-probe:232:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-https-drain.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fixtures.readKey is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-https-drain.js@node-async-probe:171:23\n__require@node-async-probe:4:52\n@node-async-probe:235:5\n@node-async-probe:240:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-https-localaddress.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "HARNESS_UNSUPPORTED",
+        "result": {
+          "error": "Error: unsupported ../common/net",
+          "stack": "common:../common/net@node-async-probe:148:27\n__require@node-async-probe:4:52\n../../../node-upstream/test/parallel/test-https-localaddress.js@node-async-probe:174:35\n__require@node-async-probe:4:52\n@node-async-probe:219:5\n@node-async-probe:224:3\n",
+          "status": "FAIL",
+          "verdict": "HARNESS_UNSUPPORTED"
+        }
+      },
+      {
+        "name": "test-https-server-close-destroy-timeout.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-https-server-headers-timeout.js",
+        "cohort": "r5",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fixtures.readKey is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-https-server-headers-timeout.js@node-async-probe:171:23\n__require@node-async-probe:4:52\n@node-async-probe:186:5\n@node-async-probe:191:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-https-server-request-timeout.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fixtures.readKey is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-https-server-request-timeout.js@node-async-probe:171:23\n__require@node-async-probe:4:52\n@node-async-probe:186:5\n@node-async-probe:191:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-https-unix-socket-self-signed.js",
+        "cohort": "baseline",
+        "node": "FAIL",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fixtures.readKey is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-https-unix-socket-self-signed.js@node-async-probe:187:24\n__require@node-async-probe:4:52\n@node-async-probe:208:5\n@node-async-probe:213:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-zlib-brotli-dictionary.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: zlib.brotliCompress is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-zlib-brotli-dictionary.js@node-async-probe:171:12\n__require@node-async-probe:4:52\n@node-async-probe:261:5\n@node-async-probe:266:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-zlib-close-after-write.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 2,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-zlib-create-raw.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-zlib-deflate-constructors.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ { code: 'ERR_OUT_OF_RANGE',\n+   name: 'RangeError',\n+   message: 'codec chunk allocation budget' }\n- { code: 'ERR_INVALID_ARG_TYPE',\n-   name: 'TypeError',\n-   message: 'The \"options.chunkSize\" property must be of type number. Received type string (\\'test\\')' }",
+          "stack": "../../../node-upstream/test/parallel/test-zlib-deflate-constructors.js@node-async-probe:163:14\n__require@node-async-probe:4:52\n@node-async-probe:400:5\n@node-async-probe:405:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-zlib-destroy-pipe.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-zlib-flush.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-zlib-maxOutputLength.js",
+        "cohort": "extended",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: zlib.brotliDecompress is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-zlib-maxOutputLength.js@node-async-probe:160:12\n__require@node-async-probe:4:52\n@node-async-probe:176:5\n@node-async-probe:181:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-zlib-negative-zero.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 0,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-zlib-reset-incomplete-output.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "BUNDLE_UNSUPPORTED",
+        "result": null
+      },
+      {
+        "name": "test-zlib-unzip-one-byte-chunks.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "PASS",
+        "result": {
+          "must_calls": 1,
+          "status": "PASS",
+          "verdict": "PASS"
+        }
+      },
+      {
+        "name": "test-zlib-zero-byte.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: Compressor is not a constructor",
+          "stack": "../../../node-upstream/test/parallel/test-zlib-zero-byte.js@node-async-probe:165:20\n__require@node-async-probe:4:52\n@node-async-probe:189:5\n@node-async-probe:194:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      },
+      {
+        "name": "test-zlib-zstd.js",
+        "cohort": "baseline",
+        "node": "PASS",
+        "core": "FAIL",
+        "result": {
+          "error": "TypeError: fixtures.readSync is not a function",
+          "stack": "../../../node-upstream/test/parallel/test-zlib-zstd.js@node-async-probe:168:35\n__require@node-async-probe:4:52\n@node-async-probe:279:5\n@node-async-probe:284:3\n",
+          "status": "FAIL",
+          "verdict": "FAIL"
+        }
+      }
+    ],
+    "reference_environment_limits": "Three original Node cases failed EPERM (Unix sockets/interface lookup) in local sandbox; one R6 flag unsupported. CI reference rerun required."
+  }
+}

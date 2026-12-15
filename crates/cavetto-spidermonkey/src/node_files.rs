@@ -1,0 +1,453 @@
+//! Generation-owned virtual file descriptors. Real OS descriptors never cross
+//! the JS boundary. Permission callbacks only mark/close or schedule cleanup;
+//! they never call the PermissionEngine while its admission lock is held.
+use super::{
+    node_io::Metrics,
+    node_tasks::{
+        body, bounded, empty, ioerr, metadata_json, open_regular, virtual_path, TaskResult,
+        FS_CAPABILITY, MAX_BINARY,
+    },
+};
+use cap_std::fs::{Dir, File, OpenOptions};
+use cavetto_capability_gateway::DynamicPermissionEngine;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{Read, Seek, SeekFrom, Write},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock, Weak,
+    },
+};
+use tokio::runtime::Handle;
+
+const MAX_DESCRIPTORS: usize = 128;
+const MAX_OFFSET: u64 = 1024 * 1024 * 1024; // Experimental logical write/resize limit, not an app quota.
+static NEXT_DESCRIPTOR: AtomicU64 = AtomicU64::new(3);
+
+struct TrackedFile {
+    file: File,
+    append: bool,
+    metrics: Arc<Metrics>,
+}
+impl Drop for TrackedFile {
+    fn drop(&mut self) {
+        self.metrics.active_files.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+struct Slot {
+    file: Mutex<Option<TrackedFile>>,
+    cancelled: AtomicBool,
+    permission_id: OnceLock<String>,
+    permissions: Weak<DynamicPermissionEngine>,
+    generation: String,
+    reservation: Arc<AtomicUsize>,
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.reservation.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+impl Slot {
+    fn release(&self) {
+        if let (Some(engine), Some(id)) = (self.permissions.upgrade(), self.permission_id.get()) {
+            engine.release_generation_handle(id, &self.generation);
+        }
+    }
+    fn revoke(self: &Arc<Self>, cleanup: &Arc<CleanupQueue>) {
+        if self.cancelled.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Never execute an OS close or reenter the permission engine under
+        // its admission lock. Detach an idle descriptor and enqueue it.
+        let idle = match self.file.try_lock() {
+            Ok(mut file) => Some(file.take()),
+            Err(_) => None,
+        };
+        cleanup.enqueue(CleanupItem {
+            slot: self.clone(),
+            idle,
+        });
+    }
+    fn get<R>(&self, f: impl FnOnce(&mut TrackedFile) -> Result<R, String>) -> Result<R, String> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err("EACCES: file handle revoked".into());
+        }
+        let mut guard = self.file.lock().map_err(|_| "EIO: file lock failed")?;
+        if self.cancelled.load(Ordering::Acquire) {
+            guard.take();
+            return Err("EACCES: file handle revoked".into());
+        }
+        let result = f(guard.as_mut().ok_or("EBADF: file handle closed")?);
+        if self.cancelled.load(Ordering::Acquire) {
+            guard.take();
+            return Err("EACCES: file handle revoked".into());
+        }
+        result
+    }
+}
+struct CleanupItem {
+    slot: Arc<Slot>,
+    idle: Option<Option<TrackedFile>>,
+}
+#[derive(Default)]
+struct CleanupState {
+    running: bool,
+    items: Vec<CleanupItem>,
+}
+struct CleanupQueue {
+    runtime: Handle,
+    state: Mutex<CleanupState>,
+}
+impl CleanupQueue {
+    fn new(runtime: Handle) -> Arc<Self> {
+        Arc::new(Self {
+            runtime,
+            state: Mutex::new(CleanupState::default()),
+        })
+    }
+    fn enqueue(self: &Arc<Self>, item: CleanupItem) {
+        let start = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.items.push(item);
+            if state.running {
+                false
+            } else {
+                state.running = true;
+                true
+            }
+        };
+        if start {
+            let cleanup = self.clone();
+            self.runtime.spawn_blocking(move || loop {
+                let mut batch = {
+                    let mut state = cleanup.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if state.items.is_empty() {
+                        state.running = false;
+                        break;
+                    }
+                    std::mem::take(&mut state.items)
+                };
+                // Finish detached idle descriptors before waiting on in-flight OS I/O.
+                batch.sort_by_key(|item| item.idle.is_none());
+                for CleanupItem { slot, idle } in batch {
+                    if let Some(file) = idle {
+                        drop(file)
+                    } else {
+                        slot.file.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    }
+                    slot.release();
+                }
+            });
+        }
+    }
+}
+pub(super) struct FileTable {
+    slots: Mutex<HashMap<u64, Arc<Slot>>>,
+    reservations: Arc<AtomicUsize>,
+    permissions: Arc<DynamicPermissionEngine>,
+    generation: String,
+    cleanup: Arc<CleanupQueue>,
+    metrics: Arc<Metrics>,
+    closed: AtomicBool,
+}
+fn flags(v: &Value) -> Result<(OpenOptions, bool), String> {
+    // Public numbers are Cavetto's virtual POSIX flag constants; no host
+    // native integer flags or c-string modes are forwarded unvalidated.
+    const WR: u64 = 1;
+    const RW: u64 = 2;
+    const CREAT: u64 = 64;
+    const EXCL: u64 = 128;
+    const TRUNC: u64 = 512;
+    const APPEND: u64 = 1024;
+    let bits = if let Some(s) = v.as_str() {
+        match s {
+            "r" => 0,
+            "r+" => RW,
+            "w" => WR | CREAT | TRUNC,
+            "w+" => RW | CREAT | TRUNC,
+            "wx" | "xw" => WR | CREAT | EXCL,
+            "wx+" | "xw+" => RW | CREAT | EXCL,
+            "a" => WR | CREAT | APPEND,
+            "a+" => RW | CREAT | APPEND,
+            "ax" | "xa" => WR | CREAT | EXCL | APPEND,
+            "ax+" | "xa+" => RW | CREAT | EXCL | APPEND,
+            _ => return Err("ENOTSUP: file open flags".into()),
+        }
+    } else {
+        v.as_u64().ok_or("EINVAL: file flags")?
+    };
+    if bits & !(WR | RW | CREAT | EXCL | TRUNC | APPEND) != 0
+        || bits & 3 == 3
+        || (bits & EXCL != 0 && bits & CREAT == 0)
+        || (bits & 3 == 0 && bits & (TRUNC | APPEND | CREAT) != 0)
+    {
+        return Err("ENOTSUP: file open flag combination".into());
+    }
+    let mut o = OpenOptions::new();
+    let append = bits & APPEND != 0;
+    o.read(bits & 3 != WR)
+        .write(bits & 3 != 0)
+        .append(append)
+        .truncate(bits & TRUNC != 0)
+        .create(bits & CREAT != 0)
+        .create_new(bits & EXCL != 0);
+    Ok((o, append))
+}
+fn amount(v: &Value) -> Result<usize, String> {
+    v.as_u64()
+        .filter(|x| *x <= MAX_BINARY as u64)
+        .map(|x| x as usize)
+        .ok_or("EINVAL: file byte count exceeds operation budget".into())
+}
+fn position(v: &Value) -> Result<Option<u64>, String> {
+    if v.is_null() {
+        Ok(None)
+    } else {
+        v.as_u64()
+            .filter(|x| *x <= 9_007_199_254_740_991)
+            .map(Some)
+            .ok_or("EINVAL: file position outside provider budget".into())
+    }
+}
+fn at_position<T>(
+    file: &mut File,
+    pos: Option<u64>,
+    op: impl FnOnce(&mut File) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    if let Some(pos) = pos {
+        let old = file.stream_position()?;
+        file.seek(SeekFrom::Start(pos))?;
+        let result = op(file);
+        let restore = file.seek(SeekFrom::Start(old));
+        match (result, restore) {
+            (Ok(v), Ok(_)) => Ok(v),
+            (Err(e), _) | (_, Err(e)) => Err(e),
+        }
+    } else {
+        op(file)
+    }
+}
+fn check_write(f: &mut TrackedFile, pos: Option<u64>, len: usize) -> Result<(), String> {
+    let start = if f.append {
+        f.file.metadata().map_err(ioerr)?.len()
+    } else {
+        match pos {
+            Some(p) => p,
+            None => f.file.stream_position().map_err(ioerr)?,
+        }
+    };
+    if start.checked_add(len as u64).is_none_or(|n| n > MAX_OFFSET) {
+        return Err("EFBIG: logical file offset budget".into());
+    }
+    Ok(())
+}
+
+impl FileTable {
+    pub(super) fn new(
+        permissions: Arc<DynamicPermissionEngine>,
+        generation: String,
+        runtime: Handle,
+        metrics: Arc<Metrics>,
+    ) -> Self {
+        Self {
+            slots: Mutex::new(HashMap::new()),
+            reservations: Arc::new(AtomicUsize::new(0)),
+            permissions,
+            generation,
+            cleanup: CleanupQueue::new(runtime),
+            metrics,
+            closed: AtomicBool::new(false),
+        }
+    }
+    fn open(&self, root: &Dir, p: &str, flag: &Value, mode: &Value) -> TaskResult {
+        let path = virtual_path(p)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err("EACCES: generation closed".into());
+        }
+        #[allow(unused_mut)]
+        let (mut options, append) = flags(flag)?;
+        let mode = if mode.is_null() {
+            0o666
+        } else {
+            mode.as_u64()
+                .filter(|v| *v <= 0o777)
+                .ok_or("EINVAL: file mode")? as u32
+        };
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(mode);
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        let id = NEXT_DESCRIPTOR
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                (v < 9_007_199_254_740_991).then_some(v + 1)
+            })
+            .map_err(|_| "EMFILE: descriptor identity exhausted")?;
+        let slot = {
+            let mut slots = self.slots.lock().map_err(|_| "EIO: descriptor registry")?;
+            slots.retain(|_, v| !v.cancelled.load(Ordering::Acquire));
+            if self.closed.load(Ordering::Acquire) {
+                return Err("EACCES: generation closed".into());
+            }
+            // A revoked slot still counts until the cleanup worker has
+            // released its final Arc, even if the registry already purged it.
+            if self.reservations.load(Ordering::Acquire) >= MAX_DESCRIPTORS {
+                return Err("EMFILE: app descriptor budget".into());
+            }
+            self.reservations.fetch_add(1, Ordering::AcqRel);
+            let slot = Arc::new(Slot {
+                file: Mutex::new(None),
+                cancelled: AtomicBool::new(false),
+                permission_id: OnceLock::new(),
+                permissions: Arc::downgrade(&self.permissions),
+                generation: self.generation.clone(),
+                reservation: self.reservations.clone(),
+            });
+            slots.insert(id, slot.clone());
+            slot
+        };
+        let weak = Arc::downgrade(&slot);
+        let cleanup = self.cleanup.clone();
+        let opened = (|| -> Result<(), String> {
+            let handle = self.permissions.register_session_handle(
+                FS_CAPABILITY,
+                &self.generation,
+                "node.file",
+                Arc::new(move || {
+                    if let Some(slot) = weak.upgrade() {
+                        slot.revoke(&cleanup)
+                    }
+                }),
+            )?;
+            slot.permission_id
+                .set(handle)
+                .map_err(|_| "EIO: duplicate permission handle")?;
+            if slot.cancelled.load(Ordering::Acquire) {
+                return Err("EACCES: file grant revoked".into());
+            }
+            let file = open_regular(root, &path, &mut options)?;
+            let mut guard = slot.file.lock().map_err(|_| "EIO: file lock")?;
+            if slot.cancelled.load(Ordering::Acquire) {
+                return Err("EACCES: file grant revoked".into());
+            }
+            let n = self.metrics.active_files.fetch_add(1, Ordering::AcqRel) + 1;
+            self.metrics.peak_files.fetch_max(n, Ordering::Relaxed);
+            *guard = Some(TrackedFile {
+                file,
+                append,
+                metrics: self.metrics.clone(),
+            });
+            Ok(())
+        })();
+        if let Err(e) = opened {
+            if let Ok(mut slots) = self.slots.lock() {
+                slots.remove(&id);
+            }
+            slot.cancelled.store(true, Ordering::Release);
+            if let Ok(mut f) = slot.file.lock() {
+                f.take();
+            }
+            slot.release();
+            return Err(e);
+        }
+        if slot.cancelled.load(Ordering::Acquire) {
+            // Cancellation owns cleanup and registry release.
+            return Err("EACCES: file grant revoked".into());
+        }
+        empty(json!(id))
+    }
+    fn close(&self, id: u64) -> TaskResult {
+        let slot = self
+            .slots
+            .lock()
+            .map_err(|_| "EIO: descriptor registry")?
+            .remove(&id)
+            .ok_or("EBADF: invalid file descriptor")?;
+        if slot.cancelled.swap(true, Ordering::AcqRel) {
+            return Err("EBADF: file already revoked".into());
+        }
+        slot.file.lock().map_err(|_| "EIO: file lock")?.take();
+        slot.release();
+        empty(Value::Null)
+    }
+    pub(super) fn run(
+        &self,
+        root: Option<&Dir>,
+        op: &str,
+        args: &Value,
+        input: Vec<u8>,
+    ) -> TaskResult {
+        if op == "fs.fd.open" {
+            return self.open(
+                root.ok_or("EACCES: app storage unavailable")?,
+                args[0].as_str().ok_or("EINVAL: file path")?,
+                &args[1],
+                &args[2],
+            );
+        }
+        let id = args[0].as_u64().ok_or("EBADF: invalid file descriptor")?;
+        if op == "fs.fd.close" {
+            return self.close(id);
+        }
+        let slot = self
+            .slots
+            .lock()
+            .map_err(|_| "EIO: descriptor registry")?
+            .get(&id)
+            .cloned()
+            .ok_or("EBADF: invalid file descriptor")?;
+        slot.get(|f| match op {
+            "fs.fd.read" => {
+                let n = amount(&args[1])?;
+                let pos = position(&args[2])?;
+                let mut buf = vec![0; n];
+                let n = at_position(&mut f.file, pos, |file| file.read(&mut buf)).map_err(ioerr)?;
+                buf.truncate(n);
+                body(buf)
+            }
+            "fs.fd.write" => {
+                let pos = position(&args[1])?;
+                check_write(f, pos, input.len())?;
+                let n = at_position(&mut f.file, pos, |file| file.write(&input)).map_err(ioerr)?;
+                empty(json!(n))
+            }
+            "fs.fd.readFile" => bounded(&mut f.file),
+            "fs.fd.writeFile" => {
+                check_write(f, None, input.len())?;
+                f.file.write_all(&input).map_err(ioerr)?;
+                empty(Value::Null)
+            }
+            "fs.fd.stat" => empty(metadata_json(f.file.metadata().map_err(ioerr)?)),
+            "fs.fd.truncate" => {
+                let size = args[1]
+                    .as_u64()
+                    .filter(|x| *x <= MAX_OFFSET)
+                    .ok_or("EFBIG: resize budget")?;
+                f.file.set_len(size).map_err(ioerr)?;
+                empty(Value::Null)
+            }
+            "fs.fd.sync" => {
+                f.file.sync_all().map_err(ioerr)?;
+                empty(Value::Null)
+            }
+            "fs.fd.datasync" => {
+                f.file.sync_data().map_err(ioerr)?;
+                empty(Value::Null)
+            }
+            _ => Err("ENOTSUP: descriptor operation".into()),
+        })
+    }
+    pub(super) fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
+        let slots = match self.slots.lock() {
+            Ok(mut slots) => std::mem::take(&mut *slots),
+            Err(_) => return,
+        };
+        for (_, slot) in slots {
+            slot.revoke(&self.cleanup)
+        }
+    }
+}
