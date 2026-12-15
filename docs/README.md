@@ -59,6 +59,7 @@ Working Core development baseline: [Cavetto Core Architecture (R9)](CAVETTO_CORE
 
 ## Research Workstreams (non-normative)
 
+- [Cavetto 图形后端研究交接（R6）](RENDER_BACKEND_R6_HANDOFF.zh-CN.md) — GPUI Scene / Flutter GPU / Vulkan 实验现状、已验证证据、未完成关卡及下一会话续接（非规范性研究；GPUI 仍为当前生产后端）。
 - [Cavetto Responsiveness Architecture Research](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md) — R6-C1 through R6-C7 and the [R7 handoff](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#8-r7-architecture-handoff) cover Scene publication, interaction, content preparation, scheduling, frame pacing and DevTools evidence.
 
 ## 3. Execution Plans, Iteration Guides & Historical Evidence
