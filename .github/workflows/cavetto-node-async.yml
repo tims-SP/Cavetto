@@ -23,22 +23,68 @@ on:
 permissions:
   contents: read
 jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      has_native: ${{ steps.set.outputs.has_native }}
+      native_matrix: ${{ steps.set.outputs.native_matrix }}
+      run_android: ${{ steps.set.outputs.run_android }}
+      run_ios: ${{ steps.set.outputs.run_ios }}
+      run_web: ${{ steps.set.outputs.run_web }}
+    steps:
+      - id: set
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            p="${{ inputs.platforms || 'all' }}"
+          else
+            p="linux"
+          fi
+          case "$p" in
+            all)
+              native='{"include":[{"platform":"linux","runner":"ubuntu-24.04"},{"platform":"windows","runner":"windows-latest"},{"platform":"macos","runner":"macos-15"}]}'
+              has_native=true; run_android=true; run_ios=true; run_web=true
+              ;;
+            linux)
+              native='{"include":[{"platform":"linux","runner":"ubuntu-24.04"}]}'
+              has_native=true; run_android=false; run_ios=false; run_web=false
+              ;;
+            windows)
+              native='{"include":[{"platform":"windows","runner":"windows-latest"}]}'
+              has_native=true; run_android=false; run_ios=false; run_web=false
+              ;;
+            macos)
+              native='{"include":[{"platform":"macos","runner":"macos-15"}]}'
+              has_native=true; run_android=false; run_ios=false; run_web=false
+              ;;
+            android)
+              native='{"include":[]}'
+              has_native=false; run_android=true; run_ios=false; run_web=false
+              ;;
+            ios)
+              native='{"include":[]}'
+              has_native=false; run_android=false; run_ios=true; run_web=false
+              ;;
+            web)
+              native='{"include":[]}'
+              has_native=false; run_android=false; run_ios=false; run_web=true
+              ;;
+            *)
+              echo "unknown platform selector: $p" >&2; exit 1
+              ;;
+          esac
+          echo "has_native=$has_native" >> "$GITHUB_OUTPUT"
+          echo "native_matrix=$native" >> "$GITHUB_OUTPUT"
+          echo "run_android=$run_android" >> "$GITHUB_OUTPUT"
+          echo "run_ios=$run_ios" >> "$GITHUB_OUTPUT"
+          echo "run_web=$run_web" >> "$GITHUB_OUTPUT"
   native:
     name: ${{ matrix.platform }} native Core
+    needs: select
+    if: needs.select.outputs.has_native == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: linux
-            runner: ubuntu-24.04
-          - platform: windows
-            runner: windows-latest
-          - platform: macos
-            runner: macos-15
-    if: >-
-      (github.event_name == 'push' && matrix.platform == 'linux') ||
-      (github.event_name == 'workflow_dispatch' &&
-        (inputs.platforms == 'all' || inputs.platforms == matrix.platform))
+      matrix: ${{ fromJson(needs.select.outputs.native_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     defaults:
@@ -109,9 +155,8 @@ jobs:
           path: results/node-compat
   android:
     name: Android x86_64 emulator native Core
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      (inputs.platforms == 'all' || inputs.platforms == 'android')
+    needs: select
+    if: needs.select.outputs.run_android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -163,9 +208,8 @@ jobs:
           path: results/node-compat
   ios:
     name: iOS simulator JITless native Core
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      (inputs.platforms == 'all' || inputs.platforms == 'ios')
+    needs: select
+    if: needs.select.outputs.run_ios == 'true'
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -218,9 +262,8 @@ jobs:
           path: results/node-compat
   web:
     name: Browser SpiderMonkey WASI Crypto and async context runtime
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      (inputs.platforms == 'all' || inputs.platforms == 'web')
+    needs: select
+    if: needs.select.outputs.run_web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
