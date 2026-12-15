@@ -323,7 +323,10 @@ impl Runtime {
     /// Execute one benchmark step in the live standalone benchmark bundle (`__cavettoDispatchEvent`).
     pub fn dispatch_bench_step(&mut self, target: Target, event: &HostEvent) -> Result<(), String> {
         let _ = self.scene(target)?;
-        if event.event_type != "__cavetto_bench_step" {
+        if !matches!(
+            event.event_type.as_str(),
+            "__cavetto_bench_step" | "__cavetto_matched_init" | "__cavetto_matched_step"
+        ) {
             return Err("invalid benchmark event type".into());
         }
         let payload = serde_json::to_string(&[event]).map_err(|e| e.to_string())?;

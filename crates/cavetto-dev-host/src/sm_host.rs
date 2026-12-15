@@ -5,7 +5,10 @@ use super::{
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use cavetto_dev_runtime::InspectorRegistry;
 use cavetto_foundation::{Sources, Workspace};
-use cavetto_scene_mutation::Scene;
+use cavetto_scene_mutation::{
+    contract::{EventPhase, HostEvent},
+    Scene,
+};
 use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 use std::{
@@ -340,10 +343,73 @@ impl App {
                 );
             }
             JsCmd::RunMatchedInit { reply } => {
-                let _ = reply.send(Ok(false));
+                let res = (|| -> Result<bool, String> {
+                    let scene = self.scene()?;
+                    if scene.find_by_public_id("event-button").is_none() {
+                        return Ok(false);
+                    }
+                    let ev = HostEvent {
+                        event_id: 950_000,
+                        event_type: "__cavetto_matched_init".to_string(),
+                        target_node_id: 0,
+                        public_id: None,
+                        window_id: "main".to_string(),
+                        scene_revision: scene.revision(),
+                        frame_id: None,
+                        phase: EventPhase::Target,
+                        point: None,
+                        key: None,
+                        modifiers: None,
+                        text: None,
+                        value: None,
+                        checked: None,
+                        input_epoch: Some(1),
+                        scroll_delta: None,
+                        scroll_offset: None,
+                        pointer_capture: false,
+                        sequence: 0,
+                        timestamp_monotonic_ns: 0,
+                    };
+                    self.core.dispatch_bench_step(self.target, &ev)?;
+                    self.publish(None)?;
+                    Ok(true)
+                })();
+                let _ = reply.send(res);
             }
-            JsCmd::RunMatchedStep { reply, .. } => {
-                let _ = reply.send(Err("matched workload unavailable".into()));
+            JsCmd::RunMatchedStep { step_index, reply } => {
+                let res = (|| -> Result<(usize, u64), String> {
+                    let scene = self.scene()?;
+                    let before_ops = scene.operations();
+                    let ev = HostEvent {
+                        event_id: 950_000 + step_index as u64,
+                        event_type: "__cavetto_matched_step".to_string(),
+                        target_node_id: 0,
+                        public_id: None,
+                        window_id: "main".to_string(),
+                        scene_revision: scene.revision(),
+                        frame_id: None,
+                        phase: EventPhase::Target,
+                        point: None,
+                        key: None,
+                        modifiers: None,
+                        text: None,
+                        value: Some(json!(step_index)),
+                        checked: None,
+                        input_epoch: Some(1),
+                        scroll_delta: None,
+                        scroll_offset: None,
+                        pointer_capture: false,
+                        sequence: step_index as u64,
+                        timestamp_monotonic_ns: (step_index as u64) * 1_000,
+                    };
+                    let start = Instant::now();
+                    self.core.dispatch_bench_step(self.target, &ev)?;
+                    let t0_to_t1 = start.elapsed().as_micros() as u64;
+                    let after_ops = self.scene()?.operations();
+                    self.publish(Some(start))?;
+                    Ok((after_ops.saturating_sub(before_ops), t0_to_t1))
+                })();
+                let _ = reply.send(res);
             }
             JsCmd::SetBreakpoint { file, line, reply } => {
                 let res = self
