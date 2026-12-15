@@ -1564,6 +1564,23 @@ async function handleBridgeCommand(cmd) {
       data = JSON.parse(cavetto_web_set_render_blur_override(String(payload?.algorithm || "auto")));
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       await pushTelemetryNow();
+    } else if (cmd_type === "eval_source") {
+      const preEvalFrame = latestFrameSeq;
+      const preEvalRev = Number(cavetto_web_inspector_snapshot()?.sceneRevision ?? 0);
+      const evalRes = await callWorker(
+        "eval_source",
+        {
+          source: String(payload?.source || ""),
+          sourceUrl: String(payload?.sourceUrl || "cavetto://dev-eval.js"),
+        },
+        10000
+      );
+      const postEvalSnap = cavetto_web_inspector_snapshot();
+      if (Number(postEvalSnap?.sceneRevision ?? 0) > preEvalRev) {
+        await waitForPaintedFrame(preEvalFrame, true, 1200);
+      }
+      await pushTelemetryNow();
+      data = evalRes;
     } else if (cmd_type === "apply_hmr_module") {
       const hmrRes = await callWorker(
         "apply_hmr_module",

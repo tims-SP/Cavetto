@@ -159,6 +159,8 @@ pub(super) struct State {
     scene: RefCell<Scene>,
     #[cfg(target_os = "wasi")]
     pub(super) batches: RefCell<Vec<Vec<serde_json::Value>>>,
+    #[cfg(all(target_os = "wasi", feature = "devtools"))]
+    pub(super) inspector_updates: RefCell<Vec<(String, serde_json::Value)>>,
     error: RefCell<Option<String>>,
     unhandled: Cell<usize>,
 }
@@ -536,6 +538,31 @@ pub(super) fn run(
                 return Err(exception(cx));
             }
             api::RunJobs(cx);
+        }
+        #[cfg(all(target_os = "wasi", feature = "devtools"))]
+        if !state.isolated() {
+            rooted!(&in(cx) let mut updates_val = UndefinedValue());
+            let empty = HandleValueArray {
+                length_: 0,
+                elements_: ptr::null(),
+            };
+            if unsafe {
+                !api::JS_CallFunctionName(
+                    cx,
+                    global,
+                    c"__cavettoTakeInspectorUpdates".as_ptr(),
+                    &empty,
+                    updates_val.handle_mut(),
+                )
+            } {
+                return Err(exception(cx));
+            }
+            let raw = value_string(cx, updates_val.handle())?;
+            let parsed: Vec<(String, serde_json::Value)> =
+                serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            if !parsed.is_empty() {
+                state.inspector_updates.borrow_mut().extend(parsed);
+            }
         }
         #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
         if let Some(ref debug) = state.debug {

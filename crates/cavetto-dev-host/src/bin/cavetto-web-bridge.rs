@@ -745,25 +745,46 @@ impl HostDriver for WebProxyHostDriver {
     fn live_capabilities(&self) -> cavetto_dev_runtime::LiveHostCapabilities {
         cavetto_dev_runtime::LiveHostCapabilities {
             interactive: true,
-            eval: false,
-            source_reload: false,
-            provider_edit: false,
-            store_dispatch: false,
-            replay: false,
+            eval: true,
+            source_reload: true,
+            provider_edit: true,
+            store_dispatch: true,
+            replay: cfg!(feature = "spidermonkey"),
         }
     }
 
     fn hmr_supported(&self) -> bool {
-        false
+        true
     }
 
     fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
-        let _ = (source, source_url);
-        Err("live evaluation is unavailable on the WASI Worker".into())
+        let v = self.queue_and_wait(
+            "eval_source",
+            json!({ "source": source, "sourceUrl": source_url }),
+            Duration::from_secs(10),
+        )?;
+        Ok(v.get("raw")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| v.to_string()))
     }
 
     fn debugger_eval_in_frame(&self, _frame_index: u32, _expression: &str) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose scope debugger".into())
+    }
+
+    #[cfg(feature = "spidermonkey")]
+    fn open_replay_target(
+        &self,
+        manifest: &Value,
+        artifact_bytes: Option<&[u8]>,
+    ) -> Result<Box<dyn cavetto_dev_runtime::recording::ReplayTargetSession>, String> {
+        Ok(Box::new(
+            cavetto_dev_host::replay_target::SpiderMonkeyReplayTarget::new(
+                manifest,
+                artifact_bytes,
+            )?,
+        ))
     }
 
     fn poll_recording_events(&self) -> Vec<Value> {
