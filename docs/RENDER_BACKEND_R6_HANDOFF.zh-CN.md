@@ -31,6 +31,12 @@
 - `Scene` 数据复用 ≠ GPUI 原生 renderer 已创建的 GPU Texture 共享 ≠ GPU 物理总线零流量。路径 UBO 实验消除的是 **额外路径表传输和转换**，仍有原生 CPU 写入映射 Buffer、必要的曲线 coverage GPU 运算和小量 batch 参数。文字首次生成及 cache miss 仍需上传字形区域。
 - 生产采用不是当前交付；根据真实产品目标和收益决定是否抽离、是否采用。R6.4–R8 是后续候选验收范围，不得在 1–28 尚未通过时自行推进。
 
+> [!IMPORTANT]
+> **后续迭代强制架构准则（2026-12-15 确立，适用于 Issue #62 / R6.4–R8）：**
+> 1. 坚持**统一绘制语义、共享计算、原生渲染、后端自治、可插拔演进**：各后端优先复用自身成熟的计算、渲染、缓存与资源管理能力，不强制统一内部算法与数据结构，**不将 GPUI 作为唯一计算提供者或渲染实现标准**。
+> 2. **双向按需交换**：共享计算层与各后端可在公开接口允许且具备实际收益的前提下按需双向交换计算结果及资源引用；不为追求局部性能、理论零复制或最大化资源复用引入不必要的复杂度与维护负担。
+> 3. **严禁第三方引擎 Fork / 私有接口 / 侵入式补丁**：本轮 R6.2–R6.3 遗留的临时 Engine `borrowVulkan`/`borrowSwapchain` 与 GPUI 探针仅作历史对照；**后续所有迭代严格禁止修改、二次开发或维护第三方引擎 Fork，禁止依赖私有接口及侵入式补丁**。所有适配与优化必须在官方公开接口与 Cavetto 自身职责边界内完成，能力不足时优先采用公开接口组合、非侵入式扩展与合理降级，以实际功能、性能、稳定性、跨平台兼容性与长期维护成本决策（遵循开闭原则与最小充分实现原则）。
+
 ## 2. 实验层级和数据流
 
 ```text
@@ -210,4 +216,4 @@ python3 experiments/impeller-scene-r6/analyze.py evidence full
 
 ## 8. 下一步交接说明
 
-R6.2 + R6.3 第 1–28 项已在 `tims-SP/github-actions-lab`（commit [`b0f0659`](https://github.com/tims-SP/github-actions-lab/commit/b0f0659)，[Run 49558493431](https://github.com/tims-SP/github-actions-lab/actions/runs/49558493431)）完成闭环验证，成果与代价已如实同步入本 PR 文档。下一步仅需在明确审阅 §3.3 与 §4 中 Storage Buffer / LCD 两遍模拟的实测边界及产品收益后，由用户决定是否启动 §7 中的 R6.4（29–38 项）或实机/实体 GPU 阶段验证。
+R6.2 + R6.3 第 1–28 项已在 `tims-SP/github-actions-lab`（commit [`b0f0659`](https://github.com/tims-SP/github-actions-lab/commit/b0f0659)，[Run 49558493431](https://github.com/tims-SP/github-actions-lab/actions/runs/49558493431)）完成闭环验证，成果与代价已如实同步入本 PR 文档，后续议程已收口至 [Issue #62](https://github.com/tims-SP/Cavetto/issues/62)。任何后续 R6.4–R8 迭代均须遵守 [UI_BACKEND_ARCHITECTURE.md](UI_BACKEND_ARCHITECTURE.md) 规则 `A13`（严禁第三方引擎 Fork / 私有接口 / 侵入式补丁，不以 GPUI 为唯一计算提供者，按公开接口双向按需交换与后端自治原则演进）。

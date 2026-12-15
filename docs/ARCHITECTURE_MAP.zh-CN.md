@@ -241,7 +241,7 @@ flowchart TB
   class Execution,Services,UIHost host
 ```
 
-- [UI 后端设计](UI_BACKEND_ARCHITECTURE.md)（[#44](https://github.com/tims-SP/Cavetto/pull/44)）确立已接受的长期替换边界，当前仅使用 GPUI；不因此引入第二个后端、强制转换或重复布局。[Host 契约](FRAMEWORK_HOST_CONTRACT.md) 已获接受，能力的实现状态仍按功能记录。
+- [UI 后端设计](UI_BACKEND_ARCHITECTURE.md)（[#44](https://github.com/tims-SP/Cavetto/pull/44)，2026-12-15 新增规则 `A13`）确立已接受的长期替换边界：采用统一绘制语义、共享计算、原生渲染、后端自治与可插拔演进方向，当前生产仍使用 GPUI；不将 GPUI 固定为唯一计算提供者或渲染实现标准，允许共享计算层与各后端在官方公开接口及实际收益前提下按需双向交换计算结果与资源引用。**后续迭代严格禁止修改、二次开发或维护第三方引擎 Fork，禁止依赖私有接口及侵入式补丁**，能力不足时优先公开接口组合、非侵入式扩展或合理降级，按开闭原则与最小充分实现演进。[Host 契约](FRAMEWORK_HOST_CONTRACT.md) 已获接受，能力实现状态仍按功能记录。
 - [#45 Shell](https://github.com/tims-SP/Cavetto/pull/45) 引入用户可替换首页。Desktop 支持侧栏、标签页和固定暂存板，在下一帧回调检查视口尺寸和已加载的应用后持久化选择，重启可用 `--recover` 清除。Reading desk 支持并排与纵向布局。通用首页发布、可配置组件及进程外自动恢复仍需单独演进验证。
 - [包导入](../crates/cavetto-core/src/package.rs) 通过独立 SHA-256 或受信发布者的 Ed25519 签名校验包，再核对版本和依赖。安装和启动按阶段检查必需依赖，按需调用再解析具体提供方。匹配契约后仍需授权。[安装记录](../crates/cavetto-core/src/install.rs) 保留前一版本，更新首次激活失败或进程中断时恢复兼容选择。[数据迁移](../crates/cavetto-core/src/migration.rs) 仅支持停机转换有界的应用私有文件。外部操作和用户文件不会因此回滚。
 
