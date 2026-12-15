@@ -264,6 +264,32 @@ class IosSystemFlowTest(unittest.TestCase):
             with existing.launch():
                 self.assertEqual(existing.pid, 381)
 
+    def test_ios_launch_retries_once_after_simctl_timeout(self):
+        import subprocess
+        from tools.e2e.foundation_mobile import TestDevice, PACKAGE
+        from types import SimpleNamespace
+
+        with patch.object(TestDevice, "execute", return_value=b"/test"):
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+
+        calls = []
+
+        def side_effect(cmd, *args, **kwargs):
+            calls.append((cmd, args))
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(["xcrun", "simctl", "launch"], 180)
+            return b"app.cavetto.devhost: 412\n"
+
+        with patch.object(device, "execute", side_effect=side_effect), \
+             patch("subprocess.run") as cleanup, \
+             patch("time.sleep"):
+            with device.launch():
+                self.assertEqual(device.pid, 412)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][1], (self.created, PACKAGE))
+        self.assertEqual(calls[1][1], ("--terminate-running-process", self.created, PACKAGE))
+        self.assertEqual(cleanup.call_count, 2)
+
     def test_app_switch_cannot_hide_process_restart(self):
         from tools.e2e.foundation_mobile import TestDevice
         from types import SimpleNamespace

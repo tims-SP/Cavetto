@@ -382,7 +382,7 @@ jobs:
           python3 tools/build_mobile_bundles.py --out-dir target/dev-sm-bundles --github-env
 
           mkdir -p "$ANDROID_AVD_HOME" results/android-e2e results/standard-suite deliverables/android-interactive
-          "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --abi x86_64 --package-abis arm64-v8a,x86_64 --profile release --build-only
+          "$CAVETTO_ANDROID_PYTHON" tools/e2e/run-android-e2e.py --all --abi x86_64 --package-abis arm64-v8a,x86_64 --profile release --build-only
           cp platforms/mobile/cavetto-dev-host/app/build/outputs/apk/release/app-release.apk \
             deliverables/android-interactive/cavetto-dev-host-arm64-x86_64-release.apk
 
