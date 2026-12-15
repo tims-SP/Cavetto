@@ -85,7 +85,7 @@ def main() -> int:
     ap.add_argument("--github-env", action="store_true")
     args = ap.parse_args()
 
-    release = args.release or os.environ.get("CAVETTO_MOBILE_PROFILE", "release") == "release"
+    release = args.release or os.environ.get("CAVETTO_MOBILE_PROFILE", "debug") == "release"
     env_map = build_all(Path(args.out_dir), release=release, rebuild=True)
     lines = [f"{k}={v}" for k, v in env_map.items()]
     if args.github_env:
