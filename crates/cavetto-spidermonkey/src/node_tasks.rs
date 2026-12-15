@@ -140,6 +140,7 @@ pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
             .map(|d| d.as_secs_f64() * 1000.)
             .unwrap_or(0.)
     };
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut result = json!({"size":m.len(),"file":m.is_file(),"directory":m.is_dir(),"symlink":m.file_type().is_symlink(),"mtimeMs":millis(m.modified()),"atimeMs":millis(m.accessed()),"birthtimeMs":millis(m.created())});
     #[cfg(unix)]
     {
