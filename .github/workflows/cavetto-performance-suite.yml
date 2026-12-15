@@ -10,7 +10,7 @@ on:
       - 'crates/cavetto-bench-web/**'
       - 'crates/cavetto-scene-mutation/**'
       - 'crates/cavetto-gpui-host-renderer/**'
-      - 'crates/cavetto-hermes-bridge/**'
+      - 'crates/cavetto-spidermonkey/**'
       - 'platforms/mobile/cavetto-bench/**'
       - 'platforms/web/bench-index.html'
       - 'packages/ui-kit/**'
@@ -34,7 +34,7 @@ on:
       - 'crates/cavetto-bench-web/**'
       - 'crates/cavetto-scene-mutation/**'
       - 'crates/cavetto-gpui-host-renderer/**'
-      - 'crates/cavetto-hermes-bridge/**'
+      - 'crates/cavetto-spidermonkey/**'
       - 'platforms/mobile/cavetto-bench/**'
       - 'platforms/web/bench-index.html'
       - 'packages/ui-kit/**'
@@ -99,9 +99,8 @@ jobs:
           npm ci --no-audit --no-fund
           python3 tools/prepare_gpui_source.py --fetch --profile android
           python3 -m unittest discover -s tools/tests -v
-          cargo build -p cavetto-hermes-bridge --bin compile-hbc --release
-          python3 tools/bench/build_bench_hbc.py --out-dir target/bench-hbc
-          python3 tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc
+          node tools/build_bench.mjs --all
+          python3 tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-js
           python3 tools/bench/run-web-bench.py --out-dir results/perf-suite
           mkdir -p deliverables
           tar -czf deliverables/perf-linux-x86_64.tar.gz -C target/bench-packages linux-x86_64
@@ -147,13 +146,12 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
-          cargo build -p cavetto-hermes-bridge --bin compile-hbc --release
           bench_venv="$RUNNER_TEMP/cavetto-macos-bench-venv"
           python3 -m venv "$bench_venv"
           "$bench_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
-          "$bench_venv/bin/python" tools/bench/build_bench_hbc.py --out-dir target/bench-hbc
-          "$bench_venv/bin/python" tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc
-          "$bench_venv/bin/python" tools/bench/run-ios-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc --package-device-ipas
+          node tools/build_bench.mjs --all
+          "$bench_venv/bin/python" tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-js
+          "$bench_venv/bin/python" tools/bench/run-ios-bench.py --profile bench-release --out-dir results/perf-suite --skip-js --package-device-ipas
           mkdir -p deliverables/ios-trollstore-ipas
           tar -czf deliverables/perf-macos-arm64.tar.gz -C target/bench-packages macos-arm64
           tar -czf deliverables/perf-ios-arm64-sim.tar.gz -C target/bench-packages ios-arm64-sim
@@ -199,12 +197,11 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           python3 tools/prepare_gpui_source.py --fetch --profile base
-          cargo build -p cavetto-hermes-bridge --bin compile-hbc --release
           win_venv="$RUNNER_TEMP/cavetto-win-bench-venv"
           python3 -m venv "$win_venv"
           "$win_venv/Scripts/python.exe" -m pip install --disable-pip-version-check --quiet Pillow
-          "$win_venv/Scripts/python.exe" tools/bench/build_bench_hbc.py --out-dir target/bench-hbc
-          "$win_venv/Scripts/python.exe" tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-hbc
+          node tools/build_bench.mjs --all
+          "$win_venv/Scripts/python.exe" tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -285,8 +282,7 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           python3 tools/prepare_gpui_source.py --fetch --profile android
-          cargo build -p cavetto-hermes-bridge --bin compile-hbc --release
-          python3 tools/bench/build_bench_hbc.py --out-dir target/bench-hbc
+          node tools/build_bench.mjs --all
 
           mkdir -p "$ANDROID_AVD_HOME" results/android-bench results/perf-suite deliverables/android-perf-apks
           printf 'no\n' | avdmanager create avd --force --name cavetto-perf-avd --package "system-images;android-35;google_apis;x86_64"
@@ -313,7 +309,7 @@ jobs:
           done
           adb shell input keyevent 82 || true
 
-          "$CAVETTO_ANDROID_PYTHON" tools/bench/run-android-bench.py --abi x86_64 --package-abis arm64-v8a,x86_64 --out-dir results/perf-suite --skip-hbc
+          "$CAVETTO_ANDROID_PYTHON" tools/bench/run-android-bench.py --abi x86_64 --package-abis arm64-v8a,x86_64 --out-dir results/perf-suite --skip-js
           for fw in solid; do
             cp "platforms/mobile/cavetto-bench/app/build/outputs/apk/$fw/release/app-$fw-release.apk" \
               "deliverables/android-perf-apks/cavetto-bench-$fw-arm64-x86_64-release.apk"

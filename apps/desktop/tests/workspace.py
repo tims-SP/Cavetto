@@ -110,7 +110,7 @@ def run(binary, root, capture):
         assert len(clips()) == 2, "hidden clipboard recording"
         click(80, 134)
         click(1084, 32)
-        wait_for(lambda: read("shell.json").get("skin") == "Rows", "no committed tabs")
+        wait_for(lambda: str(read("shell.json").get("skin", "")).lower() == "rows", "no committed tabs")
         assert read("last.json") == "board"
         assert state.stat().st_mode & 0o077 == 0
 

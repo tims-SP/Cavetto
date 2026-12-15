@@ -166,6 +166,85 @@ async function openLibrary(installation) {
   if (navigator.storage?.getDirectory && navigator.locks) {
     const root = await (await navigator.storage.getDirectory())
       .getDirectoryHandle(name, {create:true});
+    const opfsSpaceReport = async () => {
+      const homeEntries = [];
+      let homeBytes = 0;
+      for (const folder of Object.values(FOLDERS)) {
+        const dir = await root.getDirectoryHandle(folder, {create:true});
+        for await (const [fname, handle] of dir.entries()) {
+          if (handle.kind === "file") {
+            const f = await handle.getFile();
+            const buf = await f.arrayBuffer();
+            homeBytes += f.size;
+            homeEntries.push({ relative_path: `${folder}/${fname}`, bytes: f.size, sha256: await digest(buf) });
+          }
+        }
+      }
+      homeEntries.sort((a, b) => a.relative_path.localeCompare(b.relative_path));
+      let boardBytes = 0;
+      let stateBytes = 0;
+      let cacheBytes = 0;
+      for (const sname of ["board.json"]) {
+        const fh = await existing(root, sname);
+        if (fh) boardBytes += (await fh.getFile()).size;
+      }
+      for (const sname of ["shell.json", "last-save.json"]) {
+        const fh = await existing(root, sname);
+        if (fh) stateBytes += (await fh.getFile()).size;
+      }
+      const cacheDir = await root.getDirectoryHandle("cache", {create:true});
+      for await (const [, ch] of cacheDir.entries()) {
+        if (ch.kind === "file") cacheBytes += (await ch.getFile()).size;
+      }
+      return {
+        spaces: [`system:OPFS:${name}/system`, `app_sandbox:OPFS:${name}/sandbox`, `cavetto_home:OPFS:${name}/home`],
+        system: { root: `OPFS:${name}/system`, metadata_bytes: stateBytes, cache_bytes: 0, total_bytes: stateBytes },
+        app_sandboxes: [{
+          app: "foundation",
+          install_state: "installed",
+          sandbox_dir: `OPFS:${name}/sandbox`,
+          business_bytes: boardBytes,
+          storage_bytes: stateBytes,
+          cache_bytes: cacheBytes,
+          total_bytes: boardBytes + stateBytes + cacheBytes,
+          file_count: (boardBytes > 0 ? 1 : 0) + (stateBytes > 0 ? 1 : 0),
+        }],
+        cavetto_home: { root: `OPFS:${name}/home`, total_bytes: homeBytes, file_count: homeEntries.length, entries: homeEntries },
+        host_directory_sync_supported: false,
+        host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web OPFS included)",
+      };
+    };
+    const cleanupOpfsCaches = async () => {
+      let reclaimedBytes = 0;
+      let reclaimedFiles = 0;
+      const cacheDir = await root.getDirectoryHandle("cache", {create:true});
+      for await (const [cname, ch] of cacheDir.entries()) {
+        if (ch.kind === "file") {
+          reclaimedBytes += (await ch.getFile()).size;
+          reclaimedFiles += 1;
+          await cacheDir.removeEntry(cname);
+        }
+      }
+      return { scope: "all_caches", reclaimed_bytes: reclaimedBytes, reclaimed_files: reclaimedFiles, cleared_paths: [`OPFS:${name}/cache`], cavetto_home_untouched: true };
+    };
+    const uninstallOpfs = async (app, level) => {
+      let reclaimedBytes = 0;
+      let reclaimedFiles = 0;
+      if (level === "delete_app_data" || level === "delete-app-data") {
+        for (const sname of ["board.json", "shell.json", "last-save.json"]) {
+          const fh = await existing(root, sname);
+          if (fh) {
+            reclaimedBytes += (await fh.getFile()).size;
+            reclaimedFiles += 1;
+            await root.removeEntry(sname);
+          }
+        }
+        const c = await cleanupOpfsCaches();
+        reclaimedBytes += c.reclaimed_bytes;
+        reclaimedFiles += c.reclaimed_files;
+      }
+      return { app: app || "foundation", level, grants_revoked: true, reclaimed_bytes: reclaimedBytes, reclaimed_files: reclaimedFiles, sandbox_retained: level === "retain", cavetto_home_preserved: true };
+    };
     return {
       backend:"OPFS",
       lock:"cavetto-save/" + name,
@@ -179,6 +258,9 @@ async function openLibrary(installation) {
       store:(key, value) => write(root, key, JSON.stringify(value)),
       list:() => files(root),
       save:(folder, record, verifying) => save(root, folder, record, verifying),
+      stats:opfsSpaceReport,
+      cleanupCaches:cleanupOpfsCaches,
+      uninstallTiered:uninstallOpfs,
     };
   }
   // Some WebKit builds have Web Locks but no OPFS. Store real byte arrays
@@ -200,6 +282,73 @@ async function openLibrary(installation) {
     tx.onabort = () => reject(tx.error || Error("Library transaction aborted"));
   });
   const read = (store, key) => transaction(store, "readonly", t => t.get(key));
+  const idbSpaceReport = async () => {
+    const keys = await transaction("files", "readonly", t => t.getAllKeys());
+    const homeEntries = [];
+    let homeBytes = 0;
+    for (const k of keys.sort()) {
+      const buf = await read("files", k);
+      const size = buf ? buf.byteLength : 0;
+      homeBytes += size;
+      homeEntries.push({ relative_path: String(k), bytes: size, sha256: buf ? await digest(buf) : "" });
+    }
+    const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
+    let cacheBytes = 0;
+    let boardBytes = 0;
+    let stateBytes = 0;
+    for (const k of sKeys) {
+      const val = await read("state", k);
+      const sz = JSON.stringify(val ?? null).length;
+      if (String(k).startsWith("cache:")) cacheBytes += sz;
+      else if (k === "board.json") boardBytes += sz;
+      else stateBytes += sz;
+    }
+    return {
+      spaces: [`system:IndexedDB:${name}/system`, `app_sandbox:IndexedDB:${name}/sandbox`, `cavetto_home:IndexedDB:${name}/home`],
+      system: { root: `IndexedDB:${name}/system`, metadata_bytes: stateBytes, cache_bytes: 0, total_bytes: stateBytes },
+      app_sandboxes: [{
+        app: "foundation",
+        install_state: "installed",
+        sandbox_dir: `IndexedDB:${name}/sandbox`,
+        business_bytes: boardBytes,
+        storage_bytes: stateBytes,
+        cache_bytes: cacheBytes,
+        total_bytes: boardBytes + stateBytes + cacheBytes,
+        file_count: sKeys.length,
+      }],
+      cavetto_home: { root: `IndexedDB:${name}/home`, total_bytes: homeBytes, file_count: homeEntries.length, entries: homeEntries },
+      host_directory_sync_supported: false,
+      host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web IndexedDB included)",
+    };
+  };
+  const cleanupIdbCaches = async () => {
+    const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
+    let reclaimedBytes = 0;
+    let reclaimedFiles = 0;
+    for (const k of sKeys) {
+      if (String(k).startsWith("cache:")) {
+        const val = await read("state", k);
+        reclaimedBytes += JSON.stringify(val ?? null).length;
+        reclaimedFiles += 1;
+        await transaction("state", "readwrite", t => t.delete(k));
+      }
+    }
+    return { scope: "all_caches", reclaimed_bytes: reclaimedBytes, reclaimed_files: reclaimedFiles, cleared_paths: [`IndexedDB:${name}/cache`], cavetto_home_untouched: true };
+  };
+  const uninstallIdb = async (app, level) => {
+    let reclaimedBytes = 0;
+    let reclaimedFiles = 0;
+    if (level === "delete_app_data" || level === "delete-app-data") {
+      const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
+      for (const k of sKeys) {
+        const val = await read("state", k);
+        reclaimedBytes += JSON.stringify(val ?? null).length;
+        reclaimedFiles += 1;
+        await transaction("state", "readwrite", t => t.delete(k));
+      }
+    }
+    return { app: app || "foundation", level, grants_revoked: true, reclaimed_bytes: reclaimedBytes, reclaimed_files: reclaimedFiles, sandbox_retained: level === "retain", cavetto_home_preserved: true };
+  };
   return {
     backend:"IndexedDB",
     lock:"cavetto-save/" + name,
@@ -208,6 +357,9 @@ async function openLibrary(installation) {
     read:async (key, fallback) => (await read("state", key)) ?? fallback,
     store:(key, value) => transaction("state", "readwrite", t => t.put(value, key)),
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
+    stats:idbSpaceReport,
+    cleanupCaches:cleanupIdbCaches,
+    uninstallTiered:uninstallIdb,
     async save(folder, {bytes, sha256, file}, verifying) {
       try {
         await transaction("files", "readwrite", t => t.add(bytes.buffer, file));
@@ -247,9 +399,18 @@ export async function foundation(boot, open, wake) {
     vms.forEach(vm => vm.close());
     library.close?.();
   };
-  let rail = false;
-  try { rail = (await library.read("skin.json", {})).rail === true; }
+  let skin = "columns";
+  const VALID_SKINS = new Set(["columns", "rows", "deck"]);
+  try {
+    const savedShell = await library.read("shell.json", null);
+    if (savedShell && typeof savedShell === "object" && !Array.isArray(savedShell) &&
+        VALID_SKINS.has(savedShell.skin) &&
+        (savedShell.app === undefined || typeof savedShell.app === "string")) {
+      skin = savedShell.skin;
+    }
+  }
   catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  let rail = skin === "rows";
   let board = await library.read("board.json", []);
   if (!Array.isArray(board) || !board.every(value => typeof value === "string")) {
     throw Error("Invalid board data");
@@ -258,6 +419,12 @@ export async function foundation(boot, open, wake) {
   let active = 1, picker = null, revision = 0;
   let status = receipt?.status === "recovered" ? "Recovered file. Check Files." :
     receipt?.status === "unknown" ? "Save result unknown. Check Files." : "Ready";
+  let shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
+
+  function companionFor(primary) {
+    if (skin !== "deck") return null;
+    return primary === 1 ? 2 : primary === 2 ? 3 : 2;
+  }
 
   function collect(index, result) {
     changes[index].push(...result.batches);
@@ -269,6 +436,54 @@ export async function foundation(boot, open, wake) {
     return collect(index, await vms[index].dispatch({message}));
   }
   const state = (index, value) => message(index, {type:"state", value});
+  async function loadShellBundle(skinId) {
+    const targetApp = skinId === "deck" ? "shell-deck" : "shell";
+    if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
+    const response = await fetch("/bridge/source?bundle=dist/" + targetApp + suffix, {cache:"no-store"});
+    if (!response.ok) return null;
+    const bundle = await response.json();
+    if (bundle.installation !== boot.installation) throw Error("Mixed installation");
+    if (JSON.parse(bundle.manifest).artifact_id !== targetApp + ":" + profile) {
+      throw Error("Unexpected shell skin package");
+    }
+    shellBundleCache.set(targetApp, bundle);
+    return bundle;
+  }
+  async function switchSkin(requestedSkin) {
+    const nextSkin = typeof requestedSkin === "string" && requestedSkin
+      ? requestedSkin.toLowerCase()
+      : (skin === "columns" ? "rows" : "columns");
+    const nextRail = nextSkin === "rows";
+    const wantApp = nextSkin === "deck" ? "shell-deck" : "shell";
+    const currentApp = JSON.parse(vms[0].initial.manifest || boot.manifest)?.artifact_id?.split(":")[0] || "shell";
+    let candidate = null;
+    if (wantApp !== currentApp) {
+      const bundle = await loadShellBundle(nextSkin);
+      if (bundle) {
+        candidate = await open(bundle);
+        try {
+          const aux = nextSkin === "deck" ? companionFor(active) || 2 : null;
+          await candidate.dispatch({
+            message:{type:"state", value:{rail:nextRail, skin:nextSkin, selected:["", "reader", "board", "files"][active], status}},
+          });
+        } catch (err) {
+          candidate.close();
+          throw err;
+        }
+      }
+    }
+    await library.store("shell.json", {skin:nextSkin});
+    if (candidate) {
+      const previous = vms[0];
+      vms[0] = candidate;
+      changes[0] = [];
+      collect(0, candidate.initial);
+      previous.close();
+    }
+    skin = nextSkin;
+    rail = nextRail;
+    status = "Skin · " + skin;
+  }
   function observe() {
     if (!task || task.snapshot === snapshot) return false;
     snapshot = task.snapshot;
@@ -281,38 +496,46 @@ export async function foundation(boot, open, wake) {
         receipt.status === "unknown" ? "Save result unknown. Check Files." : "Save failed";
       return true;
     }
-    return active === 3;
+    return active === 3 || companionFor(active) === 3;
+  }
+  async function providerPayload(index) {
+    if (index === 2) {
+      const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
+      return {items};
+    }
+    if (index === 3) {
+      return {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend, storage:await library.stats()};
+    }
+    return null;
   }
   async function publish() {
     observe();
-    let provider;
-    if (active === 2) {
-      const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
-      provider = {items};
-    } else if (active === 3) {
-      provider = {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend};
+    const aux = companionFor(active);
+    const pending = [state(0, {rail, skin, selected:["", "reader", "board", "files"][active], status})];
+    const mounted = [0, active];
+    for (const idx of (aux && aux !== active ? [active, aux] : [active])) {
+      const payload = await providerPayload(idx);
+      if (payload) pending.push(state(idx, payload));
+      if (!mounted.includes(idx)) mounted.push(idx);
     }
-    const shell = state(0, {rail, selected:["", "reader", "board", "files"][active], status});
-    if (provider) {
-      // Each dispatch owns its Worker mailbox until the reply arrives, even
-      // if a sibling failed. Never publish a partial group of Scene updates.
-      const results = await Promise.allSettled([state(active, provider), shell]);
-      const failure = results.find(result => result.status === "rejected");
-      if (failure) throw failure.reason;
-    } else await shell;
+    const results = await Promise.allSettled(pending);
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
     const surfaces = changes.map(batches => batches.splice(0));
-    return {batches:[{active, surfaces}], revision:++revision, engine:vms[0].initial.engine,
-      nodes:vms[0].nodes + vms[active].nodes - 1, instances:vms.length, storage:library.backend};
+    const mounts = [{slot:"app-surface", surface:active}];
+    if (aux && aux !== active) mounts.push({slot:"aux-surface", surface:aux});
+    const nodeTotal = mounted.reduce((acc, idx) => acc + vms[idx].nodes, 0) - mounts.length;
+    return {batches:[{active, mounts, surfaces}], revision:++revision, engine:vms[0].initial.engine,
+      nodes:nodeTotal, instances:vms.length, storage:library.backend};
   }
   function cancel() {
     picker = null;
     receipt = {status:"cancelled"};
     status = "Save cancelled";
   }
-  async function apply(owner, {action, id}) {
+  async function apply(owner, {action, id, skin: requestedSkin}) {
     if (owner === 0 && action === "switch_skin") {
-      await library.store("skin.json", {rail:!rail});
-      rail = !rail;
+      await switchSkin(requestedSkin);
     } else if (owner === 0 && ["reader","board","files"].includes(action)) {
       if (picker) cancel();
       active = ["","reader","board","files"].indexOf(action);
@@ -321,7 +544,7 @@ export async function foundation(boot, open, wake) {
       await library.store("board.json", next);
       board = next;
       status = "Added to board";
-      active = 2;
+      if (skin !== "deck") active = 2;
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
       const next = board.filter(item => item !== id);
       await library.store("board.json", next);
@@ -360,6 +583,9 @@ export async function foundation(boot, open, wake) {
       }
       task = startSave(library, FOLDERS[action], source, ++sequence, wake);
       status = "Saving…";
+    } else if (owner === 3 && !task && action === "cleanup_caches") {
+      const c = await library.cleanupCaches();
+      status = `Cleaned ${c.reclaimed_bytes} B caches · Home preserved`;
     } else {
       throw Error("Operation denied for this provider or task state");
     }
@@ -367,7 +593,8 @@ export async function foundation(boot, open, wake) {
   async function dispatch(events) {
     if (closed) throw Error("Retired workspace");
     const owner = Math.floor(events[0].target_node_id / NAMESPACE);
-    if (owner !== 0 && owner !== active) throw Error("Inactive surface");
+    const aux = companionFor(active);
+    if (owner !== 0 && owner !== active && owner !== aux) throw Error("Inactive surface");
     const local = events.map(event => {
       if (event.scene_revision !== revision || Math.floor(event.target_node_id / NAMESPACE) !== owner) {
         throw Error("Stale or mixed surface input");
@@ -409,6 +636,13 @@ export async function foundation(boot, open, wake) {
       initial:await publish(), close, dispatch,
       saving:() => Boolean(task),
       poll:() => observe() ? publish() : null,
+      storageUsage:() => library.stats(),
+      storageCleanup:async () => {
+        const res = await library.cleanupCaches();
+        const refreshed = await publish();
+        return { receipt: res, turn: refreshed };
+      },
+      storageUninstall:(app, level) => library.uninstallTiered(app, level),
     };
   } catch (error) {
     close();

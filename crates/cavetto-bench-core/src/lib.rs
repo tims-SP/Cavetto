@@ -1,16 +1,17 @@
 //! `cavetto-bench-core`: Pure Release Performance Benchmark Engine.
 //! Strictly strips all dev RPC/HTTP/TLS/Inspector/Debugger/Multi-bundle runtime overhead.
-//! Executes a single embedded Production framework HBC through real Hermes Lean VM +
+//! Executes a single embedded Production JS bundle through SpiderMonkey + StencilCache +
 //! `cavetto_scene_mutation::Scene` + `cavetto-gpui-host-renderer::render_scene_tree` + native GPUI `Render`.
 
 use gpui::{canvas, div, prelude::*, Bounds, Context, Window};
 use cavetto_gpui_host_renderer::{render_scene_tree, EventDispatcherFn, HostStateTable};
-use cavetto_hermes_bridge::SceneRuntime;
 use cavetto_scene_mutation::contract::{EventPhase, HostEvent};
 use cavetto_scene_mutation::Scene;
+use cavetto_spidermonkey::{Bundle, Runtime};
 use parking_lot::{Condvar, Mutex};
 use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -18,7 +19,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-include!(concat!(env!("OUT_DIR"), "/embedded_bench_hbc.rs"));
+include!(concat!(env!("OUT_DIR"), "/embedded_bench_js.rs"));
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn current_process_rss_kib() -> Option<u64> {
@@ -205,6 +206,7 @@ pub enum BenchJsCmd {
         sequence: u64,
         reply: Sender<Result<(usize, u64), String>>,
     },
+    Shutdown(Sender<()>),
 }
 
 pub struct BenchSharedState {
@@ -352,22 +354,55 @@ fn make_bench_event(case_name: &str, seq: u64, rev: u64) -> HostEvent {
     }
 }
 
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub fn start_bench_session(
     process_start: Instant,
-    hbc_override: Option<PathBuf>,
+    bundle_override: Option<PathBuf>,
     out_json_path: Option<PathBuf>,
     hold_ms: u64,
     backend_name: &'static str,
     on_complete: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<BenchSession, String> {
-    let bytecode = if let Some(path) = hbc_override {
+    let raw_bytes = if let Some(path) = bundle_override {
         std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?
-    } else if !BENCH_HBC.is_empty() {
-        BENCH_HBC.to_vec()
+    } else if !BENCH_JS.is_empty() {
+        BENCH_JS.to_vec()
     } else {
-        return Err("No embedded BENCH_HBC and no --hbc override supplied".to_string());
+        return Err("No embedded BENCH_JS and no --bundle override supplied".to_string());
     };
-    let hbc_bytes = bytecode.len();
+    if raw_bytes.starts_with(b"\xc6\x1f\xbc\x03") {
+        return Err("Legacy HBC bytecode is unsupported; supply a UTF-8 JS bundle".to_string());
+    }
+    let source = String::from_utf8(raw_bytes)
+        .map_err(|e| format!("benchmark bundle must be valid UTF-8 JS: {e}"))?;
+    let bundle_bytes = source.len();
+    let digest = format!("{:x}", Sha256::digest(source.as_bytes()));
+    let artifact_id = format!("bench-{BENCH_FRAMEWORK}");
+    let manifest = json!({
+        "artifact_id": artifact_id,
+        "artifact_digest": digest,
+    })
+    .to_string();
+    let bundle = Bundle::from_trusted_manifest(&manifest, source)?;
+
+    let bench_data_root = out_json_path
+        .as_deref()
+        .and_then(|p| p.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!(
+            "cavetto-bench-sm-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
 
     let shared = Arc::new((
         Mutex::new(BenchSharedState {
@@ -391,59 +426,88 @@ pub fn start_bench_session(
     let shared_js = shared.clone();
     let wake_js = wake_tx.clone();
     std::thread::Builder::new()
-        .name("cavetto-bench-hermes".into())
+        .name("cavetto-bench-spidermonkey".into())
         .spawn(move || {
-            let mut rt = match SceneRuntime::new() {
+            let _temp_guard = TempDirGuard(bench_data_root.clone());
+            let mut rt = match Runtime::new(bench_data_root, Duration::from_secs(30)) {
                 Ok(r) => r,
                 Err(e) => {
                     let _ = init_tx.send(Err(e));
                     return;
                 }
             };
-            if let Err(e) = rt.eval_hbc(&bytecode) {
-                let _ = init_tx.send(Err(e));
-                return;
-            }
+            let target = match rt.activate(bundle, &[]) {
+                Ok(t) => t,
+                Err(e) => {
+                    let _ = init_tx.send(Err(e));
+                    return;
+                }
+            };
             {
+                let initial_scene = match rt.scene(target) {
+                    Ok(s) => s.clone(),
+                    Err(e) => {
+                        let _ = init_tx.send(Err(e));
+                        return;
+                    }
+                };
                 let (lock, cv) = &*shared_js;
                 let mut g = lock.lock();
-                g.scene = rt.scene().clone();
+                g.scene = initial_scene;
                 cv.notify_all();
             }
             let _ = wake_js.try_send(());
             let _ = init_tx.send(Ok(()));
 
+            let mut shutdown_ack: Option<Sender<()>> = None;
             while let Ok(cmd) = js_rx.recv() {
                 match cmd {
+                    BenchJsCmd::Shutdown(ack) => {
+                        shutdown_ack = Some(ack);
+                        break;
+                    }
                     BenchJsCmd::DispatchEvents { events } => {
-                        let payload = serde_json::to_vec(&events).unwrap_or_else(|_| b"[]".to_vec());
-                        let _ = rt.dispatch_host_events(&payload);
-                        let (lock, cv) = &*shared_js;
-                        let mut g = lock.lock();
-                        g.scene = rt.scene().clone();
-                        cv.notify_all();
-                        let _ = wake_js.try_send(());
+                        let _ = rt.dispatch(target, &events);
+                        if let Ok(scene) = rt.scene(target) {
+                            let (lock, cv) = &*shared_js;
+                            let mut g = lock.lock();
+                            g.scene = scene.clone();
+                            cv.notify_all();
+                            let _ = wake_js.try_send(());
+                        }
                     }
                     BenchJsCmd::RunBenchStep {
                         case_name,
                         sequence,
                         reply,
                     } => {
-                        let rev = rt.scene().revision();
-                        let ops_before = rt.scene().operations();
-                        let ev = [make_bench_event(&case_name, sequence, rev)];
-                        let payload = serde_json::to_vec(&ev).unwrap_or_else(|_| b"[]".to_vec());
+                        let (rev, ops_before) = match rt.scene(target) {
+                            Ok(s) => (s.revision(), s.operations()),
+                            Err(e) => {
+                                let _ = reply.send(Err(e));
+                                continue;
+                            }
+                        };
+                        let ev = make_bench_event(&case_name, sequence, rev);
                         let t0 = Instant::now();
-                        let res = rt.dispatch_host_events(&payload);
+                        let res = rt.dispatch_bench_step(target, &ev);
                         let t0_to_t1_us = t0.elapsed().as_micros() as u64;
                         match res {
                             Ok(()) => {
-                                let ops_after = rt.scene().operations();
+                                let scene_snapshot = match rt.scene(target) {
+                                    Ok(s) => s,
+                                    Err(e) => {
+                                        let _ = reply.send(Err(e));
+                                        continue;
+                                    }
+                                };
+                                let ops_after = scene_snapshot.operations();
                                 let delta = ops_after.saturating_sub(ops_before);
+                                let cloned = scene_snapshot.clone();
                                 {
                                     let (lock, cv) = &*shared_js;
                                     let mut g = lock.lock();
-                                    g.scene = rt.scene().clone();
+                                    g.scene = cloned;
                                     g.pending_render_at = Some((t0, t0_to_t1_us));
                                     cv.notify_all();
                                 }
@@ -457,12 +521,17 @@ pub fn start_bench_session(
                     }
                 }
             }
+            drop(rt);
+            drop(_temp_guard);
+            if let Some(ack) = shutdown_ack {
+                let _ = ack.send(());
+            }
         })
-        .map_err(|e| format!("spawn bench hermes thread: {e}"))?;
+        .map_err(|e| format!("spawn bench spidermonkey thread: {e}"))?;
 
     init_rx
         .recv()
-        .map_err(|_| "bench hermes thread exited before init".to_string())??;
+        .map_err(|_| "bench spidermonkey thread exited before init".to_string())??;
 
     // Driver thread: waits for first GPUI frame, warms up, executes all 9 cases, prints report, quits
     let shared_drv = shared.clone();
@@ -704,7 +773,7 @@ pub fn start_bench_session(
                     "backend": backend_name,
                     "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" },
                     "artifact_bytes": artifact_bytes,
-                    "hbc_bytes": hbc_bytes,
+                    "bundle_bytes": bundle_bytes,
                     "cold_start_ms": g.first_frame_ms,
                     "peak_rss_kib": if peak_rss > 0 { Value::from(peak_rss) } else { Value::Null },
                     "cases": cases,
@@ -744,6 +813,10 @@ pub fn start_bench_session(
             }
             if hold_ms > 0 {
                 std::thread::sleep(Duration::from_millis(hold_ms));
+            }
+            let (stx, srx) = mpsc::channel();
+            if tx_drv.send(BenchJsCmd::Shutdown(stx)).is_ok() {
+                let _ = srx.recv_timeout(Duration::from_secs(5));
             }
             {
                 let mut g = shared_drv.0.lock();

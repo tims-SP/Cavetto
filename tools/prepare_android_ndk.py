@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select the same Android libc++ toolchain for Hermes and its APK consumers in CI."""
+"""Select the pinned Android NDK libc++ toolchain for SpiderMonkey and its APK consumers in CI."""
 
 import json
 import os
@@ -26,7 +26,7 @@ def prepare_ndk(sdk: Path, version: str) -> Path:
 def main() -> None:
     spec = json.loads(Path(__file__).with_name("matrix_spec.json").read_text(encoding="utf-8"))
     sdk = Path(os.environ.get("ANDROID_SDK_ROOT") or os.environ["ANDROID_HOME"])
-    ndk = prepare_ndk(sdk, spec["hermes_engine"]["android_ndk_version"])
+    ndk = prepare_ndk(sdk, spec["android_ndk_version"])
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
         print(f"ANDROID_NDK_HOME={ndk}", file=env)
         print(f"ANDROID_NDK_ROOT={ndk}", file=env)

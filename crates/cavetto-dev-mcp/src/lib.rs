@@ -198,6 +198,11 @@ pub fn mcp_tools_manifest() -> Value {
         ("fuzz.explore", "Run seeded deterministic random action explorer over active UI targets capturing failing trace (Controller required)"),
         ("replay.shrink", "Minimize failing step sequence via delta-debugging into smallest reproducible regression (Controller required)"),
         ("platform.matrix", "Report 6-platform L0-L4 capability matrix and honest unsupported flags"),
+        ("storage.usage", "Inspect Three-Space storage usage breakdown (System, App Sandbox, Cavetto Home)"),
+        ("storage.cleanup", "Clean regenerable System/App caches or retained uninstalled app sandboxes without touching Cavetto Home (Controller required)"),
+        ("storage.export", "Export user-owned Cavetto Home files to destination with SHA-256 verification (Controller required)"),
+        ("storage.uninstall", "Uninstall an app with explicit retain or delete-app-data tier (preserving Cavetto Home; Controller required)"),
+        ("storage.sync", "Inspect host-directory sync status (explicitly UNSUPPORTED_CAPABILITY across all 6 platforms)"),
     ];
     let defs: Vec<Value> = tools
         .into_iter()
@@ -299,6 +304,9 @@ pub fn handle_mcp_jsonrpc(
                     | "replay.fork"
                     | "replay.close"
                     | "coverage.record"
+                    | "storage.cleanup"
+                    | "storage.export"
+                    | "storage.uninstall"
             );
             if requires_controller && principal.max_role < LeaseRole::Controller {
                 return json!({
@@ -870,7 +878,14 @@ mod tests {
                 .unwrap();
             assert_ne!(r_ro["result"]["isError"], true, "expected read-only {ro_tool} allowed for observer");
         }
-        for mut_tool in ["state.edit", "record.start", "coverage.record"] {
+        for mut_tool in [
+            "state.edit",
+            "record.start",
+            "coverage.record",
+            "storage.cleanup",
+            "storage.export",
+            "storage.uninstall",
+        ] {
             let r_mut = client
                 .post(&url)
                 .header("Authorization", "Bearer obs-tok")

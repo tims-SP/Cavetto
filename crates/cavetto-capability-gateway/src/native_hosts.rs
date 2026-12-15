@@ -7,7 +7,7 @@
 use crate::linux_host::{CapabilityBackend, LinuxHostBackend};
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
 use crate::persistence::{kv_app_storage, scoped_secrets};
-use crate::providers::{ComposedHostBackend, DomainCapabilityProvider};
+use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AuthorizationState, AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
@@ -512,6 +512,12 @@ impl PlatformOsPermissionProvider {
                     details: "Web NFC restricted on non-Android/non-HTTPS contexts".into(),
                 },
             ),
+            (_, "storage.sync") => (
+                AuthorizationState::Restricted,
+                DeploymentReadiness::RestrictedByPolicy {
+                    details: "UNSUPPORTED_CAPABILITY: host-directory sync deferred across all 6 platforms".into(),
+                },
+            ),
             _ => (AuthorizationState::NotRequested, DeploymentReadiness::Ready),
         }
     }
@@ -604,6 +610,10 @@ impl MacosHostBackend {
                 backend_label: "macos-app-support-fs",
                 description: "macOS Application Support app-sandboxed KV/file storage",
                 app_storage_root,
+            }),
+            Arc::new(StorageSyncProvider {
+                provider_id: "macos.storage.sync",
+                platform_label: "macos",
             }),
             Arc::new(FilePickerProvider {
                 provider_id: "macos.file.picker",
@@ -936,6 +946,10 @@ impl WindowsHostBackend {
                 description: "Windows LocalAppData application storage",
                 app_storage_root,
             }),
+            Arc::new(StorageSyncProvider {
+                provider_id: "windows.storage.sync",
+                platform_label: "windows",
+            }),
             Arc::new(FilePickerProvider {
                 provider_id: "windows.file.picker",
                 implementation: "windows-ifileopendialog",
@@ -1238,6 +1252,10 @@ impl TargetProfileHostBackend {
                         description: "iOS NSDocumentDirectory / NSApplicationSupportDirectory sandbox",
                         app_storage_root,
                     }),
+                    Arc::new(StorageSyncProvider {
+                        provider_id: "ios.storage.sync",
+                        platform_label: "ios",
+                    }),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "ios.credentials.keychain",
                         domain_id: "credentials.secure",
@@ -1324,6 +1342,10 @@ impl TargetProfileHostBackend {
                         description: "Android Context.getFilesDir() app-private storage",
                         app_storage_root,
                     }),
+                    Arc::new(StorageSyncProvider {
+                        provider_id: "android.storage.sync",
+                        platform_label: "android",
+                    }),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "android.credentials.keystore",
                         domain_id: "credentials.secure",
@@ -1409,6 +1431,10 @@ impl TargetProfileHostBackend {
                         backend_label: "web-opfs-or-storage-volatile",
                         description: "Browser Storage / OPFS Worker VFS (subject to origin quota)",
                         app_storage_root,
+                    }),
+                    Arc::new(StorageSyncProvider {
+                        provider_id: "web.storage.sync",
+                        platform_label: "web",
                     }),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "web.ui.clipboard",

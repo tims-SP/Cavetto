@@ -192,3 +192,70 @@ impl CapabilityBackend for ComposedHostBackend {
         ComposedHostBackend::sync_os_permissions(self, ctx, capability_id)
     }
 }
+
+/// Explicitly deferred capability across all 6 platforms (`linux`, `macos`,
+/// `windows`, `ios`, `android`, `web`): host-directory sync is intentionally
+/// disabled to avoid duplicated user data and stale references.
+pub(crate) struct StorageSyncProvider {
+    pub(crate) provider_id: &'static str,
+    pub(crate) platform_label: &'static str,
+}
+
+impl DomainCapabilityProvider for StorageSyncProvider {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            provider_id: self.provider_id.into(),
+            domain_id: "storage.sync".into(),
+            implementation: "deferred-host-directory-sync".into(),
+            supported_features: std::collections::BTreeSet::from(["storage.sync".into()]),
+            priority: 100,
+        }
+    }
+
+    fn capability_id(&self) -> &str {
+        "storage.sync"
+    }
+
+    fn probe(
+        &self,
+    ) -> (
+        CapabilityDescriptor,
+        CapabilitySupport,
+        AvailabilityState,
+        DeploymentReadiness,
+    ) {
+        (
+            CapabilityDescriptor {
+                id: "storage.sync".into(),
+                category: "storage".into(),
+                requires_permission: false,
+                description: format!(
+                    "Host-directory sync deferred on '{}' to prevent data duplication and stale references",
+                    self.platform_label
+                ),
+            },
+            CapabilitySupport::Unsupported {
+                reason: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Linux, macOS, Windows, iOS, Android, Web)".into(),
+            },
+            AvailabilityState::Unavailable {
+                reason: "host-directory sync intentionally deferred".into(),
+            },
+            DeploymentReadiness::RestrictedByPolicy {
+                details: "UNSUPPORTED_CAPABILITY: host-directory sync disabled across all 6 platforms".into(),
+            },
+        )
+    }
+
+    fn invoke(
+        &self,
+        _ctx: &ExecutionContext,
+        _action: &str,
+        _args: &Value,
+        _picked_path: Option<&str>,
+    ) -> Result<Value, String> {
+        Err(format!(
+            "UNSUPPORTED_CAPABILITY: host-directory sync is deferred on '{}' (Linux, macOS, Windows, iOS, Android, Web)",
+            self.platform_label
+        ))
+    }
+}

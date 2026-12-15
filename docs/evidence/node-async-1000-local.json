@@ -1,0 +1,1005 @@
+{
+  "runtime_commit": "ca400c59b2c8dc822529bfd60c27bd8ed1af1694",
+  "engine": "JavaScript-C153.9.0",
+  "note": "Local isolated test; one run per scenario, mixed debug/release builds explicitly indicated; not directly comparable. The pool smoke source is added after the runtime commit. No credentials or keys included.",
+  "server_versions": {
+    "redis": "8.0.2",
+    "pg": "17.12",
+    "mysql": "8.4.13"
+  },
+  "npm_versions": {
+    "redis": "6.4.0",
+    "pg": "8.23.1",
+    "mysql2": "3.26.6"
+  },
+  "drivers": {
+    "redis": {
+      "direct_build": "debug",
+      "direct": [
+        {
+          "case": "1000:1:0",
+          "result": {
+            "connect_ms": 1536.774349,
+            "connections": 1000,
+            "driver": "redis",
+            "errors": 0,
+            "query_ms": 256.0608810000001,
+            "status": "PASS"
+          },
+          "drain_ms": 0.041,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 299905,
+            "bytes_written": 293000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 12905,
+            "external_bytes": 299905,
+            "external_capacity": 9118720,
+            "external_freed": 0,
+            "external_peak": 9118720,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 10,
+            "write_copy": 293000
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 299905,
+            "bytes_written": 293000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 12905,
+            "external_bytes": 299905,
+            "external_capacity": 0,
+            "external_freed": 4905,
+            "external_peak": 9118720,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 10,
+            "write_copy": 293000
+          }
+        },
+        {
+          "case": "1000:1:1",
+          "before_revoke": {
+            "active_sockets": 1000,
+            "active_timers": 2000,
+            "bytes_read": 301000,
+            "bytes_written": 343000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 14001,
+            "external_bytes": 301000,
+            "external_capacity": 0,
+            "external_freed": 5000,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 1000,
+            "queued_bytes": 0,
+            "waits": 13,
+            "write_copy": 343000
+          },
+          "revoke_ms": 15.516,
+          "at_revoke": {
+            "active_sockets": 0,
+            "active_timers": 2000,
+            "bytes_read": 301000,
+            "bytes_written": 343000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 15001,
+            "external_bytes": 301000,
+            "external_capacity": 0,
+            "external_freed": 5000,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 13,
+            "write_copy": 343000
+          },
+          "result": {
+            "connect_ms": 1323.6278040000002,
+            "connections": 1000,
+            "driver": "redis",
+            "errors": 1001,
+            "query_ms": 327.62226999999984,
+            "rejected": 1000,
+            "status": "PASS"
+          },
+          "drain_ms": 0.041,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 301000,
+            "bytes_written": 343000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 15001,
+            "external_bytes": 301000,
+            "external_capacity": 0,
+            "external_freed": 5000,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 14,
+            "write_copy": 343000
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 301000,
+            "bytes_written": 343000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 15001,
+            "external_bytes": 301000,
+            "external_capacity": 0,
+            "external_freed": 5000,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 14,
+            "write_copy": 343000
+          }
+        }
+      ],
+      "pool_build": "debug",
+      "pool": [
+        {
+          "case": "1000:1:0",
+          "result": {
+            "connect_ms": 25.95788300000004,
+            "driver": "redis",
+            "pool_limit": 16,
+            "query_ms": [
+              442.8098169999999,
+              371.23961499999984
+            ],
+            "requests_per_wave": 1000,
+            "status": "PASS",
+            "workload": "pool"
+          },
+          "drain_ms": 0.042,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 18667,
+            "bytes_written": 32464,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 6159,
+            "external_bytes": 18667,
+            "external_capacity": 2178048,
+            "external_freed": 0,
+            "external_peak": 2178048,
+            "peak_sockets": 16,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 530,
+            "write_copy": 32464
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 18667,
+            "bytes_written": 32464,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 6159,
+            "external_bytes": 18667,
+            "external_capacity": 0,
+            "external_freed": 2063,
+            "external_peak": 2178048,
+            "peak_sockets": 16,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 530,
+            "write_copy": 32464
+          }
+        }
+      ],
+      "release_comparison": {
+        "node_version": "24.24.0",
+        "node": {
+          "status": "PASS",
+          "driver": "redis",
+          "connections": 1000,
+          "connect_ms": 2468.670678,
+          "query_ms": 64.31798299999991,
+          "errors": 0
+        },
+        "core": {
+          "connect_ms": 1384.5229210000002,
+          "connections": 1000,
+          "driver": "redis",
+          "errors": 0,
+          "query_ms": 153.38214300000004,
+          "status": "PASS"
+        },
+        "note": "Sequential same isolated server, one sample; not statistically stable."
+      },
+      "release_three_pair_comparison": {
+        "samples": {
+          "node": [
+            {
+              "status": "PASS",
+              "driver": "redis",
+              "connections": 1000,
+              "connect_ms": 2253.793898,
+              "query_ms": 61.78182199999992,
+              "errors": 0,
+              "user_s": 2.346,
+              "system_s": 0.532,
+              "maxrss_kib": 223368.0,
+              "wall_s": 2.523
+            },
+            {
+              "status": "PASS",
+              "driver": "redis",
+              "connections": 1000,
+              "connect_ms": 2130.6984700000003,
+              "query_ms": 75.40304100000003,
+              "errors": 0,
+              "user_s": 2.121,
+              "system_s": 0.655,
+              "maxrss_kib": 238380.0,
+              "wall_s": 2.422
+            },
+            {
+              "status": "PASS",
+              "driver": "redis",
+              "connections": 1000,
+              "connect_ms": 1791.96159,
+              "query_ms": 100.02870699999994,
+              "errors": 0,
+              "user_s": 2.048,
+              "system_s": 0.384,
+              "maxrss_kib": 230208.0,
+              "wall_s": 2.12
+            }
+          ],
+          "core": [
+            {
+              "connect_ms": 1400.723501,
+              "connections": 1000,
+              "driver": "redis",
+              "errors": 0,
+              "query_ms": 100.98457299999971,
+              "status": "PASS",
+              "user_s": 1.386,
+              "system_s": 0.439,
+              "maxrss_kib": 151372.0,
+              "wall_s": 1.771
+            },
+            {
+              "connect_ms": 1405.298912,
+              "connections": 1000,
+              "driver": "redis",
+              "errors": 0,
+              "query_ms": 168.56590300000016,
+              "status": "PASS",
+              "user_s": 1.457,
+              "system_s": 0.59,
+              "maxrss_kib": 146032.0,
+              "wall_s": 1.974
+            },
+            {
+              "connect_ms": 1385.677778,
+              "connections": 1000,
+              "driver": "redis",
+              "errors": 0,
+              "query_ms": 133.69233699999972,
+              "status": "PASS",
+              "user_s": 1.493,
+              "system_s": 0.431,
+              "maxrss_kib": 152992.0,
+              "wall_s": 1.77
+            }
+          ]
+        },
+        "median": {
+          "node": {
+            "connect_ms": 2130.6984700000003,
+            "query_ms": 75.40304100000003,
+            "user_s": 2.121,
+            "system_s": 0.532,
+            "maxrss_kib": 230208.0,
+            "wall_s": 2.422
+          },
+          "core": {
+            "connect_ms": 1400.723501,
+            "query_ms": 133.69233699999972,
+            "user_s": 1.457,
+            "system_s": 0.439,
+            "maxrss_kib": 151372.0,
+            "wall_s": 1.771
+          }
+        }
+      }
+    },
+    "pg": {
+      "direct_build": "release",
+      "direct": [
+        {
+          "case": "1000:1:0",
+          "result": {
+            "connect_ms": 1600.4936369999998,
+            "connections": 1000,
+            "driver": "pg",
+            "errors": 0,
+            "query_ms": 59.690665999999965,
+            "status": "PASS"
+          },
+          "drain_ms": 0.014,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 699000,
+            "bytes_written": 259000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 15000,
+            "external_bytes": 699000,
+            "external_capacity": 9216000,
+            "external_freed": 0,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 155,
+            "write_copy": 259000
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 699000,
+            "bytes_written": 259000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 15000,
+            "external_bytes": 699000,
+            "external_capacity": 0,
+            "external_freed": 5000,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 155,
+            "write_copy": 259000
+          }
+        },
+        {
+          "case": "1000:1:1",
+          "before_revoke": {
+            "active_sockets": 1000,
+            "active_timers": 0,
+            "bytes_read": 699000,
+            "bytes_written": 279000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 13001,
+            "external_bytes": 699000,
+            "external_capacity": 9216000,
+            "external_freed": 0,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 1000,
+            "queued_bytes": 0,
+            "waits": 56,
+            "write_copy": 279000
+          },
+          "revoke_ms": 17.553,
+          "at_revoke": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 699000,
+            "bytes_written": 279000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 14001,
+            "external_bytes": 699000,
+            "external_capacity": 9216000,
+            "external_freed": 0,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 56,
+            "write_copy": 279000
+          },
+          "result": {
+            "connect_ms": 1415.671963,
+            "connections": 1000,
+            "driver": "pg",
+            "errors": 2000,
+            "query_ms": 63.46458299999995,
+            "rejected": 1000,
+            "status": "PASS"
+          },
+          "drain_ms": 0.013,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 699000,
+            "bytes_written": 279000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 14001,
+            "external_bytes": 699000,
+            "external_capacity": 9216000,
+            "external_freed": 0,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 57,
+            "write_copy": 279000
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 699000,
+            "bytes_written": 279000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 14001,
+            "external_bytes": 699000,
+            "external_capacity": 0,
+            "external_freed": 5000,
+            "external_peak": 9216000,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 57,
+            "write_copy": 279000
+          }
+        }
+      ],
+      "pool_build": "release",
+      "pool": [
+        {
+          "case": "1000:1:0",
+          "result": {
+            "connect_ms": 1.528053,
+            "driver": "pg",
+            "pool_limit": 16,
+            "query_ms": [
+              186.548512,
+              106.84570100000002
+            ],
+            "requests_per_wave": 1000,
+            "status": "PASS",
+            "workload": "pool"
+          },
+          "drain_ms": 2.317,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 138160,
+            "bytes_written": 51760,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 4208,
+            "external_bytes": 138160,
+            "external_capacity": 2179072,
+            "external_freed": 0,
+            "external_peak": 2179072,
+            "peak_sockets": 16,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 140,
+            "write_copy": 51760
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 138160,
+            "bytes_written": 51760,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 4208,
+            "external_bytes": 138160,
+            "external_capacity": 0,
+            "external_freed": 2064,
+            "external_peak": 2179072,
+            "peak_sockets": 16,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 140,
+            "write_copy": 51760
+          }
+        }
+      ],
+      "release_comparison": {
+        "node_version": "24.24.0",
+        "node": {
+          "status": "PASS",
+          "driver": "pg",
+          "connections": 1000,
+          "connect_ms": 2884.288832,
+          "query_ms": 81.69920300000013,
+          "errors": 0
+        },
+        "core": {
+          "connect_ms": 1579.978712,
+          "connections": 1000,
+          "driver": "pg",
+          "errors": 0,
+          "query_ms": 59.4456560000001,
+          "status": "PASS"
+        },
+        "note": "Sequential same isolated server, one sample; not statistically stable."
+      },
+      "release_three_pair_comparison": {
+        "samples": {
+          "node": [
+            {
+              "status": "PASS",
+              "driver": "pg",
+              "connections": 1000,
+              "connect_ms": 2696.435321,
+              "query_ms": 71.04143499999964,
+              "errors": 0,
+              "user_s": 3.861,
+              "system_s": 0.492,
+              "maxrss_kib": 194772.0,
+              "wall_s": 3.997
+            },
+            {
+              "status": "PASS",
+              "driver": "pg",
+              "connections": 1000,
+              "connect_ms": 2365.499498,
+              "query_ms": 78.98062299999992,
+              "errors": 0,
+              "user_s": 3.031,
+              "system_s": 0.462,
+              "maxrss_kib": 189464.0,
+              "wall_s": 2.884
+            },
+            {
+              "status": "PASS",
+              "driver": "pg",
+              "connections": 1000,
+              "connect_ms": 2546.395121,
+              "query_ms": 71.38263000000006,
+              "errors": 0,
+              "user_s": 3.201,
+              "system_s": 0.4,
+              "maxrss_kib": 194684.0,
+              "wall_s": 2.981
+            }
+          ],
+          "core": [
+            {
+              "connect_ms": 1385.140465,
+              "connections": 1000,
+              "driver": "pg",
+              "errors": 0,
+              "query_ms": 60.76470200000017,
+              "status": "PASS",
+              "user_s": 1.799,
+              "system_s": 0.357,
+              "maxrss_kib": 124520.0,
+              "wall_s": 2.099
+            },
+            {
+              "connect_ms": 1601.019905,
+              "connections": 1000,
+              "driver": "pg",
+              "errors": 0,
+              "query_ms": 65.29095400000006,
+              "status": "PASS",
+              "user_s": 3.126,
+              "system_s": 0.635,
+              "maxrss_kib": 130056.0,
+              "wall_s": 3.695
+            },
+            {
+              "connect_ms": 1917.112171,
+              "connections": 1000,
+              "driver": "pg",
+              "errors": 0,
+              "query_ms": 64.14893600000005,
+              "status": "PASS",
+              "user_s": 2.329,
+              "system_s": 0.428,
+              "maxrss_kib": 126548.0,
+              "wall_s": 2.527
+            }
+          ]
+        },
+        "median": {
+          "node": {
+            "connect_ms": 2546.395121,
+            "query_ms": 71.38263000000006,
+            "user_s": 3.201,
+            "system_s": 0.462,
+            "maxrss_kib": 194684.0,
+            "wall_s": 2.981
+          },
+          "core": {
+            "connect_ms": 1601.019905,
+            "query_ms": 64.14893600000005,
+            "user_s": 2.329,
+            "system_s": 0.428,
+            "maxrss_kib": 126548.0,
+            "wall_s": 2.527
+          }
+        }
+      }
+    },
+    "mysql": {
+      "direct_build": "debug",
+      "direct": [
+        {
+          "case": "1000:1:0",
+          "result": {
+            "connect_ms": 1691.207233,
+            "connections": 1000,
+            "driver": "mysql2",
+            "errors": 0,
+            "query_ms": 123.86993300000016,
+            "status": "PASS"
+          },
+          "drain_ms": 35.428,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 164000,
+            "bytes_written": 216012,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 10104,
+            "external_bytes": 164000,
+            "external_capacity": 7227392,
+            "external_freed": 0,
+            "external_peak": 7227392,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 1272,
+            "write_copy": 216012
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 164000,
+            "bytes_written": 216012,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 10104,
+            "external_bytes": 164000,
+            "external_capacity": 0,
+            "external_freed": 3058,
+            "external_peak": 7227392,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 1272,
+            "write_copy": 216012
+          }
+        },
+        {
+          "case": "1000:1:1",
+          "before_revoke": {
+            "active_sockets": 1000,
+            "active_timers": 0,
+            "bytes_read": 164000,
+            "bytes_written": 233000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 9004,
+            "external_bytes": 164000,
+            "external_capacity": 7171072,
+            "external_freed": 0,
+            "external_peak": 7171072,
+            "peak_sockets": 1000,
+            "permission_handles": 1000,
+            "queued_bytes": 0,
+            "waits": 1267,
+            "write_copy": 233000
+          },
+          "revoke_ms": 14.855,
+          "at_revoke": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 164000,
+            "bytes_written": 233000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 10004,
+            "external_bytes": 164000,
+            "external_capacity": 7171072,
+            "external_freed": 0,
+            "external_peak": 7171072,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 1267,
+            "write_copy": 233000
+          },
+          "result": {
+            "connect_ms": 1869.218232,
+            "connections": 1000,
+            "driver": "mysql2",
+            "errors": 0,
+            "query_ms": 136.13025099999982,
+            "rejected": 1000,
+            "status": "PASS"
+          },
+          "drain_ms": 0.041,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 164000,
+            "bytes_written": 233000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 10004,
+            "external_bytes": 164000,
+            "external_capacity": 7171072,
+            "external_freed": 0,
+            "external_peak": 7171072,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 1268,
+            "write_copy": 233000
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 164000,
+            "bytes_written": 233000,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 10004,
+            "external_bytes": 164000,
+            "external_capacity": 0,
+            "external_freed": 3003,
+            "external_peak": 7171072,
+            "peak_sockets": 1000,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 1268,
+            "write_copy": 233000
+          }
+        }
+      ],
+      "pool_build": "release",
+      "pool": [
+        {
+          "case": "1000:1:0",
+          "result": {
+            "connect_ms": 14.384998000000053,
+            "driver": "mysql2",
+            "pool_limit": 16,
+            "query_ms": [
+              146.094879,
+              81.12758700000006
+            ],
+            "requests_per_wave": 1000,
+            "status": "PASS",
+            "workload": "pool"
+          },
+          "drain_ms": 2.935,
+          "before_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 123648,
+            "bytes_written": 53392,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 4160,
+            "external_bytes": 123648,
+            "external_capacity": 2162688,
+            "external_freed": 0,
+            "external_peak": 2162688,
+            "peak_sockets": 16,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 211,
+            "write_copy": 53392
+          },
+          "after_close": {
+            "active_sockets": 0,
+            "active_timers": 0,
+            "bytes_read": 123648,
+            "bytes_written": 53392,
+            "copied_reads": 0,
+            "event_overflow": false,
+            "events": 4160,
+            "external_bytes": 123648,
+            "external_capacity": 0,
+            "external_freed": 2048,
+            "external_peak": 2162688,
+            "peak_sockets": 16,
+            "permission_handles": 0,
+            "queued_bytes": 0,
+            "waits": 211,
+            "write_copy": 53392
+          }
+        }
+      ],
+      "release_comparison": {
+        "node_version": "24.24.0",
+        "node": {
+          "status": "PASS",
+          "driver": "mysql2",
+          "connections": 1000,
+          "connect_ms": 2470.960641,
+          "query_ms": 104.14971500000001,
+          "errors": 0
+        },
+        "core": {
+          "connect_ms": 915.491067,
+          "connections": 1000,
+          "driver": "mysql2",
+          "errors": 0,
+          "query_ms": 74.79375800000003,
+          "status": "PASS"
+        },
+        "note": "Sequential same isolated server, one sample; not statistically stable."
+      },
+      "release_three_pair_comparison": {
+        "samples": {
+          "node": [
+            {
+              "status": "PASS",
+              "driver": "mysql2",
+              "connections": 1000,
+              "connect_ms": 2371.762986,
+              "query_ms": 60.051842999999735,
+              "errors": 0,
+              "user_s": 2.346,
+              "system_s": 0.711,
+              "maxrss_kib": 194880.0,
+              "wall_s": 2.704
+            },
+            {
+              "status": "PASS",
+              "driver": "mysql2",
+              "connections": 1000,
+              "connect_ms": 1975.722466,
+              "query_ms": 87.65056299999992,
+              "errors": 0,
+              "user_s": 2.028,
+              "system_s": 0.572,
+              "maxrss_kib": 218280.0,
+              "wall_s": 2.322
+            },
+            {
+              "status": "PASS",
+              "driver": "mysql2",
+              "connections": 1000,
+              "connect_ms": 1744.3314619999999,
+              "query_ms": 90.49133600000005,
+              "errors": 0,
+              "user_s": 1.987,
+              "system_s": 0.38,
+              "maxrss_kib": 192692.0,
+              "wall_s": 2.124
+            }
+          ],
+          "core": [
+            {
+              "connect_ms": 912.904484,
+              "connections": 1000,
+              "driver": "mysql2",
+              "errors": 0,
+              "query_ms": 98.92905199999996,
+              "status": "PASS",
+              "user_s": 1.896,
+              "system_s": 0.469,
+              "maxrss_kib": 117848.0,
+              "wall_s": 1.323
+            },
+            {
+              "connect_ms": 937.129801,
+              "connections": 1000,
+              "driver": "mysql2",
+              "errors": 0,
+              "query_ms": 107.623969,
+              "status": "PASS",
+              "user_s": 2.016,
+              "system_s": 0.498,
+              "maxrss_kib": 121608.0,
+              "wall_s": 1.337
+            },
+            {
+              "connect_ms": 867.050997,
+              "connections": 1000,
+              "driver": "mysql2",
+              "errors": 0,
+              "query_ms": 74.31279000000006,
+              "status": "PASS",
+              "user_s": 1.959,
+              "system_s": 0.306,
+              "maxrss_kib": 121020.0,
+              "wall_s": 1.224
+            }
+          ]
+        },
+        "median": {
+          "node": {
+            "connect_ms": 1975.722466,
+            "query_ms": 87.65056299999992,
+            "user_s": 2.028,
+            "system_s": 0.572,
+            "maxrss_kib": 194880.0,
+            "wall_s": 2.322
+          },
+          "core": {
+            "connect_ms": 912.904484,
+            "query_ms": 98.92905199999996,
+            "user_s": 1.959,
+            "system_s": 0.469,
+            "maxrss_kib": 121020.0,
+            "wall_s": 1.323
+          }
+        }
+      }
+    }
+  },
+  "redis_event_coalescing_experiment": {
+    "change": "100 microsecond sleep after actual wake when at least 128 native sockets live; not adopted",
+    "samples": {
+      "before": [
+        {
+          "connect_ms": 1440.142613,
+          "query_ms": 108.71000200000005,
+          "waits": 425
+        },
+        {
+          "connect_ms": 1391.115576,
+          "query_ms": 128.12144200000012,
+          "waits": 361
+        },
+        {
+          "connect_ms": 1405.278041,
+          "query_ms": 158.89970000000017,
+          "waits": 655
+        }
+      ],
+      "after": [
+        {
+          "connect_ms": 1411.290578,
+          "query_ms": 115.59451799999988,
+          "waits": 261
+        },
+        {
+          "connect_ms": 1447.064956,
+          "query_ms": 155.39969700000006,
+          "waits": 322
+        },
+        {
+          "connect_ms": 1352.384749,
+          "query_ms": 159.2006799999997,
+          "waits": 192
+        }
+      ]
+    },
+    "median": {
+      "before": {
+        "connect_ms": 1405.278041,
+        "query_ms": 128.12144200000012,
+        "waits": 425
+      },
+      "after": {
+        "connect_ms": 1411.290578,
+        "query_ms": 155.39969700000006,
+        "waits": 261
+      }
+    },
+    "decision": "Do not adopt: fewer event waits but worse median query latency. Runtime source restored to verified commit."
+  }
+}

@@ -129,7 +129,7 @@ def verify(args, env, root, report):
             (root / filename).write_bytes(raw)
             report["sha256"][filename] = digest(raw)
     ready = root / "ready.json"
-    skin = root / "apps" / "foundation" / "skin.json"
+    skin = root / "system" / "presentation" / "shell.json"
     cmd = [args.host, "--feed", rss, "--framework", "foundation", "--profile", "release",
            "--bundle", root / "shell.js", "--listen", "127.0.0.1:0", "--ready-file", ready,
            "--data-dir", root, "--width", "880", "--height", "680"]

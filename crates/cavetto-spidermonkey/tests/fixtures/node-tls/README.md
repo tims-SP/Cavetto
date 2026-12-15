@@ -1,0 +1,1 @@
+Public, non-secret test-only identity for loopback simulator acceptance. Its private key is deliberately distributed with tests; never trust it outside the suite or use it in product configuration. The CA signing key was discarded. Linux stress acceptance generates fresh ephemeral identities instead.

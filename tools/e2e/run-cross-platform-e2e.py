@@ -83,10 +83,23 @@ def run_single(
         # off-screen layers never execute blur passes, so give the host a taller window.
         cmd += ["--width", "1000", "--height", "960"]
 
-    app_proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    import collections
+    import threading
+    log_tail: collections.deque[str] = collections.deque(maxlen=80)
+    app_proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+
+    def drain_stdout():
+        assert app_proc.stdout is not None
+        for line in app_proc.stdout:
+            log_tail.append(line.rstrip("\r\n"))
+
+    reader = threading.Thread(target=drain_stdout, daemon=True)
+    reader.start()
     try:
         ready = False
         for _ in range(120):
+            if app_proc.poll() is not None:
+                break
             try:
                 st = run_cli(cli_bin, endpoint, token, None, "status")
                 if st.get("ok"):
@@ -98,7 +111,8 @@ def run_single(
                 pass
             time.sleep(0.25)
         if not ready:
-            logs = app_proc.stdout.read(2000) if app_proc.stdout else ""
+            reader.join(timeout=1)
+            logs = "\n".join(log_tail)[:2000]
             raise RuntimeError(f"cavetto-dev-host ({framework}/{mode}) failed readiness on {sys_name}: {logs}")
 
         st = run_cli(cli_bin, endpoint, token, None, "status")

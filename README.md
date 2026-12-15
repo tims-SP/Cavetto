@@ -19,7 +19,7 @@ The desktop build opens Reader, Board and Files in a shared window. The sample f
 
 The local Dev CLI can also [sign, install and restore a coordinated release](docs/product/features/FTR-ECO-004-signed-install.md). Run `python3 tools/e2e/run-foundation-cli.py --signed` after building the SpiderMonkey Host and Dev CLI to exercise the update and recovery flow.
 
-The desktop and Android Host crates select SpiderMonkey by default. The iOS and Android E2E runners default to the Foundation flow on a fresh test simulator. The [Hermes baseline workflow](.github/workflows/cavetto-cross-platform-runtime.yml) explicitly selects `--no-default-features --features hermes` on the Host and `--engine hermes` for mobile verification. Keep the HBC and JavaScript builds separate when comparing results.
+The desktop, Web and mobile Host crates use SpiderMonkey exclusively (active Hermes flags, HBC compilation and worker paths were retired in SM7). The iOS and Android E2E runners default to the Foundation flow on a fresh test simulator.
 
 ### Browser development
 
@@ -31,7 +31,7 @@ python3 tools/prepare_gpui_source.py --fetch --profile android
 WASI_SDK_PATH=/path/to/wasi-sdk npm run dev:core:web -- --feed=/path/to/feed.xml
 ```
 
-The `npm run preview:web` shortcut also defaults to SpiderMonkey. Use `npm run preview:web -- --hermes` for the historical Worker. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
+The `npm run preview:web` shortcut runs the SpiderMonkey WASI Workers directly. Omit the feed argument to open the bundled library. Keep the same browser profile and origin (`http://127.0.0.1:8788/`) to retain collected articles, layout and exports. Files identifies the active browser storage backend. For the animation lab, add `--target=uikit-showcase`. The [verification guide](docs/CORE_VERIFICATION.zh-CN.md) covers Dev CLI flows, mobile builds and outstanding release work.
 
 For Chinese, Japanese or Korean articles, install fonts covering those characters on the machine displaying the window or browser. On Ubuntu, install `fonts-noto-cjk`. Web uses the browser's fonts for missing horizontal CJK glyphs.
 
@@ -53,10 +53,9 @@ The smaller [Reading desk](docs/product/features/FTR-ECO-001-reading-desk.md) ex
 ## JavaScript development and packaged baseline
 
 - [SolidJS 2](apps/solid) uses the [Universal renderer](renderers/solid.js) and Cavetto UI Kit. [Scene](crates/cavetto-scene-mutation) applies mutation batches atomically. The [GPUI Host Renderer](crates/cavetto-gpui-host-renderer) owns layout, input and rendering.
-- The packaged Full Hermes baseline uses upstream revision `d412d3bd8512` and HBC v99. [Native builds](crates/cavetto-hermes-sys/build.rs) default to [Cavetto-hosted archives](tools/matrix_spec.json) with per-target SHA-256 checks. The legacy `release_tag` names a cache directory. Web runs Hermes WASM in a Worker. Ibex describes historical packaging.
-- The [SpiderMonkey development Host](crates/cavetto-dev-host/src/sm_host.rs) uses the [native and WASI embedding](crates/cavetto-spidermonkey/src/lib.rs). The [development checks](.github/workflows/cavetto-core-acceptance.yml) exercise application behavior. [Standalone engine probes](docs/SPIDERMONKEY_RUNTIME_PROBE.md) cover engine feasibility. The [migration plan](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) defines the remaining release gates.
+- The [SpiderMonkey development Host](crates/cavetto-dev-host/src/sm_host.rs) uses the [native and WASI embedding](crates/cavetto-spidermonkey/src/lib.rs) and [Cavetto-hosted toolchains](tools/matrix_spec.json) (Android NDK 30 / WASI SDK 35). The [development checks](.github/workflows/cavetto-core-acceptance.yml) exercise application behavior. [Standalone engine probes](docs/SPIDERMONKEY_RUNTIME_PROBE.md) and the [migration plan](docs/SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) track runtime convergence; historical Hermes (`d412d3bd8512` / HBC v99) artifacts remain preserved under `benchmarks/results/`.
 - Zed `v1.30.2` supplies the GPUI baseline for Linux, Windows, macOS, iOS and Web. Android uses the [Cavetto Android backend](crates/cavetto-gpui-android-backend). [Earlier Android evidence](docs/ANDROID_GPUI_PORTING.md) used `gpui-mobile` and `gpui-pre 0.3.6`.
-- The [target matrix](tools/matrix_spec.json) distinguishes supported package targets from live runs. Windows ARM64 and Android armeabi-v7a lack verified Full Hermes VM targets. TV support and directional remote navigation remain [frozen candidates](docs/product/feature-inbox.md).
+- The [target matrix](tools/matrix_spec.json) distinguishes supported package targets from unsupported targets (`windows-arm64`, `android-armeabi-v7a`). TV support and directional remote navigation remain [frozen candidates](docs/product/feature-inbox.md).
 
 ## Benchmark methodology, latency layers & G1–G5 acceptance gates
 

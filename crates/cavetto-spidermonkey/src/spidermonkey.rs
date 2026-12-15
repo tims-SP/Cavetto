@@ -1,9 +1,18 @@
 //! All JSAPI access stays on one owning thread, except interrupt requests.
 #[cfg(not(target_os = "wasi"))]
-use super::native::Host;
-
+use super::{
+    native::Host,
+    stencil::{compile_to_stencil_bytes, load_or_compile_and_execute, StencilCache, StencilCacheStats},
+};
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod async_context;
 #[cfg(not(target_os = "wasi"))]
 mod worker;
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+use crate::debug::DebugSession;
 use cavetto_scene_mutation::Scene;
 use mozjs::{
     context::{JSContext, RawJSContext},
@@ -17,8 +26,10 @@ use mozjs::{
         SIMPLE_GLOBAL_CLASS,
     },
 };
-#[cfg(not(target_os = "wasi"))]
+#[cfg(any(not(target_os = "wasi"), feature = "node-compat-web"))]
 use std::sync::{atomic::Ordering, Arc};
+#[cfg(not(target_os = "wasi"))]
+use std::sync::Mutex;
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_void, CStr, CString},
@@ -45,7 +56,7 @@ static APPLICATION_POLICY: js::JSSecurityCallbacks = js::JSSecurityCallbacks {
 };
 
 unsafe extern "C" fn deny_string_compilation(
-    _: *mut js::JSContext,
+    cx: *mut js::JSContext,
     _: js::RuntimeCode,
     _: js::HandleString,
     _: js::CompilationType,
@@ -55,6 +66,19 @@ unsafe extern "C" fn deny_string_compilation(
     _: js::HandleValue,
     allowed: *mut bool,
 ) -> bool {
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    if !cx.is_null() {
+        let priv_ptr = unsafe { js::JS_GetContextPrivate(cx) };
+        if !priv_ptr.is_null() {
+            let state = unsafe { &*priv_ptr.cast::<State>() };
+            if state.allow_debugger_eval.get() {
+                unsafe { *allowed = true };
+                return true;
+            }
+        }
+    }
+    #[cfg(not(all(not(target_os = "wasi"), feature = "devtools")))]
+    let _ = cx;
     // JSAPI supplies a valid out-parameter for the policy decision.
     unsafe { *allowed = false };
     true
@@ -87,14 +111,31 @@ impl<'a> Context<'a> {
             };
             let cx = &mut owner.cx;
             js::JS_SetNativeStackQuota(raw.as_ptr(), 1 << 20, 0, 0);
-            if !api::UseInternalJobQueues(cx)
+            let data = ptr::from_ref(state).cast_mut().cast();
+            api::JS_SetContextPrivate(cx, data);
+            #[cfg(any(
+                all(feature = "node-compat", not(target_os = "wasi")),
+                all(feature = "node-compat-web", target_os = "wasi")
+            ))]
+            let use_custom = if let Some(a) = &state.async_context {
+                if !a.install(cx, state) {
+                    return Err("async queue initialization failed".into());
+                }
+                true
+            } else {
+                false
+            };
+            #[cfg(not(any(
+                all(feature = "node-compat", not(target_os = "wasi")),
+                all(feature = "node-compat-web", target_os = "wasi")
+            )))]
+            let use_custom = false;
+            if (!use_custom && !api::UseInternalJobQueues(cx))
                 || !api::InitSelfHostedCode(cx, Default::default(), None)
             {
                 return Err("SpiderMonkey initialization failed".into());
             }
-            let data = ptr::from_ref(state).cast_mut().cast();
             api::JS_SetSecurityCallbacks(cx, &APPLICATION_POLICY);
-            api::JS_SetContextPrivate(cx, data);
             api::SetPromiseRejectionTrackerCallback(cx, Some(track_rejection), data);
             #[cfg(not(target_os = "wasi"))]
             {
@@ -115,6 +156,13 @@ impl Drop for Context<'_> {
     fn drop(&mut self) {
         #[cfg(not(target_os = "wasi"))]
         self._state.interrupt.target.lock().unwrap().take();
+        #[cfg(any(
+            all(feature = "node-compat", not(target_os = "wasi")),
+            all(feature = "node-compat-web", target_os = "wasi")
+        ))]
+        if let Some(a) = &self._state.async_context {
+            unsafe { a.close(&mut self.cx, self._state) }
+        }
         // All rooted handles and realm guards have left scope by now.
         unsafe { js::JS_DestroyContext(self.cx.raw_cx()) };
     }
@@ -126,11 +174,32 @@ pub(super) struct State {
     host: Option<Host>,
     #[cfg(not(target_os = "wasi"))]
     active: Cell<bool>,
+    #[cfg(any(
+        all(feature = "node-compat", not(target_os = "wasi")),
+        all(feature = "node-compat-web", target_os = "wasi")
+    ))]
+    async_context: Option<async_context::AsyncContext>,
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    web_crypto: Option<RefCell<super::node_crypto::CryptoTable>>,
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    web_binary: Option<Arc<super::node_binary::BinaryMetrics>>,
     #[cfg(not(target_os = "wasi"))]
     interrupt: Arc<worker::Interrupt>,
+    #[cfg(not(target_os = "wasi"))]
+    cache: Option<Arc<StencilCache>>,
+    #[cfg(not(target_os = "wasi"))]
+    cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    debug: Option<Arc<DebugSession>>,
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    allow_debugger_eval: Cell<bool>,
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    inspector_global: Cell<*mut js::JSObject>,
     scene: RefCell<Scene>,
     #[cfg(target_os = "wasi")]
     pub(super) batches: RefCell<Vec<Vec<serde_json::Value>>>,
+    #[cfg(all(target_os = "wasi", feature = "devtools"))]
+    pub(super) inspector_updates: RefCell<Vec<(String, serde_json::Value)>>,
     error: RefCell<Option<String>>,
     unhandled: Cell<usize>,
 }
@@ -146,16 +215,57 @@ impl State {
             self.host.is_none()
         }
     }
-}
 
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    pub(super) fn new_web() -> Self {
+        let binary = Arc::new(super::node_binary::BinaryMetrics::default());
+        Self {
+            async_context: Some(async_context::AsyncContext::new_web()),
+            web_crypto: Some(RefCell::new(super::node_crypto::CryptoTable::new(
+                binary.clone(),
+            ))),
+            web_binary: Some(binary),
+            ..Self::default()
+        }
+    }
+}
 // The private pointer borrows State for Context's lifetime. Only its owner
 // thread calls these functions. Engine-internal interrupts must be allowed.
 #[cfg(not(target_os = "wasi"))]
 unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
     let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
     if state.interrupt.requested.load(Ordering::Acquire) {
+        #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+        if state.async_context.is_none() {
+            js::StopDrainingJobQueue(cx);
+        }
+        #[cfg(not(all(feature = "node-compat", not(target_os = "wasi"))))]
         js::StopDrainingJobQueue(cx);
         return false;
+    }
+    #[cfg(feature = "devtools")]
+    if let Some(ref debug) = state.debug {
+        if debug.pause_flag.swap(false, Ordering::AcqRel) && !debug.is_paused_flag() {
+            let insp = state.inspector_global.get();
+            if !insp.is_null() {
+                let mut js_cx = JSContext::from_ptr(NonNull::new_unchecked(cx));
+                rooted!(&in(&mut js_cx) let insp_root = insp);
+                let mut realm = AutoRealm::new_from_handle(&mut js_cx, insp_root.handle());
+                let (insp_global, realm_cx) = realm.global_and_reborrow();
+                rooted!(&in(realm_cx) let mut rval = UndefinedValue());
+                let empty = HandleValueArray {
+                    length_: 0,
+                    elements_: ptr::null(),
+                };
+                let _ = api::JS_CallFunctionName(
+                    realm_cx,
+                    insp_global,
+                    c"__cavettoDebugInterrupt".as_ptr(),
+                    &empty,
+                    rval.handle_mut(),
+                );
+            }
+        }
     }
     true
 }
@@ -176,11 +286,15 @@ unsafe extern "C" fn track_rejection(
 
 pub(crate) enum Input {
     Events(String),
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    CollectGarbage,
     #[cfg(feature = "devtools")]
     Evaluate {
         source: String,
         url: CString,
     },
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    DebugSync,
     Call {
         name: &'static CStr,
         argument: String,
@@ -190,6 +304,84 @@ pub(crate) enum Input {
 pub(crate) struct Completed {
     pub scene: Scene,
     pub value: Result<String, String>,
+}
+
+#[cfg(not(target_os = "wasi"))]
+pub(super) fn compile_stencil_isolated(
+    engine: JSEngineHandle,
+    name: &str,
+    source: &str,
+) -> Result<Vec<u8>, String> {
+    let state = State {
+        host: None,
+        active: Cell::new(false),
+        #[cfg(feature = "node-compat")]
+        async_context: None,
+        interrupt: Arc::default(),
+        cache: None,
+        cache_stats: None,
+        #[cfg(feature = "devtools")]
+        debug: None,
+        #[cfg(feature = "devtools")]
+        allow_debugger_eval: Cell::new(false),
+        #[cfg(feature = "devtools")]
+        inspector_global: Cell::new(ptr::null_mut()),
+        scene: RefCell::default(),
+        error: RefCell::default(),
+        unhandled: Cell::new(0),
+    };
+    let mut owner = Context::new(engine, &state)?;
+    let cx = &mut owner.cx;
+    let options = RealmOptions::default();
+    rooted!(&in(cx) let global = unsafe {
+        api::JS_NewGlobalObject(cx, &SIMPLE_GLOBAL_CLASS, ptr::null_mut(),
+                               OnNewGlobalHookOption::FireOnNewGlobalHook, &*options)
+    });
+    if global.get().is_null() {
+        return Err("cannot create stencil compiler global".into());
+    }
+    let mut realm = AutoRealm::new_from_handle(cx, global.handle());
+    let (_, cx) = realm.global_and_reborrow();
+    compile_to_stencil_bytes(cx, name, source, exception)
+}
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+fn sync_inspector_debug(cx: &mut JSContext, state: &State, allow_probe: bool) {
+    let Some(ref debug) = state.debug else {
+        return;
+    };
+    let insp = state.inspector_global.get();
+    if insp.is_null() {
+        return;
+    }
+    let (bps, pause_now) = debug.snapshot_sync_inputs();
+    let bps_json = serde_json::to_string(&bps).unwrap_or_else(|_| "[]".into());
+    let should_pause = allow_probe && pause_now;
+    rooted!(&in(cx) let insp_root = insp);
+    let mut realm = AutoRealm::new_from_handle(cx, insp_root.handle());
+    let (insp_global, realm_cx) = realm.global_and_reborrow();
+    rooted!(&in(realm_cx) let mut js_bps = UndefinedValue());
+    if !new_js_string(realm_cx, &bps_json, js_bps.handle_mut()) {
+        return;
+    }
+    let arg_vals = [
+        js_bps.get(),
+        mozjs::jsval::BooleanValue(should_pause),
+    ];
+    let args = HandleValueArray {
+        length_: 2,
+        elements_: arg_vals.as_ptr(),
+    };
+    rooted!(&in(realm_cx) let mut rval = UndefinedValue());
+    unsafe {
+        let _ = api::JS_CallFunctionName(
+            realm_cx,
+            insp_global,
+            c"__cavettoDebugSync".as_ptr(),
+            &args,
+            rval.handle_mut(),
+        );
+    }
 }
 
 pub(super) fn run(
@@ -209,48 +401,131 @@ pub(super) fn run(
     if global.get().is_null() {
         return Err("cannot create application global".into());
     }
-    let mut realm = AutoRealm::new_from_handle(cx, global.handle());
-    let (global, cx) = realm.global_and_reborrow();
-    unsafe {
-        if !api::InitRealmStandardClasses(cx)
-            || (!state.isolated()
-                && api::JS_DefineFunction(cx, global, c"cavettoEmit".as_ptr(), Some(emit), 1, 0)
-                    .is_null())
-        {
-            return Err(exception(cx));
-        }
-        #[cfg(feature = "devtools")]
-        if !state.isolated()
-            && api::JS_DefineFunction(
-                cx,
-                global,
-                c"__cavettoLog".as_ptr(),
-                Some(console_log),
-                2,
-                0,
-            )
-            .is_null()
-        {
-            return Err(exception(cx));
-        }
-        #[cfg(not(target_os = "wasi"))]
-        if !state.isolated()
-            && api::JS_DefineFunction(
-                cx,
-                global,
-                c"__cavettoCapabilityCall".as_ptr(),
-                Some(capability),
-                3,
-                0,
-            )
-            .is_null()
-        {
-            return Err(exception(cx));
+    {
+        let mut realm = AutoRealm::new_from_handle(cx, global.handle());
+        let (global, cx) = realm.global_and_reborrow();
+        unsafe {
+            if !api::InitRealmStandardClasses(cx)
+                || (!state.isolated()
+                    && api::JS_DefineFunction(cx, global, c"cavettoEmit".as_ptr(), Some(emit), 1, 0)
+                        .is_null())
+            {
+                return Err(exception(cx));
+            }
+            #[cfg(feature = "devtools")]
+            if !state.isolated()
+                && api::JS_DefineFunction(
+                    cx,
+                    global,
+                    c"__cavettoLog".as_ptr(),
+                    Some(console_log),
+                    2,
+                    0,
+                )
+                .is_null()
+            {
+                return Err(exception(cx));
+            }
+            #[cfg(not(target_os = "wasi"))]
+            if !state.isolated()
+                && api::JS_DefineFunction(
+                    cx,
+                    global,
+                    c"__cavettoCapabilityCall".as_ptr(),
+                    Some(capability),
+                    3,
+                    0,
+                )
+                .is_null()
+            {
+                return Err(exception(cx));
+            }
         }
     }
 
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    rooted!(&in(cx) let inspector = unsafe {
+        if !state.isolated() && state.debug.is_some() {
+            api::JS_NewGlobalObject(
+                cx,
+                &SIMPLE_GLOBAL_CLASS,
+                ptr::null_mut(),
+                OnNewGlobalHookOption::FireOnNewGlobalHook,
+                &*options,
+            )
+        } else {
+            ptr::null_mut()
+        }
+    });
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    if !inspector.get().is_null() {
+        let mut insp_realm = AutoRealm::new_from_handle(cx, inspector.handle());
+        let (insp_global, insp_cx) = insp_realm.global_and_reborrow();
+        rooted!(&in(insp_cx) let mut target = global.get());
+        unsafe {
+            if !api::InitRealmStandardClasses(insp_cx)
+                || !api::JS_DefineDebuggerObject(insp_cx, insp_global)
+                || !api::JS_WrapObject(insp_cx, target.handle_mut())
+                || !api::JS_DefineProperty3(
+                    insp_cx,
+                    insp_global,
+                    c"application".as_ptr(),
+                    target.handle(),
+                    0,
+                )
+                || api::JS_DefineFunction(
+                    insp_cx,
+                    insp_global,
+                    c"__cavettoDebugExchangePause".as_ptr(),
+                    Some(debug_exchange_pause),
+                    1,
+                    0,
+                )
+                .is_null()
+                || api::JS_DefineFunction(
+                    insp_cx,
+                    insp_global,
+                    c"__cavettoDebugReply".as_ptr(),
+                    Some(debug_reply),
+                    2,
+                    0,
+                )
+                .is_null()
+                || api::JS_DefineFunction(
+                    insp_cx,
+                    insp_global,
+                    c"__cavettoDebugEvalWithPermit".as_ptr(),
+                    Some(debug_eval_with_permit),
+                    2,
+                    0,
+                )
+                .is_null()
+            {
+                return Err(exception(insp_cx));
+            }
+        }
+        rooted!(&in(insp_cx) let mut insp_res = UndefinedValue());
+        let opts = CompileOptionsWrapper::new(
+            insp_cx,
+            CString::new("cavetto-debugger-inspector.js").unwrap(),
+            1,
+        );
+        evaluate_script(
+            insp_cx,
+            insp_global,
+            include_str!("debugger_inspector.js"),
+            insp_res.handle_mut(),
+            opts,
+        )
+        .map_err(|_| exception(insp_cx))?;
+        state.inspector_global.set(inspector.get());
+    }
+
+    let mut realm = AutoRealm::new_from_handle(cx, global.handle());
+    let (global, cx) = realm.global_and_reborrow();
+
     rooted!(&in(cx) let mut result = UndefinedValue());
-    for (name, source) in [
+    for (boot_name, boot_src) in [
         ("cavetto-bootstrap.js", include_str!("bootstrap.js")),
         #[cfg(feature = "devtools")]
         (
@@ -261,11 +536,82 @@ pub(super) fn run(
                 include_str!("devtools.js")
             },
         ),
-        (name.as_str(), source.as_str()),
     ] {
-        let name = CString::new(name).map_err(|e| e.to_string())?;
-        let opts = CompileOptionsWrapper::new(cx, name, 1);
-        evaluate_script(cx, global, source, result.handle_mut(), opts)
+        if boot_src.is_empty() {
+            continue;
+        }
+        let cname = CString::new(boot_name).map_err(|e| e.to_string())?;
+        let opts = CompileOptionsWrapper::new(cx, cname, 1);
+        evaluate_script(cx, global, boot_src, result.handle_mut(), opts)
+            .map_err(|_| exception(cx))?;
+    }
+
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if let Some(node) = state.host.as_ref().and_then(|h| h.node.as_ref()) {
+        for (name, f, n) in [
+            (
+                c"__cavettoNodeControl",
+                node_op as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool,
+                1,
+            ),
+            (c"__cavettoNodeWrite", node_write, 3),
+            (c"__cavettoNodeRead", node_read, 3),
+            (c"__cavettoNodeTask", node_task, 2),
+            (c"__cavettoNodeCrypto", node_crypto, 5),
+            (c"structuredClone", structured_clone, 1),
+            (c"__cavettoAsyncSwap", async_context::swap, 1),
+        ] {
+            if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null()
+            {
+                return Err(exception(cx));
+            }
+        }
+        let boot = node.borrow().config.bootstrap.clone();
+        let opts =
+            CompileOptionsWrapper::new(cx, CString::new("node-compat-bootstrap.js").unwrap(), 1);
+        evaluate_script(cx, global, &boot, result.handle_mut(), opts).map_err(|_| exception(cx))?;
+    }
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    for (name, f, n) in [
+        (
+            c"__cavettoNodeCrypto",
+            node_crypto as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool,
+            5,
+        ),
+        (c"__cavettoAsyncSwap", async_context::swap, 1),
+        (c"structuredClone", structured_clone, 1),
+    ] {
+        if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null() {
+            return Err(exception(cx));
+        }
+    }
+
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    sync_inspector_debug(cx, state, true);
+
+    #[cfg(not(target_os = "wasi"))]
+    if !state.isolated() {
+        load_or_compile_and_execute(
+            cx,
+            global,
+            &name,
+            &source,
+            result.handle_mut(),
+            state.cache.as_deref(),
+            state.cache_stats.as_deref(),
+            exception,
+        )?;
+    } else {
+        let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
+        let opts = CompileOptionsWrapper::new(cx, cname, 1);
+        evaluate_script(cx, global, &source, result.handle_mut(), opts)
+            .map_err(|_| exception(cx))?;
+    }
+    #[cfg(target_os = "wasi")]
+    {
+        let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
+        let opts = CompileOptionsWrapper::new(cx, cname, 1);
+        evaluate_script(cx, global, &source, result.handle_mut(), opts)
             .map_err(|_| exception(cx))?;
     }
     drop(source);
@@ -274,10 +620,49 @@ pub(super) fn run(
     } else {
         Ok(String::new())
     };
+    #[cfg(any(
+        all(feature = "node-compat", not(target_os = "wasi")),
+        all(feature = "node-compat-web", target_os = "wasi")
+    ))]
+    let mut last_key_gc = 0usize;
     loop {
         // Drain real engine jobs, then let Solid publish any pending work.
         unsafe {
             api::RunJobs(cx);
+            if let Some(error) = state.error.take() {
+                return Err(error);
+            }
+            // Native keys have far less JS heap pressure than their original
+            // ArrayBuffer representation. Collect only at the host checkpoint,
+            // never re-enter JS while a native crypto callback borrows memory.
+            #[cfg(any(
+                all(feature = "node-compat", not(target_os = "wasi")),
+                all(feature = "node-compat-web", target_os = "wasi")
+            ))]
+            {
+                #[cfg(not(target_os = "wasi"))]
+                let binary = state
+                    .host
+                    .as_ref()
+                    .and_then(|h| h.node.as_ref())
+                    .map(|n| n.borrow().io.metrics.binary.clone());
+                #[cfg(target_os = "wasi")]
+                let binary = state.web_binary.clone();
+                if let Some(metrics) = binary {
+                    let live = metrics.active_crypto_keys.load(Ordering::Relaxed);
+                    if live < 2048 {
+                        last_key_gc = 0;
+                    } else if live >= last_key_gc.saturating_add(512) {
+                        metrics.crypto_pressure_gc.fetch_add(1, Ordering::Relaxed);
+                        api::JS_GC(cx, js::GCReason::API);
+                        api::RunJobs(cx);
+                        last_key_gc = metrics.active_crypto_keys.load(Ordering::Relaxed);
+                        if let Some(error) = state.error.take() {
+                            return Err(error);
+                        }
+                    }
+                }
+            }
             let empty = HandleValueArray {
                 length_: 0,
                 elements_: ptr::null(),
@@ -292,6 +677,35 @@ pub(super) fn run(
                 return Err(exception(cx));
             }
             api::RunJobs(cx);
+        }
+        #[cfg(all(target_os = "wasi", feature = "devtools"))]
+        if !state.isolated() {
+            rooted!(&in(cx) let mut updates_val = UndefinedValue());
+            let empty = HandleValueArray {
+                length_: 0,
+                elements_: ptr::null(),
+            };
+            if unsafe {
+                !api::JS_CallFunctionName(
+                    cx,
+                    global,
+                    c"__cavettoTakeInspectorUpdates".as_ptr(),
+                    &empty,
+                    updates_val.handle_mut(),
+                )
+            } {
+                return Err(exception(cx));
+            }
+            let raw = value_string(cx, updates_val.handle())?;
+            let parsed: Vec<(String, serde_json::Value)> =
+                serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            if !parsed.is_empty() {
+                state.inspector_updates.borrow_mut().extend(parsed);
+            }
+        }
+        #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+        if let Some(ref debug) = state.debug {
+            debug.finish_turn();
         }
         if let Some(error) = state.error.take() {
             return Err(error);
@@ -309,7 +723,14 @@ pub(super) fn run(
         #[cfg(not(target_os = "wasi"))]
         state.active.set(true);
         state.scene.replace(scene);
+        #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+        sync_inspector_debug(cx, state, true);
         value = match input {
+            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+            Input::CollectGarbage => {
+                unsafe { api::JS_GC(cx, js::GCReason::API) };
+                Ok(String::new())
+            }
             Input::Events(payload) => {
                 call(
                     cx,
@@ -327,12 +748,16 @@ pub(super) fn run(
                     .map_err(|_| exception(cx))
                     .and_then(|_| value_string(cx, result.handle()))
             }
+            #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+            Input::DebugSync => Ok(String::new()),
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut())
                     .and_then(|_| value_string(cx, result.handle()))
             }
         };
     }
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    state.inspector_global.set(ptr::null_mut());
     Ok(())
 }
 
@@ -468,4 +893,529 @@ unsafe fn callback(
     state.error.replace(Some(error));
     js::JS_ReportErrorASCII(cx, c"Cavetto host callback failed".as_ptr());
     false
+}
+
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+fn node_id(args: &CallArgs, index: u32) -> Option<u64> {
+    let v = args.get(index).get();
+    if v.is_number() {
+        let n = v.to_number();
+        if n.is_finite() && n >= 0. && n <= 9007199254740991. && n.fract() == 0. {
+            return Some(n as u64);
+        }
+    }
+    None
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let input = string_arg(cx, args, 0)?;
+        if input.len() > 4 * 1024 * 1024 {
+            return Err("control budget".into());
+        }
+        let req = serde_json::from_str(&input).map_err(|e| e.to_string())?;
+        let r = state
+            .host
+            .as_ref()
+            .and_then(|h| h.node.as_ref())
+            .ok_or("Node compatibility disabled")?
+            .borrow_mut()
+            .op(req);
+        let out = match r {
+            Ok(v) => serde_json::Value::Object(serde_json::Map::from_iter([("ok".into(), v)])),
+            Err(e) => serde_json::json!({"error":e}),
+        };
+        if !parse_json(
+            cx,
+            &out.to_string(),
+            mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ) {
+            return Err("cannot encode control result".into());
+        }
+        Ok(())
+    })
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_write(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let ok = (|| {
+            let id = node_id(args, 0)?;
+            let cb = node_id(args, 1)?;
+            let v = args.get(2).get();
+            if !v.is_object() {
+                return None;
+            }
+            let a = mozjs::typedarray::Uint8Array::from(v.to_object()).ok()?;
+            if a.is_shared() {
+                return None;
+            }
+            Some(
+                state
+                    .host
+                    .as_ref()
+                    .and_then(|h| h.node.as_ref())?
+                    .borrow()
+                    .write(id, cb, a.as_slice_safe(cx.no_gc())?),
+            )
+        })()
+        .unwrap_or(false);
+        args.rval().set(mozjs::jsval::BooleanValue(ok));
+        Ok(())
+    })
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_task(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let req: serde_json::Value =
+            serde_json::from_str(&string_arg(cx, args, 0)?).map_err(|e| e.to_string())?;
+        let id = req["id"].as_u64().ok_or("invalid task id")?;
+        let op = req["op"].as_str().ok_or("invalid task op")?.to_owned();
+        let v = args.get(1).get();
+        let input = if v.is_object() {
+            let a = mozjs::typedarray::Uint8Array::from(v.to_object())
+                .map_err(|_| "invalid task bytes")?;
+            if a.is_shared() {
+                return Err("shared task input not supported".into());
+            }
+            let slice = a.as_slice_safe(cx.no_gc()).ok_or("detached task bytes")?;
+            if slice.len() > super::node_tasks::MAX_BINARY {
+                return Err("task bytes budget".into());
+            }
+            slice.to_vec()
+        } else {
+            Vec::new()
+        };
+        let result = state
+            .host
+            .as_ref()
+            .and_then(|h| h.node.as_ref())
+            .ok_or("Node compatibility disabled")?
+            .borrow_mut()
+            .tasks
+            .submit(
+                id,
+                op,
+                req["args"].clone(),
+                input,
+                req["async"].as_bool() == Some(true),
+            );
+        let out = match result {
+            Ok(v) => serde_json::json!({"ok":v}),
+            Err(e) => serde_json::json!({"error":e}),
+        };
+        if !parse_json(
+            cx,
+            &out.to_string(),
+            mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ) {
+            return Err("task result encoding".into());
+        }
+        Ok(())
+    })
+}
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+struct ExternalRead {
+    bytes: Vec<u8>,
+    metrics: Arc<super::node_binary::BinaryMetrics>,
+}
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+unsafe extern "C" fn drop_external(_: *mut c_void, owner: *mut c_void) {
+    let o = Box::from_raw(owner.cast::<ExternalRead>());
+    o.metrics
+        .external_capacity
+        .fetch_sub(o.bytes.capacity(), Ordering::Relaxed);
+    o.metrics.external_freed.fetch_add(1, Ordering::Relaxed);
+}
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let id = node_id(args, 0).ok_or("invalid id")?;
+        let task = args.get(2).get().is_boolean() && args.get(2).get().to_boolean();
+        let max = if task || id >= super::node_server::SERVER_ID_BASE {
+            super::node_tasks::MAX_BINARY as u64
+        } else {
+            65536
+        };
+        let n = node_id(args, 1).filter(|v| *v <= max).ok_or("read size")? as usize;
+        let mut host = state
+            .host
+            .as_ref()
+            .and_then(|h| h.node.as_ref())
+            .ok_or("Node compatibility disabled")?
+            .borrow_mut();
+        let bytes = if task {
+            host.tasks.take(id, n)
+        } else {
+            host.take_read(id, n)
+        };
+        let Some(bytes) = bytes else {
+            args.rval().set(mozjs::jsval::NullValue());
+            return Ok(());
+        };
+        let metrics = host.io.metrics.binary.clone();
+        drop(host);
+        return_external(cx, args, bytes, metrics)?;
+        Ok(())
+    })
+}
+
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+unsafe fn return_external(
+    cx: &mut JSContext,
+    args: &CallArgs,
+    bytes: Vec<u8>,
+    metrics: Arc<super::node_binary::BinaryMetrics>,
+) -> Result<(), String> {
+    let n = bytes.len();
+    if n == 0 || !metrics.reserve_external(bytes.capacity(), n) {
+        rooted!(&in(cx) let view=api::JS_NewUint8Array(cx,n));
+        if view.get().is_null() {
+            return Err("array allocation failed".into());
+        }
+        let mut a = mozjs::typedarray::Uint8Array::from(view.get()).map_err(|_| "array type")?;
+        a.as_mut_slice_safe(cx.no_gc())
+            .ok_or("detached buffer")?
+            .copy_from_slice(&bytes);
+        args.rval().set(mozjs::jsval::ObjectValue(view.get()));
+        return Ok(());
+    }
+    let mut o = Box::new(ExternalRead { bytes, metrics });
+    let data = o.bytes.as_mut_ptr().cast();
+    let owner = Box::into_raw(o).cast();
+    rooted!(&in(cx) let ab=api::NewExternalArrayBuffer(cx,n,data,Some(drop_external),owner));
+    if ab.get().is_null() {
+        return Err("external allocation failed".into());
+    }
+    rooted!(&in(cx) let view=api::JS_NewUint8ArrayWithBuffer(cx,ab.handle(),0,n as i64));
+    if view.get().is_null() {
+        return Err("view allocation failed".into());
+    }
+    args.rval().set(mozjs::jsval::ObjectValue(view.get()));
+    Ok(())
+}
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        use super::node_binary::ResultData;
+        let req: serde_json::Value =
+            serde_json::from_str(&string_arg(cx, args, 0)?).map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "wasi"))]
+        let (result, metrics) = {
+            let mut host = state
+                .host
+                .as_ref()
+                .and_then(|h| h.node.as_ref())
+                .ok_or("Node compatibility disabled")?
+                .borrow_mut();
+            let host = &mut *host;
+            let metrics = host.io.metrics.binary.clone();
+            let result = crypto_operation(
+                cx,
+                args,
+                &req,
+                &mut host.crypto,
+                &metrics,
+                Some(&mut |id, meta, owned, key| {
+                    host.tasks.submit_crypto(id, meta, owned, key).map(|_| ())
+                }),
+            );
+            (result, metrics)
+        };
+        #[cfg(target_os = "wasi")]
+        let (result, metrics) = {
+            let mut table = state
+                .web_crypto
+                .as_ref()
+                .ok_or("Web Crypto disabled")?
+                .borrow_mut();
+            let metrics = state.web_binary.as_ref().unwrap().clone();
+            let result = crypto_operation(cx, args, &req, &mut table, &metrics, None);
+            (result, metrics)
+        };
+        let out = match result {
+            Ok(ResultData {
+                bytes: Some(bytes), ..
+            }) => return return_external(cx, args, bytes, metrics),
+            Ok(ResultData { value, .. }) => serde_json::json!({"ok":value}),
+            Err(e) => serde_json::json!({"error":e}),
+        };
+        if !parse_json(
+            cx,
+            &out.to_string(),
+            mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ) {
+            return Err("crypto result encoding".into());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+fn crypto_operation(
+    cx: &mut JSContext,
+    args: &CallArgs,
+    req: &serde_json::Value,
+    table: &mut super::node_crypto::CryptoTable,
+    metrics: &super::node_binary::BinaryMetrics,
+    mut submit: Option<
+        &mut dyn FnMut(
+            u64,
+            serde_json::Value,
+            Vec<u8>,
+            Option<super::node_crypto::CryptoLease>,
+        ) -> Result<(), String>,
+    >,
+) -> super::node_binary::TaskResult {
+    use super::node_binary::{empty, MAX_BINARY};
+    let op = req["op"].as_str().ok_or("EINVAL: crypto op")?;
+    let view = |i| {
+        let v = args.get(i).get();
+        if !v.is_object() {
+            return Err("EINVAL: expected byte view");
+        }
+        let a =
+            mozjs::typedarray::Uint8Array::from(v.to_object()).map_err(|_| "EINVAL: byte view")?;
+        if a.is_shared() {
+            return Err("EINVAL: shared crypto input");
+        }
+        Ok(a)
+    };
+    let mut a = view(1)?;
+    if op == "random.fill" {
+        let slice = a
+            .as_mut_slice_safe(cx.no_gc())
+            .ok_or("EINVAL: detached crypto input")?;
+        if slice.len() > MAX_BINARY {
+            return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+        }
+        super::node_crypto::fill(slice)?;
+        metrics
+            .crypto_input_borrowed
+            .fetch_add(slice.len() as u64, Ordering::Relaxed);
+        return empty(serde_json::Value::Null);
+    }
+    let (b, c, d) = (view(2)?, view(3)?, view(4)?);
+    let a = a
+        .as_slice_safe(cx.no_gc())
+        .ok_or("EINVAL: detached crypto input")?;
+    let b = b
+        .as_slice_safe(cx.no_gc())
+        .ok_or("EINVAL: detached crypto input")?;
+    let c = c
+        .as_slice_safe(cx.no_gc())
+        .ok_or("EINVAL: detached crypto input")?;
+    let d = d
+        .as_slice_safe(cx.no_gc())
+        .ok_or("EINVAL: detached crypto input")?;
+    let asynchronous = req["async"].as_bool() == Some(true);
+    if !asynchronous && !req["key"].is_u64() {
+        let n = a.len() + b.len() + c.len() + d.len();
+        if n > MAX_BINARY {
+            return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+        }
+        metrics
+            .crypto_input_borrowed
+            .fetch_add(n as u64, Ordering::Relaxed);
+        return table.execute(op, &req["args"], a, b, c, d);
+    }
+    let lease = if matches!(op, "asym.sign" | "asym.verify") {
+        let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
+        Some(super::node_crypto::CryptoLease::Asym(table.asym_key(
+            id,
+            op,
+            &req["args"],
+            req["usage"].as_str().unwrap_or(""),
+        )?))
+    } else if let Some(id) = req["key"].as_u64() {
+        Some(table.key_material(id, op, req["usage"].as_str().unwrap_or(""))?)
+    } else {
+        None
+    };
+    let n = a.len() + b.len() + c.len() + d.len();
+    if n > MAX_BINARY {
+        return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
+    }
+    let derived = if op == "pbkdf2" && req["key"].is_u64() && req["usage"] == "deriveKey" {
+        req["derive"].clone()
+    } else {
+        serde_json::Value::Null
+    };
+    if asynchronous {
+        let enqueue = submit
+            .as_mut()
+            .ok_or("ENOTSUP: background crypto worker unavailable")?;
+        let id = req["id"].as_u64().ok_or("EINVAL: crypto task id")?;
+        let mut owned = Vec::with_capacity(
+            n + if super::node_crypto::is_cipher(op) {
+                32
+            } else {
+                0
+            },
+        );
+        for s in [a, b, c, d] {
+            owned.extend_from_slice(s)
+        }
+        metrics
+            .crypto_input_copied
+            .fetch_add(n as u64, Ordering::Relaxed);
+        let meta = serde_json::json!([op, req["args"], a.len(), b.len(), c.len(), derived]);
+        enqueue(id, meta, owned, lease)?;
+        empty(serde_json::Value::Null)
+    } else {
+        metrics
+            .crypto_input_borrowed
+            .fetch_add(n as u64, Ordering::Relaxed);
+        let mut result = if let Some(key) = lease {
+            super::node_crypto::lease_sync(key, op, &req["args"], a, b, c, d)?
+        } else {
+            super::node_crypto::stateless(op, &req["args"], a, b, c, d)?
+        };
+        if !derived.is_null() {
+            table.key_insert(
+                &derived,
+                result.bytes.take().ok_or("EIO: missing derived key")?,
+            )
+        } else {
+            Ok(result)
+        }
+    }
+}
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+unsafe extern "C" fn structured_clone(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    let mut cx = JSContext::from_ptr(NonNull::new_unchecked(cx));
+    let args = CallArgs::from_vp(vp, argc);
+    if argc > 1 && !args.get(1).get().is_undefined() {
+        js::JS_ReportErrorASCII(
+            cx.raw_cx(),
+            c"structuredClone transfer options not supported".as_ptr(),
+        );
+        return false;
+    }
+    api::JS_StructuredClone(
+        &mut cx,
+        mozjs::rust::Handle::from_raw(args.get(0)),
+        mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ptr::null(),
+        ptr::null_mut(),
+    )
+}
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+fn new_js_string(
+    cx: &mut JSContext,
+    text: &str,
+    mut out: mozjs::rust::MutableHandleValue,
+) -> bool {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let s = unsafe { api::JS_NewUCStringCopyN(cx, units.as_ptr(), units.len()) };
+    let Some(non_null) = NonNull::new(s) else {
+        return false;
+    };
+    out.set(mozjs::jsval::StringValue(unsafe { non_null.as_ref() }));
+    true
+}
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+unsafe extern "C" fn debug_exchange_pause(
+    cx: *mut RawJSContext,
+    argc: u32,
+    vp: *mut Value,
+) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let text = string_arg(cx, args, 0)?;
+        let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let reason = parsed["reason"].as_str().unwrap_or("pause").to_string();
+        let frames = parsed["frames"].as_array().cloned().unwrap_or_default();
+        let debug = state.debug.as_ref().ok_or("missing debug session")?;
+        if let Some(cmd_json) = debug.exchange_pause(reason, frames).and_then(|c| c.to_json()) {
+            let mut rval = mozjs::rust::MutableHandle::from_raw(args.rval());
+            if !new_js_string(cx, &cmd_json, rval.reborrow()) {
+                return Err("failed to allocate debug command string".into());
+            }
+        } else {
+            args.rval().set(UndefinedValue());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    callback(cx, argc, vp, |state, cx, args| {
+        let ok = mozjs::rust::ToBoolean(mozjs::rust::Handle::from_raw(args.get(0)));
+        let payload = string_arg(cx, args, 1)?;
+        let val: serde_json::Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let debug = state.debug.as_ref().ok_or("missing debug session")?;
+        if ok {
+            debug.complete_eval(Ok(val));
+        } else {
+            let msg = val["error"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| val.to_string());
+            debug.complete_eval(Err(msg));
+        }
+        args.rval().set(UndefinedValue());
+        Ok(())
+    })
+}
+
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+unsafe extern "C" fn debug_eval_with_permit(
+    cx: *mut RawJSContext,
+    argc: u32,
+    vp: *mut Value,
+) -> bool {
+    struct EvalPermitGuard<'a>(&'a Cell<bool>);
+    impl Drop for EvalPermitGuard<'_> {
+        fn drop(&mut self) {
+            self.0.set(false);
+        }
+    }
+    callback(cx, argc, vp, |state, cx, args| {
+        let target_val = args.get(0).get();
+        if !target_val.is_object() {
+            return Err("expected Debugger.Frame object".into());
+        }
+        let expr = string_arg(cx, args, 1)?;
+        rooted!(&in(cx) let frame_obj = target_val.to_object());
+        rooted!(&in(cx) let mut js_expr = UndefinedValue());
+        if !new_js_string(cx, &expr, js_expr.handle_mut()) {
+            return Err("failed to allocate eval expression string".into());
+        }
+        let arg_vals = [js_expr.get()];
+        let call_args = HandleValueArray {
+            length_: 1,
+            elements_: arg_vals.as_ptr(),
+        };
+        state.allow_debugger_eval.set(true);
+        let _guard = EvalPermitGuard(&state.allow_debugger_eval);
+        if !api::JS_CallFunctionName(
+            cx,
+            frame_obj.handle(),
+            c"eval".as_ptr(),
+            &call_args,
+            mozjs::rust::MutableHandle::from_raw(args.rval()),
+        ) {
+            return Err(exception(cx));
+        }
+        Ok(())
+    })
 }

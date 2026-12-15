@@ -1,0 +1,85 @@
+// Exercise actual npm graceful-fs plus the Node-shaped file API. 12 MiB
+// exceeds the prior whole-file RPC ceiling; streams must stay incremental.
+const fs=require('fs'),fsp=require('fs/promises'),graceful=require('graceful-fs'),assert=require('assert'),{Readable,Writable}=require('stream'),{pipeline}=require('stream/promises');
+const state=v=>cavettoEmit(JSON.stringify([['text',2,JSON.stringify(v)]]));
+cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
+const p='/fds';
+const zlib=require('zlib');
+const closeTask=(fd)=>new Promise((res,rej)=>graceful.close(fd,e=>e?rej(e):res()));
+async function main(){
+ const start=performance.now();
+ await fsp.mkdir(p,{recursive:true});
+ for(let i=0;i<16;i++)assert.throws(()=>fs.open(p+'/invalid-callback','w',null),e=>e.code==='ERR_INVALID_ARG_TYPE');
+ assert(!fs.existsSync(p+'/invalid-callback'),'invalid callback must not start file mutation');
+
+ await assert.rejects(fsp.open('/../outside','r'),e=>e.code==='EACCES');
+ await assert.rejects(fsp.open('/CON','w'),e=>e.code==='EACCES');
+ if(process.env.PROBE_FIFO==='1'){await assert.rejects(fsp.open('/special','r'),e=>e.code==='ENOTSUP');await assert.rejects(fsp.readFile('/special'),e=>e.code==='ENOTSUP');}
+ // Native codec and portable fallback must enforce output budgets before materializing oversized buffers.
+ const payload=Buffer.alloc(1024*1024,0),packed=zlib.gzipSync(payload);
+ assert.throws(()=>zlib.gunzipSync(packed,{maxOutputLength:65536}),e=>e.code==='ERR_BUFFER_TOO_LARGE');
+ assert.throws(()=>zlib.gunzipSync(packed,{windowBits:15,maxOutputLength:65536}),e=>e.code==='ERR_BUFFER_TOO_LARGE');
+ await assert.rejects(new Promise((resolve,reject)=>zlib.gunzip(packed,{windowBits:15,maxOutputLength:65536},(e,b)=>e?reject(e):resolve(b))),e=>e.code==='ERR_BUFFER_TOO_LARGE');
+ let output=0;
+ await assert.rejects(pipeline(Readable.from([packed]),zlib.createGunzip({maxOutputLength:65536}),new Writable({write(b,_e,cb){output+=b.length;cb()}})),e=>e.code==='ERR_BUFFER_TOO_LARGE');
+ assert(output<=65536,'codec output budget');
+
+ const fd=await new Promise((res,rej)=>graceful.open(p+'/small','w+',(e,n)=>e?rej(e):res(n)));
+ assert(Number.isInteger(fd));
+ assert.strictEqual(fs.writeSync(fd,Buffer.from('abcdef'),0,6,null),6);
+ let dest=Buffer.alloc(6,0x21);assert.strictEqual(fs.readSync(fd,dest,1,3,2),3);assert.strictEqual(dest.toString(),'!cde!!');
+ assert.strictEqual(fs.writeSync(fd,'XY',1,'utf8'),2);
+ const zero=Buffer.alloc(1);assert.strictEqual(fs.readSync(fd,zero,0,1,null),0); // positional writes did not alter cursor
+ assert.strictEqual(fs.fstatSync(fd).size,6);
+ const vectors=[Buffer.alloc(2),Buffer.alloc(4)];assert.strictEqual(fs.readvSync(fd,vectors,0),6);
+ assert.strictEqual(Buffer.concat(vectors).toString(),'aXYdef');
+ assert.strictEqual(fs.writevSync(fd,[Buffer.from('12'),Buffer.from('34')],2),4);
+ fs.fsyncSync(fd);fs.ftruncateSync(fd,5);assert.strictEqual(fs.fstatSync(fd).size,5);
+ await closeTask(fd);
+ assert.throws(()=>fs.readSync(fd,Buffer.alloc(1),0,1,0),e=>e.code==='EBADF');
+ const handle=await fsp.open(p+'/small','r+');
+ assert.notStrictEqual(handle.fd,fd);
+ const r=await handle.read({buffer:Buffer.alloc(5),position:0});assert.strictEqual(r.bytesRead,5);assert.strictEqual(r.buffer.toString(),'aX123');
+ await handle.write('Ω',0,'utf8');
+ await handle.datasync();
+ await handle.close();assert.strictEqual(handle.fd,-1);await handle.close();
+ await assert.rejects(handle.read(Buffer.alloc(1)),e=>e.code==='EBADF');
+ // Bounded streaming write/read. Every chunk is a real descriptor operation.
+ const total=12*1024*1024,chunk=64*1024;
+ let chunks=0;
+ const generated=Readable.from((function*(){for(let i=0;i<total/chunk;i++){chunks++;yield Buffer.alloc(chunk,i%251)}})());
+ const ws=fs.createWriteStream(p+'/large',{highWaterMark:chunk});
+ await pipeline(generated,ws);assert.strictEqual(ws.bytesWritten,total);assert.strictEqual(chunks,total/chunk);
+ assert.strictEqual(fs.statSync(p+'/large').size,total);await assert.rejects(fsp.readFile(p+'/large'),e=>e.code==='EFBIG');
+ let seen=0;
+ const rs=fs.createReadStream(p+'/large',{highWaterMark:chunk});
+ await pipeline(rs,new Writable({highWaterMark:chunk,write(b,_e,cb){for(let i=0;i<b.length;i++)if(b[i]!==Math.floor((seen+i)/chunk)%251)return cb(Error('stream content mismatch'));seen+=b.length;cb()}}));
+ assert.strictEqual(seen,total);assert.strictEqual(rs.bytesRead,total);
+ const range=[];for await(const b of fs.createReadStream(p+'/large',{start:chunk-3,end:chunk+2,highWaterMark:2}))range.push(b);
+ assert.deepStrictEqual(Buffer.concat(range),Buffer.from([0,0,0,1,1,1]));
+ // Dispose a stream during I/O and ensure descriptor close on error.
+ const doomed=fs.createReadStream(p+'/large',{highWaterMark:chunk});
+ await new Promise((resolve,reject)=>{doomed.once('data',()=>doomed.destroy());doomed.on('error',reject);doomed.on('close',resolve)});
+ // Real graceful-fs stream constructor (wraps Node-shaped ReadStream).
+ let graceBytes=0;await pipeline(graceful.createReadStream(p+'/small'),new Writable({write(b,_e,cb){graceBytes+=b.length;cb()}}));assert.strictEqual(graceBytes,5);
+ // Descriptor table must be bounded and IDs must not alias.
+ const held=[];for(let i=0;i<128;i++)held.push(await fsp.open(p+'/small','r'));
+ await assert.rejects(fsp.open(p+'/small','r'),e=>e.code==='EMFILE');
+ assert.strictEqual(new Set(held.map(h=>h.fd)).size,128);
+ for(const h of held.slice(8))await h.close();
+ await held[7].close();held[7]=await fsp.open(p+'/large','r');
+ const privateBuffer=Buffer.alloc(8*1024*1024);
+ // The actual OS request may finish before revoke, but this result has not
+ // been delivered to JS. Revocation must suppress it even in that case.
+ const pending=held[7].read(privateBuffer,0,privateBuffer.length,0).then(v=>({ok:v}),e=>({error:e}));
+
+ const proceed=new Promise(resolve=>{globalThis.__cavettoReceive=()=>{resolve();return JSON.stringify({accepted:true})}});
+ state({status:'FD_READY_REVOKE',held:8,fd:held[0].fd});await proceed;
+ const late=await pending;assert(late.error&&(late.error.code==='EACCES'||late.error.code==='EBADF'));
+ assert.strictEqual(privateBuffer[65536],0,'revoked pending result mutated guest buffer');
+
+ for(const h of held.slice(0,8)){await assert.rejects(h.read(Buffer.alloc(1)),e=>e.code==='EACCES'||e.code==='EBADF');try{await h.close()}catch(e){assert.strictEqual(e.code,'EBADF')}}
+ await assert.rejects(fsp.open(p+'/small','r'),e=>e.code==='EACCES');
+ state({status:'PASS',bytes:total,range:6,descriptor_cap:128,revoked:8,pending_result_denied:true,codec_budget:true,elapsed_ms:performance.now()-start});
+}
+main().catch(e=>state({status:'FAIL',error:String(e),stack:e.stack}));

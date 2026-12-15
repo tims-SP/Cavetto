@@ -45,12 +45,14 @@ pub(super) enum Command {
         #[arg(long)]
         public: PathBuf,
     },
-    /// Remove managed versions after the Host exits. Retain data and identity.
+    /// Remove managed versions after the Host exits. Choose retain or delete-app-data (Cavetto Home is always preserved).
     Uninstall {
         #[arg(long)]
         installation: PathBuf,
         #[arg(long)]
         public: PathBuf,
+        #[arg(long, value_parser = ["retain", "delete-app-data"], default_value = "retain")]
+        level: String,
     },
 }
 
@@ -78,7 +80,15 @@ pub(super) fn run(cmd: &Command) -> Result<Value, String> {
         Command::Uninstall {
             installation,
             public,
-        } => install::uninstall(installation, public)?,
+            level,
+        } => {
+            let policy = if level == "delete-app-data" {
+                install::UninstallPolicy::DeleteAppData
+            } else {
+                install::UninstallPolicy::RetainAppData
+            };
+            install::uninstall_with_policy(installation, public, policy)?
+        }
     };
     Ok(json!({"ok":true, "data":data}))
 }

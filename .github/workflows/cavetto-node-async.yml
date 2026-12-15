@@ -1,0 +1,298 @@
+name: Cavetto Node async compatibility
+on:
+  push:
+    branches: [codex/node-async-compat]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Target scope: all (full 6-platform acceptance), linux, windows, macos, android, ios, web"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - linux
+          - windows
+          - macos
+          - android
+          - ios
+          - web
+permissions:
+  contents: read
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      has_native: ${{ steps.set.outputs.has_native }}
+      native_matrix: ${{ steps.set.outputs.native_matrix }}
+      run_android: ${{ steps.set.outputs.run_android }}
+      run_ios: ${{ steps.set.outputs.run_ios }}
+      run_web: ${{ steps.set.outputs.run_web }}
+    steps:
+      - id: set
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            p="${{ inputs.platforms || 'all' }}"
+          else
+            p="linux"
+          fi
+          case "$p" in
+            all)
+              native='{"include":[{"platform":"linux","runner":"ubuntu-24.04"},{"platform":"windows","runner":"windows-latest"},{"platform":"macos","runner":"macos-15"}]}'
+              has_native=true; run_android=true; run_ios=true; run_web=true
+              ;;
+            linux)
+              native='{"include":[{"platform":"linux","runner":"ubuntu-24.04"}]}'
+              has_native=true; run_android=false; run_ios=false; run_web=false
+              ;;
+            windows)
+              native='{"include":[{"platform":"windows","runner":"windows-latest"}]}'
+              has_native=true; run_android=false; run_ios=false; run_web=false
+              ;;
+            macos)
+              native='{"include":[{"platform":"macos","runner":"macos-15"}]}'
+              has_native=true; run_android=false; run_ios=false; run_web=false
+              ;;
+            android)
+              native='{"include":[]}'
+              has_native=false; run_android=true; run_ios=false; run_web=false
+              ;;
+            ios)
+              native='{"include":[]}'
+              has_native=false; run_android=false; run_ios=true; run_web=false
+              ;;
+            web)
+              native='{"include":[]}'
+              has_native=false; run_android=false; run_ios=false; run_web=true
+              ;;
+            *)
+              echo "unknown platform selector: $p" >&2; exit 1
+              ;;
+          esac
+          echo "has_native=$has_native" >> "$GITHUB_OUTPUT"
+          echo "native_matrix=$native" >> "$GITHUB_OUTPUT"
+          echo "run_android=$run_android" >> "$GITHUB_OUTPUT"
+          echo "run_ios=$run_ios" >> "$GITHUB_OUTPUT"
+          echo "run_web=$run_web" >> "$GITHUB_OUTPUT"
+  native:
+    name: ${{ matrix.platform }} native Core
+    needs: select
+    if: needs.select.outputs.has_native == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.select.outputs.native_matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+      - name: Build pinned module bundles
+        run: |
+          npm ci --prefix tools/node-compat --no-audit --no-fund
+          node tools/node-compat/build.cjs
+      - name: Native Core permissions and lifecycle (actual engine)
+        run: |
+          mkdir -p results/node-compat
+          set -o pipefail
+          cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+          node tools/node-compat/r7-verify-node.cjs results/node-compat/core-test.log
+          node tools/node-compat/r81-verify-node.cjs results/node-compat/core-test.log
+      - name: Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)
+        if: matrix.platform == 'linux'
+        env:
+          NODE_ASYNC_SQL_CONNECTIONS: '1000'
+          NODE_ASYNC_POOL_QUERIES: '1000'
+        run: |
+          set -o pipefail
+          cargo build --release --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example node_async --example node_server
+          python tools/node-compat/run-r81-perf.py | tee results/node-compat/r81-perf.json
+          bash tools/node-compat/run-linux-ci.sh
+          bash tools/node-compat/run-p0-ci.sh
+          python -u tools/node-compat/run-r5-ci.py | tee results/node-compat/r5.log
+      - uses: actions/checkout@v4
+        if: matrix.platform == 'linux'
+        with:
+          repository: nodejs/node
+          ref: 5ce7963b998f5e944b6f18def1dbe23e7e2e164d
+          path: node-official
+          sparse-checkout: |
+            test/parallel
+            test/common
+            test/fixtures
+      - name: Official Node source baseline (stratified sample)
+        if: matrix.platform == 'linux'
+        run: |
+          set -o pipefail
+          node tools/node-compat/official-baseline.cjs node-official crates/cavetto-spidermonkey/target/release/examples/node_async results/node-compat/official | tee results/node-compat/official.log
+      - name: R6 request context and AWS-LC TLS comparison (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          set -o pipefail
+          BENCH_R6_CONTEXT=1 python -u tools/node-compat/run-r5-ci.py --frameworks express --protocols http --output results/node-compat/r6-http-context.json | tee results/node-compat/r6-http-context.log
+          python -u tools/node-compat/run-r5-ci.py --frameworks express --protocols https --output results/node-compat/r6-tls-ring.json | tee results/node-compat/r6-tls-ring.log
+          cargo test --locked --features node-compat-aws-lc --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_crypto --test node_server -- --nocapture | tee results/node-compat/r6-aws-tests.log
+          cargo build --release --locked --features node-compat-aws-lc --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example node_server
+          python -u tools/node-compat/run-r5-ci.py --frameworks express --protocols https --output results/node-compat/r6-tls-aws-lc.json | tee results/node-compat/r6-tls-aws-lc.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-async-${{ matrix.platform }}
+          path: results/node-compat
+  android:
+    name: Android x86_64 emulator native Core
+    needs: select
+    if: needs.select.outputs.run_android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: android-actions/setup-android@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+      - run: |
+          python tools/prepare_android_ndk.py
+          npm ci --prefix tools/node-compat --no-audit --no-fund
+          node tools/node-compat/build.cjs
+      - name: Build Node Core test for emulator ABI
+        run: |
+          set -o pipefail
+          mkdir -p results/node-compat
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_x86_64_linux_android="$bin/x86_64-linux-android35-clang"
+          export CXX_x86_64_linux_android="$bin/x86_64-linux-android35-clang++"
+          export AR_x86_64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
+          export CXXSTDLIB=c++_shared
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-lc++_shared"
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --test node_server --test node_crypto --no-run --target x86_64-linux-android --message-format=json > results/node-compat/android-build.jsonl
+          python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl node_async > results/node-compat/android-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl node_p0 > results/node-compat/android-p0-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl node_fs > results/node-compat/android-fs-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl node_server > results/node-compat/android-server-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/android-build.jsonl node_crypto > results/node-compat/android-crypto-exe.txt
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash tools/node-compat/run-android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-async-android
+          path: results/node-compat
+  ios:
+    name: iOS simulator JITless native Core
+    needs: select
+    if: needs.select.outputs.run_ios == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+      - run: |
+          npm ci --prefix tools/node-compat --no-audit --no-fund
+          node tools/node-compat/build.cjs
+      - name: Build using existing audited iOS SpiderMonkey source patch
+        run: |
+          mkdir -p results/node-compat
+          python - <<'PY'
+          import os,sys,subprocess,pathlib
+          sys.path.insert(0,"tools/e2e")
+          import ios_spidermonkey as ios
+          d=pathlib.Path(os.environ["RUNNER_TEMP"])/"node-ios";d.mkdir()
+          with open("results/node-compat/ios-build.jsonl","w") as log:
+              p=subprocess.run(["cargo","--config",ios.prepare(d),"test","--locked","--features","node-compat","--manifest-path","crates/cavetto-spidermonkey/Cargo.toml","--test","node_async","--test","node_p0","--test","node_fs","--test","node_server","--test","node_crypto","--no-run","--target","aarch64-apple-ios-sim","--message-format=json"],env=ios.target_environment(os.environ),stdout=log)
+          sys.exit(p.returncode)
+          PY
+          python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl node_async > results/node-compat/ios-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl node_p0 > results/node-compat/ios-p0-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl node_fs > results/node-compat/ios-fs-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl node_server > results/node-compat/ios-server-exe.txt
+          python tools/node-compat/locate-test.py results/node-compat/ios-build.jsonl node_crypto > results/node-compat/ios-crypto-exe.txt
+      - name: Run actual JITless Core in iOS simulator
+        run: |
+          set -o pipefail
+          exe="$(cat results/node-compat/ios-exe.txt)"
+          udid="$(xcrun simctl list devices booted -j | python -c 'import json,sys; print(next((d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPhone")), ""))')"
+          if [ -z "$udid" ]; then
+            udid="$(xcrun simctl list devices available -j | python -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPhone")))')"
+            xcrun simctl boot "$udid"
+          fi
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl spawn "$udid" "$exe" --nocapture | tee results/node-compat/ios-test.log
+          xcrun simctl spawn "$udid" "$(cat results/node-compat/ios-p0-exe.txt)" --nocapture | tee results/node-compat/ios-p0-test.log
+          xcrun simctl spawn "$udid" "$(cat results/node-compat/ios-fs-exe.txt)" --nocapture | tee results/node-compat/ios-fs-test.log
+          xcrun simctl spawn "$udid" "$(cat results/node-compat/ios-server-exe.txt)" --nocapture | tee results/node-compat/ios-server-test.log
+          xcrun simctl spawn "$udid" "$(cat results/node-compat/ios-crypto-exe.txt)" --nocapture | tee results/node-compat/ios-crypto-test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-async-ios
+          path: results/node-compat
+  web:
+    name: Browser SpiderMonkey WASI Crypto and async context runtime
+    needs: select
+    if: needs.select.outputs.run_web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+      - name: Prepare WASI and Chromium
+        run: |
+          npm ci --prefix tools/node-compat --no-audit --no-fund
+          node tools/node-compat/build.cjs
+          python -m pip install playwright==1.62.0
+          python -m playwright install chromium
+          curl -fLsS --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$RUNNER_TEMP/wasi.tar.gz"
+          echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $RUNNER_TEMP/wasi.tar.gz" | sha256sum --check
+          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
+      - name: Actual Web Worker pure stream, Crypto and async context workload
+        run: |
+          set -o pipefail
+          mkdir -p results/node-compat
+          CAVETTO_NODE_WEB=1 bash tools/build-core-web.sh
+          python tools/node-compat/web-browser.py | tee results/node-compat/web-worker.log
+          node tools/node-compat/r7-verify-node.cjs results/node-compat/web-worker.log
+          node tools/node-compat/r81-verify-node.cjs results/node-compat/web-worker.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: node-async-web
+          path: results/node-compat

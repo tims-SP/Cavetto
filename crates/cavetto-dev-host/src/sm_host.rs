@@ -5,7 +5,10 @@ use super::{
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use cavetto_dev_runtime::InspectorRegistry;
 use cavetto_foundation::{Sources, Workspace};
-use cavetto_scene_mutation::Scene;
+use cavetto_scene_mutation::{
+    contract::{EventPhase, HostEvent},
+    Scene,
+};
 use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 use std::{
@@ -20,7 +23,12 @@ impl BundleSource {
     pub fn load_bundle(&self) -> Result<RuntimeBundle, String> {
         let (manifest, source) = match self {
             Self::Installed { session, feed } => {
-                return Sources::installed(session.sources()?, feed).map(RuntimeBundle::Foundation);
+                let extra = session
+                    .skin("shell-deck")?
+                    .map(|(s, m)| vec![("shell-deck", s, m)])
+                    .unwrap_or_default();
+                return Sources::installed_with_skins(session.sources()?, extra, feed)
+                    .map(RuntimeBundle::Foundation);
             }
             Self::Foundation {
                 dist,
@@ -96,11 +104,17 @@ struct App {
     core: Runtime,
     target: Target,
     workspace: Option<Workspace>,
-    root: PathBuf,
+    data_root: PathBuf,
     generation: u64,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
     inspector: Inspector,
+    debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
+}
+
+fn inspector_updates_for(core: &mut Runtime, target: Target) -> Result<InspectorUpdates, String> {
+    let updates = core.dev_call(target, c"__cavettoTakeInspectorUpdates", Value::Null)?;
+    serde_json::from_str(&updates).map_err(|e| e.to_string())
 }
 
 impl App {
@@ -145,10 +159,7 @@ impl App {
         if self.inspector.lock().is_none() {
             return Ok(Vec::new());
         }
-        let updates = self
-            .core
-            .dev_call(target, c"__cavettoTakeInspectorUpdates", Value::Null)?;
-        serde_json::from_str(&updates).map_err(|e| e.to_string())
+        inspector_updates_for(&mut self.core, target)
     }
 
     fn publish(&mut self, start: Option<Instant>) -> Result<(), String> {
@@ -208,35 +219,39 @@ impl App {
                 self.target = self
                     .core
                     .reload(self.target, bundle, &[])?;
+                if let Some(ref holder) = self.debug_ctrl {
+                    *holder.lock() = self.core.debug_control(self.target).ok();
+                }
                 self.generation = generation;
                 self.publish(None)?;
                 Ok(self.scene()?.revision())
             }
             RuntimeBundle::Foundation(sources) if self.workspace.is_some() => {
-                if self.workspace.as_ref().is_some_and(|w| w.saving()) {
-                    return Err("save in progress".into());
-                }
-                let next = Workspace::start(&mut self.core, sources, self.root.clone())?;
-                // Finish fallible JS work while the old workspace still owns
-                // the scene. Do not expose candidate inspector handles yet.
-                let updates = self.inspector_updates(next.shell()).and_then(|updates| {
+                let App {
+                    ref mut core,
+                    ref mut workspace,
+                    ref inspector,
+                    ..
+                } = *self;
+                let ws = workspace.as_mut().unwrap();
+                let has_inspector = inspector.lock().is_some();
+                let updates = ws.reload_with(core, sources, |rt, shell_target| {
+                    let updates = if has_inspector {
+                        inspector_updates_for(rt, shell_target)?
+                    } else {
+                        Vec::new()
+                    };
                     authorize()?;
                     Ok(updates)
-                });
-                let updates = match updates {
-                    Ok(updates) => updates,
-                    Err(error) => {
-                        next.close(&mut self.core);
-                        return Err(error);
-                    }
-                };
-                self.target = next.shell();
-                self.generation = generation;
-                let rev = next.scene().revision();
-                self.publish_scene(next.scene(), updates, None);
-                if let Some(old) = self.workspace.replace(next) {
-                    old.close(&mut self.core);
+                })?;
+                self.target = ws.shell();
+                if let Some(ref holder) = self.debug_ctrl {
+                    *holder.lock() = self.core.debug_control(self.target).ok();
                 }
+                self.generation = generation;
+                let rev = ws.scene().revision();
+                let scene_clone = ws.scene().clone();
+                self.publish_scene(&scene_clone, updates, None);
                 Ok(rev)
             }
             _ => Err("reload cannot replace the host role".into()),
@@ -329,13 +344,145 @@ impl App {
                 );
             }
             JsCmd::RunMatchedInit { reply } => {
-                let _ = reply.send(Ok(false));
+                let res = (|| -> Result<bool, String> {
+                    let scene = self.scene()?;
+                    if scene.find_by_public_id("event-button").is_none() {
+                        return Ok(false);
+                    }
+                    let ev = HostEvent {
+                        event_id: 950_000,
+                        event_type: "__cavetto_matched_init".to_string(),
+                        target_node_id: 0,
+                        public_id: None,
+                        window_id: "main".to_string(),
+                        scene_revision: scene.revision(),
+                        frame_id: None,
+                        phase: EventPhase::Target,
+                        point: None,
+                        key: None,
+                        modifiers: None,
+                        text: None,
+                        value: None,
+                        checked: None,
+                        input_epoch: Some(1),
+                        scroll_delta: None,
+                        scroll_offset: None,
+                        pointer_capture: false,
+                        sequence: 0,
+                        timestamp_monotonic_ns: 0,
+                    };
+                    self.core.dispatch_bench_step(self.target, &ev)?;
+                    self.publish(None)?;
+                    Ok(true)
+                })();
+                let _ = reply.send(res);
             }
-            JsCmd::RunMatchedStep { reply, .. } => {
-                let _ = reply.send(Err("matched workload unavailable".into()));
+            JsCmd::RunMatchedStep { step_index, reply } => {
+                let res = (|| -> Result<(usize, u64), String> {
+                    let scene = self.scene()?;
+                    let before_ops = scene.operations();
+                    let ev = HostEvent {
+                        event_id: 950_000 + step_index as u64,
+                        event_type: "__cavetto_matched_step".to_string(),
+                        target_node_id: 0,
+                        public_id: None,
+                        window_id: "main".to_string(),
+                        scene_revision: scene.revision(),
+                        frame_id: None,
+                        phase: EventPhase::Target,
+                        point: None,
+                        key: None,
+                        modifiers: None,
+                        text: None,
+                        value: Some(json!(step_index)),
+                        checked: None,
+                        input_epoch: Some(1),
+                        scroll_delta: None,
+                        scroll_offset: None,
+                        pointer_capture: false,
+                        sequence: step_index as u64,
+                        timestamp_monotonic_ns: (step_index as u64) * 1_000,
+                    };
+                    let start = Instant::now();
+                    self.core.dispatch_bench_step(self.target, &ev)?;
+                    let t0_to_t1 = start.elapsed().as_micros() as u64;
+                    let after_ops = self.scene()?.operations();
+                    self.publish(Some(start))?;
+                    Ok((after_ops.saturating_sub(before_ops), t0_to_t1))
+                })();
+                let _ = reply.send(res);
             }
-            JsCmd::SetBreakpoint { reply, .. } => {
-                let _ = reply.send(Err("SpiderMonkey debugger is not attached".into()));
+            JsCmd::SetBreakpoint { file, line, reply } => {
+                let res = self
+                    .core
+                    .debug_control(self.target)
+                    .and_then(|ctrl| ctrl.set_breakpoint(&file, line))
+                    .and_then(|()| self.core.debug_sync(self.target));
+                let _ = reply.send(res);
+            }
+            JsCmd::DebugSync => {
+                let _ = self.core.debug_sync(self.target);
+            }
+            JsCmd::StorageUsage { reply } => {
+                let res = match &self.workspace {
+                    Some(ws) => ws.storage_usage(),
+                    None => {
+                        let base = self.data_root.parent().unwrap_or(&self.data_root);
+                        let sys = base.join("system");
+                        let sbx = base.join("sandboxes");
+                        let home = base.join("home");
+                        Ok(json!({
+                            "spaces": [
+                                format!("system:{}", sys.display()),
+                                format!("app_sandbox:{}", sbx.display()),
+                                format!("cavetto_home:{}", home.display()),
+                            ],
+                            "system": { "root": sys, "metadata_bytes": 0, "cache_bytes": 0, "total_bytes": 0 },
+                            "app_sandboxes": [],
+                            "cavetto_home": { "root": home, "total_bytes": 0, "file_count": 0, "entries": [] },
+                            "host_directory_sync_supported": false,
+                            "host_directory_sync_note": "UNSUPPORTED_CAPABILITY: host-directory sync is deferred to avoid duplicate copies and stale references"
+                        }))
+                    }
+                };
+                let _ = reply.send(res);
+            }
+            JsCmd::StorageCleanup { scope, app, reply } => {
+                let res = match &mut self.workspace {
+                    Some(ws) => {
+                        let out = ws.cleanup_storage(&scope, app.as_deref());
+                        if out.is_ok() {
+                            let _ = self.publish(None);
+                        }
+                        out
+                    }
+                    None => Err("storage.cleanup requires an active foundation workspace".into()),
+                };
+                let _ = reply.send(res);
+            }
+            JsCmd::StorageExportHome {
+                dest_dir,
+                paths,
+                reply,
+            } => {
+                let res = match &self.workspace {
+                    Some(ws) => ws.export_home(&dest_dir, paths.as_deref()),
+                    None => Err("storage.export requires an active foundation workspace".into()),
+                };
+                let _ = reply.send(res);
+            }
+            JsCmd::StorageUninstall { app, level, reply } => {
+                let res = match &mut self.workspace {
+                    Some(ws) => {
+                        let out = ws.uninstall_app(&app, &level);
+                        if out.is_ok() {
+                            let _ = self.publish(None);
+                        }
+                        out
+                    }
+                    None => Err("storage.uninstall requires an active foundation workspace".into()),
+                };
+                let _ = reply.send(res);
             }
         }
     }
@@ -347,6 +494,7 @@ pub(super) fn spawn(
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
     inspector: Inspector,
+    debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
 ) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
     let (tx, rx) = js_queue::channel();
     let (ready, startup) = mpsc::sync_channel(1);
@@ -354,27 +502,32 @@ pub(super) fn spawn(
         .name("cavetto-core".into())
         .spawn(move || {
             let start = || -> Result<App, String> {
+                let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
-                let mut core = Runtime::new(data_root, Duration::from_secs(3))?;
+                let mut core = Runtime::new(system_root.clone(), Duration::from_secs(3))?;
                 let (workspace, target) = match bundle {
                     RuntimeBundle::App(bundle) => {
                         (None, core.activate(bundle, &[])?)
                     }
                     RuntimeBundle::Foundation(sources) => {
-                        let app = Workspace::start(&mut core, sources, root.clone())?;
+                        let app = Workspace::start_with_system(&mut core, sources, root, system_root)?;
                         let target = app.shell();
                         (Some(app), target)
                     }
                 };
+                if let Some(ref holder) = debug_ctrl {
+                    *holder.lock() = core.debug_control(target).ok();
+                }
                 let mut app = App {
                     core,
                     target,
                     workspace,
-                    root,
+                    data_root,
                     generation: 1,
                     shared,
                     wake,
                     inspector,
+                    debug_ctrl,
                 };
                 app.publish(None)?;
                 Ok(app)
@@ -384,6 +537,9 @@ pub(super) fn spawn(
                     let _ = ready.send(Ok(app.core.engine_version()));
                     while let Some(command) = app.next_command(&rx) {
                         app.handle(command);
+                    }
+                    if let Some(ref holder) = app.debug_ctrl {
+                        holder.lock().take();
                     }
                     if let Some(workspace) = app.workspace.take() {
                         workspace.close(&mut app.core);
@@ -464,7 +620,6 @@ mod reload_tests {
 ))]
 mod responsiveness {
     use super::*;
-    use cavetto_gpui_host_renderer::HostStateTable;
     use sha2::{Digest, Sha256};
 
     fn bundle() -> RuntimeBundle {
@@ -506,6 +661,7 @@ mod responsiveness {
             shared.clone(),
             wake,
             inspector.clone(),
+            None,
         )
         .unwrap();
         let timeout = Duration::from_secs(3);
@@ -520,10 +676,10 @@ mod responsiveness {
             result
         };
         let initial = shared.0.lock().scene.clone();
-        let mut host = HostStateTable::new();
-        host.pointer_capture_node = Some(2);
+        let mut event_seq = 0u64;
+        let start_t = Instant::now();
         let mut send = |phase: &str, position: u64, reply| {
-            let events = host.build_dispatch_chain(
+            let events = cavetto_scene_mutation::ui_backend::build_dispatch_chain(
                 &initial,
                 2,
                 "drag",
@@ -533,6 +689,11 @@ mod responsiveness {
                 None,
                 Some(json!({"phase":phase,"position":[position,0]})),
                 None,
+                0,
+                &mut event_seq,
+                None,
+                true,
+                start_t.elapsed().as_nanos() as u64,
             );
             tx.send(JsCmd::DispatchEvents {
                 generation: 1,
@@ -596,7 +757,7 @@ mod responsiveness {
 
         // Use the current published revision, so the failure comes from the
         // JS handler rather than the Runtime's stale-scene admission check.
-        let events = host.build_dispatch_chain(
+        let events = cavetto_scene_mutation::ui_backend::build_dispatch_chain(
             &committed,
             2,
             "drag",
@@ -606,6 +767,11 @@ mod responsiveness {
             None,
             Some(json!({"phase":"cancel","position":[4098,0]})),
             None,
+            0,
+            &mut event_seq,
+            None,
+            true,
+            start_t.elapsed().as_nanos() as u64,
         );
         let (reply, result) = mpsc::channel();
         tx.send(JsCmd::DispatchEvents {

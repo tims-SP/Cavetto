@@ -55,7 +55,7 @@ impl Structure {
         let pending = shell
             .pending_skin
             .as_ref()
-            .map(|(subject, skin)| Layout::new(*skin, Some(subject)));
+            .map(|(subject, skin)| Layout::new(skin.clone(), Some(subject)));
         let mut active_app = None;
         let mut applications = Vec::new();
         for (app_id, _) in APPS.into_iter().chain([(super::HOME, "Home")]) {

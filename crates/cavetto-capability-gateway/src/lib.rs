@@ -315,7 +315,7 @@ mod tests {
 
         let mac_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
         let mac = MacosHostBackend::new(dir.path().join("mac2"), mac_perms).unwrap();
-        assert_eq!(mac.runtime_reports().len(), 12);
+        assert_eq!(mac.runtime_reports().len(), 13);
         assert_eq!(
             mac.registry().resolve_feature("os.health", "os.health"),
             DomainResolution::Selected {
@@ -328,7 +328,7 @@ mod tests {
 
         let win_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
         let win = WindowsHostBackend::new(dir.path().join("win2"), win_perms).unwrap();
-        assert_eq!(win.runtime_reports().len(), 12);
+        assert_eq!(win.runtime_reports().len(), 13);
         win.invoke(&c, "os.health", "probe", &json!({})).unwrap();
         assert_eq!(win.environment().snapshot("os.health").unwrap().domain_revision, 1);
 

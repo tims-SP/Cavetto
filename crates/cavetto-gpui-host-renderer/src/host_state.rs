@@ -10,9 +10,9 @@ use cavetto_platform_core::{
     ObservationProvenance, WindowDisplaySnapshot,
 };
 use cavetto_scene_mutation::contract::{
-    extract_public_id, BlurAlgorithmProp, BoundsRect, EventPhase, HostEvent, MotionOp,
-    TextRenderingModeProp,
+    BlurAlgorithmProp, BoundsRect, HostEvent, MotionOp, TextRenderingModeProp,
 };
+use cavetto_scene_mutation::ui_backend::TransformMatrix2d;
 use cavetto_scene_mutation::{MotionGap, Scene};
 use gpui::{Bounds, CompositorBlurAlgorithm, FocusHandle, Pixels, ScrollHandle};
 use std::collections::BTreeMap;
@@ -708,7 +708,22 @@ impl HostStateTable {
         )
     }
 
-    /// Computes Target + Bubble propagation chain (`HostEvent` list ready for Hermes queue).
+    pub fn transforms_2d(&self) -> BTreeMap<u64, TransformMatrix2d> {
+        self.transforms_by_node
+            .iter()
+            .map(|(&id, tf)| {
+                (
+                    id,
+                    TransformMatrix2d {
+                        rotation_scale: tf.rotation_scale,
+                        translation: tf.translation,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Computes Target + Bubble propagation chain (`HostEvent` list ready for JS runtime queue).
     pub fn build_dispatch_chain(
         &mut self,
         scene: &Scene,
@@ -721,51 +736,25 @@ impl HostStateTable {
         value: Option<serde_json::Value>,
         checked: Option<bool>,
     ) -> Vec<HostEvent> {
-        let frame_id = format!("frame-{}", self.frame_seq);
-        let mut chain = Vec::new();
-        let mut cursor = Some(target_node_id);
-        let mut is_target = true;
-
-        while let Some(nid) = cursor {
-            if let Some(node) = scene.node(nid) {
-                if node.listeners.get(event_type).is_some_and(|r| r.enabled) {
-                    self.event_seq += 1;
-                    let pub_id = extract_public_id(&node.attrs);
-                    let input_epoch = self.entries.get(&nid).map(|e| e.input.local_epoch);
-                    chain.push(HostEvent {
-                        event_id: self.event_seq,
-                        event_type: event_type.to_string(),
-                        target_node_id: nid,
-                        public_id: pub_id,
-                        window_id: window_id.to_string(),
-                        scene_revision: scene.revision(),
-                        frame_id: Some(frame_id.clone()),
-                        phase: if is_target {
-                            EventPhase::Target
-                        } else {
-                            EventPhase::Bubble
-                        },
-                        point,
-                        key: key.clone(),
-                        modifiers: None,
-                        text: text.clone(),
-                        value: value.clone(),
-                        checked,
-                        input_epoch,
-                        scroll_delta: None,
-                        scroll_offset: None,
-                        pointer_capture: self.pointer_capture_node == Some(target_node_id),
-                        sequence: self.event_seq,
-                        timestamp_monotonic_ns: self.epoch_start.elapsed().as_nanos() as u64,
-                    });
-                }
-                cursor = node.parent;
-            } else {
-                cursor = None;
-            }
-            is_target = false;
-        }
-        chain
+        let input_epoch = self.entries.get(&target_node_id).map(|e| e.input.local_epoch);
+        let pointer_capture = self.pointer_capture_node == Some(target_node_id);
+        let timestamp_monotonic_ns = self.epoch_start.elapsed().as_nanos() as u64;
+        cavetto_scene_mutation::ui_backend::build_dispatch_chain(
+            scene,
+            target_node_id,
+            event_type,
+            window_id,
+            point,
+            key,
+            text,
+            value,
+            checked,
+            self.frame_seq,
+            &mut self.event_seq,
+            input_epoch,
+            pointer_capture,
+            timestamp_monotonic_ns,
+        )
     }
 }
 
@@ -911,6 +900,7 @@ fn hit_test_geometry(
 mod tests {
     use super::*;
     use cavetto_motion::{DriverKind, InterruptionPolicy, MotionIdentity, MotionTrackDescriptor, SpringPreset};
+    use cavetto_scene_mutation::contract::EventPhase;
     use cavetto_scene_mutation::Mutation;
     use serde_json::json;
 

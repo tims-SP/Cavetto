@@ -64,7 +64,7 @@ fn main() -> Result<(), String> {
     let dist = std::env::args().nth(1).unwrap_or_else(|| "dist".into());
     let root = dir.path().join("library");
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    std::fs::write(root.join("skin.json"), b"broken").map_err(|e| e.to_string())?;
+    std::fs::write(root.join("shell.json"), b"broken").map_err(|e| e.to_string())?;
     let mut core = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
     println!(
         "{} {} {} headless",

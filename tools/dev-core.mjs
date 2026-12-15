@@ -30,7 +30,6 @@ if (!installed) run(process.execPath, ["tools/build.mjs", "--all", "--profile=" 
 const python = process.platform === "win32" ? "python" : "python3";
 run(python, ["tools/prepare_gpui_source.py", ...(!existsSync(".zed-source/.git") ? ["--fetch"] : []), "--profile", "android"]);
 run("cargo", ["build", "--locked", "-p", "cavetto-dev-cli"]);
-run("cargo", ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-dev-host",
-              "--no-default-features", "--features", "spidermonkey"]);
+run("cargo", ["build", "--locked", "-p", "cavetto-dev-host", "--bin", "cavetto-dev-host"]);
 const host = process.platform === "win32" ? "cavetto-dev-host.exe" : "cavetto-dev-host";
 run(path.join(process.env.CARGO_TARGET_DIR || "target", "debug", host), [...options, ...args]);

@@ -1,0 +1,127 @@
+// Node/WebCrypto argument and format adaptation. Private keys are Rust handles.
+const {Writable}=require('stream');
+module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,keyOp,error,invalid,dom,keyClean,adoptKey,webHash}){
+ const records=new WeakMap();
+ const constants=Object.freeze({RSA_PKCS1_PADDING:1,RSA_PKCS1_PSS_PADDING:6,RSA_PSS_SALTLEN_DIGEST:-1,RSA_PSS_SALTLEN_AUTO:-2,RSA_PSS_SALTLEN_MAX_SIGN:-2});
+ const unsupported=m=>error('ENOTSUP',m);
+ const nodeSpec=(type,format)=>({algorithm:'NODE',type,format,extractable:true,usages:[]});
+ const info=k=>records.get(k);
+ class AsymmetricKey extends KeyObject{
+  constructor(d){super();records.set(this,d);keyClean?.register(this,d.id,this)}
+  get type(){return info(this).type}
+  get symmetricKeySize(){return undefined}
+  get asymmetricKeyType(){return info(this).kind}
+  get asymmetricKeyDetails(){const d={...info(this).details};if(d.publicExponent!==undefined)d.publicExponent=BigInt(d.publicExponent);return d}
+  toCryptoKey(a,extractable,usages){const spec=webSpec(a,extractable,usages,this.type,"handle");return webAdopt(sync("asym.toCryptoKey",{id:info(this).id,spec}),spec)}
+  export(options){
+   if(!options||typeof options!=='object')throw invalid('Key export options required');
+   if(options.cipher!==undefined||options.passphrase!==undefined)throw unsupported('Encrypted key export');
+   const {format,type}=options;if(!['pem','der','jwk'].includes(format))throw invalid('Invalid key format');
+   const v=buffer(sync('asym.export',{id:info(this).id,format,type}));
+   return format==='jwk'?JSON.parse(v.toString('utf8')):format==='pem'?v.toString('utf8'):v;
+  }
+  equals(other){const d=info(other);if(!d||this.type!==d.type||this.asymmetricKeyType!==d.kind)return false;return sync('asym.equals',[info(this).id,d.id])}
+ }
+ function importNode(input,type){
+  if(info(input)){
+   if(type==='public')return new AsymmetricKey(sync('asym.public',[info(input).id]));
+   throw invalid('Expected private key material');
+  }
+  let key=input,format='pem',encoding;
+  if(input&&typeof input==='object'&&!ArrayBuffer.isView(input)&&!(input instanceof ArrayBuffer)){
+   ({key,format='pem',encoding}=input);
+   if(input.passphrase!==undefined)throw unsupported('Encrypted key import');
+   if(format==='der'){format=input.type;if(!['pkcs8','spki','pkcs1','sec1'].includes(format))throw invalid('DER key type required')}
+  }
+  if(!['pem','pkcs8','spki','pkcs1','sec1','jwk'].includes(format))throw unsupported('Key format');
+  const data=format==='jwk'?bytes(JSON.stringify(key)):bytes(key,encoding);
+  let spec=nodeSpec(type,format);
+  return new AsymmetricKey(sync('asym.import',spec,data));
+ }
+ function createPrivateKey(k){return importNode(k,'private')}
+ function createPublicKey(k){return importNode(k,'public')}
+ function hashName(h){if(h===null||h===undefined)return '';if(typeof h!=='string')throw invalid('Signature digest');const name=h.toLowerCase().replace(/^rsa-/,'').replaceAll('-','');if(!['sha256','sha384','sha512'].includes(name))throw unsupported('Signature digest');return name}
+ function params(hash,opts={}){
+  const padding=opts.padding??constants.RSA_PKCS1_PADDING;
+  if(![1,6].includes(padding))throw unsupported('RSA signature padding');
+  const encoding=opts.dsaEncoding??'der';
+  if(!['der','ieee-p1363'].includes(encoding))throw invalid('Signature encoding');
+  return {hash:hashName(hash),padding:padding===6?'pss':'pkcs1',salt:opts.saltLength??(padding===6?-2:undefined),encoding:encoding==='der'?'der':'p1363'};
+ }
+ function resolve(k,sign){
+  let opts={};if(k&&typeof k==='object'&&!info(k)&&!ArrayBuffer.isView(k)&&!(k instanceof ArrayBuffer)&&'key'in k){opts=k;k=k.key}
+  const key=info(k)?k:sign?createPrivateKey(opts.key!==undefined?opts:k):createPublicKey(opts.key!==undefined?opts:k);
+  if(sign&&key.type!=='private')throw invalid('Private key required');
+  return {key,opts};
+ }
+ function one(op,hash,data,k,sig,cb){
+  const signing=op==='asym.sign', {key,opts}=resolve(k,signing),p=params(hash,opts),d=info(key),a=bytes(data),b=signing?undefined:bytes(sig);
+  const convert=v=>signing?buffer(v):v;
+  if(cb!==undefined){if(typeof cb!=='function')throw invalid('callback');keyOp(d.id,signing?'sign':'verify',op,p,a,b).then(v=>cb(null,convert(v)),cb);return}
+  return convert(sync(op,{id:d.id,params:p},a,b));
+ }
+ const sign=(h,v,k,cb)=>one('asym.sign',h,v,k,undefined,cb);
+ const verify=(h,v,k,s,cb)=>one('asym.verify',h,v,k,s,cb);
+ const sigClean=typeof FinalizationRegistry==='function'?new FinalizationRegistry(id=>{try{sync('sig.drop',[id])}catch{}}):null;
+ class Signature extends Writable {
+  #id;#hash;#sign;
+  constructor(h,sign,opts){super({...opts,autoDestroy:false});this.#hash=hashName(h);this.#sign=sign;this.#id=sync('sig.new');sigClean?.register(this,this.#id,this)}
+  update(v,enc){if(!this.#id)throw invalid('Signature finalized');sync('sig.update',[this.#id],bytes(v,enc));return this}
+  _write(v,enc,cb){try{this.update(v,enc);cb()}catch(e){cb(e)}}
+  _destroy(e,cb){if(this.#id){sync('sig.drop',[this.#id]);this.#id=0;sigClean?.unregister(this)}cb(e)}
+  #finish(k,sig){if(!this.#id)throw invalid('Signature finalized');const {key,opts}=resolve(k,this.#sign);const p=params(this.#hash,opts),id=this.#id;this.#id=0;sigClean?.unregister(this);return sync('sig.finish',[id,this.#sign?'asym.sign':'asym.verify',info(key).id,p],sig)}
+  sign(k,enc){if(!this.#sign)throw invalid('Expected Sign');const v=buffer(this.#finish(k));return enc?v.toString(enc):v}
+  verify(k,sig,enc){if(this.#sign)throw invalid('Expected Verify');return this.#finish(k,bytes(sig,enc))}
+ }
+ function nodeGen(type,opts){
+  let curve;if(type==='ec')curve=({'prime256v1':'P-256','secp256r1':'P-256','P-256':'P-256','secp384r1':'P-384','P-384':'P-384'})[opts?.namedCurve];else if(type==='ed25519')curve='Ed25519';
+  if(!curve)throw unsupported('Only P-256, P-384 and Ed25519 key generation supported');
+  return {...nodeSpec('any','pkcs8'),curve};
+ }
+ function nodePair(pair,opts){const pub=new AsymmetricKey(pair.publicKey),priv=new AsymmetricKey(pair.privateKey);return {publicKey:opts?.publicKeyEncoding?pub.export(opts.publicKeyEncoding):pub,privateKey:opts?.privateKeyEncoding?priv.export(opts.privateKeyEncoding):priv}}
+ function generateKeyPairSync(type,opts){return nodePair(sync('asym.generate',nodeGen(type,opts)),opts)}
+ function generateKeyPair(type,opts,cb){if(typeof opts==='function'){cb=opts;opts=undefined}if(typeof cb!=='function')throw invalid('callback');asyncOp('asym.generate',nodeGen(type,opts)).then(p=>{let pair;try{pair=nodePair(p,opts)}catch(e){cb(e);return}cb(null,pair.publicKey,pair.privateKey)},cb)}
+ const name=a=>(typeof a==='string'?a:a?.name)?.toUpperCase();
+ const isAsym=a=>['RSASSA-PKCS1-V1_5','RSA-PSS','ECDSA','ED25519'].includes(name(a));
+ const canonical=n=>n==='RSASSA-PKCS1-V1_5'?'RSASSA-PKCS1-v1_5':n==='ED25519'?'Ed25519':n;
+ function webSpec(a,extractable,usages,type,format){
+  if(!Array.isArray(usages)||usages.some(u=>!['sign','verify'].includes(u)))throw dom('SyntaxError','Invalid key usage');
+  const algorithm=name(a);if(!isAsym(a))throw dom('NotSupportedError','Unsupported algorithm');
+  const spec={algorithm,type,format,extractable:!!extractable,usages:[...new Set(usages)]};
+  if(algorithm==='ECDSA'){if(!['P-256','P-384'].includes(a.namedCurve))throw dom('NotSupportedError','Unsupported curve');spec.curve=a.namedCurve}
+  else if(algorithm==='ED25519')spec.curve='Ed25519';
+  else spec.hash=webHash(a.hash).toLowerCase().replace('-','');
+  return spec;
+ }
+ function publicExponent(n){const out=[];while(n){out.unshift(n%256);n=Math.floor(n/256)}return Uint8Array.from(out)}
+ function webAdopt(d,spec,usages=spec.usages,extractable=spec.extractable){
+  const algorithm={name:canonical(spec.algorithm)};
+  if(spec.algorithm==='ECDSA')algorithm.namedCurve=spec.curve;
+  if(d.kind==='rsa'){algorithm.modulusLength=d.details.modulusLength;algorithm.publicExponent=publicExponent(d.details.publicExponent);algorithm.hash={name:'SHA-'+spec.hash.slice(3)}}
+  return adoptKey(d.id,{type:d.type,algorithm,usages,extractable})
+ }
+ function webImport(fmt,key,a,extractable,usages){
+  if(!['raw','jwk','pkcs8','spki'].includes(fmt))throw dom('NotSupportedError','Invalid key format');
+  const type=fmt==='pkcs8'||fmt==='jwk'&&key?.d!==undefined?'private':'public';
+  const spec=webSpec(a,extractable,usages,type,fmt);
+  try{return webAdopt(sync('asym.import',spec,fmt==='jwk'?bytes(JSON.stringify(key)):bytes(key)),spec)}catch(e){throw dom('DataError',e.message)}
+ }
+ function webExport(fmt,k){
+  if(!['raw','spki','pkcs8','jwk'].includes(fmt))throw dom('NotSupportedError','Unsupported export');
+  const data=sync('asym.export',{id:k.id,format:fmt==='jwk'?'jwk':'der',type:fmt});
+  return fmt==='jwk'?{...JSON.parse(buffer(data).toString('utf8')),key_ops:[...k.usages],ext:k.extractable}:ab(data);
+ }
+ function webParams(a,k){
+  const n=name(a);return {hash:n==='ECDSA'?webHash(a.hash).toLowerCase().replace('-',''):k.algorithm.hash?.name.toLowerCase().replace('-','')??'',padding:n==='RSA-PSS'?'pss':'pkcs1',salt:n==='RSA-PSS'?(Number.isSafeInteger(a?.saltLength)&&a.saltLength>=0?a.saltLength:null):undefined,encoding:'p1363'};
+ }
+ async function webSign(a,k,v){return ab(await keyOp(k.id,'sign','asym.sign',webParams(a,k),bytes(v)))}
+ async function webVerify(a,k,s,v){return keyOp(k.id,'verify','asym.verify',webParams(a,k),bytes(v),bytes(s))}
+ async function webGenerate(a,extractable,usages){
+  const spec=webSpec(a,extractable,usages,'any','pkcs8');
+  if(!spec.curve)throw dom('NotSupportedError','RSA generation unsupported');
+  if(!spec.usages.includes('sign'))throw dom('SyntaxError','Private key requires sign usage');
+  const pair=await asyncOp('asym.generate',spec);
+  return {privateKey:webAdopt(pair.privateKey,spec,['sign']),publicKey:webAdopt(pair.publicKey,spec,spec.usages.filter(u=>u==='verify'),true)};
+ }
+ return {isAsym,webImport,webExport,webSign,webVerify,webGenerate,node:{createPrivateKey,createPublicKey,createSign:(h,o)=>new Signature(h,true,o),createVerify:(h,o)=>new Signature(h,false,o),sign,verify,generateKeyPair,generateKeyPairSync,getCurves:()=>["prime256v1","secp384r1"],constants}};
+};

@@ -75,13 +75,19 @@ def fresh_iphone():
         try:
             subprocess.check_call([*tool, "shutdown", device], timeout=120)
         except subprocess.TimeoutExpired:
-            # simctl can time out after CoreSimulator finished the transition.
+            # simctl can time out after CoreSimulator finished or while finishing Shutdown.
             # Only this private device in its original runtime may satisfy it.
-            after = json.loads(subprocess.check_output([*tool, "list", "devices", "-j"], timeout=30))
-            if not any(d.get("udid", "").lower() == normalized and d.get("state") == "Shutdown"
-                       for d in after["devices"].get(runtime, [])):
-                raise
-            print("Confirmed simulator shutdown after simctl timeout", flush=True)
+            deadline = time.monotonic() + 60
+            while True:
+                after = json.loads(subprocess.check_output([*tool, "list", "devices", "-j"], timeout=30))
+                entry = next((d for d in after["devices"].get(runtime, []) if d.get("udid", "").lower() == normalized), None)
+                state = entry.get("state") if entry else None
+                if state == "Shutdown":
+                    print("Confirmed simulator shutdown after simctl timeout", flush=True)
+                    break
+                if state != "Shutting Down" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(2)
         subprocess.check_call([*tool, "bootstatus", device, "-b"], timeout=420)
         yield device
     finally:
@@ -294,7 +300,14 @@ class TestDevice:
             # A newly created --ios-system simulator has no process to terminate.
             # On restarts and pre-existing simulators insist on a cold launch.
             flags = [] if self.fresh_install and previous is None else ["--terminate-running-process"]
-            launch = self.execute("launch", *flags, self.udid, PACKAGE, env=env)
+            try:
+                launch = self.execute("launch", *flags, self.udid, PACKAGE, env=env)
+            except subprocess.TimeoutExpired:
+                print(f"simctl launch timed out for {PACKAGE} on {self.udid}; capturing diagnostics and retrying once", flush=True)
+                subprocess.run([*self.tool, "terminate", self.udid, PACKAGE], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run([*self.tool, "bootstatus", self.udid, "-b"], check=False, timeout=60)
+                time.sleep(2)
+                launch = self.execute("launch", "--terminate-running-process", self.udid, PACKAGE, env=env)
             self.pid = simulator_pid(launch, PACKAGE)
             if previous == self.pid:
                 raise RuntimeError("Cold launch reused the running simulator process")

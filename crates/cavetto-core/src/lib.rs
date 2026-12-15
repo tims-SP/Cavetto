@@ -8,6 +8,7 @@ pub mod install;
 pub mod migration;
 pub mod package;
 pub mod presentation;
+pub mod storage;
 pub mod tasks;
 
 use std::cmp::Ordering;
@@ -22,6 +23,12 @@ use exchange::Exchange;
 use install::{DataPolicy, InstallStore, Release};
 use package::Manifest;
 use presentation::Presentation;
+use storage::{
+    clear_directory_contents, dir_stats_no_follow, export_home_to_destination, list_home_entries,
+    read_home_file, write_home_file, CavettoHomeUsage, CleanupReceipt, CleanupScope,
+    ExportReceipt, HomeEntry, StorageSpaces, StorageUsageReport, UninstallLevel,
+    UninstallReceipt, HOST_DIRECTORY_SYNC_NOTE, HOST_DIRECTORY_SYNC_SUPPORTED,
+};
 use tasks::Tasks;
 
 #[derive(Clone, Debug)]
@@ -141,14 +148,36 @@ impl Core {
                 .create(root)
                 .map_err(|e| e.to_string())?;
         }
+        let spaces = StorageSpaces::legacy(root);
         let store = InstallStore::open(root)?;
         Ok(Self {
             running: BTreeMap::new(),
             exchange: Exchange::default(),
-            tasks: Tasks::open(&root.join("tasks"))?,
-            presentation: Presentation::open(&root.join("presentation"))?,
+            tasks: Tasks::open(&spaces.system_root.join("tasks"))?,
+            presentation: Presentation::open(&spaces.system_root.join("presentation"))?,
             store,
         })
+    }
+
+    /// Open Core with strict Three-Space isolation (`System`, `App Sandbox`, `Cavetto Home`).
+    pub fn open_spaces(spaces: StorageSpaces) -> Result<Self, String> {
+        let store = InstallStore::open_spaces(spaces)?;
+        let sys_root = store.spaces().system_root.clone();
+        Ok(Self {
+            running: BTreeMap::new(),
+            exchange: Exchange::default(),
+            tasks: Tasks::open(&sys_root.join("tasks"))?,
+            presentation: Presentation::open(&sys_root.join("presentation"))?,
+            store,
+        })
+    }
+
+    pub fn spaces(&self) -> &StorageSpaces {
+        self.store.spaces()
+    }
+
+    pub fn home_root(&self) -> &Path {
+        &self.store.spaces().home_root
     }
 
     /// Host-only diagnostics for entries isolated during startup. The original
@@ -362,11 +391,173 @@ impl Core {
         self.tasks.save(caller, provider, &directory, name, bytes)
     }
 
+    pub fn app_sandbox_dir(&self, app: &str) -> Result<PathBuf, String> {
+        self.store.data_dir(app)
+    }
+
+    pub fn app_cache_dir(&self, app: &str) -> Result<PathBuf, String> {
+        self.store.app_cache_dir(app)
+    }
+
+    pub fn uninstall_tiered(
+        &mut self,
+        app: &str,
+        level: UninstallLevel,
+    ) -> Result<UninstallReceipt, String> {
+        let sandbox = self.store.data_dir(app).ok();
+        let (before_bytes, before_files) = match &sandbox {
+            Some(dir) => dir_stats_no_follow(dir)?,
+            None => (0, 0),
+        };
+        let policy = match level {
+            UninstallLevel::RetainAppData => DataPolicy::Retain,
+            UninstallLevel::DeleteAppData => DataPolicy::Delete,
+        };
+        self.uninstall(app, policy)?;
+        let (after_bytes, after_files) = match &sandbox {
+            Some(dir) if level == UninstallLevel::RetainAppData => dir_stats_no_follow(dir)?,
+            _ => (0, 0),
+        };
+        Ok(UninstallReceipt {
+            app: app.to_string(),
+            level,
+            grants_revoked: true,
+            reclaimed_bytes: before_bytes.saturating_sub(after_bytes),
+            reclaimed_files: before_files.saturating_sub(after_files),
+            sandbox_retained: level == UninstallLevel::RetainAppData,
+            cavetto_home_preserved: true,
+        })
+    }
+
+    pub fn storage_usage(&self) -> Result<StorageUsageReport, String> {
+        let system = self.store.system_usage()?;
+        let app_sandboxes = self.store.sandbox_inventory()?;
+        let home_entries = list_home_entries(self.home_root())?;
+        let home_total_bytes = home_entries.iter().map(|e| e.bytes).sum();
+        let home_file_count = home_entries.len() as u64;
+        let spaces_meta = self.spaces();
+        Ok(StorageUsageReport {
+            spaces: vec![
+                format!("system:{}", spaces_meta.system_root.display()),
+                format!("app_sandbox:{}", spaces_meta.sandbox_root.display()),
+                format!("cavetto_home:{}", spaces_meta.home_root.display()),
+            ],
+            system,
+            app_sandboxes,
+            cavetto_home: CavettoHomeUsage {
+                root: self.home_root().to_string_lossy().into_owned(),
+                total_bytes: home_total_bytes,
+                file_count: home_file_count,
+                entries: home_entries,
+            },
+            host_directory_sync_supported: HOST_DIRECTORY_SYNC_SUPPORTED,
+            host_directory_sync_note: HOST_DIRECTORY_SYNC_NOTE.to_string(),
+        })
+    }
+
+    pub fn cleanup_storage(&mut self, scope: CleanupScope) -> Result<CleanupReceipt, String> {
+        let mut reclaimed_bytes = 0u64;
+        let mut reclaimed_files = 0u64;
+        let mut cleared_paths = Vec::new();
+        let scope_label: String;
+
+        match scope {
+            CleanupScope::SystemCaches => {
+                scope_label = "system_caches".to_string();
+                let sys_cache = self.spaces().system_cache_dir();
+                let (b, f) = clear_directory_contents(&sys_cache)?;
+                reclaimed_bytes = reclaimed_bytes.saturating_add(b);
+                reclaimed_files = reclaimed_files.saturating_add(f);
+                if b > 0 || f > 0 {
+                    cleared_paths.push(sys_cache.to_string_lossy().into_owned());
+                }
+            }
+            CleanupScope::AppCaches { app } => {
+                scope_label = match &app {
+                    Some(id) => format!("app_caches:{id}"),
+                    None => "app_caches:all".to_string(),
+                };
+                for (app_id, sandbox_dir) in self.store.app_sandbox_dirs()? {
+                    if app.as_deref().is_some_and(|target| target != app_id) {
+                        continue;
+                    }
+                    let cache_dir = sandbox_dir.join("cache");
+                    let (b, f) = clear_directory_contents(&cache_dir)?;
+                    reclaimed_bytes = reclaimed_bytes.saturating_add(b);
+                    reclaimed_files = reclaimed_files.saturating_add(f);
+                    if b > 0 || f > 0 {
+                        cleared_paths.push(cache_dir.to_string_lossy().into_owned());
+                    }
+                }
+            }
+            CleanupScope::AllCaches => {
+                scope_label = "all_caches".to_string();
+                let sys_cache = self.spaces().system_cache_dir();
+                let (b, f) = clear_directory_contents(&sys_cache)?;
+                reclaimed_bytes = reclaimed_bytes.saturating_add(b);
+                reclaimed_files = reclaimed_files.saturating_add(f);
+                if b > 0 || f > 0 {
+                    cleared_paths.push(sys_cache.to_string_lossy().into_owned());
+                }
+                for (_app_id, sandbox_dir) in self.store.app_sandbox_dirs()? {
+                    let cache_dir = sandbox_dir.join("cache");
+                    let (b, f) = clear_directory_contents(&cache_dir)?;
+                    reclaimed_bytes = reclaimed_bytes.saturating_add(b);
+                    reclaimed_files = reclaimed_files.saturating_add(f);
+                    if b > 0 || f > 0 {
+                        cleared_paths.push(cache_dir.to_string_lossy().into_owned());
+                    }
+                }
+            }
+            CleanupScope::RetainedAppSandbox { app } => {
+                scope_label = format!("retained_app_sandbox:{app}");
+                self.close(&app);
+                let (b, f, path) = self.store.purge_retained_sandbox(&app)?;
+                reclaimed_bytes = b;
+                reclaimed_files = f;
+                if b > 0 || f > 0 {
+                    cleared_paths.push(path);
+                }
+            }
+        }
+
+        Ok(CleanupReceipt {
+            scope: scope_label,
+            reclaimed_bytes,
+            reclaimed_files,
+            cleared_paths,
+            cavetto_home_untouched: true,
+        })
+    }
+
+    pub fn write_home_file(&self, relative_path: &str, bytes: &[u8]) -> Result<HomeEntry, String> {
+        write_home_file(self.home_root(), relative_path, bytes)
+    }
+
+    pub fn read_home_file(&self, relative_path: &str) -> Result<Vec<u8>, String> {
+        read_home_file(self.home_root(), relative_path)
+    }
+
+    pub fn list_home_entries(&self) -> Result<Vec<HomeEntry>, String> {
+        list_home_entries(self.home_root())
+    }
+
+    pub fn export_home(
+        &self,
+        relative_paths: Option<&[String]>,
+        dest_dir: &Path,
+    ) -> Result<ExportReceipt, String> {
+        export_home_to_destination(self.spaces(), relative_paths, dest_dir)
+    }
+
     pub fn exchange(&mut self) -> &mut Exchange {
         &mut self.exchange
     }
     pub fn presentation(&mut self) -> &mut Presentation {
         &mut self.presentation
+    }
+    pub fn presentation_state(&self) -> &Presentation {
+        &self.presentation
     }
     pub fn tasks(&mut self) -> &mut Tasks {
         &mut self.tasks

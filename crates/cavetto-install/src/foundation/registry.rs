@@ -223,10 +223,23 @@ pub fn rollback(root: &Path, key: &Path) -> Result<Value> {
     registry.stage(rev)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UninstallPolicy {
+    RetainAppData,
+    DeleteAppData,
+}
+
 /// Stop selection first. Only packages signed by this publisher and bearing
 /// their content-addressed filenames are eligible for cleanup. Data, receipts
-/// and independent exports remain under the same installation identity.
+/// and independent exports remain under the same installation identity when
+/// `RetainAppData` is chosen; `DeleteAppData` reclaims app sandbox and cache
+/// directories while preserving `Cavetto Home` (`Documents/`, `Archive/`, `Exports/`)
+/// and the minimal publisher/version tombstone in `installation.json`.
 pub fn uninstall(root: &Path, key: &Path) -> Result<Value> {
+    uninstall_with_policy(root, key, UninstallPolicy::RetainAppData)
+}
+
+pub fn uninstall_with_policy(root: &Path, key: &Path, policy: UninstallPolicy) -> Result<Value> {
     let mut registry = Registry::open(root, read(key, 32)?, false)?;
     registry.state.pending = None;
     registry.state.trial = None;
@@ -263,9 +276,76 @@ pub fn uninstall(root: &Path, key: &Path) -> Result<Value> {
             removed += 1;
         }
     }
-    Ok(
-        json!({"packages_removed":removed,"data_policy":"retain","installation":registry.state.installation}),
-    )
+    if policy == UninstallPolicy::RetainAppData {
+        return Ok(json!({
+            "packages_removed": removed,
+            "data_policy": "retain",
+            "cavetto_home_preserved": true,
+            "installation": registry.state.installation,
+        }));
+    }
+
+    let install_data = root.join("data").join(&registry.state.installation);
+    let mut reclaimed_bytes = 0u64;
+    let mut reclaimed_files = 0u64;
+    let targets = [
+        install_data.join("system"),
+        install_data.join("sandboxes"),
+        install_data.join("app_storage"),
+        install_data.join("cache"),
+        install_data.join("artifacts"),
+        install_data.join("evidence.sqlite"),
+        install_data.join("grants.json"),
+        install_data.join("apps/foundation/system"),
+        install_data.join("apps/foundation/sandbox"),
+        install_data.join("apps/foundation/cache"),
+        install_data.join("apps/foundation/app_storage"),
+        install_data.join("apps/foundation/board.json"),
+        install_data.join("apps/foundation/last-save.json"),
+    ];
+    for target in targets {
+        reclaim_path(&target, &mut reclaimed_bytes, &mut reclaimed_files)?;
+    }
+    Ok(json!({
+        "packages_removed": removed,
+        "data_policy": "delete",
+        "app_data_deleted": true,
+        "cavetto_home_preserved": true,
+        "reclaimed_bytes": reclaimed_bytes,
+        "reclaimed_files": reclaimed_files,
+        "installation": registry.state.installation,
+    }))
+}
+
+fn reclaim_path(path: &Path, reclaimed_bytes: &mut u64, reclaimed_files: &mut u64) -> Result<()> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    if meta.is_symlink() || meta.is_file() {
+        *reclaimed_bytes = reclaimed_bytes.saturating_add(meta.len());
+        *reclaimed_files = reclaimed_files.saturating_add(1);
+        fs::remove_file(path).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if meta.is_dir() {
+        let mut stack = vec![path.to_path_buf()];
+        while let Some(cur) = stack.pop() {
+            for entry in fs::read_dir(&cur).map_err(|e| e.to_string())? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let ft = entry.file_type().map_err(|e| e.to_string())?;
+                if ft.is_dir() {
+                    stack.push(entry.path());
+                } else if ft.is_file() {
+                    if let Ok(m) = entry.metadata() {
+                        *reclaimed_bytes = reclaimed_bytes.saturating_add(m.len());
+                        *reclaimed_files = reclaimed_files.saturating_add(1);
+                    }
+                }
+            }
+        }
+        fs::remove_dir_all(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub struct Session {
@@ -345,6 +425,16 @@ impl Session {
 
     pub fn sources(&self) -> Result<Vec<(&str, String)>> {
         ROLES.iter().map(|role| self.source(role)).collect()
+    }
+
+    pub fn skin(&self, role: &str) -> Result<Option<(&str, String)>> {
+        let Some(app) = self.package.skins.iter().find(|app| app.role == role) else {
+            return Ok(None);
+        };
+        let manifest = json!({"artifact_id":format!("{}:release",app.role),
+            "installation":format!("{}:{}:{}", self.id(), self.registry.state.grant_epoch, app.role),
+            "artifact_digest":app.sha256,"build_profile":"release","version":self.version()});
+        Ok(Some((&app.source, manifest.to_string())))
     }
 
     pub fn needs_confirmation(&self) -> bool {

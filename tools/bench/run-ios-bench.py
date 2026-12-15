@@ -44,9 +44,9 @@ def find_booted_or_available_iphone() -> str:
 def build_ios_app(fw: str, pkg_root: Path, profile: str, target: str = "aarch64-apple-ios-sim") -> tuple[Path, str]:
     env = os.environ.copy()
     env.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "16.0")
-    hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
-    assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
-    env["CAVETTO_BENCH_HBC"] = str(hbc_abs)
+    js_abs = (Path("dist") / f"bench-{fw}.prod.js").resolve()
+    assert js_abs.is_file(), f"Missing JS bundle: {js_abs}"
+    env["CAVETTO_BENCH_JS"] = str(js_abs)
 
     subprocess.check_call(
         [
@@ -173,7 +173,7 @@ def main() -> int:
     ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--profile", default="bench-release")
     ap.add_argument("--out-dir", default="results/perf-suite")
-    ap.add_argument("--skip-hbc", action="store_true")
+    ap.add_argument("--skip-js", "--skip-hbc", dest="skip_js", action="store_true")
     ap.add_argument("--package-device-ipas", action="store_true", help="Also build aarch64-apple-ios TrollStore .ipa packages")
     args = ap.parse_args()
 
@@ -184,8 +184,8 @@ def main() -> int:
     pkg_root = Path("target/bench-packages/ios-arm64-sim")
     pkg_root.mkdir(parents=True, exist_ok=True)
 
-    if not args.skip_hbc:
-        subprocess.check_call(["python3", "tools/bench/build_bench_hbc.py", "--out-dir", "target/bench-hbc"])
+    if not args.skip_js:
+        subprocess.check_call(["node", "tools/build_bench.mjs"])
 
     udid = find_booted_or_available_iphone()
     fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]

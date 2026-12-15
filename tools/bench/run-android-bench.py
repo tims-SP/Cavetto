@@ -27,9 +27,9 @@ def gradle_cmd(android_proj: Path) -> str:
 
 def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path:
     env = os.environ.copy()
-    hbc_abs = (Path("target/bench-hbc") / f"bench-{fw}.hbc").resolve()
-    assert hbc_abs.is_file(), f"Missing HBC file: {hbc_abs}"
-    env["CAVETTO_BENCH_HBC"] = str(hbc_abs)
+    js_abs = (Path("dist") / f"bench-{fw}.prod.js").resolve()
+    assert js_abs.is_file(), f"Missing JS bundle: {js_abs}"
+    env["CAVETTO_BENCH_JS"] = str(js_abs)
 
     flavor_jni = android_proj / "app" / "src" / fw / "jniLibs"
     if flavor_jni.exists():
@@ -52,7 +52,7 @@ def build_flavor_apk(fw: str, build_abis: list[str], android_proj: Path) -> Path
         "--no-default-features",
         "--features",
         f"fw-{fw}",
-        # Catch unresolved Hermes/libc++ imports before Android loads the cdylib.
+        # Catch unresolved native/libc++ imports before Android loads the cdylib.
         "--",
         "-Clink-arg=-Wl,--no-undefined",
     ])
@@ -149,7 +149,7 @@ def main() -> int:
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
     ap.add_argument("--package-abis", default="arm64-v8a,x86_64", help="Comma-separated ABIs packaged into each flavor APK")
     ap.add_argument("--out-dir", default="results/perf-suite")
-    ap.add_argument("--skip-hbc", action="store_true")
+    ap.add_argument("--skip-js", "--skip-hbc", dest="skip_js", action="store_true")
     ap.add_argument("--build-only", action="store_true")
     args = ap.parse_args()
 
@@ -162,8 +162,8 @@ def main() -> int:
     if args.abi not in build_abis:
         build_abis.append(args.abi)
 
-    if not args.skip_hbc:
-        subprocess.check_call(["python3", "tools/bench/build_bench_hbc.py", "--out-dir", "target/bench-hbc"])
+    if not args.skip_js:
+        subprocess.check_call(["node", "tools/build_bench.mjs"])
 
     fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]
     for fw in fws:

@@ -1,18 +1,63 @@
 //! Headless Cavetto execution for trusted, bundled applications.
 //! A process owns one Runtime. Each live generation owns a SpiderMonkey worker.
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_asymmetric;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_binary;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_cipher;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod node_crypto;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_files;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_host;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_io;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_server;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+mod node_tasks;
 mod spidermonkey;
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+pub use node_host::{NodeConfig, NodeObserver};
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 #[cfg(not(target_os = "wasi"))]
+mod stencil;
+#[cfg(not(target_os = "wasi"))]
+pub use stencil::StencilCacheStats;
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+mod debug;
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+pub use debug::DebugControl;
+#[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]
 pub use native::{Runtime, Target};
 
+pub const fn devtools_supported() -> bool {
+    cfg!(feature = "devtools")
+}
+
 /// The host must obtain the manifest from a trusted source. A matching digest
 /// verifies the bytes, it cannot authenticate a self-supplied publisher.
+#[derive(Clone)]
 pub struct Bundle {
     artifact_id: String,
     #[cfg(not(target_os = "wasi"))]
@@ -74,14 +119,119 @@ fn encode_events(scene: &Scene, events: &[HostEvent]) -> Result<String, String> 
     serde_json::to_string(events).map_err(|e| e.to_string())
 }
 
+/// Only allowlisted dev-runtime hooks may be invoked when compiled with `devtools`.
+#[cfg(all(target_os = "wasi", feature = "devtools"))]
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebDevCall {
+    ReadProviders,
+    EditProvider,
+    DispatchStoreAction,
+    InstallHostOverride,
+    RemoveHostOverride,
+}
+
+#[cfg(all(target_os = "wasi", feature = "devtools"))]
+impl WebDevCall {
+    const fn c_name(&self) -> &'static std::ffi::CStr {
+        match self {
+            Self::ReadProviders => c"__cavettoReadProviders",
+            Self::EditProvider => c"__cavettoEditProvider",
+            Self::DispatchStoreAction => c"__cavettoDispatchStoreAction",
+            Self::InstallHostOverride => c"__cavettoInstallHostOverride",
+            Self::RemoveHostOverride => c"__cavettoRemoveHostOverride",
+        }
+    }
+}
+
 /// The browser coordinator may deliver data to the provider's one fixed
-/// entry point. It cannot select a function name or inject executable code.
+/// entry point. It cannot select a function name or inject executable code
+/// unless built explicitly with the `devtools` feature.
 #[cfg(target_os = "wasi")]
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum WebInput {
     Events(Vec<HostEvent>),
     Message { message: serde_json::Value },
+    #[cfg(feature = "devtools")]
+    DevCall {
+        dev_call: WebDevCall,
+        argument: serde_json::Value,
+    },
+    #[cfg(feature = "devtools")]
+    DevEval { eval_source: String, url: String },
+}
+
+#[cfg(target_os = "wasi")]
+fn run_worker_inner(
+    bundle: Bundle,
+    mut next: impl FnMut(
+        &str,
+        &Scene,
+        &[Vec<serde_json::Value>],
+        &[(String, serde_json::Value)],
+        Result<&str, &str>,
+    ) -> Result<Option<WebInput>, String>,
+) -> Result<(), String> {
+    let engine =
+        mozjs::rust::JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
+    let version = spidermonkey::version();
+    #[cfg(feature = "node-compat-web")]
+    let state = spidermonkey::State::new_web();
+    #[cfg(not(feature = "node-compat-web"))]
+    let state = spidermonkey::State::default();
+    #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
+    let mut dev_turn = false;
+    spidermonkey::run(
+        engine.handle(),
+        &state,
+        bundle.artifact_id,
+        bundle.source,
+        |completed| {
+            let reply = match &completed.value {
+                Ok(text) => Ok(text.as_str()),
+                Err(err) if dev_turn => Err(err.as_str()),
+                Err(err) => return Err(err.clone()),
+            };
+            let scene = completed.scene;
+            #[cfg(feature = "devtools")]
+            let inspector = state.inspector_updates.take();
+            #[cfg(not(feature = "devtools"))]
+            let inspector: Vec<(String, serde_json::Value)> = Vec::new();
+            let Some(input) =
+                next(&version, &scene, &state.batches.take(), &inspector, reply)?
+            else {
+                return Ok(None);
+            };
+            dev_turn = false;
+            let input = match input {
+                WebInput::Events(events) => {
+                    spidermonkey::Input::Events(encode_events(&scene, &events)?)
+                }
+                WebInput::Message { message } => spidermonkey::Input::Call {
+                    name: c"__cavettoReceive",
+                    argument: message.to_string(),
+                },
+                #[cfg(feature = "devtools")]
+                WebInput::DevCall { dev_call, argument } => {
+                    dev_turn = true;
+                    spidermonkey::Input::Call {
+                        name: dev_call.c_name(),
+                        argument: argument.to_string(),
+                    }
+                }
+                #[cfg(feature = "devtools")]
+                WebInput::DevEval { eval_source, url } => {
+                    dev_turn = true;
+                    spidermonkey::Input::Evaluate {
+                        source: eval_source,
+                        url: std::ffi::CString::new(url).map_err(|e| e.to_string())?,
+                    }
+                }
+            };
+            Ok(Some((scene, input)))
+        },
+    )
 }
 
 /// Run one trusted application in a dedicated WASI Worker. The caller supplies
@@ -97,31 +247,23 @@ pub fn run_worker(
         &str,
     ) -> Result<Option<WebInput>, String>,
 ) -> Result<(), String> {
-    let engine =
-        mozjs::rust::JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
-    let version = spidermonkey::version();
-    let state = Default::default();
-    spidermonkey::run(
-        engine.handle(),
-        &state,
-        bundle.artifact_id,
-        bundle.source,
-        |completed| {
-            let reply = completed.value?;
-            let scene = completed.scene;
-            let Some(input) = next(&version, &scene, &state.batches.take(), &reply)? else {
-                return Ok(None);
-            };
-            let input = match input {
-                WebInput::Events(events) => {
-                    spidermonkey::Input::Events(encode_events(&scene, &events)?)
-                }
-                WebInput::Message { message } => spidermonkey::Input::Call {
-                    name: c"__cavettoReceive",
-                    argument: message.to_string(),
-                },
-            };
-            Ok(Some((scene, input)))
-        },
-    )
+    run_worker_inner(bundle, |version, scene, batches, _inspector, reply| {
+        next(version, scene, batches, reply?)
+    })
+}
+
+/// Run one development/preview application in a dedicated WASI Worker,
+/// forwarding `__cavettoInspectorPublish` turn deltas alongside scene batches.
+#[cfg(all(target_os = "wasi", feature = "devtools"))]
+pub fn run_dev_worker(
+    bundle: Bundle,
+    next: impl FnMut(
+        &str,
+        &Scene,
+        &[Vec<serde_json::Value>],
+        &[(String, serde_json::Value)],
+        Result<&str, &str>,
+    ) -> Result<Option<WebInput>, String>,
+) -> Result<(), String> {
+    run_worker_inner(bundle, next)
 }
