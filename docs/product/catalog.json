@@ -580,9 +580,10 @@
         "crates/cavetto-core/src/migration.rs",
         "crates/cavetto-core/src/package.rs",
         "crates/cavetto-core/src/presentation.rs",
+        "crates/cavetto-core/src/storage.rs",
         "crates/cavetto-core/src/tasks.rs"
       ],
-      "summary": "Trusted package verification, dependency resolution, migration, isolated task queues, scoped operations and resources, save receipts and presentation ownership."
+      "summary": "Trusted package verification, dependency resolution, migration, Three-Space Storage Container (System, App Sandbox, Cavetto Home), tiered uninstall, isolated task queues, scoped operations and resources, save receipts and presentation ownership."
     },
     {
       "id": "CMP-FOUNDATION",
@@ -689,7 +690,7 @@
         "crates/cavetto-dev-host/src/main.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs"
       ],
-      "summary": "Shared release authentication, version pins and installation leases. Foundation adds group signing, staged selection and first-frame recovery."
+      "summary": "Shared release authentication, version pins, installation leases, tiered uninstall policies (retain vs delete-app-data preserving Cavetto Home), group signing, staged selection and first-frame recovery."
     }
   ],
   "contracts": [

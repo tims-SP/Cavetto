@@ -1,7 +1,7 @@
 //! Local, signed Foundation installs. The publisher key comes from the operator,
 //! never from the archive. This crate neither links nor executes a JS engine.
 mod registry;
-pub use registry::{rollback, stage, status, uninstall, Session};
+pub use registry::{rollback, stage, status, uninstall, uninstall_with_policy, Session, UninstallPolicy};
 use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},

@@ -233,3 +233,52 @@ fn inconsistent_pins_and_epochs_cannot_change_selection() {
     fs::write(record, serde_json::to_vec(&saved).unwrap()).unwrap();
     assert_eq!(f.open().version(), 3);
 }
+
+#[test]
+fn delete_app_data_reclaims_sandbox_and_system_while_preserving_cavetto_home() {
+    let f = Fixture::new();
+    f.stage(1);
+    let data_dir = {
+        let s = f.open();
+        s.confirm_first_frame().unwrap();
+        s.data_dir()
+    };
+    let foundation_root = data_dir.join("apps/foundation");
+    fs::create_dir_all(data_dir.join("system")).unwrap();
+    fs::create_dir_all(data_dir.join("sandboxes/app1")).unwrap();
+    fs::create_dir_all(foundation_root.join("Documents")).unwrap();
+    fs::create_dir_all(foundation_root.join("Archive")).unwrap();
+    fs::create_dir_all(foundation_root.join("Exports")).unwrap();
+    fs::write(data_dir.join("system/cache.bin"), b"sys-cache").unwrap();
+    fs::write(data_dir.join("sandboxes/app1/kv.json"), b"sandbox-kv").unwrap();
+    fs::write(foundation_root.join("board.json"), b"[\"a\"]").unwrap();
+    fs::write(foundation_root.join("last-save.json"), b"{}").unwrap();
+    fs::write(foundation_root.join("Documents/doc.txt"), b"keep-doc").unwrap();
+    fs::write(foundation_root.join("Archive/arc.txt"), b"keep-arc").unwrap();
+    fs::write(foundation_root.join("Exports/exp.txt"), b"keep-exp").unwrap();
+
+    let receipt =
+        uninstall_with_policy(&f.install, &f.key, UninstallPolicy::DeleteAppData).unwrap();
+    assert_eq!(receipt["data_policy"], "delete");
+    assert_eq!(receipt["app_data_deleted"], true);
+    assert_eq!(receipt["cavetto_home_preserved"], true);
+    assert!(receipt["reclaimed_bytes"].as_u64().unwrap() > 0);
+    assert!(!data_dir.join("system").exists());
+    assert!(!data_dir.join("sandboxes").exists());
+    assert!(!foundation_root.join("board.json").exists());
+    assert!(!foundation_root.join("last-save.json").exists());
+    assert_eq!(
+        fs::read(foundation_root.join("Documents/doc.txt")).unwrap(),
+        b"keep-doc"
+    );
+    assert_eq!(
+        fs::read(foundation_root.join("Archive/arc.txt")).unwrap(),
+        b"keep-arc"
+    );
+    assert_eq!(
+        fs::read(foundation_root.join("Exports/exp.txt")).unwrap(),
+        b"keep-exp"
+    );
+    assert_eq!(f.status()["active"], serde_json::Value::Null);
+    assert!(stage(&f.install, &f.key, &f.package(2)).is_ok());
+}

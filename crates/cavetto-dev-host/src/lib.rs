@@ -159,6 +159,24 @@ pub enum JsCmd {
         reply: Sender<Result<(), String>>,
     },
     DebugSync,
+    StorageUsage {
+        reply: Sender<Result<Value, String>>,
+    },
+    StorageCleanup {
+        scope: String,
+        app: Option<String>,
+        reply: Sender<Result<Value, String>>,
+    },
+    StorageExportHome {
+        dest_dir: String,
+        paths: Option<Vec<String>>,
+        reply: Sender<Result<Value, String>>,
+    },
+    StorageUninstall {
+        app: String,
+        level: String,
+        reply: Sender<Result<Value, String>>,
+    },
 }
 
 pub struct LiveBridge {
@@ -992,6 +1010,58 @@ impl HostDriver for LiveBridge {
         }
         drop(g);
         self.render_stats()
+    }
+
+    fn storage_usage(&self) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::StorageUsage { reply: tx })
+            .map_err(|_| "JS host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "storage.usage timed out".to_string())?
+    }
+
+    fn storage_cleanup(&self, scope: &str, app: Option<&str>) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::StorageCleanup {
+                scope: scope.to_string(),
+                app: app.map(str::to_string),
+                reply: tx,
+            })
+            .map_err(|_| "JS host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "storage.cleanup timed out".to_string())?
+    }
+
+    fn storage_export_home(
+        &self,
+        dest_dir: &str,
+        paths: Option<&[String]>,
+    ) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::StorageExportHome {
+                dest_dir: dest_dir.to_string(),
+                paths: paths.map(|p| p.to_vec()),
+                reply: tx,
+            })
+            .map_err(|_| "JS host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "storage.export timed out".to_string())?
+    }
+
+    fn storage_uninstall(&self, app: &str, level: &str) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        self.js_tx
+            .send(JsCmd::StorageUninstall {
+                app: app.to_string(),
+                level: level.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "JS host unavailable".to_string())?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "storage.uninstall timed out".to_string())?
     }
 }
 

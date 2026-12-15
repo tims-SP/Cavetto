@@ -104,6 +104,7 @@ struct App {
     core: Runtime,
     target: Target,
     workspace: Option<Workspace>,
+    data_root: PathBuf,
     generation: u64,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
@@ -422,6 +423,67 @@ impl App {
             JsCmd::DebugSync => {
                 let _ = self.core.debug_sync(self.target);
             }
+            JsCmd::StorageUsage { reply } => {
+                let res = match &self.workspace {
+                    Some(ws) => ws.storage_usage(),
+                    None => {
+                        let base = self.data_root.parent().unwrap_or(&self.data_root);
+                        let sys = base.join("system");
+                        let sbx = base.join("sandboxes");
+                        let home = base.join("home");
+                        Ok(json!({
+                            "spaces": [
+                                format!("system:{}", sys.display()),
+                                format!("app_sandbox:{}", sbx.display()),
+                                format!("cavetto_home:{}", home.display()),
+                            ],
+                            "system": { "root": sys, "metadata_bytes": 0, "cache_bytes": 0, "total_bytes": 0 },
+                            "app_sandboxes": [],
+                            "cavetto_home": { "root": home, "total_bytes": 0, "file_count": 0, "entries": [] },
+                            "host_directory_sync_supported": false,
+                            "host_directory_sync_note": "UNSUPPORTED_CAPABILITY: host-directory sync is deferred to avoid duplicate copies and stale references"
+                        }))
+                    }
+                };
+                let _ = reply.send(res);
+            }
+            JsCmd::StorageCleanup { scope, app, reply } => {
+                let res = match &mut self.workspace {
+                    Some(ws) => {
+                        let out = ws.cleanup_storage(&scope, app.as_deref());
+                        if out.is_ok() {
+                            let _ = self.publish(None);
+                        }
+                        out
+                    }
+                    None => Err("storage.cleanup requires an active foundation workspace".into()),
+                };
+                let _ = reply.send(res);
+            }
+            JsCmd::StorageExportHome {
+                dest_dir,
+                paths,
+                reply,
+            } => {
+                let res = match &self.workspace {
+                    Some(ws) => ws.export_home(&dest_dir, paths.as_deref()),
+                    None => Err("storage.export requires an active foundation workspace".into()),
+                };
+                let _ = reply.send(res);
+            }
+            JsCmd::StorageUninstall { app, level, reply } => {
+                let res = match &mut self.workspace {
+                    Some(ws) => {
+                        let out = ws.uninstall_app(&app, &level);
+                        if out.is_ok() {
+                            let _ = self.publish(None);
+                        }
+                        out
+                    }
+                    None => Err("storage.uninstall requires an active foundation workspace".into()),
+                };
+                let _ = reply.send(res);
+            }
         }
     }
 }
@@ -460,6 +522,7 @@ pub(super) fn spawn(
                     core,
                     target,
                     workspace,
+                    data_root,
                     generation: 1,
                     shared,
                     wake,

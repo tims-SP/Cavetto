@@ -791,6 +791,34 @@ impl HostDriver for WebProxyHostDriver {
         let mut g = self.shared.0.lock();
         g.recording_events.drain(..).collect()
     }
+
+    fn storage_usage(&self) -> Result<Value, String> {
+        self.queue_and_wait("storage_usage", json!({}), Duration::from_secs(8))
+    }
+
+    fn storage_cleanup(&self, scope: &str, app: Option<&str>) -> Result<Value, String> {
+        self.queue_and_wait(
+            "storage_cleanup",
+            json!({ "scope": scope, "app": app }),
+            Duration::from_secs(8),
+        )
+    }
+
+    fn storage_export_home(
+        &self,
+        _dest_dir: &str,
+        _paths: Option<&[String]>,
+    ) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: browser sandbox cannot write directly to arbitrary host filesystem destDir".into())
+    }
+
+    fn storage_uninstall(&self, app: &str, level: &str) -> Result<Value, String> {
+        self.queue_and_wait(
+            "storage_uninstall",
+            json!({ "app": app, "level": level }),
+            Duration::from_secs(8),
+        )
+    }
 }
 
 fn content_type_for(path: &Path) -> &'static str {
