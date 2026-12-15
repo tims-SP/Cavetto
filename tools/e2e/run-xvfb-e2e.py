@@ -53,6 +53,24 @@ def check_png_non_blank(png_path: Path) -> dict:
     return {"width": img.size[0], "height": img.size[1], "max_stddev": round(stddev, 2)}
 
 
+def wait_rendered_settled(
+    cli_bin: str, endpoint: str, token: str, epoch: int | None, timeout_s: float = 8.0
+) -> dict:
+    deadline = time.time() + timeout_s
+    last = {}
+    while time.time() < deadline:
+        last = run_cli(cli_bin, endpoint, token, epoch, "observe", "--detail", "summary")
+        data = last.get("data") or {}
+        lrev = int(data.get("logicalSceneRevision") or 0)
+        rrev = int(data.get("renderedSceneRevision") or 0)
+        if lrev >= 1 and rrev >= lrev and data.get("boundsConsistent") is True and data.get("frameId"):
+            # Let GPUI complete end_frame hitbox swap before delivering OS X11 input.
+            time.sleep(0.05)
+            return data
+        time.sleep(0.03)
+    raise AssertionError(f"Timed out waiting for renderedSceneRevision to catch up: {last}")
+
+
 def run_single(
     app_bin: str,
     cli_bin: str,
@@ -160,7 +178,8 @@ def run_single(
                 pass
             cx = int(win_x + b["x"] + b["width"] / 2)
             cy = int(win_y + b["y"] + b["height"] / 2)
-            rev_before = run_cli(cli_bin, endpoint, token, epoch, "observe")["data"]["sceneRevision"]
+            settled_obs = wait_rendered_settled(cli_bin, endpoint, token, epoch)
+            rev_before = settled_obs["sceneRevision"]
             subprocess.run(["xdotool", "mousemove", str(cx), str(cy), "click", "1"], env=env, check=True)
             clicked = False
             for _ in range(30):
@@ -324,6 +343,7 @@ def run_single(
                 "scope_debug_verified": expect_scope_debug and framework != "uikit",
             }
             if framework == "uikit":
+                wait_rendered_settled(cli_bin, endpoint, token, epoch)
                 q_tab = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "tab-compositor-btn")
                 tb = q_tab["data"]["matches"][0]["bounds"]
                 subprocess.check_call(
@@ -331,6 +351,7 @@ def run_single(
                     env=env,
                 )
                 assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn", "--ready")["ok"]
+                wait_rendered_settled(cli_bin, endpoint, token, epoch)
                 q_stage = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")
                 sb = q_stage["data"]["matches"][0]["bounds"]
                 # Click un-transformed decoy rect (left=20..96, top=10..40 relative to stage): must miss rotated button
@@ -339,6 +360,7 @@ def run_single(
                     env=env,
                 )
                 assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-stage-miss-label", "--text", "Stage misses: 1", "--ready")["ok"]
+                wait_rendered_settled(cli_bin, endpoint, token, epoch)
                 q_rot = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-rotated-btn")
                 rb = q_rot["data"]["matches"][0]["bounds"]
                 subprocess.check_call(
@@ -346,6 +368,7 @@ def run_single(
                     env=env,
                 )
                 assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1", "--ready")["ok"]
+                wait_rendered_settled(cli_bin, endpoint, token, epoch)
 
                 rs_auto = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
                 assert rs_auto["compositor_layers_drawn"] > 0 and rs_auto["blur_passes_executed"] > 0 and rs_auto["backdrop_captures_executed"] > 0, (
