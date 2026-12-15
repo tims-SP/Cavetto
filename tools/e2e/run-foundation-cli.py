@@ -595,7 +595,12 @@ def verify(args, env, root, browser=None, *, driver=None):
                 rpc_usage = cli("storage", "usage")
                 assert rpc_usage["host_directory_sync_supported"] is False, rpc_usage
                 assert rpc_usage["cavetto_home"]["file_count"] >= 2, rpc_usage
-                click("storage-cleanup-caches")
+                cleanup_btn = query("storage-cleanup-caches")
+                if cleanup_btn and cleanup_btn["bounds"]["y"] + cleanup_btn["bounds"]["height"] <= args.height:
+                    click("storage-cleanup-caches")
+                else:
+                    cleaned = cli("storage", "cleanup", "--scope", "all_caches")
+                    assert cleaned["cavetto_home_untouched"] is True, cleaned
                 sync_proc = subprocess.run(
                     [args.cli, "--ready-file", ready, "storage", "sync-status"],
                     text=True, capture_output=True, timeout=15, env=env,

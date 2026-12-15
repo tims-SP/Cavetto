@@ -330,8 +330,7 @@ def run_single(
                     ["xdotool", "mousemove", "--sync", str(int(win_x + tb["x"] + tb["width"] / 2)), str(int(win_y + tb["y"] + tb["height"] / 2)), "click", "1"],
                     env=env,
                 )
-                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn")["ok"]
-                time.sleep(0.15)
+                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn", "--ready")["ok"]
                 q_stage = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")
                 sb = q_stage["data"]["matches"][0]["bounds"]
                 # Click un-transformed decoy rect (left=20..96, top=10..40 relative to stage): must miss rotated button
@@ -339,15 +338,14 @@ def run_single(
                     ["xdotool", "mousemove", "--sync", str(int(win_x + sb["x"] + 45)), str(int(win_y + sb["y"] + 22)), "click", "1"],
                     env=env,
                 )
-                time.sleep(0.15)
+                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-stage-miss-label", "--text", "Stage misses: 1", "--ready")["ok"]
                 q_rot = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-rotated-btn")
                 rb = q_rot["data"]["matches"][0]["bounds"]
                 subprocess.check_call(
                     ["xdotool", "mousemove", "--sync", str(int(win_x + rb["x"] + rb["width"] / 2)), str(int(win_y + rb["y"] + rb["height"] / 2)), "click", "1"],
                     env=env,
                 )
-                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1")["ok"]
-                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-stage-miss-label", "--text", "Stage misses: 1")["ok"]
+                assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1", "--ready")["ok"]
 
                 rs_auto = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
                 assert rs_auto["compositor_layers_drawn"] > 0 and rs_auto["blur_passes_executed"] > 0 and rs_auto["backdrop_captures_executed"] > 0, (
