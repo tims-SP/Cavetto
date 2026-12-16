@@ -8,7 +8,7 @@
 - FTR-DEV-008 第一方 Redux Toolkit & Listener DevTools 适配器：向 DevTools 发布有界 Action、选中 State 的 diff/hash 与异步状态，供 Redux 调试/回放使用。
 
 ## 非职责与边界
-- 仅供 L5 开发组装使用，不得被生产应用直接 import（当前 `apps/settings-redux` 直接导入登记为 EX-006，见 [清理计划](../../docs/ARCHITECTURE_CLEANUP_PLAN.zh-CN.md)）；不替代应用自身 store。
+- 仅供 L5 开发组装使用，不得被生产应用直接 import；`apps/settings-redux` 示例已明确归类为 `L6-dev-composition` 开发组装样例，不替代应用自身 store。
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成

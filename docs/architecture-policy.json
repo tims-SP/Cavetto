@@ -191,17 +191,6 @@
       "reason": "apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。",
       "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
       "expires_on": "2027-06-30"
-    },
-    {
-      "id": "EX-006",
-      "from": "@cavetto/app-settings-redux",
-      "kind": "internal_normal",
-      "target": "@cavetto/devtools-redux",
-      "invariant": "I6",
-      "verdict": "violation",
-      "reason": "apps/settings-redux（app）直接 import packages/cavetto-devtools-redux（L5-devtools）；生产应用不得依赖开发工具，需重新定位该示例或迁出 L5 适配器。",
-      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/68",
-      "expires_on": "2027-06-30"
     }
   ],
   "gpui_exception": {
