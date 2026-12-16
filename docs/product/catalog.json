@@ -189,8 +189,8 @@
       "source_paths": [
         "renderers/solid.js",
         "apps/solid/solid-renderer.js",
-        "apps/solid/App.jsx",
-        "apps/solid/main.jsx"
+        "apps/solid/App.tsx",
+        "apps/solid/main.tsx"
       ],
       "summary": "SolidJS 2.0.5 (@solidjs/universal + @solidjs/babel-plugin) single-framework universal renderer targeting shared Scene."
     },

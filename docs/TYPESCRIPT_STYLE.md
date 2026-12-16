@@ -146,14 +146,14 @@
 | `apps/foundation` | 6 | 266 | 0 | 0 | 未迁移（第 3 批） |
 | `apps/settings-redux` | 3 | 473 | 1（`store.d.ts`） | 44 | 部分：`store.js` 暂以 `store.d.ts` 声明接受检查（第 2 批） |
 | `apps/settings-solid` | 2 | 333 | 0 | 0 | 未迁移（第 2 批） |
-| `apps/solid` | 3 | 37 | 0 | 0 | 未迁移（第 1 批，体量最小） |
+| `apps/solid` | 1（`solid-renderer.js` 入口） | 1 | 3（`App.tsx`、`main.tsx`、`jsx.d.ts`） | 68 | 已迁移（第 1 批；`solid-renderer.js` 保留为单行 JS 再导出入口） |
 | `apps/uikit-showcase` | 2 | 706 | 0 | 0 | 未迁移（第 2 批） |
 | `packages/ui-kit` | 10 | 1765 | 0 | 0 | 未迁移（第 3 批） |
 | `packages/cavetto-devtools-redux` | 1 | 279 | 1（`index.d.ts`） | 74 | 必要 JS + 可核查声明（不强制改写，后续评估） |
 | `packages/cavetto-test-sdk` | 1（生成） | 412 | 2 | 567 | `src/index.ts` 已为 TS；`index.mjs` 为生成产物（不强制改写） |
 | `renderers` | 1 | 185 | 0 | 0 | 未迁移（第 3 批） |
 | `shared` | 2 | 656 | 0 | 0 | 未迁移（第 3 批） |
-| **合计** | **31** | **5112** | **5** | **685** | 自有源码 TS-first，存量按影响拆 PR 迁移 |
+| **合计** | **29** | **5076** | **8** | **753** | 自有源码 TS-first，存量按影响拆 PR 迁移 |
 
 - 分类口径：自有应用/库 JS/JSX 属“待迁移”；`packages/cavetto-devtools-redux/index.js` 与 `apps/settings-redux/store.js` 属“必要 JS，已有 `.d.ts`”；`packages/cavetto-test-sdk/index.mjs` 属“由 TS 生成的发布产物”；`tools/`、`tests/`、`platforms/`、`benchmarks/` 的 JS 属“工具/平台胶水/测试脚本”；`crates/**/*.js` 属“嵌入引擎的运行时输入”；`tools/node-compat/**/*.cjs` 属“独立 CJS 兼容层”。后三类不进入本轮 JS→TS 迁移，也不计入上表。
 - 未迁移项**不得标记为完成**；每个迁移批次单开 PR，并在 PR 中更新本表状态列。
