@@ -12,7 +12,7 @@
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成
-- `App.jsx`、`main.jsx`：示例应用；`solid-renderer.js`：渲染器对接示例。
+- `App.tsx`、`main.tsx`：示例应用（TSX，第 1 批迁移）；`jsx.d.ts`：universal宿主元素的最小 JSX 全局类型声明；`solid-renderer.js`：兼容再导出入口。
 
 ## 测试与验证入口
 - `npm run typecheck` / `npm run test:ts`（仓库根）。

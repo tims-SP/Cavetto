@@ -25,6 +25,10 @@ import {
   toggleTheme,
 } from "./store.js";
 
+declare global {
+  var __cavettoTick: (() => unknown) | undefined;
+}
+
 const reduxApp = createSettingsReduxApp({ storeId: "settingsStore" });
 let _hmrBannerVersion = 1;
 
@@ -57,17 +61,17 @@ export default function App() {
         hmrVersion: hmrVersion(),
       };
     },
-    write(field, value) {
-      if (field === "endpoint") reduxApp.store.dispatch(setEndpoint(value));
-      else if (field === "env") reduxApp.store.dispatch(setEnv(value));
-      else if (field === "retries") reduxApp.store.dispatch(setRetries(value));
-      else if (field === "raceMode") reduxApp.store.dispatch(setRaceMode(value));
+    write(field: string, value: unknown) {
+      if (field === "endpoint" && typeof value === "string") reduxApp.store.dispatch(setEndpoint(value));
+      else if (field === "env" && typeof value === "string") reduxApp.store.dispatch(setEnv(value));
+      else if (field === "retries" && typeof value === "number") reduxApp.store.dispatch(setRetries(value));
+      else if (field === "raceMode" && typeof value === "string") reduxApp.store.dispatch(setRaceMode(value));
       else throw new Error(`Field '${field}' is read-only or unknown`);
-      return reduxApp.store.getState().settings[field];
+      return reduxApp.store.getState().settings[field as "endpoint" | "env" | "retries" | "raceMode"];
     },
   });
 
-  registerHmrBoundary("apps/settings-redux/App.jsx", {
+  registerHmrBoundary("apps/settings-redux/App.tsx", {
     statePolicy: "preserve",
     accept() {
       _hmrBannerVersion += 1;
@@ -76,10 +80,10 @@ export default function App() {
     },
   });
 
-  const palette = () => themes[snap().theme] || themes.dark;
+  const palette = () => (snap().theme === "light" ? themes.light : themes.dark);
 
   return (
-    <column id="settings-redux-root" padding={16} gap={12} background={palette().bg}>
+    <column id="settings-redux-root" padding={16} gap={12} background={palette().background}>
       <row id="header-bar" gap={12} align="center">
         <Typography id="app-title" variant="h2">
           {`Cavetto Settings (Redux Toolkit v${hmrVersion()})`}
@@ -110,7 +114,7 @@ export default function App() {
               <Input
                 id="endpoint-input"
                 value={snap().endpoint}
-                onInput={(e) => reduxApp.store.dispatch(setEndpoint(e?.value ?? e?.target?.value ?? ""))}
+                onInput={(value: string) => reduxApp.store.dispatch(setEndpoint(value))}
               />
             </Field>
             <Field id="env-field" label="Environment">
@@ -118,14 +122,14 @@ export default function App() {
                 id="env-select"
                 value={snap().env}
                 options={["staging", "canary", "production"]}
-                onChange={(v) => reduxApp.store.dispatch(setEnv(v))}
+                onChange={(v: string) => reduxApp.store.dispatch(setEnv(v))}
               />
             </Field>
             <Switch
               id="telemetry-switch"
               checked={snap().telemetryEnabled}
               label="Capture Boundary Telemetry"
-              onChange={(v) => reduxApp.store.dispatch(setTelemetryEnabled(v))}
+              onChange={(v: boolean) => reduxApp.store.dispatch(setTelemetryEnabled(v))}
             />
             <label id="retries-label">{`Retries: ${snap().retries} | Attempts: ${snap().saveAttemptCount}`}</label>
             <row gap={8}>

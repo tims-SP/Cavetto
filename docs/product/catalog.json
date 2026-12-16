@@ -189,8 +189,8 @@
       "source_paths": [
         "renderers/solid.js",
         "apps/solid/solid-renderer.js",
-        "apps/solid/App.jsx",
-        "apps/solid/main.jsx"
+        "apps/solid/App.tsx",
+        "apps/solid/main.tsx"
       ],
       "summary": "SolidJS 2.0.5 (@solidjs/universal + @solidjs/babel-plugin) single-framework universal renderer targeting shared Scene."
     },
@@ -421,7 +421,7 @@
       "status": "existing",
       "owner_domain": "DOM-UIK",
       "source_paths": [
-        "packages/ui-kit/tokens.js",
+        "packages/ui-kit/tokens.ts",
         "docs/ui-kit/README.md"
       ],
       "summary": "Typed light/dark semantic design tokens, typography scale, radius, and variant recipes (U1)."
@@ -447,10 +447,10 @@
       "owner_domain": "DOM-UIK",
       "source_paths": [
         "packages/ui-kit/solid/index.jsx",
-        "apps/settings-solid/App.jsx",
-        "apps/settings-redux/App.jsx",
-        "apps/uikit-showcase/App.jsx",
-        "apps/uikit-showcase/main.jsx"
+        "apps/settings-solid/App.tsx",
+        "apps/settings-redux/App.tsx",
+        "apps/uikit-showcase/App.tsx",
+        "apps/uikit-showcase/main.tsx"
       ],
       "summary": "81 project-owned shadcn/ui + extended UI Kit components implemented in Solid 2.0 with Settings/Retry/Capability + Redux demos and 81-component showcase (U3-U7)."
     },
@@ -530,8 +530,8 @@
         "packages/cavetto-devtools-redux/index.js",
         "packages/cavetto-devtools-redux/index.d.ts",
         "apps/settings-redux/store.js",
-        "apps/settings-redux/App.jsx",
-        "apps/settings-redux/main.jsx"
+        "apps/settings-redux/App.tsx",
+        "apps/settings-redux/main.tsx"
       ],
       "summary": "First-party Redux Toolkit adapter publishing bounded Action, selected State diff/hash, async-effect spans and replay verification checkpoints through existing Debug Provider and Evidence Collector boundaries."
     },
@@ -666,11 +666,11 @@
         "crates/cavetto-scene-mutation/src/surface.rs",
         "platforms/web/cavetto-foundation.js",
         "tools/dev-core.mjs",
-        "apps/foundation/app.jsx",
-        "apps/foundation/feed-reader.jsx",
-        "apps/foundation/file-manager.jsx",
-        "apps/foundation/shell.jsx",
-        "apps/foundation/staging-board.jsx",
+        "apps/foundation/app.tsx",
+        "apps/foundation/feed-reader.tsx",
+        "apps/foundation/file-manager.tsx",
+        "apps/foundation/shell.tsx",
+        "apps/foundation/staging-board.tsx",
         "apps/foundation/welcome.xml"
       ],
       "summary": "Trusted article import, scoped Surface mounting, durable Board references, provider-owned picker and create-only local text export."
@@ -2091,7 +2091,7 @@
         "CTR-DEV-RUNTIME-DESIGN"
       ],
       "verified_by": [
-        "apps/settings-solid/App.jsx",
+        "apps/settings-solid/App.tsx",
         "crates/cavetto-dev-host/src/main.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
@@ -3425,7 +3425,7 @@
         "CTR-UIK-ADAPT-0.1"
       ],
       "verified_by": [
-        "packages/ui-kit/tokens.js",
+        "packages/ui-kit/tokens.ts",
         "tools/tests/test_uikit_parity.mjs"
       ],
       "evidence": [

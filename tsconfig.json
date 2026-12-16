@@ -19,12 +19,30 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true
+    "exactOptionalPropertyTypes": true,
+    "jsx": "preserve",
+    "allowJs": true
   },
   "include": [
     "packages/*/src/**/*.ts",
     "packages/*/*.d.ts",
-    "tests/ts/**/*.ts"
+    "tests/ts/**/*.ts",
+    "apps/solid/**/*.tsx",
+    "apps/solid/*.d.ts",
+    "apps/settings-solid/**/*.tsx",
+    "apps/settings-solid/*.d.ts",
+    "apps/settings-redux/**/*.tsx",
+    "apps/settings-redux/*.d.ts",
+    "apps/uikit-showcase/**/*.tsx",
+    "apps/uikit-showcase/*.d.ts",
+    "apps/foundation/**/*.tsx",
+    "apps/foundation/*.d.ts",
+    "shared/**/*.ts",
+    "shared/*.d.ts",
+    "renderers/**/*.ts",
+    "packages/ui-kit/**/*.ts",
+    "packages/ui-kit/**/*.d.ts",
+    "packages/ui-kit/**/*.tsx"
   ],
   "exclude": [
     "node_modules",

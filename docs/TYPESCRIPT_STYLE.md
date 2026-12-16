@@ -45,7 +45,7 @@
 
 - **`strict: true` 是基线**，通过仓库根 [tsconfig.json](../tsconfig.json) 与 `npm run typecheck`（`tsc -p tsconfig.json --noEmit`）检查；复用现有构建和测试链，不引入新的类型检查器。`npm run test:ts` 已串联 `typecheck`。
 - 已同时启用 `noImplicitOverride`、`noFallthroughCasesInSwitch`、`noUncheckedIndexedAccess` 与 `exactOptionalPropertyTypes`（2026-12-16 基线审计仅 11 + 4 处错误，已全部修复；`tsc` 0 错误）。
-- 当前检查范围：`packages/*/src/**/*.ts`、`packages/*/*.d.ts` 与 `tests/ts/**/*.ts`。必要的 JS 通过相邻 `.d.ts` 接受同一套检查：`apps/settings-redux/store.d.ts`（对应 `store.js`）、`packages/cavetto-test-sdk/index.d.mts`（对应生成的 `index.mjs`）；不得以“这是 JS”为由逃避检查。
+- 当前检查范围：`tsconfig.json` 的 `include` 覆盖 `packages/*/src/**/*.ts`、`packages/*/*.d.ts`、`tests/ts/**/*.ts`、`apps/*/**/*.tsx` 与 `*.d.ts`、`shared/**/*.ts`、`renderers/**/*.ts` 及 `packages/ui-kit/**/*.ts(x)`。必要的 JS 通过相邻 `.d.ts` 接受同一套检查：`apps/settings-redux/store.d.ts`（对应 `store.js`）、`shared/scene.d.ts`（对应 `scene.js`）、`packages/cavetto-devtools-redux/index.d.ts`（对应 `index.js`）、`packages/cavetto-test-sdk/index.d.ts`（对应生成的 `index.mjs`）；不得以“这是 JS”为由逃避检查。
 - 禁止通过退回 JS、滥用 `any`、类型断言、`@ts-ignore` 或关闭检查来掩盖类型错误：
   - 不新增显式 `any`；外部输入先用 `unknown`，在边界处校验并立即收窄，不把 `unknown` 直接传播到业务层；
   - 禁止 `@ts-ignore` 和 `@ts-nocheck`；确需压制单行错误时使用 `@ts-expect-error` 并写原因，禁止大范围压制；
@@ -139,21 +139,21 @@
 
 ### 10.1 存量分类与迁移台账（2026-12-16 审计）
 
-`npm run typecheck` 覆盖的 TS 侧为 685 行（含 `.d.ts` / `.d.mts` 声明）；以下为按 JS/TS 单元统计的**尚未迁移 JS/JSX 存量**（行数为粗计，不含 `tools/`、`tests/`、`platforms/`、`benchmarks/`、`crates/` 内嵌脚本与第三方/生成代码）：
+`npm run typecheck` 覆盖的 TS 侧为 4801 行（含 `.d.ts` / `.d.mts` 声明）；以下为按 JS/TS 单元统计的**尚未迁移 JS/JSX 存量**（行数为粗计，不含 `tools/`、`tests/`、`platforms/`、`benchmarks/`、`crates/` 内嵌脚本与第三方/生成代码）：
 
 | 单元 | JS/JSX 文件 | JS/JSX 行数 | TS/TSX 文件 | TS/TSX 行数 | 迁移状态 |
 |---|---|---|---|---|---|
-| `apps/foundation` | 6 | 266 | 0 | 0 | 未迁移（第 3 批） |
-| `apps/settings-redux` | 3 | 473 | 1（`store.d.ts`） | 44 | 部分：`store.js` 暂以 `store.d.ts` 声明接受检查（第 2 批） |
-| `apps/settings-solid` | 2 | 333 | 0 | 0 | 未迁移（第 2 批） |
-| `apps/solid` | 3 | 37 | 0 | 0 | 未迁移（第 1 批，体量最小） |
-| `apps/uikit-showcase` | 2 | 706 | 0 | 0 | 未迁移（第 2 批） |
-| `packages/ui-kit` | 10 | 1765 | 0 | 0 | 未迁移（第 3 批） |
+| `apps/foundation` | 0 | 0 | 7（6 个 `.tsx` + `jsx.d.ts`） | 387 | 已迁移（第 5 批） |
+| `apps/settings-redux` | 1（`store.js` 必要 JS） | 276 | 4（`App.tsx`、`main.tsx`、`jsx.d.ts`、`store.d.ts`） | 293 | 已迁移界面/入口（第 3 批）；`store.js` 暂以 `store.d.ts` 声明接受检查 |
+| `apps/settings-solid` | 0 | 0 | 3（`App.tsx`、`main.tsx`、`jsx.d.ts`） | 364 | 已迁移（第 2 批） |
+| `apps/solid` | 1（`solid-renderer.js` 入口） | 1 | 3（`App.tsx`、`main.tsx`、`jsx.d.ts`） | 68 | 已迁移（第 1 批；`solid-renderer.js` 保留为单行 JS 再导出入口） |
+| `apps/uikit-showcase` | 0 | 0 | 3（`App.tsx`、`main.tsx`、`jsx.d.ts`） | 724 | 已迁移（第 4 批） |
+| `packages/ui-kit` | 10（8 个单行入口 + `index.js` 公共 barrel + `index.jsx` 再导出） | 16 | 8（`tokens.ts` + 7 个组件 `.tsx`） | 2086 | 已迁移（第 8–15 批）；组件与 tokens 全为 TS/TSX，JS 仅保留公共入口与单行再导出 |
 | `packages/cavetto-devtools-redux` | 1 | 279 | 1（`index.d.ts`） | 74 | 必要 JS + 可核查声明（不强制改写，后续评估） |
 | `packages/cavetto-test-sdk` | 1（生成） | 412 | 2 | 567 | `src/index.ts` 已为 TS；`index.mjs` 为生成产物（不强制改写） |
-| `renderers` | 1 | 185 | 0 | 0 | 未迁移（第 3 批） |
-| `shared` | 2 | 656 | 0 | 0 | 未迁移（第 3 批） |
-| **合计** | **31** | **5112** | **5** | **685** | 自有源码 TS-first，存量按影响拆 PR 迁移 |
+| `renderers` | 1（`solid.js` 单行入口） | 1 | 1（`solid.ts`） | 212 | 已迁移（第 7 批） |
+| `shared` | 2（`scene.js` 必要 JS + `workload.js` 单行入口） | 592 | 2（`workload.ts`、`scene.d.ts`） | 155 | 部分：`workload.ts` 已迁移（第 6 批）；`scene.js` 配 `scene.d.ts` 接受检查 |
+| **合计** | **17** | **1577** | **35** | **4801** | 自有源码 TS-first，存量按影响拆 PR 迁移 |
 
 - 分类口径：自有应用/库 JS/JSX 属“待迁移”；`packages/cavetto-devtools-redux/index.js` 与 `apps/settings-redux/store.js` 属“必要 JS，已有 `.d.ts`”；`packages/cavetto-test-sdk/index.mjs` 属“由 TS 生成的发布产物”；`tools/`、`tests/`、`platforms/`、`benchmarks/` 的 JS 属“工具/平台胶水/测试脚本”；`crates/**/*.js` 属“嵌入引擎的运行时输入”；`tools/node-compat/**/*.cjs` 属“独立 CJS 兼容层”。后三类不进入本轮 JS→TS 迁移，也不计入上表。
 - 未迁移项**不得标记为完成**；每个迁移批次单开 PR，并在 PR 中更新本表状态列。
