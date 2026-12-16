@@ -1,5 +1,7 @@
 # Cavetto 架构核查与 PR 评审记录
 
+> **Status:** 历史评审记录快照；仅保留提交时结论，不代表当前实现状态。
+
 > 以下为 [#49](https://github.com/tims-SP/Cavetto/pull/49) 对应的历史评审。以 #48 为主线实现的代码、运行方式和逐项验收进度见[本体运行与验收](CORE_VERIFICATION.zh-CN.md)。
 
 ## 后续 PR 与主干集成

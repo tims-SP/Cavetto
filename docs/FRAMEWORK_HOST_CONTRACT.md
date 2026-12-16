@@ -1,5 +1,7 @@
 # Cavetto Framework Host Contract — GPUI Implementation
 
+- **Status:** Accepted contract v0.1 (`CTR-HOST-CONTRACT-0.1`); implementation and verification status follow the product catalog.
+
 > **Runtime transition:** [SpiderMonkey target architecture](SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
 
 - **Accepted v0.1** under [`CTR-HOST-CONTRACT-0.1`](product/catalog.json). The [feature catalog](product/feature-catalog.md) tracks implementation and verification by capability.
