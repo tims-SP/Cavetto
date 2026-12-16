@@ -213,12 +213,10 @@ class TestDocsCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
-            manifest = tmp_root / "apps" / "desktop" / "Cargo.toml"
-            lines = [
-                line for line in manifest.read_text(encoding="utf-8").splitlines()
-                if not line.startswith("gpui ") and not line.startswith("gpui_platform ")
-            ]
-            manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            policy_path = tmp_root / "docs" / "architecture-policy.json"
+            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            self._add_policy_fixture_violation(tmp_root, policy, add_dep=False)
+            policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "stale known_violations"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
@@ -397,12 +395,29 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> gpui_wgpu \[normal"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
+    def _add_policy_fixture_violation(self, tmp_root: Path, policy: dict, target: str = "gpui", violation_id: str = "EX-TEST", add_dep: bool = True) -> None:
+        if add_dep:
+            manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
+            self._insert_dep(manifest, f'{target} = "0.1"')
+        policy["known_violations"].append({
+            "id": violation_id,
+            "from": "cavetto-foundation",
+            "kind": "external_normal",
+            "target": target,
+            "invariant": "I1",
+            "verdict": "violation",
+            "reason": "negative-test fixture",
+            "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
+            "expires_on": "2027-06-30",
+        })
+
     def test_arch_policy_rejects_known_violation_without_tracking_issue(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             policy_path = tmp_root / "docs" / "architecture-policy.json"
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            self._add_policy_fixture_violation(tmp_root, policy)
             del policy["known_violations"][0]["tracking_issue"]
             policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, r"missing required keys \['tracking_issue'\]"):
@@ -415,6 +430,7 @@ class TestDocsCatalog(unittest.TestCase):
             cat = self._copy_arch_fixture(tmp_root)
             policy_path = tmp_root / "docs" / "architecture-policy.json"
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            self._add_policy_fixture_violation(tmp_root, policy)
             policy["known_violations"][0]["expires_on"] = "2020-01-01"
             policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, r"expired known_violation \(expires_on=2020-01-01\)"):
@@ -429,11 +445,17 @@ class TestDocsCatalog(unittest.TestCase):
                 (lambda p: p["known_violations"][0].__setitem__("invariant", "I99"), "invalid invariant refs"),
                 (lambda p: p["known_violations"][1].__setitem__("id", p["known_violations"][0]["id"]), "duplicate known_violations id"),
             ):
+                case_root = tmp_root / ("case-" + ("invariant" if "invariant" in regex else "duplicate"))
+                case_root.mkdir(parents=True, exist_ok=True)
+                cat = self._copy_arch_fixture(case_root)
                 policy = json.loads((REPO_ROOT / "docs" / "architecture-policy.json").read_text(encoding="utf-8"))
+                self._add_policy_fixture_violation(case_root, policy)
+                if "duplicate" in regex:
+                    self._add_policy_fixture_violation(case_root, policy, target="gpui", add_dep=False)
                 mutate(policy)
-                policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
+                (case_root / "docs" / "architecture-policy.json").write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
                 with self.subTest(regex=regex), self.assertRaisesRegex(ValueError, regex):
-                    docs_catalog.validate_architecture_policy(tmp_root, cat)
+                    docs_catalog.validate_architecture_policy(case_root, cat)
 
     def test_arch_policy_rejects_modified_gpui_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:

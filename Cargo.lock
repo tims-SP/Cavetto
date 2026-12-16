@@ -1043,6 +1043,7 @@ version = "0.1.0"
 dependencies = [
  "android-activity",
  "cavetto-dev-host",
+ "cavetto-gpui-android-backend",
  "cavetto-gpui-host-renderer",
  "cavetto-scene-mutation",
  "log",
@@ -1152,13 +1153,11 @@ dependencies = [
 name = "cavetto-gpui-host-renderer"
 version = "0.1.0"
 dependencies = [
- "android-activity",
  "anyhow",
  "async-channel",
  "base64 0.22.1",
  "cavetto-core",
  "cavetto-evidence-store",
- "cavetto-gpui-android-backend",
  "cavetto-motion",
  "cavetto-platform-core",
  "cavetto-scene-mutation",

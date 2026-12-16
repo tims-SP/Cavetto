@@ -11,12 +11,12 @@ The broader architecture remains a proposal. The [Rust Reading desk](product/fea
 
 | Application | Current entry point and behavior | Limit to keep visible |
 |---|---|---|
-| Feed Reader | [Feeds](../apps/desktop/FEEDS.md) imports RSS, Atom and JSON Feed from the library or public HTTPS and caches reading state | A summary can be shorter than the full article |
-| Staging Board | [Board](../apps/desktop/src/board.rs) handles text, local file references, optional visible clipboard capture and explicit text export or merge | Portable text files do not confer access to local files on another device |
-| File Manager | [Files](../apps/desktop/FILES.md) supports local file operations and a configured WebDAV collection | WebDAV credentials come from the desktop process environment. Other remote providers remain future work |
-| Image Library | [Images](../apps/desktop/LIBRARIES.md) organizes local files, previews edits and exports a new PNG | Export covers the first frame and omits original metadata |
-| Video Player | [Video](../apps/desktop/VIDEO.md) controls mpv, local playlists, playback progress and subtitles | Playback uses a separate window. Cast requires additional software and compatible hardware |
-| E-book Reader | [Books](../apps/desktop/LIBRARIES.md) reads local text, Markdown, HTML and unencrypted text EPUB publications | This path omits publisher scripts, DRM and fixed layouts |
+| Feed Reader | [Feeds](../crates/cavetto-desktop-host/FEEDS.md) imports RSS, Atom and JSON Feed from the library or public HTTPS and caches reading state | A summary can be shorter than the full article |
+| Staging Board | [Board](../crates/cavetto-desktop-host/src/board.rs) handles text, local file references, optional visible clipboard capture and explicit text export or merge | Portable text files do not confer access to local files on another device |
+| File Manager | [Files](../crates/cavetto-desktop-host/FILES.md) supports local file operations and a configured WebDAV collection | WebDAV credentials come from the desktop process environment. Other remote providers remain future work |
+| Image Library | [Images](../crates/cavetto-desktop-host/LIBRARIES.md) organizes local files, previews edits and exports a new PNG | Export covers the first frame and omits original metadata |
+| Video Player | [Video](../crates/cavetto-desktop-host/VIDEO.md) controls mpv, local playlists, playback progress and subtitles | Playback uses a separate window. Cast requires additional software and compatible hardware |
+| E-book Reader | [Books](../crates/cavetto-desktop-host/LIBRARIES.md) reads local text, Markdown, HTML and unencrypted text EPUB publications | This path omits publisher scripts, DRM and fixed layouts |
 
 The [Reading desk example](product/features/FTR-ECO-001-reading-desk.md) is a separate three-app workflow with local RSS and local file output. It tests the shared [Core](../crates/cavetto-core/README.md) and independent Scene roots. Desktop modules, optional remote services and hardware each require their own verification.
 
