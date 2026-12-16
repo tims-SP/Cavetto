@@ -372,11 +372,10 @@ impl InterventionEngine {
                     return Err(format!("field '{}' requires boolean", schema.field_name));
                 }
             }
-            "enum" => {
-                if !schema.allowed_values.is_empty() && !schema.allowed_values.contains(val) {
+            "enum"
+                if !schema.allowed_values.is_empty() && !schema.allowed_values.contains(val) => {
                     return Err(format!("field '{}' value not in allowed_values", schema.field_name));
                 }
-            }
             _ => {}
         }
         Ok(())

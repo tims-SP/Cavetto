@@ -487,7 +487,7 @@ impl MotionEvaluator {
                             d.code == "MOTION_PROPERTY_CONFLICT"
                                 && element_id
                                     .as_deref()
-                                    .map_or(true, |eid| d.element_id == eid)
+                                    .is_none_or(|eid| d.element_id == eid)
                         })
                         .count();
                     let ok = if *expect_conflict {
@@ -585,7 +585,7 @@ impl MotionEvaluator {
                             let status_ok = s.status == *expected_status;
                             let proxy_ok = expected_proxy_kind
                                 .as_deref()
-                                .map_or(true, |exp| s.proxy_kind.as_deref() == Some(exp));
+                                .is_none_or(|exp| s.proxy_kind.as_deref() == Some(exp));
                             let ok = status_ok && proxy_ok;
                             (
                                 "shared_transition",
@@ -627,7 +627,7 @@ impl MotionEvaluator {
                 } => {
                     let drops_ok = *allow_trace_drops || snapshot.trace_dropped_events == 0;
                     let active_ok = snapshot.active_track_count <= *max_active_tracks;
-                    let settle_ok = max_settle_ms.map_or(true, |max_ms| {
+                    let settle_ok = max_settle_ms.is_none_or(|max_ms| {
                         snapshot
                             .tracks
                             .iter()

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use web_time::Instant;
 
 #[derive(Debug, Clone)]
+#[derive(Default)]
 pub struct InputHostState {
     pub cursor: usize,
     pub local_epoch: u64,
@@ -28,16 +29,6 @@ pub struct InputHostState {
     pub value: String,
 }
 
-impl Default for InputHostState {
-    fn default() -> Self {
-        Self {
-            cursor: 0,
-            local_epoch: 0,
-            last_local_edit_at: None,
-            value: String::new(),
-        }
-    }
-}
 
 impl InputHostState {
     /// A delayed acknowledgement must not win merely because JS took >50 ms.
@@ -755,6 +746,12 @@ impl HostStateTable {
             pointer_capture,
             timestamp_monotonic_ns,
         )
+    }
+}
+
+impl Default for HostStateTable {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

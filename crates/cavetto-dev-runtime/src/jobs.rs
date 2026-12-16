@@ -447,7 +447,7 @@ impl CursorManager {
                         .map(|p| e.envelope.event_name.starts_with(p))
                         .unwrap_or(true)
             })
-            .take(limit.max(1).min(500))
+            .take(limit.clamp(1, 500))
             .collect();
 
         let new_next = filtered.last().map(|(s, _)| *s).unwrap_or(since);

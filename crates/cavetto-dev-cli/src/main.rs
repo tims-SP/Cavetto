@@ -654,7 +654,7 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         if method == "session.lease.acquire" {
             None
         } else {
-            load_cached_lease_in(&lease_dir, &endpoint, &cli.principal)
+            load_cached_lease_in(&lease_dir, endpoint, &cli.principal)
         }
     });
     // Module updates can fall back to a cold reload of isolated Web Workers.
@@ -695,7 +695,7 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         if let Some(ep) = val["data"]["lease_epoch"].as_u64() {
             save_cached_lease_in(
                 &lease_dir,
-                &endpoint,
+                endpoint,
                 &cli.principal,
                 val["sessionId"].as_str(),
                 ep,
@@ -1159,10 +1159,10 @@ fn run(cli: &Cli) -> Result<Value, String> {
             Ok(res)
         }
         Cmd::Inspect { sub, target } => match sub.as_str() {
-            "catalog" => rpc(&cli, "inspect.catalog", json!({})),
-            "read" => rpc(&cli, "inspect.read", json!({ "moduleId": target })),
-            "expand" => rpc(&cli, "inspect.expand", json!({ "handleId": target })),
-            "history" => rpc(&cli, "inspect.history", json!({ "moduleId": target })),
+            "catalog" => rpc(cli, "inspect.catalog", json!({})),
+            "read" => rpc(cli, "inspect.read", json!({ "moduleId": target })),
+            "expand" => rpc(cli, "inspect.expand", json!({ "handleId": target })),
+            "history" => rpc(cli, "inspect.history", json!({ "moduleId": target })),
             other => Err(format!("unknown inspect subcommand '{other}'")),
         },
         Cmd::Dev {
@@ -1200,9 +1200,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     "budget": { "maxOutputBytes": max_output_bytes }
                 }))
             }
-            "hook-list" => rpc(&cli, "dev.hook.list", json!({})),
+            "hook-list" => rpc(cli, "dev.hook.list", json!({})),
             "hook-install" => rpc(
-                &cli,
+                cli,
                 "dev.hook.install",
                 json!({
                     "hookId": arg1,
@@ -1211,9 +1211,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     "onMatchJs": arg2,
                 }),
             ),
-            "hook-remove" => rpc(&cli, "dev.hook.remove", json!({ "hookId": arg1 })),
+            "hook-remove" => rpc(cli, "dev.hook.remove", json!({ "hookId": arg1 })),
             "fake-install" => rpc(
-                &cli,
+                cli,
                 "dev.fake.install",
                 json!({
                     "portId": arg1,
@@ -1221,7 +1221,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     "handlerJs": handler_js,
                 }),
             ),
-            "fake-remove" => rpc(&cli, "dev.fake.remove", json!({ "overrideId": arg1 })),
+            "fake-remove" => rpc(cli, "dev.fake.remove", json!({ "overrideId": arg1 })),
             other => Err(format!("unknown dev subcommand '{other}'")),
         },
         Cmd::Source {
@@ -1233,13 +1233,13 @@ fn run(cli: &Cli) -> Result<Value, String> {
         } => {
             if let Some(mp) = load_map {
                 rpc(
-                    &cli,
+                    cli,
                     "debug.sourcemap.load",
                     json!({ "mapPath": mp.to_string_lossy().into_owned() }),
                 )
             } else {
                 rpc(
-                    &cli,
+                    cli,
                     "source.lookup",
                     json!({
                         "nodeId": node,
@@ -1257,10 +1257,10 @@ fn run(cli: &Cli) -> Result<Value, String> {
             idempotency_key,
             timeout_ms,
         } => match sub.as_str() {
-            "list" => rpc(&cli, "job.list", json!({})),
-            "status" => rpc(&cli, "job.status", json!({ "jobId": id })),
-            "cancel" => rpc(&cli, "job.cancel", json!({ "jobId": id })),
-            "wait" => rpc(&cli, "job.wait", json!({ "jobId": id, "timeoutMs": timeout_ms })),
+            "list" => rpc(cli, "job.list", json!({})),
+            "status" => rpc(cli, "job.status", json!({ "jobId": id })),
+            "cancel" => rpc(cli, "job.cancel", json!({ "jobId": id })),
+            "wait" => rpc(cli, "job.wait", json!({ "jobId": id, "timeoutMs": timeout_ms })),
             "submit" => {
                 let path = file.as_ref().ok_or("job submit requires --file <JSON>")?;
                 let txt = fs::read_to_string(path).map_err(|e| format!("read '{}': {e}", path.display()))?;
@@ -1268,7 +1268,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 if let (Some(k), Some(obj)) = (idempotency_key, val.as_object_mut()) {
                     obj.insert("idempotencyKey".into(), json!(k));
                 }
-                rpc(&cli, "job.submit", val)
+                rpc(cli, "job.submit", val)
             }
             other => Err(format!("unknown job subcommand '{other}'")),
         },
@@ -1278,7 +1278,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             if let Some(obj) = val.as_object_mut() {
                 obj.entry("stopOnError").or_insert_with(|| json!(*stop_on_error));
             }
-            rpc(&cli, "operation.batch", val)
+            rpc(cli, "operation.batch", val)
         }
         Cmd::Budgets {
             sub,
@@ -1287,9 +1287,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
             max_output_bytes,
             max_concurrency,
         } => match sub.as_str() {
-            "get" => rpc(&cli, "runtime.budgets.get", json!({})),
+            "get" => rpc(cli, "runtime.budgets.get", json!({})),
             "set" => rpc(
-                &cli,
+                cli,
                 "runtime.budgets.set",
                 json!({
                     "maxSteps": max_steps,
@@ -1308,7 +1308,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             limit,
         } => match sub.as_str() {
             "subscribe" => rpc(
-                &cli,
+                cli,
                 "cursor.subscribe",
                 json!({
                     "eventNamePrefix": prefix,
@@ -1316,7 +1316,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 }),
             ),
             "read" => rpc(
-                &cli,
+                cli,
                 "cursor.read",
                 json!({
                     "cursorId": id,
@@ -1324,21 +1324,21 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     "limit": limit,
                 }),
             ),
-            "unsubscribe" => rpc(&cli, "cursor.unsubscribe", json!({ "cursorId": id })),
+            "unsubscribe" => rpc(cli, "cursor.unsubscribe", json!({ "cursorId": id })),
             other => Err(format!("unknown cursor subcommand '{other}'")),
         },
         Cmd::InspectNode { node, id } => rpc(
-            &cli,
+            cli,
             "ui.inspect_node",
             json!({ "nodeId": node, "publicId": id }),
         ),
         Cmd::HitTest { x, y, expected } => rpc(
-            &cli,
+            cli,
             "ui.hit_test_inspect",
             json!({ "x": x, "y": y, "expectedTargetId": expected }),
         ),
         Cmd::Diag { op, limit } => rpc(
-            &cli,
+            cli,
             "diagnostics.query",
             json!({ "operationId": op, "limit": limit }),
         ),
@@ -1348,11 +1348,11 @@ fn run(cli: &Cli) -> Result<Value, String> {
             current,
             level,
         } => match sub.as_str() {
-            "snapshot" => rpc(&cli, "perf.snapshot", json!({})),
-            "start" => rpc(&cli, "perf.record.start", json!({ "level": level })),
-            "stop" => rpc(&cli, "perf.record.stop", json!({})),
+            "snapshot" => rpc(cli, "perf.snapshot", json!({})),
+            "start" => rpc(cli, "perf.record.start", json!({ "level": level })),
+            "stop" => rpc(cli, "perf.record.stop", json!({})),
             "diff" => rpc(
-                &cli,
+                cli,
                 "perf.diff",
                 json!({ "baselineId": baseline, "currentId": current }),
             ),
@@ -1363,13 +1363,13 @@ fn run(cli: &Cli) -> Result<Value, String> {
             capacity,
             clear,
         } => match sub.as_str() {
-            "status" => rpc(&cli, "flight.status", json!({})),
+            "status" => rpc(cli, "flight.status", json!({})),
             "configure" => rpc(
-                &cli,
+                cli,
                 "flight.configure",
                 json!({ "capacity": capacity, "clear": clear }),
             ),
-            "dump" => rpc(&cli, "flight.dump", json!({})),
+            "dump" => rpc(cli, "flight.dump", json!({})),
             other => Err(format!("unknown flight subcommand '{other}'")),
         },
         Cmd::Stress {
@@ -1387,7 +1387,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 obj.entry("workers").or_insert_with(|| json!(*workers));
                 obj.entry("iterations").or_insert_with(|| json!(*iterations));
             }
-            rpc(&cli, "stress.run", body)
+            rpc(cli, "stress.run", body)
         }
         Cmd::Gesture {
             kind,
@@ -1409,7 +1409,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             let s_pt = parse_xy(start)?;
             let e_pt = end.as_deref().map(parse_xy).transpose()?;
             rpc(
-                &cli,
+                cli,
                 "gesture.trajectory",
                 json!({
                     "kind": kind,
@@ -1421,7 +1421,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             )
         }
         Cmd::Fuzz { seed, steps } => rpc(
-            &cli,
+            cli,
             "fuzz.explore",
             json!({ "seed": seed, "steps": steps }),
         ),
@@ -1431,19 +1431,19 @@ fn run(cli: &Cli) -> Result<Value, String> {
             if let (Some(fc), Some(obj)) = (failure_code, body.as_object_mut()) {
                 obj.insert("failureCode".into(), json!(fc));
             }
-            rpc(&cli, "replay.shrink", body)
+            rpc(cli, "replay.shrink", body)
         }
-        Cmd::Matrix => rpc(&cli, "platform.matrix", json!({})),
+        Cmd::Matrix => rpc(cli, "platform.matrix", json!({})),
         Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
-            "targets" => rpc(&cli, "debug.targets.list", json!({})),
-            "pause" => rpc(&cli, "debug.pause", json!({})),
-            "stack" => rpc(&cli, "debug.stack", json!({ "pauseId": arg1 })),
-            "step-over" => rpc(&cli, "debug.step_over", json!({ "pauseId": arg1, "commandSeq": 2 })),
-            "step-into" => rpc(&cli, "debug.step_into", json!({ "pauseId": arg1, "commandSeq": 2 })),
-            "step-out" => rpc(&cli, "debug.step_out", json!({ "pauseId": arg1, "commandSeq": 2 })),
-            "continue" => rpc(&cli, "debug.continue", json!({ "pauseId": arg1, "commandSeq": 3 })),
+            "targets" => rpc(cli, "debug.targets.list", json!({})),
+            "pause" => rpc(cli, "debug.pause", json!({})),
+            "stack" => rpc(cli, "debug.stack", json!({ "pauseId": arg1 })),
+            "step-over" => rpc(cli, "debug.step_over", json!({ "pauseId": arg1, "commandSeq": 2 })),
+            "step-into" => rpc(cli, "debug.step_into", json!({ "pauseId": arg1, "commandSeq": 2 })),
+            "step-out" => rpc(cli, "debug.step_out", json!({ "pauseId": arg1, "commandSeq": 2 })),
+            "continue" => rpc(cli, "debug.continue", json!({ "pauseId": arg1, "commandSeq": 3 })),
             "breakpoint" => rpc(
-                &cli,
+                cli,
                 "debug.breakpoints.set",
                 json!({
                     "file": arg1,
@@ -1451,7 +1451,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 }),
             ),
             "eval-frame" => rpc(
-                &cli,
+                cli,
                 "debug.eval_frame",
                 json!({
                     "pauseId": arg1,
@@ -1469,7 +1469,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             level,
             limit,
         } => rpc(
-            &cli,
+            cli,
             "trace.query",
             json!({
                 "operationId": op,
@@ -1485,28 +1485,28 @@ fn run(cli: &Cli) -> Result<Value, String> {
             action,
             host,
         } => match sub.as_str() {
-            "list" => rpc(&cli, "capability.list", json!({})),
+            "list" => rpc(cli, "capability.list", json!({})),
             "grant" => {
                 let scope = match host {
                     Some(h) => json!({"kind": "host_locked", "hosts": [h]}),
                     None => json!({"kind": "persistent"}),
                 };
-                rpc(&cli, "capability.grant", json!({ "capabilityId": id, "scope": scope }))
+                rpc(cli, "capability.grant", json!({ "capabilityId": id, "scope": scope }))
             }
-            "revoke" => rpc(&cli, "capability.revoke", json!({ "capabilityId": id })),
+            "revoke" => rpc(cli, "capability.revoke", json!({ "capabilityId": id })),
             "invoke" => rpc(
-                &cli,
+                cli,
                 "capability.invoke",
                 json!({ "capabilityId": id, "action": action.as_deref().unwrap_or("invoke"), "args": {} }),
             ),
             other => Err(format!("unknown cap subcommand '{other}'")),
         },
         Cmd::State { sub, target, arg1, arg2, expected_revision, file } => match sub.as_str() {
-            "list" => rpc(&cli, "state.list", json!({})),
-            "read" => rpc(&cli, "state.read", json!({ "providerId": target })),
+            "list" => rpc(cli, "state.list", json!({})),
+            "read" => rpc(cli, "state.read", json!({ "providerId": target })),
             "edit" => {
                 let val = arg2.as_deref().map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!(v)));
-                rpc(&cli, "state.edit", json!({
+                rpc(cli, "state.edit", json!({
                     "providerId": target,
                     "field": arg1,
                     "value": val,
@@ -1519,51 +1519,51 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 } else {
                     arg1.as_deref().map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!({ "type": v }))).unwrap_or_else(|| json!({}))
                 };
-                rpc(&cli, "state.dispatch", json!({ "storeId": target.as_deref().unwrap_or("default"), "action": action }))
+                rpc(cli, "state.dispatch", json!({ "storeId": target.as_deref().unwrap_or("default"), "action": action }))
             }
             other => Err(format!("unknown state subcommand '{other}'")),
         },
         Cmd::Fixture { sub, id, scope, file } => match sub.as_str() {
-            "list" => rpc(&cli, "fixture.list", json!({})),
+            "list" => rpc(cli, "fixture.list", json!({})),
             "apply" => {
                 let data = if let Some(p) = file {
                     serde_json::from_str::<Value>(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
                 } else {
                     json!({})
                 };
-                rpc(&cli, "fixture.apply", json!({ "fixtureId": id, "scope": scope, "data": data }))
+                rpc(cli, "fixture.apply", json!({ "fixtureId": id, "scope": scope, "data": data }))
             }
-            "remove" => rpc(&cli, "fixture.remove", json!({ "fixtureId": id })),
+            "remove" => rpc(cli, "fixture.remove", json!({ "fixtureId": id })),
             other => Err(format!("unknown fixture subcommand '{other}'")),
         },
         Cmd::Mock { sub, target, file } => match sub.as_str() {
-            "list" => rpc(&cli, "mock.list", json!({ "portId": target })),
+            "list" => rpc(cli, "mock.list", json!({ "portId": target })),
             "install" => {
                 let p = file.as_ref().ok_or_else(|| "mock install requires --file <override.json>".to_string())?;
                 let spec: Value = serde_json::from_str(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-                rpc(&cli, "mock.install", spec)
+                rpc(cli, "mock.install", spec)
             }
-            "remove" => rpc(&cli, "mock.remove", json!({ "overrideId": target })),
+            "remove" => rpc(cli, "mock.remove", json!({ "overrideId": target })),
             other => Err(format!("unknown mock subcommand '{other}'")),
         },
         Cmd::Intervention { sub, id, expected_revision, reason } => match sub.as_str() {
-            "list" => rpc(&cli, "intervention.list", json!({})),
-            "inspect" => rpc(&cli, "intervention.inspect", json!({ "interventionId": id })),
-            "revoke" => rpc(&cli, "intervention.revoke", json!({ "interventionId": id, "reason": reason })),
-            "rollback" => rpc(&cli, "intervention.rollback", json!({ "interventionId": id, "expectedRevision": expected_revision, "reason": reason })),
+            "list" => rpc(cli, "intervention.list", json!({})),
+            "inspect" => rpc(cli, "intervention.inspect", json!({ "interventionId": id })),
+            "revoke" => rpc(cli, "intervention.revoke", json!({ "interventionId": id, "reason": reason })),
+            "rollback" => rpc(cli, "intervention.rollback", json!({ "interventionId": id, "expectedRevision": expected_revision, "reason": reason })),
             other => Err(format!("unknown intervention subcommand '{other}'")),
         },
         Cmd::Test { sub, arg1, arg2, arg3, status } => match sub.as_str() {
-            "start" => rpc(&cli, "test.start", json!({ "suiteId": arg1, "testName": arg2 })),
-            "attempt" => rpc(&cli, "test.attempt", json!({ "runId": arg1 })),
-            "step-begin" => rpc(&cli, "test.step_begin", json!({ "runId": arg1, "label": arg2, "attemptId": arg3 })),
+            "start" => rpc(cli, "test.start", json!({ "suiteId": arg1, "testName": arg2 })),
+            "attempt" => rpc(cli, "test.attempt", json!({ "runId": arg1 })),
+            "step-begin" => rpc(cli, "test.step_begin", json!({ "runId": arg1, "label": arg2, "attemptId": arg3 })),
             "step-end" => {
                 let passed = match status.as_deref() {
                     Some("passed") | Some("true") | None => true,
                     Some("failed") | Some("false") => false,
                     Some(other) => return Err(format!("invalid test step-end status '{other}' (expected passed|failed)")),
                 };
-                rpc(&cli, "test.step_end", json!({ "runId": arg1, "stepId": arg2, "passed": passed }))
+                rpc(cli, "test.step_end", json!({ "runId": arg1, "stepId": arg2, "passed": passed }))
             }
             "finish" => {
                 let passed = match status.as_deref() {
@@ -1571,68 +1571,68 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     Some("failed") | Some("false") => false,
                     Some(other) => return Err(format!("invalid test finish status '{other}' (expected passed|failed)")),
                 };
-                rpc(&cli, "test.finish", json!({ "runId": arg1, "passed": passed }))
+                rpc(cli, "test.finish", json!({ "runId": arg1, "passed": passed }))
             }
-            "pause" => rpc(&cli, "test.pause", json!({ "runId": arg1 })),
-            "resume" => rpc(&cli, "test.resume", json!({ "runId": arg1 })),
-            "abort" => rpc(&cli, "test.abort", json!({ "runId": arg1 })),
-            "list" => rpc(&cli, "test.list", json!({})),
-            "inspect" => rpc(&cli, "test.inspect", json!({ "runId": arg1 })),
+            "pause" => rpc(cli, "test.pause", json!({ "runId": arg1 })),
+            "resume" => rpc(cli, "test.resume", json!({ "runId": arg1 })),
+            "abort" => rpc(cli, "test.abort", json!({ "runId": arg1 })),
+            "list" => rpc(cli, "test.list", json!({})),
+            "inspect" => rpc(cli, "test.inspect", json!({ "runId": arg1 })),
             other => Err(format!("unknown test subcommand '{other}'")),
         },
         Cmd::Record { sub, target, file } => match sub.as_str() {
-            "start" => rpc(&cli, "record.start", json!({ "appId": target })),
-            "stop" => rpc(&cli, "record.stop", json!({})),
-            "list" => rpc(&cli, "record.list", json!({})),
-            "inspect" => rpc(&cli, "record.inspect", json!({ "recordingId": target })),
+            "start" => rpc(cli, "record.start", json!({ "appId": target })),
+            "stop" => rpc(cli, "record.stop", json!({})),
+            "list" => rpc(cli, "record.list", json!({})),
+            "inspect" => rpc(cli, "record.inspect", json!({ "recordingId": target })),
             "ingest" => {
                 let p = file.as_ref().ok_or_else(|| "record ingest requires --file <entry.json>".to_string())?;
                 let body: Value = serde_json::from_str(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-                rpc(&cli, "record.ingest", body)
+                rpc(cli, "record.ingest", body)
             }
             other => Err(format!("unknown record subcommand '{other}'")),
         },
         Cmd::Replay { sub, id, arg1, file } => match sub.as_str() {
-            "open" => rpc(&cli, "replay.open", json!({ "recordingId": id })),
-            "seek" => rpc(&cli, "replay.seek", json!({ "replayId": id, "seq": arg1.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) })),
-            "step" => rpc(&cli, "replay.step", json!({ "replayId": id })),
-            "inspect" => rpc(&cli, "replay.inspect", json!({ "replayId": id, "query": arg1 })),
-            "diff" => rpc(&cli, "replay.diff", json!({ "replayId": id })),
+            "open" => rpc(cli, "replay.open", json!({ "recordingId": id })),
+            "seek" => rpc(cli, "replay.seek", json!({ "replayId": id, "seq": arg1.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) })),
+            "step" => rpc(cli, "replay.step", json!({ "replayId": id })),
+            "inspect" => rpc(cli, "replay.inspect", json!({ "replayId": id, "query": arg1 })),
+            "diff" => rpc(cli, "replay.diff", json!({ "replayId": id })),
             "fork" => {
                 let overrides = if let Some(p) = file {
                     serde_json::from_str::<Value>(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
                 } else {
                     json!({})
                 };
-                rpc(&cli, "replay.fork", json!({ "replayId": id, "seekSeq": arg1.as_deref().and_then(|s| s.parse::<u64>().ok()), "overrides": overrides }))
+                rpc(cli, "replay.fork", json!({ "replayId": id, "seekSeq": arg1.as_deref().and_then(|s| s.parse::<u64>().ok()), "overrides": overrides }))
             }
-            "close" => rpc(&cli, "replay.close", json!({ "replayId": id })),
+            "close" => rpc(cli, "replay.close", json!({ "replayId": id })),
             other => Err(format!("unknown replay subcommand '{other}'")),
         },
         Cmd::Coverage { sub, target, file } => match sub.as_str() {
             "record" => {
                 let p = file.as_ref().ok_or_else(|| "coverage record requires --file <record.json>".to_string())?;
                 let body: Value = serde_json::from_str(&fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-                rpc(&cli, "coverage.record", body)
+                rpc(cli, "coverage.record", body)
             }
-            "report" => rpc(&cli, "coverage.report", json!({ "featureId": target })),
-            "gaps" => rpc(&cli, "coverage.gaps", json!({ "featureId": target })),
-            "explain" => rpc(&cli, "coverage.explain", json!({ "target": target })),
+            "report" => rpc(cli, "coverage.report", json!({ "featureId": target })),
+            "gaps" => rpc(cli, "coverage.gaps", json!({ "featureId": target })),
+            "explain" => rpc(cli, "coverage.explain", json!({ "target": target })),
             other => Err(format!("unknown coverage subcommand '{other}'")),
         },
         Cmd::Scenario { file } => {
             let raw = fs::read_to_string(file).map_err(|e| e.to_string())?;
             let sc: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-            rpc(&cli, "scenario.run", sc)
+            rpc(cli, "scenario.run", sc)
         }
         Cmd::Clock { sub, arg1, arg2 } => match sub.as_str() {
             "mode" | "set-mode" => rpc(
-                &cli,
+                cli,
                 "test_control.clock.set_mode",
                 json!({ "mode": arg1.as_deref().unwrap_or("deterministic_test") }),
             ),
             "reset" => rpc(
-                &cli,
+                cli,
                 "test_control.clock.reset",
                 json!({
                     "startUs": arg1.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
@@ -1644,20 +1644,20 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     .as_deref()
                     .and_then(|s| s.parse::<f64>().ok())
                     .ok_or_else(|| "clock advance requires numeric <delta_ms>".to_string())?;
-                rpc(&cli, "test_control.clock.advance", json!({ "deltaMs": delta_ms }))
+                rpc(cli, "test_control.clock.advance", json!({ "deltaMs": delta_ms }))
             }
             "step" | "step-frame" => {
                 let dt_ms = arg1.as_deref().and_then(|s| s.parse::<f64>().ok());
-                rpc(&cli, "test_control.clock.step_frame", json!({ "dtMs": dt_ms }))
+                rpc(cli, "test_control.clock.step_frame", json!({ "dtMs": dt_ms }))
             }
             other => Err(format!("unknown clock subcommand '{other}'")),
         },
         Cmd::Motion { sub, target, file } => match sub.as_str() {
-            "snapshot" | "list" => rpc(&cli, "motion.snapshot", json!({})),
-            "inspect" => rpc(&cli, "motion.inspect", json!({ "trackId": target })),
-            "graph" => rpc(&cli, "motion.graph", json!({})),
+            "snapshot" | "list" => rpc(cli, "motion.snapshot", json!({})),
+            "inspect" => rpc(cli, "motion.inspect", json!({ "trackId": target })),
+            "graph" => rpc(cli, "motion.graph", json!({})),
             "trace" => rpc(
-                &cli,
+                cli,
                 "motion.trace",
                 json!({ "limit": target.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(200) }),
             ),
@@ -1666,26 +1666,26 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
                 let spec: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
                 let method = if sub == "report" { "motion.report" } else { "motion.evaluate" };
-                rpc(&cli, method, json!({ "spec": spec }))
+                rpc(cli, method, json!({ "spec": spec }))
             }
             "trajectory" | "replay" => {
                 let path = file.as_ref().ok_or_else(|| "motion trajectory requires --file <steps.json>".to_string())?;
                 let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
                 let steps: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                rpc(&cli, "ui.trajectory", json!({ "steps": steps }))
+                rpc(cli, "ui.trajectory", json!({ "steps": steps }))
             }
             "compare" => {
                 let path = file.as_ref().ok_or_else(|| "motion compare requires --file <baseline.json>".to_string())?;
                 let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
                 let baseline: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                rpc(&cli, "motion.compare", json!({ "baseline": baseline }))
+                rpc(cli, "motion.compare", json!({ "baseline": baseline }))
             }
             other => Err(format!("unknown motion subcommand '{other}'")),
         },
         Cmd::Render { sub, arg1 } => match sub.as_str() {
-            "stats" => rpc(&cli, "render.stats", json!({})),
+            "stats" => rpc(cli, "render.stats", json!({})),
             "blur-algorithm" | "blur_algorithm" | "blur" => rpc(
-                &cli,
+                cli,
                 "render.set_blur_override",
                 json!({ "algorithm": arg1.as_deref().unwrap_or("auto") }),
             ),
@@ -1699,9 +1699,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
             paths,
             level,
         } => match sub.as_str() {
-            "usage" => rpc(&cli, "storage.usage", json!({})),
+            "usage" => rpc(cli, "storage.usage", json!({})),
             "cleanup" => rpc(
-                &cli,
+                cli,
                 "storage.cleanup",
                 json!({
                     "scope": scope.as_deref().unwrap_or("all_caches"),
@@ -1713,7 +1713,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     .as_deref()
                     .ok_or("storage export requires --dest <dir>")?;
                 rpc(
-                    &cli,
+                    cli,
                     "storage.export",
                     json!({
                         "destDir": dest_dir,
@@ -1726,7 +1726,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     .as_deref()
                     .ok_or("storage uninstall requires --app <id>")?;
                 rpc(
-                    &cli,
+                    cli,
                     "storage.uninstall",
                     json!({
                         "app": target_app,
@@ -1734,7 +1734,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     }),
                 )
             }
-            "sync-status" | "sync" => rpc(&cli, "storage.sync", json!({})),
+            "sync-status" | "sync" => rpc(cli, "storage.sync", json!({})),
             other => Err(format!(
                 "unknown storage subcommand '{other}' (expected usage | cleanup | export | uninstall | sync-status)"
             )),

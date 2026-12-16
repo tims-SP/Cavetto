@@ -6,17 +6,14 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ClockMode {
+    #[default]
     LiveDebug,
     DeterministicTest,
     PerformanceProfiling,
 }
 
-impl Default for ClockMode {
-    fn default() -> Self {
-        Self::LiveDebug
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MotionClock {

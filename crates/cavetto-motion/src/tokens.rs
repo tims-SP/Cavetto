@@ -13,6 +13,7 @@ pub struct PhysicalSpring {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "preset", rename_all = "snake_case")]
+#[derive(Default)]
 pub enum SpringPreset {
     /// Critically damped smooth spatial transitions: duration 500ms, bounce 0.0
     Smooth,
@@ -23,6 +24,7 @@ pub enum SpringPreset {
     /// Tight gesture tracking spring: duration 150ms, bounce 0.14
     Interactive,
     /// Balanced general fallback: duration 450ms, bounce 0.05
+    #[default]
     Default,
     /// Apple perceptual spring parameterization
     Custom {
@@ -44,11 +46,6 @@ fn default_mass() -> f32 {
     1.0
 }
 
-impl Default for SpringPreset {
-    fn default() -> Self {
-        Self::Default
-    }
-}
 
 impl SpringPreset {
     pub fn from_name(name: &str) -> Option<Self> {
@@ -149,8 +146,10 @@ impl Default for RubberBandConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum EasingCurve {
     Linear,
+    #[default]
     Standard,
     EaseIn,
     EaseOut,
@@ -158,11 +157,6 @@ pub enum EasingCurve {
     CubicBezier([f32; 4]),
 }
 
-impl Default for EasingCurve {
-    fn default() -> Self {
-        Self::Standard
-    }
-}
 
 impl EasingCurve {
     pub fn control_points(self) -> [f32; 4] {

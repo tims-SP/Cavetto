@@ -1,5 +1,5 @@
 //! `cavetto-dev-host-android`: Official Zed `v1.30.2` (`crates/cavetto-gpui-android-backend` + `gpui_wgpu`)
-//! + `cavetto-gpui-host-renderer` + `DevRuntimeCore` + `SqliteEvidenceStore` (`MobileSandboxSqlite`)
+//! including `cavetto-gpui-host-renderer`, `DevRuntimeCore` and `SqliteEvidenceStore` (`MobileSandboxSqlite`)
 //! Android runtime host.
 
 #[cfg(target_os = "android")]

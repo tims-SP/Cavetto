@@ -152,10 +152,10 @@ fn collect_open_modal_overlays(scene: &Scene, node_id: u64, out: &mut Vec<u64>) 
     let Some(node) = scene.node(node_id) else {
         return;
     };
-    if is_non_visual_node(&node) {
+    if is_non_visual_node(node) {
         return;
     }
-    if is_node_open_modal_overlay(&node).is_some() {
+    if is_node_open_modal_overlay(node).is_some() {
         out.push(node_id);
     }
     for &cid in &node.children {
@@ -173,7 +173,7 @@ fn collect_focusables_in_subtree(
     let Some(node) = scene.node(node_id) else {
         return;
     };
-    if is_non_visual_node(&node) {
+    if is_non_visual_node(node) {
         return;
     }
     let mut diags = Vec::new();
@@ -654,14 +654,14 @@ fn render_node(
     let Some(node) = scene.node(node_id) else {
         return div().into_any_element();
     };
-    if is_non_visual_node(&node) {
+    if is_non_visual_node(node) {
         return div().into_any_element();
     }
     let cat = NodeCategory::from_node(&node.kind, &node.name);
     if cat == NodeCategory::Fragment {
         let mut frag = div().flex().flex_col().size_full();
         for &cid in &node.children {
-            if scene.node(cid).is_some_and(|ch| is_non_visual_node(&ch)) {
+            if scene.node(cid).is_some_and(is_non_visual_node) {
                 continue;
             }
             frag = frag.child(render_node(
@@ -1351,7 +1351,7 @@ fn render_node(
     } else {
         let mut rendered_any = false;
         for &cid in &node.children {
-            if scene.node(cid).is_some_and(|ch| is_non_visual_node(&ch)) {
+            if scene.node(cid).is_some_and(is_non_visual_node) {
                 continue;
             }
             rendered_any = true;
@@ -1798,7 +1798,7 @@ fn render_overlay_scope(
     }
 
     for &cid in &node.children {
-        if scene.node(cid).is_some_and(|ch| is_non_visual_node(&ch)) {
+        if scene.node(cid).is_some_and(is_non_visual_node) {
             continue;
         }
         content = content.child(render_node(

@@ -148,7 +148,7 @@ pub fn ddmin_shrink<T: Clone, F: FnMut(&[T]) -> bool>(seq: &[T], mut fails: F) -
     let mut cur = seq.to_vec();
     let mut n = 2usize;
     while cur.len() >= 2 {
-        let chunk_size = (cur.len() + n - 1) / n;
+        let chunk_size = cur.len().div_ceil(n);
         let mut reduced = false;
         for start in (0..cur.len()).step_by(chunk_size) {
             let end = (start + chunk_size).min(cur.len());

@@ -641,7 +641,7 @@ pub fn start_bench_session(
                     case_id: case_id.to_string(),
                     warmup_runs,
                     iterations,
-                    op_count_per_step: if iterations > 0 { total_ops / iterations } else { 0 },
+                    op_count_per_step: total_ops.checked_div(iterations).unwrap_or(0),
                     total_ops,
                     js_scene: summarize_us(&js_s),
                     queue_wait: summarize_us(&q_s),
