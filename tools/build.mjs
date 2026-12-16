@@ -12,7 +12,7 @@ const isRelease = profileArg === "release";
 const solidPlugin={
   name:"solid-universal-jsx",
   setup(build){
-    build.onLoad({filter:/\.jsx$/},async({path:file})=>{
+    build.onLoad({filter:/\.(jsx|tsx)$/},async({path:file})=>{
       const source=await fs.readFile(file,"utf8");
       const solidRoot = path.resolve("apps/solid");
       let moduleName = "./solid-renderer.js";
@@ -26,7 +26,10 @@ const solidPlugin={
         sourceFileName:path.basename(file),
         sourceMaps:!isRelease,
         babelrc:false,configFile:false,
-        plugins:[["@solidjs/babel-plugin",{generate:"universal",moduleName,dev:!isRelease,builtIns:["For","Show","Switch","Match","Repeat"]}]]
+        plugins:[
+          ["@babel/plugin-transform-typescript",{isTSX:true,allExtensions:true,allowDeclareFields:true}],
+          ["@solidjs/babel-plugin",{generate:"universal",moduleName,dev:!isRelease,builtIns:["For","Show","Switch","Match","Repeat"]}]
+        ]
       });
       let code = compiled.code;
       if(!isRelease && compiled.map){
@@ -39,7 +42,7 @@ const solidPlugin={
 };
 
 const baselineTargets = [
-  ["solid", "apps/solid/main.jsx", [solidPlugin]],
+  ["solid", "apps/solid/main.tsx", [solidPlugin]],
 ];
 const demoTargets = [
   ...["shell", "shell-deck", "feed-reader", "staging-board", "file-manager"].map(name =>

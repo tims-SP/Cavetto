@@ -19,12 +19,16 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true
+    "exactOptionalPropertyTypes": true,
+    "jsx": "preserve",
+    "allowJs": true
   },
   "include": [
     "packages/*/src/**/*.ts",
     "packages/*/*.d.ts",
-    "tests/ts/**/*.ts"
+    "tests/ts/**/*.ts",
+    "apps/solid/**/*.tsx",
+    "apps/solid/*.d.ts"
   ],
   "exclude": [
     "node_modules",
