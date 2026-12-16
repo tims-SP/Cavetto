@@ -666,11 +666,11 @@
         "crates/cavetto-scene-mutation/src/surface.rs",
         "platforms/web/cavetto-foundation.js",
         "tools/dev-core.mjs",
-        "apps/foundation/app.jsx",
-        "apps/foundation/feed-reader.jsx",
-        "apps/foundation/file-manager.jsx",
-        "apps/foundation/shell.jsx",
-        "apps/foundation/staging-board.jsx",
+        "apps/foundation/app.tsx",
+        "apps/foundation/feed-reader.tsx",
+        "apps/foundation/file-manager.tsx",
+        "apps/foundation/shell.tsx",
+        "apps/foundation/staging-board.tsx",
         "apps/foundation/welcome.xml"
       ],
       "summary": "Trusted article import, scoped Surface mounting, durable Board references, provider-owned picker and create-only local text export."
