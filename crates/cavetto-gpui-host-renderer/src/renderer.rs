@@ -388,12 +388,18 @@ impl Element for MeasuredControl {
                 bounds: motion_clip_mask_bounds(bounds, rect),
             });
         let mut record = |window: &mut Window| {
-            host.borrow_mut().record_prepaint_bounds(node_id, bounds, window);
-            if let Some(visual) = visual {
-                let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
-                window.with_element_transform(local_tf, |window| inner.prepaint(window, cx));
-            } else {
-                inner.prepaint(window, cx);
+            match visual {
+                Some(visual) => {
+                    let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
+                    window.with_element_transform(local_tf, |window| {
+                        host.borrow_mut().record_prepaint_bounds(node_id, bounds, window);
+                        inner.prepaint(window, cx);
+                    });
+                }
+                None => {
+                    host.borrow_mut().record_prepaint_bounds(node_id, bounds, window);
+                    inner.prepaint(window, cx);
+                }
             }
         };
         match clip_mask {
