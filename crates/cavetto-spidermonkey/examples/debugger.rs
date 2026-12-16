@@ -30,7 +30,7 @@ impl Drop for Owner {
 unsafe extern "C" fn exchange(raw: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     // The JS frame roots the string for the duration of this callback. No
     // handles leave the owner thread, including while waiting for a command.
-    catch_unwind(AssertUnwindSafe(|| {
+    catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut cx = JSContext::from_ptr(NonNull::new_unchecked(raw));
         let args = CallArgs::from_vp(vp, argc);
         let event = args.get(0).get();
