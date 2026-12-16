@@ -138,7 +138,7 @@ apps/foundation(Rust) · apps/desktop · JSX 应用`")
 | `L3-core` | JS/TS | [`renderers`](../renderers) | `@cavetto/renderer-solid` | `DOM-FRM` | `CMP-SOLID-ADAPTER` | `@cavetto/shared-scene` | 合规 |
 | `L3-core` | JS/TS | [`shared`](../shared) | `@cavetto/shared-scene` | `DOM-FRM` | `CMP-SHARED-SCENE` | — | 合规 |
 | `L4-adapter` | Rust | [`crates/cavetto-gpui-android-backend`](../crates/cavetto-gpui-android-backend) | `cavetto-gpui-android-backend` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | — | 合规 |
-| `L4-adapter` | Rust | [`crates/cavetto-gpui-host-renderer`](../crates/cavetto-gpui-host-renderer) | `cavetto-gpui-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-gpui-android-backend`, `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 待清理: `EX-004`(violation), `EX-003`(deviation) |
+| `L4-adapter` | Rust | [`crates/cavetto-gpui-host-renderer`](../crates/cavetto-gpui-host-renderer) | `cavetto-gpui-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-gpui-android-backend`, `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 待清理: `EX-003`(deviation) |
 | `L4-adapter` | Rust | [`crates/cavetto-spidermonkey`](../crates/cavetto-spidermonkey) | `cavetto-spidermonkey` | `DOM-FRM` | `CMP-CAVETTO-SPIDERMONKEY` | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-evidence-store`, `cavetto-scene-mutation` | 合规 |
 | `L5-devtools` | Rust | [`crates/cavetto-dev-cli`](../crates/cavetto-dev-cli) | `cavetto-dev-cli` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-install` | 合规 |
 | `L5-devtools` | Rust | [`crates/cavetto-dev-mcp`](../crates/cavetto-dev-mcp) | `cavetto-dev-mcp` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-dev-runtime` | 合规 |
@@ -169,7 +169,6 @@ apps/foundation(Rust) · apps/desktop · JSX 应用`")
 | `EX-001` | `cavetto-desktop` | `external_normal` | `gpui` | `I1,I5` | `violation` | [#64](https://github.com/tims-SP/Cavetto/issues/64) | 2027-06-30 | apps/desktop 直接使用 GPUI 编写原生视图，未通过 Scene/Host 契约解耦。 |
 | `EX-002` | `cavetto-desktop` | `external_normal` | `gpui_platform` | `I1,I5` | `violation` | [#64](https://github.com/tims-SP/Cavetto/issues/64) | 2027-06-30 | apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。 |
 | `EX-003` | `cavetto-gpui-host-renderer` | `internal_normal` | `cavetto-gpui-android-backend` | `I6` | `deviation` | [#65](https://github.com/tims-SP/Cavetto/issues/65) | 2027-06-30 | Android 平台后端应在 L6 组装入口接线，而非写死在共享 L4 渲染器中。 |
-| `EX-004` | `cavetto-gpui-host-renderer` | `internal_dev` | `cavetto-foundation` | `I6` | `violation` | [#66](https://github.com/tims-SP/Cavetto/issues/66) | 2027-06-30 | Reading desk 入口 examples/core_desktop.rs 留在 L4 渲染器内，导致 L4 dev-deps 反向依赖上层 app。 |
 | `EX-006` | `@cavetto/app-settings-redux` | `internal_normal` | `@cavetto/devtools-redux` | `I6` | `violation` | [#68](https://github.com/tims-SP/Cavetto/issues/68) | 2027-06-30 | apps/settings-redux（app）直接 import packages/cavetto-devtools-redux（L5-devtools）；生产应用不得依赖开发工具，需重新定位该示例或迁出 L5 适配器。 |
 
 ### 3.4 唯一获批的 GPUI 上游补丁例外（I2 / A13，自动生成）
@@ -224,7 +223,7 @@ SQLite 与制品`")]
   class Clients,DevRuntime,Evidence dev
 ```
 
-- **现行与待收敛边界**：JS 应用经 Solid → `shared/scene.js` → `cavetto-spidermonkey` → `cavetto-scene-mutation` → `cavetto-gpui-host-renderer` 渲染。可信 Rust 桌面入口 [apps/desktop](../apps/desktop/src/main.rs) 当前直接写 GPUI 视图（已登记为例外 `EX-001`/`EX-002`），[Reading desk](../crates/cavetto-gpui-host-renderer/examples/core_desktop.rs) 暂留在渲染器示例中（`EX-004`），二者均属后续按 I1/I5/I6 迁出的收拢项。
+- **现行与待收敛边界**：JS 应用经 Solid → `shared/scene.js` → `cavetto-spidermonkey` → `cavetto-scene-mutation` → `cavetto-gpui-host-renderer` 渲染。可信 Rust 桌面入口 [apps/desktop](../apps/desktop/src/main.rs) 当前直接写 GPUI 视图（已登记为待清理项 `EX-001`/`EX-002`）；[Reading desk](../crates/cavetto-dev-host/examples/core_desktop.rs) 与渲染器响应性集成测试已迁入 L6 开发宿主 `cavetto-dev-host`，L4 不再反向依赖上层 app（EX-004 已清理）。
 
 ### 4.2 一次点击到一帧的线程、事务与动画边界
 

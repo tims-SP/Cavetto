@@ -2,7 +2,7 @@
 
 A reader selects an RSS item, collects a reference on Staging Board and asks File Manager to save the article text. Three provider-owned Scenes share one GPUI window. The same application logic also runs headlessly. This is a local, trusted Rust composition. Keep the existing JavaScript application host and engine migration separate.
 
-[Desktop](../../../apps/desktop/src/main.rs) is a separate Linux application. It offers six native GPUI views, a shared library and optional WebDAV support in [File Manager](../../../apps/desktop/FILES.md). This feature covers only the [Foundation](../../../apps/foundation/src/lib.rs) workflow and its [GPUI example](../../../crates/cavetto-gpui-host-renderer/examples/core_desktop.rs).
+[Desktop](../../../apps/desktop/src/main.rs) is a separate Linux application. It offers six native GPUI views, a shared library and optional WebDAV support in [File Manager](../../../apps/desktop/FILES.md). This feature covers only the [Foundation](../../../apps/foundation/src/lib.rs) workflow and its [GPUI example](../../../crates/cavetto-dev-host/examples/core_desktop.rs).
 
 ## Run on Linux
 
@@ -10,7 +10,7 @@ Use the repository's [Linux GPUI build dependencies](../../../.github/workflows/
 
 ```sh
 python3 tools/prepare_gpui_source.py --fetch --profile android
-cargo run --locked -p cavetto-gpui-host-renderer --example core_desktop
+cargo run --locked -p cavetto-dev-host --example core_desktop
 ```
 
 Choose **Next article**, **Collect**, then **Choose destination**. Enter a filename in File manager and press **Save**. Leave it empty for `article.txt`. Existing files must survive retries and conflicts. **Stack panels** and **Show columns** change the layout. **Reset layout** clears the selected shell preference.
@@ -32,7 +32,7 @@ The trusted Host owns mutable Core services and selects file paths. Applications
 
 ```sh
 cargo test --locked -p cavetto-core -p cavetto-foundation -p cavetto-capability-gateway -p cavetto-scene-mutation
-cargo build --locked -p cavetto-gpui-host-renderer --example core_desktop
+cargo build --locked -p cavetto-dev-host --example core_desktop
 python3 tools/test_core_desktop.py
 ```
 

@@ -322,7 +322,7 @@
         "crates/cavetto-dev-host/src/lib.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs",
         "crates/cavetto-dev-host-android/src/lib.rs",
-        "crates/cavetto-gpui-host-renderer/examples/core_desktop.rs",
+        "crates/cavetto-dev-host/examples/core_desktop.rs",
         "crates/cavetto-gpui-host-renderer/src/drag.rs",
         "crates/cavetto-gpui-host-renderer/src/viewport.rs",
         "crates/cavetto-dev-host/src/js_queue.rs"
@@ -1630,7 +1630,7 @@
         ".github/workflows/cavetto-cross-platform-runtime.yml",
         "tools/e2e/run-ios-e2e.py",
         "tools/e2e/run-android-e2e.py",
-        "crates/cavetto-gpui-host-renderer/tests/responsiveness.rs"
+        "crates/cavetto-dev-host/tests/renderer_responsiveness.rs"
       ],
       "evidence": [
         "cargo test -p cavetto-gpui-host-renderer (incl. NodeCategory::Image base64 data URI decoding & Motion M0 tracks)",

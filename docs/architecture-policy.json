@@ -136,7 +136,8 @@
         "L4-adapter",
         "L5-devtools",
         "L6-prod-composition",
-        "L6-dev-composition"
+        "L6-dev-composition",
+        "app"
       ],
       "forbidden_external_deps": []
     },
@@ -200,17 +201,6 @@
       "verdict": "deviation",
       "reason": "Android 平台后端应在 L6 组装入口接线，而非写死在共享 L4 渲染器中。",
       "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/65",
-      "expires_on": "2027-06-30"
-    },
-    {
-      "id": "EX-004",
-      "from": "cavetto-gpui-host-renderer",
-      "kind": "internal_dev",
-      "target": "cavetto-foundation",
-      "invariant": "I6",
-      "verdict": "violation",
-      "reason": "Reading desk 入口 examples/core_desktop.rs 留在 L4 渲染器内，导致 L4 dev-deps 反向依赖上层 app。",
-      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/66",
       "expires_on": "2027-06-30"
     },
     {
