@@ -1,5 +1,7 @@
 # Cavetto Core 运行与验收记录
 
+> **Status:** Core 运行与验收记录快照（修订范围限定）；现行状态以 [产品目录](product/catalog.json) 为准。
+
 当前结果优先查看[跨平台验收与运行包](CORE_ACTIONS.zh-CN.md)。另见[移动端与文章引用复验](CORE_MOBILE_VERIFICATION.zh-CN.md)，包括独立测试命令、失败记录和平台限制。
 
 ## PR 关系与实现范围

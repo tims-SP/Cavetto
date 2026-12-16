@@ -1,6 +1,8 @@
 # Cavetto Dev Runtime — Design
 
 > Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+>
+> **Engine note (2026-12-16):** the active JS engine is [SpiderMonkey](SPIDERMONKEY_RUNTIME_DESIGN.md); Hermes/HBC/JSI passages in this document are historical implementation notes for the retired engine.
 
 - **Status:** Accepted Runtime design boundary; current implementation and verification status are tracked in docs/product/catalog.json
 - **Version:** 0.7

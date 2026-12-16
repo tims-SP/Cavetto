@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L6-bench-composition"
+owner_domain = "DOM-PLT"
+component = "CMP-PLATFORM-NATIVE"
+role = "纯 Release 性能基准核心（剥离所有 DevTools 开销）"
+
 [features]
 default = []
 fw-solid = []
@@ -19,3 +25,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
+
+[lints]
+workspace = true

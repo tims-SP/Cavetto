@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L6-dev-composition"
+owner_domain = "DOM-PLT"
+component = "CMP-PLATFORM-MOBILE"
+role = "Android 开发宿主组装入口"
+
 [lib]
 name = "cavetto_dev_host_android"
 crate-type = ["cdylib", "rlib"]
@@ -22,3 +28,6 @@ cavetto-dev-host = { path = "../cavetto-dev-host", default-features = false }
 cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 log = "0.4"
+
+[lints]
+workspace = true

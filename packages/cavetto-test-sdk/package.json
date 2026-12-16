@@ -10,5 +10,11 @@
       "types": "./index.d.ts",
       "default": "./index.mjs"
     }
+  },
+  "cavetto": {
+    "layer": "L5-devtools",
+    "owner_domain": "DOM-IFC",
+    "component": "CMP-CLI-MCP-SDK",
+    "role": "TypeScript 测试 SDK（/runtime/v1/rpc 客户端）"
   }
 }

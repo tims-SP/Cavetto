@@ -13,5 +13,11 @@
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.11.2"
+  },
+  "cavetto": {
+    "layer": "L5-devtools",
+    "owner_domain": "DOM-DEV",
+    "component": "CMP-REDUX-DEVTOOLS-ADAPTER",
+    "role": "第一方 Redux Toolkit 开发调试适配器"
   }
 }

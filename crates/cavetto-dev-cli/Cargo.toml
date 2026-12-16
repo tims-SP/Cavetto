@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L5-devtools"
+owner_domain = "DOM-IFC"
+component = "CMP-CLI-MCP-SDK"
+role = "cavetto-dev 开发者与 Agent 命令行控制端"
+
 [[bin]]
 name = "cavetto-dev"
 path = "src/main.rs"
@@ -17,3 +23,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
+
+[lints]
+workspace = true

@@ -10,7 +10,7 @@ import { CavettoTestSdkClient } from "../../packages/cavetto-test-sdk/src/index.
 
 function getArg(argv: string[], flag: string, fallback: string | null = null): string | null {
   const idx = argv.indexOf(flag);
-  if (idx >= 0 && idx + 1 < argv.length) return argv[idx + 1];
+  if (idx >= 0 && idx + 1 < argv.length) return argv[idx + 1] ?? fallback;
   return fallback;
 }
 

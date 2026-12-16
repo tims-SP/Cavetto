@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L6-bench-composition"
+owner_domain = "DOM-PLT"
+component = "CMP-PLATFORM-MOBILE"
+role = "Android 独立 Release 基准宿主入口"
+
 [lib]
 name = "cavetto_bench_android"
 crate-type = ["cdylib", "rlib"]
@@ -22,3 +28,6 @@ cavetto-bench-core = { path = "../cavetto-bench-core" }
 android-activity = { version = "0.6", features = ["native-activity"] }
 cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
 log = "0.4"
+
+[lints]
+workspace = true

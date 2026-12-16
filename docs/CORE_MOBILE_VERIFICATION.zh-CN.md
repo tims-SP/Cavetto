@@ -1,5 +1,7 @@
 # Cavetto 移动端与文章引用复验
 
+> **Status:** 移动端验证证据快照（修订范围限定）；现行状态以 [产品目录](product/catalog.json) 为准。
+
 GitHub 上的 Android 及 iOS 构建、系统检查和首次失败单列于[跨平台验收与运行包](CORE_ACTIONS.zh-CN.md)。
 
 本轮沿用 [K07 本地保存版本](CORE_VERIFICATION.zh-CN.md#k07-本地保存任务增量) 的应用、SpiderMonkey、GPUI 和 Dev CLI。脚本变更用于连接目标、驱动业务和记录失败。对应 [#48 交付计划](CAVETTO_CORE_IMPLEMENTATION_PLAN.md) 的 K01、K05–K08 和 K13。每个目标独立记录。Linux 桌面窄窗口和浏览器不能作为移动系统通过依据。

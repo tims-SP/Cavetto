@@ -1,5 +1,7 @@
 # `cavetto-dev` CLI Ergonomics & Friction Log
 
+> **Status:** Historical development friction log; resolved items are retained as a record, current CLI behavior comes from source and contracts.
+
 Recorded during Web Preview (`cavetto-web-bridge` + `gpui_web`) and Host integration per user direction: track every friction discovered while dogfooding `cavetto-dev` so future iterations fix them systematically.
 
 ## Resolved in Phase 1

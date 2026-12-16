@@ -1,8 +1,8 @@
 # Cavetto Runtime — Dynamic Eval & Execution Boundary Design
 
-> **Runtime transition:** [SpiderMonkey target architecture](SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
+> **Runtime transition:** [SpiderMonkey target architecture](SPIDERMONKEY_RUNTIME_DESIGN.md) superseded the Hermes runtime in SM7 (PR #55, FTR-FRM-010); [migration and gates](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) record the cutover. The Hermes/HBC/JSI specifics below are retained only as historical reference for the isolation invariants; `FTR-FRM-001` is `deprecated`.
 
-- **Status:** Current execution contract. Implementation and verification in FTR-FRM-001/008/009.
+- **Status:** Historical / Superseded by [`SPIDERMONKEY_RUNTIME_DESIGN.md`](SPIDERMONKEY_RUNTIME_DESIGN.md) (isolation invariants preserved; Hermes implementation retired).
 - **Product owner:** Cavetto Runtime (`DOM-FRM`).
 - **Runtime:** Full Hermes VM (`expo/ibex` v5 / upstream `d412d3bd`, `HBC v99` + on-device JS compiler across all 6 targets).
 - **Scope authority:** This document freezes the authoritative **Cavetto Runtime** `eval` boundary. Upper-layer products, compiler tooling, resource lifecycle and UI presentation are outside this contract; their owners may design them independently without changing the isolation boundary.

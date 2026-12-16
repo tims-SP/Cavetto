@@ -3,7 +3,7 @@
 - **Status:** Accepted top-level architecture; implementation and verification status are tracked in docs/product/catalog.json
 - **Version:** 0.6
 - **Authority:** Canonical architecture for Cavetto Runtime and Agent-driven GUI development; GPUI is the current UI backend.
-- **Scope:** Hermes-hosted Solid 2.0 UI rendered and interacted with through GPUI
+- **Scope:** SpiderMonkey-hosted Solid 2.0 UI rendered and interacted with through GPUI（SM7 已把现行实现与 CI 收敛到 SpiderMonkey；本文涉及 Hermes/HBC/JSI 的段落仅作历史实现说明，现行契约见 [SpiderMonkey Runtime Design](SPIDERMONKEY_RUNTIME_DESIGN.md)）
 - **Persistent evidence:** [Persistent Evidence Store Design](./PERSISTENT_EVIDENCE_STORE_DESIGN.md)
 - **Recording/Replay:** [Deterministic Recording & Time-Travel Debugging](./DETERMINISTIC_RECORDING_AND_TIME_TRAVEL_DESIGN.md)
 - **Coverage:** [Test Coverage & Generative Testing](./TEST_COVERAGE_AND_GENERATIVE_TESTING_DESIGN.md)

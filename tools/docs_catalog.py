@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import architecture_check  # noqa: E402
+
+ARCH_POLICY_REL = Path("docs/architecture-policy.json")
+ARCH_MAP_REL = Path("docs/ARCHITECTURE_MAP.zh-CN.md")
+ARCH_BEGIN_MARKER = "<!-- BEGIN GENERATED: ARCH_MODEL -->"
+ARCH_END_MARKER = "<!-- END GENERATED: ARCH_MODEL -->"
 
 DOM_ID_RE = re.compile(r"^DOM-[A-Z]{3}$")
 CMP_ID_RE = re.compile(r"^CMP-[A-Z0-9-]+$")
@@ -537,6 +547,17 @@ def query_impact(catalog: dict, entity_id: str) -> dict:
             "scope": "Registered direct edges only; candidates, not mandatory edits. Check actual consumers and propagate only if their contract changes."}
 
 
+# Architecture policy, dependency graph and Mermaid checks live in the helper
+# module so docs_catalog.py stays the single CLI/CI entry point.
+ARCH_BEGIN_MARKER = architecture_check.ARCH_BEGIN_MARKER
+ARCH_END_MARKER = architecture_check.ARCH_END_MARKER
+validate_architecture_policy = architecture_check.validate_architecture_policy
+render_architecture_model_block = architecture_check.render_architecture_model_block
+replace_generated_arch_block = architecture_check.replace_generated_arch_block
+check_mermaid_blocks = architecture_check.check_mermaid_blocks
+TARGET_PROFILES = architecture_check.TARGET_PROFILES
+
+
 def collect_repo_markdown_files(repo_root: Path) -> list[Path]:
     files: list[Path] = []
     for candidate in (repo_root / "README.md", repo_root / "AGENTS.md"):
@@ -545,6 +566,9 @@ def collect_repo_markdown_files(repo_root: Path) -> list[Path]:
     docs_dir = repo_root / "docs"
     if docs_dir.is_dir():
         files.extend(sorted(docs_dir.rglob("*.md")))
+    for pattern in ("crates/*/README.md", "apps/*/README.md", "packages/*/README.md",
+                    "renderers/README.md", "shared/README.md"):
+        files.extend(sorted(repo_root.glob(pattern)))
     return files
 
 
@@ -560,8 +584,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--catalog", type=Path, default=Path("docs/product/catalog.json"))
     parser.add_argument("--output", type=Path, default=Path("docs/product/feature-catalog.md"))
-    parser.add_argument("--generate", action="store_true", help="Regenerate feature-catalog.md from catalog.json")
-    parser.add_argument("--check", action="store_true", help="Validate catalog, paths, links, and generated catalog freshness")
+    parser.add_argument("--generate", action="store_true", help="Regenerate feature-catalog.md and ARCHITECTURE_MAP inventory")
+    parser.add_argument("--check", action="store_true", help="Validate catalog, architecture policy, links, and generated freshness")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--context", metavar="ID", help="Show bounded context for a catalog entity")
     group.add_argument("--impact", metavar="ID", help="Show direct registered consumers")
@@ -573,6 +597,7 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = args.repo_root.resolve()
     catalog_path = (repo_root / args.catalog) if not args.catalog.is_absolute() else args.catalog
     output_path = (repo_root / args.output) if not args.output.is_absolute() else args.output
+    default_output = (repo_root / "docs/product/feature-catalog.md").resolve()
 
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     validate_catalog(catalog, repo_root)
@@ -588,6 +613,15 @@ def main(argv: list[str] | None = None) -> int:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(rendered, encoding="utf-8")
         print(f"Generated {_display_path(output_path, repo_root)} ({len(catalog['features'])} features)")
+        arch = validate_architecture_policy(repo_root, catalog)
+        arch_map_path = repo_root / ARCH_MAP_REL
+        if output_path.resolve() == default_output and arch_map_path.is_file():
+            updated_map = replace_generated_arch_block(
+                arch_map_path.read_text(encoding="utf-8"),
+                render_architecture_model_block(arch, catalog),
+            )
+            arch_map_path.write_text(updated_map, encoding="utf-8")
+            print(f"Updated {ARCH_MAP_REL.as_posix()} ({len(arch['units'])} units)")
 
     if args.check:
         if not output_path.is_file():
@@ -597,10 +631,25 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(
                 f"ERROR: {_display_path(output_path, repo_root)} is out of sync with {_display_path(catalog_path, repo_root)}; run --generate"
             )
-        check_markdown_links(repo_root, collect_repo_markdown_files(repo_root))
+        arch = validate_architecture_policy(repo_root, catalog)
+        arch_map_path = repo_root / ARCH_MAP_REL
+        if not arch_map_path.is_file():
+            raise SystemExit(f"ERROR: missing architecture map {ARCH_MAP_REL.as_posix()}")
+        expected_map = replace_generated_arch_block(
+            arch_map_path.read_text(encoding="utf-8"),
+            render_architecture_model_block(arch, catalog),
+        )
+        if arch_map_path.read_text(encoding="utf-8") != expected_map:
+            raise SystemExit(
+                f"ERROR: {ARCH_MAP_REL.as_posix()} generated inventory is out of sync; run --generate"
+            )
+        markdown_files = collect_repo_markdown_files(repo_root)
+        check_markdown_links(repo_root, markdown_files)
+        mermaid_blocks = check_mermaid_blocks(repo_root, markdown_files)
         print(
             f"OK: validated {len(catalog['domains'])} domains, {len(catalog['components'])} components, "
-            f"{len(catalog['contracts'])} contracts, {len(catalog['features'])} features, and markdown links."
+            f"{len(catalog['contracts'])} contracts, {len(catalog['features'])} features, "
+            f"{len(arch['units'])} architecture units, {mermaid_blocks} Mermaid blocks, and markdown links."
         )
     return 0
 

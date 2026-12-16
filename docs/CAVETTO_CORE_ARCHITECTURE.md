@@ -21,7 +21,7 @@ Cavetto is a lightweight, open, composable, modifiable application environment f
 | A07 | Host Capability and Application Feature registries remain semantically separate. |
 | A08 | Trusted Host determines the calling principal; production authority differs from authorized development control. |
 | A09 | No central database owning all application business data. |
-| A10 | GPUI is the current UI backend; use it as an intact library. Modify upstream only for a necessary demonstrated gap. |
+| A10 | GPUI is the current UI backend and the sole approved exception to the third-party engine boundary: it is consumed as a pinned upstream (Zed GPUI v1.30.2) plus the controlled downstream patch set recorded in [`architecture-policy.json`](architecture-policy.json) `gpui_exception`, limited to the L4 adapter and never expanded without explicit architecture review. GPUI types must not leak into Core or applications. |
 | A11 | SpiderMonkey is the target production JS engine per proposal #46; do not freeze Hermes/HBC/JSI into product contracts or maintain a permanent dual-engine compatibility layer. Actual migration gates remain open. |
 | A12 | Clean break for Cavetto-owned internals where it produces a better result; no unnecessary legacy paths. Preserve required external contracts, user data and historical evidence. |
 | A13 | Separate execution and presentation ownership. Responsiveness is a cross-cutting quality goal, not a mandatory additional compositor or fixed thread count. |

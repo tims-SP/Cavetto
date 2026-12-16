@@ -1,5 +1,7 @@
 # Host responsiveness implementation and local evidence
 
+> **Status:** Implementation evidence snapshot (Hermes-era development Host); current status belongs to the catalog and DOM-SCN.
+
 This is the implementation companion to the [IR01–IR20 research questions](RESPONSIVENESS_ARCHITECTURE_RESEARCH.md#7-future-validation-plan-not-executed). It covers the Rust Scene, the shared GPUI renderer and the native Hermes development Host. The probes use Linux x86-64, Rust 1.100.1, five virtual CPUs on AMD EPYC 9V45, the pinned Zed v1.30.2 checkout and Mesa software Vulkan. Only the Scene comparison used an optimized build. All other timings below are diagnostic samples in the unoptimized Cargo test profile. Physical input, display presentation, hardware refresh rates and cross-platform parity remain unmeasured.
 
 ## What changed

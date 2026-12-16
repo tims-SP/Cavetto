@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[package.metadata.cavetto]
+layer = "L3-core"
+owner_domain = "DOM-ECO"
+component = "CMP-CAVETTO-CORE"
+role = "应用身份、代次执行、资源租约、跨应用交换与三空间存储"
+
 [dependencies]
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
@@ -16,3 +22,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
 ring = "0.17"
+
+[lints]
+workspace = true

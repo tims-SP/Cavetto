@@ -1,5 +1,7 @@
 # SpiderMonkey engine probes on GitHub Actions
 
+> **Status:** Historical engine probe evidence (PR #46); migration progress is tracked in FTR-FRM-010 and the catalog.
+
 **2026-12-12 UTC · [PR #46](https://github.com/tims-SP/Cavetto/pull/46) · FTR-FRM-010**
 
 The standalone Rust host ran JavaScript on Windows, Linux, macOS, the Android emulator, the iOS simulator and three Linux browser engines. The largest performance concern in this workload was the cost of enabling Portable Baseline (PBL) in Firefox and WebKit. Keep both configurations in the Web experiment until application workloads explain the difference.

@@ -1,0 +1,12 @@
+{
+  "name": "@cavetto/app-settings-redux",
+  "private": true,
+  "cavetto": {
+    "layer": "app",
+    "owner_domain": "DOM-DEV",
+    "component": "CMP-REDUX-DEVTOOLS-ADAPTER",
+    "role": "Redux Toolkit 设置示例应用（当前直接 import L5 devtools 适配器，登记为 EX-006）"
+  },
+  "version": "0.1.0",
+  "type": "module"
+}

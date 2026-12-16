@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[package.metadata.cavetto]
+layer = "L1-primitives"
+owner_domain = "DOM-ECO"
+component = "CMP-CAVETTO-INSTALL"
+role = "可信本地安装策略、包校验与释放选择（不执行代码）"
+
 [features]
 default = ["foundation"]
 foundation = ["dep:serde", "dep:serde_json", "dep:tempfile"]
@@ -13,3 +19,6 @@ ring = "0.17"
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 tempfile = { version = "3", optional = true }
+
+[lints]
+workspace = true

@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L6-bench-composition"
+owner_domain = "DOM-PLT"
+component = "CMP-PLATFORM-WEB"
+role = "Web WASM 独立 Release 基准宿主入口"
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
@@ -19,3 +25,6 @@ cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 serde_json = "1"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Window", "Location"] }
+
+[lints]
+workspace = true

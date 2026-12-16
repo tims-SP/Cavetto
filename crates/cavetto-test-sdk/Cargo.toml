@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L5-devtools"
+owner_domain = "DOM-IFC"
+component = "CMP-CLI-MCP-SDK"
+role = "Rust 测试 SDK（/runtime/v1/rpc 与进程内控制）"
+
 [dependencies]
 cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }
@@ -19,3 +25,6 @@ cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 parking_lot = "0.12"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros", "net"] }
+
+[lints]
+workspace = true

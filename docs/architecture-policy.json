@@ -1,0 +1,322 @@
+{
+  "schema": "cavetto-arch-policy/0.1",
+  "direction_source": "AGENTS.md",
+  "global_entry": "docs/ARCHITECTURE_MAP.zh-CN.md",
+  "invariants": [
+    {
+      "id": "I1",
+      "title": "应用与 Core 仅依赖自有契约",
+      "summary": "应用和 Core 只能依赖 Host/Scene 契约、SDK 与 Capability，不得直接引入 JS 引擎（mozjs）或 UI 后端（gpui*）类型。",
+      "source": "AGENTS.md#项目方向"
+    },
+    {
+      "id": "I2",
+      "title": "第三方引擎只走官方公开 API；GPUI 补丁集是唯一受控例外",
+      "summary": "除 GPUI UI 后端这一获批例外外，严禁修改、fork 或维护第三方引擎，禁止依赖私有 API 与引入侵入式补丁。GPUI 例外仅限 L4 UI 后端适配器，基于固定上游 Zed GPUI v1.30.2 的受控下游补丁集，扩展须经显式架构评审并具备退出条件。",
+      "source": "AGENTS.md#项目方向"
+    },
+    {
+      "id": "I3",
+      "title": "宿主能力与应用行为分离",
+      "summary": "应用经 Capability Gateway 与动态权限获得平台能力；Core 负责协调与生命周期，不持有应用业务状态。",
+      "source": "AGENTS.md#项目方向"
+    },
+    {
+      "id": "I4",
+      "title": "单一 Dev Runtime 与开发/生产组装隔离",
+      "summary": "全仓只有一套 Dev Runtime 观察真实宿主；L5 开发工具与开发权限不得进入生产或基准组装。",
+      "source": "AGENTS.md#项目方向"
+    },
+    {
+      "id": "I5",
+      "title": "每项能力只保留单一现行实现",
+      "summary": "替换内部设计时清理过时路径与退役技术残留，只保留证据与存档，不维持双轨或推测性兼容。",
+      "source": "AGENTS.md#工程意图"
+    },
+    {
+      "id": "I6",
+      "title": "依赖单向且实现细节在组装入口接线",
+      "summary": "依赖只能从上层指向下层；具体引擎、UI 后端和平台适配只在组装入口接线，底层不得反向依赖应用或开发工具。",
+      "source": "AGENTS.md#工程意图"
+    },
+    {
+      "id": "I7",
+      "title": "单一活架构总览与有效契约对齐",
+      "summary": "只维护一份 ARCHITECTURE_MAP 作为全局入口，区分现行实现、已接受方向与研究提案，消除竞争叙事。",
+      "source": "AGENTS.md#工程意图"
+    }
+  ],
+  "layers": {
+    "L1-primitives": {
+      "order": 1,
+      "label": "L1 契约与原语",
+      "description": "平台无关的数据结构、协议解码、动画求解、证据存储与安装信任校验，无内部上层依赖。",
+      "allowed_internal_layers": [
+        "L1-primitives"
+      ],
+      "forbidden_external_deps": [
+        "gpui*",
+        "mozjs"
+      ]
+    },
+    "L2-services": {
+      "order": 2,
+      "label": "L2 宿主服务",
+      "description": "Capability Registry、动态权限引擎、网络网关与受控持久化 Provider。",
+      "allowed_internal_layers": [
+        "L1-primitives",
+        "L2-services"
+      ],
+      "forbidden_external_deps": [
+        "gpui*",
+        "mozjs"
+      ]
+    },
+    "L3-core": {
+      "order": 3,
+      "label": "L3 应用协调",
+      "description": "应用身份、生命周期、代次执行、资源租约、跨应用交换与三空间存储容器；不耦合引擎或 UI 后端。",
+      "allowed_internal_layers": [
+        "L1-primitives",
+        "L2-services",
+        "L3-core"
+      ],
+      "forbidden_external_deps": [
+        "gpui*",
+        "mozjs"
+      ]
+    },
+    "L4-adapter": {
+      "order": 4,
+      "label": "L4 引擎与 UI 后端适配器（可替换）",
+      "description": "实现 L1–L3 契约的可替换实现边界（SpiderMonkey VM、GPUI Host Renderer、Android Backend）。适配器彼此独立。",
+      "allowed_internal_layers": [
+        "L1-primitives",
+        "L2-services",
+        "L3-core"
+      ],
+      "forbidden_external_deps": []
+    },
+    "L5-devtools": {
+      "order": 5,
+      "label": "L5 开发工具与测试控制",
+      "description": "DevRuntimeCore、MCP、CLI、Test SDK 与框架开发期适配；仅允许进入开发组装，禁止进入生产或基准组装。",
+      "allowed_internal_layers": [
+        "L1-primitives",
+        "L2-services",
+        "L3-core",
+        "L5-devtools"
+      ],
+      "forbidden_external_deps": [
+        "gpui*",
+        "mozjs"
+      ]
+    },
+    "L6-prod-composition": {
+      "order": 6,
+      "label": "L6 生产组装入口",
+      "description": "生产宿主与多应用 Shell/Web 宿主组装根，负责接线 Core 与 L4 适配器；严禁引入 L5 开发工具。",
+      "allowed_internal_layers": [
+        "L1-primitives",
+        "L2-services",
+        "L3-core",
+        "L4-adapter",
+        "L6-prod-composition"
+      ],
+      "forbidden_external_deps": []
+    },
+    "L6-dev-composition": {
+      "order": 6,
+      "label": "L6 开发组装入口",
+      "description": "桌面、iOS、Android 开发宿主入口，接线 L4 适配器与 L5 开发工具。",
+      "allowed_internal_layers": [
+        "L1-primitives",
+        "L2-services",
+        "L3-core",
+        "L4-adapter",
+        "L5-devtools",
+        "L6-prod-composition",
+        "L6-dev-composition"
+      ],
+      "forbidden_external_deps": []
+    },
+    "L6-bench-composition": {
+      "order": 6,
+      "label": "L6 基准组装入口",
+      "description": "纯 Release 性能基准宿主，仅接线 L4 与 Core/Scene，严禁引入 L5 开发开销。",
+      "allowed_internal_layers": [
+        "L1-primitives",
+        "L2-services",
+        "L3-core",
+        "L4-adapter",
+        "L6-bench-composition"
+      ],
+      "forbidden_external_deps": []
+    },
+    "app": {
+      "order": 7,
+      "label": "App 应用层",
+      "description": "业务应用与 Shell 内容，仅通过 SDK 与 L1–L3 契约运行，不得直接依赖 L4/L5/L6 或后端/引擎 crate。",
+      "allowed_internal_layers": [
+        "L1-primitives",
+        "L2-services",
+        "L3-core"
+      ],
+      "forbidden_external_deps": [
+        "gpui*",
+        "mozjs"
+      ]
+    }
+  },
+  "known_violations": [
+    {
+      "id": "EX-001",
+      "from": "cavetto-desktop",
+      "kind": "external_normal",
+      "target": "gpui",
+      "invariant": "I1,I5",
+      "verdict": "violation",
+      "reason": "apps/desktop 直接使用 GPUI 编写原生视图，未通过 Scene/Host 契约解耦。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "id": "EX-002",
+      "from": "cavetto-desktop",
+      "kind": "external_normal",
+      "target": "gpui_platform",
+      "invariant": "I1,I5",
+      "verdict": "violation",
+      "reason": "apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "id": "EX-003",
+      "from": "cavetto-gpui-host-renderer",
+      "kind": "internal_normal",
+      "target": "cavetto-gpui-android-backend",
+      "invariant": "I6",
+      "verdict": "deviation",
+      "reason": "Android 平台后端应在 L6 组装入口接线，而非写死在共享 L4 渲染器中。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/65",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "id": "EX-004",
+      "from": "cavetto-gpui-host-renderer",
+      "kind": "internal_dev",
+      "target": "cavetto-foundation",
+      "invariant": "I6",
+      "verdict": "violation",
+      "reason": "Reading desk 入口 examples/core_desktop.rs 留在 L4 渲染器内，导致 L4 dev-deps 反向依赖上层 app。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/66",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "id": "EX-005",
+      "from": "cavetto-gpui-host-renderer",
+      "kind": "internal_dev",
+      "target": "cavetto-dev-runtime",
+      "invariant": "I4,I6",
+      "verdict": "violation",
+      "reason": "L4 渲染器 dev-dependencies 引入了 L5 开发运行时，应拆出至开发宿主或独立集成测试 crate。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/67",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "id": "EX-006",
+      "from": "@cavetto/app-settings-redux",
+      "kind": "internal_normal",
+      "target": "@cavetto/devtools-redux",
+      "invariant": "I6",
+      "verdict": "violation",
+      "reason": "apps/settings-redux（app）直接 import packages/cavetto-devtools-redux（L5-devtools）；生产应用不得依赖开发工具，需重新定位该示例或迁出 L5 适配器。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/68",
+      "expires_on": "2027-06-30"
+    }
+  ],
+  "gpui_exception": {
+    "id": "EX-GPUI-UPSTREAM",
+    "scope": "仅限 L4-adapter 的 UI 后端适配器",
+    "upstream": "Zed GPUI v1.30.2",
+    "maintenance": "Cavetto 维护的固定下游补丁集",
+    "manifest": "tools/upstream/gpui.toml",
+    "manifest_sha256": "a2315697eace98063204a886e8dc8167f8acf99e03b2654fb4ad41c8b5af5464",
+    "allowed_patch_scripts": [
+      "tools/patch_zed_android.py",
+      "tools/patch_zed_apple_present.py",
+      "tools/patch_zed_compositor.py",
+      "tools/patch_zed_macos.py",
+      "tools/patch_zed_segmenter.py"
+    ],
+    "patch_script_sha256": {
+      "tools/patch_zed_android.py": "04c6fcfc259747aed514fcdda933802aeb04f09b74b932473e0638a6d75becbc",
+      "tools/patch_zed_apple_present.py": "9c1690d7f9bef8b131a54db56ccdf7ea93a5410e674b83f465b6466ea08d5fd1",
+      "tools/patch_zed_compositor.py": "10e901fbe76e29aad021615a9ca84a6ca5be35843429d6523949eba6ebc70132",
+      "tools/patch_zed_macos.py": "d13335c6e1f86092c8a9e00ddec26b17ef7bf0adac612b84c49f2a745c6db9ab",
+      "tools/patch_zed_segmenter.py": "b85b7b2c96c9f8fb53ede4238d320e8f81b52633b919df2792652daa9e448b55"
+    },
+    "review_rule": "任何补丁脚本内容或脚本集合的变更都必须同步更新本记录与哈希，并经显式架构评审；CI 阻止静默变更。",
+    "exit_criteria": "当上游公开能力或替代 UI 后端覆盖合成层、2D 变换与滤镜后，评估缩减或退出该例外。"
+  },
+  "js_unit_dirs": [
+    "apps/foundation",
+    "apps/settings-redux",
+    "apps/settings-solid",
+    "apps/solid",
+    "apps/uikit-showcase",
+    "packages/cavetto-devtools-redux",
+    "packages/cavetto-test-sdk",
+    "packages/ui-kit",
+    "renderers",
+    "shared"
+  ],
+  "js_scan_exempt": [
+    {
+      "prefix": "tools/",
+      "reason": "构建、验证与代码生成工具脚本，不属于应用/库 JS 单元"
+    },
+    {
+      "prefix": "tests/",
+      "reason": "跨单元测试与契约夹具，由测试套件自身约束"
+    },
+    {
+      "prefix": "platforms/",
+      "reason": "Android/Web 平台胶水与宿主脚本"
+    },
+    {
+      "prefix": "benchmarks/",
+      "reason": "基准测量脚本与历史结果生成器"
+    },
+    {
+      "prefix": "crates/",
+      "reason": "嵌入 SpiderMonkey 的 JS 启动/调试脚本（非独立 JS 单元）"
+    },
+    {
+      "prefix": "stryker.config.mjs",
+      "reason": "变异测试工具配置"
+    }
+  ],
+  "js_public_entries": {
+    "@cavetto/shared-scene": [
+      "scene.js",
+      "workload.js"
+    ],
+    "@cavetto/renderer-solid": [
+      "solid.js"
+    ],
+    "@cavetto/ui-kit": [
+      "tokens.js",
+      "solid/index.js",
+      "solid/index.jsx",
+      "solid/motion.jsx"
+    ],
+    "@cavetto/devtools-redux": [
+      "index.js"
+    ],
+    "@cavetto/test-sdk": [
+      "index.mjs"
+    ]
+  }
+}

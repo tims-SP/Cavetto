@@ -1,5 +1,7 @@
 # Interactive Runner SSH Debug Guide (Tailscale + Native OpenSSH)
 
+> **Status:** Current operational guide; workflow source remains authoritative for exact inputs.
+
 This workflow lets you or another session attach live over SSH to clean GitHub Actions runners (`macos-15`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-latest`) using [`.github/workflows/ssh-debug.yml`](../.github/workflows/ssh-debug.yml).
 
 ---

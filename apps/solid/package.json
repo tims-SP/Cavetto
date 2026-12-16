@@ -1,0 +1,12 @@
+{
+  "name": "@cavetto/app-solid",
+  "private": true,
+  "cavetto": {
+    "layer": "app",
+    "owner_domain": "DOM-FRM",
+    "component": "CMP-SOLID-ADAPTER",
+    "role": "Solid 2 通用渲染器示例应用"
+  },
+  "version": "0.1.0",
+  "type": "module"
+}

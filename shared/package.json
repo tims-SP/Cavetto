@@ -1,0 +1,12 @@
+{
+  "name": "@cavetto/shared-scene",
+  "private": true,
+  "cavetto": {
+    "layer": "L3-core",
+    "owner_domain": "DOM-FRM",
+    "component": "CMP-SHARED-SCENE",
+    "role": "Scene 协议与工作负载分析的 JS 共享模块"
+  },
+  "version": "0.1.0",
+  "type": "module"
+}

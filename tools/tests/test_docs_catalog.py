@@ -151,6 +151,378 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "broken link target"):
                 docs_catalog.check_markdown_links(tmp_root, [bad_md])
 
+    def _copy_arch_fixture(self, tmp_root: Path) -> dict:
+        import shutil
+
+        for rel in ("Cargo.toml", "docs/architecture-policy.json", "docs/ARCHITECTURE_MAP.zh-CN.md", "tools/upstream/gpui.toml"):
+            dst = tmp_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / rel, dst)
+        for p in (REPO_ROOT / "tools").glob("patch_zed_*.py"):
+            dst = tmp_root / "tools" / p.name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst)
+        for pat in (
+            "crates/*/Cargo.toml", "apps/*/Cargo.toml",
+            "apps/*/package.json", "packages/*/package.json",
+            "renderers/package.json", "shared/package.json",
+        ):
+            for src in REPO_ROOT.glob(pat):
+                dst = tmp_root / src.relative_to(REPO_ROOT)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+        for root_name in ("apps", "packages", "renderers", "shared"):
+            for src in (REPO_ROOT / root_name).rglob("*"):
+                if src.is_file() and src.name != "package.json" and src.suffix in (
+                    ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"
+                ):
+                    dst = tmp_root / src.relative_to(REPO_ROOT)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
+        return self._load_repo_catalog()
+
+    def test_arch_policy_rejects_disallowed_layer_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-platform-core" / "Cargo.toml"
+            self._insert_dep(manifest, 'cavetto-core = { path = "../cavetto-core" }')
+            with self.assertRaisesRegex(ValueError, "architecture dependency violation"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_forbidden_external_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
+            self._insert_dep(manifest, 'gpui = "0.1"')
+            with self.assertRaisesRegex(ValueError, "architecture external dependency violation"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_missing_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-install" / "Cargo.toml"
+            text = manifest.read_text(encoding="utf-8").replace("[package.metadata.cavetto]", "[package.metadata.other]")
+            manifest.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"missing \[package\.metadata\.cavetto\]"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_stale_exception(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "apps" / "desktop" / "Cargo.toml"
+            lines = [
+                line for line in manifest.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("gpui ") and not line.startswith("gpui_platform ")
+            ]
+            manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "stale known_violations"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_unlisted_zed_patch_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            (tmp_root / "tools" / "patch_zed_extra.py").write_text("# forbidden\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "patch script set is frozen"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_modified_zed_patch_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            script = tmp_root / "tools" / "patch_zed_compositor.py"
+            script.write_text(script.read_text(encoding="utf-8") + "\n# expanded patch\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "content changed"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_stale_architecture_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            arch_map = tmp_root / "docs" / "ARCHITECTURE_MAP.zh-CN.md"
+            arch_map.write_text(
+                f"{docs_catalog.ARCH_BEGIN_MARKER}\n# stale\n{docs_catalog.ARCH_END_MARKER}\n",
+                encoding="utf-8",
+            )
+            arch = docs_catalog.validate_architecture_policy(tmp_root, cat)
+            expected = docs_catalog.replace_generated_arch_block(
+                arch_map.read_text(encoding="utf-8"),
+                docs_catalog.render_architecture_model_block(arch),
+            )
+            self.assertNotEqual(arch_map.read_text(encoding="utf-8"), expected)
+
+    # ------------------------------------------------------------------
+    # G01-G08 negative samples: each mechanical rule must reject a sample
+    # and point at the offending unit/file.
+    # ------------------------------------------------------------------
+
+    def _insert_dep(self, manifest: Path, line: str) -> None:
+        text = manifest.read_text(encoding="utf-8")
+        marker = "[dependencies]\n"
+        self.assertIn(marker, text)
+        manifest.write_text(text.replace(marker, marker + line + "\n", 1), encoding="utf-8")
+
+    def test_arch_policy_rejects_unscanned_cargo_manifest(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            stray = tmp_root / "platforms" / "stray" / "Cargo.toml"
+            # platforms/ is not exempt from Cargo manifest scanning
+            stray.parent.mkdir(parents=True, exist_ok=True)
+            stray.write_text('[package]\nname = "stray"\nversion = "0.1.0"\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"unscanned Cargo manifest\(s\): \['platforms/stray/Cargo.toml'\]"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_workspace_member_without_unit_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            root = tmp_root / "Cargo.toml"
+            text = root.read_text(encoding="utf-8")
+            root.write_text(text.replace('"crates/cavetto-core",', '"crates/cavetto-core",\n    "crates/cavetto-new-thing",', 1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "workspace member 'crates/cavetto-new-thing' is not covered"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_owner_domain_mismatch_with_catalog(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-install" / "Cargo.toml"
+            manifest.write_text(manifest.read_text(encoding="utf-8").replace('owner_domain = "DOM-ECO"', 'owner_domain = "DOM-FRM"', 1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "does not match catalog component CMP-CAVETTO-INSTALL owner_domain"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_component_not_covering_unit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-install" / "Cargo.toml"
+            manifest.write_text(manifest.read_text(encoding="utf-8").replace('component = "CMP-CAVETTO-INSTALL"', 'component = "CMP-CAVETTO-CORE"', 1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "source_paths does not include the manifest"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_resolves_renamed_dependency_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
+            self._insert_dep(manifest, 'badvm = { package = "cavetto-spidermonkey", path = "../cavetto-spidermonkey" }')
+            with self.assertRaisesRegex(ValueError, r"architecture dependency violation: cavetto-core \(L3-core\) -> cavetto-spidermonkey \(L4-adapter\) \[normal"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_checks_target_cfg_specific_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8")
+                + '\n[target.\'cfg(target_os = "android")\'.dependencies]\n'
+                + 'cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, r"android-aarch64/default.*cavetto-core/Cargo.toml"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_resolves_workspace_inherited_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            root = tmp_root / "Cargo.toml"
+            root.write_text(root.read_text(encoding="utf-8") + '\n[workspace.dependencies]\ngpui = "0.1"\n', encoding="utf-8")
+            manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
+            self._insert_dep(manifest, "gpui = { workspace = true }")
+            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation: cavetto-foundation .* -> gpui"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_workspace_dependency_without_root_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
+            self._insert_dep(manifest, "gpui = { workspace = true }")
+            with self.assertRaisesRegex(ValueError, "workspace=true but \\[workspace.dependencies\\] has no entry"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_optional_dependency_enabled_only_in_all_features(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
+            self._insert_dep(manifest, 'gpui = { path = "../../.zed-source/crates/gpui", optional = true }')
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8") + '\n[features]\nleak = ["dep:gpui"]\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, r"external dependency violation: cavetto-core .*?gpui \[normal \[linux-x86_64/all\]\]"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_build_dependency_layer_violation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8")
+                + '\n[build-dependencies]\ncavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> cavetto-gpui-host-renderer \(L4-adapter\) \[build"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_production_closure_reaching_devtools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            policy_path = tmp_root / "docs" / "architecture-policy.json"
+            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            policy["layers"]["L6-prod-composition"]["allowed_internal_layers"].append("L5-devtools")
+            policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
+            manifest = tmp_root / "crates" / "cavetto-foundation" / "Cargo.toml"
+            self._insert_dep(manifest, 'cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }')
+            with self.assertRaisesRegex(ValueError, r"production assembly closure violation: cavetto-foundation-host \(L6-prod-composition\) reaches L5 devtools cavetto-dev-runtime via cavetto-foundation-host -> cavetto-dev-runtime \[linux-x86_64\]"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_gpui_wildcard_external_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
+            self._insert_dep(manifest, 'gpui_wgpu = "0.1"')
+            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> gpui_wgpu \[normal"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_known_violation_without_tracking_issue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            policy_path = tmp_root / "docs" / "architecture-policy.json"
+            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            del policy["known_violations"][0]["tracking_issue"]
+            policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"missing required keys \['tracking_issue'\]"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_expired_known_violation(self):
+        import datetime
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            policy_path = tmp_root / "docs" / "architecture-policy.json"
+            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            policy["known_violations"][0]["expires_on"] = "2020-01-01"
+            policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"expired known_violation \(expires_on=2020-01-01\)"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat, today=datetime.date(2026, 12, 16))
+
+    def test_arch_policy_rejects_invalid_exception_invariant_and_duplicate_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            policy_path = tmp_root / "docs" / "architecture-policy.json"
+            for mutate, regex in (
+                (lambda p: p["known_violations"][0].__setitem__("invariant", "I99"), "invalid invariant refs"),
+                (lambda p: p["known_violations"][1].__setitem__("id", p["known_violations"][0]["id"]), "duplicate known_violations id"),
+            ):
+                policy = json.loads((REPO_ROOT / "docs" / "architecture-policy.json").read_text(encoding="utf-8"))
+                mutate(policy)
+                policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
+                with self.subTest(regex=regex), self.assertRaisesRegex(ValueError, regex):
+                    docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_modified_gpui_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "tools" / "upstream" / "gpui.toml"
+            manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "GPUI upstream manifest .* changed"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_undeclared_js_unit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            new_unit = tmp_root / "apps" / "newapp"
+            new_unit.mkdir(parents=True)
+            (new_unit / "package.json").write_text('{"name": "@cavetto/app-newapp"}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"JS/TS package.json present but not declared in js_unit_dirs: \['apps/newapp'\]"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_unscanned_js_source_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            stray = tmp_root / "scratch" / "loose.js"
+            stray.parent.mkdir(parents=True)
+            stray.write_text("export const x = 1;\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"unscanned JS/TS source file: scratch/loose\.js"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_js_public_entry_bypass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            target = tmp_root / "apps" / "solid" / "App.jsx"
+            target.write_text(target.read_text(encoding="utf-8") + '\nimport "../../packages/ui-kit/solid/base.jsx";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"JS public entry bypass: apps/solid/App\.jsx:\d+ imports 'solid/base\.jsx' inside packages/ui-kit"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_js_production_importing_devtools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            target = tmp_root / "apps" / "solid" / "App.jsx"
+            target.write_text(target.read_text(encoding="utf-8") + '\nimport "@cavetto/devtools-redux";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"architecture dependency violation \(JS\): @cavetto/app-solid \(app\) -> @cavetto/devtools-redux \(L5-devtools\).*production unit imports L5 dev-only tool"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_js_forbidden_external_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            target = tmp_root / "apps" / "solid" / "App.jsx"
+            target.write_text(target.read_text(encoding="utf-8") + '\nimport "gpui";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation \(JS\): @cavetto/app-solid \(app\) -> gpui"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_js_import_cycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            target = tmp_root / "shared" / "scene.js"
+            target.write_text(target.read_text(encoding="utf-8") + '\nimport "../renderers/solid.js";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"architecture dependency cycle detected: .*@cavetto/renderer-solid.*@cavetto/shared-scene"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_mermaid_check_rejects_html_tags_with_location(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            md = tmp_root / "docs" / "sample.md"
+            md.parent.mkdir(parents=True)
+            md.write_text("# t\n\n```mermaid\nflowchart TB\n  A[\"L1<br/>detail\"] --> B\n```\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"docs/sample\.md:5: Mermaid block contains HTML tag '<br/>'"):
+                docs_catalog.check_mermaid_blocks(tmp_root, [md])
+
+    def test_mermaid_check_rejects_html_labels_true(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            md = tmp_root / "docs" / "sample.md"
+            md.parent.mkdir(parents=True)
+            md.write_text("```mermaid\n%%{init: {\"flowchart\": {\"htmlLabels\": true}}}%%\nflowchart TB\n  A --> B\n```\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"docs/sample\.md:2: Mermaid block enables htmlLabels: true"):
+                docs_catalog.check_mermaid_blocks(tmp_root, [md])
+
+    def test_repo_mermaid_blocks_are_html_free(self):
+        files = docs_catalog.collect_repo_markdown_files(REPO_ROOT)
+        count = docs_catalog.check_mermaid_blocks(REPO_ROOT, files)
+        self.assertGreaterEqual(count, 4)
+
 
 if __name__ == "__main__":
     unittest.main()

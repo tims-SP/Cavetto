@@ -1,0 +1,7 @@
+# 架构治理文件：策略、归属、例外或校验器的改动必须经架构负责人评审，
+# 防止通过同一 PR 静默放宽规则（G06）。
+/docs/architecture-policy.json @tims-SP
+/docs/ARCHITECTURE_MAP.zh-CN.md @tims-SP
+/tools/docs_catalog.py @tims-SP
+/tools/architecture_check.py @tims-SP
+/.github/workflows/docs-catalog-check.yml @tims-SP

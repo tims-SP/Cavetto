@@ -1,0 +1,12 @@
+{
+  "name": "@cavetto/app-foundation",
+  "private": true,
+  "cavetto": {
+    "layer": "app",
+    "owner_domain": "DOM-ECO",
+    "component": "CMP-FOUNDATION-APPS",
+    "role": "内置 JSX 应用：Shell、阅读器、看板与文件管理"
+  },
+  "version": "0.1.0",
+  "type": "module"
+}

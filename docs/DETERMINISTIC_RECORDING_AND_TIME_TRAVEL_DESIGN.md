@@ -1,6 +1,8 @@
 # Deterministic Recording & Time-Travel Debugging
 
 > Implementation ordering is consolidated in [DEVTOOLS_IMPLEMENTATION_PLAN.md](DEVTOOLS_IMPLEMENTATION_PLAN.md). Local phase tables describe subsystem prerequisites and acceptance, not an independent active schedule. Current status belongs to the product catalog.
+>
+> **Engine note (2026-12-16):** active runtime recording/replay follows [SpiderMonkey](SPIDERMONKEY_RUNTIME_DESIGN.md); Hermes/HBC mentions below are historical records of the retired implementation.
 
 - **Status:** Accepted design; actual implementation and verification are tracked in the product catalog.
 - **Version:** 0.1
@@ -258,7 +260,7 @@ Watch supports three scopes:
 
 - Redux Store paths through the Redux adapter;
 - registered Debug Provider fields with declared watch/history support;
-- active Hermes locals through pause-scoped DebuggerAPI inspection.
+- active runtime locals through pause-scoped debugger inspection (SpiderMonkey `Debugger` API in the current implementation; Hermes `DebuggerAPI` is the historical equivalent).
 
 The Runtime may calculate a first-divergence report by comparing the original Recording's checkpoint hashes with a Replay Run's matching checkpoints. It reports the earliest comparable mismatch and its supporting evidence. It does not infer the cause from nearby timestamps; the Agent uses Trace and causal links to investigate the divergent boundary.
 

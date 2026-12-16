@@ -5,6 +5,13 @@ edition = "2021"
 publish = false
 
 # Keep the headless migration target buildable without a GPUI checkout or Hermes.
+
+[package.metadata.cavetto]
+layer = "L4-adapter"
+owner_domain = "DOM-FRM"
+component = "CMP-CAVETTO-SPIDERMONKEY"
+role = "SpiderMonkey JS 引擎适配器、Stencil 缓存与原生/WASI 执行"
+
 [features]
 devtools = []
 node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:cap-std","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
@@ -67,3 +74,15 @@ sha2 = "0.10"
 
 [target.'cfg(not(target_os = "wasi"))'.dev-dependencies]
 tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_must_use = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[lints]
+workspace = true

@@ -19,10 +19,10 @@ function parseArgs(argv: string[]) {
 
 interface SceneNode {
   type: string;
-  name?: string;
-  attrs?: Record<string, unknown>;
-  text?: string;
-  children?: SceneNode[];
+  name?: string | undefined;
+  attrs?: Record<string, unknown> | undefined;
+  text?: string | undefined;
+  children?: SceneNode[] | undefined;
 }
 
 function normalizeScene(node: SceneNode | null | undefined): SceneNode | null {
@@ -165,8 +165,10 @@ async function runReactiveBundle(bundlePath: string, fw: string) {
     matchedUs.push(stepUs);
     const emitted = batches.slice(beforeLen);
     assert.equal(emitted.length, 1, `${fw} step ${s} expected 1 batch`);
-    assert.equal(emitted[0].length, 3, `${fw} step ${s} expected 3 ops`);
-    const types = emitted[0].map((op) => op[0]).sort().join(",");
+    const firstBatch = emitted[0];
+    assert.ok(firstBatch, `${fw} step ${s} missing batch`);
+    assert.equal(firstBatch.length, 3, `${fw} step ${s} expected 3 ops`);
+    const types = firstBatch.map((op) => op[0]).sort().join(",");
     assert.equal(types, "attr,text,text", `${fw} step ${s} op types mismatch: ${types}`);
   }
 

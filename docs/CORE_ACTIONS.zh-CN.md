@@ -1,5 +1,7 @@
 # #48 本体跨平台验收与运行包
 
+> **Status:** 验证证据快照（修订范围限定）；现行功能与验收状态以 [产品目录](product/catalog.json) 和架构总览为准。
+
 本次以 [#48 的 C0–C6 计划](CAVETTO_CORE_IMPLEMENTATION_PLAN.md) 为主线，在 [独立分支](https://github.com/tims-SP/Cavetto/tree/codex/core-spidermonkey-48) 开发。先前的[PR 关系](CORE_VERIFICATION.zh-CN.md#pr-关系与实现范围)、[本地验证方法](CORE_VERIFICATION.zh-CN.md)和[移动系统测试方法](CORE_MOBILE_VERIFICATION.zh-CN.md)保留原始测试上下文。历史 PR 评审索引来自 #49。
 
 ## 主干更新后的开发版

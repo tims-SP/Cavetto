@@ -1,6 +1,6 @@
 # GPUI + Hermes Architecture Decision Record (ADR)
 
-> **2026-12-13 engine decision:** [SpiderMonkey Runtime Design](SPIDERMONKEY_RUNTIME_DESIGN.md) supersedes the Hermes *target-engine selection* only. SpiderMonkey is now the default development runtime ([PR #51](https://github.com/tims-SP/Cavetto/pull/51)); Hermes remains the retained distribution and comparison baseline until the [migration gates](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) pass. See [integration evidence](CORE_ACTIONS.zh-CN.md) for the scope of the six-target development checks. The recorded Hermes/JSI measurements below are historical to that implementation, not evidence for SpiderMonkey. Other architecture decisions remain unchanged.
+> **Engine decision (updated 2026-12-16):** [SpiderMonkey Runtime Design](SPIDERMONKEY_RUNTIME_DESIGN.md) supersedes the Hermes *target-engine selection*. SpiderMonkey is the current runtime: SM7 converged the active codebase, packaging and CI onto SpiderMonkey Native/WASI, and Hermes active paths are retired (see [docs/README.md](README.md) and [migration plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md)). The recorded Hermes/JSI measurements and wiring below are historical records of the retired implementation, not evidence for SpiderMonkey. Other architecture decisions remain unchanged unless superseded by the [architecture invariants](ARCHITECTURE_MAP.zh-CN.md).
 
 Status: **Accepted (Post-Convergence Baseline)**
 Date: 2026-12-02
