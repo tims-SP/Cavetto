@@ -9,16 +9,18 @@ use gpui::{
     prelude::*, px, size, uniform_list, AnyElement, App, Background, Bounds, BoxShadow,
     CompositorBlendMode, CompositorBlurAlgorithm, CompositorLayerSpec, ContentMask, Corners,
     DefiniteLength, Element, ElementId, FocusHandle, FontWeight, GlobalElementId, Image,
-    ImageFormat, ImageSource, InspectorElementId, LayoutId, Length, MouseButton, ObjectFit,
-    PathBuilder, Pixels, Position, Radians, Rgba, SharedString, SharedUri, TextAlign,
-    TextRenderingMode, TextRun, TransformationMatrix, Window,
+    ImageFormat, ImageSource, FillOptions, FillRule, InspectorElementId, LayoutId, Length, LineCap,
+    LineJoin, MouseButton, ObjectFit, PathBuilder, PathStyle, Pixels, Position, Radians, Rgba,
+    SharedString, SharedUri, StrokeOptions, TextAlign, TextRenderingMode, TextRun,
+    TransformationMatrix, Window,
 };
 use cavetto_motion::{MotionPropertyChannel, MotionValue, PathSegment};
 use cavetto_scene_mutation::contract::{
     parse_focus_props, parse_layout_and_visual, AlignProp, BlendModeProp, BlurAlgorithmProp,
     BoxShadowSpec, DirectionProp, HostEvent, JustifyProp, LengthValue, LinearGradientSpec,
     LinearGradientStopSpec, NodeCategory, OverflowProp, OverlayIntent, OverlaySpec, PaintCommand,
-    PathOp, PositionProp, RgbaColor, TextRenderingModeProp, Transform2DSpec, VisualProps,
+    PathFillRule, PathOp, PositionProp, RgbaColor, StrokeLineCap, StrokeLineJoin,
+    TextRenderingModeProp, Transform2DSpec, VisualProps,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use serde_json::Value;
@@ -1582,6 +1584,35 @@ fn apply_motion_path_to_commands(commands: &mut [PaintCommand], segments: &[Path
     }
 }
 
+fn stroke_options_from_contract(
+    stroke_width: Option<f32>,
+    line_cap: Option<StrokeLineCap>,
+    line_join: Option<StrokeLineJoin>,
+    miter_limit: Option<f32>,
+) -> StrokeOptions {
+    StrokeOptions {
+        line_width: stroke_width.unwrap_or(2.0).max(0.5),
+        line_cap: match line_cap.unwrap_or(StrokeLineCap::Butt) {
+            StrokeLineCap::Butt => LineCap::Butt,
+            StrokeLineCap::Round => LineCap::Round,
+            StrokeLineCap::Square => LineCap::Square,
+        },
+        line_join: match line_join.unwrap_or(StrokeLineJoin::Miter) {
+            StrokeLineJoin::Miter => LineJoin::Miter,
+            StrokeLineJoin::Round => LineJoin::Round,
+            StrokeLineJoin::Bevel => LineJoin::Bevel,
+        },
+        miter_limit: miter_limit.unwrap_or(4.0).max(1.0),
+    }
+}
+
+fn fill_rule_from_contract(rule: Option<PathFillRule>) -> FillRule {
+    match rule.unwrap_or(PathFillRule::NonZero) {
+        PathFillRule::NonZero => FillRule::NonZero,
+        PathFillRule::EvenOdd => FillRule::EvenOdd,
+    }
+}
+
 fn render_custom_paint(
     node: &SceneNode,
     layout: &cavetto_scene_mutation::contract::LayoutProps,
@@ -1659,12 +1690,40 @@ fn render_custom_paint(
                             );
                         }
                     }
-                    PaintCommand::Path { ops, fill: is_fill, stroke_width, color } => {
+                    PaintCommand::Path {
+                        ops,
+                        fill: is_fill,
+                        stroke_width,
+                        color,
+                        line_cap,
+                        line_join,
+                        miter_limit,
+                        dash,
+                        fill_rule,
+                    } => {
                         if !ops.is_empty() {
                             let mut pb = if is_fill {
-                                PathBuilder::fill()
+                                PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+                                    fill_rule: fill_rule_from_contract(fill_rule),
+                                }))
                             } else {
-                                PathBuilder::stroke(px(stroke_width.unwrap_or(2.0).max(0.5)))
+                                let options = stroke_options_from_contract(
+                                    stroke_width,
+                                    line_cap,
+                                    line_join,
+                                    miter_limit,
+                                );
+                                let mut pb = PathBuilder::stroke(px(options.line_width))
+                                    .with_style(PathStyle::Stroke(options));
+                                let dash_px: Vec<_> = dash
+                                    .iter()
+                                    .filter(|value| value.is_finite())
+                                    .map(|value| px(value.abs().max(0.01)))
+                                    .collect();
+                                if !dash_px.is_empty() {
+                                    pb = pb.dash_array(&dash_px);
+                                }
+                                pb
                             };
                             for op in ops {
                                 match op {
@@ -1678,6 +1737,13 @@ fn render_custom_paint(
                                         pb.curve_to(
                                             point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
                                             point(bounds.origin.x + px(ctrl_x), bounds.origin.y + px(ctrl_y)),
+                                        );
+                                    }
+                                    PathOp::CubicTo { x, y, cp1x, cp1y, cp2x, cp2y } => {
+                                        pb.cubic_bezier_to(
+                                            point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                                            point(bounds.origin.x + px(cp1x), bounds.origin.y + px(cp1y)),
+                                            point(bounds.origin.x + px(cp2x), bounds.origin.y + px(cp2y)),
                                         );
                                     }
                                     PathOp::Close => pb.close(),
@@ -2074,6 +2140,31 @@ mod tests {
 
         let none = VisualProps::default();
         assert!(visual_corner_radii_refinement(&none).is_none());
+    }
+
+    #[test]
+    fn custom_paint_path_options_map_all_contract_variants() {
+        let custom = stroke_options_from_contract(
+            Some(3.25),
+            Some(StrokeLineCap::Round),
+            Some(StrokeLineJoin::Bevel),
+            Some(8.0),
+        );
+        assert_eq!(custom.line_width, 3.25);
+        assert_eq!(custom.line_cap, LineCap::Round);
+        assert_eq!(custom.line_join, LineJoin::Bevel);
+        assert_eq!(custom.miter_limit, 8.0);
+
+        let defaults = stroke_options_from_contract(Some(0.1), None, None, Some(0.2));
+        assert_eq!(defaults.line_width, 0.5);
+        assert_eq!(defaults.line_cap, LineCap::Butt);
+        assert_eq!(defaults.line_join, LineJoin::Miter);
+        assert_eq!(defaults.miter_limit, 1.0);
+
+        assert_eq!(stroke_options_from_contract(None, Some(StrokeLineCap::Square), Some(StrokeLineJoin::Round), None).line_cap, LineCap::Square);
+        assert_eq!(stroke_options_from_contract(None, None, Some(StrokeLineJoin::Round), None).line_join, LineJoin::Round);
+        assert_eq!(fill_rule_from_contract(None), FillRule::NonZero);
+        assert_eq!(fill_rule_from_contract(Some(PathFillRule::EvenOdd)), FillRule::EvenOdd);
     }
 
     #[test]

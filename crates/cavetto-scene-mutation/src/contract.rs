@@ -583,6 +583,7 @@ pub enum PathOp {
     MoveTo { x: f32, y: f32 },
     LineTo { x: f32, y: f32 },
     CurveTo { x: f32, y: f32, cx: f32, cy: f32 },
+    CubicTo { x: f32, y: f32, cp1x: f32, cp1y: f32, cp2x: f32, cp2y: f32 },
     Close,
 }
 
@@ -620,7 +621,41 @@ pub enum PaintCommand {
         #[serde(default)]
         stroke_width: Option<f32>,
         color: RgbaColor,
+        #[serde(default)]
+        line_cap: Option<StrokeLineCap>,
+        #[serde(default)]
+        line_join: Option<StrokeLineJoin>,
+        #[serde(default)]
+        miter_limit: Option<f32>,
+        #[serde(default)]
+        dash: Vec<f32>,
+        #[serde(default)]
+        fill_rule: Option<PathFillRule>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrokeLineCap {
+    Butt,
+    Round,
+    Square,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrokeLineJoin {
+    Miter,
+    Round,
+    Bevel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PathFillRule {
+    #[serde(rename = "nonzero", alias = "non_zero")]
+    NonZero,
+    #[serde(rename = "evenodd", alias = "even_odd")]
+    EvenOdd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
