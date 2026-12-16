@@ -6,6 +6,7 @@ use cavetto_evidence_store::visual::{
     VisualProfile,
 };
 use cavetto_gpui_host_renderer::{render_scene_tree, EventDispatcherFn, HostStateTable};
+use cavetto_scene_mutation::contract::TextRenderingModeProp;
 use cavetto_scene_mutation::Scene;
 use gpui::{px, size, AppContext, Context, HeadlessAppContext, IntoElement, Render, Window};
 use gpui_wgpu::{CosmicTextSystem, WgpuHeadlessRenderer};
@@ -43,24 +44,35 @@ fn render_offscreen(
     height: u32,
     scale_factor: f32,
 ) -> anyhow::Result<RgbaImage> {
+    Ok(render_offscreen_with_state(scene, width, height, scale_factor)?.0)
+}
+
+fn render_offscreen_with_state(
+    scene: &Scene,
+    width: u32,
+    height: u32,
+    scale_factor: f32,
+) -> anyhow::Result<(RgbaImage, Rc<RefCell<HostStateTable>>)> {
     let text_system = Arc::new(CosmicTextSystem::new("fallback"));
     let mut app_cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         Ok(Some(Box::new(WgpuHeadlessRenderer::new()?)))
     });
     let sc = scene.clone();
     let hs = Rc::new(RefCell::new(HostStateTable::new()));
+    let hs_view = hs.clone();
     let disp: EventDispatcherFn = Rc::new(|_| {});
 
     let handle = app_cx.open_window(size(px(width as f32), px(height as f32)), move |_, cx| {
         cx.new(|_| GoldenView {
             scene: sc,
-            host_state: hs,
+            host_state: hs_view,
             dispatcher: disp,
         })
     })?;
     app_cx.simulate_window_scale_factor_change(handle.into(), scale_factor);
     app_cx.run_until_parked();
-    app_cx.capture_screenshot(handle.into())
+    let img = app_cx.capture_screenshot(handle.into())?;
+    Ok((img, hs))
 }
 
 fn build_scene(ops: serde_json::Value) -> anyhow::Result<Scene> {
@@ -205,6 +217,25 @@ fn assert_px_near(img: &RgbaImage, x: u32, y: u32, expected: [u8; 4], tol: u8, l
             "{label} at ({x},{y}) channel {i}: expected {expected:?}, got {p:?}"
         );
     }
+}
+
+fn count_pixels_in(
+    img: &RgbaImage,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    predicate: impl Fn([u8; 4]) -> bool,
+) -> usize {
+    let mut count = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if predicate(img.get_pixel(x, y).0) {
+                count += 1;
+            }
+        }
+    }
+    count
 }
 
 fn golden_dir() -> PathBuf {
@@ -454,5 +485,114 @@ fn golden_button_dialog_and_negative_defects() -> anyhow::Result<()> {
     let err = verify_visual_profile(card_entry.profile.as_ref().unwrap(), &bad_profile).unwrap_err();
     assert!(err.starts_with("PROFILE_MISMATCH:"), "expected PROFILE_MISMATCH, got: {err}");
 
+    Ok(())
+}
+
+#[test]
+fn custom_paint_text_renders_ink_pixels() -> anyhow::Result<()> {
+    let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let scene = build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 240],
+        ["attr", 2, "height", 80],
+        ["attr", 2, "background", "#101010"],
+        ["create", 3, "element", "custom_paint", ""],
+        ["attr", 3, "width", 240],
+        ["attr", 3, "height", 80],
+        ["attr", 3, "paintCommands", [
+            {"kind": "text", "x": 16.0, "y": 24.0, "text": "Golden Text", "size": 20.0,
+             "color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}
+        ]],
+        ["insert", 2, 3, null],
+        ["insert", 1, 2, null]
+    ]))?;
+    let img = render_offscreen(&scene, 240, 80, 1.0)?;
+    let ink = count_pixels_in(&img, 16, 18, 180, 58, |p| p[0] > 170 && p[1] > 170 && p[2] > 170);
+    assert!(ink >= 12, "expected white custom-paint text ink pixels, got {ink}");
+    assert_px_near(&img, 220, 60, [16, 16, 16, 255], 3, "custom paint text background");
+    Ok(())
+}
+
+#[test]
+fn linear_gradient_renders_distinct_endpoint_colors() -> anyhow::Result<()> {
+    let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let scene = build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 200],
+        ["attr", 2, "height", 200],
+        ["attr", 2, "gradient", {"angle": 180.0, "colors": ["#ff0000", "#0000ff"]}],
+        ["insert", 1, 2, null]
+    ]))?;
+    let img = render_offscreen(&scene, 200, 200, 1.0)?;
+    let top = img.get_pixel(100, 8).0;
+    let bottom = img.get_pixel(100, 192).0;
+    assert!(
+        top[0].abs_diff(bottom[0]) > 40 || top[2].abs_diff(bottom[2]) > 40,
+        "gradient endpoints did not differ: top={top:?} bottom={bottom:?}"
+    );
+    let top_red = top[0] > 140 && top[2] < 110;
+    let bottom_red = bottom[0] > 140 && bottom[2] < 110;
+    let top_blue = top[2] > 140 && top[0] < 110;
+    let bottom_blue = bottom[2] > 140 && bottom[0] < 110;
+    assert!(
+        (top_red && bottom_blue) || (top_blue && bottom_red),
+        "expected red/blue gradient endpoints, top={top:?} bottom={bottom:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn box_shadow_renders_outside_card_shadow() -> anyhow::Result<()> {
+    let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let scene = build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 240],
+        ["attr", 2, "height", 120],
+        ["attr", 2, "background", "#eeeeee"],
+        ["attr", 2, "flexDirection", "column"],
+        ["attr", 2, "alignItems", "center"],
+        ["create", 3, "element", "view", ""],
+        ["attr", 3, "width", 160],
+        ["attr", 3, "height", 60],
+        ["attr", 3, "background", "#ffffff"],
+        ["attr", 3, "boxShadow", {"color": "rgba(0,0,0,0.55)", "offsetY": 8.0, "blurRadius": 14.0}],
+        ["insert", 2, 3, null],
+        ["insert", 1, 2, null]
+    ]))?;
+    let img = render_offscreen(&scene, 240, 120, 1.0)?;
+    let shadow = count_pixels_in(&img, 50, 70, 190, 94, |p| p[0] < 190 && p[1] < 190 && p[2] < 190);
+    assert!(shadow >= 5, "expected shadow pixels below the card, got {shadow}");
+    assert_px_near(&img, 120, 30, [255, 255, 255, 255], 8, "card interior stays white");
+    Ok(())
+}
+
+#[test]
+fn root_text_rendering_mode_propagates_and_renders_ink() -> anyhow::Result<()> {
+    let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let scene = build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 200],
+        ["attr", 2, "height", 60],
+        ["attr", 2, "background", "#101010"],
+        ["attr", 2, "textRenderingMode", "grayscale"],
+        ["create", 3, "element", "text", ""],
+        ["create", 4, "text", "", "Mode"],
+        ["attr", 3, "color", "#ffffff"],
+        ["attr", 3, "fontSize", 16],
+        ["insert", 3, 4, null],
+        ["insert", 2, 3, null],
+        ["insert", 1, 2, null]
+    ]))?;
+    let (img, host_state) = render_offscreen_with_state(&scene, 200, 60, 1.0)?;
+    assert_eq!(
+        host_state.borrow().last_text_rendering_mode,
+        Some(TextRenderingModeProp::Grayscale)
+    );
+    let ink = count_pixels_in(&img, 10, 12, 160, 46, |p| p[0] > 170 && p[1] > 170 && p[2] > 170);
+    assert!(ink >= 8, "expected grayscale text ink pixels, got {ink}");
     Ok(())
 }
