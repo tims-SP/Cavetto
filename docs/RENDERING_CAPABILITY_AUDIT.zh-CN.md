@@ -1,0 +1,150 @@
+# Cavetto Rendering Capability Audit (P0.1)
+
+- **Status:** Audit complete for the pinned GPUI baseline and current Host mapping; follow-up tasks are separated from existing implementation.
+- **Owning domain:** `DOM-SCN` — Scene & Rendering
+- **Task:** [#61 Rendering / GPUI P0.1](https://github.com/tims-SP/Cavetto/issues/61)
+- **Baseline:** `.zed-source` pinned to Zed GPUI `v1.30.2`, commit `610ea4b8de1c6e887f03563f067278002f41256e`
+- **Related:** [RENDERING_CAPABILITY_ROADMAP.md](RENDERING_CAPABILITY_ROADMAP.md), [UI_BACKEND_ARCHITECTURE.md](UI_BACKEND_ARCHITECTURE.md), [GPUI_UPSTREAM_INTEGRATION_PLAN.md](GPUI_UPSTREAM_INTEGRATION_PLAN.md)
+
+## 1. Scope and method
+
+This audit checks the actual pinned GPUI source and Cavetto's current Scene/Host contract rather than assuming a capability is missing because it has no CSS name. It covers the P0.1 categories:
+
+- gradients
+- shadows
+- paths and custom paint
+- clipping
+- transforms
+- offscreen render targets
+- texture sampling
+- shaders / materials
+- text rasterization controls (supporting P0.5)
+
+Classifications used in the matrix:
+
+| Label | Meaning |
+|---|---|
+| `reuse` | Pinned GPUI already provides a usable primitive; Cavetto can call it directly. |
+| `Host mapping` | GPUI provides the primitive and Cavetto's Scene/Host contract currently exposes or maps it. |
+| `minimal GPUI extension` | GPUI has an internal implementation or adjacent primitive, but a bounded extension is needed for general use. |
+| `unsupported` | No faithful implementation exists in the pinned baseline; report a diagnostic instead of silently approximating. |
+
+Renderer files inspected:
+
+- `crates/gpui/src/window.rs`, `scene.rs`, `style.rs`, `color.rs`, `path_builder.rs`, `platform.rs`
+- `crates/gpui_wgpu/src/wgpu_renderer.rs`, `shaders.wgsl`, `shaders_storage.wgsl`, `shaders_webgl.wgsl`
+- `crates/gpui_apple/src/metal_renderer.rs` (macOS / iOS Metal)
+- `crates/gpui_windows/src/directx_renderer.rs`, `shaders.hlsl` (Windows DirectX 11)
+- `crates/gpui_web/src/` (WebGPU / WebGL2 via `gpui_wgpu`)
+
+Cavetto files inspected:
+
+- `crates/cavetto-scene-mutation/src/contract.rs` — typed `VisualProps`, `PaintCommand`, diagnostics
+- `crates/cavetto-gpui-host-renderer/src/renderer.rs` — GPUI element/primitive mapping
+- `crates/cavetto-gpui-host-renderer/src/host_state.rs` — host capability and text-mode state
+- `crates/cavetto-motion/src/value.rs` — `RendererCapabilities` and motion channels
+- `crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs`, `visual_golden.rs`, `clip_hit.rs`, `motion_resync.rs`
+- `crates/cavetto-scene-mutation/src/lib.rs` — contract parsing/diagnostics tests
+
+## 2. Backend availability matrix
+
+Cavetto's pinned GPUI baseline contains the G2–G5 compositor patches; the platform capability declarations in `crates/cavetto-motion/src/value.rs` are authoritative for the active compile target.
+
+| Capability | WGPU (Linux, Android, Web) | Metal (macOS, iOS) | DirectX 11 (Windows) |
+|---|---|---|---|
+| Solid/linear-gradient quad | Yes (`fs_quad` / `shaders.wgsl`, `shaders.hlsl`, Metal quad pipeline) | Yes | Yes |
+| Path fill/stroke | Yes (`vs_path_tile` / `fs_path_tile`) | Yes | Yes |
+| Drop/inset shadow | Yes (`shadows` pipeline) | Yes (`shadows_pipeline_state`) | Yes (`shadow_pipeline`) |
+| Rectangular / rounded clipping | Yes (`ContentMask`, corner radii) | Yes | Yes |
+| 2D transforms + hitbox sync | Yes (`TransformationMatrix`, `with_element_transform`) | Yes | Yes |
+| Isolated compositor layer / group opacity | Yes (`CompositorLayer`) | Yes | Yes |
+| Content blur (Gaussian / Dual Kawase) | Yes | Yes | Yes |
+| Backdrop blur + tint | Yes, non-feedback capture | Yes | Yes |
+| Blend modes `Normal`/`Multiply`/`Screen` | Yes | Yes | Yes |
+| Public custom render-target handle | No; internal pool only | No; internal pool only | No; internal pool only |
+| Arbitrary custom shader/material | No | No | No |
+
+The matrix is also exercised by `crates/cavetto-motion/src/lib.rs::compositor_transform2d_and_blur_capabilities_and_tracks`; GPU behavior is covered by `crates/cavetto-gpui-host-renderer/tests/compositor_gpu.rs`, including `g2_*` (group opacity / blend isolation), `g3_*` (transform/raster/hit testing), `g4_*` (content blur), `g5_*` (backdrop blur), and `metal_g2_g5_compositor_and_blur_parity` / `dx11_g2_g5_compositor_and_blur_parity`.
+
+## 3. Required P0.1 capability matrix
+
+| Category | Pinned GPUI API / source evidence | Current Cavetto Host use | Classification | Limitations / gap | Proof |
+|---|---|---|---|---|---|
+| Linear gradient | `gpui::linear_gradient` + `BackgroundTag::LinearGradient` (`crates/gpui/src/color.rs`); two `LinearColorStop`s; shaders decode tag `1u` (`shaders.wgsl`, `shaders.hlsl`) | `VisualProps.gradient` (`LinearGradientSpec`); parsed from `gradient` / `linearGradient`; mapped in `renderer.rs::to_gpui_gradient` into `StyleRefinement.background`; motion channel `LinearGradient` maps first/last stops | `Host mapping` | Only two stops and linear angle; no multi-stop or radial form. This matches pinned GPUI's `Background` layout, so multi-stop support is a bounded GPUI extension if needed later. | Contract parse test: `rendering_p0_gradient_shadow_path_spring_and_focus_props_parse_cleanly`; compile path in `cavetto-gpui-host-renderer`; **no dedicated headless gradient pixel golden yet** (follow-up test) |
+| Radial gradient | No radial structure in `Background` / `BackgroundTag`; only `Solid`, `LinearGradient`, `PatternSlash`, `Checkerboard` | `radialGradient` is rejected with `DiagnosticCode::UnsupportedProperty` and explanation "unsupported in pinned GPUI v1.30.2" | `unsupported` | Core gap if radial gradients become required; must not silently render as a solid fill. | Contract diagnostic test asserted in `rendering_p0_gradient_shadow_path_spring_and_focus_props_parse_cleanly` |
+| Box shadow | `gpui::BoxShadow` (`style.rs`): color, offset, `blur_radius`, `spread_radius`, `inset`; `Window::paint_drop_shadows` / `paint_inset_shadows` (`window.rs`); backend shadow pipelines in WGPU/DX11/Metal | `VisualProps.box_shadow: Vec<BoxShadowSpec>` parsed from `boxShadow` / `shadow`; mapped via `to_gpui_shadows` into GPUI `box_shadow`; motion channel `BoxShadow` updates a single shadow | `Host mapping` | Multiple shadows preserve input order. Shadow blur is element SDF blur, separate from content blur and backdrop blur (see below). | Contract parse test covers one shadow; backend pipelines compile; **no dedicated shadow pixel golden yet** |
+| Element texture/content blur | `CompositorLayer.content_blur_radius` + `content_blur_algorithm`; `CompositorBlurAlgorithm::{Auto, GaussianSeparable, DualKawase}` | `VisualProps.content_blur` / `blur_algorithm`; `MeasuredControl` builds `CompositorLayerSpec`; `renderer.rs` maps `Gaussian`/`DualKawase`; host-side override in `HostState` | `Host mapping` | Requires compositor layer support; only selected when `needs_compositor` is true. | `g4_content_blur_gaussian_vs_dual_kawase_and_crisp_sibling`, `g4_auto_blur_selection_and_devtools_override` |
+| Backdrop blur | `CompositorLayer.backdrop_blur_radius` + `backdrop_tint`; non-feedback capture in WGPU/DX11/Metal compositor | `VisualProps.backdrop_blur` / `backdrop_tint`; same `CompositorLayerSpec` path | `Host mapping` | Distinct from element shadow blur; backdrop captures underlying target and prevents feedback. | `g5_backdrop_blur_softens_underlying_boundary_without_feedback`, `g5_backdrop_blur_scroll_offset_updates_output` |
+| Paths | `gpui::PathBuilder` / `Path` (`path_builder.rs`) over `lyon_path`; `PathStyle::{Fill, Stroke}` with `StrokeOptions::{line_width, line_cap, line_join, miter_limit}`, fill rule, dash array; `Window::paint_path` | `PaintCommand::Path { ops, fill, stroke_width, color }` with `PathOp::{MoveTo, LineTo, CurveTo, Close}`; `render_custom_paint` builds fill or stroke `PathBuilder` and calls `paint_path` | `Host mapping` | Contract exposes width/fill only, not caps/joins/miter/dash/fill-rule or separate fill+stroke in one command. Path clipping is not exposed (see clipping row). | Contract parse test exercises stroked cubic path; `canvas` paint path compiles in renderer; **no dedicated line/text/path pixel golden yet** |
+| Clipping (rect / rounded) | `Style::overflow` / `overflow_mask`, `ContentMask`, `Window::with_content_mask`; rounded corner radii on quads and compositor layers | `LayoutProps.clip` / `overflow`; `MeasuredControl.clip_to_bounds`; normal GPUI clipping for `overflow_hidden`; rounded compositor corner clip | `Host mapping` | Rectangular/rounded clipping only. No arbitrary path clip or alpha mask. | `clip_hit.rs` covers clipping and transformed hit boxes; `g2_*` covers rounded isolated layer clipping indirectly |
+| Clipping (path / alpha mask) | No path clip primitive in `ContentMask`; `Path` is painted, not used as a mask; no generic layer mask API | Not exposed | `unsupported` | Requires a new GPUI mask pass/extension; tracked as P1.9, not a Host parse-only task. | Source audit: `ContentMask` is a rounded rectangle; no mask shader/API |
+| 2D transforms | `TransformationMatrix`, `Window::with_element_transform`, `element_transform`, `HitboxClip`; `CompositorLayerSpec.transform`; `scene.rs` sprite transforms | `VisualProps.transform_2d` parsed with translate/rotate/scale/skew/origin; `compute_gpui_transform`; `MeasuredControl` applies it to prepaint hitbox path and compositor layer; motion channel `Transform2D` updates it | `Host mapping` | Single-node 2D only. 3D transforms return an explicit unsupported diagnostic. Subtree transform/hit-test behavior is limited to what the compositor layer and element transform stack provide; P1.8 remains the place for generalized subtree semantics. | `g3_2d_transform_gpu_raster_and_real_gpui_window_hit_test`, `g3_motion_transform_interruption_and_pointer_drag_in_gpui_window`, `clip_hit.rs` |
+| Custom paint (rect / line / text / path) | `canvas` element, `Window::paint_quad`, `paint_path`, `TextSystem::shape_line` + `ShapedLine::paint` | `NodeCategory::CustomPaint`; `PaintCommand::{Rect, Line, Text, Path}`; `render_custom_paint` maps all four; `paintCommands` parsed from scene attrs | `Host mapping` | Bounded to declared command set and `PathOp`; no SVG/CSS path parser, no arbitrary font fallback control, no stroke caps/dashes yet. | Contract parse test covers `Path`; renderer code compiles; **pixel golden for all four commands is a follow-up test gap** |
+| Offscreen render targets | Internal compositor target pool in WGPU/DX11/Metal (`CompositorLayer`, target reuse/eviction telemetry in `CompositorTelemetry`); `PlatformHeadlessRenderer::{render_scene_to_image, render_scene}` under test/headless features | `MeasuredControl` invokes `paint_compositor_layer` for group opacity/transform/blur/backdrop/blend; `RendererCapabilities.supports_compositor_layers` gates it | `minimal GPUI extension` | Internal pooled targets exist but no public Scene/Host contract for an application-visible reusable `RenderTarget` handle, explicit size/scale/pixel-format lifecycle. Host mapping already covers compositor layers needed by P0. | `g2_group_opacity_porter_duff_isolation_and_pool_reuse`; `CompositorTelemetry` fields include reused/evicted targets and pool bytes |
+| Group opacity / layer isolation / blend | `CompositorLayer.opacity`, `blend_mode: CompositorBlendMode::{Normal, Multiply, Screen}`, `content_mask`, corner radii; backend compositor pipelines | `VisualProps.group_opacity`, `blend_mode`; mapped in `renderer.rs`; distinct from per-node `opacity` which remains normal element opacity | `Host mapping` | Supported blend set has only three modes; other blend modes (e.g. overlay/color-dodge) are rejected by parser diagnostics. | `g2_group_opacity_porter_duff_isolation_and_pool_reuse`, `g2_dual_source_multiply_and_screen_blending` |
+| Texture sampling | Atlas-backed images (`Image` / `img`, `AtlasTextureKind`), `paint_image`, `paint_surface`, `img` object-fit; compositor backdrop sampling is internal only | Scene `img` element + base64/data-uri decode; `objectFit`; backdrop blur path uses internal capture | `minimal GPUI extension` | No general node-to-texture sampling API, no custom sampler/UV material, no explicit capture-region contract. Image rendering itself is reusable. | Renderer image path compiles; compositor backdrop tests verify internal non-feedback capture; **no public sampling tests** |
+| Shaders / materials | Fixed shader pipelines: WGPU `shaders.wgsl`/`shaders_webgl.wgsl` (quad, shadow, path tile, underline, mono/poly sprite, surface, compositor), DX11 `shaders.hlsl`, Metal `metal_renderer.rs` pipelines. No public custom material/shader registration API | None exposed; Host maps to fixed primitives only | `unsupported` (for arbitrary custom shaders); built-ins are `reuse` | A bounded built-in material contract over existing compositor passes is P1.5; arbitrary user shader code is explicitly out of scope. | Source audit; shader entry points listed in `shaders.wgsl` (`vs_shadow`, `vs_path_tile`, `vs_compositor`, etc.) and Metal/DX11 pipeline builders |
+| Text rendering mode | `TextRenderingMode::{PlatformDefault, Subpixel, Grayscale}` and `App::set_text_rendering_mode` (`platform.rs`, `app.rs`) | `VisualProps.text_rendering_mode` parsed from `textRenderingMode`; root node value applied via `cx.set_text_rendering_mode` in `render_scene_tree`, cached in `HostState.last_text_rendering_mode` | `Host mapping` | Application/root-level configuration only, matching GPUI; not per-node rasterization. Platform availability/subpixel conflicts remain documented constraints; no host test yet verifying the setter reaches the real window. | Contract parse test asserts `Grayscale`; renderer source shows root application; **host integration test is a follow-up gap** |
+
+## 4. P0.6: Transform and animation execution audit
+
+Cavetto's motion path is: Scene mutation/motion command → `MotionDomain` track → `HostState::resolved_node_channels` → `render_scene_tree` property override → GPUI element/style or `CompositorLayerSpec`.
+
+### 4.1 Transform and visual property execution
+
+| Motion channel | Host execution | Status |
+|---|---|---|
+| `Transform2D` | Overrides `VisualProps.transform_2d`; applied to element hitbox path and `CompositorLayerSpec.transform` | Executed; tested by `g3_*` and `clip_hit.rs` |
+| `Opacity` | Overrides `VisualProps.opacity` (element opacity) | Executed |
+| `Background` / `Color` / `BorderColor` | Overrides solid visual props | Executed |
+| `LinearGradient` | Overrides first/last gradient stops | Executed for two-stop linear gradient only |
+| `BoxShadow` | Overrides a single shadow | Executed for single shadow |
+| `Width` / `Height` / `Left` / `Top` / `Rect` / `Size` / `Point` / `Padding` / `Gap` | Overrides `LayoutProps` | Executed |
+| `CornerRadius` / `CornerRadii` | Overrides `VisualProps.radius` (CornerRadii currently takes first element) | Partial for per-corner radii; deterministic limitation recorded |
+| `BorderWidth` / `FontSize` | Overrides visual props | Executed |
+| `ContentBlur` / `BackdropBlur` | Override `VisualProps.content_blur` / `backdrop_blur`; routed through `CompositorLayerSpec` | Executed |
+| `Transform3D` | Capability reports `supports_transform_3d: false`; parser emits unsupported diagnostic | Not executed |
+| `PathProgress` / `ClipRect` / `ScrollOffset` / `ZIndex` / `NumericValue` | Domain tracks exist; no matching renderer override in `render_scene_tree` for visual properties | Incomplete execution / domain-only |
+| `CompositorLayer` group opacity / blend / blur from static `VisualProps` | Mapped in `MeasuredControl` | Executed and GPU-tested |
+
+### 4.2 Track control behavior
+
+The motion domain implements `TrackControlOp::{Pause, Resume, Cancel, Finish, Seek}` in `crates/cavetto-motion/src/domain.rs`; `Pause` advances the paused clock, `Resume` shifts `started_at_us` to avoid replay, `Cancel` marks the track cancelled, and `Finish` applies the terminal value. Host resync tests cover cancellation when a lagging mount drops a suffix (`motion_resync.rs::lagging_mount_cancels_once_without_replaying_dependent_suffix`).
+
+**Gap to close before claiming P0.6 complete:** deterministic Host-level tests for `start → pause → resume → finish` and `start → cancel` for a visible single-node property. Stored `MotionTrackDescriptor`s alone are not counted as implemented animation.
+
+## 5. Summary: reuse vs Host mapping vs gaps
+
+### Already reusable in pinned GPUI
+- Linear gradient shader path (two stops, angle) on all three backends.
+- Box shadow drop/inset primitives and shaders (offset/blur/spread/color).
+- Path fill/stroke tessellation over `lyon_path` with caps/joins/dashes available at the builder level.
+- Rectangular/rounded clipping and `ContentMask`.
+- 2D affine transform stack with hitbox synchronization.
+- Fixed built-in shader pipelines for quads, shadows, paths, text/atlas sprites, surfaces, and compositor layers.
+- Text rendering mode API (`PlatformDefault`, `Subpixel`, `Grayscale`).
+- Internal pooled offscreen compositor targets with telemetry across WGPU, DX11, and Metal.
+
+### Already mapped by Cavetto Host
+- Linear gradients, multiple box shadows, content blur, backdrop blur, group opacity, Normal/Multiply/Screen blending, 2D transforms, custom paint Rect/Line/Text/Path, clip flags, text rendering mode (root-level), and the compositor-layer path.
+
+### Real remaining gaps / extensions (not silently emulated)
+1. Radial/multi-stop gradients: unsupported in pinned GPUI `Background`; explicit diagnostic exists for radial input.
+2. Path clipping and alpha masks: no GPUI mask pipeline; P1.9 work.
+3. Arbitrary custom shaders/materials: no public GPUI contract; only bounded built-in materials should be considered in P1.5.
+4. Public reusable offscreen `RenderTarget` handle and explicit capture/sampling contract: internal compositor pool exists; P1.1/P1.4 work.
+5. Path custom-paint options (caps, joins, miter, dash, fill rule, fill+stroke combination) are available in `PathBuilder` but not yet in the typed contract.
+6. Motion gaps listed in §4.1 (per-corner radii aggregation, `PathProgress`/`ClipRect` execution).
+7. Test gaps: dedicated pixel goldens for linear gradient, box shadow, text rendering mode, and all four custom paint commands; Host-level deterministic animation control tests.
+8. Backends not covered by the current matrix if a future platform adapter uses an unpatched GPUI renderer: `RendererCapabilities::zed_v1_30_2()` intentionally reports `supports_compositor_layers: false` and related blur/transform flags false, which must remain the fallback declaration.
+
+## 6. Follow-up task mapping
+
+| Follow-up | Owner priority |
+|---|---|
+| Add render pixel tests for linear gradient, shadows, custom paint commands, and root text rendering mode | P0 test closure |
+| Add deterministic Host animation start/pause/resume/cancel/finish tests | P0.6 closure |
+| Extend `PathOp`/`PaintCommand` stroke options only where pinned `PathBuilder` supports them | P0.4 bounded extension |
+| Define a typed public render-target/sampling contract over the existing compositor pool | P1.1 / P1.4 |
+| Define a bounded built-in material contract; do not add arbitrary user shader execution | P1.5 |
+| Add path clipping/mask pass to GPUI only when a concrete product effect requires it | P1.9 |
