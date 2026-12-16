@@ -7770,7 +7770,7 @@ mod tests {
                         "component_name": "SettingsApp",
                         "parent_instance_id": null,
                         "node_ids": [1, 2],
-                        "source_file": "../apps/settings-solid/App.jsx",
+                        "source_file": "../apps/settings-solid/App.tsx",
                         "source_line": 12,
                         "source_column": 4
                     }]
@@ -7779,7 +7779,7 @@ mod tests {
             assert_eq!(load_map["ok"], true);
             let sources = load_map["data"]["sources"].as_array().unwrap();
             assert!(
-                sources.iter().any(|s| s.as_str().unwrap_or("").ends_with("apps/settings-solid/App.jsx")),
+                sources.iter().any(|s| s.as_str().unwrap_or("").ends_with("apps/settings-solid/App.tsx")),
                 "expected chained .jsx source in dist/settings-solid.debug.js.map: {sources:?}"
             );
 
@@ -7788,7 +7788,7 @@ mod tests {
                 principal_id: "s6-agent".into(),
                 lease_epoch: None,
                 method: "source.lookup".into(),
-                params: json!({ "sourceFile": "App.jsx", "line": 12 }),
+                params: json!({ "sourceFile": "App.tsx", "line": 12 }),
             });
             assert_eq!(by_src["data"]["status"], "resolved");
             assert_eq!(by_src["data"]["sceneNodes"].as_array().unwrap().len() >= 1, true);
