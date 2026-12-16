@@ -55,13 +55,7 @@
         "L1-primitives"
       ],
       "forbidden_external_deps": [
-        "gpui",
-        "gpui_platform",
-        "gpui_ios",
-        "gpui_web",
-        "gpui_wgpu",
-        "gpui_apple",
-        "gpui_windows",
+        "gpui*",
         "mozjs"
       ]
     },
@@ -74,13 +68,7 @@
         "L2-services"
       ],
       "forbidden_external_deps": [
-        "gpui",
-        "gpui_platform",
-        "gpui_ios",
-        "gpui_web",
-        "gpui_wgpu",
-        "gpui_apple",
-        "gpui_windows",
+        "gpui*",
         "mozjs"
       ]
     },
@@ -94,13 +82,7 @@
         "L3-core"
       ],
       "forbidden_external_deps": [
-        "gpui",
-        "gpui_platform",
-        "gpui_ios",
-        "gpui_web",
-        "gpui_wgpu",
-        "gpui_apple",
-        "gpui_windows",
+        "gpui*",
         "mozjs"
       ]
     },
@@ -126,13 +108,7 @@
         "L5-devtools"
       ],
       "forbidden_external_deps": [
-        "gpui",
-        "gpui_platform",
-        "gpui_ios",
-        "gpui_web",
-        "gpui_wgpu",
-        "gpui_apple",
-        "gpui_windows",
+        "gpui*",
         "mozjs"
       ]
     },
@@ -187,13 +163,7 @@
         "L3-core"
       ],
       "forbidden_external_deps": [
-        "gpui",
-        "gpui_platform",
-        "gpui_ios",
-        "gpui_web",
-        "gpui_wgpu",
-        "gpui_apple",
-        "gpui_windows",
+        "gpui*",
         "mozjs"
       ]
     }
@@ -206,7 +176,9 @@
       "target": "gpui",
       "invariant": "I1,I5",
       "verdict": "violation",
-      "reason": "apps/desktop 直接使用 GPUI 编写原生视图，未通过 Scene/Host 契约解耦。"
+      "reason": "apps/desktop 直接使用 GPUI 编写原生视图，未通过 Scene/Host 契约解耦。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
+      "expires_on": "2027-06-30"
     },
     {
       "id": "EX-002",
@@ -215,7 +187,9 @@
       "target": "gpui_platform",
       "invariant": "I1,I5",
       "verdict": "violation",
-      "reason": "apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。"
+      "reason": "apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
+      "expires_on": "2027-06-30"
     },
     {
       "id": "EX-003",
@@ -224,7 +198,9 @@
       "target": "cavetto-gpui-android-backend",
       "invariant": "I6",
       "verdict": "deviation",
-      "reason": "Android 平台后端应在 L6 组装入口接线，而非写死在共享 L4 渲染器中。"
+      "reason": "Android 平台后端应在 L6 组装入口接线，而非写死在共享 L4 渲染器中。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/65",
+      "expires_on": "2027-06-30"
     },
     {
       "id": "EX-004",
@@ -233,7 +209,9 @@
       "target": "cavetto-foundation",
       "invariant": "I6",
       "verdict": "violation",
-      "reason": "Reading desk 入口 examples/core_desktop.rs 留在 L4 渲染器内，导致 L4 dev-deps 反向依赖上层 app。"
+      "reason": "Reading desk 入口 examples/core_desktop.rs 留在 L4 渲染器内，导致 L4 dev-deps 反向依赖上层 app。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/66",
+      "expires_on": "2027-06-30"
     },
     {
       "id": "EX-005",
@@ -242,7 +220,20 @@
       "target": "cavetto-dev-runtime",
       "invariant": "I4,I6",
       "verdict": "violation",
-      "reason": "L4 渲染器 dev-dependencies 引入了 L5 开发运行时，应拆出至开发宿主或独立集成测试 crate。"
+      "reason": "L4 渲染器 dev-dependencies 引入了 L5 开发运行时，应拆出至开发宿主或独立集成测试 crate。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/67",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "id": "EX-006",
+      "from": "@cavetto/app-settings-redux",
+      "kind": "internal_normal",
+      "target": "@cavetto/devtools-redux",
+      "invariant": "I6",
+      "verdict": "violation",
+      "reason": "apps/settings-redux（app）直接 import packages/cavetto-devtools-redux（L5-devtools）；生产应用不得依赖开发工具，需重新定位该示例或迁出 L5 适配器。",
+      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/68",
+      "expires_on": "2027-06-30"
     }
   ],
   "gpui_exception": {
@@ -268,5 +259,64 @@
     },
     "review_rule": "任何补丁脚本内容或脚本集合的变更都必须同步更新本记录与哈希，并经显式架构评审；CI 阻止静默变更。",
     "exit_criteria": "当上游公开能力或替代 UI 后端覆盖合成层、2D 变换与滤镜后，评估缩减或退出该例外。"
+  },
+  "js_unit_dirs": [
+    "apps/foundation",
+    "apps/settings-redux",
+    "apps/settings-solid",
+    "apps/solid",
+    "apps/uikit-showcase",
+    "packages/cavetto-devtools-redux",
+    "packages/cavetto-test-sdk",
+    "packages/ui-kit",
+    "renderers",
+    "shared"
+  ],
+  "js_scan_exempt": [
+    {
+      "prefix": "tools/",
+      "reason": "构建、验证与代码生成工具脚本，不属于应用/库 JS 单元"
+    },
+    {
+      "prefix": "tests/",
+      "reason": "跨单元测试与契约夹具，由测试套件自身约束"
+    },
+    {
+      "prefix": "platforms/",
+      "reason": "Android/Web 平台胶水与宿主脚本"
+    },
+    {
+      "prefix": "benchmarks/",
+      "reason": "基准测量脚本与历史结果生成器"
+    },
+    {
+      "prefix": "crates/",
+      "reason": "嵌入 SpiderMonkey 的 JS 启动/调试脚本（非独立 JS 单元）"
+    },
+    {
+      "prefix": "stryker.config.mjs",
+      "reason": "变异测试工具配置"
+    }
+  ],
+  "js_public_entries": {
+    "@cavetto/shared-scene": [
+      "scene.js",
+      "workload.js"
+    ],
+    "@cavetto/renderer-solid": [
+      "solid.js"
+    ],
+    "@cavetto/ui-kit": [
+      "tokens.js",
+      "solid/index.js",
+      "solid/index.jsx",
+      "solid/motion.jsx"
+    ],
+    "@cavetto/devtools-redux": [
+      "index.js"
+    ],
+    "@cavetto/test-sdk": [
+      "index.mjs"
+    ]
   }
 }

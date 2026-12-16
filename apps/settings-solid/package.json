@@ -1,0 +1,12 @@
+{
+  "name": "@cavetto/app-settings-solid",
+  "private": true,
+  "cavetto": {
+    "layer": "app",
+    "owner_domain": "DOM-UIK",
+    "component": "CMP-UIK-COMPONENTS",
+    "role": "Solid 2 设置示例应用"
+  },
+  "version": "0.1.0",
+  "type": "module"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@cavetto/ui-kit",
+  "private": true,
+  "cavetto": {
+    "layer": "L3-core",
+    "owner_domain": "DOM-UIK",
+    "component": "CMP-UIK-DESIGN",
+    "role": "Cavetto UI Kit 设计 tokens 与 Solid 2 组件（经 Host 原语渲染）"
+  },
+  "version": "0.1.0",
+  "type": "module"
+}

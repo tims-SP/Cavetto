@@ -10,6 +10,9 @@ import sys
 import tomllib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import architecture_check  # noqa: E402
+
 ARCH_POLICY_REL = Path("docs/architecture-policy.json")
 ARCH_MAP_REL = Path("docs/ARCHITECTURE_MAP.zh-CN.md")
 ARCH_BEGIN_MARKER = "<!-- BEGIN GENERATED: ARCH_MODEL -->"
@@ -544,292 +547,15 @@ def query_impact(catalog: dict, entity_id: str) -> dict:
             "scope": "Registered direct edges only; candidates, not mandatory edits. Check actual consumers and propagate only if their contract changes."}
 
 
-def _extract_cargo_deps(cargo_data: dict) -> dict[str, set[str]]:
-    deps: dict[str, set[str]] = {"normal": set(), "dev": set()}
-
-    def _collect(table: object, kind: str) -> None:
-        if not isinstance(table, dict):
-            return
-        for key, spec in table.items():
-            real_name = spec.get("package", key) if isinstance(spec, dict) else key
-            deps[kind].add(real_name)
-
-    _collect(cargo_data.get("dependencies"), "normal")
-    _collect(cargo_data.get("dev-dependencies"), "dev")
-    _collect(cargo_data.get("build-dependencies"), "dev")
-    target_tbl = cargo_data.get("target")
-    if isinstance(target_tbl, dict):
-        for target_cfg in target_tbl.values():
-            if isinstance(target_cfg, dict):
-                _collect(target_cfg.get("dependencies"), "normal")
-                _collect(target_cfg.get("dev-dependencies"), "dev")
-                _collect(target_cfg.get("build-dependencies"), "dev")
-    return deps
-
-
-def validate_architecture_policy(repo_root: Path, catalog: dict) -> dict:
-    policy_path = repo_root / ARCH_POLICY_REL
-    if not policy_path.is_file():
-        raise ValueError(f"missing architecture policy file: {ARCH_POLICY_REL.as_posix()}")
-    policy = json.loads(policy_path.read_text(encoding="utf-8"))
-    if policy.get("schema") != "cavetto-arch-policy/0.1":
-        raise ValueError(f"unsupported architecture policy schema: {policy.get('schema')!r}")
-
-    layers = policy.get("layers")
-    if not isinstance(layers, dict) or not layers:
-        raise ValueError("architecture policy must define non-empty 'layers'")
-
-    domain_ids = {d["id"] for d in catalog["domains"]}
-    component_ids = {c["id"] for c in catalog["components"]}
-
-    units: list[dict] = []
-    rust_units_by_pkg: dict[str, dict] = {}
-    discovered_rust_dirs: set[str] = set()
-
-    cargo_manifests = sorted(
-        list((repo_root / "crates").glob("*/Cargo.toml"))
-        + list((repo_root / "apps").glob("*/Cargo.toml"))
-    )
-    for manifest in cargo_manifests:
-        rel_dir = manifest.parent.relative_to(repo_root).as_posix()
-        discovered_rust_dirs.add(rel_dir)
-        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        pkg = data.get("package") or {}
-        pkg_name = pkg.get("name")
-        if not isinstance(pkg_name, str) or not pkg_name:
-            raise ValueError(f"{rel_dir}/Cargo.toml: missing [package].name")
-        meta = (pkg.get("metadata") or {}).get("cavetto")
-        if not isinstance(meta, dict):
-            raise ValueError(f"{rel_dir}/Cargo.toml: missing [package.metadata.cavetto]")
-        _check_exact_keys(meta, {"layer", "owner_domain", "component", "role"}, f"{rel_dir}/Cargo.toml [package.metadata.cavetto]")
-        layer = _require_non_empty_str(meta, "layer", rel_dir)
-        if layer not in layers:
-            raise ValueError(f"{rel_dir}/Cargo.toml: unknown layer {layer!r}")
-        owner_domain = _require_non_empty_str(meta, "owner_domain", rel_dir)
-        if owner_domain not in domain_ids:
-            raise ValueError(f"{rel_dir}/Cargo.toml: unknown owner_domain {owner_domain!r}")
-        component = _require_non_empty_str(meta, "component", rel_dir)
-        if component not in component_ids:
-            raise ValueError(f"{rel_dir}/Cargo.toml: unknown component {component!r}")
-        role = _require_non_empty_str(meta, "role", rel_dir)
-
-        deps = _extract_cargo_deps(data)
-        unit = {
-            "kind": "rust",
-            "dir": rel_dir,
-            "name": pkg_name,
-            "layer": layer,
-            "owner_domain": owner_domain,
-            "component": component,
-            "role": role,
-            "deps": deps,
-        }
-        if pkg_name in rust_units_by_pkg:
-            raise ValueError(f"duplicate Rust package name {pkg_name!r}")
-        rust_units_by_pkg[pkg_name] = unit
-        units.append(unit)
-
-    root_cargo = repo_root / "Cargo.toml"
-    if root_cargo.is_file():
-        root_data = tomllib.loads(root_cargo.read_text(encoding="utf-8"))
-        members = (root_data.get("workspace") or {}).get("members", [])
-        for member in members:
-            if member not in discovered_rust_dirs:
-                raise ValueError(f"Cargo.toml workspace member {member!r} was not covered by architecture scan")
-
-    for pkg_manifest in sorted((repo_root / "packages").glob("*/package.json")):
-        rel_dir = pkg_manifest.parent.relative_to(repo_root).as_posix()
-        data = json.loads(pkg_manifest.read_text(encoding="utf-8"))
-        pkg_name = _require_non_empty_str(data, "name", rel_dir)
-        meta = data.get("cavetto")
-        if not isinstance(meta, dict):
-            raise ValueError(f"{rel_dir}/package.json: missing 'cavetto' metadata object")
-        _check_exact_keys(meta, {"layer", "owner_domain", "component", "role"}, f"{rel_dir}/package.json cavetto")
-        layer = _require_non_empty_str(meta, "layer", rel_dir)
-        if layer not in layers:
-            raise ValueError(f"{rel_dir}/package.json: unknown layer {layer!r}")
-        owner_domain = _require_non_empty_str(meta, "owner_domain", rel_dir)
-        if owner_domain not in domain_ids:
-            raise ValueError(f"{rel_dir}/package.json: unknown owner_domain {owner_domain!r}")
-        component = _require_non_empty_str(meta, "component", rel_dir)
-        if component not in component_ids:
-            raise ValueError(f"{rel_dir}/package.json: unknown component {component!r}")
-        role = _require_non_empty_str(meta, "role", rel_dir)
-        units.append({
-            "kind": "npm",
-            "dir": rel_dir,
-            "name": pkg_name,
-            "layer": layer,
-            "owner_domain": owner_domain,
-            "component": component,
-            "role": role,
-            "deps": {"normal": set(), "dev": set()},
-        })
-
-    exceptions_raw = policy.get("known_violations", [])
-    exceptions_by_key: dict[tuple[str, str, str], dict] = {}
-    for idx, ex in enumerate(exceptions_raw):
-        ctx = f"known_violations[{idx}]"
-        _check_exact_keys(ex, {"id", "from", "kind", "target", "invariant", "verdict", "reason"}, ctx)
-        key = (ex["from"], ex["kind"], ex["target"])
-        if key in exceptions_by_key:
-            raise ValueError(f"{ctx}: duplicate exception key {key}")
-        exceptions_by_key[key] = ex
-
-    used_exception_keys: set[tuple[str, str, str]] = set()
-    unit_exceptions: dict[str, list[dict]] = {}
-
-    for unit in units:
-        if unit["kind"] != "rust":
-            continue
-        layer_cfg = layers[unit["layer"]]
-        allowed_layers = set(layer_cfg["allowed_internal_layers"])
-        forbidden_ext = set(layer_cfg["forbidden_external_deps"])
-        unit_internal_normal: list[str] = []
-
-        for dep_kind in ("normal", "dev"):
-            for target in sorted(unit["deps"][dep_kind]):
-                if target in rust_units_by_pkg:
-                    if dep_kind == "normal":
-                        unit_internal_normal.append(target)
-                    target_layer = rust_units_by_pkg[target]["layer"]
-                    if target_layer not in allowed_layers:
-                        ex_key = (unit["name"], f"internal_{dep_kind}", target)
-                        if ex_key not in exceptions_by_key:
-                            raise ValueError(
-                                f"architecture dependency violation: {unit['name']} ({unit['layer']}) -> "
-                                f"{target} ({target_layer}) [{dep_kind}] is not allowed by {ARCH_POLICY_REL.as_posix()}"
-                            )
-                        used_exception_keys.add(ex_key)
-                        unit_exceptions.setdefault(unit["name"], []).append(exceptions_by_key[ex_key])
-                elif target in forbidden_ext:
-                    ex_key = (unit["name"], f"external_{dep_kind}", target)
-                    if ex_key not in exceptions_by_key:
-                        raise ValueError(
-                            f"architecture external dependency violation: {unit['name']} ({unit['layer']}) -> "
-                            f"{target} [{dep_kind}] is forbidden by {ARCH_POLICY_REL.as_posix()}"
-                        )
-                    used_exception_keys.add(ex_key)
-                    unit_exceptions.setdefault(unit["name"], []).append(exceptions_by_key[ex_key])
-
-        unit["internal_normal_deps"] = sorted(unit_internal_normal)
-
-    stale_keys = sorted(set(exceptions_by_key.keys()) - used_exception_keys)
-    if stale_keys:
-        raise ValueError(f"stale known_violations in {ARCH_POLICY_REL.as_posix()}: {stale_keys}")
-
-    exception = policy.get("gpui_exception")
-    if not isinstance(exception, dict):
-        raise ValueError("architecture policy must define 'gpui_exception'")
-    for field in ("id", "scope", "upstream", "maintenance", "review_rule", "exit_criteria"):
-        _require_non_empty_str(exception, field, "gpui_exception")
-    manifest_rel = _require_non_empty_str(exception, "manifest", "gpui_exception")
-    manifest_file = repo_root / manifest_rel
-    if not manifest_file.is_file():
-        raise ValueError(f"missing GPUI upstream manifest: {manifest_rel}")
-    actual_sha = hashlib.sha256(manifest_file.read_bytes()).hexdigest()
-    expected_sha = _require_non_empty_str(exception, "manifest_sha256", "gpui_exception")
-    if actual_sha != expected_sha:
-        raise ValueError(
-            f"GPUI upstream manifest {manifest_rel} changed (sha256={actual_sha}, expected={expected_sha}); "
-            "per I2/A13, update gpui_exception in architecture policy only through explicit architecture review"
-        )
-    allowed_scripts = sorted(_require_str_list(exception, "allowed_patch_scripts", "gpui_exception"))
-    actual_scripts = sorted(p.relative_to(repo_root).as_posix() for p in (repo_root / "tools").glob("patch_zed_*.py"))
-    if actual_scripts != allowed_scripts:
-        raise ValueError(
-            f"GPUI patch script set is frozen (actual={actual_scripts}, policy={allowed_scripts}); "
-            "per I2/A13, update gpui_exception only through explicit architecture review"
-        )
-    script_hashes = exception.get("patch_script_sha256")
-    if not isinstance(script_hashes, dict) or sorted(script_hashes) != allowed_scripts:
-        raise ValueError("gpui_exception.patch_script_sha256 must cover exactly allowed_patch_scripts")
-    for script in allowed_scripts:
-        expected_script_sha = _require_non_empty_str(script_hashes, script, "gpui_exception.patch_script_sha256")
-        script_path = repo_root / script
-        if not script_path.is_file():
-            raise ValueError(f"missing GPUI patch script: {script}")
-        actual_script_sha = hashlib.sha256(script_path.read_bytes()).hexdigest()
-        if actual_script_sha != expected_script_sha:
-            raise ValueError(
-                f"GPUI patch script {script} content changed (sha256={actual_script_sha}, "
-                f"expected={expected_script_sha}); update gpui_exception in {ARCH_POLICY_REL.as_posix()} "
-                "through explicit architecture review"
-            )
-
-    return {
-        "policy": policy,
-        "units": units,
-        "unit_exceptions": unit_exceptions,
-    }
-
-
-def render_architecture_model_block(arch: dict) -> str:
-    policy = arch["policy"]
-    layers = policy["layers"]
-    units = sorted(
-        arch["units"],
-        key=lambda u: (layers[u["layer"]]["order"], u["layer"], u["dir"]),
-    )
-    unit_exceptions = arch["unit_exceptions"]
-
-    lines: list[str] = [
-        ARCH_BEGIN_MARKER,
-        "",
-        "### 3.1 分层单元清单（自动生成，请勿手改）",
-        "",
-        "| 层级 | 单元路径 | 包名 | 归属域 | Component | 内部正常依赖 | 合规状态 |",
-        "|---|---|---|---|---|---|---|",
-    ]
-    for u in units:
-        deps_str = ", ".join(f"`{d}`" for d in u.get("internal_normal_deps", [])) or "—"
-        exs = unit_exceptions.get(u["name"], [])
-        if exs:
-            status_str = "待清理: " + ", ".join(f"`{e['id']}`({e['verdict']})" for e in exs)
-        else:
-            status_str = "合规"
-        lines.append(
-            f"| `{u['layer']}` | [`{u['dir']}`](../{u['dir']}) | `{u['name']}` | `{u['owner_domain']}` | `{u['component']}` | {deps_str} | {status_str} |"
-        )
-
-    lines.extend([
-        "",
-        "### 3.2 已登记的待清理违规（自动生成）",
-        "",
-        "| ID | 来源 | 依赖类型 | 目标 | 违反不变式 | 裁决 | 原因 |",
-        "|---|---|---|---|---|---|---|",
-    ])
-    for ex in policy.get("known_violations", []):
-        lines.append(
-            f"| `{ex['id']}` | `{ex['from']}` | `{ex['kind']}` | `{ex['target']}` | `{ex['invariant']}` | `{ex['verdict']}` | {ex['reason']} |"
-        )
-
-    exception = policy["gpui_exception"]
-    lines.extend([
-        "",
-        "### 3.3 唯一获批的 GPUI 上游补丁例外（I2 / A13，自动生成）",
-        "",
-        f"- 例外 ID：`{exception['id']}`；范围：{exception['scope']}",
-        f"- 上游基线：{exception['upstream']}；维护方式：{exception['maintenance']}",
-        f"- 受控清单：[`{exception['manifest']}`](../{exception['manifest']}) (`sha256:{exception['manifest_sha256'][:12]}…`)",
-        "- 受控补丁脚本（内容哈希已锁定）：" + "、".join(f"[`{Path(s).name}`](../{s})" for s in exception["allowed_patch_scripts"]),
-        f"- 评审规则：{exception['review_rule']}",
-        f"- 退出条件：{exception['exit_criteria']}",
-        "",
-        ARCH_END_MARKER,
-    ])
-    return "\n".join(lines)
-
-
-def replace_generated_arch_block(map_text: str, rendered_block: str) -> str:
-    start = map_text.find(ARCH_BEGIN_MARKER)
-    end = map_text.find(ARCH_END_MARKER)
-    if start == -1 or end == -1 or end < start:
-        raise ValueError(
-            f"{ARCH_MAP_REL.as_posix()} must contain {ARCH_BEGIN_MARKER} ... {ARCH_END_MARKER}"
-        )
-    end += len(ARCH_END_MARKER)
-    return map_text[:start] + rendered_block + map_text[end:]
+# Architecture policy, dependency graph and Mermaid checks live in the helper
+# module so docs_catalog.py stays the single CLI/CI entry point.
+ARCH_BEGIN_MARKER = architecture_check.ARCH_BEGIN_MARKER
+ARCH_END_MARKER = architecture_check.ARCH_END_MARKER
+validate_architecture_policy = architecture_check.validate_architecture_policy
+render_architecture_model_block = architecture_check.render_architecture_model_block
+replace_generated_arch_block = architecture_check.replace_generated_arch_block
+check_mermaid_blocks = architecture_check.check_mermaid_blocks
+TARGET_PROFILES = architecture_check.TARGET_PROFILES
 
 
 def collect_repo_markdown_files(repo_root: Path) -> list[Path]:
@@ -840,6 +566,9 @@ def collect_repo_markdown_files(repo_root: Path) -> list[Path]:
     docs_dir = repo_root / "docs"
     if docs_dir.is_dir():
         files.extend(sorted(docs_dir.rglob("*.md")))
+    for pattern in ("crates/*/README.md", "apps/*/README.md", "packages/*/README.md",
+                    "renderers/README.md", "shared/README.md"):
+        files.extend(sorted(repo_root.glob(pattern)))
     return files
 
 
@@ -889,7 +618,7 @@ def main(argv: list[str] | None = None) -> int:
         if output_path.resolve() == default_output and arch_map_path.is_file():
             updated_map = replace_generated_arch_block(
                 arch_map_path.read_text(encoding="utf-8"),
-                render_architecture_model_block(arch),
+                render_architecture_model_block(arch, catalog),
             )
             arch_map_path.write_text(updated_map, encoding="utf-8")
             print(f"Updated {ARCH_MAP_REL.as_posix()} ({len(arch['units'])} units)")
@@ -908,17 +637,19 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"ERROR: missing architecture map {ARCH_MAP_REL.as_posix()}")
         expected_map = replace_generated_arch_block(
             arch_map_path.read_text(encoding="utf-8"),
-            render_architecture_model_block(arch),
+            render_architecture_model_block(arch, catalog),
         )
         if arch_map_path.read_text(encoding="utf-8") != expected_map:
             raise SystemExit(
                 f"ERROR: {ARCH_MAP_REL.as_posix()} generated inventory is out of sync; run --generate"
             )
-        check_markdown_links(repo_root, collect_repo_markdown_files(repo_root))
+        markdown_files = collect_repo_markdown_files(repo_root)
+        check_markdown_links(repo_root, markdown_files)
+        mermaid_blocks = check_mermaid_blocks(repo_root, markdown_files)
         print(
             f"OK: validated {len(catalog['domains'])} domains, {len(catalog['components'])} components, "
             f"{len(catalog['contracts'])} contracts, {len(catalog['features'])} features, "
-            f"{len(arch['units'])} architecture units, and markdown links."
+            f"{len(arch['units'])} architecture units, {mermaid_blocks} Mermaid blocks, and markdown links."
         )
     return 0
 

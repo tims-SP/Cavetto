@@ -1,0 +1,12 @@
+{
+  "name": "@cavetto/app-uikit-showcase",
+  "private": true,
+  "cavetto": {
+    "layer": "app",
+    "owner_domain": "DOM-UIK",
+    "component": "CMP-UIK-COMPONENTS",
+    "role": "UI Kit 组件展示应用"
+  },
+  "version": "0.1.0",
+  "type": "module"
+}
