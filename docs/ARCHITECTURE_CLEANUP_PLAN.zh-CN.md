@@ -32,8 +32,8 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 
 ### 4.1 明确过渡：桌面端原生 GPUI 视图退役与 SolidJS 唯一上层 UI 收口
 - **`crates/cavetto-desktop-host`（`cavetto-desktop`）明确为阶段性过渡实现**：当前内部仍保留用 Rust/GPUI 直接编写的原生视图（包括尚未在 TSX 端覆盖的照片查看器、视频播放器、电子书阅读器，以及模块内直连的文件/WebDAV/媒体逻辑）。
-- **既定方向**：**后续所有上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再新增 Rust/GPUI 直连上层应用视图。
-- **待完成收口**：将照片、视频、电子书等能力迁入 SolidJS（TSX）+ Capability Gateway + `Surface`/`Feature` 应用生态后，退役 `cavetto-desktop-host` 中的原生 UI 视图，并同步清理 `apps/desktop/tests/` 遗留目录。
+- **既定方向与平权原则**：**后续所有上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再新增 Rust/GPUI 直连上层应用视图。基础 App 与普通 App **权限完全一致**（仅在产品设计中承担更多默认角色与生态职责，不享有 Core 私有权限或免授权特权）。
+- **待完成收口**：将照片、视频、电子书等能力迁入 SolidJS（TSX）+ Capability Gateway + `Surface`/`Feature` 应用生态后，退役 `cavetto-desktop-host` 中的原生 UI 视图，并同步清理 `apps/desktop/tests/` 遗留目录，使内置基础能力与普通 App 运行在同一平权权限边界上。
 
 ### 4.2 Rust 工具链与规范尾项（见 `RUST_STYLE.md` §5、§7.1 及 `docs/references/rust/`）
 - **`spidermonkey.rs` 缩小 `unsafe` 作用域并补齐 `// SAFETY:` 注释**：PR #63 在 `crates/cavetto-spidermonkey/src/spidermonkey.rs` 为满足 `unsafe_op_in_unsafe_fn` 将 9 处 `unsafe fn` / `unsafe extern "C" fn`（`check_interrupt`、`track_rejection`、`console_log`、`emit`、`capability`、`callback`、`debug_exchange_pause`、`debug_reply`、`debug_eval_with_permit`）整个函数体包进了 `unsafe { ... }`，未缩小 `unsafe` 块边界也未逐块补齐 `// SAFETY:` 安全前提说明（对照 Google Rust Style Guide 与 Microsoft `M-UNSAFE`）。
