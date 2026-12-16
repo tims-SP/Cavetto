@@ -45,7 +45,7 @@
 
 - **`strict: true` 是基线**，通过仓库根 [tsconfig.json](../tsconfig.json) 与 `npm run typecheck`（`tsc -p tsconfig.json --noEmit`）检查；复用现有构建和测试链，不引入新的类型检查器。`npm run test:ts` 已串联 `typecheck`。
 - 已同时启用 `noImplicitOverride`、`noFallthroughCasesInSwitch`、`noUncheckedIndexedAccess` 与 `exactOptionalPropertyTypes`（2026-12-16 基线审计仅 11 + 4 处错误，已全部修复；`tsc` 0 错误）。
-- 当前检查范围：`packages/*/src/**/*.ts`、`packages/*/*.d.ts` 与 `tests/ts/**/*.ts`。必要的 JS 通过相邻 `.d.ts` 接受同一套检查：`apps/settings-redux/store.d.ts`（对应 `store.js`）、`packages/cavetto-test-sdk/index.d.mts`（对应生成的 `index.mjs`）；不得以“这是 JS”为由逃避检查。
+- 当前检查范围：`tsconfig.json` 的 `include` 覆盖 `packages/*/src/**/*.ts`、`packages/*/*.d.ts`、`tests/ts/**/*.ts`、`apps/*/**/*.tsx` 与 `*.d.ts`、`shared/**/*.ts`、`renderers/**/*.ts` 及 `packages/ui-kit/**/*.ts(x)`。必要的 JS 通过相邻 `.d.ts` 接受同一套检查：`apps/settings-redux/store.d.ts`（对应 `store.js`）、`shared/scene.d.ts`（对应 `scene.js`）、`packages/cavetto-devtools-redux/index.d.ts`（对应 `index.js`）、`packages/cavetto-test-sdk/index.d.ts`（对应生成的 `index.mjs`）；不得以“这是 JS”为由逃避检查。
 - 禁止通过退回 JS、滥用 `any`、类型断言、`@ts-ignore` 或关闭检查来掩盖类型错误：
   - 不新增显式 `any`；外部输入先用 `unknown`，在边界处校验并立即收窄，不把 `unknown` 直接传播到业务层；
   - 禁止 `@ts-ignore` 和 `@ts-nocheck`；确需压制单行错误时使用 `@ts-expect-error` 并写原因，禁止大范围压制；
