@@ -43,6 +43,20 @@ permissions:
   actions: read
 
 jobs:
+  mozjs-prebuilt-release:
+    name: Verify SpiderMonkey prebuilt release manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate manifest and pinned release digests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/verify_mozjs_prebuilt.py --remote
+
   linux-xvfb-and-web-chrome:
     name: gate1-linux-xvfb-and-web-chrome
     runs-on: ubuntu-24.04

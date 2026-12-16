@@ -527,13 +527,24 @@ pub fn render_scene_tree(
     host_state.borrow_mut().sync_with_scene(scene, cx);
     host_state.borrow_mut().begin_layout(scene);
 
-    // Apply requested TextRenderingMode from root scene node (Rendering P0)
+    // Apply requested TextRenderingMode from root scene node (Rendering P0).
+    // The fragment wrapper carries no visual props itself, so fall back to the
+    // top-level element child when the mode is declared there.
     if let Some(root_id) = scene.root_id() {
         if let Some(root_node) = scene.node(root_id) {
             let mut diags = Vec::new();
             let (_l, root_vis, _o, _r) =
                 parse_layout_and_visual(root_id, None, &root_node.attrs, &mut diags);
-            if let Some(mode) = root_vis.text_rendering_mode {
+            let root_mode = root_vis.text_rendering_mode.or_else(|| {
+                root_node.children.first().and_then(|child_id| {
+                    scene.node(*child_id).and_then(|child| {
+                        let (_cl, child_vis, _co, _cr) =
+                            parse_layout_and_visual(*child_id, None, &child.attrs, &mut diags);
+                        child_vis.text_rendering_mode
+                    })
+                })
+            });
+            if let Some(mode) = root_mode {
                 let prev = host_state.borrow().last_text_rendering_mode;
                 if prev != Some(mode) {
                     cx.set_text_rendering_mode(to_gpui_text_rendering_mode(mode));
