@@ -468,16 +468,16 @@ class TestDocsCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
-            target = tmp_root / "apps" / "solid" / "App.jsx"
+            target = tmp_root / "apps" / "solid" / "App.tsx"
             target.write_text(target.read_text(encoding="utf-8") + '\nimport "../../packages/ui-kit/solid/base.jsx";\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, r"JS public entry bypass: apps/solid/App\.jsx:\d+ imports 'solid/base\.jsx' inside packages/ui-kit"):
+            with self.assertRaisesRegex(ValueError, r"JS public entry bypass: apps/solid/App\.tsx:\d+ imports 'solid/base\.jsx' inside packages/ui-kit"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_js_production_importing_devtools(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
-            target = tmp_root / "apps" / "solid" / "App.jsx"
+            target = tmp_root / "apps" / "solid" / "App.tsx"
             target.write_text(target.read_text(encoding="utf-8") + '\nimport "@cavetto/devtools-redux";\n', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, r"architecture dependency violation \(JS\): @cavetto/app-solid \(app\) -> @cavetto/devtools-redux \(L5-devtools\).*production unit imports L5 dev-only tool"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
@@ -486,7 +486,7 @@ class TestDocsCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
-            target = tmp_root / "apps" / "solid" / "App.jsx"
+            target = tmp_root / "apps" / "solid" / "App.tsx"
             target.write_text(target.read_text(encoding="utf-8") + '\nimport "gpui";\n', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, r"architecture external dependency violation \(JS\): @cavetto/app-solid \(app\) -> gpui"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
