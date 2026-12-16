@@ -2,7 +2,7 @@
 
 > **Status:** 现行 Linux 优先实施与六端对齐计划；实际覆盖以源码与产品目录为准。
 
-> 状态：A04 工作流分流与架构收敛已在 [PR #52](https://github.com/tims-SP/Cavetto/pull/52) 中落地（合入主分支后作为 R8.1 收敛基线，后续按 R8.2–R13 拆分为独立功能 PR 推进）；现行架构和实际实现仍以源码、[Architecture Map](ARCHITECTURE_MAP.zh-CN.md) 与 [Node compatibility README](../tools/node-compat/README.md) 为准。
+> 状态：A04 工作流分流与架构收敛已在 [PR #52](https://github.com/tims-SP/Cavetto/pull/52) 中落地（合入主分支后作为 R8.1 收敛基线，后续按 R8.2–R13 拆分为独立功能 PR 推进）；A01/A02 全量内置模块清单与台账见 [NODE_API_LEDGER.md](NODE_API_LEDGER.md)（由 `tools/node-compat/generate-api-ledger.cjs` 从 Node.js v24.24.0 生成）；现行架构和实际实现仍以源码、[Architecture Map](ARCHITECTURE_MAP.zh-CN.md) 与 [Node compatibility README](../tools/node-compat/README.md) 为准。
 
 ## 1. 决策、范围与起点
 
