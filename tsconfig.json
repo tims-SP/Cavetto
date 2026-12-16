@@ -36,7 +36,9 @@
     "apps/uikit-showcase/**/*.tsx",
     "apps/uikit-showcase/*.d.ts",
     "apps/foundation/**/*.tsx",
-    "apps/foundation/*.d.ts"
+    "apps/foundation/*.d.ts",
+    "shared/**/*.ts",
+    "shared/*.d.ts"
   ],
   "exclude": [
     "node_modules",
