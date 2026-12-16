@@ -48,7 +48,7 @@ const demoTargets = [
   ...["shell", "shell-deck", "feed-reader", "staging-board", "file-manager"].map(name =>
     [name, `apps/foundation/${name}.jsx`, [solidPlugin]]),
   ["settings-solid", "apps/settings-solid/main.tsx", [solidPlugin]],
-  ["settings-redux", "apps/settings-redux/main.jsx", [solidPlugin]],
+  ["settings-redux", "apps/settings-redux/main.tsx", [solidPlugin]],
   ["uikit-showcase", "apps/uikit-showcase/main.jsx", [solidPlugin]],
 ];
 

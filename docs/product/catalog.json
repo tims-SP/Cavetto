@@ -448,7 +448,7 @@
       "source_paths": [
         "packages/ui-kit/solid/index.jsx",
         "apps/settings-solid/App.tsx",
-        "apps/settings-redux/App.jsx",
+        "apps/settings-redux/App.tsx",
         "apps/uikit-showcase/App.jsx",
         "apps/uikit-showcase/main.jsx"
       ],
@@ -530,8 +530,8 @@
         "packages/cavetto-devtools-redux/index.js",
         "packages/cavetto-devtools-redux/index.d.ts",
         "apps/settings-redux/store.js",
-        "apps/settings-redux/App.jsx",
-        "apps/settings-redux/main.jsx"
+        "apps/settings-redux/App.tsx",
+        "apps/settings-redux/main.tsx"
       ],
       "summary": "First-party Redux Toolkit adapter publishing bounded Action, selected State diff/hash, async-effect spans and replay verification checkpoints through existing Debug Provider and Evidence Collector boundaries."
     },

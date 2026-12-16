@@ -30,7 +30,9 @@
     "apps/solid/**/*.tsx",
     "apps/solid/*.d.ts",
     "apps/settings-solid/**/*.tsx",
-    "apps/settings-solid/*.d.ts"
+    "apps/settings-solid/*.d.ts",
+    "apps/settings-redux/**/*.tsx",
+    "apps/settings-redux/*.d.ts"
   ],
   "exclude": [
     "node_modules",
