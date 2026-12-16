@@ -39,7 +39,9 @@
     "apps/foundation/*.d.ts",
     "shared/**/*.ts",
     "shared/*.d.ts",
-    "renderers/**/*.ts"
+    "renderers/**/*.ts",
+    "packages/ui-kit/**/*.ts",
+    "packages/ui-kit/**/*.d.ts"
   ],
   "exclude": [
     "node_modules",

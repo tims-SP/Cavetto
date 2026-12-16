@@ -421,7 +421,7 @@
       "status": "existing",
       "owner_domain": "DOM-UIK",
       "source_paths": [
-        "packages/ui-kit/tokens.js",
+        "packages/ui-kit/tokens.ts",
         "docs/ui-kit/README.md"
       ],
       "summary": "Typed light/dark semantic design tokens, typography scale, radius, and variant recipes (U1)."
@@ -3425,7 +3425,7 @@
         "CTR-UIK-ADAPT-0.1"
       ],
       "verified_by": [
-        "packages/ui-kit/tokens.js",
+        "packages/ui-kit/tokens.ts",
         "tools/tests/test_uikit_parity.mjs"
       ],
       "evidence": [

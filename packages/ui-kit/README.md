@@ -12,7 +12,7 @@
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成
-- `tokens.js`：设计 tokens；`solid/`：Solid 组件与运动封装；`registry.json`：组件元数据与导出登记。
+- `tokens.ts`：设计 tokens 类型化实现，`tokens.js` 为单行公共入口再导出；`solid/`：Solid 组件与运动封装；`registry.json`：组件元数据与导出登记。
 
 ## 测试与验证入口
 - `npm run typecheck` 与 `npm run test:ts`（仓库根，先按仓库脚本构建 dist）；组件一致性见产品目录 CMP-UIK-CONFORMANCE 相关测试。
