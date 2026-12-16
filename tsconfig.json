@@ -38,7 +38,8 @@
     "apps/foundation/**/*.tsx",
     "apps/foundation/*.d.ts",
     "shared/**/*.ts",
-    "shared/*.d.ts"
+    "shared/*.d.ts",
+    "renderers/**/*.ts"
   ],
   "exclude": [
     "node_modules",
