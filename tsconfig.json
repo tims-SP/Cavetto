@@ -34,7 +34,9 @@
     "apps/settings-redux/**/*.tsx",
     "apps/settings-redux/*.d.ts",
     "apps/uikit-showcase/**/*.tsx",
-    "apps/uikit-showcase/*.d.ts"
+    "apps/uikit-showcase/*.d.ts",
+    "apps/foundation/**/*.tsx",
+    "apps/foundation/*.d.ts"
   ],
   "exclude": [
     "node_modules",

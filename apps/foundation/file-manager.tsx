@@ -1,10 +1,43 @@
-import { start, Heading, Action } from "./app.jsx";
+import { start, Heading, Action } from "./app.tsx";
 import { Show } from "solid-js";
 
-function detail(result) {
+interface SaveReceipt {
+  status?: string;
+  bytes?: number;
+  sha256?: string;
+}
+
+interface FileTask {
+  id: string;
+  phase: string;
+  totalBytes: number;
+}
+
+interface StorageSpace {
+  total_bytes?: number;
+  file_count?: number;
+}
+
+interface StorageInfo {
+  system?: StorageSpace;
+  app_sandboxes?: StorageSpace[];
+  cavetto_home?: StorageSpace;
+  host_directory_sync_supported?: boolean;
+}
+
+interface FileState {
+  backend?: string;
+  picker?: string;
+  files: string[];
+  task?: FileTask;
+  receipt?: SaveReceipt;
+  storage?: StorageInfo;
+}
+
+function detail(result?: SaveReceipt) {
   switch (result?.status) {
-    case "saved": return `Verified  ·  ${result.bytes} bytes  ·  SHA-256  ${result.sha256.slice(0,12)}…`;
-    case "recovered": return `Content verified after interruption  ·  ${result.bytes} bytes  ·  Original save unconfirmed`;
+    case "saved": return `Verified  ·  ${result.bytes ?? 0} bytes  ·  SHA-256  ${(result.sha256 || "").slice(0,12)}…`;
+    case "recovered": return `Content verified after interruption  ·  ${result.bytes ?? 0} bytes  ·  Original save unconfirmed`;
     case "conflict": return "This file already exists. Choose a different folder.";
     case "cancelled": return "Save cancelled";
     case "failed": return "Could not save the file.";
@@ -13,7 +46,7 @@ function detail(result) {
   }
 }
 
-const phases = {
+const phases: Record<string, string> = {
   waiting: "Waiting for the library",
   preparing: "Preparing file",
   cancelling: "Cancelling…",
@@ -21,17 +54,17 @@ const phases = {
   verifying: "Checking saved file",
 };
 
-function taskText({task, receipt}) {
+function taskText({ task, receipt }: Pick<FileState, "task" | "receipt">) {
   if (!task) return "";
   if (task.phase === "finished") {
     if (receipt?.status === "cancelled") return "No file was created.";
     if (receipt?.status === "saved") return "Export complete";
     return "Save request";
   }
-  return `${phases[task.phase]}  ·  ${task.totalBytes} bytes`;
+  return `${phases[task.phase] ?? task.phase}  ·  ${task.totalBytes} bytes`;
 }
 
-function storageSummary(storage) {
+function storageSummary(storage?: StorageInfo) {
   if (!storage) return "";
   const sysBytes = storage.system?.total_bytes ?? 0;
   const appCount = storage.app_sandboxes?.length ?? 0;
@@ -41,7 +74,7 @@ function storageSummary(storage) {
   return `Sys ${sysBytes}B · App(${appCount}) ${sbxBytes}B · Home(${homeCount}) ${homeBytes}B`;
 }
 
-start({files: []}, (state, request) => (
+start<FileState>({ files: [] }, (state, request) => (
   <column id="files" gap={8}>
     <Heading>File manager</Heading>
     <Show when={state().backend}>
@@ -59,8 +92,8 @@ start({files: []}, (state, request) => (
       <label id="file-task" color="#46655F" value={JSON.stringify(state().task)}>
         {taskText(state())}
       </label>
-      <Show when={["waiting", "preparing"].includes(state().task?.phase)}>
-        <Action id="save-stop" onClick={() => request("stop", {id:state().task.id})}>Cancel save</Action>
+      <Show when={state().task?.phase === "waiting" || state().task?.phase === "preparing"}>
+        <Action id="save-stop" onClick={() => request("stop", { id: state().task?.id })}>Cancel save</Action>
       </Show>
     </Show>
     <label id="file-list" color="#354C47">{state().files.join("\n") || "No saved files yet."}</label>
