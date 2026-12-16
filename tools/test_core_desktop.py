@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the GPUI example on a fresh Linux Xvfb display with xdotool.
 
-Build first with cargo build -p cavetto-gpui-host-renderer --example core_desktop.
+Build first with cargo build -p cavetto-dev-host --example core_desktop.
 Pass a binary path for a non-default Cargo target directory.
 """
 from contextlib import contextmanager

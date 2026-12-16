@@ -58,7 +58,6 @@ image = "0.25"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dev-dependencies]
 cavetto-core = { path = "../cavetto-core" }
-cavetto-foundation = { path = "../../apps/foundation" }
 gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

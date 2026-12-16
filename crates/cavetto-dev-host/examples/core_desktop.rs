@@ -4,7 +4,7 @@ use cavetto_core::{
     presentation::{MountId, Skin},
     tasks::{SaveError, Status, Watch},
 };
-use cavetto_foundation::{Workspace, BOARD, COLUMNS, FEED, FILES, ROWS};
+use cavetto_foundation_app::{Workspace, BOARD, COLUMNS, FEED, FILES, ROWS};
 use cavetto_gpui_host_renderer::{render_scene_tree, HostStateTable};
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use gpui::{div, prelude::*, px, rgb, size, App, Context, Window, WindowBounds, WindowOptions};

@@ -136,7 +136,8 @@
         "L4-adapter",
         "L5-devtools",
         "L6-prod-composition",
-        "L6-dev-composition"
+        "L6-dev-composition",
+        "app"
       ],
       "forbidden_external_deps": []
     },
@@ -189,17 +190,6 @@
       "verdict": "violation",
       "reason": "apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。",
       "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
-      "expires_on": "2027-06-30"
-    },
-    {
-      "id": "EX-004",
-      "from": "cavetto-gpui-host-renderer",
-      "kind": "internal_dev",
-      "target": "cavetto-foundation",
-      "invariant": "I6",
-      "verdict": "violation",
-      "reason": "Reading desk 入口 examples/core_desktop.rs 留在 L4 渲染器内，导致 L4 dev-deps 反向依赖上层 app。",
-      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/66",
       "expires_on": "2027-06-30"
     },
     {

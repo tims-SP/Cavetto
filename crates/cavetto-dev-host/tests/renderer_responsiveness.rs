@@ -2,7 +2,7 @@
 //! intentionally separate from elapsed Host time and display timing.
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
-use cavetto_foundation::{Workspace, BOARD, FEED};
+use cavetto_foundation_app::{Workspace, BOARD, FEED};
 use cavetto_gpui_host_renderer::{render_scene_tree, HostStateTable};
 use cavetto_motion::*;
 use cavetto_scene_mutation::Scene;
