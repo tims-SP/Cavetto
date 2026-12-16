@@ -27,12 +27,12 @@ For the Linux application workflow start with [Desktop workspace](product/featur
 
 Working Core development baseline: [Cavetto Core Architecture (R9)](CAVETTO_CORE_ARCHITECTURE.md) and [Core Implementation Plan](CAVETTO_CORE_IMPLEMENTATION_PLAN.md). [PR #51](https://github.com/tims-SP/Cavetto/pull/51) delivered a development slice; see [integration evidence](CORE_ACTIONS.zh-CN.md) for its scope. See [PR #53](https://github.com/tims-SP/Cavetto/pull/53) for convergence and [the execution record](CAVETTO_CORE_IMPLEMENTATION_PLAN.md#execution-evidence-on-53-2026-12-13-utc) for measured scope and remaining gates. The broader design remains subject to review and does not replace owning contracts.
 
-**Selected JS engine direction:** [SpiderMonkey runtime architecture](SPIDERMONKEY_RUNTIME_DESIGN.md), [migration/verification plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) and [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) (FTR-FRM-010). SpiderMonkey is the default development runtime; Hermes-specific references describe the retained distribution baseline or historical evidence until the corresponding migration gates pass.
+**Current JS engine:** [SpiderMonkey runtime architecture](SPIDERMONKEY_RUNTIME_DESIGN.md), [migration/verification plan](SPIDERMONKEY_RUNTIME_MIGRATION_PLAN.md) and [GitHub Actions probe results](SPIDERMONKEY_RUNTIME_PROBE.md) (FTR-FRM-010). SM7 converged the active codebase and CI onto SpiderMonkey (Native + Web WASI Worker); Hermes-specific references remain only as historical/archived evidence.
 
 | Document | Authority & Role |
 |---|---|
 | [`DEVTOOLS_ARCHITECTURE.md`](DEVTOOLS_ARCHITECTURE.md) | Top-level architecture for the application runtime and Agent-driven GUI development |
-| [`CAVETTO_RUNTIME_EVAL_DESIGN.md`](CAVETTO_RUNTIME_EVAL_DESIGN.md) | Current Cavetto Runtime `eval_source` + Full Hermes VM execution boundary across Native (`HermesBridge`) and Web (`hermes.wasm`), with isolated worker shims and resource limits |
+| [`CAVETTO_RUNTIME_EVAL_DESIGN.md`](CAVETTO_RUNTIME_EVAL_DESIGN.md) | Historical Hermes `eval_source` & isolation boundary design (superseded by SpiderMonkey runtime; isolation invariants preserved) |
 | [`DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md`](DEVTOOLS_CONTROL_PLANE_ARCHITECTURE.md) | Unified DevTools control plane integrating target/application lifecycle, UI, inspection, debugging, Motion, Test Control, Scenario, Trace, Evidence, Recording/Replay and Coverage |
 | [`BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md`](BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md) | Product direction for first-party foundation applications, reusable implementations, provider-exposed capabilities, and internal application composition |
 | [`APPLICATION_ECOSYSTEM_ARCHITECTURE.md`](APPLICATION_ECOSYSTEM_ARCHITECTURE.md) | In-program application identity, dependencies, Feature/Model contracts, provider-owned Operations and Surfaces, resources, and composition |

@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L6-prod-composition"
+owner_domain = "DOM-PLT"
+component = "CMP-PLATFORM-WEB"
+role = "浏览器 WASM 宿主组装入口（gpui_web + Host Renderer）"
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 

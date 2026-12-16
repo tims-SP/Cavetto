@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L4-adapter"
+owner_domain = "DOM-SCN"
+component = "CMP-HOST-RENDERER"
+role = "Scene 到 GPUI 的共享渲染器、HostStateTable、输入命中与无头截图"
+
 [features]
 default = []
 headless-capture = ["gpui/test-support", "gpui_wgpu/test-support", "dep:gpui_wgpu", "dep:image"]

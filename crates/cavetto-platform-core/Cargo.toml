@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[package.metadata.cavetto]
+layer = "L1-primitives"
+owner_domain = "DOM-CAP"
+component = "CMP-PLATFORM-CORE"
+role = "平台注册、环境快照与 OS 权限状态"
+
 [dependencies]
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }

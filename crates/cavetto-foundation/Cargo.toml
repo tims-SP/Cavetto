@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[package.metadata.cavetto]
+layer = "L6-prod-composition"
+owner_domain = "DOM-ECO"
+component = "CMP-FOUNDATION-APPS"
+role = "多应用隔离、跨应用 Exchange 与可替换 Shell/Skin 组装宿主"
+
 [dependencies]
 cavetto-core = { path = "../cavetto-core" }
 cavetto-spidermonkey = { path = "../cavetto-spidermonkey" }

@@ -6,7 +6,7 @@
       "id": "DOM-FRM",
       "slug": "framework-runtime",
       "name": "Framework Runtime",
-      "summary": "Selected SpiderMonkey target and migration; existing Full Hermes/HBC baseline, Solid 2.0 adapter, authorized evaluation and JS-to-Rust bridge.",
+      "summary": "SpiderMonkey JS runtime (Native + Web WASI Worker), Solid 2.0 universal adapter, authorized evaluation and JS-to-Rust bridge; historical Hermes/HBC entries retained as deprecated records.",
       "doc_path": "docs/product/domains/framework-runtime.md",
       "capabilities": [
         "VM & Bytecode Execution",
@@ -34,7 +34,7 @@
       "id": "DOM-INP",
       "slug": "input-events",
       "name": "Input & Event",
-      "summary": "Real Host input normalization and reverse Host-to-Hermes event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.",
+      "summary": "Real Host input normalization and reverse Host-to-JS-runtime event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.",
       "doc_path": "docs/product/domains/input-events.md",
       "capabilities": [
         "Host-to-Hermes Event Bridge",

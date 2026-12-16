@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L1-primitives"
+owner_domain = "DOM-SCN"
+component = "CMP-UI-MUTATION"
+role = "强类型 Mutation 协议解码与事务性 retained Scene 图"
+
 [dependencies]
 async-channel = "2"
 cavetto-motion = { path = "../cavetto-motion" }

@@ -16,7 +16,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 
 ### DOM-FRM — [Framework Runtime](domains/framework-runtime.md)
 
-Selected SpiderMonkey target and migration; existing Full Hermes/HBC baseline, Solid 2.0 adapter, authorized evaluation and JS-to-Rust bridge.
+SpiderMonkey JS runtime (Native + Web WASI Worker), Solid 2.0 universal adapter, authorized evaluation and JS-to-Rust bridge; historical Hermes/HBC entries retained as deprecated records.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
@@ -46,7 +46,7 @@ Retained Scene graph, transactional mutation engine, Motion, actual UI Host rend
 
 ### DOM-INP — [Input & Event](domains/input-events.md)
 
-Real Host input normalization and reverse Host-to-Hermes event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.
+Real Host input normalization and reverse Host-to-JS-runtime event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|

@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[package.metadata.cavetto]
+layer = "app"
+owner_domain = "DOM-ECO"
+component = "CMP-DESKTOP-WORKSPACE"
+role = "原生桌面工作区应用（含 GPUI 直连视图的待收敛例外）"
+
 [dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["font-kit"] }
 gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }

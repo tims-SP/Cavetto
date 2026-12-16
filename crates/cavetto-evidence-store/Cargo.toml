@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L1-primitives"
+owner_domain = "DOM-OBS"
+component = "CMP-EVIDENCE-STORE"
+role = "本地 SQLite 证据库与内容寻址制品存储"
+
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
 rusqlite = { version = "0.32", features = ["backup", "bundled"] }

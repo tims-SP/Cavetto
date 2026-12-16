@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[package.metadata.cavetto]
+layer = "app"
+owner_domain = "DOM-ECO"
+component = "CMP-FOUNDATION"
+role = "Reading desk 三个信任 Rust 应用及 Foundation JSX 源码目录"
+
 [dependencies]
 cavetto-core = { path = "../../crates/cavetto-core" }
 roxmltree = "0.21"

@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L4-adapter"
+owner_domain = "DOM-PLT"
+component = "CMP-PLATFORM-MOBILE"
+role = "Zed GPUI v1.30.2 的 Android 平台后端适配"
+
 [lib]
 doctest = false
 

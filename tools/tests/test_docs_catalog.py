@@ -151,6 +151,96 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "broken link target"):
                 docs_catalog.check_markdown_links(tmp_root, [bad_md])
 
+    def _copy_arch_fixture(self, tmp_root: Path) -> dict:
+        import shutil
+
+        for rel in ("Cargo.toml", "docs/architecture-policy.json", "docs/ARCHITECTURE_MAP.zh-CN.md", "tools/upstream/gpui.toml"):
+            dst = tmp_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / rel, dst)
+        for p in (REPO_ROOT / "tools").glob("patch_zed_*.py"):
+            dst = tmp_root / "tools" / p.name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text("# stub\n", encoding="utf-8")
+        for pat in ("crates/*/Cargo.toml", "apps/*/Cargo.toml", "packages/*/package.json"):
+            for src in REPO_ROOT.glob(pat):
+                dst = tmp_root / src.relative_to(REPO_ROOT)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+        return self._load_repo_catalog()
+
+    def test_arch_policy_rejects_disallowed_layer_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-platform-core" / "Cargo.toml"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8")
+                + '\ncavetto-core = { path = "../cavetto-core" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "architecture dependency violation"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_forbidden_external_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8") + '\ngpui = "0.1"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "architecture external dependency violation"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_missing_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "crates" / "cavetto-install" / "Cargo.toml"
+            text = manifest.read_text(encoding="utf-8").replace("[package.metadata.cavetto]", "[package.metadata.other]")
+            manifest.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"missing \[package\.metadata\.cavetto\]"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_stale_exception(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            manifest = tmp_root / "apps" / "desktop" / "Cargo.toml"
+            lines = [
+                line for line in manifest.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("gpui ") and not line.startswith("gpui_platform ")
+            ]
+            manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "stale known_exceptions"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_unlisted_zed_patch_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            (tmp_root / "tools" / "patch_zed_extra.py").write_text("# forbidden\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "patch script set is frozen"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_stale_architecture_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            arch_map = tmp_root / "docs" / "ARCHITECTURE_MAP.zh-CN.md"
+            arch_map.write_text(
+                f"{docs_catalog.ARCH_BEGIN_MARKER}\n# stale\n{docs_catalog.ARCH_END_MARKER}\n",
+                encoding="utf-8",
+            )
+            arch = docs_catalog.validate_architecture_policy(tmp_root, cat)
+            expected = docs_catalog.replace_generated_arch_block(
+                arch_map.read_text(encoding="utf-8"),
+                docs_catalog.render_architecture_model_block(arch),
+            )
+            self.assertNotEqual(arch_map.read_text(encoding="utf-8"), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

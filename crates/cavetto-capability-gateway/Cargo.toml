@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[package.metadata.cavetto]
+layer = "L2-services"
+owner_domain = "DOM-CAP"
+component = "CMP-CAPABILITY-GATEWAY"
+role = "能力注册、动态权限引擎、网络网关与平台 Provider 调度"
+
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
 cavetto-evidence-store = { path = "../cavetto-evidence-store" }
