@@ -60,7 +60,7 @@ fn render_offscreen(
     })?;
     app_cx.simulate_window_scale_factor_change(handle.into(), scale_factor);
     app_cx.run_until_parked();
-    Ok(app_cx.capture_screenshot(handle.into())?)
+    app_cx.capture_screenshot(handle.into())
 }
 
 fn build_scene(ops: serde_json::Value) -> anyhow::Result<Scene> {

@@ -2067,7 +2067,7 @@ impl DevRuntimeCore {
                 let mode = p.get("mode").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing mode".into(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 self.test_control
-                    .record_clock_intervention(&ctx, "test_control.clock.set_mode", Some(mode), &p)
+                    .record_clock_intervention(&ctx, "test_control.clock.set_mode", Some(mode), p)
                     .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
                 let out = self.host.motion_clock_set_mode(mode).map_err(|e| ("CLOCK_ERROR", e, false))?;
                 if self.recording.is_recording() {
@@ -2095,7 +2095,7 @@ impl DevRuntimeCore {
                 let mode = p.get("mode").and_then(Value::as_str).unwrap_or("");
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 self.test_control
-                    .record_clock_intervention(&ctx, "test_control.clock.reset", if mode.is_empty() { None } else { Some(mode) }, &p)
+                    .record_clock_intervention(&ctx, "test_control.clock.reset", if mode.is_empty() { None } else { Some(mode) }, p)
                     .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
                 let out = self.host.motion_clock_reset(start_us, mode).map_err(|e| ("CLOCK_ERROR", e, false))?;
                 if self.recording.is_recording() {
@@ -2122,7 +2122,7 @@ impl DevRuntimeCore {
                 let delta_ms = p.get("deltaMs").or_else(|| p.get("delta_ms")).and_then(Value::as_f64).ok_or(("INVALID_ARGUMENT", "missing deltaMs".into(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 self.test_control
-                    .record_clock_intervention(&ctx, "test_control.clock.advance", None, &p)
+                    .record_clock_intervention(&ctx, "test_control.clock.advance", None, p)
                     .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
                 let out = self.host.motion_clock_advance(delta_ms).map_err(|e| ("CLOCK_ERROR", e, false))?;
                 if self.recording.is_recording() {
@@ -2149,7 +2149,7 @@ impl DevRuntimeCore {
                 let dt_ms = p.get("dtMs").or_else(|| p.get("dt_ms")).and_then(Value::as_f64);
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 self.test_control
-                    .record_clock_intervention(&ctx, "test_control.clock.step_frame", None, &p)
+                    .record_clock_intervention(&ctx, "test_control.clock.step_frame", None, p)
                     .map_err(|e| ("CLOCK_POLICY_ERROR", e, false))?;
                 let out = self.host.motion_clock_step_frame(dt_ms).map_err(|e| ("CLOCK_ERROR", e, false))?;
                 if self.recording.is_recording() {
@@ -7791,7 +7791,7 @@ mod tests {
                 params: json!({ "sourceFile": "App.tsx", "line": 12 }),
             });
             assert_eq!(by_src["data"]["status"], "resolved");
-            assert_eq!(by_src["data"]["sceneNodes"].as_array().unwrap().len() >= 1, true);
+            assert!(!by_src["data"]["sceneNodes"].as_array().unwrap().is_empty());
         }
 
         // 6. R2.4 Full reload clears active dev hooks & sourcemaps cleanly

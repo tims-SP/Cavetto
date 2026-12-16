@@ -1437,9 +1437,7 @@ impl SqliteEvidenceStore {
 
 impl EvidenceStoreBackend for SqliteEvidenceStore {
     fn submit(&self, record: EvidenceRecordEnvelope) -> Result<CommitAck, String> {
-        if let Err(e) = record.validate() {
-            return Err(e);
-        }
+        record.validate()?;
         match record.persistence_class {
             PersistenceClass::BestEffort => {
                 match self.sender.try_send(WriterCmd::Write {

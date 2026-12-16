@@ -122,11 +122,7 @@ impl BoundedEventStream {
     pub fn read_since(&self, after_seq: u64, max_items: usize) -> EventReadBatch {
         let earliest_available = self.queue.front().map(|e| e.seq).unwrap_or(self.next_seq);
         let expected_next = after_seq + 1;
-        let lagged = if earliest_available > expected_next {
-            earliest_available - expected_next
-        } else {
-            0
-        };
+        let lagged = earliest_available.saturating_sub(expected_next);
         let mut out = Vec::new();
         for ev in &self.queue {
             if ev.seq > after_seq {

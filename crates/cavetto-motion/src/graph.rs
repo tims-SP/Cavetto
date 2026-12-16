@@ -54,7 +54,9 @@ pub enum DriverKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum InterruptionPolicy {
+    #[default]
     RetargetPreserveVelocity,
     BlendAdditive,
     CrossFade,
@@ -62,25 +64,17 @@ pub enum InterruptionPolicy {
     Cancel,
 }
 
-impl Default for InterruptionPolicy {
-    fn default() -> Self {
-        Self::RetargetPreserveVelocity
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum CompositionRule {
+    #[default]
     Replace,
     Additive,
     Multiply,
 }
 
-impl Default for CompositionRule {
-    fn default() -> Self {
-        Self::Replace
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -94,7 +94,6 @@ fn storage_spaces_rejects_overlapping_roots_and_enforces_three_space_isolation()
     assert_eq!(home_entry.relative_path, "Documents/report.md");
 
     let report = core.storage_usage().unwrap();
-    assert!(!HOST_DIRECTORY_SYNC_SUPPORTED);
     assert!(!report.host_directory_sync_supported);
     assert!(report
         .host_directory_sync_note

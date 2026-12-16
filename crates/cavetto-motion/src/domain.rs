@@ -316,12 +316,8 @@ impl ScrollCoordinator {
             let parent = s.parent_scroll_id.clone();
 
             for axis_idx in 0..2 {
-                let allowed = match (s.axis, axis_idx) {
-                    (ScrollAxis::Vertical, 1)
-                    | (ScrollAxis::Horizontal, 0)
-                    | (ScrollAxis::Both, _) => true,
-                    _ => false,
-                };
+                let allowed = matches!(s.axis, ScrollAxis::Both)
+                    || matches!((s.axis, axis_idx), (ScrollAxis::Vertical, 1) | (ScrollAxis::Horizontal, 0));
                 if !allowed || remaining[axis_idx].abs() < 1e-5 {
                     continue;
                 }

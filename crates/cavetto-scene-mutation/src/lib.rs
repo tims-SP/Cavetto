@@ -72,7 +72,7 @@ pub enum Mutation {
     },
 }
 
-fn field<'a>(arr: &'a [Value], index: usize) -> Result<&'a Value, String> {
+fn field(arr: &[Value], index: usize) -> Result<&Value, String> {
     arr.get(index)
         .ok_or_else(|| format!("missing field #{index}"))
 }
@@ -83,7 +83,7 @@ fn id(arr: &[Value], index: usize) -> Result<u64, String> {
         .ok_or_else(|| format!("field #{index} is not a node id"))
 }
 
-fn string<'a>(arr: &'a [Value], index: usize) -> Result<&'a str, String> {
+fn string(arr: &[Value], index: usize) -> Result<&str, String> {
     field(arr, index)?
         .as_str()
         .ok_or_else(|| format!("field #{index} is not a string"))
