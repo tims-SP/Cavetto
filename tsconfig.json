@@ -28,7 +28,9 @@
     "packages/*/*.d.ts",
     "tests/ts/**/*.ts",
     "apps/solid/**/*.tsx",
-    "apps/solid/*.d.ts"
+    "apps/solid/*.d.ts",
+    "apps/settings-solid/**/*.tsx",
+    "apps/settings-solid/*.d.ts"
   ],
   "exclude": [
     "node_modules",
