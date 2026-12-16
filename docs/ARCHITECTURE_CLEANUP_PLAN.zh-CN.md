@@ -37,4 +37,4 @@
 
 - **A2 就近 README**：仅 `crates/cavetto-core/README.md` 已存在；其余单元 README 属文档补齐项，单独立项跟进，不阻塞架构门禁。
 - **A4 历史文档口径**：已对声称 Hermes 为现行引擎的文档补充/更新引擎说明；彻底重写历史设计文档不在本 PR 范围。
-- **命名对齐**：`cavetto-foundation` 目录名与包名 `cavetto-foundation-host` 等错位属机械重命名事项，另开 PR 处理（会触发生成块与依赖引用同步）。
+- **命名对齐**：`crates/cavetto-foundation-host` 已完成目录名与包名对齐；Rust/TS 测试 SDK 已分别为 `cavetto-test-sdk` 与 `@cavetto/test-sdk`（本分支待合并同步相关引用与生成块）。

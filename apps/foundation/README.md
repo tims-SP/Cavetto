@@ -12,7 +12,7 @@
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成
-- Rust：`src/`、`Cargo.toml`（包名 `cavetto-foundation`，与 `crates/cavetto-foundation` 的 `cavetto-foundation-host` 命名错位见 Issue #70）；TSX：`app.tsx`、`shell.tsx`、`shell-deck.tsx`、`feed-reader.tsx`、`staging-board.tsx`、`file-manager.tsx`、`jsx.d.ts`、`package.json`。
+- Rust：`src/`、`Cargo.toml`（包名 `cavetto-foundation`）；TSX：`app.tsx`、`shell.tsx`、`shell-deck.tsx`、`feed-reader.tsx`、`staging-board.tsx`、`file-manager.tsx`、`jsx.d.ts`、`package.json`。
 
 ## 测试与验证入口
 - Rust：`cargo test -p cavetto-foundation`（需工具链）；JS：`npm run typecheck` / `npm run test:ts`（仓库根）。

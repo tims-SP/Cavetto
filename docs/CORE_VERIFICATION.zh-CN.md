@@ -21,7 +21,7 @@
 
 ## 合入主干后的 K01–K14 核对
 
-原生 Rust 工作区使用 [Core](../crates/cavetto-core/README.md) 和 [Rust 应用库](../apps/foundation/src)。默认开发宿主运行 [SpiderMonkey](../crates/cavetto-spidermonkey/src) 和 [Foundation Host](../crates/cavetto-foundation/src)。前者的生命周期单测不能证明后者已经接入同一套发布和授权机制。下表把可复查行为与仍待验证的范围分开。各平台输入、文件摘要、画面及失败记录见[集成验收](CORE_ACTIONS.zh-CN.md)。
+原生 Rust 工作区使用 [Core](../crates/cavetto-core/README.md) 和 [Rust 应用库](../apps/foundation/src)。默认开发宿主运行 [SpiderMonkey](../crates/cavetto-spidermonkey/src) 和 [Foundation Host](../crates/cavetto-foundation-host/src)。前者的生命周期单测不能证明后者已经接入同一套发布和授权机制。下表把可复查行为与仍待验证的范围分开。各平台输入、文件摘要、画面及失败记录见[集成验收](CORE_ACTIONS.zh-CN.md)。
 
 | #48 验收点 | 已实现或测得的行为 | 仍需验证或扩展的范围 |
 |---|---|---|
