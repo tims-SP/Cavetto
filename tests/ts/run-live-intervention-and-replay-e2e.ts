@@ -132,12 +132,12 @@ async function main() {
 
       await step("u3_eval_source_module_hmr", async () => {
         const hmr = await client.appUpdateModule({
-          moduleId: "apps/settings-redux/App.jsx",
+          moduleId: "apps/settings-redux/App.tsx",
           codeRevision: "rev-e2e-hmr-1",
           artifactDigest: "sha256:e2e-hmr-1",
           hmrAccepted: true,
           source:
-            "JSON.stringify(globalThis.__cavettoHmrApply('apps/settings-redux/App.jsx', 'rev-e2e-hmr-1'));",
+            "JSON.stringify(globalThis.__cavettoHmrApply('apps/settings-redux/App.tsx', 'rev-e2e-hmr-1'));",
         });
         assert.equal(hmr.ok, true, `app.update.module failed: ${JSON.stringify(hmr)}`);
         hmrStatus = hmr.data.receipt.status;

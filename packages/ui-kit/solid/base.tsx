@@ -1,0 +1,266 @@
+import { createMemo, For, onSettled, Show } from "solid-js";
+import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } from "../tokens.js";
+import type { ButtonSize, ButtonVariant, ThemeName } from "../tokens.js";
+import { emitMotion } from "../../../shared/scene.js";
+import type { SceneNode } from "../../../shared/scene.js";
+
+interface BaseProps { id?: string; children?: unknown; }
+interface ButtonProps extends BaseProps {
+  testId?: string; label?: unknown; variant?: ButtonVariant; size?: ButtonSize; theme?: string;
+  disabled?: boolean; onClick?: (ev: unknown) => void;
+}
+interface BadgeProps extends BaseProps { theme?: string; variant?: "default" | "secondary" | "destructive"; label?: unknown; }
+interface CardProps extends BaseProps { theme?: string; title?: unknown; description?: unknown; }
+interface AlertProps extends BaseProps { theme?: string; variant?: "default" | "destructive"; title?: unknown; }
+interface AvatarProps extends BaseProps { theme?: string; size?: number; src?: string; alt?: string; fallback?: unknown; fit?: string; }
+interface BreadcrumbItem { label?: string; }
+interface BreadcrumbProps extends BaseProps { items?: Array<string | BreadcrumbItem>; }
+interface EmptyProps extends BaseProps { title?: unknown; description?: unknown; }
+interface ItemProps extends BaseProps { label?: unknown; onClick?: (ev?: unknown) => void; }
+interface MarkerProps extends BaseProps { color?: string; }
+interface ProgressProps extends BaseProps { value?: number | string; width?: number; }
+interface SkeletonProps extends BaseProps { animated?: boolean; repeatCount?: number; width?: number | string; height?: number; }
+interface SpinnerProps extends BaseProps { theme?: string; repeatCount?: number; label?: unknown; }
+interface TypographyProps extends BaseProps { variant?: "h1" | "h2" | "h3" | "p" | "muted"; }
+interface DirectionProps extends BaseProps { dir?: "row" | "column"; }
+
+export function Button(props: ButtonProps) {
+  const recipe = createMemo(() =>
+    resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme })
+  );
+  return (
+    <button
+      id={props.id}
+      testId={props.testId}
+      role="button"
+      label={props.label}
+      disabled={!!props.disabled}
+      background={recipe().background}
+      color={recipe().color}
+      borderColor={recipe().borderColor}
+      borderWidth={recipe().borderWidth}
+      padding={recipe().padding}
+      fontSize={recipe().fontSize}
+      radius={recipe().radius}
+      stateRecipes={recipe().stateRecipes}
+      onClick={(ev: unknown) => !props.disabled && props.onClick?.(ev)}
+    >
+      {props.children ?? props.label ?? "Button"}
+    </button>
+  );
+}
+
+export function ButtonGroup(props: BaseProps) {
+  return (
+    <row id={props.id} role="group" gap={2}>
+      {props.children}
+    </row>
+  );
+}
+
+export function Badge(props: BadgeProps) {
+  const t = createMemo(() => resolveTheme(props.theme));
+  const bg = createMemo(() =>
+    props.variant === "destructive"
+      ? t().destructive
+      : props.variant === "secondary"
+        ? t().secondary
+        : t().primary
+  );
+  return (
+    <panel id={props.id} role="status" background={bg()} color={t().primaryForeground} radius={scales.radius.full} padding={4} fontSize={scales.fontSize.xs}>
+      <label>{props.children ?? props.label}</label>
+    </panel>
+  );
+}
+
+export function Card(props: CardProps) {
+  const r = createMemo(() => resolveCardRecipe(props.theme));
+  const t = createMemo(() => resolveTheme(props.theme));
+  return (
+    <column id={props.id} role="region" background={r().background} color={r().color} borderColor={r().borderColor} borderWidth={r().borderWidth} radius={r().radius} padding={r().padding} gap={r().gap}>
+      <Show when={props.title}>
+        <label fontSize={scales.fontSize.lg} fontWeight="semibold">{props.title}</label>
+      </Show>
+      <Show when={props.description}>
+        <label fontSize={scales.fontSize.xs} color={t().mutedForeground}>{props.description}</label>
+      </Show>
+      {props.children}
+    </column>
+  );
+}
+
+export function Alert(props: AlertProps) {
+  const t = createMemo(() => resolveTheme(props.theme));
+  const border = () => (props.variant === "destructive" ? t().destructive : t().border);
+  return (
+    <column id={props.id} role="alert" borderColor={border()} borderWidth={1} radius={scales.radius.md} padding={scales.spacing[3]} background={t().card}>
+      <Show when={props.title}>
+        <label fontWeight="semibold">{props.title}</label>
+      </Show>
+      {props.children}
+    </column>
+  );
+}
+
+export function AspectRatio(props: BaseProps & { width?: number; ratio?: number }) {
+  const w = () => props.width || 240;
+  const h = () => Math.round(w() / (props.ratio || 16 / 9));
+  return <panel id={props.id} width={w()} height={h()} clip={true}>{props.children}</panel>;
+}
+
+export function Avatar(props: AvatarProps) {
+  const t = createMemo(() => resolveTheme(props.theme));
+  const sz = () => props.size || 36;
+  return (
+    <panel id={props.id} width={sz()} height={sz()} radius={9999} clip={true} background={t().secondary} align="center" justify="center">
+      <Show when={props.src} fallback={<label>{props.fallback || "?"}</label>}>
+        <image src={props.src} alt={props.alt || "avatar"} fit={props.fit || "cover"} width={sz()} height={sz()} radius={9999} />
+      </Show>
+    </panel>
+  );
+}
+
+export function Breadcrumb(props: BreadcrumbProps) {
+  const items = () => props.items || [];
+  return (
+    <row id={props.id} role="navigation" name="Breadcrumb" gap={4}>
+      <For each={items()}>
+        {(it, idx) => (
+          <row gap={4}>
+            <Show when={idx() > 0}>
+              <label>/</label>
+            </Show>
+            <label>{typeof it === "string" ? it : (it.label ?? "")}</label>
+          </row>
+        )}
+      </For>
+    </row>
+  );
+}
+
+export function Empty(props: EmptyProps) {
+  return (
+    <column id={props.id} padding={16} align="center" justify="center" gap={8}>
+      <label fontWeight="semibold">{props.title || "Empty"}</label>
+      <Show when={props.description}>
+        <label fontSize={12}>{props.description}</label>
+      </Show>
+      {props.children}
+    </column>
+  );
+}
+
+export function Item(props: ItemProps) {
+  return (
+    <row id={props.id} padding={8} gap={8} onClick={props.onClick}>
+      {props.children ?? <label>{props.label}</label>}
+    </row>
+  );
+}
+
+export function Kbd(props: BaseProps) {
+  return (
+    <panel id={props.id} background={themes.dark.secondary} borderColor={themes.dark.border} borderWidth={1} radius={4} padding={4}>
+      <label fontSize={11}>{props.children}</label>
+    </panel>
+  );
+}
+
+export function Marker(props: MarkerProps) {
+  return (
+    <panel id={props.id} width={8} height={8} radius={9999} background={props.color || themes.dark.accent} />
+  );
+}
+
+export function Progress(props: ProgressProps) {
+  const pct = createMemo(() => Math.max(0, Math.min(100, Number(props.value || 0))));
+  return (
+    <panel id={props.id} role="progressbar" value={pct()} width={props.width || 200} height={8} radius={4} background={themes.dark.secondary}>
+      <panel width={`${pct()}%`} height={8} radius={4} background={themes.dark.primary} />
+    </panel>
+  );
+}
+
+export function Separator(props: BaseProps) {
+  return <divider id={props.id} role="separator" />;
+}
+
+export function Skeleton(props: SkeletonProps) {
+  let panelRef: SceneNode | null = null;
+  onSettled(() => {
+    if (panelRef && props.animated !== false) {
+      emitMotion(panelRef, {
+        trackId: `${props.id || "skeleton"}-shimmer`,
+        elementId: props.id || "skeleton",
+        channel: "opacity",
+        from: 0.35,
+        to: 0.9,
+        durationMs: 650,
+        easing: "ease_in_out",
+        repeatCount: props.repeatCount ?? 3,
+        autoReverse: true,
+      });
+    }
+  });
+  return (
+    <panel
+      id={props.id}
+      width={props.width || 120}
+      height={props.height || 16}
+      radius={4}
+      background={themes.dark.secondary}
+      opacity={0.55}
+      ref={(el: SceneNode) => {
+        panelRef = el;
+      }}
+    />
+  );
+}
+
+export function Spinner(props: SpinnerProps) {
+  const t = createMemo(() => resolveTheme(props.theme));
+  let dotRef: SceneNode | null = null;
+  onSettled(() => {
+    if (dotRef) {
+      emitMotion(dotRef, {
+        trackId: `${props.id || "spinner"}-pulse`,
+        elementId: props.id || "spinner",
+        channel: "opacity",
+        from: 0.35,
+        to: 1.0,
+        durationMs: 420,
+        easing: "ease_in_out",
+        repeatCount: props.repeatCount ?? 3,
+        autoReverse: true,
+      });
+    }
+  });
+  return (
+    <row id={props.id} role="status" busy={true} gap={6} align="center">
+      <panel
+        width={14}
+        height={14}
+        radius={9999}
+        borderColor={t().primary}
+        borderWidth={2}
+        background={t().secondary}
+        ref={(el: SceneNode) => {
+          dotRef = el;
+        }}
+      />
+      <label fontSize={12} color={t().mutedForeground}>{props.label || "Loading..."}</label>
+    </row>
+  );
+}
+
+const TYPOGRAPHY_SIZES = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
+
+export function Typography(props: TypographyProps) {
+  const fs = () => TYPOGRAPHY_SIZES[props.variant || "p"] || 14;
+  return <label id={props.id} fontSize={fs()} fontWeight={props.variant?.startsWith("h") ? "bold" : "normal"}>{props.children}</label>;
+}
+
+export function Direction(props: DirectionProps) {
+  return <panel id={props.id} direction={props.dir || "column"}>{props.children}</panel>;
+}

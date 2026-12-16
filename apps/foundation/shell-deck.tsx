@@ -1,7 +1,14 @@
-import { start, Action } from "./app.jsx";
+import { start, Action } from "./app.tsx";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 
-function DeckDestination(props) {
+interface DeckDestinationProps {
+  name: string;
+  selected: string;
+  request: (action: string, data?: Record<string, unknown>) => void;
+  children?: unknown;
+}
+
+function DeckDestination(props: DeckDestinationProps) {
   const active = () => props.selected === props.name;
   return (
     <row align="center" gap={6}>
@@ -14,7 +21,12 @@ function DeckDestination(props) {
   );
 }
 
-start({ selected: "reader", status: "Deck workspace ready" }, (state, request) => (
+interface DeckState {
+  selected: string;
+  status?: string;
+}
+
+start<DeckState>({ selected: "reader", status: "Deck workspace ready" }, (state, request) => (
   <column id="cavetto-shell" background="#EDF3F0" width="full" height="full" padding={10} gap={8}>
     <column id="shell-deck" flex={1} minHeight={0} gap={8}>
       <row align="center" justify="between" gap={10}>

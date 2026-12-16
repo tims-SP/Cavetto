@@ -193,17 +193,6 @@
       "expires_on": "2027-06-30"
     },
     {
-      "id": "EX-003",
-      "from": "cavetto-gpui-host-renderer",
-      "kind": "internal_normal",
-      "target": "cavetto-gpui-android-backend",
-      "invariant": "I6",
-      "verdict": "deviation",
-      "reason": "Android 平台后端应在 L6 组装入口接线，而非写死在共享 L4 渲染器中。",
-      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/65",
-      "expires_on": "2027-06-30"
-    },
-    {
       "id": "EX-006",
       "from": "@cavetto/app-settings-redux",
       "kind": "internal_normal",
