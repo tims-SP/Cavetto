@@ -7,7 +7,7 @@ The broader architecture remains a proposal. The [Rust Reading desk](product/fea
 
 ## Implementation guide
 
-[Desktop](product/features/FTR-ECO-002-desktop-workspace.md) opens bundled Rust applications on demand in a Linux GPUI window. The Host maintains private application directories separately from the user-selected library. The sidebar, tabs and pinned Board are bundled layouts. The following table maps implemented entry points to their current limits. Section 5 describes the wider product goals.
+[Desktop](product/features/FTR-ECO-002-desktop-workspace.md)（[`crates/cavetto-desktop-host`](../crates/cavetto-desktop-host/README.md)）目前以**明确过渡形态**在 Linux GPUI 窗口中运行内置 Rust 原生视图（含尚未迁入 TSX 端的照片、视频与电子书模块）；**后续上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再以 Rust 直连 GPUI 扩展新的上层应用界面。The Host maintains private application directories separately from the user-selected library. The sidebar, tabs and pinned Board are bundled layouts. The following table maps implemented entry points to their current limits. Section 5 describes the wider product goals.
 
 | Application | Current entry point and behavior | Limit to keep visible |
 |---|---|---|

@@ -427,24 +427,30 @@ def extract_js_imports(text: str) -> list[tuple[str, int]]:
     return [(spec, cleaned.count("\n", 0, start) + 1) for start, spec in sorted(found.items())]
 
 
+def _resolve_file_candidates(repo_root: Path, base: Path, spec: str, importer_rel: str) -> str:
+    resolved_base = base.resolve()
+    candidates = [resolved_base]
+    candidates += [Path(str(resolved_base) + ext) for ext in (*JS_SUFFIXES, ".json")]
+    candidates += [resolved_base / idx for idx in JS_INDEX_FILES]
+    repo_resolved = repo_root.resolve()
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                return cand.relative_to(repo_resolved).as_posix()
+            except ValueError as exc:
+                raise ValueError(f"JS import escapes repository root: {spec!r} in {importer_rel}") from exc
+    raise ValueError(f"unresolved JS import {spec!r} in {importer_rel}")
+
+
 def _resolve_js_specifier(repo_root: Path, importer: Path, spec: str) -> tuple[str, str]:
     """Return ("builtin"|"external"|"file", value). For files value is repo-relative."""
+    importer_rel = importer.relative_to(repo_root).as_posix()
     if spec.startswith("node:"):
         return "builtin", spec
     if spec.startswith("."):
-        base = (importer.parent / spec).resolve()
-        candidates = [base]
-        candidates += [Path(str(base) + ext) for ext in (*JS_SUFFIXES, ".json")]
-        candidates += [base / idx for idx in JS_INDEX_FILES]
-        for cand in candidates:
-            if cand.is_file():
-                try:
-                    return "file", cand.relative_to(repo_root.resolve()).as_posix()
-                except ValueError as exc:
-                    raise ValueError(f"JS import escapes repository root: {spec!r} in {importer}") from exc
-        raise ValueError(f"unresolved JS import {spec!r} in {importer.relative_to(repo_root).as_posix()}")
+        return "file", _resolve_file_candidates(repo_root, importer.parent / spec, spec, importer_rel)
     if spec.startswith("/"):
-        raise ValueError(f"absolute JS import {spec!r} in {importer.relative_to(repo_root).as_posix()}")
+        raise ValueError(f"absolute JS import {spec!r} in {importer_rel}")
     return "external", spec
 
 
@@ -509,19 +515,36 @@ def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir:
                     continue
                 if kind == "external":
                     pkg = _external_package_name(value)
-                    if pkg in js_by_pkg and value == pkg:
+                    if pkg in js_by_pkg:
                         target = js_by_pkg[pkg]
+                        if value == pkg:
+                            if target["name"] != owner["name"]:
+                                owner["imports"].append({
+                                    "spec": spec, "line": line, "target": target["name"],
+                                    "target_file": None, "file": rel,
+                                })
+                                owner["internal_deps"].add(target["name"])
+                            continue
+                        subpath = value[len(pkg) + 1:]
+                        target_root = (repo_root / target["dir"]).resolve()
+                        try:
+                            resolved_rel = _resolve_file_candidates(
+                                repo_root, target_root / subpath, spec, rel
+                            )
+                        except ValueError as exc:
+                            raise ValueError(f"{rel}:{line}: {exc}") from exc
+                        resolved_abs = (repo_root / resolved_rel).resolve()
+                        try:
+                            resolved_abs.relative_to(target_root)
+                        except ValueError as exc:
+                            raise ValueError(
+                                f"{rel}:{line}: JS package subpath import {spec!r} escapes {target['dir']}"
+                            ) from exc
                         kind = "file"
-                        value = f"{target['dir']}/{'?'}"
-                        # bare workspace package: crosses unit directly, entry is public
-                        owner["imports"].append({
-                            "spec": spec, "line": line, "target": target["name"],
-                            "target_file": None, "file": rel,
-                        })
-                        owner["internal_deps"].add(target["name"])
+                        value = resolved_rel
+                    else:
+                        owner["external_deps"].add(pkg)
                         continue
-                    owner["external_deps"].add(pkg)
-                    continue
                 # kind == "file": find owning JS unit
                 target_unit = _owning_unit(value, js_by_dir_sorted)
                 if target_unit is None:

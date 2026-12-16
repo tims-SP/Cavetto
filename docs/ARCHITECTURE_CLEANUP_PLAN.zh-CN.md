@@ -26,8 +26,28 @@
 
 EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、EX-006（#68）均已清理。
 
-## 4. 关联待办（非 EX 越界）
+## 4. 关联待办与未完结任务台账（非 EX 越界）
 
-- **A2 就近 README**：仅 `crates/cavetto-core/README.md` 已存在；其余单元 README 属文档补齐项，单独立项跟进，不阻塞架构门禁。
-- **A4 历史文档口径**：已对声称 Hermes 为现行引擎的文档补充/更新引擎说明；彻底重写历史设计文档不在本 PR 范围。
-- **命名对齐**：`crates/cavetto-foundation-host` 已完成目录名与包名对齐；Rust/TS 测试 SDK 已分别为 `cavetto-test-sdk` 与 `@cavetto/test-sdk`（本分支待合并同步相关引用与生成块）。
+以下事项来自 PR #63 治理收敛后的遗留工程尾项以及目标架构对照核查，均**尚未闭环**，不得标为完成：
+
+### 4.1 明确过渡：桌面端原生 GPUI 视图退役与 SolidJS 唯一上层 UI 收口
+- **`crates/cavetto-desktop-host`（`cavetto-desktop`）明确为阶段性过渡实现**：当前内部仍保留用 Rust/GPUI 直接编写的原生视图（包括尚未在 TSX 端覆盖的照片查看器、视频播放器、电子书阅读器，以及模块内直连的文件/WebDAV/媒体逻辑）。
+- **既定方向**：**后续所有上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再新增 Rust/GPUI 直连上层应用视图。
+- **待完成收口**：将照片、视频、电子书等能力迁入 SolidJS（TSX）+ Capability Gateway + `Surface`/`Feature` 应用生态后，退役 `cavetto-desktop-host` 中的原生 UI 视图，并同步清理 `apps/desktop/tests/` 遗留目录。
+
+### 4.2 Rust 工具链与清单尾项（见 `RUST_STYLE.md` §7.1）
+- **3 个 Android 清单未使用依赖**：审计并清理 `cavetto-bench-android`（`cavetto-bench-core`）、`cavetto-dev-host-android`（`serde_json`）、`cavetto-gpui-android-backend`（`gpui`）在真实 Android 目标下的依赖必要性。
+- **格式化与 Clippy CI 门禁**：仓库存量约 1239 处 rustfmt hunk 尚未完成一次纯格式化基线提交；`cargo fmt --all -- --check` 与 `cargo clippy --workspace --all-targets`（存量约 214 行既有告警）尚未接入 `.github/workflows` 作为门禁。
+- **视觉黄金基准复验**：`cavetto-gpui-host-renderer --test visual_golden` 的 `golden_button_dialog_and_negative_defects` 在软件 Vulkan 下存在像素差异记录，需在参考 CI 渲染环境独立复验。
+
+### 4.3 TypeScript / SolidJS 工程尾项（见 `TYPESCRIPT_STYLE.md`）
+- **JSX 类型所有权收口**：目前 5 个应用的 `apps/*/jsx.d.ts` 使用全局 `declare global { namespace JSX { type Element = any; } }`；需按 `TYPESCRIPT_STYLE.md` §7 收敛为 `renderers/solid` 提供 `jsx-runtime`/`jsx-dev-runtime` 类型并通过 `jsxImportSource` 引用，消除全局命名空间污染及 `Element = any`。
+- **单行垫片与基准入口**：`packages/ui-kit` 的 10 个单行 `.js`/`.jsx` 再导出垫片、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 以及 `benchmarks/apps/solid/main.jsx` 后续在构建链与公共入口统一后收敛；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查并按需评估。
+
+### 4.4 目标架构与主线未完结任务（Issue #57–#61）
+- **文档与归属历史项**：`crates/*/README.md` 32 个单元就近说明与顶层文档状态头已随 #70（PR #91）补齐；已退役 Hermes 文档保留历史对照口径，不作为现行架构依据。
+- **Runtime 闭环（#57）**：SpiderMonkey 六端真机实测（iOS 真机 JITless/PBL、Android 真机、独立 Safari）、正式应用内 SM5 断点/栈帧调试与 6 端预编译 `libmozjs` 发布校验链。
+- **应用生态与 Skin 组合（#58）**：独立可安装/可替换第二套 Skin 验收、`Surface` 之外的通用 `Component` 与 `Feature/API` 开放注册、跨根撤权、跨进程任务恢复与三方隔离（`CTR-APP-ECOSYSTEM-ARCH` 从 `draft` 转正）。
+- **Capability 深化**：在现有 `Register`/`Bind`/`Invoke`/`Authorization`/`Lifecycle` 骨架上，补齐通用的 `Subscribe`/`Session` 语义，以及文件/通信/媒体领域契约与第三方服务接入。
+- **Storage 同步**：`storage.sync`（宿主机目录按摘要增量同步、保留冲突副本、不静默传播删除）当前显式延后并在全平台返回 `UNSUPPORTED_CAPABILITY`，待后续专项开启。
+- **Node 兼容 / 并发响应性 / GPUI 能力开放**：分别由 `#59`（Node v24.24.0 API 台账与 Linux 优先扩展）、`#60`（R6-C5 多应用公平调度与 IR01–IR20 验收）、`#61`（固定 GPUI `v1.30.2` P0–P1 能力经 Scene/Host 契约暴露）跟进；多图形后端（`#62` / R6.4–R8）与 MCU 方向当前明确不启动。

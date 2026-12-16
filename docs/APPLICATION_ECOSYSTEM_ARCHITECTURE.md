@@ -10,11 +10,11 @@ The broader architecture remains a proposal. The [Rust Reading desk](product/fea
 
 ## Current implementation boundary
 
-[Core](../crates/cavetto-core/README.md) runs trusted Rust applications inside one process. It pins publisher and release identities, resolves declared operation versions, scopes execution and grants to live generations, and coordinates leases, presentation and local save tasks. [Reading desk](product/features/FTR-ECO-001-reading-desk.md) exercises the three-app local workflow. [Desktop host](../crates/cavetto-desktop-host/src/main.rs) is an L6 production composition root binding six bundled applications to native GPUI views and a user-selected library. The two Hosts have separate state, input routes and acceptance evidence.
+[Core](../crates/cavetto-core/README.md) runs trusted Rust applications inside one process. It pins publisher and release identities, resolves declared operation versions, scopes execution and grants to live generations, and coordinates leases, presentation and local save tasks. [Reading desk](product/features/FTR-ECO-001-reading-desk.md) exercises the three-app local workflow. [Desktop host](../crates/cavetto-desktop-host/src/main.rs) is an L6 **transitional** production composition root binding six bundled applications to native GPUI views and a user-selected library; going forward, upper-layer UI will ONLY be authored in SolidJS (TSX via SpiderMonkey + Scene/Host), not new direct Rust/GPUI application views. The two Hosts have separate state, input routes and acceptance evidence.
 
 The [SpiderMonkey development Host](../crates/cavetto-dev-host/src/sm_host.rs) loads the Shell, Reader, Board and Files as four independent JavaScript instances. The [Foundation Host](../crates/cavetto-foundation-host/src/lib.rs) coordinates native operations, and the [browser adapter](../platforms/web/cavetto-foundation.js) uses origin-private storage. [Signed Foundation releases](product/features/FTR-ECO-004-signed-install.md) update those four bundles together on desktop and Web.
 
-The following sections describe the larger design. Desktop currently performs some filesystem, media and network operations in its own Rust modules. End-to-end mediation through the capability registry, general provider composition and third-party isolation remain separate work.
+The following sections describe the larger design. Desktop currently performs some filesystem, media and network operations in its own Rust modules as part of that transitional slice. Migrating remaining desktop capabilities (such as Images, Video and Books) into SolidJS applications, end-to-end mediation through the capability registry, general provider composition and third-party isolation remain separate work.
 
 ## 1. Purpose
 
