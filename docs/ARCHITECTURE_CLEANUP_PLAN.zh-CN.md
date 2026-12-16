@@ -35,14 +35,17 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **既定方向**：**后续所有上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再新增 Rust/GPUI 直连上层应用视图。
 - **待完成收口**：将照片、视频、电子书等能力迁入 SolidJS（TSX）+ Capability Gateway + `Surface`/`Feature` 应用生态后，退役 `cavetto-desktop-host` 中的原生 UI 视图，并同步清理 `apps/desktop/tests/` 遗留目录。
 
-### 4.2 Rust 工具链与清单尾项（见 `RUST_STYLE.md` §7.1）
+### 4.2 Rust 工具链与规范尾项（见 `RUST_STYLE.md` §5、§7.1 及 `docs/references/rust/`）
+- **`spidermonkey.rs` 缩小 `unsafe` 作用域并补齐 `// SAFETY:` 注释**：PR #63 在 `crates/cavetto-spidermonkey/src/spidermonkey.rs` 为满足 `unsafe_op_in_unsafe_fn` 将 9 处 `unsafe fn` / `unsafe extern "C" fn`（`check_interrupt`、`track_rejection`、`console_log`、`emit`、`capability`、`callback`、`debug_exchange_pause`、`debug_reply`、`debug_eval_with_permit`）整个函数体包进了 `unsafe { ... }`，未缩小 `unsafe` 块边界也未逐块补齐 `// SAFETY:` 安全前提说明（对照 Google Rust Style Guide 与 Microsoft `M-UNSAFE`）。
 - **3 个 Android 清单未使用依赖**：审计并清理 `cavetto-bench-android`（`cavetto-bench-core`）、`cavetto-dev-host-android`（`serde_json`）、`cavetto-gpui-android-backend`（`gpui`）在真实 Android 目标下的依赖必要性。
-- **格式化与 Clippy CI 门禁**：仓库存量约 1239 处 rustfmt hunk 尚未完成一次纯格式化基线提交；`cargo fmt --all -- --check` 与 `cargo clippy --workspace --all-targets`（存量约 214 行既有告警）尚未接入 `.github/workflows` 作为门禁。
+- **格式化与 Clippy CI 门禁**：仓库存量约 1239 处 rustfmt hunk 尚未完成一次纯格式化基线提交；`cargo fmt --all -- --check` 与 `cargo clippy --workspace --all-targets`（存量约 214 行既有告警）尚未接入 `.github/workflows` 作为 check-in gate（对照 Microsoft `M-STATIC-VERIFICATION`）。
 - **视觉黄金基准复验**：`cavetto-gpui-host-renderer --test visual_golden` 的 `golden_button_dialog_and_negative_defects` 在软件 Vulkan 下存在像素差异记录，需在参考 CI 渲染环境独立复验。
 
-### 4.3 TypeScript / SolidJS 工程尾项（见 `TYPESCRIPT_STYLE.md`）
-- **JSX 类型所有权收口**：目前 5 个应用的 `apps/*/jsx.d.ts` 使用全局 `declare global { namespace JSX { type Element = any; } }`；需按 `TYPESCRIPT_STYLE.md` §7 收敛为 `renderers/solid` 提供 `jsx-runtime`/`jsx-dev-runtime` 类型并通过 `jsxImportSource` 引用，消除全局命名空间污染及 `Element = any`。
-- **单行垫片与基准入口**：`packages/ui-kit` 的 10 个单行 `.js`/`.jsx` 再导出垫片、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 以及 `benchmarks/apps/solid/main.jsx` 后续在构建链与公共入口统一后收敛；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查并按需评估。
+### 4.3 TypeScript / SolidJS 工程与规范尾项（见 `TYPESCRIPT_STYLE.md` 及 `docs/references/{typescript,solid}/`）
+- **清理 PR #63 及衍生代码中残留的 `any`**：替换 `packages/cavetto-test-sdk/src/index.ts`（`RuntimeResponse<T = any>`、`diagnostics?: any[]`、`catch (err: any)`）以及 `tests/ts/run-redux-property-tests.ts`、`tests/ts/run-contract-and-parity.ts`、`tests/ts/run-runtime-suite.ts` 中的 `any` / `as any` 为具体类型或 `unknown` + 边界收窄（若测试 mock 确需 `any`，须写明理由）。
+- **JSX 类型所有权收口与消除全局污染**：目前 5 个应用的 `apps/*/jsx.d.ts` 使用全局 `declare global { namespace JSX { type Element = any; } }`；需按 `TYPESCRIPT_STYLE.md` §7 收敛为 `renderers/solid` 提供 `jsx-runtime`/`jsx-dev-runtime` 类型并通过 `jsxImportSource` 引用，消除全局命名空间污染及 `Element = any`（对照 VS Code 与 Google TS 规范）。
+- **公共导出补齐 TSDoc**：为 `packages/cavetto-test-sdk/src/index.ts`、`apps/settings-redux/store.d.ts` 及 `packages/` 对外接口补齐摘要、`@param`、`@returns`、`@throws` 等 TSDoc 标签（对照 `tsdoc.zip` 与 Google TS Guide）。
+- **单行 `export *` 垫片、Solid `props` 细节与基准入口**：逐步收拢 `packages/ui-kit` 的 10 个单行 `.js`/`.jsx` 再导出垫片、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 以及 `benchmarks/apps/solid/main.jsx`；清理剩余在组件体顶层读取 `props` 的遗留处（如 `packages/ui-kit/solid/motion.tsx` `MotionGroup` 的 `props.groupId || props.id`）；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查并按需评估。
 
 ### 4.4 目标架构与主线未完结任务（Issue #57–#61）
 - **文档与归属历史项**：`crates/*/README.md` 32 个单元就近说明与顶层文档状态头已随 #70（PR #91）补齐；已退役 Hermes 文档保留历史对照口径，不作为现行架构依据。
