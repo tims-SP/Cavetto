@@ -90,7 +90,7 @@ mod android_entry {
             data_dir.display()
         ));
 
-        cavetto_gpui_host_renderer::set_android_app(app);
+        cavetto_gpui_android_backend::set_android_app(app);
 
         let init = start_dev_host(
             BundleSource::EmbeddedFramework {

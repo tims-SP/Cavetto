@@ -12,7 +12,7 @@
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成
-- `App.jsx`、`main.jsx`：界面与入口；`store.js` / `store.d.ts`：Redux store 与类型声明。
+- `App.tsx`、`main.tsx`、`jsx.d.ts`：界面、入口与 Solid JSX 类型声明；`store.js` / `store.d.ts`：必要保留的 Redux store 及其类型声明。
 
 ## 测试与验证入口
 - `npm run typecheck`（仓库根）；当前存在 EX-006 待清理项。

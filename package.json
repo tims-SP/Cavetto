@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@babel/core": "7.28.5",
+    "@babel/plugin-transform-typescript": "^7.28.5",
     "@solidjs/babel-plugin": "2.0.4",
     "@stryker-mutator/core": "^10.1.1",
     "@types/node": "^22.20.8",

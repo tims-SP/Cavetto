@@ -48,9 +48,6 @@ gpui = { path = "../../.zed-source/crates/gpui", default-features = false, featu
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_ios = { path = "../../.zed-source/crates/gpui_ios" }
 
-[target.'cfg(target_os = "android")'.dependencies]
-android-activity = { version = "0.6", features = ["native-activity"] }
-cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", features = ["test-support"] }

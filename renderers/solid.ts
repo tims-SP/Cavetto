@@ -1,0 +1,212 @@
+import {createRenderer} from "@solidjs/universal";
+import {makeNode,attach,detach,changeText,setAttr,removeAttr,swapListener} from "../shared/scene.js";
+import type { SceneNode } from "../shared/scene.js";
+
+interface DevInstance {
+  instance_id: string;
+  component_name: string;
+  parent_instance_id: string | null;
+  node_ids: number[];
+  generated_line: number | null;
+  generated_column: number | null;
+}
+
+interface DevOwnership {
+  instances: Record<string, DevInstance>;
+  nodeToInstance: Record<number, string>;
+}
+
+declare global {
+  var __cavettoDevOwnership: DevOwnership | undefined;
+  var __cavettoReadDevOwnership: (() => string) | undefined;
+}
+function applyProperty(n: SceneNode, k: string, v: unknown, previous: unknown) {
+  if(/^on[A-Z]/.test(k)){
+    const event=k.slice(2).toLowerCase();
+    swapListener(n,event,previous,v);
+  }else if(v===undefined||v===null)removeAttr(n,k);else setAttr(n,k,v);
+}
+const _isDevBuild = typeof process === "undefined" ? true : process.env.NODE_ENV !== "production";
+let _devInstSeq = 0;
+const _devCompStack: DevInstance[] = [];
+function _devOwnershipRoot(): DevOwnership {
+  if (!globalThis.__cavettoDevOwnership) {
+    const root: DevOwnership = { instances: {}, nodeToInstance: {} };
+    globalThis.__cavettoDevOwnership = root;
+    globalThis.__cavettoReadDevOwnership = () => JSON.stringify(Object.values(root.instances));
+  }
+  return globalThis.__cavettoDevOwnership;
+}
+function _parseTopStackLoc(stackStr: unknown): { line: number; column: number } | null {
+  if (typeof stackStr !== "string") return null;
+  const lines = stackStr.split("\n");
+  for (const line of lines) {
+    const m = line.match(/:(\d+):(\d+)\)?\s*$/);
+    if (m && !line.includes("renderers/solid.") && !line.includes("_parseTopStackLoc")) {
+      return { line: Number(m[1]), column: Math.max(0, Number(m[2]) - 1) };
+    }
+  }
+  return null;
+}
+
+const _renderer=createRenderer({
+  createElement(name: string, staticProps?: Record<string, unknown>) {
+    const node=makeNode("element",name);
+    if(_isDevBuild && _devCompStack.length > 0){
+      const cur = _devCompStack[_devCompStack.length - 1];
+      if (cur) {
+        cur.node_ids.push(node.id);
+        _devOwnershipRoot().nodeToInstance[node.id] = cur.instance_id;
+      }
+    }
+    if(staticProps){
+      for(const k in staticProps){
+        applyProperty(node,k,staticProps[k],undefined);
+      }
+    }
+    return node;
+  },
+  createTextNode(t: unknown) {
+    const node = makeNode("text","",t);
+    if(_isDevBuild && _devCompStack.length > 0){
+      const cur = _devCompStack[_devCompStack.length - 1];
+      if (cur) {
+        cur.node_ids.push(node.id);
+        _devOwnershipRoot().nodeToInstance[node.id] = cur.instance_id;
+      }
+    }
+    return node;
+  },
+  replaceText(n: SceneNode, t: unknown) { changeText(n, t); },
+  setProperty(n: SceneNode, k: string, v: unknown, previous: unknown) { applyProperty(n, k, v, previous); },
+  insertNode(parent: SceneNode, node: SceneNode, anchor?: SceneNode | null) { attach(parent, node, anchor); },
+  removeNode(parent: SceneNode, node: SceneNode) {
+    if (node.parent !== parent) throw Error("Remove parent mismatch");
+    if (_isDevBuild) {
+      const own = globalThis.__cavettoDevOwnership;
+      if (own) {
+        const iid = own.nodeToInstance[node.id];
+        if (iid && own.instances[iid]) {
+          own.instances[iid].node_ids = own.instances[iid].node_ids.filter((id: number) => id !== node.id);
+        }
+        delete own.nodeToInstance[node.id];
+      }
+    }
+    detach(node);
+  },
+  isTextNode(n: SceneNode) { return n.type === "text"; },
+  getParentNode(n: SceneNode) { return n.parent ?? undefined; },
+  getFirstChild(n: SceneNode) { return n._first ?? undefined; },
+  getNextSibling(n: SceneNode) { return n._next ?? undefined; }
+});
+const _origCreateComponent = _renderer.createComponent;
+export const createComponent = _isDevBuild
+  ? function createComponentDev(Comp: { name?: string; displayName?: string }, props: unknown) {
+      const parent = _devCompStack.length > 0 ? (_devCompStack[_devCompStack.length - 1]?.instance_id ?? null) : null;
+      const instance_id = `comp-${++_devInstSeq}`;
+      const loc = _parseTopStackLoc(new Error().stack || "");
+      const entry = {
+        instance_id,
+        component_name: (Comp && (Comp.name || Comp.displayName)) || "Anonymous",
+        parent_instance_id: parent,
+        node_ids: [],
+        generated_line: loc ? loc.line : null,
+        generated_column: loc ? loc.column : null,
+      };
+      _devOwnershipRoot().instances[instance_id] = entry;
+      _devCompStack.push(entry);
+      try {
+        return _origCreateComponent(Comp as never, props as never);
+      } finally {
+        _devCompStack.pop();
+      }
+    }
+  : _origCreateComponent;
+export const {render,effect,memo,createElement,createTextNode,
+  insertNode,spread,setProp,mergeProps,applyRef,ref}=_renderer;
+const INNER_OWNED={};
+export function insert(parent: SceneNode, accessor: unknown, marker?: unknown, initial?: unknown, options?: unknown): unknown {
+  const read = accessor as (() => unknown) | undefined;
+  if(marker===undefined&&typeof accessor==="function"&&initial===undefined&&!options){
+    let textNode: SceneNode | null = null;
+    let prevValue: unknown = undefined;
+    let isText = false;
+    return effect(() => {
+      const v = read ? read() : undefined;
+      const t=typeof v;
+      if((t==="string"&&v!=="")||t==="number"){
+        return t==="string"?v:""+v;
+      }
+      if(v==null||t==="boolean"||v===""){
+        return null;
+      }
+      if(t==="function"){
+        if(textNode!==null&&textNode.parent===parent){
+          detach(textNode);
+        }
+        textNode=null;
+        isText=false;
+        prevValue=undefined;
+        _renderer.insert(parent, v as never, undefined, undefined, undefined);
+        return INNER_OWNED;
+      }
+      return v;
+    },(value)=>{
+      if(value===INNER_OWNED)return;
+      if(value===null){
+        if(textNode!==null&&textNode.parent===parent){
+          detach(textNode);
+        }else if(!isText&&prevValue!==undefined){
+          _renderer.insert(parent, null, undefined, prevValue as never, undefined);
+        }
+        textNode=null;
+        isText=false;
+        prevValue=null;
+        return;
+      }
+      const tv=typeof value;
+      if(tv==="string"){
+        if(isText&&value===prevValue&&textNode!==null&&textNode.parent===parent)return;
+        if(isText&&textNode!==null&&textNode.parent===parent){
+          changeText(textNode,value);
+        }else{
+          if(!isText&&prevValue!==undefined){
+            while(parent._first!==null)detach(parent._first);
+          }
+          textNode=makeNode("text","",value);
+          attach(parent,textNode);
+        }
+        isText=true;
+        prevValue=value;
+        return;
+      }
+      if(isText&&textNode!==null&&textNode.parent===parent){
+        detach(textNode);
+        textNode=null;
+        prevValue=undefined;
+      }
+      isText=false;
+      _renderer.insert(parent, value as never, undefined, prevValue as never, undefined);
+      prevValue=value;
+    });
+  }
+  if(marker!==undefined&&typeof accessor==="function"&&initial===undefined){
+    let textNode: SceneNode | null = null;
+    return _renderer.insert(parent, () => {
+      const v = read ? read() : undefined;
+      if(typeof v==="string"||typeof v==="number"){
+        const s=""+v;
+        if(textNode&&textNode.parent===parent){
+          changeText(textNode,s);
+          return textNode;
+        }
+        textNode=makeNode("text","",s);
+        return textNode;
+      }
+      textNode=null;
+      return v;
+    }, marker as never, initial as never, options as never);
+  }
+  return _renderer.insert(parent, accessor as never, marker as never, initial as never, options as never);
+}
+export {For,Repeat,Show,Switch,Match,flush,onSettled} from "solid-js";

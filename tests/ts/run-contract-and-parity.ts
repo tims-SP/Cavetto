@@ -192,12 +192,25 @@ async function main() {
     ["solid", "packages/ui-kit/solid/base.jsx", "packages/ui-kit/solid/inputs.jsx", "packages/ui-kit/solid/overlays.jsx", "packages/ui-kit/solid/collections.jsx", "packages/ui-kit/solid/data_content.jsx", "packages/ui-kit/solid/companions.jsx", "packages/ui-kit/solid/motion.jsx"],
   ];
 
+  const readExportSurface = (filePath: string, seen: Set<string> = new Set()): string => {
+    const abs = path.resolve(filePath);
+    if (seen.has(abs)) return "";
+    seen.add(abs);
+    const source = fs.readFileSync(abs, "utf8");
+    let surface = source;
+    for (const match of source.matchAll(/export\s+\*\s+from\s+["']([^"']+)["']\s*;?/g)) {
+      if (!match[1]) continue;
+      const target = path.resolve(path.dirname(abs), match[1]);
+      if (fs.existsSync(target)) surface += "\n" + readExportSurface(target, seen);
+    }
+    return surface;
+  };
+
   for (const [fw, ...files] of exportChecks) {
-    const combined = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+    const combined = files.map((f) => readExportSurface(f)).join("\n");
     for (const comp of registry.components) {
-      const re = new RegExp(`export\\s+(?:function|const|\\{[^}]*default\\s+as\\s+${comp.name}\\b)`);
-      const namedRe = new RegExp(`export\\s+(?:function|const)\\s+${comp.name}\\b|as\\s+${comp.name}\\s*\\}`);
-      assert.ok(re.test(combined) || namedRe.test(combined), `${fw} UI Kit missing export '${comp.name}'`);
+      const exported = new RegExp(`export\\s+(?:function|const|class|let|var)\\s+${comp.name}\\b|export\\s*\\{[^}]*\\b(?:as\\s+)?${comp.name}\\b[^}]*\\}`);
+      assert.ok(exported.test(combined), `${fw} UI Kit missing export '${comp.name}'`);
     }
   }
 
