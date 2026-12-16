@@ -74,3 +74,15 @@ sha2 = "0.10"
 
 [target.'cfg(not(target_os = "wasi"))'.dev-dependencies]
 tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_must_use = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[lints]
+workspace = true

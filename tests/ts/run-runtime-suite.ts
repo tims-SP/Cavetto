@@ -21,7 +21,7 @@ import {
 
 function getArg(argv: string[], flag: string, fallback: string | null = null): string | null {
   const idx = argv.indexOf(flag);
-  if (idx >= 0 && idx + 1 < argv.length) return argv[idx + 1];
+  if (idx >= 0 && idx + 1 < argv.length) return argv[idx + 1] ?? fallback;
   return fallback;
 }
 
@@ -148,7 +148,9 @@ async function main() {
     } else {
       const tabs = ["tab-base-btn", "tab-overlays-btn"];
       for (let i = 0; i < benchSteps; i++) {
-        const res = await sdk.actTimed(tabs[i % tabs.length], "click");
+        const tabId = tabs[i % tabs.length];
+        assert.ok(tabId, `missing benchmark tab for step ${i}`);
+        const res = await sdk.actTimed(tabId, "click");
         assert.equal(res.response.ok, true, `uikit benchmark step ${i} failed`);
         actionRttsUs.push(res.rttUs);
       }

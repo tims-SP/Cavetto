@@ -27,3 +27,6 @@ cavetto-motion = { path = "../cavetto-motion" }
 serde = { version = "1", features = ["derive"] }
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Window", "Location"] }
+
+[lints]
+workspace = true

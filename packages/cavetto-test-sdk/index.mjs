@@ -16,17 +16,17 @@ function computeLatencyStats(samplesUs) {
     };
   }
   const sorted = [...samplesUs].sort((a, b) => a - b);
-  const pick = (p) => sorted[Math.min(sorted.length - 1, Math.round((sorted.length - 1) * p))];
+  const pick = (p) => sorted[Math.min(sorted.length - 1, Math.round((sorted.length - 1) * p))] ?? 0;
   const mean = sorted.reduce((acc, v) => acc + v, 0) / sorted.length;
   const variance = sorted.reduce((acc, v) => acc + (v - mean) ** 2, 0) / sorted.length;
   return {
     samples: sorted.length,
-    min_us: Math.round(sorted[0]),
+    min_us: Math.round(sorted[0] ?? 0),
     p50_us: Math.round(pick(0.5)),
     p90_us: Math.round(pick(0.9)),
     p95_us: Math.round(pick(0.95)),
     p99_us: Math.round(pick(0.99)),
-    max_us: Math.round(sorted[sorted.length - 1]),
+    max_us: Math.round(sorted[sorted.length - 1] ?? 0),
     mean_us: Math.round(mean * 10) / 10,
     stddev_us: Math.round(Math.sqrt(variance) * 10) / 10
   };

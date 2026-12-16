@@ -37,3 +37,6 @@ gpui = { path = "../../.zed-source/crates/gpui", default-features = false, featu
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_ios = { path = "../../.zed-source/crates/gpui_ios" }
+
+[lints]
+workspace = true

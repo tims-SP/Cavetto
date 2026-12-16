@@ -25,3 +25,6 @@ cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 parking_lot = "0.12"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros", "net"] }
+
+[lints]
+workspace = true

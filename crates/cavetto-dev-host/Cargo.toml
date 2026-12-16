@@ -38,3 +38,5 @@ uuid = { version = "1", features = ["v4"] }
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer", features = ["headless-capture"] }
 
+[lints]
+workspace = true

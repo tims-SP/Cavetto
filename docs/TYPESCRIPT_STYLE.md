@@ -43,9 +43,9 @@
 
 ## 3. 类型检查与严格度
 
-- **`strict: true` 是基线**，通过 `tsc --noEmit` 检查；复用现有构建和测试链，不引入新的类型检查器。
-- 在此基础上启用 `noImplicitOverride` 和 `noFallthroughCasesInSwitch`；`noUncheckedIndexedAccess` 和 `exactOptionalPropertyTypes` 先按现有代码做基线审计，再根据实际修复成本决定启用时机，不能永久关闭作为默认。
-- 必要的 JS 使用 `// @ts-check` + JSDoc，或通过 `allowJs`/`checkJs` 纳入同一套检查；不得以“这是 JS”为由逃避检查。
+- **`strict: true` 是基线**，通过仓库根 [tsconfig.json](../tsconfig.json) 与 `npm run typecheck`（`tsc -p tsconfig.json --noEmit`）检查；复用现有构建和测试链，不引入新的类型检查器。`npm run test:ts` 已串联 `typecheck`。
+- 已同时启用 `noImplicitOverride`、`noFallthroughCasesInSwitch`、`noUncheckedIndexedAccess` 与 `exactOptionalPropertyTypes`（2026-12-16 基线审计仅 11 + 4 处错误，已全部修复；`tsc` 0 错误）。
+- 当前检查范围：`packages/*/src/**/*.ts`、`packages/*/*.d.ts` 与 `tests/ts/**/*.ts`。必要的 JS 通过相邻 `.d.ts` 接受同一套检查：`apps/settings-redux/store.d.ts`（对应 `store.js`）、`packages/cavetto-test-sdk/index.d.mts`（对应生成的 `index.mjs`）；不得以“这是 JS”为由逃避检查。
 - 禁止通过退回 JS、滥用 `any`、类型断言、`@ts-ignore` 或关闭检查来掩盖类型错误：
   - 不新增显式 `any`；外部输入先用 `unknown`，在边界处校验并立即收窄，不把 `unknown` 直接传播到业务层；
   - 禁止 `@ts-ignore` 和 `@ts-nocheck`；确需压制单行错误时使用 `@ts-expect-error` 并写原因，禁止大范围压制；
@@ -136,3 +136,24 @@
   4. **`tools/node-compat` CJS：** 作为特殊兼容层单独收拢，不强行并入应用 TS 迁移。
 - 大规模迁移按影响拆分成多个 PR，记录未迁移项和已知类型缺口；不能用“迁移中”作为新增未类型化代码的理由。
 - 修改公共类型、协议或 `.d.ts` 后，运行相关 `npm run test:ts`、`npm run test:protocol` 或所属包测试；跨 Rust/JS 协议改动同时验证对应 Rust 侧契约测试。
+
+### 10.1 存量分类与迁移台账（2026-12-16 审计）
+
+`npm run typecheck` 覆盖的 TS 侧为 685 行（含 `.d.ts` / `.d.mts` 声明）；以下为按 JS/TS 单元统计的**尚未迁移 JS/JSX 存量**（行数为粗计，不含 `tools/`、`tests/`、`platforms/`、`benchmarks/`、`crates/` 内嵌脚本与第三方/生成代码）：
+
+| 单元 | JS/JSX 文件 | JS/JSX 行数 | TS/TSX 文件 | TS/TSX 行数 | 迁移状态 |
+|---|---|---|---|---|---|
+| `apps/foundation` | 6 | 266 | 0 | 0 | 未迁移（第 3 批） |
+| `apps/settings-redux` | 3 | 473 | 1（`store.d.ts`） | 44 | 部分：`store.js` 暂以 `store.d.ts` 声明接受检查（第 2 批） |
+| `apps/settings-solid` | 2 | 333 | 0 | 0 | 未迁移（第 2 批） |
+| `apps/solid` | 3 | 37 | 0 | 0 | 未迁移（第 1 批，体量最小） |
+| `apps/uikit-showcase` | 2 | 706 | 0 | 0 | 未迁移（第 2 批） |
+| `packages/ui-kit` | 10 | 1765 | 0 | 0 | 未迁移（第 3 批） |
+| `packages/cavetto-devtools-redux` | 1 | 279 | 1（`index.d.ts`） | 74 | 必要 JS + 可核查声明（不强制改写，后续评估） |
+| `packages/cavetto-test-sdk` | 1（生成） | 412 | 2 | 567 | `src/index.ts` 已为 TS；`index.mjs` 为生成产物（不强制改写） |
+| `renderers` | 1 | 185 | 0 | 0 | 未迁移（第 3 批） |
+| `shared` | 2 | 656 | 0 | 0 | 未迁移（第 3 批） |
+| **合计** | **31** | **5112** | **5** | **685** | 自有源码 TS-first，存量按影响拆 PR 迁移 |
+
+- 分类口径：自有应用/库 JS/JSX 属“待迁移”；`packages/cavetto-devtools-redux/index.js` 与 `apps/settings-redux/store.js` 属“必要 JS，已有 `.d.ts`”；`packages/cavetto-test-sdk/index.mjs` 属“由 TS 生成的发布产物”；`tools/`、`tests/`、`platforms/`、`benchmarks/` 的 JS 属“工具/平台胶水/测试脚本”；`crates/**/*.js` 属“嵌入引擎的运行时输入”；`tools/node-compat/**/*.cjs` 属“独立 CJS 兼容层”。后三类不进入本轮 JS→TS 迁移，也不计入上表。
+- 未迁移项**不得标记为完成**；每个迁移批次单开 PR，并在 PR 中更新本表状态列。

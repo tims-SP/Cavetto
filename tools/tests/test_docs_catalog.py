@@ -186,11 +186,7 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "crates" / "cavetto-platform-core" / "Cargo.toml"
-            manifest.write_text(
-                manifest.read_text(encoding="utf-8")
-                + '\ncavetto-core = { path = "../cavetto-core" }\n',
-                encoding="utf-8",
-            )
+            self._insert_dep(manifest, 'cavetto-core = { path = "../cavetto-core" }')
             with self.assertRaisesRegex(ValueError, "architecture dependency violation"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
@@ -199,10 +195,7 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            manifest.write_text(
-                manifest.read_text(encoding="utf-8") + '\ngpui = "0.1"\n',
-                encoding="utf-8",
-            )
+            self._insert_dep(manifest, 'gpui = "0.1"')
             with self.assertRaisesRegex(ValueError, "architecture external dependency violation"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 

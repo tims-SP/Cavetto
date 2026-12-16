@@ -92,7 +92,8 @@
 - 当前 workspace 使用 edition 2021；升级 edition 单独评估和提交，不混用不同 edition。
 - 统一使用 **rustfmt 默认配置**（4 空格、100 列）作为格式基准；`cargo fmt --all -- --check` 在完成一次纯格式化基线提交后作为后续门禁。
 - 统一使用 `cargo clippy` 作为建议和门禁来源：
-  - 先审计当前基线，再在 workspace 统一 lints；
+  - 先审计当前基线，再在 workspace 统一 lints（2026-12-16 基线：约 9.3 万行 Rust、1849 处 `.unwrap()` 含测试代码、107 行 `unsafe` 相关文本、无 `dbg!`/`todo!`/`unimplemented!` 命中；审计仅做文本统计，未代替真实编译）；
+  - 已在根 `Cargo.toml` 与独立 workspace `crates/cavetto-spidermonkey` 的 `[workspace.lints]` 中启用并经各 crate `[lints] workspace = true` 继承：`rust.unsafe_op_in_unsafe_fn = "warn"`、`rust.unused_must_use = "warn"`、`clippy.dbg_macro/todo/unimplemented = "warn"`；其余规则待真实 `cargo clippy` 基线后再评估，不启用全部 pedantic/restriction；
   - 优先评估 `unsafe_op_in_unsafe_fn`、`unused_must_use` 等编译器/Clippy 已有规则；
   - 不把 `unwrap_used`、`expect_used`、`undocumented_unsafe_blocks` 这类 restriction lint 直接设为全仓阻断（存量太大），先按本文件的评审规则约束新增和修改代码；
   - 不启用全部 `pedantic` / `restriction`，不把历史告警一次性清零作为前置条件。

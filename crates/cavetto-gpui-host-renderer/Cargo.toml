@@ -72,3 +72,6 @@ gpui_apple = { path = "../../.zed-source/crates/gpui_apple", features = ["test-s
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 gpui_windows = { path = "../../.zed-source/crates/gpui_windows", features = ["test-support"] }
+
+[lints]
+workspace = true

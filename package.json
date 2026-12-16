@@ -17,8 +17,9 @@
     "test:protocol": "node tools/test-protocol.mjs",
     "test:redux": "node tools/run-ts.mjs tests/ts/run-redux-property-tests.ts",
     "test:mutation": "npx stryker run stryker.config.mjs",
-    "test:ts": "node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts && node tools/run-ts.mjs tests/ts/run-redux-property-tests.ts && node tools/run-ts.mjs tests/ts/run-sdk-r1-contract.ts",
-    "ci": "npm run build && node tools/build.mjs --all --profile=debug && npm run test:protocol && npm run test:node && npm run test:ts"
+    "test:ts": "npm run typecheck && node tools/run-ts.mjs tests/ts/run-contract-and-parity.ts && node tools/run-ts.mjs tests/ts/run-redux-property-tests.ts && node tools/run-ts.mjs tests/ts/run-sdk-r1-contract.ts",
+    "ci": "npm run build && node tools/build.mjs --all --profile=debug && npm run test:protocol && npm run test:node && npm run test:ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.16.0",
@@ -29,8 +30,10 @@
     "@babel/core": "7.28.5",
     "@solidjs/babel-plugin": "2.0.4",
     "@stryker-mutator/core": "^10.1.1",
+    "@types/node": "^22.20.8",
     "esbuild": "0.25.12",
-    "fast-check": "^4.11.0"
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2"
   },
   "workspaces": [
     "packages/*"

@@ -28,3 +28,6 @@ cavetto-bench-core = { path = "../cavetto-bench-core" }
 android-activity = { version = "0.6", features = ["native-activity"] }
 cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
 log = "0.4"
+
+[lints]
+workspace = true

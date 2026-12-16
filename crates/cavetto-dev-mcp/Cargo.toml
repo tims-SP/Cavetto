@@ -28,3 +28,6 @@ cavetto-evidence-store = { path = "../cavetto-evidence-store" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 tempfile = "3"
+
+[lints]
+workspace = true

@@ -63,7 +63,7 @@ async function testBaseQueryFaultAndReplayIsolation() {
   });
 
   // Live normal request succeeds
-  delete globalThis.__cavettoReplayMode;
+  globalThis.__cavettoReplayMode = undefined;
   globalThis.__cavettoInstallHostOverride?.({
     override_id: "ov-ok",
     port_id: "settings.api",
@@ -90,7 +90,7 @@ async function testBaseQueryFaultAndReplayIsolation() {
     assert.equal((blockedRes.error as any).status, 499);
     assert.match(String((blockedRes.error as any).error), /REPLAY_NETWORK_BLOCKED/);
   } finally {
-    delete globalThis.__cavettoReplayMode;
+    globalThis.__cavettoReplayMode = undefined;
   }
 }
 

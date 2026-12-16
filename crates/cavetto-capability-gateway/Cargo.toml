@@ -22,3 +22,6 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[lints]
+workspace = true
