@@ -1,5 +1,7 @@
 # Cavetto 图形后端研究交接（R6 · Flutter GPU / GPUI / LVGL）
 
+> **Status:** R6.2/R6.3 研究交接快照；R6.4 是否启动仍待决策（#62），不构成现行后端契约。
+
 > 2026-12-15 收尾快照（R6.2 + R6.3 1–28 项已闭环验证）。本文是实验进度、实测边界、复现入口与待验收清单，不是新的架构契约或产品支持声明。当前 Cavetto 唯一生产 UI 后端仍为 GPUI；以 [UI Backend Architecture](UI_BACKEND_ARCHITECTURE.md)（CTR-UI-BACKEND-ARCH，最初 PR [#44](https://github.com/tims-SP/Cavetto/pull/44)）为所有权与采用边界。主仓库只收录本研究交接，不引入实验适配器、Flutter 依赖或稳定 ABI。
 
 ## 0. 当前状态（R6.2 + R6.3 1–28 项已闭环）
