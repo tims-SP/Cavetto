@@ -810,7 +810,7 @@ This design adds application-level contracts; it does not replace existing Runti
 
 | Existing subsystem | Boundary and relationship |
 |---|---|
-| Rust + GPUI | Hosts trusted native applications and the JavaScript development path. The current JS engine is Hermes. [SpiderMonkey](SPIDERMONKEY_RUNTIME_DESIGN.md) is the accepted migration target |
+| Rust + GPUI | Hosts trusted native applications and the JavaScript development path. The current JS engine is [SpiderMonkey](SPIDERMONKEY_RUNTIME_DESIGN.md) (SM7 converged active code and CI; Hermes/HBC evidence is historical and archived) |
 | Framework adapters and Shared Scene | Providers retain framework state; separate roots are composed by the Host |
 | Cavetto GPUI Host Renderer | Owns actual layout, input, focus, and rendering of composed UI roots |
 | UI Kit | Supplies host-owned primitives and design-system components; it is not the provider business UI |
