@@ -1,5 +1,5 @@
 use cavetto_core::storage::{
-    CleanupScope, StorageSpaces, UninstallLevel, HOST_DIRECTORY_SYNC_SUPPORTED,
+    CleanupScope, StorageSpaces, UninstallLevel,
 };
 use cavetto_core::Core;
 use serde_json::{json, Value};
