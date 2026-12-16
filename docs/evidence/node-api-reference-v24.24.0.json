@@ -1,0 +1,6485 @@
+{
+  "schema": "cavetto-node-api-reference/v1",
+  "reference_node_version": "24.24.0",
+  "builtin_module_count": 72,
+  "export_count": 1480,
+  "export_rule": "own non-underscore properties excluding Function length/name/prototype; class prototype members listed separately; names/types only, not behavior",
+  "modules": {
+    "_http_agent": {
+      "canonical": "_http_agent",
+      "load_status": "ok",
+      "exports": {
+        "Agent": {
+          "kind": "function",
+          "prototype_members": [
+            "addRequest",
+            "createConnection",
+            "createSocket",
+            "destroy",
+            "getName",
+            "keepSocketAlive",
+            "removeSocket",
+            "reuseSocket"
+          ]
+        },
+        "globalAgent": {
+          "kind": "object"
+        },
+        "hasPendingRead": {
+          "kind": "function"
+        }
+      },
+      "export_count": 3
+    },
+    "_http_client": {
+      "canonical": "_http_client",
+      "load_status": "ok",
+      "exports": {
+        "ClientRequest": {
+          "kind": "function",
+          "prototype_members": [
+            "abort",
+            "clearTimeout",
+            "destroy",
+            "onSocket",
+            "path",
+            "setNoDelay",
+            "setSocketKeepAlive",
+            "setTimeout"
+          ]
+        }
+      },
+      "export_count": 1
+    },
+    "_http_common": {
+      "canonical": "_http_common",
+      "load_status": "ok",
+      "exports": {
+        "CRLF": {
+          "kind": "string"
+        },
+        "HTTPParser": {
+          "kind": "function",
+          "prototype_members": [
+            "close",
+            "consume",
+            "execute",
+            "finish",
+            "free",
+            "getCurrentBuffer",
+            "initialize",
+            "pause",
+            "remove",
+            "resume",
+            "unconsume"
+          ]
+        },
+        "calculateLenientFlags": {
+          "kind": "function"
+        },
+        "chunkExpression": {
+          "kind": "object"
+        },
+        "continueExpression": {
+          "kind": "object"
+        },
+        "freeParser": {
+          "kind": "function"
+        },
+        "isLenient": {
+          "kind": "function"
+        },
+        "kIncomingMessage": {
+          "kind": "symbol"
+        },
+        "kSkipPendingData": {
+          "kind": "symbol"
+        },
+        "methods": {
+          "kind": "object"
+        },
+        "parsers": {
+          "kind": "object"
+        },
+        "prepareError": {
+          "kind": "function"
+        }
+      },
+      "export_count": 12
+    },
+    "_http_incoming": {
+      "canonical": "_http_incoming",
+      "load_status": "ok",
+      "exports": {
+        "IncomingMessage": {
+          "kind": "function",
+          "prototype_members": [
+            "connection",
+            "headers",
+            "headersDistinct",
+            "setTimeout",
+            "signal",
+            "trailers",
+            "trailersDistinct"
+          ]
+        },
+        "asciiEqualIgnoreCase": {
+          "kind": "function"
+        },
+        "getRawHeader": {
+          "kind": "function"
+        },
+        "kDetachAbortSignal": {
+          "kind": "symbol"
+        },
+        "kHeadersCount": {
+          "kind": "symbol"
+        },
+        "readStart": {
+          "kind": "function"
+        },
+        "readStop": {
+          "kind": "function"
+        }
+      },
+      "export_count": 7
+    },
+    "_http_outgoing": {
+      "canonical": "_http_outgoing",
+      "load_status": "ok",
+      "exports": {
+        "OutgoingMessage": {
+          "kind": "function",
+          "prototype_members": [
+            "addTrailers",
+            "appendHeader",
+            "closed",
+            "connection",
+            "cork",
+            "destroy",
+            "end",
+            "errored",
+            "flushHeaders",
+            "getHeader",
+            "getHeaderNames",
+            "getHeaders",
+            "getRawHeaderNames",
+            "hasHeader",
+            "headersSent",
+            "pipe",
+            "removeHeader",
+            "setHeader",
+            "setHeaders",
+            "setTimeout",
+            "socket",
+            "uncork",
+            "writableCorked",
+            "writableEnded",
+            "writableFinished",
+            "writableHighWaterMark",
+            "writableLength",
+            "writableNeedDrain",
+            "writableObjectMode",
+            "write"
+          ]
+        },
+        "isValidHeaderName": {
+          "kind": "function"
+        },
+        "isValidHeaderValue": {
+          "kind": "function"
+        },
+        "kHighWaterMark": {
+          "kind": "symbol"
+        },
+        "kUniqueHeaders": {
+          "kind": "symbol"
+        },
+        "parseUniqueHeadersOption": {
+          "kind": "function"
+        },
+        "validateHeaderName": {
+          "kind": "function"
+        },
+        "validateHeaderValue": {
+          "kind": "function"
+        }
+      },
+      "export_count": 8
+    },
+    "_http_server": {
+      "canonical": "_http_server",
+      "load_status": "ok",
+      "exports": {
+        "STATUS_CODES": {
+          "kind": "object"
+        },
+        "Server": {
+          "kind": "function",
+          "prototype_members": [
+            "close",
+            "closeAllConnections",
+            "closeIdleConnections",
+            "setTimeout"
+          ]
+        },
+        "ServerResponse": {
+          "kind": "function",
+          "prototype_members": [
+            "assignSocket",
+            "detachSocket",
+            "statusCode",
+            "statusMessage",
+            "writeContinue",
+            "writeEarlyHints",
+            "writeHead",
+            "writeHeader",
+            "writeInformation",
+            "writeProcessing"
+          ]
+        },
+        "httpServerPreClose": {
+          "kind": "function"
+        },
+        "kConnectionsCheckingInterval": {
+          "kind": "symbol"
+        },
+        "kServerResponse": {
+          "kind": "symbol"
+        },
+        "setupConnectionsTracking": {
+          "kind": "function"
+        },
+        "storeHTTPOptions": {
+          "kind": "function"
+        }
+      },
+      "export_count": 8
+    },
+    "_stream_duplex": {
+      "canonical": "_stream_duplex",
+      "load_status": "ok",
+      "exports": {
+        "from": {
+          "kind": "function"
+        },
+        "fromWeb": {
+          "kind": "function"
+        },
+        "toWeb": {
+          "kind": "function"
+        }
+      },
+      "export_count": 3
+    },
+    "_stream_passthrough": {
+      "canonical": "_stream_passthrough",
+      "load_status": "ok",
+      "exports": {},
+      "export_count": 0
+    },
+    "_stream_readable": {
+      "canonical": "_stream_readable",
+      "load_status": "ok",
+      "exports": {
+        "ReadableState": {
+          "kind": "function",
+          "prototype_members": [
+            "autoDestroy",
+            "closeEmitted",
+            "closed",
+            "constructed",
+            "dataEmitted",
+            "decoder",
+            "defaultEncoding",
+            "destroyed",
+            "emitClose",
+            "emittedReadable",
+            "encoding",
+            "endEmitted",
+            "ended",
+            "errorEmitted",
+            "errored",
+            "flowing",
+            "multiAwaitDrain",
+            "needReadable",
+            "objectMode",
+            "paused",
+            "pipesCount",
+            "readableListening",
+            "reading",
+            "readingMore",
+            "resumeScheduled",
+            "sync"
+          ]
+        },
+        "from": {
+          "kind": "function"
+        },
+        "fromWeb": {
+          "kind": "function"
+        },
+        "toWeb": {
+          "kind": "function"
+        },
+        "wrap": {
+          "kind": "function"
+        }
+      },
+      "export_count": 5
+    },
+    "_stream_transform": {
+      "canonical": "_stream_transform",
+      "load_status": "ok",
+      "exports": {},
+      "export_count": 0
+    },
+    "_stream_wrap": {
+      "canonical": "_stream_wrap",
+      "load_status": "ok",
+      "exports": {
+        "StreamWrap": {
+          "kind": "class",
+          "prototype_members": [
+            "doClose",
+            "doShutdown",
+            "doWrite",
+            "finishShutdown",
+            "finishWrite",
+            "isClosing",
+            "readStart",
+            "readStop",
+            "undefined"
+          ]
+        }
+      },
+      "export_count": 1
+    },
+    "_stream_writable": {
+      "canonical": "_stream_writable",
+      "load_status": "ok",
+      "exports": {
+        "WritableState": {
+          "kind": "function",
+          "prototype_members": [
+            "afterWriteTickInfo",
+            "allBuffers",
+            "allNoop",
+            "autoDestroy",
+            "bufferProcessing",
+            "buffered",
+            "bufferedRequestCount",
+            "closeEmitted",
+            "closed",
+            "constructed",
+            "decodeStrings",
+            "defaultEncoding",
+            "destroyed",
+            "emitClose",
+            "ended",
+            "ending",
+            "errorEmitted",
+            "errored",
+            "finalCalled",
+            "finished",
+            "getBuffer",
+            "needDrain",
+            "objectMode",
+            "prefinished",
+            "sync",
+            "writable",
+            "writecb",
+            "writing"
+          ]
+        },
+        "fromWeb": {
+          "kind": "function"
+        },
+        "toWeb": {
+          "kind": "function"
+        }
+      },
+      "export_count": 3
+    },
+    "_tls_common": {
+      "canonical": "_tls_common",
+      "load_status": "ok",
+      "exports": {
+        "SecureContext": {
+          "kind": "function"
+        },
+        "createSecureContext": {
+          "kind": "function"
+        },
+        "translatePeerCertificate": {
+          "kind": "function"
+        }
+      },
+      "export_count": 3
+    },
+    "_tls_wrap": {
+      "canonical": "_tls_wrap",
+      "load_status": "ok",
+      "exports": {
+        "Server": {
+          "kind": "function",
+          "prototype_members": [
+            "addContext",
+            "getTicketKeys",
+            "setSecureContext",
+            "setTicketKeys"
+          ]
+        },
+        "TLSSocket": {
+          "kind": "function",
+          "prototype_members": [
+            "disableRenegotiation",
+            "enableTrace",
+            "exportKeyingMaterial",
+            "getCertificate",
+            "getCipher",
+            "getEphemeralKeyInfo",
+            "getFinished",
+            "getPeerCertificate",
+            "getPeerFinished",
+            "getPeerX509Certificate",
+            "getProtocol",
+            "getSession",
+            "getSharedSigalgs",
+            "getTLSTicket",
+            "getX509Certificate",
+            "isSessionReused",
+            "renegotiate",
+            "setKeyCert",
+            "setMaxSendFragment",
+            "setServername",
+            "setSession"
+          ]
+        },
+        "connect": {
+          "kind": "function"
+        },
+        "createServer": {
+          "kind": "function"
+        }
+      },
+      "export_count": 4
+    },
+    "assert": {
+      "canonical": "assert",
+      "load_status": "ok",
+      "exports": {
+        "Assert": {
+          "kind": "function",
+          "prototype_members": [
+            "deepEqual",
+            "deepStrictEqual",
+            "doesNotMatch",
+            "doesNotReject",
+            "doesNotThrow",
+            "equal",
+            "fail",
+            "ifError",
+            "match",
+            "notDeepEqual",
+            "notDeepStrictEqual",
+            "notEqual",
+            "notStrictEqual",
+            "ok",
+            "partialDeepStrictEqual",
+            "rejects",
+            "strictEqual",
+            "throws"
+          ]
+        },
+        "AssertionError": {
+          "kind": "class",
+          "prototype_members": [
+            "toString"
+          ]
+        },
+        "CallTracker": {
+          "kind": "function",
+          "prototype_members": [
+            "calls",
+            "getCalls",
+            "report",
+            "reset",
+            "verify"
+          ]
+        },
+        "deepEqual": {
+          "kind": "function"
+        },
+        "deepStrictEqual": {
+          "kind": "function"
+        },
+        "doesNotMatch": {
+          "kind": "function"
+        },
+        "doesNotReject": {
+          "kind": "function"
+        },
+        "doesNotThrow": {
+          "kind": "function"
+        },
+        "equal": {
+          "kind": "function"
+        },
+        "fail": {
+          "kind": "function"
+        },
+        "ifError": {
+          "kind": "function"
+        },
+        "match": {
+          "kind": "function"
+        },
+        "notDeepEqual": {
+          "kind": "function"
+        },
+        "notDeepStrictEqual": {
+          "kind": "function"
+        },
+        "notEqual": {
+          "kind": "function"
+        },
+        "notStrictEqual": {
+          "kind": "function"
+        },
+        "ok": {
+          "kind": "function"
+        },
+        "partialDeepStrictEqual": {
+          "kind": "function"
+        },
+        "rejects": {
+          "kind": "function"
+        },
+        "strict": {
+          "kind": "function"
+        },
+        "strictEqual": {
+          "kind": "function"
+        },
+        "throws": {
+          "kind": "function"
+        }
+      },
+      "export_count": 22
+    },
+    "assert/strict": {
+      "canonical": "assert/strict",
+      "load_status": "ok",
+      "exports": {
+        "Assert": {
+          "kind": "function",
+          "prototype_members": [
+            "deepEqual",
+            "deepStrictEqual",
+            "doesNotMatch",
+            "doesNotReject",
+            "doesNotThrow",
+            "equal",
+            "fail",
+            "ifError",
+            "match",
+            "notDeepEqual",
+            "notDeepStrictEqual",
+            "notEqual",
+            "notStrictEqual",
+            "ok",
+            "partialDeepStrictEqual",
+            "rejects",
+            "strictEqual",
+            "throws"
+          ]
+        },
+        "AssertionError": {
+          "kind": "class",
+          "prototype_members": [
+            "toString"
+          ]
+        },
+        "CallTracker": {
+          "kind": "function",
+          "prototype_members": [
+            "calls",
+            "getCalls",
+            "report",
+            "reset",
+            "verify"
+          ]
+        },
+        "deepEqual": {
+          "kind": "function"
+        },
+        "deepStrictEqual": {
+          "kind": "function"
+        },
+        "doesNotMatch": {
+          "kind": "function"
+        },
+        "doesNotReject": {
+          "kind": "function"
+        },
+        "doesNotThrow": {
+          "kind": "function"
+        },
+        "equal": {
+          "kind": "function"
+        },
+        "fail": {
+          "kind": "function"
+        },
+        "ifError": {
+          "kind": "function"
+        },
+        "match": {
+          "kind": "function"
+        },
+        "notDeepEqual": {
+          "kind": "function"
+        },
+        "notDeepStrictEqual": {
+          "kind": "function"
+        },
+        "notEqual": {
+          "kind": "function"
+        },
+        "notStrictEqual": {
+          "kind": "function"
+        },
+        "ok": {
+          "kind": "function"
+        },
+        "partialDeepStrictEqual": {
+          "kind": "function"
+        },
+        "rejects": {
+          "kind": "function"
+        },
+        "strict": {
+          "kind": "function"
+        },
+        "strictEqual": {
+          "kind": "function"
+        },
+        "throws": {
+          "kind": "function"
+        }
+      },
+      "export_count": 22
+    },
+    "async_hooks": {
+      "canonical": "async_hooks",
+      "load_status": "ok",
+      "exports": {
+        "AsyncLocalStorage": {
+          "kind": "class",
+          "prototype_members": [
+            "disable",
+            "enterWith",
+            "exit",
+            "getStore",
+            "name",
+            "run",
+            "withScope"
+          ]
+        },
+        "AsyncResource": {
+          "kind": "class",
+          "prototype_members": [
+            "asyncId",
+            "bind",
+            "emitDestroy",
+            "runInAsyncScope",
+            "triggerAsyncId"
+          ]
+        },
+        "asyncWrapProviders": {
+          "kind": "object"
+        },
+        "createHook": {
+          "kind": "function"
+        },
+        "executionAsyncId": {
+          "kind": "function"
+        },
+        "executionAsyncResource": {
+          "kind": "function"
+        },
+        "triggerAsyncId": {
+          "kind": "function"
+        }
+      },
+      "export_count": 7
+    },
+    "buffer": {
+      "canonical": "buffer",
+      "load_status": "ok",
+      "exports": {
+        "Blob": {
+          "kind": "class",
+          "prototype_members": [
+            "arrayBuffer",
+            "bytes",
+            "size",
+            "slice",
+            "stream",
+            "text",
+            "textStream",
+            "type"
+          ]
+        },
+        "Buffer": {
+          "kind": "function",
+          "prototype_members": [
+            "asciiSlice",
+            "asciiWrite",
+            "base64Slice",
+            "base64Write",
+            "base64urlSlice",
+            "base64urlWrite",
+            "compare",
+            "copy",
+            "equals",
+            "fill",
+            "hexSlice",
+            "hexWrite",
+            "includes",
+            "indexOf",
+            "inspect",
+            "lastIndexOf",
+            "latin1Slice",
+            "latin1Write",
+            "offset",
+            "parent",
+            "readBigInt64BE",
+            "readBigInt64LE",
+            "readBigUInt64BE",
+            "readBigUInt64LE",
+            "readBigUint64BE",
+            "readBigUint64LE",
+            "readDoubleBE",
+            "readDoubleLE",
+            "readFloatBE",
+            "readFloatLE",
+            "readInt16BE",
+            "readInt16LE",
+            "readInt32BE",
+            "readInt32LE",
+            "readInt8",
+            "readIntBE",
+            "readIntLE",
+            "readUInt16BE",
+            "readUInt16LE",
+            "readUInt32BE",
+            "readUInt32LE",
+            "readUInt8",
+            "readUIntBE",
+            "readUIntLE",
+            "readUint16BE",
+            "readUint16LE",
+            "readUint32BE",
+            "readUint32LE",
+            "readUint8",
+            "readUintBE",
+            "readUintLE",
+            "slice",
+            "subarray",
+            "swap16",
+            "swap32",
+            "swap64",
+            "toJSON",
+            "toLocaleString",
+            "toString",
+            "ucs2Slice",
+            "ucs2Write",
+            "utf8Slice",
+            "utf8Write",
+            "write",
+            "writeBigInt64BE",
+            "writeBigInt64LE",
+            "writeBigUInt64BE",
+            "writeBigUInt64LE",
+            "writeBigUint64BE",
+            "writeBigUint64LE",
+            "writeDoubleBE",
+            "writeDoubleLE",
+            "writeFloatBE",
+            "writeFloatLE",
+            "writeInt16BE",
+            "writeInt16LE",
+            "writeInt32BE",
+            "writeInt32LE",
+            "writeInt8",
+            "writeIntBE",
+            "writeIntLE",
+            "writeUInt16BE",
+            "writeUInt16LE",
+            "writeUInt32BE",
+            "writeUInt32LE",
+            "writeUInt8",
+            "writeUIntBE",
+            "writeUIntLE",
+            "writeUint16BE",
+            "writeUint16LE",
+            "writeUint32BE",
+            "writeUint32LE",
+            "writeUint8",
+            "writeUintBE",
+            "writeUintLE"
+          ]
+        },
+        "File": {
+          "kind": "class",
+          "prototype_members": [
+            "lastModified",
+            "name"
+          ]
+        },
+        "INSPECT_MAX_BYTES": {
+          "kind": "number"
+        },
+        "SlowBuffer": {
+          "kind": "function"
+        },
+        "atob": {
+          "kind": "function"
+        },
+        "btoa": {
+          "kind": "function"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "isAscii": {
+          "kind": "function"
+        },
+        "isUtf8": {
+          "kind": "function"
+        },
+        "kMaxLength": {
+          "kind": "number"
+        },
+        "kStringMaxLength": {
+          "kind": "number"
+        },
+        "resolveObjectURL": {
+          "kind": "function"
+        },
+        "transcode": {
+          "kind": "function"
+        }
+      },
+      "export_count": 14
+    },
+    "child_process": {
+      "canonical": "child_process",
+      "load_status": "ok",
+      "exports": {
+        "ChildProcess": {
+          "kind": "function",
+          "prototype_members": [
+            "kill",
+            "ref",
+            "spawn",
+            "unref"
+          ]
+        },
+        "exec": {
+          "kind": "function"
+        },
+        "execFile": {
+          "kind": "function"
+        },
+        "execFileSync": {
+          "kind": "function"
+        },
+        "execSync": {
+          "kind": "function"
+        },
+        "fork": {
+          "kind": "function"
+        },
+        "spawn": {
+          "kind": "function"
+        },
+        "spawnSync": {
+          "kind": "function"
+        }
+      },
+      "export_count": 8
+    },
+    "cluster": {
+      "canonical": "cluster",
+      "load_status": "ok",
+      "exports": {
+        "SCHED_NONE": {
+          "kind": "number"
+        },
+        "SCHED_RR": {
+          "kind": "number"
+        },
+        "Worker": {
+          "kind": "function",
+          "prototype_members": [
+            "destroy",
+            "disconnect",
+            "isConnected",
+            "isDead",
+            "kill",
+            "send"
+          ]
+        },
+        "disconnect": {
+          "kind": "function"
+        },
+        "fork": {
+          "kind": "function"
+        },
+        "isMaster": {
+          "kind": "boolean"
+        },
+        "isPrimary": {
+          "kind": "boolean"
+        },
+        "isWorker": {
+          "kind": "boolean"
+        },
+        "schedulingPolicy": {
+          "kind": "number"
+        },
+        "settings": {
+          "kind": "object"
+        },
+        "setupMaster": {
+          "kind": "function"
+        },
+        "setupPrimary": {
+          "kind": "function"
+        },
+        "workers": {
+          "kind": "object"
+        }
+      },
+      "export_count": 13
+    },
+    "console": {
+      "canonical": "console",
+      "load_status": "ok",
+      "exports": {
+        "Console": {
+          "kind": "function",
+          "prototype_members": [
+            "assert",
+            "clear",
+            "count",
+            "countReset",
+            "debug",
+            "dir",
+            "dirxml",
+            "error",
+            "group",
+            "groupCollapsed",
+            "groupEnd",
+            "info",
+            "log",
+            "table",
+            "time",
+            "timeEnd",
+            "timeLog",
+            "trace",
+            "warn"
+          ]
+        },
+        "assert": {
+          "kind": "function"
+        },
+        "clear": {
+          "kind": "function"
+        },
+        "context": {
+          "kind": "function"
+        },
+        "count": {
+          "kind": "function"
+        },
+        "countReset": {
+          "kind": "function"
+        },
+        "createTask": {
+          "kind": "function"
+        },
+        "debug": {
+          "kind": "function"
+        },
+        "dir": {
+          "kind": "function"
+        },
+        "dirxml": {
+          "kind": "function"
+        },
+        "error": {
+          "kind": "function"
+        },
+        "group": {
+          "kind": "function"
+        },
+        "groupCollapsed": {
+          "kind": "function"
+        },
+        "groupEnd": {
+          "kind": "function"
+        },
+        "info": {
+          "kind": "function"
+        },
+        "log": {
+          "kind": "function"
+        },
+        "profile": {
+          "kind": "function"
+        },
+        "profileEnd": {
+          "kind": "function"
+        },
+        "table": {
+          "kind": "function"
+        },
+        "time": {
+          "kind": "function"
+        },
+        "timeEnd": {
+          "kind": "function"
+        },
+        "timeLog": {
+          "kind": "function"
+        },
+        "timeStamp": {
+          "kind": "function"
+        },
+        "trace": {
+          "kind": "function"
+        },
+        "warn": {
+          "kind": "function"
+        }
+      },
+      "export_count": 25
+    },
+    "constants": {
+      "canonical": "constants",
+      "load_status": "ok",
+      "exports": {
+        "COPYFILE_EXCL": {
+          "kind": "number"
+        },
+        "COPYFILE_FICLONE": {
+          "kind": "number"
+        },
+        "COPYFILE_FICLONE_FORCE": {
+          "kind": "number"
+        },
+        "DH_CHECK_P_NOT_PRIME": {
+          "kind": "number"
+        },
+        "DH_CHECK_P_NOT_SAFE_PRIME": {
+          "kind": "number"
+        },
+        "DH_NOT_SUITABLE_GENERATOR": {
+          "kind": "number"
+        },
+        "DH_UNABLE_TO_CHECK_GENERATOR": {
+          "kind": "number"
+        },
+        "E2BIG": {
+          "kind": "number"
+        },
+        "EACCES": {
+          "kind": "number"
+        },
+        "EADDRINUSE": {
+          "kind": "number"
+        },
+        "EADDRNOTAVAIL": {
+          "kind": "number"
+        },
+        "EAFNOSUPPORT": {
+          "kind": "number"
+        },
+        "EAGAIN": {
+          "kind": "number"
+        },
+        "EALREADY": {
+          "kind": "number"
+        },
+        "EBADF": {
+          "kind": "number"
+        },
+        "EBADMSG": {
+          "kind": "number"
+        },
+        "EBUSY": {
+          "kind": "number"
+        },
+        "ECANCELED": {
+          "kind": "number"
+        },
+        "ECHILD": {
+          "kind": "number"
+        },
+        "ECONNABORTED": {
+          "kind": "number"
+        },
+        "ECONNREFUSED": {
+          "kind": "number"
+        },
+        "ECONNRESET": {
+          "kind": "number"
+        },
+        "EDEADLK": {
+          "kind": "number"
+        },
+        "EDESTADDRREQ": {
+          "kind": "number"
+        },
+        "EDOM": {
+          "kind": "number"
+        },
+        "EDQUOT": {
+          "kind": "number"
+        },
+        "EEXIST": {
+          "kind": "number"
+        },
+        "EFAULT": {
+          "kind": "number"
+        },
+        "EFBIG": {
+          "kind": "number"
+        },
+        "EHOSTUNREACH": {
+          "kind": "number"
+        },
+        "EIDRM": {
+          "kind": "number"
+        },
+        "EILSEQ": {
+          "kind": "number"
+        },
+        "EINPROGRESS": {
+          "kind": "number"
+        },
+        "EINTR": {
+          "kind": "number"
+        },
+        "EINVAL": {
+          "kind": "number"
+        },
+        "EIO": {
+          "kind": "number"
+        },
+        "EISCONN": {
+          "kind": "number"
+        },
+        "EISDIR": {
+          "kind": "number"
+        },
+        "ELOOP": {
+          "kind": "number"
+        },
+        "EMFILE": {
+          "kind": "number"
+        },
+        "EMLINK": {
+          "kind": "number"
+        },
+        "EMSGSIZE": {
+          "kind": "number"
+        },
+        "EMULTIHOP": {
+          "kind": "number"
+        },
+        "ENAMETOOLONG": {
+          "kind": "number"
+        },
+        "ENETDOWN": {
+          "kind": "number"
+        },
+        "ENETRESET": {
+          "kind": "number"
+        },
+        "ENETUNREACH": {
+          "kind": "number"
+        },
+        "ENFILE": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_ALL": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_CIPHERS": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_DH": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_DIGESTS": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_DSA": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_EC": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_NONE": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_PKEY_ASN1_METHS": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_PKEY_METHS": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_RAND": {
+          "kind": "number"
+        },
+        "ENGINE_METHOD_RSA": {
+          "kind": "number"
+        },
+        "ENOBUFS": {
+          "kind": "number"
+        },
+        "ENODATA": {
+          "kind": "number"
+        },
+        "ENODEV": {
+          "kind": "number"
+        },
+        "ENOENT": {
+          "kind": "number"
+        },
+        "ENOEXEC": {
+          "kind": "number"
+        },
+        "ENOLCK": {
+          "kind": "number"
+        },
+        "ENOLINK": {
+          "kind": "number"
+        },
+        "ENOMEM": {
+          "kind": "number"
+        },
+        "ENOMSG": {
+          "kind": "number"
+        },
+        "ENOPROTOOPT": {
+          "kind": "number"
+        },
+        "ENOSPC": {
+          "kind": "number"
+        },
+        "ENOSR": {
+          "kind": "number"
+        },
+        "ENOSTR": {
+          "kind": "number"
+        },
+        "ENOSYS": {
+          "kind": "number"
+        },
+        "ENOTCONN": {
+          "kind": "number"
+        },
+        "ENOTDIR": {
+          "kind": "number"
+        },
+        "ENOTEMPTY": {
+          "kind": "number"
+        },
+        "ENOTSOCK": {
+          "kind": "number"
+        },
+        "ENOTSUP": {
+          "kind": "number"
+        },
+        "ENOTTY": {
+          "kind": "number"
+        },
+        "ENXIO": {
+          "kind": "number"
+        },
+        "EOPNOTSUPP": {
+          "kind": "number"
+        },
+        "EOVERFLOW": {
+          "kind": "number"
+        },
+        "EPERM": {
+          "kind": "number"
+        },
+        "EPIPE": {
+          "kind": "number"
+        },
+        "EPROTO": {
+          "kind": "number"
+        },
+        "EPROTONOSUPPORT": {
+          "kind": "number"
+        },
+        "EPROTOTYPE": {
+          "kind": "number"
+        },
+        "ERANGE": {
+          "kind": "number"
+        },
+        "EROFS": {
+          "kind": "number"
+        },
+        "ESPIPE": {
+          "kind": "number"
+        },
+        "ESRCH": {
+          "kind": "number"
+        },
+        "ESTALE": {
+          "kind": "number"
+        },
+        "ETIME": {
+          "kind": "number"
+        },
+        "ETIMEDOUT": {
+          "kind": "number"
+        },
+        "ETXTBSY": {
+          "kind": "number"
+        },
+        "EWOULDBLOCK": {
+          "kind": "number"
+        },
+        "EXDEV": {
+          "kind": "number"
+        },
+        "F_OK": {
+          "kind": "number"
+        },
+        "OPENSSL_VERSION_NUMBER": {
+          "kind": "number"
+        },
+        "O_APPEND": {
+          "kind": "number"
+        },
+        "O_CREAT": {
+          "kind": "number"
+        },
+        "O_DIRECT": {
+          "kind": "number"
+        },
+        "O_DIRECTORY": {
+          "kind": "number"
+        },
+        "O_DSYNC": {
+          "kind": "number"
+        },
+        "O_EXCL": {
+          "kind": "number"
+        },
+        "O_NOATIME": {
+          "kind": "number"
+        },
+        "O_NOCTTY": {
+          "kind": "number"
+        },
+        "O_NOFOLLOW": {
+          "kind": "number"
+        },
+        "O_NONBLOCK": {
+          "kind": "number"
+        },
+        "O_RDONLY": {
+          "kind": "number"
+        },
+        "O_RDWR": {
+          "kind": "number"
+        },
+        "O_SYNC": {
+          "kind": "number"
+        },
+        "O_TRUNC": {
+          "kind": "number"
+        },
+        "O_WRONLY": {
+          "kind": "number"
+        },
+        "POINT_CONVERSION_COMPRESSED": {
+          "kind": "number"
+        },
+        "POINT_CONVERSION_HYBRID": {
+          "kind": "number"
+        },
+        "POINT_CONVERSION_UNCOMPRESSED": {
+          "kind": "number"
+        },
+        "PRIORITY_ABOVE_NORMAL": {
+          "kind": "number"
+        },
+        "PRIORITY_BELOW_NORMAL": {
+          "kind": "number"
+        },
+        "PRIORITY_HIGH": {
+          "kind": "number"
+        },
+        "PRIORITY_HIGHEST": {
+          "kind": "number"
+        },
+        "PRIORITY_LOW": {
+          "kind": "number"
+        },
+        "PRIORITY_NORMAL": {
+          "kind": "number"
+        },
+        "RSA_NO_PADDING": {
+          "kind": "number"
+        },
+        "RSA_PKCS1_OAEP_PADDING": {
+          "kind": "number"
+        },
+        "RSA_PKCS1_PADDING": {
+          "kind": "number"
+        },
+        "RSA_PKCS1_PSS_PADDING": {
+          "kind": "number"
+        },
+        "RSA_PSS_SALTLEN_AUTO": {
+          "kind": "number"
+        },
+        "RSA_PSS_SALTLEN_DIGEST": {
+          "kind": "number"
+        },
+        "RSA_PSS_SALTLEN_MAX_SIGN": {
+          "kind": "number"
+        },
+        "RSA_SSLV23_PADDING": {
+          "kind": "number"
+        },
+        "RSA_X931_PADDING": {
+          "kind": "number"
+        },
+        "RTLD_DEEPBIND": {
+          "kind": "number"
+        },
+        "RTLD_GLOBAL": {
+          "kind": "number"
+        },
+        "RTLD_LAZY": {
+          "kind": "number"
+        },
+        "RTLD_LOCAL": {
+          "kind": "number"
+        },
+        "RTLD_NOW": {
+          "kind": "number"
+        },
+        "R_OK": {
+          "kind": "number"
+        },
+        "SIGABRT": {
+          "kind": "number"
+        },
+        "SIGALRM": {
+          "kind": "number"
+        },
+        "SIGBUS": {
+          "kind": "number"
+        },
+        "SIGCHLD": {
+          "kind": "number"
+        },
+        "SIGCONT": {
+          "kind": "number"
+        },
+        "SIGFPE": {
+          "kind": "number"
+        },
+        "SIGHUP": {
+          "kind": "number"
+        },
+        "SIGILL": {
+          "kind": "number"
+        },
+        "SIGINT": {
+          "kind": "number"
+        },
+        "SIGIO": {
+          "kind": "number"
+        },
+        "SIGIOT": {
+          "kind": "number"
+        },
+        "SIGKILL": {
+          "kind": "number"
+        },
+        "SIGPIPE": {
+          "kind": "number"
+        },
+        "SIGPOLL": {
+          "kind": "number"
+        },
+        "SIGPROF": {
+          "kind": "number"
+        },
+        "SIGPWR": {
+          "kind": "number"
+        },
+        "SIGQUIT": {
+          "kind": "number"
+        },
+        "SIGSEGV": {
+          "kind": "number"
+        },
+        "SIGSTKFLT": {
+          "kind": "number"
+        },
+        "SIGSTOP": {
+          "kind": "number"
+        },
+        "SIGSYS": {
+          "kind": "number"
+        },
+        "SIGTERM": {
+          "kind": "number"
+        },
+        "SIGTRAP": {
+          "kind": "number"
+        },
+        "SIGTSTP": {
+          "kind": "number"
+        },
+        "SIGTTIN": {
+          "kind": "number"
+        },
+        "SIGTTOU": {
+          "kind": "number"
+        },
+        "SIGURG": {
+          "kind": "number"
+        },
+        "SIGUSR1": {
+          "kind": "number"
+        },
+        "SIGUSR2": {
+          "kind": "number"
+        },
+        "SIGVTALRM": {
+          "kind": "number"
+        },
+        "SIGWINCH": {
+          "kind": "number"
+        },
+        "SIGXCPU": {
+          "kind": "number"
+        },
+        "SIGXFSZ": {
+          "kind": "number"
+        },
+        "SSL_OP_ALL": {
+          "kind": "number"
+        },
+        "SSL_OP_ALLOW_NO_DHE_KEX": {
+          "kind": "number"
+        },
+        "SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION": {
+          "kind": "number"
+        },
+        "SSL_OP_CIPHER_SERVER_PREFERENCE": {
+          "kind": "number"
+        },
+        "SSL_OP_CISCO_ANYCONNECT": {
+          "kind": "number"
+        },
+        "SSL_OP_COOKIE_EXCHANGE": {
+          "kind": "number"
+        },
+        "SSL_OP_CRYPTOPRO_TLSEXT_BUG": {
+          "kind": "number"
+        },
+        "SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS": {
+          "kind": "number"
+        },
+        "SSL_OP_LEGACY_SERVER_CONNECT": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_COMPRESSION": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_ENCRYPT_THEN_MAC": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_QUERY_MTU": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_RENEGOTIATION": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_SSLv2": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_SSLv3": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_TICKET": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_TLSv1": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_TLSv1_1": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_TLSv1_2": {
+          "kind": "number"
+        },
+        "SSL_OP_NO_TLSv1_3": {
+          "kind": "number"
+        },
+        "SSL_OP_PRIORITIZE_CHACHA": {
+          "kind": "number"
+        },
+        "SSL_OP_TLS_ROLLBACK_BUG": {
+          "kind": "number"
+        },
+        "S_IFBLK": {
+          "kind": "number"
+        },
+        "S_IFCHR": {
+          "kind": "number"
+        },
+        "S_IFDIR": {
+          "kind": "number"
+        },
+        "S_IFIFO": {
+          "kind": "number"
+        },
+        "S_IFLNK": {
+          "kind": "number"
+        },
+        "S_IFMT": {
+          "kind": "number"
+        },
+        "S_IFREG": {
+          "kind": "number"
+        },
+        "S_IFSOCK": {
+          "kind": "number"
+        },
+        "S_IRGRP": {
+          "kind": "number"
+        },
+        "S_IROTH": {
+          "kind": "number"
+        },
+        "S_IRUSR": {
+          "kind": "number"
+        },
+        "S_IRWXG": {
+          "kind": "number"
+        },
+        "S_IRWXO": {
+          "kind": "number"
+        },
+        "S_IRWXU": {
+          "kind": "number"
+        },
+        "S_IWGRP": {
+          "kind": "number"
+        },
+        "S_IWOTH": {
+          "kind": "number"
+        },
+        "S_IWUSR": {
+          "kind": "number"
+        },
+        "S_IXGRP": {
+          "kind": "number"
+        },
+        "S_IXOTH": {
+          "kind": "number"
+        },
+        "S_IXUSR": {
+          "kind": "number"
+        },
+        "TLS1_1_VERSION": {
+          "kind": "number"
+        },
+        "TLS1_2_VERSION": {
+          "kind": "number"
+        },
+        "TLS1_3_VERSION": {
+          "kind": "number"
+        },
+        "TLS1_VERSION": {
+          "kind": "number"
+        },
+        "UV_DIRENT_BLOCK": {
+          "kind": "number"
+        },
+        "UV_DIRENT_CHAR": {
+          "kind": "number"
+        },
+        "UV_DIRENT_DIR": {
+          "kind": "number"
+        },
+        "UV_DIRENT_FIFO": {
+          "kind": "number"
+        },
+        "UV_DIRENT_FILE": {
+          "kind": "number"
+        },
+        "UV_DIRENT_LINK": {
+          "kind": "number"
+        },
+        "UV_DIRENT_SOCKET": {
+          "kind": "number"
+        },
+        "UV_DIRENT_UNKNOWN": {
+          "kind": "number"
+        },
+        "UV_FS_COPYFILE_EXCL": {
+          "kind": "number"
+        },
+        "UV_FS_COPYFILE_FICLONE": {
+          "kind": "number"
+        },
+        "UV_FS_COPYFILE_FICLONE_FORCE": {
+          "kind": "number"
+        },
+        "UV_FS_O_FILEMAP": {
+          "kind": "number"
+        },
+        "UV_FS_O_RANDOM": {
+          "kind": "number"
+        },
+        "UV_FS_O_SEQUENTIAL": {
+          "kind": "number"
+        },
+        "UV_FS_O_SHORT_LIVED": {
+          "kind": "number"
+        },
+        "UV_FS_O_TEMPORARY": {
+          "kind": "number"
+        },
+        "UV_FS_SYMLINK_DIR": {
+          "kind": "number"
+        },
+        "UV_FS_SYMLINK_JUNCTION": {
+          "kind": "number"
+        },
+        "W_OK": {
+          "kind": "number"
+        },
+        "X_OK": {
+          "kind": "number"
+        },
+        "defaultCipherList": {
+          "kind": "string"
+        },
+        "defaultCoreCipherList": {
+          "kind": "string"
+        }
+      },
+      "export_count": 240
+    },
+    "crypto": {
+      "canonical": "crypto",
+      "load_status": "ok",
+      "exports": {
+        "Certificate": {
+          "kind": "function",
+          "prototype_members": [
+            "exportChallenge",
+            "exportPublicKey",
+            "verifySpkac"
+          ]
+        },
+        "Cipheriv": {
+          "kind": "function",
+          "prototype_members": [
+            "final",
+            "getAuthTag",
+            "setAAD",
+            "setAutoPadding",
+            "update"
+          ]
+        },
+        "Decipheriv": {
+          "kind": "function",
+          "prototype_members": [
+            "final",
+            "setAAD",
+            "setAuthTag",
+            "setAutoPadding",
+            "update"
+          ]
+        },
+        "DiffieHellman": {
+          "kind": "function",
+          "prototype_members": [
+            "computeSecret",
+            "generateKeys",
+            "getGenerator",
+            "getPrime",
+            "getPrivateKey",
+            "getPublicKey",
+            "setPrivateKey",
+            "setPublicKey"
+          ]
+        },
+        "DiffieHellmanGroup": {
+          "kind": "function",
+          "prototype_members": [
+            "computeSecret",
+            "generateKeys",
+            "getGenerator",
+            "getPrime",
+            "getPrivateKey",
+            "getPublicKey"
+          ]
+        },
+        "ECDH": {
+          "kind": "function",
+          "prototype_members": [
+            "computeSecret",
+            "generateKeys",
+            "getPrivateKey",
+            "getPublicKey",
+            "setPrivateKey",
+            "setPublicKey"
+          ]
+        },
+        "Hash": {
+          "kind": "function",
+          "prototype_members": [
+            "copy",
+            "digest",
+            "update"
+          ]
+        },
+        "Hmac": {
+          "kind": "function",
+          "prototype_members": [
+            "digest",
+            "update"
+          ]
+        },
+        "KeyObject": {
+          "kind": "class",
+          "prototype_members": [
+            "equals",
+            "toCryptoKey",
+            "type"
+          ]
+        },
+        "Sign": {
+          "kind": "function",
+          "prototype_members": [
+            "sign",
+            "update"
+          ]
+        },
+        "Verify": {
+          "kind": "function",
+          "prototype_members": [
+            "update",
+            "verify"
+          ]
+        },
+        "X509Certificate": {
+          "kind": "class",
+          "prototype_members": [
+            "ca",
+            "checkEmail",
+            "checkHost",
+            "checkIP",
+            "checkIssued",
+            "checkPrivateKey",
+            "fingerprint",
+            "fingerprint256",
+            "fingerprint512",
+            "infoAccess",
+            "issuer",
+            "issuerCertificate",
+            "keyUsage",
+            "publicKey",
+            "raw",
+            "serialNumber",
+            "signatureAlgorithm",
+            "signatureAlgorithmOid",
+            "subject",
+            "subjectAltName",
+            "toJSON",
+            "toLegacyObject",
+            "toString",
+            "validFrom",
+            "validFromDate",
+            "validTo",
+            "validToDate",
+            "verify"
+          ]
+        },
+        "argon2": {
+          "kind": "function"
+        },
+        "argon2Sync": {
+          "kind": "function"
+        },
+        "checkPrime": {
+          "kind": "function"
+        },
+        "checkPrimeSync": {
+          "kind": "function"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "createCipheriv": {
+          "kind": "function"
+        },
+        "createDecipheriv": {
+          "kind": "function"
+        },
+        "createDiffieHellman": {
+          "kind": "function"
+        },
+        "createDiffieHellmanGroup": {
+          "kind": "function"
+        },
+        "createECDH": {
+          "kind": "function"
+        },
+        "createHash": {
+          "kind": "function"
+        },
+        "createHmac": {
+          "kind": "function"
+        },
+        "createMac": {
+          "kind": "function"
+        },
+        "createPrivateKey": {
+          "kind": "function"
+        },
+        "createPublicKey": {
+          "kind": "function"
+        },
+        "createSecretKey": {
+          "kind": "function"
+        },
+        "createSign": {
+          "kind": "function"
+        },
+        "createVerify": {
+          "kind": "function"
+        },
+        "decapsulate": {
+          "kind": "function"
+        },
+        "diffieHellman": {
+          "kind": "function"
+        },
+        "encapsulate": {
+          "kind": "function"
+        },
+        "fips": {
+          "kind": "number"
+        },
+        "generateKey": {
+          "kind": "function"
+        },
+        "generateKeyPair": {
+          "kind": "function"
+        },
+        "generateKeyPairSync": {
+          "kind": "function"
+        },
+        "generateKeySync": {
+          "kind": "function"
+        },
+        "generatePrime": {
+          "kind": "function"
+        },
+        "generatePrimeSync": {
+          "kind": "function"
+        },
+        "getCipherInfo": {
+          "kind": "function"
+        },
+        "getCiphers": {
+          "kind": "function"
+        },
+        "getCurves": {
+          "kind": "function"
+        },
+        "getDiffieHellman": {
+          "kind": "function"
+        },
+        "getFips": {
+          "kind": "function"
+        },
+        "getHashes": {
+          "kind": "function"
+        },
+        "getMacs": {
+          "kind": "function"
+        },
+        "getRandomValues": {
+          "kind": "function"
+        },
+        "hash": {
+          "kind": "function"
+        },
+        "hkdf": {
+          "kind": "function"
+        },
+        "hkdfSync": {
+          "kind": "function"
+        },
+        "parsePKCS12": {
+          "kind": "function"
+        },
+        "pbkdf2": {
+          "kind": "function"
+        },
+        "pbkdf2Sync": {
+          "kind": "function"
+        },
+        "privateDecrypt": {
+          "kind": "function"
+        },
+        "privateEncrypt": {
+          "kind": "function"
+        },
+        "prng": {
+          "kind": "function"
+        },
+        "pseudoRandomBytes": {
+          "kind": "function"
+        },
+        "publicDecrypt": {
+          "kind": "function"
+        },
+        "publicEncrypt": {
+          "kind": "function"
+        },
+        "randomBytes": {
+          "kind": "function"
+        },
+        "randomFill": {
+          "kind": "function"
+        },
+        "randomFillSync": {
+          "kind": "function"
+        },
+        "randomInt": {
+          "kind": "function"
+        },
+        "randomUUID": {
+          "kind": "function"
+        },
+        "randomUUIDv7": {
+          "kind": "function"
+        },
+        "rng": {
+          "kind": "function"
+        },
+        "scrypt": {
+          "kind": "function"
+        },
+        "scryptSync": {
+          "kind": "function"
+        },
+        "secureHeapUsed": {
+          "kind": "function"
+        },
+        "setEngine": {
+          "kind": "function"
+        },
+        "setFips": {
+          "kind": "function"
+        },
+        "sign": {
+          "kind": "function"
+        },
+        "subtle": {
+          "kind": "object"
+        },
+        "timingSafeEqual": {
+          "kind": "function"
+        },
+        "verify": {
+          "kind": "function"
+        },
+        "webcrypto": {
+          "kind": "object"
+        }
+      },
+      "export_count": 77
+    },
+    "dgram": {
+      "canonical": "dgram",
+      "load_status": "ok",
+      "exports": {
+        "Socket": {
+          "kind": "function",
+          "prototype_members": [
+            "addMembership",
+            "addSourceSpecificMembership",
+            "address",
+            "bind",
+            "bindSync",
+            "close",
+            "connect",
+            "connectSync",
+            "disconnect",
+            "dropMembership",
+            "dropSourceSpecificMembership",
+            "getRecvBufferSize",
+            "getSendBufferSize",
+            "getSendQueueCount",
+            "getSendQueueSize",
+            "ref",
+            "remoteAddress",
+            "send",
+            "sendto",
+            "setBroadcast",
+            "setMulticastInterface",
+            "setMulticastLoopback",
+            "setMulticastTTL",
+            "setRecvBufferSize",
+            "setSendBufferSize",
+            "setTTL",
+            "unref"
+          ]
+        },
+        "createSocket": {
+          "kind": "function"
+        }
+      },
+      "export_count": 2
+    },
+    "diagnostics_channel": {
+      "canonical": "diagnostics_channel",
+      "load_status": "ok",
+      "exports": {
+        "Channel": {
+          "kind": "class",
+          "prototype_members": [
+            "bindStore",
+            "hasSubscribers",
+            "publish",
+            "runStores",
+            "subscribe",
+            "unbindStore",
+            "unsubscribe"
+          ]
+        },
+        "channel": {
+          "kind": "function"
+        },
+        "hasSubscribers": {
+          "kind": "function"
+        },
+        "subscribe": {
+          "kind": "function"
+        },
+        "tracingChannel": {
+          "kind": "function"
+        },
+        "unsubscribe": {
+          "kind": "function"
+        }
+      },
+      "export_count": 6
+    },
+    "dns": {
+      "canonical": "dns",
+      "load_status": "ok",
+      "exports": {
+        "ADDRCONFIG": {
+          "kind": "number"
+        },
+        "ADDRGETNETWORKPARAMS": {
+          "kind": "string"
+        },
+        "ALL": {
+          "kind": "number"
+        },
+        "BADFAMILY": {
+          "kind": "string"
+        },
+        "BADFLAGS": {
+          "kind": "string"
+        },
+        "BADHINTS": {
+          "kind": "string"
+        },
+        "BADNAME": {
+          "kind": "string"
+        },
+        "BADQUERY": {
+          "kind": "string"
+        },
+        "BADRESP": {
+          "kind": "string"
+        },
+        "BADSTR": {
+          "kind": "string"
+        },
+        "CANCELLED": {
+          "kind": "string"
+        },
+        "CONNREFUSED": {
+          "kind": "string"
+        },
+        "DESTRUCTION": {
+          "kind": "string"
+        },
+        "EOF": {
+          "kind": "string"
+        },
+        "FILE": {
+          "kind": "string"
+        },
+        "FORMERR": {
+          "kind": "string"
+        },
+        "LOADIPHLPAPI": {
+          "kind": "string"
+        },
+        "NODATA": {
+          "kind": "string"
+        },
+        "NOMEM": {
+          "kind": "string"
+        },
+        "NONAME": {
+          "kind": "string"
+        },
+        "NOTFOUND": {
+          "kind": "string"
+        },
+        "NOTIMP": {
+          "kind": "string"
+        },
+        "NOTINITIALIZED": {
+          "kind": "string"
+        },
+        "REFUSED": {
+          "kind": "string"
+        },
+        "Resolver": {
+          "kind": "class",
+          "prototype_members": [
+            "resolve",
+            "resolve4",
+            "resolve6",
+            "resolveAny",
+            "resolveCaa",
+            "resolveCname",
+            "resolveMx",
+            "resolveNaptr",
+            "resolveNs",
+            "resolvePtr",
+            "resolveSoa",
+            "resolveSrv",
+            "resolveTlsa",
+            "resolveTxt",
+            "reverse"
+          ]
+        },
+        "SERVFAIL": {
+          "kind": "string"
+        },
+        "TIMEOUT": {
+          "kind": "string"
+        },
+        "V4MAPPED": {
+          "kind": "number"
+        },
+        "getDefaultResultOrder": {
+          "kind": "function"
+        },
+        "getServers": {
+          "kind": "function"
+        },
+        "lookup": {
+          "kind": "function"
+        },
+        "lookupService": {
+          "kind": "function"
+        },
+        "promises": {
+          "kind": "object"
+        },
+        "resolve": {
+          "kind": "function"
+        },
+        "resolve4": {
+          "kind": "function"
+        },
+        "resolve6": {
+          "kind": "function"
+        },
+        "resolveAny": {
+          "kind": "function"
+        },
+        "resolveCaa": {
+          "kind": "function"
+        },
+        "resolveCname": {
+          "kind": "function"
+        },
+        "resolveMx": {
+          "kind": "function"
+        },
+        "resolveNaptr": {
+          "kind": "function"
+        },
+        "resolveNs": {
+          "kind": "function"
+        },
+        "resolvePtr": {
+          "kind": "function"
+        },
+        "resolveSoa": {
+          "kind": "function"
+        },
+        "resolveSrv": {
+          "kind": "function"
+        },
+        "resolveTlsa": {
+          "kind": "function"
+        },
+        "resolveTxt": {
+          "kind": "function"
+        },
+        "reverse": {
+          "kind": "function"
+        },
+        "setDefaultResultOrder": {
+          "kind": "function"
+        },
+        "setServers": {
+          "kind": "function"
+        }
+      },
+      "export_count": 50
+    },
+    "dns/promises": {
+      "canonical": "dns/promises",
+      "load_status": "ok",
+      "exports": {
+        "ADDRGETNETWORKPARAMS": {
+          "kind": "string"
+        },
+        "BADFAMILY": {
+          "kind": "string"
+        },
+        "BADFLAGS": {
+          "kind": "string"
+        },
+        "BADHINTS": {
+          "kind": "string"
+        },
+        "BADNAME": {
+          "kind": "string"
+        },
+        "BADQUERY": {
+          "kind": "string"
+        },
+        "BADRESP": {
+          "kind": "string"
+        },
+        "BADSTR": {
+          "kind": "string"
+        },
+        "CANCELLED": {
+          "kind": "string"
+        },
+        "CONNREFUSED": {
+          "kind": "string"
+        },
+        "DESTRUCTION": {
+          "kind": "string"
+        },
+        "EOF": {
+          "kind": "string"
+        },
+        "FILE": {
+          "kind": "string"
+        },
+        "FORMERR": {
+          "kind": "string"
+        },
+        "LOADIPHLPAPI": {
+          "kind": "string"
+        },
+        "NODATA": {
+          "kind": "string"
+        },
+        "NOMEM": {
+          "kind": "string"
+        },
+        "NONAME": {
+          "kind": "string"
+        },
+        "NOTFOUND": {
+          "kind": "string"
+        },
+        "NOTIMP": {
+          "kind": "string"
+        },
+        "NOTINITIALIZED": {
+          "kind": "string"
+        },
+        "REFUSED": {
+          "kind": "string"
+        },
+        "Resolver": {
+          "kind": "class",
+          "prototype_members": [
+            "resolve",
+            "resolve4",
+            "resolve6",
+            "resolveAny",
+            "resolveCaa",
+            "resolveCname",
+            "resolveMx",
+            "resolveNaptr",
+            "resolveNs",
+            "resolvePtr",
+            "resolveSoa",
+            "resolveSrv",
+            "resolveTlsa",
+            "resolveTxt",
+            "reverse"
+          ]
+        },
+        "SERVFAIL": {
+          "kind": "string"
+        },
+        "TIMEOUT": {
+          "kind": "string"
+        },
+        "getDefaultResultOrder": {
+          "kind": "function"
+        },
+        "getServers": {
+          "kind": "function"
+        },
+        "lookup": {
+          "kind": "function"
+        },
+        "lookupService": {
+          "kind": "function"
+        },
+        "resolve": {
+          "kind": "function"
+        },
+        "resolve4": {
+          "kind": "function"
+        },
+        "resolve6": {
+          "kind": "function"
+        },
+        "resolveAny": {
+          "kind": "function"
+        },
+        "resolveCaa": {
+          "kind": "function"
+        },
+        "resolveCname": {
+          "kind": "function"
+        },
+        "resolveMx": {
+          "kind": "function"
+        },
+        "resolveNaptr": {
+          "kind": "function"
+        },
+        "resolveNs": {
+          "kind": "function"
+        },
+        "resolvePtr": {
+          "kind": "function"
+        },
+        "resolveSoa": {
+          "kind": "function"
+        },
+        "resolveSrv": {
+          "kind": "function"
+        },
+        "resolveTlsa": {
+          "kind": "function"
+        },
+        "resolveTxt": {
+          "kind": "function"
+        },
+        "reverse": {
+          "kind": "function"
+        },
+        "setDefaultResultOrder": {
+          "kind": "function"
+        },
+        "setServers": {
+          "kind": "function"
+        }
+      },
+      "export_count": 46
+    },
+    "domain": {
+      "canonical": "domain",
+      "load_status": "ok",
+      "exports": {
+        "Domain": {
+          "kind": "class",
+          "prototype_members": [
+            "add",
+            "bind",
+            "enter",
+            "exit",
+            "intercept",
+            "members",
+            "remove",
+            "run"
+          ]
+        },
+        "active": {
+          "kind": "null"
+        },
+        "create": {
+          "kind": "function"
+        },
+        "createDomain": {
+          "kind": "function"
+        }
+      },
+      "export_count": 4
+    },
+    "events": {
+      "canonical": "events",
+      "load_status": "ok",
+      "exports": {
+        "EventEmitter": {
+          "kind": "function",
+          "prototype_members": [
+            "addListener",
+            "emit",
+            "eventNames",
+            "getMaxListeners",
+            "listenerCount",
+            "listeners",
+            "off",
+            "on",
+            "once",
+            "prependListener",
+            "prependOnceListener",
+            "rawListeners",
+            "removeAllListeners",
+            "removeListener",
+            "setMaxListeners"
+          ]
+        },
+        "EventEmitterAsyncResource": {
+          "kind": "class",
+          "prototype_members": [
+            "asyncId",
+            "asyncResource",
+            "emit",
+            "emitDestroy",
+            "triggerAsyncId"
+          ]
+        },
+        "addAbortListener": {
+          "kind": "function"
+        },
+        "captureRejectionSymbol": {
+          "kind": "symbol"
+        },
+        "captureRejections": {
+          "kind": "boolean"
+        },
+        "defaultMaxListeners": {
+          "kind": "number"
+        },
+        "errorMonitor": {
+          "kind": "symbol"
+        },
+        "getEventListeners": {
+          "kind": "function"
+        },
+        "getMaxListeners": {
+          "kind": "function"
+        },
+        "init": {
+          "kind": "function"
+        },
+        "kMaxEventTargetListeners": {
+          "kind": "symbol"
+        },
+        "kMaxEventTargetListenersWarned": {
+          "kind": "symbol"
+        },
+        "listenerCount": {
+          "kind": "function"
+        },
+        "on": {
+          "kind": "function"
+        },
+        "once": {
+          "kind": "function"
+        },
+        "setMaxListeners": {
+          "kind": "function"
+        },
+        "usingDomains": {
+          "kind": "boolean"
+        }
+      },
+      "export_count": 17
+    },
+    "fs": {
+      "canonical": "fs",
+      "load_status": "ok",
+      "exports": {
+        "Dir": {
+          "kind": "class",
+          "prototype_members": [
+            "close",
+            "closeSync",
+            "entries",
+            "path",
+            "processReadResult",
+            "read",
+            "readSync",
+            "readSyncRecursive"
+          ]
+        },
+        "Dirent": {
+          "kind": "class",
+          "prototype_members": [
+            "isBlockDevice",
+            "isCharacterDevice",
+            "isDirectory",
+            "isFIFO",
+            "isFile",
+            "isSocket",
+            "isSymbolicLink"
+          ]
+        },
+        "F_OK": {
+          "kind": "number"
+        },
+        "FileReadStream": {
+          "kind": "function",
+          "prototype_members": [
+            "autoClose",
+            "close",
+            "open",
+            "pending"
+          ]
+        },
+        "FileWriteStream": {
+          "kind": "function",
+          "prototype_members": [
+            "autoClose",
+            "close",
+            "destroySoon",
+            "open",
+            "pending"
+          ]
+        },
+        "R_OK": {
+          "kind": "number"
+        },
+        "ReadStream": {
+          "kind": "function",
+          "prototype_members": [
+            "autoClose",
+            "close",
+            "open",
+            "pending"
+          ]
+        },
+        "Stats": {
+          "kind": "function",
+          "prototype_members": [
+            "atime",
+            "birthtime",
+            "ctime",
+            "mtime"
+          ]
+        },
+        "Utf8Stream": {
+          "kind": "class",
+          "prototype_members": [
+            "append",
+            "contentMode",
+            "destroy",
+            "end",
+            "fd",
+            "file",
+            "flush",
+            "flushSync",
+            "fsync",
+            "maxLength",
+            "minLength",
+            "mkdir",
+            "mode",
+            "periodicFlush",
+            "reopen",
+            "sync",
+            "write",
+            "writing"
+          ]
+        },
+        "W_OK": {
+          "kind": "number"
+        },
+        "WriteStream": {
+          "kind": "function",
+          "prototype_members": [
+            "autoClose",
+            "close",
+            "destroySoon",
+            "open",
+            "pending"
+          ]
+        },
+        "X_OK": {
+          "kind": "number"
+        },
+        "access": {
+          "kind": "function"
+        },
+        "accessSync": {
+          "kind": "function"
+        },
+        "appendFile": {
+          "kind": "function"
+        },
+        "appendFileSync": {
+          "kind": "function"
+        },
+        "chmod": {
+          "kind": "function"
+        },
+        "chmodSync": {
+          "kind": "function"
+        },
+        "chown": {
+          "kind": "function"
+        },
+        "chownSync": {
+          "kind": "function"
+        },
+        "close": {
+          "kind": "function"
+        },
+        "closeSync": {
+          "kind": "function"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "copyFile": {
+          "kind": "function"
+        },
+        "copyFileSync": {
+          "kind": "function"
+        },
+        "cp": {
+          "kind": "function"
+        },
+        "cpSync": {
+          "kind": "function"
+        },
+        "createReadStream": {
+          "kind": "function"
+        },
+        "createWriteStream": {
+          "kind": "function"
+        },
+        "exists": {
+          "kind": "function"
+        },
+        "existsSync": {
+          "kind": "function"
+        },
+        "fchmod": {
+          "kind": "function"
+        },
+        "fchmodSync": {
+          "kind": "function"
+        },
+        "fchown": {
+          "kind": "function"
+        },
+        "fchownSync": {
+          "kind": "function"
+        },
+        "fdatasync": {
+          "kind": "function"
+        },
+        "fdatasyncSync": {
+          "kind": "function"
+        },
+        "fstat": {
+          "kind": "function"
+        },
+        "fstatSync": {
+          "kind": "function"
+        },
+        "fsync": {
+          "kind": "function"
+        },
+        "fsyncSync": {
+          "kind": "function"
+        },
+        "ftruncate": {
+          "kind": "function"
+        },
+        "ftruncateSync": {
+          "kind": "function"
+        },
+        "futimes": {
+          "kind": "function"
+        },
+        "futimesSync": {
+          "kind": "function"
+        },
+        "glob": {
+          "kind": "function"
+        },
+        "globSync": {
+          "kind": "function"
+        },
+        "lchmod": {
+          "kind": "undefined"
+        },
+        "lchmodSync": {
+          "kind": "undefined"
+        },
+        "lchown": {
+          "kind": "function"
+        },
+        "lchownSync": {
+          "kind": "function"
+        },
+        "link": {
+          "kind": "function"
+        },
+        "linkSync": {
+          "kind": "function"
+        },
+        "lstat": {
+          "kind": "function"
+        },
+        "lstatSync": {
+          "kind": "function"
+        },
+        "lutimes": {
+          "kind": "function"
+        },
+        "lutimesSync": {
+          "kind": "function"
+        },
+        "mkdir": {
+          "kind": "function"
+        },
+        "mkdirSync": {
+          "kind": "function"
+        },
+        "mkdtemp": {
+          "kind": "function"
+        },
+        "mkdtempDisposableSync": {
+          "kind": "function"
+        },
+        "mkdtempSync": {
+          "kind": "function"
+        },
+        "open": {
+          "kind": "function"
+        },
+        "openAsBlob": {
+          "kind": "function"
+        },
+        "openSync": {
+          "kind": "function"
+        },
+        "opendir": {
+          "kind": "function"
+        },
+        "opendirSync": {
+          "kind": "function"
+        },
+        "promises": {
+          "kind": "object"
+        },
+        "read": {
+          "kind": "function"
+        },
+        "readFile": {
+          "kind": "function"
+        },
+        "readFileSync": {
+          "kind": "function"
+        },
+        "readSync": {
+          "kind": "function"
+        },
+        "readdir": {
+          "kind": "function"
+        },
+        "readdirSync": {
+          "kind": "function"
+        },
+        "readlink": {
+          "kind": "function"
+        },
+        "readlinkSync": {
+          "kind": "function"
+        },
+        "readv": {
+          "kind": "function"
+        },
+        "readvSync": {
+          "kind": "function"
+        },
+        "realpath": {
+          "kind": "function"
+        },
+        "realpathSync": {
+          "kind": "function"
+        },
+        "rename": {
+          "kind": "function"
+        },
+        "renameSync": {
+          "kind": "function"
+        },
+        "rm": {
+          "kind": "function"
+        },
+        "rmSync": {
+          "kind": "function"
+        },
+        "rmdir": {
+          "kind": "function"
+        },
+        "rmdirSync": {
+          "kind": "function"
+        },
+        "stat": {
+          "kind": "function"
+        },
+        "statSync": {
+          "kind": "function"
+        },
+        "statfs": {
+          "kind": "function"
+        },
+        "statfsSync": {
+          "kind": "function"
+        },
+        "symlink": {
+          "kind": "function"
+        },
+        "symlinkSync": {
+          "kind": "function"
+        },
+        "truncate": {
+          "kind": "function"
+        },
+        "truncateSync": {
+          "kind": "function"
+        },
+        "unlink": {
+          "kind": "function"
+        },
+        "unlinkSync": {
+          "kind": "function"
+        },
+        "unwatchFile": {
+          "kind": "function"
+        },
+        "utimes": {
+          "kind": "function"
+        },
+        "utimesSync": {
+          "kind": "function"
+        },
+        "watch": {
+          "kind": "function"
+        },
+        "watchFile": {
+          "kind": "function"
+        },
+        "write": {
+          "kind": "function"
+        },
+        "writeFile": {
+          "kind": "function"
+        },
+        "writeFileSync": {
+          "kind": "function"
+        },
+        "writeSync": {
+          "kind": "function"
+        },
+        "writev": {
+          "kind": "function"
+        },
+        "writevSync": {
+          "kind": "function"
+        }
+      },
+      "export_count": 107
+    },
+    "fs/promises": {
+      "canonical": "fs/promises",
+      "load_status": "ok",
+      "exports": {
+        "access": {
+          "kind": "function"
+        },
+        "appendFile": {
+          "kind": "function"
+        },
+        "chmod": {
+          "kind": "function"
+        },
+        "chown": {
+          "kind": "function"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "copyFile": {
+          "kind": "function"
+        },
+        "cp": {
+          "kind": "function"
+        },
+        "glob": {
+          "kind": "function"
+        },
+        "lchmod": {
+          "kind": "function"
+        },
+        "lchown": {
+          "kind": "function"
+        },
+        "link": {
+          "kind": "function"
+        },
+        "lstat": {
+          "kind": "function"
+        },
+        "lutimes": {
+          "kind": "function"
+        },
+        "mkdir": {
+          "kind": "function"
+        },
+        "mkdtemp": {
+          "kind": "function"
+        },
+        "mkdtempDisposable": {
+          "kind": "function"
+        },
+        "open": {
+          "kind": "function"
+        },
+        "opendir": {
+          "kind": "function"
+        },
+        "readFile": {
+          "kind": "function"
+        },
+        "readdir": {
+          "kind": "function"
+        },
+        "readlink": {
+          "kind": "function"
+        },
+        "realpath": {
+          "kind": "function"
+        },
+        "rename": {
+          "kind": "function"
+        },
+        "rm": {
+          "kind": "function"
+        },
+        "rmdir": {
+          "kind": "function"
+        },
+        "stat": {
+          "kind": "function"
+        },
+        "statfs": {
+          "kind": "function"
+        },
+        "symlink": {
+          "kind": "function"
+        },
+        "truncate": {
+          "kind": "function"
+        },
+        "unlink": {
+          "kind": "function"
+        },
+        "utimes": {
+          "kind": "function"
+        },
+        "watch": {
+          "kind": "function"
+        },
+        "writeFile": {
+          "kind": "function"
+        }
+      },
+      "export_count": 33
+    },
+    "http": {
+      "canonical": "http",
+      "load_status": "ok",
+      "exports": {
+        "Agent": {
+          "kind": "function",
+          "prototype_members": [
+            "addRequest",
+            "createConnection",
+            "createSocket",
+            "destroy",
+            "getName",
+            "keepSocketAlive",
+            "removeSocket",
+            "reuseSocket"
+          ]
+        },
+        "ClientRequest": {
+          "kind": "function",
+          "prototype_members": [
+            "abort",
+            "clearTimeout",
+            "destroy",
+            "onSocket",
+            "path",
+            "setNoDelay",
+            "setSocketKeepAlive",
+            "setTimeout"
+          ]
+        },
+        "CloseEvent": {
+          "kind": "class",
+          "prototype_members": [
+            "code",
+            "reason",
+            "wasClean"
+          ]
+        },
+        "IncomingMessage": {
+          "kind": "function",
+          "prototype_members": [
+            "connection",
+            "headers",
+            "headersDistinct",
+            "setTimeout",
+            "signal",
+            "trailers",
+            "trailersDistinct"
+          ]
+        },
+        "METHODS": {
+          "kind": "object"
+        },
+        "MessageEvent": {
+          "kind": "class",
+          "prototype_members": [
+            "data",
+            "initMessageEvent",
+            "lastEventId",
+            "origin",
+            "ports",
+            "source"
+          ]
+        },
+        "OutgoingMessage": {
+          "kind": "function",
+          "prototype_members": [
+            "addTrailers",
+            "appendHeader",
+            "closed",
+            "connection",
+            "cork",
+            "destroy",
+            "end",
+            "errored",
+            "flushHeaders",
+            "getHeader",
+            "getHeaderNames",
+            "getHeaders",
+            "getRawHeaderNames",
+            "hasHeader",
+            "headersSent",
+            "pipe",
+            "removeHeader",
+            "setHeader",
+            "setHeaders",
+            "setTimeout",
+            "socket",
+            "uncork",
+            "writableCorked",
+            "writableEnded",
+            "writableFinished",
+            "writableHighWaterMark",
+            "writableLength",
+            "writableNeedDrain",
+            "writableObjectMode",
+            "write"
+          ]
+        },
+        "STATUS_CODES": {
+          "kind": "object"
+        },
+        "Server": {
+          "kind": "function",
+          "prototype_members": [
+            "close",
+            "closeAllConnections",
+            "closeIdleConnections",
+            "setTimeout"
+          ]
+        },
+        "ServerResponse": {
+          "kind": "function",
+          "prototype_members": [
+            "assignSocket",
+            "detachSocket",
+            "statusCode",
+            "statusMessage",
+            "writeContinue",
+            "writeEarlyHints",
+            "writeHead",
+            "writeHeader",
+            "writeInformation",
+            "writeProcessing"
+          ]
+        },
+        "WebSocket": {
+          "kind": "class",
+          "prototype_members": [
+            "CLOSED",
+            "CLOSING",
+            "CONNECTING",
+            "OPEN",
+            "binaryType",
+            "bufferedAmount",
+            "close",
+            "extensions",
+            "onclose",
+            "onerror",
+            "onmessage",
+            "onopen",
+            "protocol",
+            "readyState",
+            "send",
+            "url"
+          ]
+        },
+        "createServer": {
+          "kind": "function"
+        },
+        "get": {
+          "kind": "function"
+        },
+        "globalAgent": {
+          "kind": "object"
+        },
+        "isValidHeaderName": {
+          "kind": "function"
+        },
+        "isValidHeaderValue": {
+          "kind": "function"
+        },
+        "maxHeaderSize": {
+          "kind": "number"
+        },
+        "request": {
+          "kind": "function"
+        },
+        "setGlobalProxyFromEnv": {
+          "kind": "function"
+        },
+        "setMaxIdleHTTPParsers": {
+          "kind": "function"
+        },
+        "validateHeaderName": {
+          "kind": "function"
+        },
+        "validateHeaderValue": {
+          "kind": "function"
+        }
+      },
+      "export_count": 22
+    },
+    "http2": {
+      "canonical": "http2",
+      "load_status": "ok",
+      "exports": {
+        "Http2ServerRequest": {
+          "kind": "class",
+          "prototype_members": [
+            "aborted",
+            "authority",
+            "complete",
+            "connection",
+            "headers",
+            "httpVersion",
+            "httpVersionMajor",
+            "httpVersionMinor",
+            "method",
+            "rawHeaders",
+            "rawTrailers",
+            "read",
+            "scheme",
+            "setTimeout",
+            "socket",
+            "stream",
+            "trailers",
+            "url"
+          ]
+        },
+        "Http2ServerResponse": {
+          "kind": "class",
+          "prototype_members": [
+            "addTrailers",
+            "appendHeader",
+            "connection",
+            "cork",
+            "createPushResponse",
+            "destroy",
+            "end",
+            "finished",
+            "flushHeaders",
+            "getHeader",
+            "getHeaderNames",
+            "getHeaders",
+            "hasHeader",
+            "headersSent",
+            "removeHeader",
+            "sendDate",
+            "setHeader",
+            "setTimeout",
+            "setTrailer",
+            "socket",
+            "statusCode",
+            "statusMessage",
+            "stream",
+            "uncork",
+            "writableCorked",
+            "writableEnded",
+            "writableFinished",
+            "writableHighWaterMark",
+            "writableLength",
+            "writableNeedDrain",
+            "writableObjectMode",
+            "write",
+            "writeContinue",
+            "writeEarlyHints",
+            "writeHead",
+            "writeInformation"
+          ]
+        },
+        "connect": {
+          "kind": "function"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "createSecureServer": {
+          "kind": "function"
+        },
+        "createServer": {
+          "kind": "function"
+        },
+        "getDefaultSettings": {
+          "kind": "function"
+        },
+        "getPackedSettings": {
+          "kind": "function"
+        },
+        "getUnpackedSettings": {
+          "kind": "function"
+        },
+        "performServerHandshake": {
+          "kind": "function"
+        },
+        "sensitiveHeaders": {
+          "kind": "symbol"
+        }
+      },
+      "export_count": 11
+    },
+    "https": {
+      "canonical": "https",
+      "load_status": "ok",
+      "exports": {
+        "Agent": {
+          "kind": "function",
+          "prototype_members": [
+            "addRequest",
+            "createConnection",
+            "getName",
+            "keepSocketAlive"
+          ]
+        },
+        "Server": {
+          "kind": "function",
+          "prototype_members": [
+            "close",
+            "closeAllConnections",
+            "closeIdleConnections",
+            "setTimeout"
+          ]
+        },
+        "createServer": {
+          "kind": "function"
+        },
+        "get": {
+          "kind": "function"
+        },
+        "globalAgent": {
+          "kind": "object"
+        },
+        "request": {
+          "kind": "function"
+        }
+      },
+      "export_count": 6
+    },
+    "inspector": {
+      "canonical": "inspector",
+      "load_status": "ok",
+      "exports": {
+        "DOMStorage": {
+          "kind": "object"
+        },
+        "Network": {
+          "kind": "object"
+        },
+        "NetworkResources": {
+          "kind": "object"
+        },
+        "Session": {
+          "kind": "class",
+          "prototype_members": [
+            "connect",
+            "connectToMainThread",
+            "disconnect",
+            "post"
+          ]
+        },
+        "close": {
+          "kind": "function"
+        },
+        "console": {
+          "kind": "object"
+        },
+        "open": {
+          "kind": "function"
+        },
+        "url": {
+          "kind": "function"
+        },
+        "waitForDebugger": {
+          "kind": "function"
+        }
+      },
+      "export_count": 9
+    },
+    "inspector/promises": {
+      "canonical": "inspector/promises",
+      "load_status": "ok",
+      "exports": {
+        "DOMStorage": {
+          "kind": "object"
+        },
+        "Network": {
+          "kind": "object"
+        },
+        "NetworkResources": {
+          "kind": "object"
+        },
+        "Session": {
+          "kind": "class",
+          "prototype_members": [
+            "post"
+          ]
+        },
+        "close": {
+          "kind": "function"
+        },
+        "console": {
+          "kind": "object"
+        },
+        "open": {
+          "kind": "function"
+        },
+        "url": {
+          "kind": "function"
+        },
+        "waitForDebugger": {
+          "kind": "function"
+        }
+      },
+      "export_count": 9
+    },
+    "module": {
+      "canonical": "module",
+      "load_status": "ok",
+      "exports": {
+        "Module": {
+          "kind": "function",
+          "prototype_members": [
+            "isPreloading",
+            "load",
+            "parent",
+            "require"
+          ]
+        },
+        "SourceMap": {
+          "kind": "class",
+          "prototype_members": [
+            "findEntry",
+            "findOrigin",
+            "lineLengths",
+            "payload"
+          ]
+        },
+        "builtinModules": {
+          "kind": "object"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "createRequire": {
+          "kind": "function"
+        },
+        "enableCompileCache": {
+          "kind": "function"
+        },
+        "findPackageJSON": {
+          "kind": "function"
+        },
+        "findSourceMap": {
+          "kind": "function"
+        },
+        "flushCompileCache": {
+          "kind": "function"
+        },
+        "getCompileCacheDir": {
+          "kind": "function"
+        },
+        "getSourceMapsSupport": {
+          "kind": "function"
+        },
+        "globalPaths": {
+          "kind": "object"
+        },
+        "isBuiltin": {
+          "kind": "function"
+        },
+        "register": {
+          "kind": "function"
+        },
+        "registerHooks": {
+          "kind": "function"
+        },
+        "runMain": {
+          "kind": "function"
+        },
+        "setSourceMapsSupport": {
+          "kind": "function"
+        },
+        "stripTypeScriptTypes": {
+          "kind": "function"
+        },
+        "syncBuiltinESMExports": {
+          "kind": "function"
+        },
+        "wrap": {
+          "kind": "function"
+        },
+        "wrapper": {
+          "kind": "object"
+        }
+      },
+      "export_count": 21
+    },
+    "net": {
+      "canonical": "net",
+      "load_status": "ok",
+      "exports": {
+        "BlockList": {
+          "kind": "class",
+          "prototype_members": [
+            "addAddress",
+            "addAddresses",
+            "addCIDR",
+            "addCIDRs",
+            "addRange",
+            "addSubnet",
+            "check",
+            "clear",
+            "fromJSON",
+            "removeAddress",
+            "removeCIDR",
+            "removeRange",
+            "removeSubnet",
+            "rules",
+            "size",
+            "toJSON"
+          ]
+        },
+        "BoundSocket": {
+          "kind": "class",
+          "prototype_members": [
+            "address",
+            "close",
+            "fd",
+            "isPipe"
+          ]
+        },
+        "Server": {
+          "kind": "function",
+          "prototype_members": [
+            "address",
+            "close",
+            "getConnections",
+            "listen",
+            "listening",
+            "ref",
+            "unref"
+          ]
+        },
+        "Socket": {
+          "kind": "function",
+          "prototype_members": [
+            "address",
+            "bufferSize",
+            "bytesRead",
+            "bytesWritten",
+            "connect",
+            "destroySoon",
+            "end",
+            "getTypeOfService",
+            "localAddress",
+            "localFamily",
+            "localPort",
+            "pause",
+            "pending",
+            "read",
+            "readyState",
+            "ref",
+            "remoteAddress",
+            "remoteFamily",
+            "remotePort",
+            "resetAndDestroy",
+            "resume",
+            "setKeepAlive",
+            "setNoDelay",
+            "setTimeout",
+            "setTypeOfService",
+            "unref"
+          ]
+        },
+        "SocketAddress": {
+          "kind": "class",
+          "prototype_members": [
+            "address",
+            "family",
+            "flowlabel",
+            "port",
+            "toJSON"
+          ]
+        },
+        "Stream": {
+          "kind": "function",
+          "prototype_members": [
+            "address",
+            "bufferSize",
+            "bytesRead",
+            "bytesWritten",
+            "connect",
+            "destroySoon",
+            "end",
+            "getTypeOfService",
+            "localAddress",
+            "localFamily",
+            "localPort",
+            "pause",
+            "pending",
+            "read",
+            "readyState",
+            "ref",
+            "remoteAddress",
+            "remoteFamily",
+            "remotePort",
+            "resetAndDestroy",
+            "resume",
+            "setKeepAlive",
+            "setNoDelay",
+            "setTimeout",
+            "setTypeOfService",
+            "unref"
+          ]
+        },
+        "connect": {
+          "kind": "function"
+        },
+        "createConnection": {
+          "kind": "function"
+        },
+        "createServer": {
+          "kind": "function"
+        },
+        "getDefaultAutoSelectFamily": {
+          "kind": "function"
+        },
+        "getDefaultAutoSelectFamilyAttemptTimeout": {
+          "kind": "function"
+        },
+        "isIP": {
+          "kind": "function"
+        },
+        "isIPv4": {
+          "kind": "function"
+        },
+        "isIPv6": {
+          "kind": "function"
+        },
+        "setDefaultAutoSelectFamily": {
+          "kind": "function"
+        },
+        "setDefaultAutoSelectFamilyAttemptTimeout": {
+          "kind": "function"
+        }
+      },
+      "export_count": 16
+    },
+    "node:sea": {
+      "canonical": "sea",
+      "load_status": "ok",
+      "exports": {
+        "getAsset": {
+          "kind": "function"
+        },
+        "getAssetAsBlob": {
+          "kind": "function"
+        },
+        "getAssetKeys": {
+          "kind": "function"
+        },
+        "getRawAsset": {
+          "kind": "function"
+        },
+        "isSea": {
+          "kind": "function"
+        }
+      },
+      "export_count": 5
+    },
+    "node:sqlite": {
+      "canonical": "sqlite",
+      "load_status": "ok",
+      "exports": {
+        "DatabaseSync": {
+          "kind": "function",
+          "prototype_members": [
+            "aggregate",
+            "applyChangeset",
+            "close",
+            "createSession",
+            "createTagStore",
+            "deserialize",
+            "enableDefensive",
+            "enableLoadExtension",
+            "exec",
+            "function",
+            "loadExtension",
+            "location",
+            "open",
+            "prepare",
+            "serialize",
+            "setAuthorizer"
+          ]
+        },
+        "Session": {
+          "kind": "function",
+          "prototype_members": [
+            "changeset",
+            "close",
+            "patchset"
+          ]
+        },
+        "StatementSync": {
+          "kind": "function",
+          "prototype_members": [
+            "all",
+            "close",
+            "columns",
+            "get",
+            "iterate",
+            "run",
+            "setAllowBareNamedParameters",
+            "setAllowUnknownNamedParameters",
+            "setReadBigInts",
+            "setReturnArrays"
+          ]
+        },
+        "backup": {
+          "kind": "function"
+        },
+        "constants": {
+          "kind": "object"
+        }
+      },
+      "export_count": 5
+    },
+    "node:test": {
+      "canonical": "test",
+      "load_status": "ok",
+      "exports": {
+        "after": {
+          "kind": "function"
+        },
+        "afterEach": {
+          "kind": "function"
+        },
+        "assert": {
+          "kind": "object"
+        },
+        "before": {
+          "kind": "function"
+        },
+        "beforeEach": {
+          "kind": "function"
+        },
+        "describe": {
+          "kind": "function"
+        },
+        "expectFailure": {
+          "kind": "function"
+        },
+        "getTestContext": {
+          "kind": "function"
+        },
+        "it": {
+          "kind": "function"
+        },
+        "mock": {
+          "kind": "object"
+        },
+        "only": {
+          "kind": "function"
+        },
+        "run": {
+          "kind": "function"
+        },
+        "skip": {
+          "kind": "function"
+        },
+        "snapshot": {
+          "kind": "object"
+        },
+        "suite": {
+          "kind": "function"
+        },
+        "test": {
+          "kind": "function"
+        },
+        "todo": {
+          "kind": "function"
+        }
+      },
+      "export_count": 17
+    },
+    "node:test/reporters": {
+      "canonical": "test/reporters",
+      "load_status": "ok",
+      "exports": {
+        "dot": {
+          "kind": "function"
+        },
+        "junit": {
+          "kind": "function"
+        },
+        "lcov": {
+          "kind": "function"
+        },
+        "spec": {
+          "kind": "function"
+        },
+        "tap": {
+          "kind": "function"
+        }
+      },
+      "export_count": 5
+    },
+    "os": {
+      "canonical": "os",
+      "load_status": "ok",
+      "exports": {
+        "EOL": {
+          "kind": "string"
+        },
+        "arch": {
+          "kind": "function"
+        },
+        "availableParallelism": {
+          "kind": "function"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "cpus": {
+          "kind": "function"
+        },
+        "devNull": {
+          "kind": "string"
+        },
+        "endianness": {
+          "kind": "function"
+        },
+        "freemem": {
+          "kind": "function"
+        },
+        "getPriority": {
+          "kind": "function"
+        },
+        "homedir": {
+          "kind": "function"
+        },
+        "hostname": {
+          "kind": "function"
+        },
+        "loadavg": {
+          "kind": "function"
+        },
+        "machine": {
+          "kind": "function"
+        },
+        "networkInterfaces": {
+          "kind": "function"
+        },
+        "platform": {
+          "kind": "function"
+        },
+        "release": {
+          "kind": "function"
+        },
+        "setPriority": {
+          "kind": "function"
+        },
+        "tmpdir": {
+          "kind": "function"
+        },
+        "totalmem": {
+          "kind": "function"
+        },
+        "type": {
+          "kind": "function"
+        },
+        "uptime": {
+          "kind": "function"
+        },
+        "userInfo": {
+          "kind": "function"
+        },
+        "version": {
+          "kind": "function"
+        }
+      },
+      "export_count": 23
+    },
+    "path": {
+      "canonical": "path",
+      "load_status": "ok",
+      "exports": {
+        "basename": {
+          "kind": "function"
+        },
+        "delimiter": {
+          "kind": "string"
+        },
+        "dirname": {
+          "kind": "function"
+        },
+        "extname": {
+          "kind": "function"
+        },
+        "format": {
+          "kind": "function"
+        },
+        "isAbsolute": {
+          "kind": "function"
+        },
+        "join": {
+          "kind": "function"
+        },
+        "matchesGlob": {
+          "kind": "function"
+        },
+        "normalize": {
+          "kind": "function"
+        },
+        "parse": {
+          "kind": "function"
+        },
+        "posix": {
+          "kind": "object"
+        },
+        "relative": {
+          "kind": "function"
+        },
+        "resolve": {
+          "kind": "function"
+        },
+        "sep": {
+          "kind": "string"
+        },
+        "toNamespacedPath": {
+          "kind": "function"
+        },
+        "win32": {
+          "kind": "object"
+        }
+      },
+      "export_count": 16
+    },
+    "path/posix": {
+      "canonical": "path/posix",
+      "load_status": "ok",
+      "exports": {
+        "basename": {
+          "kind": "function"
+        },
+        "delimiter": {
+          "kind": "string"
+        },
+        "dirname": {
+          "kind": "function"
+        },
+        "extname": {
+          "kind": "function"
+        },
+        "format": {
+          "kind": "function"
+        },
+        "isAbsolute": {
+          "kind": "function"
+        },
+        "join": {
+          "kind": "function"
+        },
+        "matchesGlob": {
+          "kind": "function"
+        },
+        "normalize": {
+          "kind": "function"
+        },
+        "parse": {
+          "kind": "function"
+        },
+        "posix": {
+          "kind": "object"
+        },
+        "relative": {
+          "kind": "function"
+        },
+        "resolve": {
+          "kind": "function"
+        },
+        "sep": {
+          "kind": "string"
+        },
+        "toNamespacedPath": {
+          "kind": "function"
+        },
+        "win32": {
+          "kind": "object"
+        }
+      },
+      "export_count": 16
+    },
+    "path/win32": {
+      "canonical": "path/win32",
+      "load_status": "ok",
+      "exports": {
+        "basename": {
+          "kind": "function"
+        },
+        "delimiter": {
+          "kind": "string"
+        },
+        "dirname": {
+          "kind": "function"
+        },
+        "extname": {
+          "kind": "function"
+        },
+        "format": {
+          "kind": "function"
+        },
+        "isAbsolute": {
+          "kind": "function"
+        },
+        "join": {
+          "kind": "function"
+        },
+        "matchesGlob": {
+          "kind": "function"
+        },
+        "normalize": {
+          "kind": "function"
+        },
+        "parse": {
+          "kind": "function"
+        },
+        "posix": {
+          "kind": "object"
+        },
+        "relative": {
+          "kind": "function"
+        },
+        "resolve": {
+          "kind": "function"
+        },
+        "sep": {
+          "kind": "string"
+        },
+        "toNamespacedPath": {
+          "kind": "function"
+        },
+        "win32": {
+          "kind": "object"
+        }
+      },
+      "export_count": 16
+    },
+    "perf_hooks": {
+      "canonical": "perf_hooks",
+      "load_status": "ok",
+      "exports": {
+        "Performance": {
+          "kind": "class",
+          "prototype_members": [
+            "clearMarks",
+            "clearMeasures",
+            "clearResourceTimings",
+            "eventLoopUtilization",
+            "getEntries",
+            "getEntriesByName",
+            "getEntriesByType",
+            "mark",
+            "markResourceTiming",
+            "measure",
+            "nodeTiming",
+            "now",
+            "onresourcetimingbufferfull",
+            "setResourceTimingBufferSize",
+            "timeOrigin",
+            "timerify",
+            "toJSON"
+          ]
+        },
+        "PerformanceEntry": {
+          "kind": "class",
+          "prototype_members": [
+            "duration",
+            "entryType",
+            "name",
+            "startTime",
+            "toJSON"
+          ]
+        },
+        "PerformanceMark": {
+          "kind": "class",
+          "prototype_members": [
+            "detail",
+            "toJSON"
+          ]
+        },
+        "PerformanceMeasure": {
+          "kind": "class",
+          "prototype_members": [
+            "detail",
+            "toJSON"
+          ]
+        },
+        "PerformanceObserver": {
+          "kind": "class",
+          "prototype_members": [
+            "disconnect",
+            "observe",
+            "takeRecords"
+          ]
+        },
+        "PerformanceObserverEntryList": {
+          "kind": "class",
+          "prototype_members": [
+            "getEntries",
+            "getEntriesByName",
+            "getEntriesByType"
+          ]
+        },
+        "PerformanceResourceTiming": {
+          "kind": "class",
+          "prototype_members": [
+            "connectEnd",
+            "connectStart",
+            "contentEncoding",
+            "contentType",
+            "decodedBodySize",
+            "deliveryType",
+            "domainLookupEnd",
+            "domainLookupStart",
+            "duration",
+            "encodedBodySize",
+            "fetchStart",
+            "finalResponseHeadersStart",
+            "firstInterimResponseStart",
+            "initiatorType",
+            "name",
+            "nextHopProtocol",
+            "redirectEnd",
+            "redirectStart",
+            "renderBlockingStatus",
+            "requestStart",
+            "responseEnd",
+            "responseStart",
+            "responseStatus",
+            "secureConnectionStart",
+            "startTime",
+            "toJSON",
+            "transferSize",
+            "workerStart"
+          ]
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "createHistogram": {
+          "kind": "function"
+        },
+        "createSlidingWindowHistogram": {
+          "kind": "function"
+        },
+        "eventLoopUtilization": {
+          "kind": "function"
+        },
+        "importHistogram": {
+          "kind": "function"
+        },
+        "monitorEventLoopDelay": {
+          "kind": "function"
+        },
+        "performance": {
+          "kind": "object"
+        },
+        "timerify": {
+          "kind": "function"
+        }
+      },
+      "export_count": 15
+    },
+    "process": {
+      "canonical": "process",
+      "load_status": "ok",
+      "exports": {
+        "abort": {
+          "kind": "function"
+        },
+        "allowedNodeEnvironmentFlags": {
+          "kind": "object"
+        },
+        "arch": {
+          "kind": "string"
+        },
+        "argv": {
+          "kind": "object"
+        },
+        "argv0": {
+          "kind": "string"
+        },
+        "availableMemory": {
+          "kind": "function"
+        },
+        "binding": {
+          "kind": "function"
+        },
+        "chdir": {
+          "kind": "function"
+        },
+        "config": {
+          "kind": "object"
+        },
+        "constrainedMemory": {
+          "kind": "function"
+        },
+        "cpuUsage": {
+          "kind": "function"
+        },
+        "cwd": {
+          "kind": "function"
+        },
+        "debugPort": {
+          "kind": "number"
+        },
+        "dlopen": {
+          "kind": "function"
+        },
+        "domain": {
+          "kind": "null"
+        },
+        "emitWarning": {
+          "kind": "function"
+        },
+        "env": {
+          "kind": "object"
+        },
+        "execArgv": {
+          "kind": "object"
+        },
+        "execPath": {
+          "kind": "string"
+        },
+        "execve": {
+          "kind": "function"
+        },
+        "exit": {
+          "kind": "function"
+        },
+        "exitCode": {
+          "kind": "undefined"
+        },
+        "features": {
+          "kind": "object"
+        },
+        "finalization": {
+          "kind": "object"
+        },
+        "getActiveResourcesInfo": {
+          "kind": "function"
+        },
+        "getBuiltinModule": {
+          "kind": "function"
+        },
+        "getegid": {
+          "kind": "function"
+        },
+        "geteuid": {
+          "kind": "function"
+        },
+        "getgid": {
+          "kind": "function"
+        },
+        "getgroups": {
+          "kind": "function"
+        },
+        "getuid": {
+          "kind": "function"
+        },
+        "hasUncaughtExceptionCaptureCallback": {
+          "kind": "function"
+        },
+        "hrtime": {
+          "kind": "function"
+        },
+        "initgroups": {
+          "kind": "function"
+        },
+        "kill": {
+          "kind": "function"
+        },
+        "loadEnvFile": {
+          "kind": "function"
+        },
+        "mainModule": {
+          "kind": "object"
+        },
+        "memoryUsage": {
+          "kind": "function"
+        },
+        "moduleLoadList": {
+          "kind": "object"
+        },
+        "nextTick": {
+          "kind": "function"
+        },
+        "openStdin": {
+          "kind": "function"
+        },
+        "pid": {
+          "kind": "number"
+        },
+        "platform": {
+          "kind": "string"
+        },
+        "ppid": {
+          "kind": "number"
+        },
+        "reallyExit": {
+          "kind": "function"
+        },
+        "ref": {
+          "kind": "function"
+        },
+        "release": {
+          "kind": "object"
+        },
+        "report": {
+          "kind": "object"
+        },
+        "resourceUsage": {
+          "kind": "function"
+        },
+        "setSourceMapsEnabled": {
+          "kind": "function"
+        },
+        "setUncaughtExceptionCaptureCallback": {
+          "kind": "function"
+        },
+        "setegid": {
+          "kind": "function"
+        },
+        "seteuid": {
+          "kind": "function"
+        },
+        "setgid": {
+          "kind": "function"
+        },
+        "setgroups": {
+          "kind": "function"
+        },
+        "setuid": {
+          "kind": "function"
+        },
+        "sourceMapsEnabled": {
+          "kind": "boolean"
+        },
+        "stderr": {
+          "kind": "object"
+        },
+        "stdin": {
+          "kind": "object"
+        },
+        "stdout": {
+          "kind": "object"
+        },
+        "threadCpuUsage": {
+          "kind": "function"
+        },
+        "title": {
+          "kind": "string"
+        },
+        "umask": {
+          "kind": "function"
+        },
+        "unref": {
+          "kind": "function"
+        },
+        "uptime": {
+          "kind": "function"
+        },
+        "version": {
+          "kind": "string"
+        },
+        "versions": {
+          "kind": "object"
+        }
+      },
+      "export_count": 67
+    },
+    "punycode": {
+      "canonical": "punycode",
+      "load_status": "ok",
+      "exports": {
+        "decode": {
+          "kind": "function"
+        },
+        "encode": {
+          "kind": "function"
+        },
+        "toASCII": {
+          "kind": "function"
+        },
+        "toUnicode": {
+          "kind": "function"
+        },
+        "ucs2": {
+          "kind": "object"
+        },
+        "version": {
+          "kind": "string"
+        }
+      },
+      "export_count": 6
+    },
+    "querystring": {
+      "canonical": "querystring",
+      "load_status": "ok",
+      "exports": {
+        "decode": {
+          "kind": "function"
+        },
+        "encode": {
+          "kind": "function"
+        },
+        "escape": {
+          "kind": "function"
+        },
+        "parse": {
+          "kind": "function"
+        },
+        "stringify": {
+          "kind": "function"
+        },
+        "unescape": {
+          "kind": "function"
+        },
+        "unescapeBuffer": {
+          "kind": "function"
+        }
+      },
+      "export_count": 7
+    },
+    "readline": {
+      "canonical": "readline",
+      "load_status": "ok",
+      "exports": {
+        "Interface": {
+          "kind": "function",
+          "prototype_members": [
+            "question"
+          ]
+        },
+        "clearLine": {
+          "kind": "function"
+        },
+        "clearScreenDown": {
+          "kind": "function"
+        },
+        "createInterface": {
+          "kind": "function"
+        },
+        "cursorTo": {
+          "kind": "function"
+        },
+        "emitKeypressEvents": {
+          "kind": "function"
+        },
+        "moveCursor": {
+          "kind": "function"
+        },
+        "promises": {
+          "kind": "object"
+        }
+      },
+      "export_count": 8
+    },
+    "readline/promises": {
+      "canonical": "readline/promises",
+      "load_status": "ok",
+      "exports": {
+        "Interface": {
+          "kind": "class",
+          "prototype_members": [
+            "question"
+          ]
+        },
+        "Readline": {
+          "kind": "class",
+          "prototype_members": [
+            "clearLine",
+            "clearScreenDown",
+            "commit",
+            "cursorTo",
+            "moveCursor",
+            "rollback"
+          ]
+        },
+        "createInterface": {
+          "kind": "function"
+        }
+      },
+      "export_count": 3
+    },
+    "repl": {
+      "canonical": "repl",
+      "load_status": "ok",
+      "exports": {
+        "REPLServer": {
+          "kind": "function",
+          "prototype_members": [
+            "clearBufferedCommand",
+            "close",
+            "complete",
+            "completeOnEditorMode",
+            "createContext",
+            "defineCommand",
+            "displayPrompt",
+            "resetContext",
+            "setPrompt",
+            "setupHistory"
+          ]
+        },
+        "REPL_MODE_SLOPPY": {
+          "kind": "symbol"
+        },
+        "REPL_MODE_STRICT": {
+          "kind": "symbol"
+        },
+        "Recoverable": {
+          "kind": "function"
+        },
+        "builtinModules": {
+          "kind": "object"
+        },
+        "isValidSyntax": {
+          "kind": "function"
+        },
+        "start": {
+          "kind": "function"
+        },
+        "writer": {
+          "kind": "function"
+        }
+      },
+      "export_count": 8
+    },
+    "stream": {
+      "canonical": "stream",
+      "load_status": "ok",
+      "exports": {
+        "Duplex": {
+          "kind": "function",
+          "prototype_members": [
+            "cork",
+            "destroy",
+            "destroyed",
+            "end",
+            "setDefaultEncoding",
+            "uncork",
+            "writable",
+            "writableBuffer",
+            "writableCorked",
+            "writableEnded",
+            "writableFinished",
+            "writableHighWaterMark",
+            "writableLength",
+            "writableNeedDrain",
+            "writableObjectMode",
+            "write"
+          ]
+        },
+        "PassThrough": {
+          "kind": "function"
+        },
+        "Readable": {
+          "kind": "function",
+          "prototype_members": [
+            "addListener",
+            "closed",
+            "compose",
+            "destroy",
+            "destroyed",
+            "drop",
+            "errored",
+            "every",
+            "filter",
+            "find",
+            "flatMap",
+            "forEach",
+            "isPaused",
+            "iterator",
+            "map",
+            "off",
+            "on",
+            "pause",
+            "pipe",
+            "push",
+            "read",
+            "readable",
+            "readableAborted",
+            "readableBuffer",
+            "readableDidRead",
+            "readableEncoding",
+            "readableEnded",
+            "readableFlowing",
+            "readableHighWaterMark",
+            "readableLength",
+            "readableObjectMode",
+            "reduce",
+            "removeAllListeners",
+            "removeListener",
+            "resume",
+            "setEncoding",
+            "some",
+            "take",
+            "toArray",
+            "unpipe",
+            "unshift",
+            "wrap"
+          ]
+        },
+        "Stream": {
+          "kind": "function",
+          "prototype_members": [
+            "eventNames",
+            "pipe"
+          ]
+        },
+        "Transform": {
+          "kind": "function"
+        },
+        "Writable": {
+          "kind": "function",
+          "prototype_members": [
+            "closed",
+            "cork",
+            "destroy",
+            "destroyed",
+            "end",
+            "errored",
+            "pipe",
+            "setDefaultEncoding",
+            "uncork",
+            "writable",
+            "writableAborted",
+            "writableBuffer",
+            "writableCorked",
+            "writableEnded",
+            "writableFinished",
+            "writableHighWaterMark",
+            "writableLength",
+            "writableNeedDrain",
+            "writableObjectMode",
+            "write"
+          ]
+        },
+        "addAbortSignal": {
+          "kind": "function"
+        },
+        "compose": {
+          "kind": "function"
+        },
+        "destroy": {
+          "kind": "function"
+        },
+        "duplexPair": {
+          "kind": "function"
+        },
+        "finished": {
+          "kind": "function"
+        },
+        "getDefaultHighWaterMark": {
+          "kind": "function"
+        },
+        "isDestroyed": {
+          "kind": "function"
+        },
+        "isDisturbed": {
+          "kind": "function"
+        },
+        "isErrored": {
+          "kind": "function"
+        },
+        "isReadable": {
+          "kind": "function"
+        },
+        "isWritable": {
+          "kind": "function"
+        },
+        "pipeline": {
+          "kind": "function"
+        },
+        "promises": {
+          "kind": "object"
+        },
+        "setDefaultHighWaterMark": {
+          "kind": "function"
+        }
+      },
+      "export_count": 20
+    },
+    "stream/consumers": {
+      "canonical": "stream/consumers",
+      "load_status": "ok",
+      "exports": {
+        "arrayBuffer": {
+          "kind": "function"
+        },
+        "blob": {
+          "kind": "function"
+        },
+        "buffer": {
+          "kind": "function"
+        },
+        "bytes": {
+          "kind": "function"
+        },
+        "json": {
+          "kind": "function"
+        },
+        "text": {
+          "kind": "function"
+        }
+      },
+      "export_count": 6
+    },
+    "stream/promises": {
+      "canonical": "stream/promises",
+      "load_status": "ok",
+      "exports": {
+        "finished": {
+          "kind": "function"
+        },
+        "pipeline": {
+          "kind": "function"
+        }
+      },
+      "export_count": 2
+    },
+    "stream/web": {
+      "canonical": "stream/web",
+      "load_status": "ok",
+      "exports": {
+        "ByteLengthQueuingStrategy": {
+          "kind": "class",
+          "prototype_members": [
+            "highWaterMark",
+            "size"
+          ]
+        },
+        "CompressionStream": {
+          "kind": "class",
+          "prototype_members": [
+            "readable",
+            "writable"
+          ]
+        },
+        "CountQueuingStrategy": {
+          "kind": "class",
+          "prototype_members": [
+            "highWaterMark",
+            "size"
+          ]
+        },
+        "DecompressionStream": {
+          "kind": "class",
+          "prototype_members": [
+            "readable",
+            "writable"
+          ]
+        },
+        "ReadableByteStreamController": {
+          "kind": "class",
+          "prototype_members": [
+            "byobRequest",
+            "close",
+            "desiredSize",
+            "enqueue",
+            "error"
+          ]
+        },
+        "ReadableStream": {
+          "kind": "class",
+          "prototype_members": [
+            "cancel",
+            "getReader",
+            "locked",
+            "pipeThrough",
+            "pipeTo",
+            "tee",
+            "values"
+          ]
+        },
+        "ReadableStreamBYOBReader": {
+          "kind": "class",
+          "prototype_members": [
+            "cancel",
+            "closed",
+            "read",
+            "releaseLock"
+          ]
+        },
+        "ReadableStreamBYOBRequest": {
+          "kind": "class",
+          "prototype_members": [
+            "respond",
+            "respondWithNewView",
+            "view"
+          ]
+        },
+        "ReadableStreamDefaultController": {
+          "kind": "class",
+          "prototype_members": [
+            "close",
+            "desiredSize",
+            "enqueue",
+            "error"
+          ]
+        },
+        "ReadableStreamDefaultReader": {
+          "kind": "class",
+          "prototype_members": [
+            "cancel",
+            "closed",
+            "read",
+            "releaseLock"
+          ]
+        },
+        "ReadableStreamTee": {
+          "kind": "function"
+        },
+        "TextDecoderStream": {
+          "kind": "class",
+          "prototype_members": [
+            "encoding",
+            "fatal",
+            "ignoreBOM",
+            "readable",
+            "writable"
+          ]
+        },
+        "TextEncoderStream": {
+          "kind": "class",
+          "prototype_members": [
+            "encoding",
+            "readable",
+            "writable"
+          ]
+        },
+        "TransformStream": {
+          "kind": "class",
+          "prototype_members": [
+            "readable",
+            "writable"
+          ]
+        },
+        "TransformStreamDefaultController": {
+          "kind": "class",
+          "prototype_members": [
+            "desiredSize",
+            "enqueue",
+            "error",
+            "terminate"
+          ]
+        },
+        "WritableStream": {
+          "kind": "class",
+          "prototype_members": [
+            "abort",
+            "close",
+            "getWriter",
+            "locked"
+          ]
+        },
+        "WritableStreamDefaultController": {
+          "kind": "class",
+          "prototype_members": [
+            "error",
+            "signal"
+          ]
+        },
+        "WritableStreamDefaultWriter": {
+          "kind": "class",
+          "prototype_members": [
+            "abort",
+            "close",
+            "closed",
+            "desiredSize",
+            "ready",
+            "releaseLock",
+            "write"
+          ]
+        }
+      },
+      "export_count": 18
+    },
+    "string_decoder": {
+      "canonical": "string_decoder",
+      "load_status": "ok",
+      "exports": {
+        "StringDecoder": {
+          "kind": "function",
+          "prototype_members": [
+            "end",
+            "lastChar",
+            "lastNeed",
+            "lastTotal",
+            "text",
+            "write"
+          ]
+        }
+      },
+      "export_count": 1
+    },
+    "sys": {
+      "canonical": "sys",
+      "load_status": "ok",
+      "exports": {
+        "MIMEParams": {
+          "kind": "class",
+          "prototype_members": [
+            "delete",
+            "entries",
+            "get",
+            "has",
+            "keys",
+            "set",
+            "toJSON",
+            "toString",
+            "values"
+          ]
+        },
+        "MIMEType": {
+          "kind": "class",
+          "prototype_members": [
+            "essence",
+            "params",
+            "subtype",
+            "toJSON",
+            "toString",
+            "type"
+          ]
+        },
+        "TextDecoder": {
+          "kind": "class",
+          "prototype_members": [
+            "decode",
+            "encoding",
+            "fatal",
+            "ignoreBOM"
+          ]
+        },
+        "TextEncoder": {
+          "kind": "class",
+          "prototype_members": [
+            "encode",
+            "encodeInto",
+            "encoding"
+          ]
+        },
+        "aborted": {
+          "kind": "function"
+        },
+        "callbackify": {
+          "kind": "function"
+        },
+        "convertProcessSignalToExitCode": {
+          "kind": "function"
+        },
+        "debounce": {
+          "kind": "function"
+        },
+        "debug": {
+          "kind": "function"
+        },
+        "debuglog": {
+          "kind": "function"
+        },
+        "deprecate": {
+          "kind": "function"
+        },
+        "diff": {
+          "kind": "function"
+        },
+        "format": {
+          "kind": "function"
+        },
+        "formatWithOptions": {
+          "kind": "function"
+        },
+        "getCallSites": {
+          "kind": "function"
+        },
+        "getSystemErrorMap": {
+          "kind": "function"
+        },
+        "getSystemErrorMessage": {
+          "kind": "function"
+        },
+        "getSystemErrorName": {
+          "kind": "function"
+        },
+        "inherits": {
+          "kind": "function"
+        },
+        "inspect": {
+          "kind": "function"
+        },
+        "isArray": {
+          "kind": "function"
+        },
+        "isDeepStrictEqual": {
+          "kind": "function"
+        },
+        "isPartialDeepStrictEqual": {
+          "kind": "function"
+        },
+        "markPromiseAsHandled": {
+          "kind": "function"
+        },
+        "parseArgs": {
+          "kind": "function"
+        },
+        "parseEnv": {
+          "kind": "function"
+        },
+        "promisify": {
+          "kind": "function"
+        },
+        "setTraceSigInt": {
+          "kind": "function"
+        },
+        "stripVTControlCharacters": {
+          "kind": "function"
+        },
+        "styleText": {
+          "kind": "function"
+        },
+        "throttle": {
+          "kind": "function"
+        },
+        "toUSVString": {
+          "kind": "function"
+        },
+        "transferableAbortController": {
+          "kind": "function"
+        },
+        "transferableAbortSignal": {
+          "kind": "function"
+        },
+        "types": {
+          "kind": "object"
+        }
+      },
+      "export_count": 35
+    },
+    "timers": {
+      "canonical": "timers",
+      "load_status": "ok",
+      "exports": {
+        "clearImmediate": {
+          "kind": "function"
+        },
+        "clearInterval": {
+          "kind": "function"
+        },
+        "clearTimeout": {
+          "kind": "function"
+        },
+        "promises": {
+          "kind": "object"
+        },
+        "setImmediate": {
+          "kind": "function"
+        },
+        "setInterval": {
+          "kind": "function"
+        },
+        "setTimeout": {
+          "kind": "function"
+        }
+      },
+      "export_count": 7
+    },
+    "timers/promises": {
+      "canonical": "timers/promises",
+      "load_status": "ok",
+      "exports": {
+        "scheduler": {
+          "kind": "object"
+        },
+        "setImmediate": {
+          "kind": "function"
+        },
+        "setInterval": {
+          "kind": "function"
+        },
+        "setTimeout": {
+          "kind": "function"
+        }
+      },
+      "export_count": 4
+    },
+    "tls": {
+      "canonical": "tls",
+      "load_status": "ok",
+      "exports": {
+        "CLIENT_RENEG_LIMIT": {
+          "kind": "number"
+        },
+        "CLIENT_RENEG_WINDOW": {
+          "kind": "number"
+        },
+        "DEFAULT_CIPHERS": {
+          "kind": "string"
+        },
+        "DEFAULT_ECDH_CURVE": {
+          "kind": "string"
+        },
+        "DEFAULT_MAX_VERSION": {
+          "kind": "string"
+        },
+        "DEFAULT_MIN_VERSION": {
+          "kind": "string"
+        },
+        "SecureContext": {
+          "kind": "undefined"
+        },
+        "Server": {
+          "kind": "function",
+          "prototype_members": [
+            "addContext",
+            "getTicketKeys",
+            "setSecureContext",
+            "setTicketKeys"
+          ]
+        },
+        "TLSSocket": {
+          "kind": "function",
+          "prototype_members": [
+            "disableRenegotiation",
+            "enableTrace",
+            "exportKeyingMaterial",
+            "getCertificate",
+            "getCipher",
+            "getEphemeralKeyInfo",
+            "getFinished",
+            "getPeerCertificate",
+            "getPeerFinished",
+            "getPeerX509Certificate",
+            "getProtocol",
+            "getSession",
+            "getSharedSigalgs",
+            "getTLSTicket",
+            "getX509Certificate",
+            "isSessionReused",
+            "renegotiate",
+            "setKeyCert",
+            "setMaxSendFragment",
+            "setServername",
+            "setSession"
+          ]
+        },
+        "checkServerIdentity": {
+          "kind": "function"
+        },
+        "connect": {
+          "kind": "function"
+        },
+        "convertALPNProtocols": {
+          "kind": "function"
+        },
+        "createSecureContext": {
+          "kind": "undefined"
+        },
+        "createServer": {
+          "kind": "function"
+        },
+        "getCACertificates": {
+          "kind": "function"
+        },
+        "getCertificateCompressionAlgorithms": {
+          "kind": "function"
+        },
+        "getCiphers": {
+          "kind": "function"
+        },
+        "rootCertificates": {
+          "kind": "object"
+        },
+        "setDefaultCACertificates": {
+          "kind": "function"
+        }
+      },
+      "export_count": 19
+    },
+    "trace_events": {
+      "canonical": "trace_events",
+      "load_status": "ok",
+      "exports": {
+        "createTracing": {
+          "kind": "function"
+        },
+        "getEnabledCategories": {
+          "kind": "function"
+        }
+      },
+      "export_count": 2
+    },
+    "tty": {
+      "canonical": "tty",
+      "load_status": "ok",
+      "exports": {
+        "ReadStream": {
+          "kind": "function",
+          "prototype_members": [
+            "setRawMode"
+          ]
+        },
+        "WriteStream": {
+          "kind": "function",
+          "prototype_members": [
+            "clearLine",
+            "clearScreenDown",
+            "cursorTo",
+            "getColorDepth",
+            "getWindowSize",
+            "hasColors",
+            "isTTY",
+            "moveCursor"
+          ]
+        },
+        "isatty": {
+          "kind": "function"
+        }
+      },
+      "export_count": 3
+    },
+    "url": {
+      "canonical": "url",
+      "load_status": "ok",
+      "exports": {
+        "URL": {
+          "kind": "class",
+          "prototype_members": [
+            "hash",
+            "host",
+            "hostname",
+            "href",
+            "origin",
+            "password",
+            "pathname",
+            "port",
+            "protocol",
+            "search",
+            "searchParams",
+            "toJSON",
+            "toString",
+            "username"
+          ]
+        },
+        "URLPattern": {
+          "kind": "function",
+          "prototype_members": [
+            "exec",
+            "hasRegExpGroups",
+            "hash",
+            "hostname",
+            "password",
+            "pathname",
+            "port",
+            "protocol",
+            "search",
+            "test",
+            "username"
+          ]
+        },
+        "URLSearchParams": {
+          "kind": "class",
+          "prototype_members": [
+            "append",
+            "delete",
+            "entries",
+            "forEach",
+            "get",
+            "getAll",
+            "has",
+            "keys",
+            "set",
+            "size",
+            "sort",
+            "toString",
+            "values"
+          ]
+        },
+        "Url": {
+          "kind": "function",
+          "prototype_members": [
+            "format",
+            "parse",
+            "parseHost",
+            "resolve",
+            "resolveObject"
+          ]
+        },
+        "domainToASCII": {
+          "kind": "function"
+        },
+        "domainToUnicode": {
+          "kind": "function"
+        },
+        "fileURLToPath": {
+          "kind": "function"
+        },
+        "fileURLToPathBuffer": {
+          "kind": "function"
+        },
+        "format": {
+          "kind": "function"
+        },
+        "parse": {
+          "kind": "function"
+        },
+        "pathToFileURL": {
+          "kind": "function"
+        },
+        "resolve": {
+          "kind": "function"
+        },
+        "resolveObject": {
+          "kind": "function"
+        },
+        "urlToHttpOptions": {
+          "kind": "function"
+        }
+      },
+      "export_count": 14
+    },
+    "util": {
+      "canonical": "util",
+      "load_status": "ok",
+      "exports": {
+        "MIMEParams": {
+          "kind": "class",
+          "prototype_members": [
+            "delete",
+            "entries",
+            "get",
+            "has",
+            "keys",
+            "set",
+            "toJSON",
+            "toString",
+            "values"
+          ]
+        },
+        "MIMEType": {
+          "kind": "class",
+          "prototype_members": [
+            "essence",
+            "params",
+            "subtype",
+            "toJSON",
+            "toString",
+            "type"
+          ]
+        },
+        "TextDecoder": {
+          "kind": "class",
+          "prototype_members": [
+            "decode",
+            "encoding",
+            "fatal",
+            "ignoreBOM"
+          ]
+        },
+        "TextEncoder": {
+          "kind": "class",
+          "prototype_members": [
+            "encode",
+            "encodeInto",
+            "encoding"
+          ]
+        },
+        "aborted": {
+          "kind": "function"
+        },
+        "callbackify": {
+          "kind": "function"
+        },
+        "convertProcessSignalToExitCode": {
+          "kind": "function"
+        },
+        "debounce": {
+          "kind": "function"
+        },
+        "debug": {
+          "kind": "function"
+        },
+        "debuglog": {
+          "kind": "function"
+        },
+        "deprecate": {
+          "kind": "function"
+        },
+        "diff": {
+          "kind": "function"
+        },
+        "format": {
+          "kind": "function"
+        },
+        "formatWithOptions": {
+          "kind": "function"
+        },
+        "getCallSites": {
+          "kind": "function"
+        },
+        "getSystemErrorMap": {
+          "kind": "function"
+        },
+        "getSystemErrorMessage": {
+          "kind": "function"
+        },
+        "getSystemErrorName": {
+          "kind": "function"
+        },
+        "inherits": {
+          "kind": "function"
+        },
+        "inspect": {
+          "kind": "function"
+        },
+        "isArray": {
+          "kind": "function"
+        },
+        "isDeepStrictEqual": {
+          "kind": "function"
+        },
+        "isPartialDeepStrictEqual": {
+          "kind": "function"
+        },
+        "markPromiseAsHandled": {
+          "kind": "function"
+        },
+        "parseArgs": {
+          "kind": "function"
+        },
+        "parseEnv": {
+          "kind": "function"
+        },
+        "promisify": {
+          "kind": "function"
+        },
+        "setTraceSigInt": {
+          "kind": "function"
+        },
+        "stripVTControlCharacters": {
+          "kind": "function"
+        },
+        "styleText": {
+          "kind": "function"
+        },
+        "throttle": {
+          "kind": "function"
+        },
+        "toUSVString": {
+          "kind": "function"
+        },
+        "transferableAbortController": {
+          "kind": "function"
+        },
+        "transferableAbortSignal": {
+          "kind": "function"
+        },
+        "types": {
+          "kind": "object"
+        }
+      },
+      "export_count": 35
+    },
+    "util/types": {
+      "canonical": "util/types",
+      "load_status": "ok",
+      "exports": {
+        "isAnyArrayBuffer": {
+          "kind": "function"
+        },
+        "isArgumentsObject": {
+          "kind": "function"
+        },
+        "isArrayBuffer": {
+          "kind": "function"
+        },
+        "isArrayBufferView": {
+          "kind": "function"
+        },
+        "isAsyncFunction": {
+          "kind": "function"
+        },
+        "isBigInt64Array": {
+          "kind": "function"
+        },
+        "isBigIntObject": {
+          "kind": "function"
+        },
+        "isBigUint64Array": {
+          "kind": "function"
+        },
+        "isBooleanObject": {
+          "kind": "function"
+        },
+        "isBoxedPrimitive": {
+          "kind": "function"
+        },
+        "isCryptoKey": {
+          "kind": "function"
+        },
+        "isDataView": {
+          "kind": "function"
+        },
+        "isDate": {
+          "kind": "function"
+        },
+        "isExternal": {
+          "kind": "function"
+        },
+        "isFloat16Array": {
+          "kind": "function"
+        },
+        "isFloat32Array": {
+          "kind": "function"
+        },
+        "isFloat64Array": {
+          "kind": "function"
+        },
+        "isGeneratorFunction": {
+          "kind": "function"
+        },
+        "isGeneratorObject": {
+          "kind": "function"
+        },
+        "isInt16Array": {
+          "kind": "function"
+        },
+        "isInt32Array": {
+          "kind": "function"
+        },
+        "isInt8Array": {
+          "kind": "function"
+        },
+        "isKeyObject": {
+          "kind": "function"
+        },
+        "isMap": {
+          "kind": "function"
+        },
+        "isMapIterator": {
+          "kind": "function"
+        },
+        "isModuleNamespaceObject": {
+          "kind": "function"
+        },
+        "isNativeError": {
+          "kind": "function"
+        },
+        "isNumberObject": {
+          "kind": "function"
+        },
+        "isPromise": {
+          "kind": "function"
+        },
+        "isProxy": {
+          "kind": "function"
+        },
+        "isRegExp": {
+          "kind": "function"
+        },
+        "isSet": {
+          "kind": "function"
+        },
+        "isSetIterator": {
+          "kind": "function"
+        },
+        "isSharedArrayBuffer": {
+          "kind": "function"
+        },
+        "isStringObject": {
+          "kind": "function"
+        },
+        "isSymbolObject": {
+          "kind": "function"
+        },
+        "isTypedArray": {
+          "kind": "function"
+        },
+        "isUint16Array": {
+          "kind": "function"
+        },
+        "isUint32Array": {
+          "kind": "function"
+        },
+        "isUint8Array": {
+          "kind": "function"
+        },
+        "isUint8ClampedArray": {
+          "kind": "function"
+        },
+        "isWeakMap": {
+          "kind": "function"
+        },
+        "isWeakSet": {
+          "kind": "function"
+        }
+      },
+      "export_count": 43
+    },
+    "v8": {
+      "canonical": "v8",
+      "load_status": "ok",
+      "exports": {
+        "DefaultDeserializer": {
+          "kind": "class"
+        },
+        "DefaultSerializer": {
+          "kind": "class"
+        },
+        "Deserializer": {
+          "kind": "function",
+          "prototype_members": [
+            "getWireFormatVersion",
+            "readDouble",
+            "readHeader",
+            "readRawBytes",
+            "readUint32",
+            "readUint64",
+            "readValue",
+            "transferArrayBuffer"
+          ]
+        },
+        "GCProfiler": {
+          "kind": "class",
+          "prototype_members": [
+            "start",
+            "stop"
+          ]
+        },
+        "Serializer": {
+          "kind": "function",
+          "prototype_members": [
+            "releaseBuffer",
+            "transferArrayBuffer",
+            "writeDouble",
+            "writeHeader",
+            "writeRawBytes",
+            "writeUint32",
+            "writeUint64",
+            "writeValue"
+          ]
+        },
+        "cachedDataVersionTag": {
+          "kind": "function"
+        },
+        "deserialize": {
+          "kind": "function"
+        },
+        "getCppHeapStatistics": {
+          "kind": "function"
+        },
+        "getHeapCodeStatistics": {
+          "kind": "function"
+        },
+        "getHeapSnapshot": {
+          "kind": "function"
+        },
+        "getHeapSpaceStatistics": {
+          "kind": "function"
+        },
+        "getHeapStatistics": {
+          "kind": "function"
+        },
+        "isStringOneByteRepresentation": {
+          "kind": "function"
+        },
+        "promiseHooks": {
+          "kind": "object"
+        },
+        "queryObjects": {
+          "kind": "function"
+        },
+        "serialize": {
+          "kind": "function"
+        },
+        "setFlagsFromString": {
+          "kind": "function"
+        },
+        "setHeapSnapshotNearHeapLimit": {
+          "kind": "function"
+        },
+        "startCpuProfile": {
+          "kind": "function"
+        },
+        "startupSnapshot": {
+          "kind": "object"
+        },
+        "stopCoverage": {
+          "kind": "function"
+        },
+        "takeCoverage": {
+          "kind": "function"
+        },
+        "writeHeapSnapshot": {
+          "kind": "function"
+        }
+      },
+      "export_count": 23
+    },
+    "vm": {
+      "canonical": "vm",
+      "load_status": "ok",
+      "exports": {
+        "Script": {
+          "kind": "class",
+          "prototype_members": [
+            "runInContext",
+            "runInNewContext",
+            "runInThisContext"
+          ]
+        },
+        "compileFunction": {
+          "kind": "function"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "createContext": {
+          "kind": "function"
+        },
+        "createScript": {
+          "kind": "function"
+        },
+        "isContext": {
+          "kind": "function"
+        },
+        "measureMemory": {
+          "kind": "function"
+        },
+        "runInContext": {
+          "kind": "function"
+        },
+        "runInNewContext": {
+          "kind": "function"
+        },
+        "runInThisContext": {
+          "kind": "function"
+        }
+      },
+      "export_count": 10
+    },
+    "wasi": {
+      "canonical": "wasi",
+      "load_status": "ok",
+      "exports": {
+        "WASI": {
+          "kind": "class",
+          "prototype_members": [
+            "finalizeBindings",
+            "getImportObject",
+            "initialize",
+            "start"
+          ]
+        }
+      },
+      "export_count": 1
+    },
+    "worker_threads": {
+      "canonical": "worker_threads",
+      "load_status": "ok",
+      "exports": {
+        "BroadcastChannel": {
+          "kind": "class",
+          "prototype_members": [
+            "close",
+            "name",
+            "onmessage",
+            "onmessageerror",
+            "postMessage",
+            "ref",
+            "unref"
+          ]
+        },
+        "MessageChannel": {
+          "kind": "function"
+        },
+        "MessagePort": {
+          "kind": "function",
+          "prototype_members": [
+            "close",
+            "hasRef",
+            "onmessage",
+            "onmessageerror",
+            "postMessage",
+            "ref",
+            "start",
+            "unref"
+          ]
+        },
+        "SHARE_ENV": {
+          "kind": "symbol"
+        },
+        "Worker": {
+          "kind": "class",
+          "prototype_members": [
+            "cpuUsage",
+            "getHeapSnapshot",
+            "getHeapStatistics",
+            "postMessage",
+            "ref",
+            "resourceLimits",
+            "startCpuProfile",
+            "startHeapProfile",
+            "stderr",
+            "stdin",
+            "stdout",
+            "terminate",
+            "threadId",
+            "threadName",
+            "unref"
+          ]
+        },
+        "getEnvironmentData": {
+          "kind": "function"
+        },
+        "isInternalThread": {
+          "kind": "boolean"
+        },
+        "isMainThread": {
+          "kind": "boolean"
+        },
+        "isMarkedAsUntransferable": {
+          "kind": "function"
+        },
+        "locks": {
+          "kind": "object"
+        },
+        "markAsUncloneable": {
+          "kind": "function"
+        },
+        "markAsUntransferable": {
+          "kind": "function"
+        },
+        "moveMessagePortToContext": {
+          "kind": "function"
+        },
+        "parentPort": {
+          "kind": "null"
+        },
+        "postMessageToThread": {
+          "kind": "function"
+        },
+        "receiveMessageOnPort": {
+          "kind": "function"
+        },
+        "resourceLimits": {
+          "kind": "object"
+        },
+        "setEnvironmentData": {
+          "kind": "function"
+        },
+        "threadId": {
+          "kind": "number"
+        },
+        "threadName": {
+          "kind": "string"
+        },
+        "workerData": {
+          "kind": "null"
+        }
+      },
+      "export_count": 21
+    },
+    "zlib": {
+      "canonical": "zlib",
+      "load_status": "ok",
+      "exports": {
+        "BrotliCompress": {
+          "kind": "function"
+        },
+        "BrotliDecompress": {
+          "kind": "function"
+        },
+        "DEFLATE": {
+          "kind": "number"
+        },
+        "DEFLATERAW": {
+          "kind": "number"
+        },
+        "Deflate": {
+          "kind": "function"
+        },
+        "DeflateRaw": {
+          "kind": "function"
+        },
+        "GUNZIP": {
+          "kind": "number"
+        },
+        "GZIP": {
+          "kind": "number"
+        },
+        "Gunzip": {
+          "kind": "function"
+        },
+        "Gzip": {
+          "kind": "function"
+        },
+        "INFLATE": {
+          "kind": "number"
+        },
+        "INFLATERAW": {
+          "kind": "number"
+        },
+        "Inflate": {
+          "kind": "function"
+        },
+        "InflateRaw": {
+          "kind": "function"
+        },
+        "UNZIP": {
+          "kind": "number"
+        },
+        "Unzip": {
+          "kind": "function"
+        },
+        "ZLIB_VERNUM": {
+          "kind": "number"
+        },
+        "ZSTD_CLEVEL_DEFAULT": {
+          "kind": "number"
+        },
+        "ZSTD_COMPRESS": {
+          "kind": "number"
+        },
+        "ZSTD_DECOMPRESS": {
+          "kind": "number"
+        },
+        "ZSTD_btlazy2": {
+          "kind": "number"
+        },
+        "ZSTD_btopt": {
+          "kind": "number"
+        },
+        "ZSTD_btultra": {
+          "kind": "number"
+        },
+        "ZSTD_btultra2": {
+          "kind": "number"
+        },
+        "ZSTD_c_chainLog": {
+          "kind": "number"
+        },
+        "ZSTD_c_checksumFlag": {
+          "kind": "number"
+        },
+        "ZSTD_c_compressionLevel": {
+          "kind": "number"
+        },
+        "ZSTD_c_contentSizeFlag": {
+          "kind": "number"
+        },
+        "ZSTD_c_dictIDFlag": {
+          "kind": "number"
+        },
+        "ZSTD_c_enableLongDistanceMatching": {
+          "kind": "number"
+        },
+        "ZSTD_c_hashLog": {
+          "kind": "number"
+        },
+        "ZSTD_c_jobSize": {
+          "kind": "number"
+        },
+        "ZSTD_c_ldmBucketSizeLog": {
+          "kind": "number"
+        },
+        "ZSTD_c_ldmHashLog": {
+          "kind": "number"
+        },
+        "ZSTD_c_ldmHashRateLog": {
+          "kind": "number"
+        },
+        "ZSTD_c_ldmMinMatch": {
+          "kind": "number"
+        },
+        "ZSTD_c_minMatch": {
+          "kind": "number"
+        },
+        "ZSTD_c_nbWorkers": {
+          "kind": "number"
+        },
+        "ZSTD_c_overlapLog": {
+          "kind": "number"
+        },
+        "ZSTD_c_searchLog": {
+          "kind": "number"
+        },
+        "ZSTD_c_strategy": {
+          "kind": "number"
+        },
+        "ZSTD_c_targetLength": {
+          "kind": "number"
+        },
+        "ZSTD_c_windowLog": {
+          "kind": "number"
+        },
+        "ZSTD_d_windowLogMax": {
+          "kind": "number"
+        },
+        "ZSTD_dfast": {
+          "kind": "number"
+        },
+        "ZSTD_e_continue": {
+          "kind": "number"
+        },
+        "ZSTD_e_end": {
+          "kind": "number"
+        },
+        "ZSTD_e_flush": {
+          "kind": "number"
+        },
+        "ZSTD_error_GENERIC": {
+          "kind": "number"
+        },
+        "ZSTD_error_checksum_wrong": {
+          "kind": "number"
+        },
+        "ZSTD_error_corruption_detected": {
+          "kind": "number"
+        },
+        "ZSTD_error_dictionaryCreation_failed": {
+          "kind": "number"
+        },
+        "ZSTD_error_dictionary_corrupted": {
+          "kind": "number"
+        },
+        "ZSTD_error_dictionary_wrong": {
+          "kind": "number"
+        },
+        "ZSTD_error_dstBuffer_null": {
+          "kind": "number"
+        },
+        "ZSTD_error_dstSize_tooSmall": {
+          "kind": "number"
+        },
+        "ZSTD_error_frameParameter_unsupported": {
+          "kind": "number"
+        },
+        "ZSTD_error_frameParameter_windowTooLarge": {
+          "kind": "number"
+        },
+        "ZSTD_error_init_missing": {
+          "kind": "number"
+        },
+        "ZSTD_error_literals_headerWrong": {
+          "kind": "number"
+        },
+        "ZSTD_error_maxSymbolValue_tooLarge": {
+          "kind": "number"
+        },
+        "ZSTD_error_maxSymbolValue_tooSmall": {
+          "kind": "number"
+        },
+        "ZSTD_error_memory_allocation": {
+          "kind": "number"
+        },
+        "ZSTD_error_noForwardProgress_destFull": {
+          "kind": "number"
+        },
+        "ZSTD_error_noForwardProgress_inputEmpty": {
+          "kind": "number"
+        },
+        "ZSTD_error_no_error": {
+          "kind": "number"
+        },
+        "ZSTD_error_parameter_combination_unsupported": {
+          "kind": "number"
+        },
+        "ZSTD_error_parameter_outOfBound": {
+          "kind": "number"
+        },
+        "ZSTD_error_parameter_unsupported": {
+          "kind": "number"
+        },
+        "ZSTD_error_prefix_unknown": {
+          "kind": "number"
+        },
+        "ZSTD_error_srcSize_wrong": {
+          "kind": "number"
+        },
+        "ZSTD_error_stabilityCondition_notRespected": {
+          "kind": "number"
+        },
+        "ZSTD_error_stage_wrong": {
+          "kind": "number"
+        },
+        "ZSTD_error_tableLog_tooLarge": {
+          "kind": "number"
+        },
+        "ZSTD_error_version_unsupported": {
+          "kind": "number"
+        },
+        "ZSTD_error_workSpace_tooSmall": {
+          "kind": "number"
+        },
+        "ZSTD_fast": {
+          "kind": "number"
+        },
+        "ZSTD_greedy": {
+          "kind": "number"
+        },
+        "ZSTD_lazy": {
+          "kind": "number"
+        },
+        "ZSTD_lazy2": {
+          "kind": "number"
+        },
+        "Z_BEST_COMPRESSION": {
+          "kind": "number"
+        },
+        "Z_BEST_SPEED": {
+          "kind": "number"
+        },
+        "Z_BLOCK": {
+          "kind": "number"
+        },
+        "Z_BUF_ERROR": {
+          "kind": "number"
+        },
+        "Z_DATA_ERROR": {
+          "kind": "number"
+        },
+        "Z_DEFAULT_CHUNK": {
+          "kind": "number"
+        },
+        "Z_DEFAULT_COMPRESSION": {
+          "kind": "number"
+        },
+        "Z_DEFAULT_LEVEL": {
+          "kind": "number"
+        },
+        "Z_DEFAULT_MEMLEVEL": {
+          "kind": "number"
+        },
+        "Z_DEFAULT_STRATEGY": {
+          "kind": "number"
+        },
+        "Z_DEFAULT_WINDOWBITS": {
+          "kind": "number"
+        },
+        "Z_ERRNO": {
+          "kind": "number"
+        },
+        "Z_FILTERED": {
+          "kind": "number"
+        },
+        "Z_FINISH": {
+          "kind": "number"
+        },
+        "Z_FIXED": {
+          "kind": "number"
+        },
+        "Z_FULL_FLUSH": {
+          "kind": "number"
+        },
+        "Z_HUFFMAN_ONLY": {
+          "kind": "number"
+        },
+        "Z_MAX_CHUNK": {
+          "kind": "number"
+        },
+        "Z_MAX_LEVEL": {
+          "kind": "number"
+        },
+        "Z_MAX_MEMLEVEL": {
+          "kind": "number"
+        },
+        "Z_MAX_WINDOWBITS": {
+          "kind": "number"
+        },
+        "Z_MEM_ERROR": {
+          "kind": "number"
+        },
+        "Z_MIN_CHUNK": {
+          "kind": "number"
+        },
+        "Z_MIN_LEVEL": {
+          "kind": "number"
+        },
+        "Z_MIN_MEMLEVEL": {
+          "kind": "number"
+        },
+        "Z_MIN_WINDOWBITS": {
+          "kind": "number"
+        },
+        "Z_NEED_DICT": {
+          "kind": "number"
+        },
+        "Z_NO_COMPRESSION": {
+          "kind": "number"
+        },
+        "Z_NO_FLUSH": {
+          "kind": "number"
+        },
+        "Z_OK": {
+          "kind": "number"
+        },
+        "Z_PARTIAL_FLUSH": {
+          "kind": "number"
+        },
+        "Z_RLE": {
+          "kind": "number"
+        },
+        "Z_STREAM_END": {
+          "kind": "number"
+        },
+        "Z_STREAM_ERROR": {
+          "kind": "number"
+        },
+        "Z_SYNC_FLUSH": {
+          "kind": "number"
+        },
+        "Z_VERSION_ERROR": {
+          "kind": "number"
+        },
+        "ZstdCompress": {
+          "kind": "class"
+        },
+        "ZstdDecompress": {
+          "kind": "class"
+        },
+        "brotliCompress": {
+          "kind": "function"
+        },
+        "brotliCompressSync": {
+          "kind": "function"
+        },
+        "brotliDecompress": {
+          "kind": "function"
+        },
+        "brotliDecompressSync": {
+          "kind": "function"
+        },
+        "codes": {
+          "kind": "object"
+        },
+        "constants": {
+          "kind": "object"
+        },
+        "crc32": {
+          "kind": "function"
+        },
+        "createBrotliCompress": {
+          "kind": "function"
+        },
+        "createBrotliDecompress": {
+          "kind": "function"
+        },
+        "createDeflate": {
+          "kind": "function"
+        },
+        "createDeflateRaw": {
+          "kind": "function"
+        },
+        "createGunzip": {
+          "kind": "function"
+        },
+        "createGzip": {
+          "kind": "function"
+        },
+        "createInflate": {
+          "kind": "function"
+        },
+        "createInflateRaw": {
+          "kind": "function"
+        },
+        "createUnzip": {
+          "kind": "function"
+        },
+        "createZstdCompress": {
+          "kind": "function"
+        },
+        "createZstdDecompress": {
+          "kind": "function"
+        },
+        "deflate": {
+          "kind": "function"
+        },
+        "deflateRaw": {
+          "kind": "function"
+        },
+        "deflateRawSync": {
+          "kind": "function"
+        },
+        "deflateSync": {
+          "kind": "function"
+        },
+        "gunzip": {
+          "kind": "function"
+        },
+        "gunzipSync": {
+          "kind": "function"
+        },
+        "gzip": {
+          "kind": "function"
+        },
+        "gzipSync": {
+          "kind": "function"
+        },
+        "inflate": {
+          "kind": "function"
+        },
+        "inflateRaw": {
+          "kind": "function"
+        },
+        "inflateRawSync": {
+          "kind": "function"
+        },
+        "inflateSync": {
+          "kind": "function"
+        },
+        "unzip": {
+          "kind": "function"
+        },
+        "unzipSync": {
+          "kind": "function"
+        },
+        "zstdCompress": {
+          "kind": "function"
+        },
+        "zstdCompressSync": {
+          "kind": "function"
+        },
+        "zstdDecompress": {
+          "kind": "function"
+        },
+        "zstdDecompressSync": {
+          "kind": "function"
+        }
+      },
+      "export_count": 154
+    }
+  }
+}
