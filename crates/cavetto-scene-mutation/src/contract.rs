@@ -510,6 +510,14 @@ pub struct VisualProps {
     pub font_size: Option<f32>,
     pub font_weight: Option<FontWeightProp>,
     pub text_rendering_mode: Option<TextRenderingModeProp>,
+    /// Motion `ClipRect` channel result in `[x, y, width, height]` relative to the
+    /// node's laid-out bounds. Applied by the host renderer as a content mask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_rect: Option<[f32; 4]>,
+    /// Motion `PathProgress` channel result: replaces the `Path` command's ops in
+    /// custom-paint nodes while the track is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_path: Option<Vec<cavetto_motion::PathSegment>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
