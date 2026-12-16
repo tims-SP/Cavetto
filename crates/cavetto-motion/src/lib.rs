@@ -687,5 +687,39 @@ mod tests {
         );
         assert!(domain.diagnostics.is_empty());
     }
+
+    #[test]
+    fn unpatched_fallback_capabilities_cannot_claim_patched_features() {
+        let base = RendererCapabilities::zed_v1_30_2();
+        assert_eq!(base.renderer_id, "zed-gpui-v1.30.2");
+        assert!(!base.supports_compositor_layers);
+        assert!(!base.supports_subtree_transform_2d);
+        assert!(!base.supports_transform_3d);
+        assert!(!base.supports_content_blur);
+        assert!(!base.supports_backdrop_blur);
+        assert!(!base.supports_snapshot_proxy);
+        assert!(base.supports_bounds_flip);
+        assert!(base.supports_live_proxy);
+        assert!(base.supports_resource_proxy);
+
+        for patched in [
+            RendererCapabilities::cavetto_gpui_compositor_wgpu(),
+            RendererCapabilities::cavetto_gpui_compositor_dx11(),
+            RendererCapabilities::cavetto_gpui_compositor_metal(),
+        ] {
+            assert!(patched.supports_compositor_layers);
+            assert!(patched.supports_subtree_transform_2d);
+            assert!(patched.supports_content_blur);
+            assert!(patched.supports_backdrop_blur);
+            assert!(!patched.supports_transform_3d);
+            assert!(!patched.supports_snapshot_proxy);
+        }
+
+        let host = RendererCapabilities::for_host_platform();
+        assert_eq!(
+            host.supports_compositor_layers,
+            host.renderer_id != "zed-gpui-v1.30.2"
+        );
+    }
 }
 
