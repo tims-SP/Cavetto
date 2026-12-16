@@ -214,17 +214,6 @@
       "expires_on": "2027-06-30"
     },
     {
-      "id": "EX-005",
-      "from": "cavetto-gpui-host-renderer",
-      "kind": "internal_dev",
-      "target": "cavetto-dev-runtime",
-      "invariant": "I4,I6",
-      "verdict": "violation",
-      "reason": "L4 渲染器 dev-dependencies 引入了 L5 开发运行时，应拆出至开发宿主或独立集成测试 crate。",
-      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/67",
-      "expires_on": "2027-06-30"
-    },
-    {
       "id": "EX-006",
       "from": "@cavetto/app-settings-redux",
       "kind": "internal_normal",

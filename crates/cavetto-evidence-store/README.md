@@ -12,7 +12,7 @@
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成
-- `src/`（证据存储与制品寻址实现）；如存在独立测试位于 crate 内 `#[cfg(test)]` 或 `tests/`。
+- `src/`：证据存储、制品寻址与 `visual` 视觉回归/像素对比原语（供 L4 集成测试等下层单元复用，不依赖上层 Runtime）。
 
 ## 测试与验证入口
 - `cargo test -p cavetto-evidence-store`（需 Rust 工具链）。

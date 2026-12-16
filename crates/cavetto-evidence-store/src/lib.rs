@@ -1,5 +1,6 @@
 pub mod envelope;
 pub mod store;
+pub mod visual;
 
 pub use envelope::*;
 pub use store::*;

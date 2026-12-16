@@ -1,7 +1,7 @@
 #![recursion_limit = "256"]
 #![cfg(not(target_family = "wasm"))]
 
-use cavetto_dev_runtime::visual::{
+use cavetto_evidence_store::visual::{
     compare_png_bytes, encode_rgba_png, verify_visual_profile, GoldenManifest, GoldenManifestEntry,
     VisualProfile,
 };

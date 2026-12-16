@@ -4943,7 +4943,7 @@
         "CTR-MOTION-ARCH"
       ],
       "verified_by": [
-        "crates/cavetto-dev-runtime/src/visual.rs",
+        "crates/cavetto-evidence-store/src/visual.rs",
         "crates/cavetto-dev-runtime/src/lib.rs",
         "crates/cavetto-gpui-host-renderer/src/headless_capture.rs",
         "crates/cavetto-gpui-host-renderer/tests/visual_golden.rs",

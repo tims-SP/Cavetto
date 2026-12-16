@@ -14,7 +14,7 @@ pub mod stress_replay;
 pub mod test_control;
 pub mod test_run;
 pub mod update;
-pub mod visual;
+pub use cavetto_evidence_store::visual;
 
 pub use coverage::*;
 pub use debugger::*;

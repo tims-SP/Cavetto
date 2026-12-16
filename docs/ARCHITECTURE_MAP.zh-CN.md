@@ -138,7 +138,7 @@ apps/foundation(Rust) · apps/desktop · JSX 应用`")
 | `L3-core` | JS/TS | [`renderers`](../renderers) | `@cavetto/renderer-solid` | `DOM-FRM` | `CMP-SOLID-ADAPTER` | `@cavetto/shared-scene` | 合规 |
 | `L3-core` | JS/TS | [`shared`](../shared) | `@cavetto/shared-scene` | `DOM-FRM` | `CMP-SHARED-SCENE` | — | 合规 |
 | `L4-adapter` | Rust | [`crates/cavetto-gpui-android-backend`](../crates/cavetto-gpui-android-backend) | `cavetto-gpui-android-backend` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | — | 合规 |
-| `L4-adapter` | Rust | [`crates/cavetto-gpui-host-renderer`](../crates/cavetto-gpui-host-renderer) | `cavetto-gpui-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-gpui-android-backend`, `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 待清理: `EX-005`(violation), `EX-004`(violation), `EX-003`(deviation) |
+| `L4-adapter` | Rust | [`crates/cavetto-gpui-host-renderer`](../crates/cavetto-gpui-host-renderer) | `cavetto-gpui-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-gpui-android-backend`, `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 待清理: `EX-004`(violation), `EX-003`(deviation) |
 | `L4-adapter` | Rust | [`crates/cavetto-spidermonkey`](../crates/cavetto-spidermonkey) | `cavetto-spidermonkey` | `DOM-FRM` | `CMP-CAVETTO-SPIDERMONKEY` | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-evidence-store`, `cavetto-scene-mutation` | 合规 |
 | `L5-devtools` | Rust | [`crates/cavetto-dev-cli`](../crates/cavetto-dev-cli) | `cavetto-dev-cli` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-install` | 合规 |
 | `L5-devtools` | Rust | [`crates/cavetto-dev-mcp`](../crates/cavetto-dev-mcp) | `cavetto-dev-mcp` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-dev-runtime` | 合规 |
@@ -170,7 +170,6 @@ apps/foundation(Rust) · apps/desktop · JSX 应用`")
 | `EX-002` | `cavetto-desktop` | `external_normal` | `gpui_platform` | `I1,I5` | `violation` | [#64](https://github.com/tims-SP/Cavetto/issues/64) | 2027-06-30 | apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。 |
 | `EX-003` | `cavetto-gpui-host-renderer` | `internal_normal` | `cavetto-gpui-android-backend` | `I6` | `deviation` | [#65](https://github.com/tims-SP/Cavetto/issues/65) | 2027-06-30 | Android 平台后端应在 L6 组装入口接线，而非写死在共享 L4 渲染器中。 |
 | `EX-004` | `cavetto-gpui-host-renderer` | `internal_dev` | `cavetto-foundation` | `I6` | `violation` | [#66](https://github.com/tims-SP/Cavetto/issues/66) | 2027-06-30 | Reading desk 入口 examples/core_desktop.rs 留在 L4 渲染器内，导致 L4 dev-deps 反向依赖上层 app。 |
-| `EX-005` | `cavetto-gpui-host-renderer` | `internal_dev` | `cavetto-dev-runtime` | `I4,I6` | `violation` | [#67](https://github.com/tims-SP/Cavetto/issues/67) | 2027-06-30 | L4 渲染器 dev-dependencies 引入了 L5 开发运行时，应拆出至开发宿主或独立集成测试 crate。 |
 | `EX-006` | `@cavetto/app-settings-redux` | `internal_normal` | `@cavetto/devtools-redux` | `I6` | `violation` | [#68](https://github.com/tims-SP/Cavetto/issues/68) | 2027-06-30 | apps/settings-redux（app）直接 import packages/cavetto-devtools-redux（L5-devtools）；生产应用不得依赖开发工具，需重新定位该示例或迁出 L5 适配器。 |
 
 ### 3.4 唯一获批的 GPUI 上游补丁例外（I2 / A13，自动生成）

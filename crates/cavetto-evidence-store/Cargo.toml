@@ -12,6 +12,7 @@ role = "本地 SQLite 证据库与内容寻址制品存储"
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 rusqlite = { version = "0.32", features = ["backup", "bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
