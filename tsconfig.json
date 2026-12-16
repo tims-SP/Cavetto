@@ -41,7 +41,8 @@
     "shared/*.d.ts",
     "renderers/**/*.ts",
     "packages/ui-kit/**/*.ts",
-    "packages/ui-kit/**/*.d.ts"
+    "packages/ui-kit/**/*.d.ts",
+    "packages/ui-kit/**/*.tsx"
   ],
   "exclude": [
     "node_modules",
