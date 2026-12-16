@@ -382,11 +382,7 @@ impl Element for MeasuredControl {
         let node_id = self.node_id;
         let visual = self.visual.as_deref();
         let inner = &mut self.inner;
-        let clip_mask = visual
-            .and_then(|v| v.clip_rect)
-            .map(|rect| ContentMask {
-                bounds: motion_clip_mask_bounds(bounds, rect),
-            });
+        let clip_mask = visual.and_then(|v| motion_clip_mask_content(bounds, v));
         let mut record = |window: &mut Window| {
             match visual {
                 Some(visual) => {
@@ -422,9 +418,7 @@ impl Element for MeasuredControl {
             self.inner.paint(window, cx);
             return;
         };
-        let clip_mask = visual.clip_rect.map(|rect| ContentMask {
-            bounds: motion_clip_mask_bounds(bounds, rect),
-        });
+        let clip_mask = motion_clip_mask_content(bounds, visual);
         let inner = &mut self.inner;
         let composite = self.composite;
         let spec = if composite {
@@ -478,6 +472,23 @@ impl Element for MeasuredControl {
             None => record(window),
         }
     }
+}
+
+/// Build the GPUI content mask for a motion `ClipRect`, folding the node's own
+/// 2D transform into the mask bounds so translated/scaled nodes clip where they
+/// actually paint.
+fn motion_clip_mask_content(
+    bounds: Bounds<Pixels>,
+    visual: &VisualProps,
+) -> Option<ContentMask<Pixels>> {
+    let rect = visual.clip_rect?;
+    let raw = motion_clip_mask_bounds(bounds, rect);
+    let masked = if visual.transform_2d.is_some() {
+        compute_gpui_transform(bounds, visual.transform_2d).transform_bounds_pixels(raw)
+    } else {
+        raw
+    };
+    Some(ContentMask { bounds: masked })
 }
 
 /// Translate a motion `ClipRect` (`[x, y, width, height]`, node-relative) into
@@ -2118,6 +2129,27 @@ mod tests {
         assert_eq!(f32::from(mask_bounds.origin.y), 26.0);
         assert_eq!(f32::from(mask_bounds.size.width), 30.0);
         assert_eq!(f32::from(mask_bounds.size.height), 40.0);
+
+        // A node-local transform is folded into the mask bounds so a translated
+        // node clips where it actually paints.
+        let transformed = VisualProps {
+            clip_rect: Some([0.0, 0.0, 50.0, 50.0]),
+            transform_2d: Some(cavetto_scene_mutation::contract::Transform2DSpec {
+                translate_x: 10.0,
+                ..Default::default()
+            }),
+            ..VisualProps::default()
+        };
+        let mask = motion_clip_mask_content(
+            Bounds {
+                origin: point(px(100.0), px(100.0)),
+                size: size(px(200.0), px(200.0)),
+            },
+            &transformed,
+        )
+        .expect("mask");
+        assert_eq!(f32::from(mask.bounds.origin.x), 110.0);
+        assert_eq!(f32::from(mask.bounds.origin.y), 100.0);
 
         let converted: Vec<PathOp> = segments.iter().map(path_op_from_segment).collect();
         assert_eq!(
