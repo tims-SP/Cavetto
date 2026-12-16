@@ -14,6 +14,11 @@ For the Linux application workflow start with [Desktop workspace](product/featur
 
 - [Cavetto Project Naming and Clean-Break Rename Plan](PROJECT_NAMING_AND_REBRANDING_PLAN.md) — canonical product vocabulary, Cavetto-owned identifier rules, crate/package/platform/CI/documentation rename map, upstream GPUI allowlist, and rename acceptance criteria. Read this before adding or renaming project-owned identifiers.
 
+## 工程规范（规范性）
+
+- [Rust Style](RUST_STYLE.md) — Rust 所有权/类型/错误处理、`unsafe`/FFI、async 并发与取消、模块组织和工具链规则；按 Cavetto 实际取舍，不照搬上游或 Chromium 特定限制。
+- [TypeScript / JavaScript Style](TYPESCRIPT_STYLE.md) — TS/TSX 优先、严格类型检查、命名与模块、Promise/取消、安全边界、Redux/Solid 2 约定、TSDoc、CSP 隔离、必要 JS 例外与现有 JS/JSX 迁移规则；明确剔除不适用上游条款。
+
 ## 1. Product Feature Specification System
 
 - **Single Structured Source of Truth:** [`product/catalog.json`](product/catalog.json) (schema: [`schemas/docs/0.1/catalog.schema.json`](../schemas/docs/0.1/catalog.schema.json))

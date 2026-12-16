@@ -61,6 +61,8 @@ Cavetto 处于活跃开发中。替换内部设计时，优先只保留一个正
 ## 仓库约定
 
 - 使用 [命名规范](docs/PROJECT_NAMING_AND_REBRANDING_PLAN.md)中的 Cavetto 自有词汇；上游技术名称保持原样。
+- 代码风格遵循仓库内的 [Rust Style](docs/RUST_STYLE.md) 与 [TypeScript / JavaScript Style](docs/TYPESCRIPT_STYLE.md)；两者按本项目实际取舍，新增与修改代码优先执行，存量按清理计划收敛。
+- **按需自动读取规范：** 修改 Rust 代码前自动读取 `docs/RUST_STYLE.md`；修改 TS/TSX/JS/JSX 或 Solid 代码、公共 API 文档前自动读取 `docs/TYPESCRIPT_STYLE.md`，无需等待用户提醒。需要在规范归档中核对上游原文或取舍理由时，再读取 `docs/references/` 下对应 README 与归档；参考归档本身不是自动生效的规则。
 - 功能元数据保存在 `catalog.json`；生成的功能目录是只读的。只更新本次变更实际影响的元数据或行为契约。
 - 安全、协议与平台语义遵循所属契约。不要通过向本文件添加全局例外来解决设计冲突。
 - 当出现稳定且普遍有用的导航缺口时，改进本指南。工具限制在 tools 中修复，含混契约由其所属方澄清，重复出现的失败在测试中修复，详细操作知识放进 runbook。
