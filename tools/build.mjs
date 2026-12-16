@@ -49,7 +49,7 @@ const demoTargets = [
     [name, `apps/foundation/${name}.jsx`, [solidPlugin]]),
   ["settings-solid", "apps/settings-solid/main.tsx", [solidPlugin]],
   ["settings-redux", "apps/settings-redux/main.tsx", [solidPlugin]],
-  ["uikit-showcase", "apps/uikit-showcase/main.jsx", [solidPlugin]],
+  ["uikit-showcase", "apps/uikit-showcase/main.tsx", [solidPlugin]],
 ];
 
 let selected = baselineTargets;

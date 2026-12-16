@@ -155,7 +155,7 @@ export function UIKitShowcaseApp() {
     setSharedExpanded(!expanded);
   };
 
-  const runTweenAction = (op) => {
+  const runTweenAction = (op: string) => {
     const node = findById(getRoot(), "showcase-tween-box");
     if (!node) return;
     setTweenState(op);
@@ -336,10 +336,10 @@ export function UIKitShowcaseApp() {
                 </row>
               </Card>
 
-              <Dialog id="showcase-dialog" open={dialogOpen()} title="UI Kit Modal Dialog" description="Focus trapped, Esc or Close dismisses" onOpenChange={(o) => { setDialogOpen(o); setLastOverlayEvent(`dialog:${o}`); }}>
+              <Dialog id="showcase-dialog" open={dialogOpen()} title="UI Kit Modal Dialog" description="Focus trapped, Esc or Close dismisses" onOpenChange={(o: boolean) => { setDialogOpen(o); setLastOverlayEvent(`dialog:${o}`); }}>
                 <Button id="showcase-close-dialog-btn" onClick={() => { setDialogOpen(false); setLastOverlayEvent("dialog:closed"); }}>Close Dialog</Button>
               </Dialog>
-              <AlertDialog id="showcase-alert-dialog" open={alertOpen()} title="Confirm Action" description="Destructive alert modal verification" onOpenChange={(o) => { setAlertOpen(o); setLastOverlayEvent(`alert:${o}`); }}>
+              <AlertDialog id="showcase-alert-dialog" open={alertOpen()} title="Confirm Action" description="Destructive alert modal verification" onOpenChange={(o: boolean) => { setAlertOpen(o); setLastOverlayEvent(`alert:${o}`); }}>
                 <row gap={8}>
                   <Button id="showcase-alert-confirm-btn" variant="destructive" onClick={() => { setAlertOpen(false); setLastOverlayEvent("alert:confirmed"); }}>Confirm</Button>
                   <Button id="showcase-alert-cancel-btn" variant="outline" onClick={() => { setAlertOpen(false); setLastOverlayEvent("alert:cancelled"); }}>Cancel</Button>
@@ -402,7 +402,7 @@ export function UIKitShowcaseApp() {
                       expandedIds={treeExpanded()}
                       selectedId={treeSelected()}
                       onSelect={setTreeSelected}
-                      onToggle={(nid) => setTreeExpanded((prev) => prev.includes(nid) ? prev.filter((x) => x !== nid) : [...prev, nid])}
+                      onToggle={(nid: string) => setTreeExpanded((prev) => prev.includes(nid) ? prev.filter((x) => x !== nid) : [...prev, nid])}
                     />
                   }
                   right={
@@ -598,7 +598,7 @@ export function UIKitShowcaseApp() {
                       color={themes.dark.primaryForeground}
                       transformOrigin={[0.0, 0.0]}
                       transform2d={{ translateX: 130, translateY: 20, rotateDeg: 90, scaleX: 1.25, scaleY: 1.25 }}
-                      onClick={(ev) => {
+                      onClick={(ev: { stopPropagation?: () => void }) => {
                         ev?.stopPropagation?.();
                         setRotatedClicks((n) => n + 1);
                       }}
