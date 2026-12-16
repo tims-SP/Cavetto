@@ -496,6 +496,9 @@ pub struct VisualProps {
     pub border_color: Option<RgbaColor>,
     pub border_width: Option<f32>,
     pub radius: Option<f32>,
+    /// Per-corner radii in `[top_left, top_right, bottom_right, bottom_left]` order.
+    /// When present it takes precedence over the uniform `radius`.
+    pub corner_radii: Option<[f32; 4]>,
     pub opacity: Option<f32>,
     pub group_opacity: Option<f32>,
     pub blend_mode: Option<BlendModeProp>,
@@ -1267,6 +1270,47 @@ pub fn parse_layout_and_visual(
             },
             "borderWidth" => visual.border_width = v.as_f64().map(|n| n as f32),
             "radius" | "borderRadius" => visual.radius = v.as_f64().map(|n| n as f32),
+            "cornerRadii" | "corner_radii" => {
+                if let Some(values) = v.as_array() {
+                    if values.len() == 4 {
+                        if let Some(radii) = values
+                            .iter()
+                            .map(|item| item.as_f64().map(|n| (n as f32).max(0.0)))
+                            .collect::<Option<Vec<_>>>()
+                            .and_then(|values| <[f32; 4]>::try_from(values).ok())
+                        {
+                            visual.corner_radii = Some(radii);
+                        } else {
+                            diagnostics.push(HostDiagnostic {
+                                code: DiagnosticCode::InvalidPropertyType,
+                                severity: DiagnosticSeverity::Warning,
+                                scene_node_id: Some(node_id),
+                                public_id: public_id.map(str::to_string),
+                                target: k.clone(),
+                                explanation: "expected cornerRadii to be an array of four finite numbers".to_string(),
+                            });
+                        }
+                    } else {
+                        diagnostics.push(HostDiagnostic {
+                            code: DiagnosticCode::InvalidPropertyType,
+                            severity: DiagnosticSeverity::Warning,
+                            scene_node_id: Some(node_id),
+                            public_id: public_id.map(str::to_string),
+                            target: k.clone(),
+                            explanation: format!("expected cornerRadii to contain 4 values, got {}", values.len()),
+                        });
+                    }
+                } else {
+                    diagnostics.push(HostDiagnostic {
+                        code: DiagnosticCode::InvalidPropertyType,
+                        severity: DiagnosticSeverity::Warning,
+                        scene_node_id: Some(node_id),
+                        public_id: public_id.map(str::to_string),
+                        target: k.clone(),
+                        explanation: format!("expected cornerRadii to be an array, got {v}"),
+                    });
+                }
+            }
             "opacity" => visual.opacity = v.as_f64().map(|n| n as f32),
             "groupOpacity" | "group_opacity" => match v.as_f64() {
                 Some(n) if n.is_finite() => {

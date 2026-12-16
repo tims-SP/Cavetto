@@ -1,6 +1,7 @@
 # Cavetto Rendering Capability & Visual Effects Roadmap
 
 - **Status:** Candidate capabilities and technical sequencing; existing compositor/transform/blur evidence in FTR-SCN-006. Default product styling does not freeze engine capabilities.
+- **P0.1 audit:** [RENDERING_CAPABILITY_AUDIT.zh-CN.md](RENDERING_CAPABILITY_AUDIT.zh-CN.md) records the source-backed capability matrix for the pinned GPUI baseline and separates existing Host mappings from remaining gaps.
 - **Owning domain:** `DOM-SCN` — Scene & Rendering
 - **Consumer domain:** `DOM-UIK` — Cavetto UI Kit & Components
 - **Runtime baseline:** Project-pinned Zed GPUI `v1.30.2`

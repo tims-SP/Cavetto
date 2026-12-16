@@ -87,6 +87,25 @@ fn to_gpui_length(l: LengthValue) -> Length {
     }
 }
 
+fn visual_corner_radii(v: &VisualProps) -> Option<[f32; 4]> {
+    v.corner_radii
+        .map(|radii| radii.map(|radius| radius.max(0.0)))
+        .or_else(|| v.radius.map(|radius| [radius.max(0.0); 4]))
+}
+
+fn visual_corner_radii_refinement(
+    v: &VisualProps,
+) -> Option<gpui::CornersRefinement<gpui::AbsoluteLength>> {
+    let radii = visual_corner_radii(v)?;
+    let absolute = |radius: f32| Some(gpui::AbsoluteLength::Pixels(px(radius)));
+    Some(gpui::CornersRefinement {
+        top_left: absolute(radii[0]),
+        top_right: absolute(radii[1]),
+        bottom_right: absolute(radii[2]),
+        bottom_left: absolute(radii[3]),
+    })
+}
+
 fn apply_visual_to_style(mut d: gpui::StyleRefinement, v: &VisualProps) -> gpui::StyleRefinement {
     if let Some(ref grad) = v.gradient {
         d.background = Some(to_gpui_gradient(grad).into());
@@ -111,14 +130,8 @@ fn apply_visual_to_style(mut d: gpui::StyleRefinement, v: &VisualProps) -> gpui:
             left: Some(len),
         };
     }
-    if let Some(rad) = v.radius {
-        let len = gpui::AbsoluteLength::Pixels(px(rad));
-        d.corner_radii = gpui::CornersRefinement {
-            top_left: Some(len),
-            top_right: Some(len),
-            bottom_right: Some(len),
-            bottom_left: Some(len),
-        };
+    if let Some(corner_radii) = visual_corner_radii_refinement(v) {
+        d.corner_radii = corner_radii;
     }
     if let Some(op) = v.opacity {
         d.opacity = Some(op);
@@ -389,12 +402,12 @@ impl Element for MeasuredControl {
             return;
         };
         let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
-        let rad = px(visual.radius.unwrap_or(0.0).max(0.0));
+        let radii = visual_corner_radii(visual).unwrap_or([0.0; 4]);
         let corner_radii = Corners {
-            top_left: rad,
-            top_right: rad,
-            bottom_right: rad,
-            bottom_left: rad,
+            top_left: px(radii[0]),
+            top_right: px(radii[1]),
+            bottom_right: px(radii[2]),
+            bottom_left: px(radii[3]),
         };
         let effective_algo = self.blur_override.or(visual.blur_algorithm);
         let spec = CompositorLayerSpec {
@@ -762,9 +775,10 @@ fn render_node(
             }
             (MotionPropertyChannel::CornerRadius, MotionValue::Scalar { value }) => {
                 visual.radius = Some(value.max(0.0));
+                visual.corner_radii = None;
             }
             (MotionPropertyChannel::CornerRadii, MotionValue::CornerRadii { radii }) => {
-                visual.radius = Some(radii[0].max(0.0));
+                visual.corner_radii = Some(radii.map(|radius| radius.max(0.0)));
             }
             (MotionPropertyChannel::Padding, MotionValue::Scalar { value }) => {
                 layout.padding = Some([value.max(0.0); 4]);
@@ -1091,8 +1105,8 @@ fn render_node(
             .border_2()
             .border_color(to_gpui_rgba(RgbaColor::from_hex_u32(RING_FOCUS_HEX, 1.0)));
     }
-    if let Some(rad) = visual.radius {
-        box_el = box_el.rounded(px(rad));
+    if let Some(corner_radii) = visual_corner_radii_refinement(&visual) {
+        box_el.style().corner_radii = corner_radii;
     }
     if let Some(op) = visual.opacity {
         box_el = box_el.opacity(op);
@@ -1652,14 +1666,8 @@ fn render_image_node(
     } else {
         wrapper = wrapper.h(px(40.0));
     }
-    if let Some(rad) = visual.radius {
-        let len = gpui::AbsoluteLength::Pixels(px(rad));
-        wrapper.style().corner_radii = gpui::CornersRefinement {
-            top_left: Some(len),
-            top_right: Some(len),
-            bottom_right: Some(len),
-            bottom_left: Some(len),
-        };
+    if let Some(corner_radii) = visual_corner_radii_refinement(visual) {
+        wrapper.style().corner_radii = corner_radii;
     }
     if let Some(op) = visual.opacity {
         wrapper = wrapper.opacity(op.clamp(0.0, 1.0));
@@ -1817,8 +1825,8 @@ fn render_overlay_scope(
     if let Some(bg) = ov_visual.background {
         content = content.bg(to_gpui_rgba(bg));
     }
-    if let Some(rad) = ov_visual.radius {
-        content = content.rounded(px(rad));
+    if let Some(corner_radii) = visual_corner_radii_refinement(&ov_visual) {
+        content.style().corner_radii = corner_radii;
     }
     if let Some(op) = ov_visual.opacity {
         content = content.opacity(op.clamp(0.0, 1.0));
@@ -1911,6 +1919,31 @@ mod tests {
         assert!(decode_data_uri_image("https://example.com/a.png").is_none());
         assert!(decode_data_uri_image("data:text/plain;base64,aGVsbG8=").is_none());
         assert!(decode_data_uri_image("data:image/png;base64,!!!invalid!!!").is_none());
+    }
+
+
+    #[test]
+    fn per_corner_radii_override_uniform_radius_and_preserve_individual_corners() {
+        let uniform = VisualProps {
+            radius: Some(10.0),
+            ..VisualProps::default()
+        };
+        assert_eq!(visual_corner_radii(&uniform), Some([10.0; 4]));
+
+        let individual = VisualProps {
+            radius: Some(10.0),
+            corner_radii: Some([12.0, 0.0, -2.0, 5.0]),
+            ..VisualProps::default()
+        };
+        assert_eq!(visual_corner_radii(&individual), Some([12.0, 0.0, 0.0, 5.0]));
+        let refinement = visual_corner_radii_refinement(&individual).expect("refinement");
+        assert_eq!(refinement.top_left, Some(gpui::AbsoluteLength::Pixels(px(12.0))));
+        assert_eq!(refinement.top_right, Some(gpui::AbsoluteLength::Pixels(px(0.0))));
+        assert_eq!(refinement.bottom_right, Some(gpui::AbsoluteLength::Pixels(px(0.0))));
+        assert_eq!(refinement.bottom_left, Some(gpui::AbsoluteLength::Pixels(px(5.0))));
+
+        let none = VisualProps::default();
+        assert!(visual_corner_radii_refinement(&none).is_none());
     }
 
     #[test]

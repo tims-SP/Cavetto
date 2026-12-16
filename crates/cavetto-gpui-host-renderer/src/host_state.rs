@@ -1075,6 +1075,99 @@ mod tests {
     }
 
     #[test]
+    fn host_motion_pause_resume_finish_and_cancel_are_deterministic() {
+        use cavetto_motion::{EasingCurve, TraceEventKind, TrackControlOp, TrackState};
+
+        let mut scene = Scene::default();
+        scene.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "button", ""]),
+            json!(["attr", 2, "id", "btn"]),
+            json!(["insert", 1, 2, null]),
+            json!(["motion", 2, {"op":"submit_track", "track":{
+                "track_id":"btn-width","identity":{"scene_id":"main","element_id":"btn"},
+                "channel":"width","driver":{"kind":"tween","duration_ms":200,"easing":"linear"},
+                "from":{"kind":"scalar","value":0.0},"to":{"kind":"scalar","value":100.0}
+            }}]),
+        ]).unwrap();
+        let mut hs = HostStateTable::new();
+        hs.element_id_by_node.insert(2, "btn".into());
+        hs.node_id_by_element.insert("btn".into(), 2);
+        hs.motion_domain.clock.set_mode(ClockMode::DeterministicTest);
+        hs.ingest_scene_motion_events(&scene);
+        let key = hs.motion_domain.tracks.keys().next().unwrap().clone();
+
+        let width_value = |hs: &HostStateTable| -> f32 {
+            hs.resolved_node_channels(2)
+                .0
+                .into_iter()
+                .find_map(|(channel, value)| match (channel, value) {
+                    (MotionPropertyChannel::Width, MotionValue::Scalar { value }) => Some(value),
+                    _ => None,
+                })
+                .expect("width channel must be resolved while running, paused or completed")
+        };
+
+        hs.motion_domain.advance_ms(50.0);
+        let at_pause = width_value(&hs);
+        assert!((at_pause - 25.0).abs() < 0.5, "linear tween at 50/200ms: {at_pause}");
+        hs.motion_domain.control_track(&key, TrackControlOp::Pause).unwrap();
+        assert_eq!(hs.motion_domain.tracks[&key].state, TrackState::Paused);
+        assert!(!hs.motion_domain.needs_frame(), "a paused-only target must stop frame demand");
+        hs.motion_domain.advance_ms(100.0);
+        assert!((width_value(&hs) - at_pause).abs() < f32::EPSILON, "paused value moved");
+
+        hs.motion_domain.control_track(&key, TrackControlOp::Resume).unwrap();
+        assert_eq!(hs.motion_domain.tracks[&key].state, TrackState::Running);
+        hs.motion_domain.advance_ms(50.0);
+        let after_resume = width_value(&hs);
+        assert!((after_resume - 50.0).abs() < 0.5, "resume must not replay paused time: {after_resume}");
+
+        hs.motion_domain.control_track(&key, TrackControlOp::Finish).unwrap();
+        assert_eq!(hs.motion_domain.tracks[&key].state, TrackState::Completed);
+        assert_eq!(width_value(&hs), 100.0);
+        assert_eq!(hs.motion_domain.tracks[&key].current_velocity, vec![0.0]);
+        let trace_before = hs.motion_domain.trace_events(None).len();
+        hs.motion_domain.control_track(&key, TrackControlOp::Cancel).unwrap();
+        assert_eq!(hs.motion_domain.tracks[&key].state, TrackState::Completed);
+        assert_eq!(hs.motion_domain.trace_events(None).len(), trace_before, "terminal track must ignore later controls");
+
+        let mut cancel_scene = Scene::default();
+        cancel_scene.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "button", ""]),
+            json!(["attr", 2, "id", "btn"]),
+            json!(["insert", 1, 2, null]),
+            json!(["motion", 2, {"op":"submit_track", "track":{
+                "track_id":"btn-opacity","identity":{"scene_id":"main","element_id":"btn"},
+                "channel":"opacity","driver":{"kind":"tween","duration_ms":200,"easing":"linear"},
+                "from":{"kind":"scalar","value":0.0},"to":{"kind":"scalar","value":1.0}
+            }}]),
+        ]).unwrap();
+        let mut cancelled = HostStateTable::new();
+        cancelled.element_id_by_node.insert(2, "btn".into());
+        cancelled.node_id_by_element.insert("btn".into(), 2);
+        cancelled.motion_domain.clock.set_mode(ClockMode::DeterministicTest);
+        cancelled.ingest_scene_motion_events(&cancel_scene);
+        let cancel_key = cancelled.motion_domain.tracks.keys().next().unwrap().clone();
+        cancelled.motion_domain.advance_ms(40.0);
+        cancelled.motion_domain.control_track(&cancel_key, TrackControlOp::Cancel).unwrap();
+        let cancelled_value = cancelled.motion_domain.tracks[&cancel_key].current_value.clone();
+        assert_eq!(cancelled.motion_domain.tracks[&cancel_key].state, TrackState::Cancelled);
+        cancelled.motion_domain.advance_ms(160.0);
+        assert_eq!(cancelled.motion_domain.tracks[&cancel_key].current_value, cancelled_value);
+        assert!(cancelled.resolved_node_channels(2).0.is_empty(), "cancelled channel must stop applying");
+        assert!(!cancelled.resolved_node_channels(2).1, "cancelled track must not keep host active");
+        let trace = cancelled.motion_domain.trace_events(None);
+        assert_eq!(trace.iter().filter(|event| event.kind == TraceEventKind::TrackCancelled).count(), 1);
+        // Avoid an unused import warning when the enum variants move: assert driver is tween in the fixture.
+        assert!(matches!(
+            cancelled.motion_domain.tracks[&cancel_key].descriptor.driver,
+            DriverKind::Tween { easing: EasingCurve::Linear, .. }
+        ));
+    }
+
+    #[test]
     fn transformed_hitbox_inverse_mapping_hits_rotated_scaled_child_and_misses_old_rect() {
         let mut hs = HostStateTable::new();
         // Local box at [20..60, 10..30] (40x20), translated by (100, 50), rotated +90 deg around origin, scaled 2x.
