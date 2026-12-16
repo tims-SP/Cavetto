@@ -449,8 +449,8 @@
         "packages/ui-kit/solid/index.jsx",
         "apps/settings-solid/App.tsx",
         "apps/settings-redux/App.tsx",
-        "apps/uikit-showcase/App.jsx",
-        "apps/uikit-showcase/main.jsx"
+        "apps/uikit-showcase/App.tsx",
+        "apps/uikit-showcase/main.tsx"
       ],
       "summary": "81 project-owned shadcn/ui + extended UI Kit components implemented in Solid 2.0 with Settings/Retry/Capability + Redux demos and 81-component showcase (U3-U7)."
     },

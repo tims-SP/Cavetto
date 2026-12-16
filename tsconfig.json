@@ -32,7 +32,9 @@
     "apps/settings-solid/**/*.tsx",
     "apps/settings-solid/*.d.ts",
     "apps/settings-redux/**/*.tsx",
-    "apps/settings-redux/*.d.ts"
+    "apps/settings-redux/*.d.ts",
+    "apps/uikit-showcase/**/*.tsx",
+    "apps/uikit-showcase/*.d.ts"
   ],
   "exclude": [
     "node_modules",
