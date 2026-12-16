@@ -1,5 +1,12 @@
 import { createMemo, createSignal, flush as solidFlush, Show } from "solid-js";
 import { themes } from "../../packages/ui-kit/tokens.js";
+declare global {
+  var __cavettoInspectorPublish: ((name: string, state: unknown) => void) | undefined;
+  var __cavettoFaultMode: string | undefined;
+  var __cavettoCapabilityCall: ((capability: string, op: string, args: Record<string, unknown>) => { status?: string } | undefined) | undefined;
+  var __cavettoAppDrive: ((cmd: string, arg?: unknown) => void) | undefined;
+}
+
 import {
   Alert,
   Attachment,
@@ -24,7 +31,9 @@ import {
   Typography,
 } from "../../packages/ui-kit/solid/index.jsx";
 
-const AUDIT_ROWS = Array.from({ length: 60 }, (_, i) => ({
+type ThemeName = "dark" | "light";
+
+const AUDIT_ROWS = Array.from({ length: 60 }, (_, i: number) => ({
   id: `row-${i + 1}`,
   seq: String(i + 1),
   event: i % 3 === 0 ? "settings.saved" : i % 3 === 1 ? "capability.eval" : "network.egress",
@@ -32,7 +41,7 @@ const AUDIT_ROWS = Array.from({ length: 60 }, (_, i) => ({
 }));
 
 export default function App() {
-  const [theme, setTheme] = createSignal("dark");
+  const [theme, setTheme] = createSignal<ThemeName>("dark");
   const [activeTab, setActiveTab] = createSignal("settings");
   const [endpoint, setEndpoint] = createSignal("https://api.example.com/v1/settings");
   const [telemetry, setTelemetry] = createSignal(true);
@@ -47,7 +56,7 @@ export default function App() {
   const [page, setPage] = createSignal(1);
   const [sortAsc, setSortAsc] = createSignal(true);
 
-  function syncInspector(nextState = {}) {
+  function syncInspector(nextState: Record<string, unknown> = {}) {
     globalThis.__cavettoInspectorPublish?.("settings", {
       theme: theme(),
       activeTab: activeTab(),
@@ -101,9 +110,9 @@ export default function App() {
     syncInspector();
   }
 
-  globalThis.__cavettoAppDrive = (cmd, arg) => {
-    if (cmd === "tab") setActiveTab(arg);
-    else if (cmd === "theme") setTheme(arg);
+  globalThis.__cavettoAppDrive = (cmd: string, arg?: unknown) => {
+    if (cmd === "tab") setActiveTab(String(arg));
+    else if (cmd === "theme") setTheme(arg === "light" ? "light" : "dark");
     else if (cmd === "endpoint") setEndpoint(String(arg));
     else if (cmd === "reset_fault") { setSaveState("idle"); setRetryCount(0); }
     solidFlush();
@@ -111,7 +120,7 @@ export default function App() {
   };
 
   syncInspector();
-  const t = createMemo(() => themes[theme()] || themes.dark);
+  const t = createMemo(() => themes[theme()] ?? themes.dark);
   const sortedRows = createMemo(() => (sortAsc() ? AUDIT_ROWS : [...AUDIT_ROWS].reverse()));
 
   return (
@@ -139,7 +148,7 @@ export default function App() {
             variant="outline"
             size="sm"
             onClick={() => {
-              const next = theme() === "dark" ? "light" : "dark";
+              const next: ThemeName = theme() === "dark" ? "light" : "dark";
               setTheme(next);
               syncInspector({ theme: next });
             }}
@@ -163,7 +172,7 @@ export default function App() {
       <Tabs
         id="main-tabs"
         value={activeTab()}
-        onValueChange={(v) => { setActiveTab(v); syncInspector({ activeTab: v }); }}
+        onValueChange={(v: string) => { setActiveTab(v); syncInspector({ activeTab: v }); }}
         items={[
           { value: "settings", label: "Settings & Retry" },
           { value: "data", label: "Data & Chart" },
@@ -180,7 +189,7 @@ export default function App() {
                   id="endpoint-input"
                   value={endpoint()}
                   placeholder="https://..."
-                  onInput={(v) => { setEndpoint(v); syncInspector({ endpoint: v }); }}
+                  onInput={(v: string) => { setEndpoint(v); syncInspector({ endpoint: v }); }}
                 />
               </Field>
               <row gap={12} align="center">
@@ -188,13 +197,13 @@ export default function App() {
                   id="telemetry-check"
                   label="Emit Structured Evidence"
                   checked={telemetry()}
-                  onCheckedChange={(v) => { setTelemetry(v); syncInspector({ telemetry: v }); }}
+                  onCheckedChange={(v: boolean) => { setTelemetry(v); syncInspector({ telemetry: v }); }}
                 />
                 <Switch
                   id="auto-retry-switch"
                   label="Auto Retry"
                   checked={autoRetry()}
-                  onCheckedChange={(v) => { setAutoRetry(v); syncInspector({ autoRetry: v }); }}
+                  onCheckedChange={(v: boolean) => { setAutoRetry(v); syncInspector({ autoRetry: v }); }}
                 />
               </row>
               <row gap={8} align="center">
@@ -205,7 +214,7 @@ export default function App() {
                     { value: "staging", label: "Staging" },
                     { value: "production", label: "Production" },
                   ]}
-                  onValueChange={(v) => { setSelectedEnv(v); syncInspector({ selectedEnv: v }); }}
+                  onValueChange={(v: string) => { setSelectedEnv(v); syncInspector({ selectedEnv: v }); }}
                 />
                 <Attachment
                   id="attach-file-btn"
@@ -236,7 +245,7 @@ export default function App() {
               <Calendar
                 id="schedule-calendar"
                 selectedDay={selectedDay()}
-                onSelectDay={(d) => { setSelectedDay(d); syncInspector({ selectedDay: d }); }}
+                onSelectDay={(d: number) => { setSelectedDay(d); syncInspector({ selectedDay: d }); }}
               />
             </Card>
           </column>

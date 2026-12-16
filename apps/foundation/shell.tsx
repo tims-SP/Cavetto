@@ -1,8 +1,15 @@
-import { start, Action } from "./app.jsx";
+import { start, Action } from "./app.tsx";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Show } from "solid-js";
 
-function Destination(props) {
+interface DestinationProps {
+  name: string;
+  selected: string;
+  request: (action: string, data?: Record<string, unknown>) => void;
+  children?: unknown;
+}
+
+function Destination(props: DestinationProps) {
   const active = () => props.selected === props.name;
   return (
     <column align="center" gap={4}>
@@ -15,7 +22,14 @@ function Destination(props) {
   );
 }
 
-start({rail: false, skin: "columns", selected: "reader"}, (state, request) => (
+interface ShellState {
+  rail: boolean;
+  skin: string;
+  selected: string;
+  status?: string;
+}
+
+start<ShellState>({ rail: false, skin: "columns", selected: "reader" }, (state, request) => (
   <column id="cavetto-shell" background="#F3F6F4" width="full" height="full" padding={12} gap={12}>
     <row align="center" justify="between" gap={12}>
       <label fontSize={23} color="#145E52" fontWeight="bold">Cavetto</label>
@@ -23,7 +37,7 @@ start({rail: false, skin: "columns", selected: "reader"}, (state, request) => (
         <Action id="skin-switch" onClick={() => request("switch_skin")}>
           {state().rail ? "Top tabs" : "Sidebar"}
         </Action>
-        <Action id="skin-deck" onClick={() => request("switch_skin", {skin: state().skin === "deck" ? "columns" : "deck"})}>
+        <Action id="skin-deck" onClick={() => request("switch_skin", { skin: state().skin === "deck" ? "columns" : "deck" })}>
           {state().skin === "deck" ? "Single pane" : "Split deck"}
         </Action>
       </row>

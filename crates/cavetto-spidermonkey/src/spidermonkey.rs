@@ -232,7 +232,7 @@ impl State {
 // The private pointer borrows State for Context's lifetime. Only its owner
 // thread calls these functions. Engine-internal interrupts must be allowed.
 #[cfg(not(target_os = "wasi"))]
-unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
+unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool { unsafe {
     let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
     if state.interrupt.requested.load(Ordering::Acquire) {
         #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
@@ -268,7 +268,7 @@ unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
         }
     }
     true
-}
+}}
 
 unsafe extern "C" fn track_rejection(
     _: *mut RawJSContext,
@@ -276,13 +276,13 @@ unsafe extern "C" fn track_rejection(
     _: js::HandleObject,
     status: js::PromiseRejectionHandlingState,
     data: *mut c_void,
-) {
+) { unsafe {
     let count = &(*data.cast::<State>()).unhandled;
     count.set(match status {
         js::PromiseRejectionHandlingState::Unhandled => count.get().saturating_add(1),
         js::PromiseRejectionHandlingState::Handled => count.get().saturating_sub(1),
     });
-}
+}}
 
 pub(crate) enum Input {
     Events(String),
@@ -811,7 +811,7 @@ fn exception(cx: &mut JSContext) -> String {
 }
 
 #[cfg(feature = "devtools")]
-unsafe extern "C" fn console_log(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+unsafe extern "C" fn console_log(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool { unsafe {
     callback(cx, argc, vp, |_, cx, args| {
         let level = string_arg(cx, args, 0)?;
         let message = string_arg(cx, args, 1)?;
@@ -819,9 +819,9 @@ unsafe extern "C" fn console_log(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
         args.rval().set(UndefinedValue());
         Ok(())
     })
-}
+}}
 
-unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool { unsafe {
     callback(cx, argc, vp, |state, cx, args| {
         let text = string_arg(cx, args, 0)?;
         let batch: Vec<serde_json::Value> =
@@ -834,10 +834,10 @@ unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> b
         args.rval().set(UndefinedValue());
         Ok(())
     })
-}
+}}
 
 #[cfg(not(target_os = "wasi"))]
-unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool { unsafe {
     callback(cx, argc, vp, |state, cx, args| {
         let id = string_arg(cx, args, 0)?;
         let action = string_arg(cx, args, 1)?;
@@ -861,7 +861,7 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
         }
         Ok(())
     })
-}
+}}
 
 fn string_arg(cx: &JSContext, args: &CallArgs, index: u32) -> Result<String, String> {
     let value = args.get(index).get();
@@ -877,7 +877,7 @@ unsafe fn callback(
     argc: u32,
     vp: *mut Value,
     f: impl FnOnce(&State, &mut JSContext, &CallArgs) -> Result<(), String>,
-) -> bool {
+) -> bool { unsafe {
     // JSAPI grants exclusive use of the context during a native callback.
     // No Rust unwind or borrowed JS value may cross the ABI.
     let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
@@ -893,7 +893,7 @@ unsafe fn callback(
     state.error.replace(Some(error));
     js::JS_ReportErrorASCII(cx, c"Cavetto host callback failed".as_ptr());
     false
-}
+}}
 
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 fn node_id(args: &CallArgs, index: u32) -> Option<u64> {
@@ -1337,7 +1337,7 @@ unsafe extern "C" fn debug_exchange_pause(
     cx: *mut RawJSContext,
     argc: u32,
     vp: *mut Value,
-) -> bool {
+) -> bool { unsafe {
     callback(cx, argc, vp, |state, cx, args| {
         let text = string_arg(cx, args, 0)?;
         let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -1354,10 +1354,10 @@ unsafe extern "C" fn debug_exchange_pause(
         }
         Ok(())
     })
-}
+}}
 
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
-unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool { unsafe {
     callback(cx, argc, vp, |state, cx, args| {
         let ok = mozjs::rust::ToBoolean(mozjs::rust::Handle::from_raw(args.get(0)));
         let payload = string_arg(cx, args, 1)?;
@@ -1375,14 +1375,14 @@ unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
         args.rval().set(UndefinedValue());
         Ok(())
     })
-}
+}}
 
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn debug_eval_with_permit(
     cx: *mut RawJSContext,
     argc: u32,
     vp: *mut Value,
-) -> bool {
+) -> bool { unsafe {
     struct EvalPermitGuard<'a>(&'a Cell<bool>);
     impl Drop for EvalPermitGuard<'_> {
         fn drop(&mut self) {
@@ -1418,4 +1418,4 @@ unsafe extern "C" fn debug_eval_with_permit(
         }
         Ok(())
     })
-}
+}}
