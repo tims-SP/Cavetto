@@ -48,12 +48,33 @@ cargo build --locked -p cavetto-dev-cli
 cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host --no-default-features --features spidermonkey
 ```
 
-实测的 [Servo 预编译归档](https://github.com/servo/mozjs/releases/tag/mozjs-sys-v153.9.0-0) SHA-256 如下。此处记录下载内容，尚未建立全平台发布校验链。
+[Servo 预编译归档](https://github.com/servo/mozjs/releases/tag/mozjs-sys-v153.9.0-0) 的六个 Cavetto 目标已固定到 [tools/mozjs_prebuilt_manifest.json](../tools/mozjs_prebuilt_manifest.json)，由 [tools/verify_mozjs_prebuilt.py](../tools/verify_mozjs_prebuilt.py) 校验。iOS 没有对应预编译归档，继续使用 iOS-only 源码构建（见 [tools/e2e/ios_spidermonkey.py](../tools/e2e/ios_spidermonkey.py)），清单同时固定源码 crate 的 SHA-256。
 
-| 文件 | SHA-256 |
-|---|---|
-| libmozjs-x86_64-unknown-linux-gnu.tar.gz | `a8b13b584ad1ad54fa105f8dd989a9324a9cafd70d2fdd713b0d05f370e89580` |
-| libmozjs-wasm32-wasip1.tar.gz | `54a9e57b4e7bcd19b9779d0e5904604a20a176c8280a22c12c3017e7fa4aac0a` |
+| Cavetto 目标 | 来源 | 资产 / 源码 crate | SHA-256 |
+|---|---|---|---|
+| linux-x86_64 | prebuilt | `libmozjs-x86_64-unknown-linux-gnu.tar.gz` | `a8b13b584ad1ad54fa105f8dd989a9324a9cafd70d2fdd713b0d05f370e89580` |
+| windows-x86_64 | prebuilt | `libmozjs-x86_64-pc-windows-msvc.tar.gz` | `3113bf5e0e8dd308e2df2af30a5ae9d1654c4f8ff77fdab05cf71c25e4003fa1` |
+| macos-aarch64 | prebuilt | `libmozjs-aarch64-apple-darwin.tar.gz` | `462a95acb9a78c19069ea68cae3f5fdec70e347ac80aa46dcd114195c61fc8b8` |
+| android-aarch64 | prebuilt | `libmozjs-aarch64-linux-android.tar.gz` | `1dda3c946e8917e0acb52359d8b47071cac3ce0e51d9ca0bb9e4d4132b4667f0` |
+| ios-aarch64 | source | `mozjs_sys-153.9.0-0.crate` | `19b4ff0a56583210227c1f036bea7101d4c0d11f3b1c18281ed5f0df8a90abde` |
+| web-wasm32 | prebuilt | `libmozjs-wasm32-wasip1.tar.gz` | `54a9e57b4e7bcd19b9779d0e5904604a20a176c8280a22c12c3017e7fa4aac0a` |
+
+本地或发布环境按以下方式复用同一条校验链（不展开归档、不改写源码 crate）：
+
+```sh
+# 仅校验清单结构和六个目标定义（离线）
+python3 tools/verify_mozjs_prebuilt.py
+
+# 对照 GitHub Release 资产摘要，确认上游没有替换归档
+GITHUB_TOKEN=<token> python3 tools/verify_mozjs_prebuilt.py --remote
+
+# 下载缺失的预编译归档并逐字节校验 SHA-256；iOS 源码 crate 缺失时可显式跳过
+python3 tools/verify_mozjs_prebuilt.py --fetch-dir .cavetto/mozjs --allow-source-missing \
+  --report target/reports/mozjs-prebuilt.json
+
+# 对已有归档目录离线复验
+python3 tools/verify_mozjs_prebuilt.py --verify-dir .cavetto/mozjs --allow-source-missing
+```
 
 ### 独立调试器验证
 

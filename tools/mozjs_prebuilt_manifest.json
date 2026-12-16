@@ -1,0 +1,40 @@
+{
+  "schema": "cavetto-mozjs-prebuilt/v1",
+  "crate": "mozjs_sys",
+  "version": "153.9.0-0",
+  "release_tag": "mozjs-sys-v153.9.0-0",
+  "release_url": "https://github.com/servo/mozjs/releases/tag/mozjs-sys-v153.9.0-0",
+  "download_base": "https://github.com/servo/mozjs/releases/download/mozjs-sys-v153.9.0-0/",
+  "targets": {
+    "linux-x86_64": {
+      "kind": "prebuilt",
+      "asset": "libmozjs-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "a8b13b584ad1ad54fa105f8dd989a9324a9cafd70d2fdd713b0d05f370e89580"
+    },
+    "windows-x86_64": {
+      "kind": "prebuilt",
+      "asset": "libmozjs-x86_64-pc-windows-msvc.tar.gz",
+      "sha256": "3113bf5e0e8dd308e2df2af30a5ae9d1654c4f8ff77fdab05cf71c25e4003fa1"
+    },
+    "macos-aarch64": {
+      "kind": "prebuilt",
+      "asset": "libmozjs-aarch64-apple-darwin.tar.gz",
+      "sha256": "462a95acb9a78c19069ea68cae3f5fdec70e347ac80aa46dcd114195c61fc8b8"
+    },
+    "android-aarch64": {
+      "kind": "prebuilt",
+      "asset": "libmozjs-aarch64-linux-android.tar.gz",
+      "sha256": "1dda3c946e8917e0acb52359d8b47071cac3ce0e51d9ca0bb9e4d4132b4667f0"
+    },
+    "ios-aarch64": {
+      "kind": "source",
+      "asset": "mozjs_sys-153.9.0-0.crate",
+      "sha256": "19b4ff0a56583210227c1f036bea7101d4c0d11f3b1c18281ed5f0df8a90abde"
+    },
+    "web-wasm32": {
+      "kind": "prebuilt",
+      "asset": "libmozjs-wasm32-wasip1.tar.gz",
+      "sha256": "54a9e57b4e7bcd19b9779d0e5904604a20a176c8280a22c12c3017e7fa4aac0a"
+    }
+  }
+}
