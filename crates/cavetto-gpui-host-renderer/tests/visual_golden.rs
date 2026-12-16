@@ -535,7 +535,7 @@ fn custom_paint_primitives_render_expected_pixels() -> anyhow::Result<()> {
     assert_px_near(&img, 40, 30, [255, 0, 0, 255], 3, "custom paint red rect");
     assert_px_near(&img, 150, 70, [0, 255, 0, 255], 3, "custom paint green line");
     assert_px_near(&img, 40, 100, [0, 0, 255, 255], 3, "custom paint blue filled path");
-    assert_px_near(&img, 100, 20, [16, 16, 16, 255], 3, "custom paint background");
+    assert_px_near(&img, 20, 60, [16, 16, 16, 255], 3, "custom paint background");
     assert_px_near(&img, 175, 85, [255, 0, 255, 255], 3, "custom paint evenodd outer ring");
     assert_px_near(&img, 200, 97, [16, 16, 16, 255], 3, "custom paint evenodd hole");
     Ok(())
