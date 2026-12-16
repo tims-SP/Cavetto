@@ -169,30 +169,7 @@
       ]
     }
   },
-  "known_violations": [
-    {
-      "id": "EX-001",
-      "from": "cavetto-desktop",
-      "kind": "external_normal",
-      "target": "gpui",
-      "invariant": "I1,I5",
-      "verdict": "violation",
-      "reason": "apps/desktop 直接使用 GPUI 编写原生视图，未通过 Scene/Host 契约解耦。",
-      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
-      "expires_on": "2027-06-30"
-    },
-    {
-      "id": "EX-002",
-      "from": "cavetto-desktop",
-      "kind": "external_normal",
-      "target": "gpui_platform",
-      "invariant": "I1,I5",
-      "verdict": "violation",
-      "reason": "apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。",
-      "tracking_issue": "https://github.com/tims-SP/Cavetto/issues/64",
-      "expires_on": "2027-06-30"
-    }
-  ],
+  "known_violations": [],
   "gpui_exception": {
     "id": "EX-GPUI-UPSTREAM",
     "scope": "仅限 L4-adapter 的 UI 后端适配器",

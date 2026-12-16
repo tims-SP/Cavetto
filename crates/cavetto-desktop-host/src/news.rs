@@ -303,7 +303,7 @@ fn parse(source: &str, bytes: &[u8]) -> Result<Channel, String> {
 
 fn fetch(lib: &Library, source: &str) -> Result<Channel, String> {
     let bytes = if source == SAMPLE {
-        include_bytes!("../../foundation/feed.xml").to_vec()
+        include_bytes!("../../../apps/foundation/feed.xml").to_vec()
     } else if source.starts_with("https://") {
         let url = url::Url::parse(source).map_err(err)?;
         let client = crate::remote::public_client(&url, Duration::from_secs(12))?;
@@ -1112,7 +1112,7 @@ mod tests {
         let l = Library::new(state.path().into(), lib.path().into()).unwrap();
         std::fs::write(
             lib.path().join("file.xml"),
-            include_bytes!("../../foundation/feed.xml"),
+            include_bytes!("../../../apps/foundation/feed.xml"),
         )
         .unwrap();
         let mut cache = Cache::default();

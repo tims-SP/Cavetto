@@ -17,7 +17,7 @@ The optional final argument selects `home`, `feeds`, `board`, `files`, `images`,
 
 ### Home, placements and navigation
 
-Choose [Home](../../../apps/desktop/HOME.md) to place recent files and RSS headlines. Duplicate, reorder, resize or hide a placement, preview the result and save the layout. An independently authorized count can be displayed above each provider panel. Revoking that count leaves the provider's panel usable. Each layout has its own settings. Switching layouts retires the old Home, while unrelated providers retain their state. Importing layout data grants no access to provider counts.
+Choose [Home](../../../crates/cavetto-desktop-host/HOME.md) to place recent files and RSS headlines. Duplicate, reorder, resize or hide a placement, preview the result and save the layout. An independently authorized count can be displayed above each provider panel. Revoking that count leaves the provider's panel usable. Each layout has its own settings. Switching layouts retires the old Home, while unrelated providers retain their state. Importing layout data grants no access to provider counts.
 
 | Shortcut | Action |
 |---|---|
@@ -38,11 +38,11 @@ If an installation or a receipt cannot be recovered, the host isolates that reco
 
 | Start in | Try this | Check the result |
 |---|---|---|
-| [Feed reader](../../../apps/desktop/FEEDS.md) | Enter a library path or public HTTPS URL, subscribe, select a story and choose **Save offline** and **Stage article**. | Reopen **Saved** without the source. The board keeps a text snapshot and a source-scoped article ID. |
-| [File manager](../../../apps/desktop/FILES.md) | Browse, preview, copy or move an item. Send a local file to the board. Connect an optional WebDAV collection. | A changed source invalidates the staged reference. Existing destinations survive a copy conflict. |
-| [Image library](../../../apps/desktop/LIBRARIES.md) | Group pictures, change the orientation, export a PNG and stage the original. | Check the new dimensions and unchanged original. |
-| [Books](../../../apps/desktop/LIBRARIES.md) | Find a passage, highlight it, add a note and stage an excerpt. | Return to the passage after a restart. The clipping retains the book revision, chapter and passage number. |
-| [Video player](../../../apps/desktop/VIDEO.md) | Play or queue a video with mpv. Select a subtitle locally or send one from a configured WebDAV collection. | Playback checkpoints survive a restart. WebDAV subtitle bytes go to the original playback session and expire on replacement. |
+| [Feed reader](../../../crates/cavetto-desktop-host/FEEDS.md) | Enter a library path or public HTTPS URL, subscribe, select a story and choose **Save offline** and **Stage article**. | Reopen **Saved** without the source. The board keeps a text snapshot and a source-scoped article ID. |
+| [File manager](../../../crates/cavetto-desktop-host/FILES.md) | Browse, preview, copy or move an item. Send a local file to the board. Connect an optional WebDAV collection. | A changed source invalidates the staged reference. Existing destinations survive a copy conflict. |
+| [Image library](../../../crates/cavetto-desktop-host/LIBRARIES.md) | Group pictures, change the orientation, export a PNG and stage the original. | Check the new dimensions and unchanged original. |
+| [Books](../../../crates/cavetto-desktop-host/LIBRARIES.md) | Find a passage, highlight it, add a note and stage an excerpt. | Return to the passage after a restart. The clipping retains the book revision, chapter and passage number. |
+| [Video player](../../../crates/cavetto-desktop-host/VIDEO.md) | Play or queue a video with mpv. Select a subtitle locally or send one from a configured WebDAV collection. | Playback checkpoints survive a restart. WebDAV subtitle bytes go to the original playback session and expire on replacement. |
 
 ### Staging board
 
@@ -60,7 +60,7 @@ On Linux, set `CAVETTO_DESKTOP_INSPECT=1` before launch to record structural cha
 
 ## Acceptance on Linux
 
-Install Xvfb, xdotool, ImageMagick and a Vulkan driver such as Mesa Lavapipe. The final test also requires mpv, FFmpeg and the [video test dependencies](../../../apps/desktop/VIDEO.md). Each script starts an isolated X server and uses temporary data. The WebDAV tests use a loopback server.
+Install Xvfb, xdotool, ImageMagick and a Vulkan driver such as Mesa Lavapipe. The final test also requires mpv, FFmpeg and the [video test dependencies](../../../crates/cavetto-desktop-host/VIDEO.md). Each script starts an isolated X server and uses temporary data. The WebDAV tests use a loopback server.
 
 ```sh
 cargo test --locked -p cavetto-core -p cavetto-capability-gateway -p cavetto-foundation -p cavetto-desktop

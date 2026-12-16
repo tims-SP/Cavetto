@@ -44,7 +44,7 @@ python3 tools/prepare_gpui_source.py --fetch --profile android
 cargo run --locked -p cavetto-desktop
 ```
 
-[Desktop](docs/product/features/FTR-ECO-002-desktop-workspace.md) starts with [Feed reader](apps/desktop/FEEDS.md) and can restore the last selected application. Use the sidebar or tabs to open Staging board, [File manager](apps/desktop/FILES.md), [Image library and Books](apps/desktop/LIBRARIES.md) or [Video player](apps/desktop/VIDEO.md). Choose [Home](apps/desktop/HOME.md) to edit a layout with RSS and recent-file panels. Select **Pin board** to keep collected items beside another application. Video playback requires mpv.
+[Desktop](docs/product/features/FTR-ECO-002-desktop-workspace.md) starts with [Feed reader](crates/cavetto-desktop-host/FEEDS.md) and can restore the last selected application. Use the sidebar or tabs to open Staging board, [File manager](crates/cavetto-desktop-host/FILES.md), [Image library and Books](crates/cavetto-desktop-host/LIBRARIES.md) or [Video player](crates/cavetto-desktop-host/VIDEO.md). Choose [Home](crates/cavetto-desktop-host/HOME.md) to edit a layout with RSS and recent-file panels. Select **Pin board** to keep collected items beside another application. Video playback requires mpv.
 
 The defaults are `.cavetto/desktop` for private state and `.cavetto/library` for user files. To choose another location and starting application, append `-- private-state library files` to the Cargo command. Select separate, trusted directories. File manager can modify and delete files under the library. Use a disposable library for an initial trial. To clear a broken layout preference, close the previous process and start with `-- private-state library --recover` using the same two directories.
 
