@@ -447,7 +447,7 @@
       "owner_domain": "DOM-UIK",
       "source_paths": [
         "packages/ui-kit/solid/index.jsx",
-        "apps/settings-solid/App.jsx",
+        "apps/settings-solid/App.tsx",
         "apps/settings-redux/App.jsx",
         "apps/uikit-showcase/App.jsx",
         "apps/uikit-showcase/main.jsx"
@@ -2091,7 +2091,7 @@
         "CTR-DEV-RUNTIME-DESIGN"
       ],
       "verified_by": [
-        "apps/settings-solid/App.jsx",
+        "apps/settings-solid/App.tsx",
         "crates/cavetto-dev-host/src/main.rs",
         "tools/e2e/run-xvfb-e2e.py"
       ],
