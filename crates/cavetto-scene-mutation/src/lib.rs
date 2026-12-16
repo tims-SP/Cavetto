@@ -1454,6 +1454,7 @@ mod tests {
                     ["attr", 2, "gradient", {"angle": 135, "colors": ["#272926", "#829D89"]}],
                     ["attr", 2, "boxShadow", {"color": "rgba(0,0,0,0.4)", "offsetY": 8, "blurRadius": 20}],
                     ["attr", 2, "textRenderingMode", "grayscale"],
+                    ["attr", 2, "cornerRadii", [12.0, 0.0, 8.0, 4.0]],
                     ["attr", 2, "focusable", true],
                     ["attr", 2, "tabIndex", 0],
                     ["attr", 2, "focusUp", "header-btn"],
@@ -1494,6 +1495,7 @@ mod tests {
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
         assert!(visual.gradient.is_some());
         assert_eq!(visual.box_shadow.as_ref().map(|v| v.len()), Some(1));
+        assert_eq!(visual.corner_radii, Some([12.0, 0.0, 8.0, 4.0]));
         assert_eq!(
             visual.text_rendering_mode,
             Some(contract::TextRenderingModeProp::Grayscale)
