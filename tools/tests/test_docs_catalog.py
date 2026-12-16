@@ -383,7 +383,7 @@ class TestDocsCatalog(unittest.TestCase):
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
             policy["layers"]["L6-prod-composition"]["allowed_internal_layers"].append("L5-devtools")
             policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
-            manifest = tmp_root / "crates" / "cavetto-foundation" / "Cargo.toml"
+            manifest = tmp_root / "crates" / "cavetto-foundation-host" / "Cargo.toml"
             self._insert_dep(manifest, 'cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }')
             with self.assertRaisesRegex(ValueError, r"production assembly closure violation: cavetto-foundation-host \(L6-prod-composition\) reaches L5 devtools cavetto-dev-runtime via cavetto-foundation-host -> cavetto-dev-runtime \[linux-x86_64\]"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)

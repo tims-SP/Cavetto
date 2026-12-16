@@ -5,7 +5,7 @@
 本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
 
 ## 职责
-- 统一 Foundation Host：经 `cavetto_core::Core` 编排多应用隔离、跨应用 Exchange、可替换 Shell/Skin 多根 Surface 呈现、包身份与导出任务；目录名 `cavetto-foundation` 与包名 `cavetto-foundation-host` 的错位已登记 Issue #70。
+- 统一 Foundation Host：经 `cavetto_core::Core` 编排多应用隔离、跨应用 Exchange、可替换 Shell/Skin 多根 Surface 呈现、包身份与导出任务；目录名与包名已统一为 `cavetto-foundation-host`。
 
 ## 非职责与边界
 - 不实现业务应用 UI（JSX 应用位于 apps/foundation 的 `@cavetto/app-foundation`）；不直接依赖 `gpui*`/`mozjs`。
