@@ -152,11 +152,11 @@ export function Slider(props: SliderProps) {
   const max = () => Number(props.max ?? 100);
   const val = createMemo(() => Math.max(min(), Math.min(max(), Number(props.value ?? 50))));
   const pct = createMemo(() => Math.max(0, Math.min(100, ((val() - min()) / Math.max(1, max() - min())) * 100)));
-  const step = props.step ?? 5;
+  const step = () => props.step ?? 5;
   const t = createMemo(() => resolveTheme(props.theme));
   return (
     <row id={props.id} role="slider" value={val()} gap={8} align="center">
-      <button id={props.id ? `${props.id}-dec` : undefined} onClick={() => props.onValueChange?.(Math.max(min(), val() - step))}>-</button>
+      <button id={props.id ? `${props.id}-dec` : undefined} onClick={() => props.onValueChange?.(Math.max(min(), val() - step()))}>-</button>
       <row width={120} height={14} align="center" position="relative">
         <panel width={120} height={6} radius={9999} background={t().secondary} overflow="hidden">
           <panel width={Math.max(4, Math.round(pct() * 1.2))} height={6} radius={9999} background={t().primary} />
@@ -174,7 +174,7 @@ export function Slider(props: SliderProps) {
         />
       </row>
       <label>{`${val()}`}</label>
-      <button id={props.id ? `${props.id}-inc` : undefined} onClick={() => props.onValueChange?.(Math.min(max(), val() + step))}>+</button>
+      <button id={props.id ? `${props.id}-inc` : undefined} onClick={() => props.onValueChange?.(Math.min(max(), val() + step()))}>+</button>
     </row>
   );
 }
