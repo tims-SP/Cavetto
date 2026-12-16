@@ -99,3 +99,12 @@
   - 不启用全部 `pedantic` / `restriction`，不把历史告警一次性清零作为前置条件。
 - 新增或修改代码不得引入新的编译警告；覆盖项目级 lint 时优先使用 `#[expect(lint, reason = "...")]`，不要用无理由的 `#[allow]`（生成代码/宏等无法使用 `#[expect]` 的场景除外），禁止无理由的长期 `#[allow(dead_code)]`。
 - 提交前按改动边界运行相关 `cargo test` / `cargo check`；跨平台或引擎边界改动按仓库现有验证流程补充对应目标检查。
+
+### 7.1 真实工具链验证基线（2026-12-16，Linux x86_64）
+
+在 Ubuntu 22.04 / x86_64 上安装 Rust 1.100.1（rustup minimal，含 `rustfmt`、`clippy`）、Linux/GPUI 系统依赖，并用 `python3 tools/prepare_gpui_source.py --fetch --profile android` 拉取固定 Zed commit `610ea4b8de1c6e887f03563f067278002f41256e` 及补丁后，执行了真实 Cargo 检查（均在 `arch/direction-derived-governance` 当前提交上）：
+
+- `cargo metadata --no-deps --format-version 1`：根 workspace 与 `crates/cavetto-spidermonkey/Cargo.toml` 独立 workspace 均 exit 0；完整 `cargo metadata --format-version 1` 成功解析（workspace members 23、本地包 45、解析图含依赖 879 个包）。该结果证明当前 Cargo 清单/feature 可解析；`tools/architecture_check.py` 的 G01 仍以清单解析+目标/feature 闭包近似为跨平台静态门禁，不以单次元数据解析替代六端编译证明。
+- `cargo check --workspace --all-targets`：exit 0（约 26 分钟）。仅有 warnings，无 error：`cavetto-spidermonkey` 因新启用 `unsafe_op_in_unsafe_fn` 报 25 条既有代码告警；3 个 manifest 报未使用依赖（`cavetto-bench-android` 的 `cavetto-bench-core`、`cavetto-dev-host-android` 的 `serde_json`、`cavetto-gpui-android-backend` 的 `gpui`），登记为后续收敛项，不在本 PR 批量改依赖。
+- `cargo clippy --workspace --all-targets`：exit 0（约 5 分钟），无 `error[`；默认 Clippy 告警约 214 行（以 `needless_borrow` 123 条为主，另有 `arc_with_non_send_sync`、`too_many_arguments` 等存量项）。按"存量逐步收敛、不做无差别全仓重写"保留，不将全仓告警清零作为本 PR 前置条件；新增/修改代码仍按上条不得引入新警告执行。
+- `cargo fmt --all -- --check`：exit 1，仓库存量存在 1239 个 hunk 未按 rustfmt 默认配置格式化（涉及 `apps/desktop/src/main.rs`、`cavetto-core`、`capability-gateway` 等既有文件）。本 PR 不执行全仓 `cargo fmt --all`（避免混入数万行无关重排）；后续如需启用格式门禁，应先合并一次独立纯格式化基线提交，并在 `.github/workflows` 中增加对应检查。
