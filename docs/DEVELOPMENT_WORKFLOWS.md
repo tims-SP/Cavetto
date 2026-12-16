@@ -1,5 +1,7 @@
 # Development workflows
 
+> **Status:** Current engineering navigation guide; feature/contract status comes from the catalog.
+
 This is a discovery map for engineering work, not a second feature catalog or a mandatory sequence. Use the current catalog, source and target capabilities to confirm support. External tools are welcome when useful; acceptance of a Cavetto feature still requires evidence from that feature.
 
 | Problem or opportunity | Useful capability and entry point |

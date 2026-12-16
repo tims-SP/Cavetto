@@ -1,5 +1,7 @@
 # 架构待清理项与收敛计划（EX 台账）
 
+> **Status:** 现行清理计划说明页；机器可读真源为 [architecture-policy.json](architecture-policy.json)，状态以生成块 §3.3 为准。
+
 > 本文件是 [ARCHITECTURE_MAP.zh-CN.md](ARCHITECTURE_MAP.zh-CN.md) §3.3 的人工说明页：机器可读真源是 [architecture-policy.json](architecture-policy.json) 的 `known_violations`，校验由 `python3 tools/docs_catalog.py --check` 执行。本文不新增治理平台、不复制源码签名或构建清单，只记录清理顺序、退出条件与到期约束。
 
 ## 1. 规则

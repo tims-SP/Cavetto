@@ -1,5 +1,7 @@
 # R07: macOS Multi-Second Render Latency Anomaly — Root Cause & Verification Report
 
+> **Status:** Historical root-cause and verification report snapshot; current behavior is owned by source and DOM-PLT.
+
 ## 1. Anomaly Description
 On macOS 15 GitHub Actions runners (`arm64` Apple Silicon and `x86_64` Rosetta 2), live Hermes -> GPUI benchmarks (`Run 46897915416`) exhibited intermittent **3.69 s – 52.66 s** render stalls despite median latencies of 8.2–12.1 ms:
 - `macos-arm64` Svelte: `sample_index=1` reached `t0_to_t2 = 4,881,705 µs` (`t1_to_t2_queue_us = 4,879,813 µs`, while `t0_to_t1_apply_us = 1,892 µs`, `t2_to_t3_body_us = 604 µs`).
