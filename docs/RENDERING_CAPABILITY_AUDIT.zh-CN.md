@@ -111,7 +111,7 @@ Cavetto's motion path is: Scene mutation/motion command → `MotionDomain` track
 
 The motion domain implements `TrackControlOp::{Pause, Resume, Cancel, Finish, Seek}` in `crates/cavetto-motion/src/domain.rs`; `Pause` advances the paused clock, `Resume` shifts `started_at_us` to avoid replay, `Cancel` marks the track cancelled, and `Finish` applies the terminal value. Host resync tests cover cancellation when a lagging mount drops a suffix (`motion_resync.rs::lagging_mount_cancels_once_without_replaying_dependent_suffix`).
 
-**Gap to close before claiming P0.6 complete:** deterministic Host-level tests for `start → pause → resume → finish` and `start → cancel` for a visible single-node property. Stored `MotionTrackDescriptor`s alone are not counted as implemented animation.
+**Deterministic Host coverage:** `crates/cavetto-gpui-host-renderer/tests/motion_resync.rs` now drives a visible single-node width tween through the Scene mutation/ingress path: `host_pause_resume_and_finish_tween_width_deterministically` verifies pause freezes the resolved width and resume continues from the paused value without replay; `host_cancel_removes_width_override_and_records_one_cancel` verifies cancel clears the Host override, stops frame demand and emits exactly one cancellation trace. Stored `MotionTrackDescriptor`s alone are not counted as implemented animation.
 
 ## 5. Summary: reuse vs Host mapping vs gaps
 
@@ -135,7 +135,7 @@ The motion domain implements `TrackControlOp::{Pause, Resume, Cancel, Finish, Se
 4. Public reusable offscreen `RenderTarget` handle and explicit capture/sampling contract: internal compositor pool exists; P1.1/P1.4 work.
 5. Path custom-paint options (caps, joins, miter, dash, fill rule, fill+stroke combination) are available in `PathBuilder` but not yet in the typed contract.
 6. Motion gaps listed in §4.1 (per-corner radii aggregation, `PathProgress`/`ClipRect` execution).
-7. Test gaps: dedicated pixel goldens for linear gradient, box shadow, text rendering mode, and all four custom paint commands; Host-level deterministic animation control tests.
+7. Test gaps: dedicated pixel goldens for linear gradient, box shadow, text rendering mode, and all four custom paint commands. Host-level deterministic animation pause/resume/finish/cancel tests are covered by `motion_resync.rs`.
 8. Backends not covered by the current matrix if a future platform adapter uses an unpatched GPUI renderer: `RendererCapabilities::zed_v1_30_2()` intentionally reports `supports_compositor_layers: false` and related blur/transform flags false, which must remain the fallback declaration.
 
 ## 6. Follow-up task mapping
@@ -143,7 +143,6 @@ The motion domain implements `TrackControlOp::{Pause, Resume, Cancel, Finish, Se
 | Follow-up | Owner priority |
 |---|---|
 | Add render pixel tests for linear gradient, shadows, custom paint commands, and root text rendering mode | P0 test closure |
-| Add deterministic Host animation start/pause/resume/cancel/finish tests | P0.6 closure |
 | Extend `PathOp`/`PaintCommand` stroke options only where pinned `PathBuilder` supports them | P0.4 bounded extension |
 | Define a typed public render-target/sampling contract over the existing compositor pool | P1.1 / P1.4 |
 | Define a bounded built-in material contract; do not add arbitrary user shader execution | P1.5 |
