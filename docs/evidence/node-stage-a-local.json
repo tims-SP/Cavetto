@@ -1,0 +1,148 @@
+{
+  "schema": "cavetto.node-evidence.v1",
+  "stage": "A",
+  "scope": "Stage A acceptance entry (module): cohort manifest, catalog/ledger checks, regression and optional Linux runtime evidence.",
+  "version": {
+    "commit": "c0bd875ef8e5f4e5a09838c9ab8daf1f9ffd2c18",
+    "tree": "030e08d0c3fa12f36a835e4c0dc04c1c093aa367",
+    "runtime_commit": "c0bd875ef8e5f4e5a09838c9ab8daf1f9ffd2c18"
+  },
+  "environment": {
+    "platform": "linux",
+    "arch": "x86_64",
+    "runner": "local",
+    "engine": "SpiderMonkey 153.9.0 (opt-in node-compat Core)",
+    "build": "local (module)"
+  },
+  "parameters": {
+    "level": "module",
+    "commands": [
+      {
+        "name": "cohort-manifest",
+        "argv": [
+          "internal",
+          "official-cohorts.json"
+        ]
+      },
+      {
+        "name": "docs-catalog",
+        "argv": [
+          "/opt/python3.12/bin/python3",
+          "tools/docs_catalog.py",
+          "--check"
+        ]
+      },
+      {
+        "name": "api-ledger-static",
+        "argv": [
+          "node",
+          "tools/node-compat/generate-api-ledger.cjs",
+          "--check"
+        ]
+      },
+      {
+        "name": "official-report",
+        "argv": [
+          "internal",
+          "validate-official-report"
+        ]
+      }
+    ],
+    "node_version": "v22.23.4",
+    "official_report": null
+  },
+  "results": {
+    "pass": 2,
+    "fail": 0,
+    "skip": 1,
+    "unverified": 1,
+    "suites": [
+      {
+        "name": "cohort-manifest",
+        "status": "PASS",
+        "exit_code": 0,
+        "duration_ms": 1,
+        "detail": "7 cohorts, 142 fixed samples",
+        "argv": [
+          "internal",
+          "official-cohorts.json"
+        ]
+      },
+      {
+        "name": "docs-catalog",
+        "status": "PASS",
+        "exit_code": 0,
+        "duration_ms": 4339,
+        "detail": "OK: validated 11 domains, 29 components, 43 contracts, 75 features, 34 architecture units, 4 Mermaid blocks, and markdown links.",
+        "argv": [
+          "/opt/python3.12/bin/python3",
+          "tools/docs_catalog.py",
+          "--check"
+        ]
+      },
+      {
+        "name": "api-ledger-static",
+        "status": "UNVERIFIED",
+        "exit_code": null,
+        "duration_ms": 0,
+        "detail": "generate-api-ledger.cjs --check requires pinned Node v24.24.0 (current: v22.23.4)",
+        "argv": [
+          "node",
+          "tools/node-compat/generate-api-ledger.cjs",
+          "--check"
+        ]
+      },
+      {
+        "name": "official-report",
+        "status": "SKIP",
+        "exit_code": null,
+        "duration_ms": 0,
+        "detail": "not supplied; pass --official-report after running official-baseline.cjs against the pinned Node source checkout",
+        "argv": [
+          "internal",
+          "validate-official-report"
+        ]
+      }
+    ]
+  },
+  "independent_reference": {
+    "kind": "official Node v24.24.0 test suite (separate reference verdicts per case)",
+    "verdict": "NOT_RUN",
+    "details": {
+      "note": "no official report supplied in this run"
+    }
+  },
+  "performance": {
+    "runs": [],
+    "median": {},
+    "note": "performance is measured by the stage-specific scripts (e.g. run-r81-perf.py)"
+  },
+  "peak_resources": {
+    "note": "captured by stage-specific runtime workloads; see referenced evidence"
+  },
+  "copy_accounting": {
+    "copied_reads": 0,
+    "copied_bytes": 0,
+    "note": "no runtime workload in static levels; runtime stages report cargo/JS atomic counters"
+  },
+  "authorization_revocation": {
+    "note": "not exercised by static levels; runtime stages record permission and revocation witnesses"
+  },
+  "gc_and_close": {
+    "after_gc": {},
+    "after_close": {},
+    "note": "populated by runtime workloads; see stage-specific evidence"
+  },
+  "ci": {
+    "run": null,
+    "url": null,
+    "jobs": [],
+    "artifacts": [],
+    "note": "local execution; attach CI run/job/artifact links when promoted"
+  },
+  "server_versions": {},
+  "notes": [
+    "SKIP/UNVERIFIED entries are never counted as PASS.",
+    "Official Node reference verdicts and Cavetto Core verdicts stay separate fields."
+  ]
+}
