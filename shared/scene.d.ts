@@ -7,6 +7,11 @@ export interface SceneNode {
   attrs: Record<string, unknown> | null;
   parent: SceneNode | null;
   children: SceneNode[];
+  _first: SceneNode | null;
+  _last: SceneNode | null;
+  _prev: SceneNode | null;
+  _next: SceneNode | null;
+  _virtual: boolean;
   [key: string]: unknown;
 }
 
