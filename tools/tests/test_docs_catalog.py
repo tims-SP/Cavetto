@@ -161,7 +161,7 @@ class TestDocsCatalog(unittest.TestCase):
         for p in (REPO_ROOT / "tools").glob("patch_zed_*.py"):
             dst = tmp_root / "tools" / p.name
             dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text("# stub\n", encoding="utf-8")
+            shutil.copy2(p, dst)
         for pat in ("crates/*/Cargo.toml", "apps/*/Cargo.toml", "packages/*/package.json"):
             for src in REPO_ROOT.glob(pat):
                 dst = tmp_root / src.relative_to(REPO_ROOT)
@@ -214,7 +214,7 @@ class TestDocsCatalog(unittest.TestCase):
                 if not line.startswith("gpui ") and not line.startswith("gpui_platform ")
             ]
             manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "stale known_exceptions"):
+            with self.assertRaisesRegex(ValueError, "stale known_violations"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_unlisted_zed_patch_script(self):
@@ -223,6 +223,15 @@ class TestDocsCatalog(unittest.TestCase):
             cat = self._copy_arch_fixture(tmp_root)
             (tmp_root / "tools" / "patch_zed_extra.py").write_text("# forbidden\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "patch script set is frozen"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_modified_zed_patch_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            script = tmp_root / "tools" / "patch_zed_compositor.py"
+            script.write_text(script.read_text(encoding="utf-8") + "\n# expanded patch\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "content changed"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_stale_architecture_map(self):

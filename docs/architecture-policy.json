@@ -7,43 +7,43 @@
       "id": "I1",
       "title": "应用与 Core 仅依赖自有契约",
       "summary": "应用和 Core 只能依赖 Host/Scene 契约、SDK 与 Capability，不得直接引入 JS 引擎（mozjs）或 UI 后端（gpui*）类型。",
-      "source": "AGENTS.md#project-direction"
+      "source": "AGENTS.md#项目方向"
     },
     {
       "id": "I2",
-      "title": "第三方引擎只走官方公开 API，补丁集冻结",
-      "summary": "严禁修改、二次开发或维护第三方引擎 Fork 与侵入式补丁；现有 Zed v1.30.2 准备补丁集冻结，不得擅自扩展。",
-      "source": "AGENTS.md#project-direction"
+      "title": "第三方引擎只走官方公开 API；GPUI 补丁集是唯一受控例外",
+      "summary": "除 GPUI UI 后端这一获批例外外，严禁修改、fork 或维护第三方引擎，禁止依赖私有 API 与引入侵入式补丁。GPUI 例外仅限 L4 UI 后端适配器，基于固定上游 Zed GPUI v1.30.2 的受控下游补丁集，扩展须经显式架构评审并具备退出条件。",
+      "source": "AGENTS.md#项目方向"
     },
     {
       "id": "I3",
       "title": "宿主能力与应用行为分离",
       "summary": "应用经 Capability Gateway 与动态权限获得平台能力；Core 负责协调与生命周期，不持有应用业务状态。",
-      "source": "AGENTS.md#project-direction"
+      "source": "AGENTS.md#项目方向"
     },
     {
       "id": "I4",
       "title": "单一 Dev Runtime 与开发/生产组装隔离",
       "summary": "全仓只有一套 Dev Runtime 观察真实宿主；L5 开发工具与开发权限不得进入生产或基准组装。",
-      "source": "AGENTS.md#project-direction"
+      "source": "AGENTS.md#项目方向"
     },
     {
       "id": "I5",
       "title": "每项能力只保留单一现行实现",
       "summary": "替换内部设计时清理过时路径与退役技术残留，只保留证据与存档，不维持双轨或推测性兼容。",
-      "source": "AGENTS.md#engineering-intent"
+      "source": "AGENTS.md#工程意图"
     },
     {
       "id": "I6",
       "title": "依赖单向且实现细节在组装入口接线",
       "summary": "依赖只能从上层指向下层；具体引擎、UI 后端和平台适配只在组装入口接线，底层不得反向依赖应用或开发工具。",
-      "source": "AGENTS.md#engineering-intent"
+      "source": "AGENTS.md#工程意图"
     },
     {
       "id": "I7",
       "title": "单一活架构总览与有效契约对齐",
       "summary": "只维护一份 ARCHITECTURE_MAP 作为全局入口，区分现行实现、已接受方向与研究提案，消除竞争叙事。",
-      "source": "AGENTS.md#engineering-intent"
+      "source": "AGENTS.md#工程意图"
     }
   ],
   "layers": {
@@ -198,7 +198,7 @@
       ]
     }
   },
-  "known_exceptions": [
+  "known_violations": [
     {
       "id": "EX-001",
       "from": "cavetto-desktop",
@@ -245,7 +245,11 @@
       "reason": "L4 渲染器 dev-dependencies 引入了 L5 开发运行时，应拆出至开发宿主或独立集成测试 crate。"
     }
   ],
-  "frozen_upstream_patches": {
+  "gpui_exception": {
+    "id": "EX-GPUI-UPSTREAM",
+    "scope": "仅限 L4-adapter 的 UI 后端适配器",
+    "upstream": "Zed GPUI v1.30.2",
+    "maintenance": "Cavetto 维护的固定下游补丁集",
     "manifest": "tools/upstream/gpui.toml",
     "manifest_sha256": "a2315697eace98063204a886e8dc8167f8acf99e03b2654fb4ad41c8b5af5464",
     "allowed_patch_scripts": [
@@ -254,6 +258,15 @@
       "tools/patch_zed_compositor.py",
       "tools/patch_zed_macos.py",
       "tools/patch_zed_segmenter.py"
-    ]
+    ],
+    "patch_script_sha256": {
+      "tools/patch_zed_android.py": "04c6fcfc259747aed514fcdda933802aeb04f09b74b932473e0638a6d75becbc",
+      "tools/patch_zed_apple_present.py": "9c1690d7f9bef8b131a54db56ccdf7ea93a5410e674b83f465b6466ea08d5fd1",
+      "tools/patch_zed_compositor.py": "10e901fbe76e29aad021615a9ca84a6ca5be35843429d6523949eba6ebc70132",
+      "tools/patch_zed_macos.py": "d13335c6e1f86092c8a9e00ddec26b17ef7bf0adac612b84c49f2a745c6db9ab",
+      "tools/patch_zed_segmenter.py": "b85b7b2c96c9f8fb53ede4238d320e8f81b52633b919df2792652daa9e448b55"
+    },
+    "review_rule": "任何补丁脚本内容或脚本集合的变更都必须同步更新本记录与哈希，并经显式架构评审；CI 阻止静默变更。",
+    "exit_criteria": "当上游公开能力或替代 UI 后端覆盖合成层、2D 变换与滤镜后，评估缩减或退出该例外。"
   }
 }

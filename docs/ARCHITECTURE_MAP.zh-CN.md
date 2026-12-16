@@ -11,7 +11,7 @@
 | 编号 | 不变式 | 方向出处（AGENTS.md） |
 |---|---|---|
 | **I1** | **应用与 Core 只依赖 Cavetto 自有契约**（Host/Scene 契约、SDK、Capability），不得直接引入 JS 引擎（`mozjs`）或 UI 后端（`gpui*`）类型。 | 当前技术栈是手段而非目标；实现假设限制在所属边界内 |
-| **I2** | **第三方引擎只走官方公开 API**。严禁 fork、私有 API 或新增侵入式补丁；现有 Zed v1.30.2 准备补丁集冻结。 | Graphics 与 UI backend evolution（规则 A13） |
+| **I2** | **第三方引擎只走官方公开 API**。除 GPUI UI 后端这一唯一获批例外外，严禁 fork、依赖私有 API 或新增侵入式补丁；GPUI 例外仅限 L4 UI 后端适配器，基于固定上游 Zed GPUI v1.30.2 与受控下游补丁集，扩展须经架构评审并具备退出条件。 | Graphics 与 UI backend evolution（规则 A13）；GPUI 例外见 `architecture-policy.json` 的 `gpui_exception` |
 | **I3** | **宿主能力与应用行为分离**。应用只能经 Capability Gateway 与动态权限获得平台能力；Core 负责协调，不持有业务状态。 | Application ecosystem：宿主能力与应用自有行为分开 |
 | **I4** | **全仓只有一套 Dev Runtime 观察真实宿主**。`L5` 开发工具与可信开发权限不得进入生产或基准组装。 | Agent-first；可信开发权限与普通生产权限不同 |
 | **I5** | **每项能力只保留单一现行实现**。过时路径（例如已退役的 Hermes）清理并归入证据/存档，不保留双轨或推测性兼容。 | Engineering intent：只保留一个正确现行实现 |
@@ -50,7 +50,7 @@ flowchart BT
 - **自底向上单向依赖**：`L1 → L1`、`L2 → L1..L2`、`L3 → L1..L3`、`L4 → L1..L3`（适配器彼此独立）、`L5 → L1..L3,L5`、`App → L1..L3`。
 - **生产与基准隔离（I4）**：`L6-prod-composition` 与 `L6-bench-composition` 禁止依赖 `L5-devtools`。
 - **第三方引擎隔离（I1）**：`L1`、`L2`、`L3`、`L5` 与 `App` 禁止直接依赖 `gpui*` 或 `mozjs`。
-- **例外必须显式登记**：任何历史遗留越界必须在 [architecture-policy.json](architecture-policy.json) 的 `known_exceptions` 中登记并在下节公开展示；新增未登记越界或未清理已修复的例外都会触发 CI 失败。
+- **待清理违规必须显式登记**：任何历史遗留越界必须在 [architecture-policy.json](architecture-policy.json) 的 `known_violations` 中登记并在下节公开展示；新增未登记越界或未清理已修复的登记都会触发 CI 失败。「例外」一词仅用于 §3.3 的 GPUI 上游补丁集。
 
 ---
 
@@ -72,7 +72,7 @@ flowchart BT
 | `L2-services` | [`crates/cavetto-capability-gateway`](../crates/cavetto-capability-gateway) | `cavetto-capability-gateway` | `DOM-CAP` | `CMP-CAPABILITY-GATEWAY` | `cavetto-evidence-store`, `cavetto-platform-core` | 合规 |
 | `L3-core` | [`crates/cavetto-core`](../crates/cavetto-core) | `cavetto-core` | `DOM-ECO` | `CMP-CAVETTO-CORE` | `cavetto-capability-gateway`, `cavetto-install`, `cavetto-scene-mutation` | 合规 |
 | `L4-adapter` | [`crates/cavetto-gpui-android-backend`](../crates/cavetto-gpui-android-backend) | `cavetto-gpui-android-backend` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | — | 合规 |
-| `L4-adapter` | [`crates/cavetto-gpui-host-renderer`](../crates/cavetto-gpui-host-renderer) | `cavetto-gpui-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-gpui-android-backend`, `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 例外: `EX-003`(deviation), `EX-005`(violation), `EX-004`(violation) |
+| `L4-adapter` | [`crates/cavetto-gpui-host-renderer`](../crates/cavetto-gpui-host-renderer) | `cavetto-gpui-host-renderer` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-gpui-android-backend`, `cavetto-motion`, `cavetto-platform-core`, `cavetto-scene-mutation` | 待清理: `EX-003`(deviation), `EX-005`(violation), `EX-004`(violation) |
 | `L4-adapter` | [`crates/cavetto-spidermonkey`](../crates/cavetto-spidermonkey) | `cavetto-spidermonkey` | `DOM-FRM` | `CMP-CAVETTO-SPIDERMONKEY` | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-evidence-store`, `cavetto-scene-mutation` | 合规 |
 | `L5-devtools` | [`crates/cavetto-dev-cli`](../crates/cavetto-dev-cli) | `cavetto-dev-cli` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-install` | 合规 |
 | `L5-devtools` | [`crates/cavetto-dev-mcp`](../crates/cavetto-dev-mcp) | `cavetto-dev-mcp` | `DOM-IFC` | `CMP-CLI-MCP-SDK` | `cavetto-dev-runtime` | 合规 |
@@ -88,10 +88,10 @@ flowchart BT
 | `L6-dev-composition` | [`crates/cavetto-dev-host-android`](../crates/cavetto-dev-host-android) | `cavetto-dev-host-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | `cavetto-dev-host`, `cavetto-gpui-host-renderer`, `cavetto-scene-mutation` | 合规 |
 | `L6-prod-composition` | [`crates/cavetto-foundation`](../crates/cavetto-foundation) | `cavetto-foundation-host` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | `cavetto-core`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
 | `L6-prod-composition` | [`crates/cavetto-gpui-web-host`](../crates/cavetto-gpui-web-host) | `cavetto-gpui-web-host` | `DOM-PLT` | `CMP-PLATFORM-WEB` | `cavetto-gpui-host-renderer`, `cavetto-motion`, `cavetto-scene-mutation` | 合规 |
-| `app` | [`apps/desktop`](../apps/desktop) | `cavetto-desktop` | `DOM-ECO` | `CMP-DESKTOP-WORKSPACE` | `cavetto-capability-gateway`, `cavetto-core` | 例外: `EX-001`(violation), `EX-002`(violation) |
+| `app` | [`apps/desktop`](../apps/desktop) | `cavetto-desktop` | `DOM-ECO` | `CMP-DESKTOP-WORKSPACE` | `cavetto-capability-gateway`, `cavetto-core` | 待清理: `EX-001`(violation), `EX-002`(violation) |
 | `app` | [`apps/foundation`](../apps/foundation) | `cavetto-foundation` | `DOM-ECO` | `CMP-FOUNDATION` | `cavetto-core` | 合规 |
 
-### 3.2 已登记的架构违规与偏离（自动生成）
+### 3.2 已登记的待清理违规（自动生成）
 
 | ID | 来源 | 依赖类型 | 目标 | 违反不变式 | 裁决 | 原因 |
 |---|---|---|---|---|---|---|
@@ -101,10 +101,14 @@ flowchart BT
 | `EX-004` | `cavetto-gpui-host-renderer` | `internal_dev` | `cavetto-foundation` | `I6` | `violation` | Reading desk 入口 examples/core_desktop.rs 留在 L4 渲染器内，导致 L4 dev-deps 反向依赖上层 app。 |
 | `EX-005` | `cavetto-gpui-host-renderer` | `internal_dev` | `cavetto-dev-runtime` | `I4,I6` | `violation` | L4 渲染器 dev-dependencies 引入了 L5 开发运行时，应拆出至开发宿主或独立集成测试 crate。 |
 
-### 3.3 冻结的上游 GPUI 补丁集（I2 / A13，自动生成）
+### 3.3 唯一获批的 GPUI 上游补丁例外（I2 / A13，自动生成）
 
-- 锁定清单：[`tools/upstream/gpui.toml`](../tools/upstream/gpui.toml) (`sha256:a2315697eace…`)
-- 允许的补丁脚本（不得新增或扩展）：[`patch_zed_android.py`](../tools/patch_zed_android.py)、[`patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py)、[`patch_zed_compositor.py`](../tools/patch_zed_compositor.py)、[`patch_zed_macos.py`](../tools/patch_zed_macos.py)、[`patch_zed_segmenter.py`](../tools/patch_zed_segmenter.py)
+- 例外 ID：`EX-GPUI-UPSTREAM`；范围：仅限 L4-adapter 的 UI 后端适配器
+- 上游基线：Zed GPUI v1.30.2；维护方式：Cavetto 维护的固定下游补丁集
+- 受控清单：[`tools/upstream/gpui.toml`](../tools/upstream/gpui.toml) (`sha256:a2315697eace…`)
+- 受控补丁脚本（内容哈希已锁定）：[`patch_zed_android.py`](../tools/patch_zed_android.py)、[`patch_zed_apple_present.py`](../tools/patch_zed_apple_present.py)、[`patch_zed_compositor.py`](../tools/patch_zed_compositor.py)、[`patch_zed_macos.py`](../tools/patch_zed_macos.py)、[`patch_zed_segmenter.py`](../tools/patch_zed_segmenter.py)
+- 评审规则：任何补丁脚本内容或脚本集合的变更都必须同步更新本记录与哈希，并经显式架构评审；CI 阻止静默变更。
+- 退出条件：当上游公开能力或替代 UI 后端覆盖合成层、2D 变换与滤镜后，评估缩减或退出该例外。
 
 <!-- END GENERATED: ARCH_MODEL -->
 
@@ -203,7 +207,7 @@ flowchart TB
 
 - **身份与生命周期（`cavetto-core`）**：将稳定应用身份（Application）、本地安装（Installation/Release）、执行代次（Generation）、挂载呈现（Presentation）与提供方任务（Task）解耦；切换 Shell/Skin 或重载时只废弃旧代次与挂载捕获，不连带破坏上游数据。
 - **三空间存储容器（`System` / `App Sandbox` / `Cavetto Home`）**：[storage.rs](../crates/cavetto-core/src/storage.rs) 隔离系统控制数据、按应用摘要隔离的私有沙箱与独立于应用安装周期的用户个人文件区；分级卸载（`RetainAppData` / `DeleteAppData` / `CleanupScope`）永不删除 `Cavetto Home`，宿主机目录同步（`storage.sync`）明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
-- **可替换 UI 后端边界（已接受长期方向）**：详见 [UI_BACKEND_ARCHITECTURE.md](UI_BACKEND_ARCHITECTURE.md)，遵循统一绘制语义、共享计算、原生渲染、后端自治与零第三方引擎 Fork 原则（I2 / A13）。
+- **可替换 UI 后端边界（已接受长期方向）**：详见 [UI_BACKEND_ARCHITECTURE.md](UI_BACKEND_ARCHITECTURE.md)，遵循统一绘制语义、共享计算、原生渲染、后端自治原则；第三方引擎只走官方公开 API，唯一获批例外是 §3.3 的 GPUI 下游补丁集。
 
 ---
 

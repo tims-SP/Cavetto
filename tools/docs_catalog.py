@@ -666,10 +666,10 @@ def validate_architecture_policy(repo_root: Path, catalog: dict) -> dict:
             "deps": {"normal": set(), "dev": set()},
         })
 
-    exceptions_raw = policy.get("known_exceptions", [])
+    exceptions_raw = policy.get("known_violations", [])
     exceptions_by_key: dict[tuple[str, str, str], dict] = {}
     for idx, ex in enumerate(exceptions_raw):
-        ctx = f"known_exceptions[{idx}]"
+        ctx = f"known_violations[{idx}]"
         _check_exact_keys(ex, {"id", "from", "kind", "target", "invariant", "verdict", "reason"}, ctx)
         key = (ex["from"], ex["kind"], ex["target"])
         if key in exceptions_by_key:
@@ -716,29 +716,46 @@ def validate_architecture_policy(repo_root: Path, catalog: dict) -> dict:
 
     stale_keys = sorted(set(exceptions_by_key.keys()) - used_exception_keys)
     if stale_keys:
-        raise ValueError(f"stale known_exceptions in {ARCH_POLICY_REL.as_posix()}: {stale_keys}")
+        raise ValueError(f"stale known_violations in {ARCH_POLICY_REL.as_posix()}: {stale_keys}")
 
-    frozen = policy.get("frozen_upstream_patches")
-    if not isinstance(frozen, dict):
-        raise ValueError("architecture policy must define 'frozen_upstream_patches'")
-    manifest_rel = _require_non_empty_str(frozen, "manifest", "frozen_upstream_patches")
+    exception = policy.get("gpui_exception")
+    if not isinstance(exception, dict):
+        raise ValueError("architecture policy must define 'gpui_exception'")
+    for field in ("id", "scope", "upstream", "maintenance", "review_rule", "exit_criteria"):
+        _require_non_empty_str(exception, field, "gpui_exception")
+    manifest_rel = _require_non_empty_str(exception, "manifest", "gpui_exception")
     manifest_file = repo_root / manifest_rel
     if not manifest_file.is_file():
-        raise ValueError(f"missing frozen upstream manifest: {manifest_rel}")
+        raise ValueError(f"missing GPUI upstream manifest: {manifest_rel}")
     actual_sha = hashlib.sha256(manifest_file.read_bytes()).hexdigest()
-    expected_sha = _require_non_empty_str(frozen, "manifest_sha256", "frozen_upstream_patches")
+    expected_sha = _require_non_empty_str(exception, "manifest_sha256", "gpui_exception")
     if actual_sha != expected_sha:
         raise ValueError(
-            f"frozen upstream manifest {manifest_rel} changed (sha256={actual_sha}, expected={expected_sha}); "
-            "per I2/A13, upstream GPUI patches must not be expanded without explicit architecture policy review"
+            f"GPUI upstream manifest {manifest_rel} changed (sha256={actual_sha}, expected={expected_sha}); "
+            "per I2/A13, update gpui_exception in architecture policy only through explicit architecture review"
         )
-    allowed_scripts = sorted(_require_str_list(frozen, "allowed_patch_scripts", "frozen_upstream_patches"))
+    allowed_scripts = sorted(_require_str_list(exception, "allowed_patch_scripts", "gpui_exception"))
     actual_scripts = sorted(p.relative_to(repo_root).as_posix() for p in (repo_root / "tools").glob("patch_zed_*.py"))
     if actual_scripts != allowed_scripts:
         raise ValueError(
-            f"tools/patch_zed_*.py mismatch (actual={actual_scripts}, policy={allowed_scripts}); "
-            "per I2/A13, patch script set is frozen"
+            f"GPUI patch script set is frozen (actual={actual_scripts}, policy={allowed_scripts}); "
+            "per I2/A13, update gpui_exception only through explicit architecture review"
         )
+    script_hashes = exception.get("patch_script_sha256")
+    if not isinstance(script_hashes, dict) or sorted(script_hashes) != allowed_scripts:
+        raise ValueError("gpui_exception.patch_script_sha256 must cover exactly allowed_patch_scripts")
+    for script in allowed_scripts:
+        expected_script_sha = _require_non_empty_str(script_hashes, script, "gpui_exception.patch_script_sha256")
+        script_path = repo_root / script
+        if not script_path.is_file():
+            raise ValueError(f"missing GPUI patch script: {script}")
+        actual_script_sha = hashlib.sha256(script_path.read_bytes()).hexdigest()
+        if actual_script_sha != expected_script_sha:
+            raise ValueError(
+                f"GPUI patch script {script} content changed (sha256={actual_script_sha}, "
+                f"expected={expected_script_sha}); update gpui_exception in {ARCH_POLICY_REL.as_posix()} "
+                "through explicit architecture review"
+            )
 
     return {
         "policy": policy,
@@ -768,7 +785,7 @@ def render_architecture_model_block(arch: dict) -> str:
         deps_str = ", ".join(f"`{d}`" for d in u.get("internal_normal_deps", [])) or "—"
         exs = unit_exceptions.get(u["name"], [])
         if exs:
-            status_str = "例外: " + ", ".join(f"`{e['id']}`({e['verdict']})" for e in exs)
+            status_str = "待清理: " + ", ".join(f"`{e['id']}`({e['verdict']})" for e in exs)
         else:
             status_str = "合规"
         lines.append(
@@ -777,23 +794,27 @@ def render_architecture_model_block(arch: dict) -> str:
 
     lines.extend([
         "",
-        "### 3.2 已登记的架构违规与偏离（自动生成）",
+        "### 3.2 已登记的待清理违规（自动生成）",
         "",
         "| ID | 来源 | 依赖类型 | 目标 | 违反不变式 | 裁决 | 原因 |",
         "|---|---|---|---|---|---|---|",
     ])
-    for ex in policy.get("known_exceptions", []):
+    for ex in policy.get("known_violations", []):
         lines.append(
             f"| `{ex['id']}` | `{ex['from']}` | `{ex['kind']}` | `{ex['target']}` | `{ex['invariant']}` | `{ex['verdict']}` | {ex['reason']} |"
         )
 
-    frozen = policy["frozen_upstream_patches"]
+    exception = policy["gpui_exception"]
     lines.extend([
         "",
-        "### 3.3 冻结的上游 GPUI 补丁集（I2 / A13，自动生成）",
+        "### 3.3 唯一获批的 GPUI 上游补丁例外（I2 / A13，自动生成）",
         "",
-        f"- 锁定清单：[`{frozen['manifest']}`](../{frozen['manifest']}) (`sha256:{frozen['manifest_sha256'][:12]}…`)",
-        "- 允许的补丁脚本（不得新增或扩展）：" + "、".join(f"[`{Path(s).name}`](../{s})" for s in frozen["allowed_patch_scripts"]),
+        f"- 例外 ID：`{exception['id']}`；范围：{exception['scope']}",
+        f"- 上游基线：{exception['upstream']}；维护方式：{exception['maintenance']}",
+        f"- 受控清单：[`{exception['manifest']}`](../{exception['manifest']}) (`sha256:{exception['manifest_sha256'][:12]}…`)",
+        "- 受控补丁脚本（内容哈希已锁定）：" + "、".join(f"[`{Path(s).name}`](../{s})" for s in exception["allowed_patch_scripts"]),
+        f"- 评审规则：{exception['review_rule']}",
+        f"- 退出条件：{exception['exit_criteria']}",
         "",
         ARCH_END_MARKER,
     ])
