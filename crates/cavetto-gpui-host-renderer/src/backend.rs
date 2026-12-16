@@ -1,5 +1,5 @@
 //! GPUI Backend Implementation of `cavetto_scene_mutation::ui_backend::UiBackendHost`.
-//! Encapsulates `RootHostView`, `gpui`, `gpui_platform`, `gpui_ios`, and `cavetto_gpui_android_backend`
+//! Encapsulates `RootHostView`, `gpui`, `gpui_platform`, and `gpui_ios`
 //! so Core and `cavetto-dev-host` stay free of any direct GPUI coupling.
 
 use crate::host_state::{FrameCaptureBackend, HostStateTable, NativeFrameCapture};
@@ -808,11 +808,6 @@ impl gpui::Render for RootHostView {
             .child(tree)
             .child(frame_sync_overlay)
     }
-}
-
-#[cfg(target_os = "android")]
-pub fn set_android_app(app: android_activity::AndroidApp) {
-    cavetto_gpui_android_backend::set_android_app(app);
 }
 
 /// Official Zed GPUI (`v1.30.2`) UI backend implementation across Desktop, iOS, and Android.
