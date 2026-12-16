@@ -12,7 +12,7 @@
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成
-- `src/`：核心运行时与协议实现（当前集中度较高，后续按职责拆分）；独立 `Cargo.toml`/测试参与回归。
+- `src/`：核心运行时与协议实现（当前集中度较高，后续按职责拆分）；`visual` 视觉对比原语从 L1 `cavetto-evidence-store` 再导出以保持公共 API。
 
 ## 测试与验证入口
 - `cargo test -p cavetto-dev-runtime`（需 Rust 工具链）。

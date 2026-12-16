@@ -1091,6 +1091,7 @@ name = "cavetto-evidence-store"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "image",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1152,7 +1153,7 @@ dependencies = [
  "async-channel",
  "base64 0.22.1",
  "cavetto-core",
- "cavetto-dev-runtime",
+ "cavetto-evidence-store",
  "cavetto-foundation",
  "cavetto-gpui-android-backend",
  "cavetto-motion",

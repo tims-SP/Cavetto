@@ -52,7 +52,7 @@ gpui_ios = { path = "../../.zed-source/crates/gpui_ios" }
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", features = ["test-support"] }
 gpui_wgpu = { path = "../../.zed-source/crates/gpui_wgpu", features = ["test-support"] }
-cavetto-dev-runtime = { path = "../cavetto-dev-runtime" }
+cavetto-evidence-store = { path = "../cavetto-evidence-store" }
 anyhow = "1"
 image = "0.25"
 
