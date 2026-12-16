@@ -20,7 +20,7 @@
 | EX-003 | deviation | `cavetto-gpui-host-renderer` → `cavetto-gpui-android-backend` | I6 | [#65](https://github.com/tims-SP/Cavetto/issues/65)（PR #69 已提交方案 B） | 移除 L4 渲染器对 Android 后端的依赖与 `set_android_app` 转发，改由 `cavetto-dev-host-android` 在 L6 直接接线。 |
 | EX-004 | violation | `cavetto-gpui-host-renderer`（dev）→ `cavetto-foundation` | I6 | [#66](https://github.com/tims-SP/Cavetto/issues/66) | 已完成（本分支待合并）：`examples/core_desktop.rs` 与 `tests/responsiveness.rs` 迁入 L6 开发宿主 `cavetto-dev-host`；L4 dev-deps 移除上层 app 依赖。L6 开发组装作为集成宿主显式允许 `app` 层依赖。 |
 | EX-005 | violation | `cavetto-gpui-host-renderer`（dev）→ `cavetto-dev-runtime` | I4, I6 | [#67](https://github.com/tims-SP/Cavetto/issues/67) | 已完成（本分支待合并）：视觉对比模块 `visual` 下移为 `cavetto-evidence-store::visual`，`cavetto-dev-runtime` 再导出保持 API；L4 `visual_golden` 测试改依赖 L1 `cavetto-evidence-store`，L4 dev-deps 不再依赖 L5。 |
-| EX-006 | violation | `@cavetto/app-settings-redux` → `@cavetto/devtools-redux` | I6 | [#68](https://github.com/tims-SP/Cavetto/issues/68) | 该 app 不再直接 import L5 开发工具：重新定位示例或把 Redux 适配器迁到非 L5 单元；生产应用不得依赖 devtools。 |
+| EX-006 | violation | `@cavetto/app-settings-redux` → `@cavetto/devtools-redux` | I6 | [#68](https://github.com/tims-SP/Cavetto/issues/68) | 已完成（本分支待合并）：`apps/settings-redux` 重新定位为 `L6-dev-composition` 开发/测试组装示例，不再冒充生产 app；生产应用仍不得依赖 devtools。 |
 
 > 状态以 policy JSON 与生成块 §3.3 为准；本表列出时点快照，若 PR 已合并某条而表未同步，以 policy 删除登记后的生成结果为准。
 

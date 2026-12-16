@@ -101,7 +101,7 @@ apps/foundation(Rust) · apps/desktop · JSX 应用`")
 | `DOM-SCN` Scene & Rendering | `CMP-MOTION-ENGINE` cavetto-motion Engine crate (M1) | `cavetto-motion` (L1-primitives) |
 | `DOM-INP` Input & Event | `CMP-EVENT-BRIDGE` Bidirectional GPUI-to-Hermes Event Bridge | —（文档/契约型 Component） |
 | `DOM-DEV` Development Runtime | `CMP-AGENT-RUNTIME` cavetto-dev-runtime Core Library | `cavetto-dev-runtime` (L5-devtools) |
-| `DOM-DEV` Development Runtime | `CMP-REDUX-DEVTOOLS-ADAPTER` Cavetto First-Party Redux Toolkit DevTools Adapter | `@cavetto/devtools-redux` (L5-devtools)、`@cavetto/app-settings-redux` (app) |
+| `DOM-DEV` Development Runtime | `CMP-REDUX-DEVTOOLS-ADAPTER` Cavetto First-Party Redux Toolkit DevTools Adapter | `@cavetto/devtools-redux` (L5-devtools)、`@cavetto/app-settings-redux` (L6-dev-composition) |
 | `DOM-DEV` Development Runtime | `CMP-APP-UPDATE-MANAGER` Cavetto Application Update Manager | —（文档/契约型 Component） |
 | `DOM-OBS` Observability & Evidence | `CMP-EVIDENCE-STORE` SQLite Persistent Evidence Store | `cavetto-evidence-store` (L1-primitives) |
 | `DOM-IFC` Developer Interface | `CMP-CLI-MCP-SDK` cavetto-dev CLI, MCP Server & Test SDK | `cavetto-dev-cli` (L5-devtools)、`cavetto-dev-mcp` (L5-devtools)、`cavetto-test-sdk` (L5-devtools)、`@cavetto/test-sdk` (L5-devtools) |
@@ -150,6 +150,7 @@ apps/foundation(Rust) · apps/desktop · JSX 应用`")
 | `L6-bench-composition` | Rust | [`crates/cavetto-bench-core`](../crates/cavetto-bench-core) | `cavetto-bench-core` | `DOM-PLT` | `CMP-PLATFORM-NATIVE` | `cavetto-gpui-host-renderer`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
 | `L6-bench-composition` | Rust | [`crates/cavetto-bench-runner`](../crates/cavetto-bench-runner) | `cavetto-bench-runner` | `DOM-PLT` | `CMP-PLATFORM-NATIVE` | `cavetto-bench-core` | 合规 |
 | `L6-bench-composition` | Rust | [`crates/cavetto-bench-web`](../crates/cavetto-bench-web) | `cavetto-bench-web` | `DOM-PLT` | `CMP-PLATFORM-WEB` | `cavetto-gpui-host-renderer`, `cavetto-scene-mutation` | 合规 |
+| `L6-dev-composition` | JS/TS | [`apps/settings-redux`](../apps/settings-redux) | `@cavetto/app-settings-redux` | `DOM-DEV` | `CMP-REDUX-DEVTOOLS-ADAPTER` | `@cavetto/devtools-redux`, `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
 | `L6-dev-composition` | Rust | [`crates/cavetto-dev-host`](../crates/cavetto-dev-host) | `cavetto-dev-host` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-capability-gateway`, `cavetto-dev-mcp`, `cavetto-dev-runtime`, `cavetto-evidence-store`, `cavetto-foundation-host`, `cavetto-gpui-host-renderer`, `cavetto-install`, `cavetto-motion`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
 | `L6-dev-composition` | Rust | [`crates/cavetto-dev-host-android`](../crates/cavetto-dev-host-android) | `cavetto-dev-host-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | `cavetto-dev-host`, `cavetto-gpui-host-renderer`, `cavetto-scene-mutation` | 合规 |
 | `L6-prod-composition` | Rust | [`crates/cavetto-foundation`](../crates/cavetto-foundation) | `cavetto-foundation-host` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | `cavetto-core`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
@@ -157,7 +158,6 @@ apps/foundation(Rust) · apps/desktop · JSX 应用`")
 | `app` | Rust | [`apps/desktop`](../apps/desktop) | `cavetto-desktop` | `DOM-ECO` | `CMP-DESKTOP-WORKSPACE` | `cavetto-capability-gateway`, `cavetto-core` | 待清理: `EX-001`(violation), `EX-002`(violation) |
 | `app` | Rust | [`apps/foundation`](../apps/foundation) | `cavetto-foundation` | `DOM-ECO` | `CMP-FOUNDATION` | `cavetto-core` | 合规 |
 | `app` | JS/TS | [`apps/foundation`](../apps/foundation) | `@cavetto/app-foundation` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
-| `app` | JS/TS | [`apps/settings-redux`](../apps/settings-redux) | `@cavetto/app-settings-redux` | `DOM-DEV` | `CMP-REDUX-DEVTOOLS-ADAPTER` | `@cavetto/devtools-redux`, `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 待清理: `EX-006`(violation) |
 | `app` | JS/TS | [`apps/settings-solid`](../apps/settings-solid) | `@cavetto/app-settings-solid` | `DOM-UIK` | `CMP-UIK-COMPONENTS` | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
 | `app` | JS/TS | [`apps/solid`](../apps/solid) | `@cavetto/app-solid` | `DOM-FRM` | `CMP-SOLID-ADAPTER` | `@cavetto/renderer-solid`, `@cavetto/shared-scene` | 合规 |
 | `app` | JS/TS | [`apps/uikit-showcase`](../apps/uikit-showcase) | `@cavetto/app-uikit-showcase` | `DOM-UIK` | `CMP-UIK-COMPONENTS` | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
@@ -169,7 +169,6 @@ apps/foundation(Rust) · apps/desktop · JSX 应用`")
 | `EX-001` | `cavetto-desktop` | `external_normal` | `gpui` | `I1,I5` | `violation` | [#64](https://github.com/tims-SP/Cavetto/issues/64) | 2027-06-30 | apps/desktop 直接使用 GPUI 编写原生视图，未通过 Scene/Host 契约解耦。 |
 | `EX-002` | `cavetto-desktop` | `external_normal` | `gpui_platform` | `I1,I5` | `violation` | [#64](https://github.com/tims-SP/Cavetto/issues/64) | 2027-06-30 | apps/desktop 直接依赖 gpui_platform，应迁往 Host 契约与组装根。 |
 | `EX-003` | `cavetto-gpui-host-renderer` | `internal_normal` | `cavetto-gpui-android-backend` | `I6` | `deviation` | [#65](https://github.com/tims-SP/Cavetto/issues/65) | 2027-06-30 | Android 平台后端应在 L6 组装入口接线，而非写死在共享 L4 渲染器中。 |
-| `EX-006` | `@cavetto/app-settings-redux` | `internal_normal` | `@cavetto/devtools-redux` | `I6` | `violation` | [#68](https://github.com/tims-SP/Cavetto/issues/68) | 2027-06-30 | apps/settings-redux（app）直接 import packages/cavetto-devtools-redux（L5-devtools）；生产应用不得依赖开发工具，需重新定位该示例或迁出 L5 适配器。 |
 
 ### 3.4 唯一获批的 GPUI 上游补丁例外（I2 / A13，自动生成）
 
