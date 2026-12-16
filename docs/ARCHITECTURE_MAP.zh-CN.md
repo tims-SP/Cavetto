@@ -289,7 +289,7 @@ gpui_web`")
 
 ### 4.4 平台能力与权限网关
 
-`capability.invoke` 与 `capability.network.request` 均经 [Capability Gateway](../crates/cavetto-capability-gateway/src/lib.rs) 核验主体的动态权限、资源范围、代次与平台可用性（OS 许可不自动授予应用权限；网络请求逐跳检查目标）；[AppGateway](../crates/cavetto-capability-gateway/src/app_gateway.rs) 为各安装维护独立授权与撤销边界。详细契约见 [PLATFORM_NATIVE_API_DESIGN.md](PLATFORM_NATIVE_API_DESIGN.md) 与 [NETWORK_GATEWAY_DESIGN.md](NETWORK_GATEWAY_DESIGN.md)。
+`capability.invoke` 与 `capability.network.request` 均经 [Capability Gateway](../crates/cavetto-capability-gateway/src/lib.rs) 核验主体的动态权限、资源范围、代次与平台可用性（OS 许可不自动授予应用权限；网络请求逐跳检查目标）；[AppGateway](../crates/cavetto-capability-gateway/src/app_gateway.rs) 为各安装维护独立授权与撤销边界。**普通 App 与基础 App（内置 Shell/Skin、文件、阅读器、看板等）权限模型完全平权**——基础 App 不享有特殊的 Core 私有权限或免授权通道，仅在当前产品与生态设计中承担更多默认工作流与可复用职责。详细契约见 [PLATFORM_NATIVE_API_DESIGN.md](PLATFORM_NATIVE_API_DESIGN.md) 与 [NETWORK_GATEWAY_DESIGN.md](NETWORK_GATEWAY_DESIGN.md)。
 
 ### 4.5 多应用协调、交互与三空间存储
 
