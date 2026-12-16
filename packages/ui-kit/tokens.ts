@@ -72,14 +72,36 @@ export type ButtonVariant = "default" | "secondary" | "destructive" | "outline" 
 export type ButtonSize = "sm" | "md" | "lg";
 
 export interface ButtonRecipeInput {
-  variant?: ButtonVariant;
-  size?: ButtonSize;
-  theme?: ThemeName;
+  variant?: ButtonVariant | undefined;
+  size?: ButtonSize | undefined;
+  theme?: string | undefined;
 }
 
-export function resolveButtonRecipe({ variant = "default", size = "md", theme = "dark" }: ButtonRecipeInput = {}) {
-  const t = themes[theme] || themes.dark;
-  const variantStyles = {
+export interface ButtonStateRecipe {
+  background?: string;
+  opacity?: number;
+}
+
+export interface ButtonRecipe {
+  variant: ButtonVariant;
+  size: ButtonSize;
+  background: string;
+  color: string;
+  borderColor?: string;
+  borderWidth?: number;
+  padding: number;
+  fontSize: number;
+  radius: number;
+  stateRecipes: Record<string, ButtonStateRecipe>;
+}
+
+export function resolveTheme(theme?: string) {
+  return theme === "light" ? themes.light : themes.dark;
+}
+
+export function resolveButtonRecipe({ variant = "default", size = "md", theme = "dark" }: ButtonRecipeInput = {}): ButtonRecipe {
+  const t = resolveTheme(theme);
+  const variantStyles: Record<ButtonVariant, Omit<ButtonRecipe, "variant" | "size" | "padding" | "fontSize" | "radius">> = {
     default: {
       background: t.primary,
       color: t.primaryForeground,
@@ -123,7 +145,7 @@ export function resolveButtonRecipe({ variant = "default", size = "md", theme = 
       },
     },
   };
-  const sizeStyles = {
+  const sizeStyles: Record<ButtonSize, { padding: number; fontSize: number; radius: number }> = {
     sm: { padding: 6, fontSize: scales.fontSize.xs, radius: scales.radius.sm },
     md: { padding: 10, fontSize: scales.fontSize.sm, radius: scales.radius.md },
     lg: { padding: 14, fontSize: scales.fontSize.base, radius: scales.radius.lg },
@@ -136,8 +158,8 @@ export function resolveButtonRecipe({ variant = "default", size = "md", theme = 
   };
 }
 
-export function resolveCardRecipe(theme: ThemeName = "dark") {
-  const t = themes[theme] || themes.dark;
+export function resolveCardRecipe(theme: string = "dark") {
+  const t = resolveTheme(theme);
   return {
     background: t.card,
     color: t.cardForeground,
