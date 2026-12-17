@@ -64,6 +64,22 @@ class TestDocsCatalog(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "existing component"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)
 
+    def test_rejects_retired_engine_name_on_existing_component(self):
+        cat = self._load_repo_catalog()
+        for cmp_obj in cat["components"]:
+            if cmp_obj["id"] == "CMP-PLATFORM-WEB":
+                cmp_obj["name"] = "Web/WASM Hermes & gpui_web Runner"
+        with self.assertRaisesRegex(ValueError, "retired engine"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_retired_engine_artifact_in_existing_summary(self):
+        cat = self._load_repo_catalog()
+        for cmp_obj in cat["components"]:
+            if cmp_obj["id"] == "CMP-PLATFORM-WEB":
+                cmp_obj["summary"] = "Cavetto Web Preview: dedicated HBC v99 worker."
+        with self.assertRaisesRegex(ValueError, "retired engine"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
     def test_rejects_verified_without_evidence(self):
         cat = self._load_repo_catalog()
         verified_ftr = next(f for f in cat["features"] if f["status"]["verification"] == "verified")
