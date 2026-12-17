@@ -42,10 +42,10 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **视觉黄金基准复验**：`cavetto-gpui-host-renderer --test visual_golden` 的 `golden_button_dialog_and_negative_defects` 在软件 Vulkan 下存在像素差异记录，需在参考 CI 渲染环境独立复验。
 
 ### 4.3 TypeScript / SolidJS 工程与规范尾项（见 `TYPESCRIPT_STYLE.md` 及 `docs/references/{typescript,solid}/`）
-- **清理 PR #63 及衍生代码中残留的 `any`**：替换 `packages/cavetto-test-sdk/src/index.ts`（`RuntimeResponse<T = any>`、`diagnostics?: any[]`、`catch (err: any)`）以及 `tests/ts/run-redux-property-tests.ts`、`tests/ts/run-contract-and-parity.ts`、`tests/ts/run-runtime-suite.ts` 中的 `any` / `as any` 为具体类型或 `unknown` + 边界收窄（若测试 mock 确需 `any`，须写明理由）。
-- **JSX 类型所有权收口与消除全局污染**：目前 5 个应用的 `apps/*/jsx.d.ts` 使用全局 `declare global { namespace JSX { type Element = any; } }`；需按 `TYPESCRIPT_STYLE.md` §7 收敛为 `renderers/solid` 提供 `jsx-runtime`/`jsx-dev-runtime` 类型并通过 `jsxImportSource` 引用，消除全局命名空间污染及 `Element = any`（对照 VS Code 与 Google TS 规范）。
+- **清理 PR #63 及衍生代码中残留的 `any`**：已完成（审计批次 P04/P05）：`packages/cavetto-test-sdk/src/index.ts` 的 `RuntimeResponse<T = unknown>`、`diagnostics?: unknown[]`、`catch (err: unknown)`，以及 `tests/ts/` 各测试的 `any` / `as any` 已改为具体结构类型或 `unknown` + 边界收窄；跟踪源码不再含显式 `any`。
+- **JSX 类型所有权收口与消除全局污染**：已完成（审计批次 P06）：删除 5 个应用的 `apps/*/jsx.d.ts`，由 `renderers/jsx-runtime.d.ts` / `renderers/jsx-dev-runtime.d.ts` 提供渲染器自有 `JSX` 命名空间（`Element` 取 `solid-js` 渲染器中立类型），`tsconfig.json` 通过 `jsxImportSource: "@cavetto/renderer-solid"` 统一引用，不再声明全局 `JSX` 或 `Element = any`。
 - **公共导出补齐 TSDoc**：为 `packages/cavetto-test-sdk/src/index.ts`、`apps/settings-redux/store.d.ts` 及 `packages/` 对外接口补齐摘要、`@param`、`@returns`、`@throws` 等 TSDoc 标签（对照 `tsdoc.zip` 与 Google TS Guide）。
-- **单行 `export *` 垫片、Solid `props` 细节与基准入口**：逐步收拢 `packages/ui-kit` 的 10 个单行 `.js`/`.jsx` 再导出垫片、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 以及 `benchmarks/apps/solid/main.jsx`；清理剩余在组件体顶层读取 `props` 的遗留处（如 `packages/ui-kit/solid/motion.tsx` `MotionGroup` 的 `props.groupId || props.id`）；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查并按需评估。
+- **单行 `export *` 垫片、Solid `props` 细节与基准入口**：`export *` 垫片已显式化（审计批次 P05：`packages/ui-kit` 10 个单行入口、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 均改为具名再导出）；剩余清理组件体顶层读取 `props` 的遗留处（如 `packages/ui-kit/solid/motion.tsx` `MotionGroup` 的 `props.groupId || props.id`）；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查并按需评估。
 
 ### 4.4 目标架构与主线未完结任务（Issue #57–#61）
 - **文档与归属历史项**：`crates/*/README.md` 32 个单元就近说明与顶层文档状态头已随 #70（PR #91）补齐；已退役 Hermes 文档保留历史对照口径，不作为现行架构依据。

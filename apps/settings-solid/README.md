@@ -12,7 +12,7 @@
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成
-- `App.tsx`：设置界面（TSX，第 2 批迁移）；`main.tsx`：应用入口；`jsx.d.ts`：universal 宿主元素最小 JSX 类型声明。
+- `App.tsx`：设置界面（TSX，第 2 批迁移）；`main.tsx`：应用入口。
 
 ## 测试与验证入口
 - `npm run typecheck` / `npm run test:ts`（仓库根）。
