@@ -335,6 +335,11 @@ def verify(args, env, root, browser=None, *, driver=None):
         key = "last-save.json"
         if not browser:
             path = storage / key
+            if not path.exists():
+                sandboxes = storage.parents[1] / "sandboxes"
+                matches = sorted(sandboxes.rglob(key))
+                assert len(matches) == 1, (key, matches)
+                path = matches[0]
             record = json.loads(path.read_text())
             assert record["result"] == saved
             record["result"] = None

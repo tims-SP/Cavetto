@@ -275,19 +275,17 @@ struct LastSave {
     result: Option<Receipt>,
 }
 
-fn write_last_save(root: &Path, entry: &LastSave) -> Result<(), String> {
+fn write_last_save(state_dir: &Path, entry: &LastSave) -> Result<(), String> {
     let bytes = serde_json::to_vec(entry).map_err(|e| e.to_string())?;
-    let path = root.join("last-save.json");
-    let tmp = root.join(format!(".last-save-{}.tmp", std::process::id()));
-    fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e.to_string()
-    })
+    storage::write_private(&state_dir.join("last-save.json"), &bytes).map_err(|e| e.to_string())
 }
 
-fn remove_last_save(root: &Path) {
-    let _ = fs::remove_file(root.join("last-save.json"));
+fn remove_last_save(state_dir: &Path) -> Result<(), String> {
+    match fs::remove_file(state_dir.join("last-save.json")) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 pub struct Workspace {
@@ -320,18 +318,20 @@ fn read_private<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result
 }
 
 fn reconcile_startup_receipt(
-    root: &Path,
+    home_root: &Path,
+    files_state_dir: &Path,
     core: &mut Core,
     files_sub: &Subject,
 ) -> Result<(Option<Receipt>, String), String> {
     let mut receipt = None;
     let mut status = "Ready".to_string();
-    let last_save: Option<LastSave> = read_private(&root.join("last-save.json"))?;
+    let last_save: Option<LastSave> =
+        read_private(&files_state_dir.join("last-save.json"))?;
     if let Some(last) = last_save {
         if let Some(saved_receipt) = last.result {
             receipt = Some(saved_receipt);
         } else {
-            let target = root.join(&last.file);
+            let target = home_root.join(&last.file);
             let matched = fs::read(&target)
                 .ok()
                 .filter(|bytes| sha256_hex(bytes) == last.sha256);
@@ -516,7 +516,6 @@ impl Workspace {
     ) -> Result<Self, String> {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         fs::create_dir_all(&system_root).map_err(|e| e.to_string())?;
-        let board: Vec<String> = read_private(&root.join("board.json"))?;
         let mut core = if root != system_root {
             let sandbox_root = system_root.parent().unwrap_or(&system_root).join("sandboxes");
             let spaces = StorageSpaces::from_roots(system_root.clone(), sandbox_root, root.clone())?;
@@ -555,8 +554,15 @@ impl Workspace {
                 &shell_bundles,
                 &mut articles,
             )?;
-            let (receipt, status) =
-                reconcile_startup_receipt(&root, &mut core, &subjects[FILES])?;
+            let board: Vec<String> =
+                read_private(&core.data_dir(&subjects[BOARD])?.join("board.json"))?;
+            let files_state_dir = core.data_dir(&subjects[FILES])?;
+            let (receipt, status) = reconcile_startup_receipt(
+                &root,
+                &files_state_dir,
+                &mut core,
+                &subjects[FILES],
+            )?;
 
             let mut app = Self {
                 core,
@@ -658,9 +664,16 @@ impl Workspace {
             &shell_bundles,
             &mut articles,
         )?;
-        let board: Vec<String> = read_private(&self.root.join("board.json"))?;
-        let (receipt, status) =
-            reconcile_startup_receipt(&self.root, &mut self.core, &subjects[FILES])?;
+        let board: Vec<String> = read_private(
+            &self.core.data_dir(&subjects[BOARD])?.join("board.json"),
+        )?;
+        let files_state_dir = self.core.data_dir(&subjects[FILES])?;
+        let (receipt, status) = reconcile_startup_receipt(
+            &self.root,
+            &files_state_dir,
+            &mut self.core,
+            &subjects[FILES],
+        )?;
 
         self.targets = cand_targets;
         self.subjects = subjects;
@@ -803,12 +816,7 @@ impl Workspace {
     }
 
     pub fn storage_usage(&self) -> Result<Value, String> {
-        let mut report = self.core.storage_usage()?;
-        report.cavetto_home.entries.retain(|entry| {
-            entry.relative_path != "board.json" && entry.relative_path != "last-save.json"
-        });
-        report.cavetto_home.file_count = report.cavetto_home.entries.len() as u64;
-        report.cavetto_home.total_bytes = report.cavetto_home.entries.iter().map(|e| e.bytes).sum();
+        let report = self.core.storage_usage()?;
         serde_json::to_value(report).map_err(|e| e.to_string())
     }
 
@@ -964,7 +972,8 @@ impl Workspace {
 
     fn change_board(&mut self, next: Vec<String>) -> Result<(), String> {
         let data = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
-        storage::write_private(&self.root.join("board.json"), &data).map_err(|e| e.to_string())?;
+        let state_dir = self.core.data_dir(&self.subjects[BOARD])?;
+        storage::write_private(&state_dir.join("board.json"), &data).map_err(|e| e.to_string())?;
         self.board = next;
         Ok(())
     }
@@ -1226,8 +1235,9 @@ impl Workspace {
                         return Ok(());
                     }
                 };
+                let files_state_dir = self.core.data_dir(&self.subjects[FILES])?;
                 write_last_save(
-                    &self.root,
+                    &files_state_dir,
                     &LastSave {
                         file: rel_file.clone(),
                         sha256: expected_sha,
@@ -1284,22 +1294,24 @@ impl Workspace {
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));
         let receipt = receipt_from_status(&rel_file, &snap.status).unwrap_or(Receipt::Unknown);
+        let files_state_dir = self.core.data_dir(&self.subjects[FILES])?;
         match &receipt {
-            Receipt::Cancelled => remove_last_save(&self.root),
+            Receipt::Cancelled => remove_last_save(&files_state_dir)?,
             Receipt::Saved { file, sha256, .. } => {
-                let _ = write_last_save(
-                    &self.root,
+                write_last_save(
+                    &files_state_dir,
                     &LastSave {
                         file: file.clone(),
                         sha256: sha256.clone(),
                         result: Some(receipt.clone()),
                     },
-                );
+                )?;
             }
             Receipt::Conflict { .. } | Receipt::Unknown | Receipt::Failed { .. } | Receipt::Recovered { .. } => {
-                if let Ok(Some(mut existing)) = read_private::<Option<LastSave>>(&self.root.join("last-save.json")) {
+                let state_file = files_state_dir.join("last-save.json");
+                if let Some(mut existing) = read_private::<Option<LastSave>>(&state_file)? {
                     existing.result = Some(receipt.clone());
-                    let _ = write_last_save(&self.root, &existing);
+                    write_last_save(&files_state_dir, &existing)?;
                 }
             }
         }

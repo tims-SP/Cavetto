@@ -125,6 +125,12 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     );
     assert_eq!(app.picker.as_ref().map(|p| p.article), Some(0));
     assert_eq!(app.board.as_slice(), std::slice::from_ref(&article));
+    assert!(!root.join("board.json").exists());
+    assert!(app
+        .core
+        .data_dir(&app.subjects[BOARD])?
+        .join("board.json")
+        .is_file());
     send(&mut app, &mut core, SHELL, json!({"action":"reader"}))?;
     send(&mut app, &mut core, SHELL, json!({"action":"files"}))?;
     assert_eq!(
@@ -190,6 +196,11 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         assert!(matches!(app.receipt, Some(Receipt::Cancelled)));
         assert!(storage::files(&root).unwrap().is_empty());
         assert!(!root.join("last-save.json").exists());
+        assert!(!app
+            .core
+            .data_dir(&app.subjects[FILES])?
+            .join("last-save.json")
+            .exists());
         previous = Some(id);
     }
     send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
