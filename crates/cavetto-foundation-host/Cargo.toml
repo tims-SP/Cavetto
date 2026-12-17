@@ -12,11 +12,11 @@ role = "多应用隔离、跨应用 Exchange 与可替换 Shell/Skin 组装宿�
 
 [dependencies]
 cavetto-core = { path = "../cavetto-core" }
+cavetto-host-feeds = { path = "../cavetto-host-feeds" }
 cavetto-spidermonkey = { path = "../cavetto-spidermonkey" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-roxmltree = "0.21"
 sha2 = "0.10"
 tempfile = "3"
 

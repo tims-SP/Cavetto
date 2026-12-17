@@ -52,19 +52,39 @@ pub fn digest(bytes: &[u8]) -> String {
 pub struct Library {
     pub root: PathBuf,
     pub state: PathBuf,
+    cache: PathBuf,
 }
 
 impl Library {
     pub fn new(state: PathBuf, root: PathBuf) -> Result<Self, String> {
+        Self::build(state, root, None)
+    }
+
+    pub fn with_cache(state: PathBuf, root: PathBuf, cache: PathBuf) -> Result<Self, String> {
+        Self::build(state, root, Some(cache))
+    }
+
+    fn build(state: PathBuf, root: PathBuf, cache: Option<PathBuf>) -> Result<Self, String> {
         fs::create_dir_all(&state).map_err(err)?;
         let root = root.canonicalize().map_err(err)?;
         let state = state.canonicalize().map_err(err)?;
         if !root.is_dir() || root.starts_with(&state) {
             return Err("Choose a library outside private storage".into());
         }
-        let state = state.join(digest(root.as_os_str().as_encoded_bytes()));
+        let key = digest(root.as_os_str().as_encoded_bytes());
+        let state = state.join(key.clone());
         fs::create_dir_all(&state).map_err(err)?;
-        Ok(Self { root, state })
+        let cache = match cache {
+            Some(cache) => {
+                fs::create_dir_all(&cache).map_err(err)?;
+                let cache = cache.canonicalize().map_err(err)?;
+                let cache = cache.join(key);
+                fs::create_dir_all(&cache).map_err(err)?;
+                cache
+            }
+            None => state.clone(),
+        };
+        Ok(Self { root, state, cache })
     }
 
     pub fn scan(&self, extensions: &[&str]) -> Result<Vec<String>, String> {
@@ -164,8 +184,24 @@ impl Library {
         }
     }
 
+    pub fn load_cache<T: DeserializeOwned + Default>(&self, name: &str) -> Result<T, String> {
+        match fs::File::open(self.cache.join(name)) {
+            Ok(f) => serde_json::from_reader(std::io::BufReader::new(f)).map_err(err),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+            Err(e) => Err(err(e)),
+        }
+    }
+
     pub fn store<T: Serialize>(&self, name: &str, value: &T) -> Result<(), String> {
-        let mut tmp = NamedTempFile::new_in(&self.state).map_err(err)?;
+        self.write_to(&self.state, name, value)
+    }
+
+    pub fn store_cache<T: Serialize>(&self, name: &str, value: &T) -> Result<(), String> {
+        self.write_to(&self.cache, name, value)
+    }
+
+    fn write_to<T: Serialize>(&self, dir: &Path, name: &str, value: &T) -> Result<(), String> {
+        let mut tmp = NamedTempFile::new_in(dir).map_err(err)?;
         {
             use std::io::Write;
             let mut writer = std::io::BufWriter::new(&mut tmp);
@@ -173,7 +209,7 @@ impl Library {
             writer.flush().map_err(err)?;
         }
         tmp.as_file().sync_all().map_err(err)?;
-        tmp.persist(self.state.join(name)).map_err(err)?;
+        tmp.persist(dir.join(name)).map_err(err)?;
         Ok(())
     }
 

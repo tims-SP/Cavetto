@@ -976,6 +976,7 @@ dependencies = [
  "cavetto-capability-gateway",
  "cavetto-core",
  "cavetto-host-books",
+ "cavetto-host-feeds",
  "cavetto-host-files",
  "cavetto-host-images",
  "cavetto-host-video",
@@ -983,9 +984,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "kamadak-exif",
- "roxmltree 0.21.2",
  "rustix",
- "scraper",
  "serde",
  "serde_json",
  "sha2",
@@ -1110,7 +1109,7 @@ name = "cavetto-foundation"
 version = "0.1.0"
 dependencies = [
  "cavetto-core",
- "roxmltree 0.21.2",
+ "cavetto-host-feeds",
  "serde",
  "serde_json",
  "sha2",
@@ -1122,9 +1121,9 @@ name = "cavetto-foundation-host"
 version = "0.1.0"
 dependencies = [
  "cavetto-core",
+ "cavetto-host-feeds",
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
- "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "sha2",
@@ -1204,6 +1203,18 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "zip",
+]
+
+[[package]]
+name = "cavetto-host-feeds"
+version = "0.1.0"
+dependencies = [
+ "roxmltree 0.21.2",
+ "scraper",
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
 ]
 
 [[package]]

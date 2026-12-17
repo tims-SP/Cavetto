@@ -8,7 +8,7 @@ To add or update features, edit [`catalog.json`](./catalog.json) and run `python
 ## Summary
 
 - **Domains:** 11
-- **Components:** 33 (33 existing, 0 planned)
+- **Components:** 34 (34 existing, 0 planned)
 - **Contracts:** 43
 - **Features:** 75 total — Development: `63` implemented, `3` in_progress, `9` not_started, `0` blocked | Verification: `61` verified, `5` partial, `9` not_verified, `0` regressed
 
@@ -193,6 +193,7 @@ Logical Applications hosted by one Cavetto Runtime Program: package dependencies
 | `CMP-HOST-BOOKS` | Host E-book Parser Provider | `crate` | `existing` | `DOM-CAP` | `crates/cavetto-host-books/Cargo.toml`, `crates/cavetto-host-books/src/lib.rs` |
 | `CMP-HOST-IMAGES` | Host Image Processing Provider | `crate` | `existing` | `DOM-CAP` | `crates/cavetto-host-images/Cargo.toml`, `crates/cavetto-host-images/src/lib.rs` |
 | `CMP-HOST-VIDEO` | Host Video & Remote Media Provider | `crate` | `existing` | `DOM-CAP` | `crates/cavetto-host-video/Cargo.toml`, `crates/cavetto-host-video/src/lib.rs`, `crates/cavetto-host-video/src/net.rs`, `crates/cavetto-host-video/src/player.rs`, `crates/cavetto-host-video/src/remote.rs`, `crates/cavetto-host-video/src/cast.py` |
+| `CMP-HOST-FEEDS` | Host Feed & Subscription Provider | `crate` | `existing` | `DOM-CAP` | `crates/cavetto-host-feeds/Cargo.toml`, `crates/cavetto-host-feeds/src/lib.rs` |
 | `CMP-MOTION-ENGINE` | cavetto-motion Engine crate (M1) | `crate` | `existing` | `DOM-SCN` | `crates/cavetto-motion/Cargo.toml`, `crates/cavetto-motion/src/lib.rs`, `crates/cavetto-motion/src/tokens.rs`, `crates/cavetto-motion/src/value.rs`, `crates/cavetto-motion/src/solver.rs`, `crates/cavetto-motion/src/graph.rs`, `crates/cavetto-motion/src/clock.rs`, `crates/cavetto-motion/src/mixer.rs`, `crates/cavetto-motion/src/domain.rs`, `crates/cavetto-motion/src/inspector.rs` |
 | `CMP-REDUX-DEVTOOLS-ADAPTER` | Cavetto First-Party Redux Toolkit DevTools Adapter | `adapter` | `existing` | `DOM-DEV` | `packages/cavetto-devtools-redux/package.json`, `packages/cavetto-devtools-redux/index.js`, `packages/cavetto-devtools-redux/index.d.ts`, `apps/settings-redux/store.js`, `apps/settings-redux/App.tsx`, `apps/settings-redux/main.tsx` |
 | `CMP-APP-UPDATE-MANAGER` | Cavetto Application Update Manager | `runtime` | `existing` | `DOM-DEV` | `crates/cavetto-dev-runtime/src/update.rs`, `crates/cavetto-dev-runtime/src/lib.rs`, `shared/scene.js`, `tools/build.mjs` |

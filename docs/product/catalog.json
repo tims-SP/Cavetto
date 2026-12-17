@@ -555,6 +555,18 @@
       "summary": "Bounded direct-HTTPS media fetch with public-address validation, UTF-8 subtitle validation, optional Cast receiver control and private-channel mpv playback status."
     },
     {
+      "id": "CMP-HOST-FEEDS",
+      "name": "Host Feed & Subscription Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-feeds/Cargo.toml",
+        "crates/cavetto-host-feeds/src/lib.rs"
+      ],
+      "summary": "Bounded RSS/Atom/JSON Feed parsing, OPML preview/import/export and split subscription business state versus refresh cache."
+    },
+    {
       "id": "CMP-MOTION-ENGINE",
       "name": "cavetto-motion Engine crate (M1)",
       "kind": "crate",

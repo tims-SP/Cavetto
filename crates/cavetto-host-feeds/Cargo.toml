@@ -1,0 +1,22 @@
+[package]
+name = "cavetto-host-feeds"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata.cavetto]
+layer = "L2-services"
+owner_domain = "DOM-CAP"
+component = "CMP-HOST-FEEDS"
+role = "受控 Feed 解析、OPML 导入导出与订阅/缓存状态机 Provider（纯文本化，不执行脚本或加载外链）"
+
+[dependencies]
+roxmltree = "0.21"
+scraper = "0.24"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+
+[lints]
+workspace = true

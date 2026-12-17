@@ -12,7 +12,7 @@ role = "Reading desk 三个信任 Rust 应用及 Foundation JSX 源码目录"
 
 [dependencies]
 cavetto-core = { path = "../../crates/cavetto-core" }
-roxmltree = "0.21"
+cavetto-host-feeds = { path = "../../crates/cavetto-host-feeds" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

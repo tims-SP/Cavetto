@@ -6,6 +6,7 @@ members = [
     "crates/cavetto-host-books",
     "crates/cavetto-host-images",
     "crates/cavetto-host-video",
+    "crates/cavetto-host-feeds",
     "crates/cavetto-desktop-host",
     "apps/foundation",
     "crates/cavetto-core",

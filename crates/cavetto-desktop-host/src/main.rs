@@ -265,11 +265,14 @@ impl Shell {
                 .detach();
                 entity.into()
             }
-            "feeds" => Self::bind(
-                news::News::open(Library::new(private, root)?, cx)?,
-                subject,
-                cx,
-            ),
+            "feeds" => {
+                let cache = self.core.app_cache_dir("feeds")?;
+                Self::bind(
+                    news::News::open(Library::with_cache(private, root, cache)?, cx)?,
+                    subject,
+                    cx,
+                )
+            }
             FILES => {
                 let entity = files::Files::open(private, root, cx)?;
                 let owner = subject.clone();

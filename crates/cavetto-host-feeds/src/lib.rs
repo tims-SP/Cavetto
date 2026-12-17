@@ -1,0 +1,642 @@
+//! Bounded feed parsing and subscription state. Article descriptions are
+//! projected to plain text; links are never fetched during parsing.
+use roxmltree::Node;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const MAX_SOURCES: usize = 32;
+pub const LIMIT: usize = 2 * 1024 * 1024;
+pub const SAMPLE: &str = "Sample · Field notes";
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Story {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub link: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Channel {
+    pub title: String,
+    pub stories: Vec<Story>,
+}
+
+/// Provider business state: subscriptions and user reading data. These values
+/// are preserved independently of refreshable channel content.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BusinessState {
+    pub subscriptions: BTreeMap<String, String>,
+    pub saved: BTreeMap<String, Story>,
+    pub read: BTreeSet<String>,
+    pub last_read: Option<String>,
+    pub folders: BTreeMap<String, String>,
+}
+
+/// Regenerable cache state: fetched channels and refresh errors.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CachedState {
+    pub sources: BTreeMap<String, Channel>,
+    pub errors: BTreeMap<String, String>,
+}
+
+/// In-memory view used by hosts/UI. `parts()` separates business data from
+/// regenerable cache data for the three-space storage boundary.
+#[derive(Clone, Default)]
+pub struct Cache {
+    pub sources: BTreeMap<String, Channel>,
+    pub saved: BTreeMap<String, Story>,
+    pub read: BTreeSet<String>,
+    pub last_read: Option<String>,
+    pub folders: BTreeMap<String, String>,
+    pub errors: BTreeMap<String, String>,
+    pub subscriptions: BTreeMap<String, String>,
+}
+
+impl Cache {
+    pub fn from_parts(business: BusinessState, cached: CachedState) -> Self {
+        let mut sources = cached.sources;
+        let mut subscriptions = business.subscriptions;
+        for (source, title) in &subscriptions {
+            sources
+                .entry(source.clone())
+                .or_insert_with(|| Channel { title: title.clone(), stories: vec![] });
+        }
+        for (source, channel) in &sources {
+            subscriptions
+                .entry(source.clone())
+                .or_insert_with(|| channel.title.clone());
+        }
+        Self {
+            sources,
+            saved: business.saved,
+            read: business.read,
+            last_read: business.last_read,
+            folders: business.folders,
+            errors: cached.errors,
+            subscriptions,
+        }
+    }
+
+    pub fn parts(&self) -> (BusinessState, CachedState) {
+        let mut subscriptions = self.subscriptions.clone();
+        for (source, channel) in &self.sources {
+            subscriptions
+                .entry(source.clone())
+                .or_insert_with(|| channel.title.clone());
+        }
+        (
+            BusinessState {
+                subscriptions,
+                saved: self.saved.clone(),
+                read: self.read.clone(),
+                last_read: self.last_read.clone(),
+                folders: self.folders.clone(),
+            },
+            CachedState {
+                sources: self.sources.clone(),
+                errors: self.errors.clone(),
+            },
+        )
+    }
+
+    pub fn import(&mut self, pending: Import) -> Result<Vec<String>, String> {
+        if self.sources.len() + pending.entries.len() > MAX_SOURCES
+            || pending
+                .entries
+                .keys()
+                .any(|key| self.sources.contains_key(key) || public_url(key).as_ref() != Some(key))
+        {
+            return Err("Subscription list changed. Preview the OPML file again.".into());
+        }
+        let mut sources = vec![];
+        for (url, (title, folder)) in pending.entries {
+            if !folder.is_empty() {
+                self.folders.insert(url.clone(), folder);
+            }
+            self.subscriptions.insert(url.clone(), title.clone());
+            self.sources.insert(
+                url.clone(),
+                Channel {
+                    title,
+                    stories: vec![],
+                },
+            );
+            sources.push(url);
+        }
+        Ok(sources)
+    }
+
+    pub fn export_opml(&self, name: &str) -> Result<(usize, String), String> {
+        if !name.to_ascii_lowercase().ends_with(".opml")
+            || name.starts_with('.')
+            || name.contains(['/', '\\', ':'])
+            || name.len() > 180
+            || name.chars().any(char::is_control)
+        {
+            return Err("Use a new .opml filename without directories".into());
+        }
+        let mut groups: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+        for (source, channel) in &self.sources {
+            if public_url(source).is_some() {
+                let folder = self
+                    .folders
+                    .get(source)
+                    .map(String::as_str)
+                    .unwrap_or_default();
+                groups
+                    .entry(folder)
+                    .or_default()
+                    .push((source, &channel.title));
+            }
+        }
+        let count = groups.values().map(Vec::len).sum();
+        if count == 0 {
+            return Err("No HTTPS subscriptions to export".into());
+        }
+        let mut output=r#"<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>Cavetto subscriptions</title></head><body>"#.to_string();
+        for (folder, entries) in groups {
+            if !folder.is_empty() {
+                output.push_str(&format!(r#"<outline text="{}">"#, xml(folder)));
+            }
+            for (url, title) in entries {
+                let text: String = title.chars().take(120).collect();
+                output.push_str(&format!(
+                    r#"<outline type="rss" text="{}" xmlUrl="{}"/>"#,
+                    xml(&text),
+                    xml(url)
+                ));
+            }
+            if !folder.is_empty() {
+                output.push_str("</outline>");
+            }
+        }
+        output.push_str("</body></opml>");
+        Ok((count, output))
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.sources.remove(key);
+        self.errors.remove(key);
+        self.folders.remove(key);
+        self.subscriptions.remove(key);
+        self.prune();
+    }
+
+    pub fn refresh_result(&mut self, key: &str, result: Result<Channel, String>) -> Result<(), String> {
+        match result {
+            Ok(channel) => self.apply(key.to_owned(), channel),
+            Err(error) => {
+                if self.sources.contains_key(key) {
+                    self.errors.insert(key.to_owned(), error.clone());
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub fn apply(&mut self, source: String, result: Channel) -> Result<(), String> {
+        if self.sources.len() >= MAX_SOURCES && !self.sources.contains_key(&source) {
+            return Err("32 subscription limit reached".into());
+        }
+        self.subscriptions
+            .insert(source.clone(), result.title.clone());
+        self.errors.remove(&source);
+        self.sources.insert(source, result);
+        self.prune();
+        Ok(())
+    }
+
+    pub fn prune(&mut self) {
+        let ids: BTreeSet<_> = self
+            .sources
+            .values()
+            .flat_map(|c| c.stories.iter().map(|a| &a.id))
+            .chain(self.saved.keys())
+            .collect();
+        self.read.retain(|id| ids.contains(id));
+        if self.last_read.as_ref().is_some_and(|id| !ids.contains(id)) {
+            self.last_read = None;
+        }
+    }
+}
+
+/// An OPML document can propose public subscriptions. Its entries cannot
+/// activate a network client, select files, load includes or import read state.
+#[derive(Default, Debug)]
+pub struct Import {
+    pub entries: BTreeMap<String, (String, String)>,
+    pub skipped: usize,
+}
+
+impl Import {
+    pub fn preview(bytes: &[u8], cache: &Cache) -> Result<Self, String> {
+        let data = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+        let doc = roxmltree::Document::parse_with_options(
+            data,
+            roxmltree::ParsingOptions {
+                nodes_limit: 50_000,
+                allow_dtd: false,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        let root = doc.root_element();
+        let body = root
+            .children()
+            .find(|n| n.has_tag_name("body") && root.has_tag_name("opml"))
+            .ok_or("Expected OPML body")?;
+        let mut pending = Self::default();
+        for row in body.descendants().filter(|n| n.has_tag_name("outline")) {
+            let Some(raw) = row.attribute("xmlUrl") else {
+                continue;
+            };
+            let Some(url) = public_url(raw) else {
+                pending.skipped += 1;
+                continue;
+            };
+            if cache.sources.contains_key(&url)
+                || pending.entries.contains_key(&url)
+                || cache.sources.len() + pending.entries.len() >= MAX_SOURCES
+            {
+                pending.skipped += 1;
+                continue;
+            }
+            let title = row
+                .attribute("title")
+                .or_else(|| row.attribute("text"))
+                .unwrap_or(&url)
+                .trim()
+                .chars()
+                .take(120)
+                .collect();
+            let folder = row
+                .ancestors()
+                .skip(1)
+                .filter(|n| n.has_tag_name("outline"))
+                .filter_map(|n| n.attribute("text").or_else(|| n.attribute("title")))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .take(8)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" / ")
+                .chars()
+                .take(80)
+                .collect();
+            pending.entries.insert(url, (title, folder));
+        }
+        if pending.entries.is_empty() {
+            return Err(format!(
+                "No new HTTPS subscriptions · {} skipped (limit {MAX_SOURCES})",
+                pending.skipped
+            ));
+        }
+        Ok(pending)
+    }
+}
+
+pub fn public_url(raw: &str) -> Option<String> {
+    let url = url::Url::parse(raw).ok()?;
+    let domain = url.domain()?.trim_end_matches('.');
+    if url.scheme() != "https"
+        || !raw.to_ascii_lowercase().starts_with("https://")
+        || raw.contains(['\\', '\r', '\n', '\t'])
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.as_str().len() > 4096
+        || url.port_or_known_default() != Some(443)
+        || !domain.contains('.')
+        || domain.ends_with(".localhost")
+        || domain.ends_with(".local")
+    {
+        return None;
+    }
+    Some(url.into())
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn xml(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(*c, '\u{fffe}' | '\u{ffff}'))
+        .collect::<String>()
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn plain(input: &str) -> String {
+    let html = scraper::Html::parse_fragment(input);
+    html.root_element()
+        .text()
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+struct RawArticle {
+    key: String,
+    title: String,
+    text: String,
+    link: String,
+}
+
+fn read_data(source: &str, bytes: &[u8]) -> Result<(String, Vec<RawArticle>), String> {
+    if bytes.len() > LIMIT {
+        return Err("Subscription exceeds 2 MiB".into());
+    }
+    let data = std::str::from_utf8(bytes)
+        .map_err(|e| e.to_string())?
+        .trim_start_matches('\u{feff}')
+        .trim();
+    let mut articles = Vec::new();
+    let title = if data.starts_with('{') {
+        let value: serde_json::Value =
+            serde_json::from_str(data).map_err(|e| e.to_string())?;
+        if !value["version"].as_str().is_some_and(|s| {
+            matches!(
+                s,
+                "https://jsonfeed.org/version/1" | "https://jsonfeed.org/version/1.1"
+            )
+        }) {
+            return Err("Unsupported JSON Feed version".into());
+        }
+        for item in value["items"]
+            .as_array()
+            .ok_or("Missing feed items")?
+            .iter()
+            .take(500)
+        {
+            let get = |key: &str| item[key].as_str().unwrap_or("");
+            let text = item["content_text"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| item["content_html"].as_str().map(plain))
+                .unwrap_or_else(|| get("summary").into());
+            articles.push(RawArticle {
+                key: get("id").into(),
+                title: get("title").into(),
+                text,
+                link: get("url").into(),
+            });
+        }
+        value["title"].as_str().unwrap_or(source).to_owned()
+    } else {
+        let doc = roxmltree::Document::parse_with_options(
+            data,
+            roxmltree::ParsingOptions {
+                nodes_limit: 50_000,
+                allow_dtd: false,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        let root = doc.root_element();
+        let atom = root.tag_name().name() == "feed";
+        let channel = if atom {
+            root
+        } else if root.tag_name().name() == "rss" {
+            root.children()
+                .find(|n| n.has_tag_name("channel"))
+                .ok_or("Missing channel")?
+        } else {
+            return Err("Expected RSS, Atom or JSON Feed".into());
+        };
+        fn child<'a>(node: Node<'a, 'a>, name: &str) -> Option<Node<'a, 'a>> {
+            node.children()
+                .find(|n| n.is_element() && n.tag_name().name() == name)
+        }
+        for item in channel
+            .children()
+            .filter(|n| n.tag_name().name() == if atom { "entry" } else { "item" })
+            .take(500)
+        {
+            let get = |name: &str| {
+                child(item, name)
+                    .and_then(|v| v.text())
+                    .unwrap_or("")
+                    .trim()
+            };
+            let link = child(item, "link")
+                .and_then(|n| n.attribute("href"))
+                .unwrap_or_else(|| get("link"));
+            let body = ["encoded", "content", "description", "summary"]
+                .iter()
+                .find_map(|key| child(item, key));
+            let text = body
+                .map(|n| {
+                    let raw = n
+                        .descendants()
+                        .filter_map(|v| v.is_text().then(|| v.text()).flatten())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if atom && n.attribute("type").unwrap_or("text") != "html" {
+                        raw
+                    } else {
+                        plain(&raw)
+                    }
+                })
+                .unwrap_or_default();
+            articles.push(RawArticle {
+                key: get(if atom { "id" } else { "guid" }).into(),
+                title: get("title").into(),
+                text,
+                link: link.into(),
+            });
+        }
+        child(channel, "title")
+            .and_then(|n| n.text())
+            .unwrap_or(source)
+            .to_string()
+    };
+    Ok((title, articles))
+}
+
+pub fn parse(source: &str, bytes: &[u8]) -> Result<Channel, String> {
+    let (title, articles) = read_data(source, bytes)?;
+    let mut stories = Vec::new();
+    let mut seen = BTreeSet::new();
+    for article in articles {
+        if article.text.trim().is_empty() && article.title.trim().is_empty() {
+            continue;
+        }
+        let key = if !article.key.is_empty() {
+            article.key.as_str()
+        } else if !article.link.is_empty() {
+            article.link.as_str()
+        } else if article.text.is_empty() {
+            article.title.as_str()
+        } else {
+            article.text.as_str()
+        };
+        let id = digest(format!("{source}\0{key}").as_bytes());
+        if seen.insert(id.clone()) {
+            let story_title = if article.title.is_empty() {
+                article.text.chars().take(70).collect()
+            } else {
+                article.title
+            };
+            stories.push(Story {
+                id,
+                title: story_title,
+                text: article.text,
+                link: article.link,
+            });
+        }
+    }
+    if stories.is_empty() {
+        return Err("No readable articles".into());
+    }
+    Ok(Channel { title, stories })
+}
+
+/// Foundation's bounded local-feed adapter: keep raw feed identities (GUID/link)
+/// for board references while sharing the same safe reader/plain-text layer.
+pub fn parse_foundation(source: &str, bytes: &[u8]) -> Result<Channel, String> {
+    let (title, articles) = read_data(source, bytes)?;
+    let mut stories = Vec::new();
+    let mut ids = BTreeSet::new();
+    for article in articles {
+        if article.text.trim().is_empty() {
+            continue;
+        }
+        let id = if !article.key.is_empty() {
+            article.key
+        } else if !article.link.is_empty() {
+            article.link.clone()
+        } else {
+            digest(article.text.as_bytes())
+        };
+        if id.len() > 1024 || !ids.insert(id.clone()) {
+            return Err("ambiguous or oversized article identity".into());
+        }
+        stories.push(Story {
+            id,
+            title: if article.title.is_empty() {
+                "Untitled".into()
+            } else {
+                article.title
+            },
+            text: article.text,
+            link: article.link,
+        });
+    }
+    if stories.is_empty() {
+        return Err("No readable articles".into());
+    }
+    Ok(Channel { title, stories })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atom_and_json_are_normalized_and_source_scoped() {
+        let atom=br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Blog</title><entry><id>1</id><title>Main</title><content type="html">&lt;b&gt;hello&lt;/b&gt;</content></entry></feed>"#;
+        let json=br#"{"version":"https://jsonfeed.org/version/1.1","items":[{"id":"1","content_text":"hello"}]}"#;
+        let a = parse("one", atom).unwrap().stories.remove(0);
+        let b = parse("two", json).unwrap().stories.remove(0);
+        assert_eq!(a.text, b.text);
+        assert_ne!(a.id, b.id);
+        assert!(parse("other", b"<html/>").is_err());
+        assert!(parse("other", b"<!DOCTYPE feed [<!ENTITY x 'x'>]><feed>&x;</feed>").is_err());
+    }
+
+    #[test]
+    fn opml_preview_import_and_export_stay_bounded() {
+        let opml = br#"<opml version="2.0"><body>
+        <outline text="Science"><outline text="Nature">
+        <outline text="Birds" xmlUrl="https://news.example.org/bird?x=1&amp;y=2"/>
+        <outline xmlUrl="https://news.example.org/bird?x=1&amp;y=2"/>
+        </outline></outline>
+        <outline xmlUrl="file:///tmp/private"/>
+        <outline xmlUrl="http://localhost/rss"/>
+        <outline xmlUrl="https://user:secret@example.com/feed"/>
+        <outline xmlUrl="https://127.0.0.1/feed"/>
+        </body></opml>"#;
+        let mut cache = Cache::default();
+        let preview = Import::preview(opml, &cache).unwrap();
+        assert_eq!(preview.entries.len(), 1);
+        assert!(cache.sources.is_empty());
+        let url = "https://news.example.org/bird?x=1&y=2";
+        assert_eq!(
+            preview.entries[url],
+            ("Birds".into(), "Science / Nature".into())
+        );
+        let requests = cache.import(preview).unwrap();
+        assert_eq!(requests, [url]);
+        assert!(cache.sources[url].stories.is_empty());
+        assert_eq!(cache.folders[url], "Science / Nature");
+        let mut channel = ParseFixture::channel();
+        channel.title = "Birds & \"Bees\" <2026>".into();
+        cache.apply("https://feeds.example.org/path?a=1&b=2".into(), channel).unwrap();
+        let (count, output) = cache.export_opml("share.opml").unwrap();
+        assert_eq!(count, 2);
+        assert!(!output.contains("<2026>"));
+        assert!(cache.export_opml("../private.opml").is_err());
+        let (business, cached) = cache.parts();
+        let restored = Cache::from_parts(business, cached);
+        assert_eq!(restored.sources[url].title, "Birds");
+        assert_eq!(restored.folders[url], "Science / Nature");
+        assert_eq!(restored.subscriptions[url], "Birds");
+        let (business, empty_cache) = { let (b, _) = restored.parts(); (b, CachedState::default()) };
+        let recovered = Cache::from_parts(business, empty_cache);
+        assert!(recovered.sources.contains_key(url));
+        assert!(recovered.sources[url].stories.is_empty());
+        assert_eq!(recovered.subscriptions[url], "Birds");
+    }
+
+    #[test]
+    fn refresh_prune_and_foundation_identity_are_stable() {
+        let xml = br#"<rss version="2.0"><channel><title>Notes</title><item><guid isPermaLink="false">station</guid><title>A</title><description><![CDATA[<p>Body &amp; text</p>]]></description></item></channel></rss>"#;
+        let mut cache = Cache::default();
+        let channel = parse("feed.xml", xml).unwrap();
+        cache.apply("feed.xml".into(), channel.clone()).unwrap();
+        let first = channel.stories[0].clone();
+        cache.read.insert(first.id.clone());
+        cache.saved.insert(first.id.clone(), first.clone());
+        cache.refresh_result("feed.xml", Err("offline".into())).unwrap_err();
+        assert!(cache.errors.contains_key("feed.xml"));
+        cache.refresh_result("feed.xml", Ok(channel)).unwrap();
+        assert!(!cache.errors.contains_key("feed.xml"));
+        cache.remove("feed.xml");
+        assert!(cache.folders.is_empty() && cache.subscriptions.is_empty());
+        assert!(cache.read.contains(&first.id));
+        cache.saved.clear();
+        cache.prune();
+        assert!(cache.read.is_empty() && cache.last_read.is_none());
+        let foundation = parse_foundation("feed.xml", xml).unwrap();
+        assert_eq!(foundation.stories[0].id, "station");
+        assert_eq!(foundation.stories[0].text, "Body & text");
+        assert!(Import::preview(b"", &cache).is_err());
+        let duplicate = br#"<rss><channel><item><guid>same</guid><title>A</title><description>x</description></item><item><guid>same</guid><title>B</title><description>y</description></item></channel></rss>"#;
+        assert!(parse_foundation("feed.xml", duplicate).is_err());
+    }
+
+    struct ParseFixture;
+    impl ParseFixture {
+        fn channel() -> Channel {
+            Channel {
+                title: "Fixture".into(),
+                stories: vec![Story {
+                    id: "one".into(),
+                    title: "One".into(),
+                    text: "Text".into(),
+                    link: String::new(),
+                }],
+            }
+        }
+    }
+}

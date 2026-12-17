@@ -2,304 +2,22 @@
 //! The cache and reading activity remain usable independently of a refresh.
 use crate::{
     input::{Input, Submit},
-    library::{button, digest, err, row, Library, MINT, MUTED, PANEL},
+    library::{button, err, row, Library, MINT, MUTED, PANEL},
     Share,
 };
+use cavetto_host_feeds::{
+    parse, public_url, BusinessState, Cache, CachedState, Channel, Import, Story, LIMIT,
+    MAX_SOURCES, SAMPLE,
+};
 use gpui::{div, prelude::*, px, rgb, uniform_list, App, Context, Entity, EventEmitter, Window};
-use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     io::{Read, Write},
     time::Duration,
 };
 
-const MAX_SOURCES: usize = 32;
-const LIMIT: usize = 2 * 1024 * 1024;
-const SAMPLE: &str = "Sample · Field notes";
 const STORE: &str = "subscriptions.json";
-
-#[derive(Clone, Serialize, Deserialize)]
-struct Story {
-    id: String,
-    title: String,
-    text: String,
-    link: String,
-}
-#[derive(Clone, Serialize, Deserialize)]
-struct Channel {
-    title: String,
-    stories: Vec<Story>,
-}
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Cache {
-    sources: BTreeMap<String, Channel>,
-    saved: BTreeMap<String, Story>,
-    read: BTreeSet<String>,
-    last_read: Option<String>,
-    folders: BTreeMap<String, String>,
-    errors: BTreeMap<String, String>,
-}
-
-/// An OPML document can propose public subscriptions. Its entries cannot
-/// activate a network client, select files, load includes or import read state.
-#[derive(Default)]
-struct Import {
-    entries: BTreeMap<String, (String, String)>,
-    skipped: usize,
-}
-
-fn public_url(raw: &str) -> Option<String> {
-    let url = url::Url::parse(raw).ok()?;
-    let domain = url.domain()?.trim_end_matches('.');
-    if url.scheme() != "https"
-        || !raw.to_ascii_lowercase().starts_with("https://")
-        || raw.contains(['\\', '\r', '\n', '\t'])
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-        || url.as_str().len() > 4096
-        || url.port_or_known_default() != Some(443)
-        || !domain.contains('.')
-        || domain.ends_with(".localhost")
-        || domain.ends_with(".local")
-    {
-        return None;
-    }
-    // No resolution until the explicit fetch. The pinned HTTPS client
-    // independently checks every resolved address before making the request.
-    Some(url.into())
-}
-
-impl Import {
-    fn preview(lib: &Library, path: &str, cache: &Cache) -> Result<Self, String> {
-        if !path.to_ascii_lowercase().ends_with(".opml") {
-            return Err("Choose a local .opml file inside your library".into());
-        }
-        let bytes = lib.read(path, LIMIT as u64)?;
-        let data = std::str::from_utf8(&bytes).map_err(err)?;
-        let doc = roxmltree::Document::parse_with_options(
-            data,
-            roxmltree::ParsingOptions {
-                nodes_limit: 50_000,
-                allow_dtd: false,
-                ..Default::default()
-            },
-        )
-        .map_err(err)?;
-        let root = doc.root_element();
-        let body = root
-            .children()
-            .find(|n| n.has_tag_name("body") && root.has_tag_name("opml"))
-            .ok_or("Expected OPML body")?;
-        let mut pending = Self::default();
-        for row in body.descendants().filter(|n| n.has_tag_name("outline")) {
-            let Some(raw) = row.attribute("xmlUrl") else {
-                continue;
-            };
-            let Some(url) = public_url(raw) else {
-                pending.skipped += 1;
-                continue;
-            };
-            if cache.sources.contains_key(&url)
-                || pending.entries.contains_key(&url)
-                || cache.sources.len() + pending.entries.len() >= MAX_SOURCES
-            {
-                pending.skipped += 1;
-                continue;
-            }
-            let title = row
-                .attribute("title")
-                .or_else(|| row.attribute("text"))
-                .unwrap_or(&url)
-                .trim()
-                .chars()
-                .take(120)
-                .collect();
-            let folder = row
-                .ancestors()
-                .skip(1)
-                .filter(|n| n.has_tag_name("outline"))
-                .filter_map(|n| n.attribute("text").or_else(|| n.attribute("title")))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .take(8)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join(" / ")
-                .chars()
-                .take(80)
-                .collect();
-            pending.entries.insert(url, (title, folder));
-        }
-        if pending.entries.is_empty() {
-            return Err(format!(
-                "No new HTTPS subscriptions · {} skipped (limit {MAX_SOURCES})",
-                pending.skipped
-            ));
-        }
-        Ok(pending)
-    }
-}
-
-fn xml(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(*c, '\u{fffe}' | '\u{ffff}'))
-        .collect::<String>()
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-fn plain(input: &str) -> String {
-    let html = scraper::Html::parse_fragment(input);
-    html.root_element()
-        .text()
-        .flat_map(str::split_whitespace)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn parse(source: &str, bytes: &[u8]) -> Result<Channel, String> {
-    if bytes.len() > LIMIT {
-        return Err("Subscription exceeds 2 MiB".into());
-    }
-    let data = std::str::from_utf8(bytes)
-        .map_err(err)?
-        .trim_start_matches('\u{feff}')
-        .trim();
-    let mut stories = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut add = |key: &str, title: &str, text: String, link: &str| {
-        if text.trim().is_empty() && title.trim().is_empty() {
-            return;
-        }
-        let key = if !key.is_empty() {
-            key
-        } else if !link.is_empty() {
-            link
-        } else if text.is_empty() {
-            title
-        } else {
-            &text
-        };
-        let id = digest(format!("{source}\0{key}").as_bytes());
-        if seen.insert(id.clone()) {
-            let title = if title.is_empty() {
-                text.chars().take(70).collect()
-            } else {
-                title.to_owned()
-            };
-            stories.push(Story {
-                id,
-                title,
-                text,
-                link: link.to_owned(),
-            });
-        }
-    };
-    let title = if data.starts_with('{') {
-        let value: serde_json::Value = serde_json::from_str(data).map_err(err)?;
-        if !value["version"].as_str().is_some_and(|s| {
-            matches!(
-                s,
-                "https://jsonfeed.org/version/1" | "https://jsonfeed.org/version/1.1"
-            )
-        }) {
-            return Err("Unsupported JSON Feed version".into());
-        }
-        for item in value["items"]
-            .as_array()
-            .ok_or("Missing feed items")?
-            .iter()
-            .take(500)
-        {
-            let get = |key: &str| item[key].as_str().unwrap_or("");
-            let text = item["content_text"]
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| item["content_html"].as_str().map(plain))
-                .unwrap_or_else(|| get("summary").into());
-            add(get("id"), get("title"), text, get("url"));
-        }
-        value["title"].as_str().unwrap_or(source).to_owned()
-    } else {
-        let doc = roxmltree::Document::parse_with_options(
-            data,
-            roxmltree::ParsingOptions {
-                nodes_limit: 50_000,
-                allow_dtd: false,
-                ..Default::default()
-            },
-        )
-        .map_err(err)?;
-        let root = doc.root_element();
-        let atom = root.tag_name().name() == "feed";
-        let channel = if atom {
-            root
-        } else if root.tag_name().name() == "rss" {
-            root.children()
-                .find(|n| n.has_tag_name("channel"))
-                .ok_or("Missing channel")?
-        } else {
-            return Err("Expected RSS, Atom or JSON Feed".into());
-        };
-        fn child<'a>(node: roxmltree::Node<'a, 'a>, name: &str) -> Option<roxmltree::Node<'a, 'a>> {
-            node.children()
-                .find(|n| n.is_element() && n.tag_name().name() == name)
-        }
-        for item in channel
-            .children()
-            .filter(|n| n.tag_name().name() == if atom { "entry" } else { "item" })
-            .take(500)
-        {
-            let get = |name: &str| {
-                child(item, name)
-                    .and_then(|v| v.text())
-                    .unwrap_or("")
-                    .trim()
-            };
-            let link = child(item, "link")
-                .and_then(|n| n.attribute("href"))
-                .unwrap_or_else(|| get("link"));
-            let body = ["encoded", "content", "description", "summary"]
-                .iter()
-                .find_map(|key| child(item, key));
-            let text = body
-                .map(|n| {
-                    let raw = n
-                        .descendants()
-                        .filter_map(|v| v.is_text().then(|| v.text()).flatten())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if atom && n.attribute("type").unwrap_or("text") != "html" {
-                        raw
-                    } else {
-                        plain(&raw)
-                    }
-                })
-                .unwrap_or_default();
-            add(
-                get(if atom { "id" } else { "guid" }),
-                get("title"),
-                text,
-                link,
-            );
-        }
-        child(channel, "title")
-            .and_then(|n| n.text())
-            .unwrap_or(source)
-            .to_string()
-    };
-    if stories.is_empty() {
-        return Err("No readable articles".into());
-    }
-    Ok(Channel { title, stories })
-}
+const CACHE_STORE: &str = "feed-cache.json";
 
 fn fetch(lib: &Library, source: &str) -> Result<Channel, String> {
     let bytes = if source == SAMPLE {
@@ -323,126 +41,33 @@ fn fetch(lib: &Library, source: &str) -> Result<Channel, String> {
     parse(source, &bytes)
 }
 
-impl Cache {
-    fn import(&mut self, pending: Import) -> Result<Vec<String>, String> {
-        // Recheck the preview's snapshot before modifying any subscriptions.
-        if self.sources.len() + pending.entries.len() > MAX_SOURCES
-            || pending
-                .entries
-                .keys()
-                .any(|key| self.sources.contains_key(key) || public_url(key).as_ref() != Some(key))
-        {
-            return Err("Subscription list changed. Preview the OPML file again.".into());
-        }
-        let mut sources = vec![];
-        for (url, (title, folder)) in pending.entries {
-            if !folder.is_empty() {
-                self.folders.insert(url.clone(), folder);
-            }
-            self.sources.insert(
-                url.clone(),
-                Channel {
-                    title,
-                    stories: vec![],
-                },
-            );
-            sources.push(url);
-        }
-        Ok(sources)
+fn preview_import(lib: &Library, path: &str, cache: &Cache) -> Result<Import, String> {
+    if !path.to_ascii_lowercase().ends_with(".opml") {
+        return Err("Choose a local .opml file inside your library".into());
     }
+    let bytes = lib.read(path, LIMIT as u64)?;
+    Import::preview(&bytes, cache)
+}
 
-    fn export(&self, lib: &Library, name: &str) -> Result<usize, String> {
-        if !name.to_ascii_lowercase().ends_with(".opml")
-            || name.starts_with('.')
-            || name.contains(['/', '\\', ':'])
-            || name.len() > 180
-            || name.chars().any(char::is_control)
-        {
-            return Err("Use a new .opml filename without directories".into());
-        }
-        let mut groups: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
-        for (source, channel) in &self.sources {
-            if public_url(source).is_some() {
-                let folder = self
-                    .folders
-                    .get(source)
-                    .map(String::as_str)
-                    .unwrap_or_default();
-                groups
-                    .entry(folder)
-                    .or_default()
-                    .push((source, &channel.title));
-            }
-        }
-        let count = groups.values().map(Vec::len).sum();
-        if count == 0 {
-            return Err("No HTTPS subscriptions to export".into());
-        }
-        let mut output=r#"<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>Cavetto subscriptions</title></head><body>"#.to_string();
-        for (folder, entries) in groups {
-            if !folder.is_empty() {
-                output.push_str(&format!(r#"<outline text="{}">"#, xml(folder)));
-            }
-            for (url, title) in entries {
-                let text: String = title.chars().take(120).collect();
-                output.push_str(&format!(
-                    r#"<outline type="rss" text="{}" xmlUrl="{}"/>"#,
-                    xml(&text),
-                    xml(url)
-                ));
-            }
-            if !folder.is_empty() {
-                output.push_str("</outline>");
-            }
-        }
-        output.push_str("</body></opml>");
-        let mut file = tempfile::NamedTempFile::new_in(&lib.root).map_err(err)?;
-        file.write_all(output.as_bytes()).map_err(err)?;
-        file.as_file().sync_all().map_err(err)?;
-        file.persist_noclobber(lib.root.join(name)).map_err(err)?;
-        Ok(count)
-    }
+fn load_cache(lib: &Library) -> Result<Cache, String> {
+    let business: BusinessState = lib.load(STORE)?;
+    let cached: CachedState = lib.load_cache(CACHE_STORE)?;
+    Ok(Cache::from_parts(business, cached))
+}
 
-    fn remove(&mut self, key: &str) {
-        self.sources.remove(key);
-        self.errors.remove(key);
-        self.folders.remove(key);
-        self.prune();
-    }
+fn store_cache(lib: &Library, cache: &Cache) -> Result<(), String> {
+    let (business, cached) = cache.parts();
+    lib.store(STORE, &business)?;
+    lib.store_cache(CACHE_STORE, &cached)
+}
 
-    fn refresh_result(&mut self, key: &str, result: Result<Channel, String>) -> Result<(), String> {
-        match result {
-            Ok(channel) => self.apply(key.to_owned(), channel),
-            Err(error) => {
-                if self.sources.contains_key(key) {
-                    self.errors.insert(key.to_owned(), error.clone());
-                }
-                Err(error)
-            }
-        }
-    }
-
-    fn apply(&mut self, source: String, result: Channel) -> Result<(), String> {
-        if self.sources.len() >= MAX_SOURCES && !self.sources.contains_key(&source) {
-            return Err("32 subscription limit reached".into());
-        }
-        self.errors.remove(&source);
-        self.sources.insert(source, result);
-        self.prune();
-        Ok(())
-    }
-    fn prune(&mut self) {
-        let ids: BTreeSet<_> = self
-            .sources
-            .values()
-            .flat_map(|c| c.stories.iter().map(|a| &a.id))
-            .chain(self.saved.keys())
-            .collect();
-        self.read.retain(|id| ids.contains(id));
-        if self.last_read.as_ref().is_some_and(|id| !ids.contains(id)) {
-            self.last_read = None;
-        }
-    }
+fn export_cache(lib: &Library, cache: &Cache, name: &str) -> Result<usize, String> {
+    let (count, output) = cache.export_opml(name)?;
+    let mut file = tempfile::NamedTempFile::new_in(&lib.root).map_err(err)?;
+    file.write_all(output.as_bytes()).map_err(err)?;
+    file.as_file().sync_all().map_err(err)?;
+    file.persist_noclobber(lib.root.join(name)).map_err(err)?;
+    Ok(count)
 }
 
 pub struct News {
@@ -465,10 +90,10 @@ pub struct News {
 impl EventEmitter<Share> for News {}
 impl News {
     pub fn open(lib: Library, cx: &mut App) -> Result<Entity<Self>, String> {
-        let mut cache: Cache = lib.load(STORE)?;
+        let mut cache = load_cache(&lib)?;
         if !lib.state.join(STORE).exists() {
             cache.apply(SAMPLE.into(), fetch(&lib, SAMPLE)?)?;
-            lib.store(STORE, &cache)?;
+            store_cache(&lib, &cache)?;
         }
         Ok(cx.new(|cx| {
             let address = cx.new(|cx| Input::new("HTTPS feed or library path", cx));
@@ -516,7 +141,7 @@ impl News {
         match result {
             Err(e) => self.status = e,
             Ok(sources) => {
-                if let Err(e) = self.lib.store(STORE, &self.cache) {
+                if let Err(e) = store_cache(&self.lib, &self.cache) {
                     for key in sources {
                         self.cache.remove(&key);
                     }
@@ -584,7 +209,7 @@ impl News {
         if !self.busy {
             let preview = button("preview-opml", "Preview OPML", cx, |s, cx| {
                 let name = s.opml_input.read(cx).value();
-                match Import::preview(&s.lib, name.trim(), &s.cache) {
+                match preview_import(&s.lib, name.trim(), &s.cache) {
                     Ok(data) => {
                         s.pending = Some(data);
                         s.status = "Review before subscribing".into();
@@ -599,7 +224,7 @@ impl News {
                 } else {
                     name.trim()
                 };
-                s.status = match s.cache.export(&s.lib, name) {
+                s.status = match export_cache(&s.lib, &s.cache, name) {
                     Ok(count) => format!("Exported {count} subscriptions to {name}"),
                     Err(e) => e,
                 };
@@ -798,7 +423,7 @@ impl News {
             }
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
-                this.status = match this.lib.store(STORE, &this.cache) {
+                this.status = match store_cache(&this.lib, &this.cache) {
                     Err(e) => format!("Offline cache write failed · {e}"),
                     Ok(()) if failures.is_empty() => "Updated · available offline".into(),
                     Ok(()) => format!("{} failed · cache kept · {}", failures.len(), failures[0]),
@@ -809,7 +434,7 @@ impl News {
         .detach();
     }
     fn persist(&mut self) {
-        self.status = match self.lib.store(STORE, &self.cache) {
+        self.status = match store_cache(&self.lib, &self.cache) {
             Ok(()) => "Offline library".into(),
             Err(e) => e,
         };
@@ -1122,8 +747,8 @@ mod tests {
         let first = cache.sources["file.xml"].stories[0].clone();
         cache.saved.insert(first.id.clone(), first);
         cache.sources.clear();
-        l.store(STORE, &cache).unwrap();
-        let offline: Cache = l.load(STORE).unwrap();
+        store_cache(&l, &cache).unwrap();
+        let offline = load_cache(&l).unwrap();
         assert_eq!(offline.saved.len(), 1);
         assert!(fetch(&l, "https://localhost").is_err());
     }
@@ -1154,7 +779,7 @@ mod tests {
         )
         .unwrap();
         let mut cache = Cache::default();
-        let preview = Import::preview(&l, "list.opml", &cache).unwrap();
+        let preview = preview_import(&l, "list.opml", &cache).unwrap();
         assert_eq!(preview.entries.len(), 1);
         assert!(cache.sources.is_empty());
         assert_eq!(preview.skipped, 10);
@@ -1167,14 +792,14 @@ mod tests {
         assert_eq!(requests, [url]);
         assert!(cache.sources[url].stories.is_empty());
         assert_eq!(cache.folders[url], "Science / Nature");
-        assert!(Import::preview(&l, "list.opml", &cache).is_err());
-        assert!(Import::preview(&l, "../list.opml", &cache).is_err());
+        assert!(preview_import(&l, "list.opml", &cache).is_err());
+        assert!(preview_import(&l, "../list.opml", &cache).is_err());
         std::fs::write(&path, r#"<!DOCTYPE opml [<!ENTITY file SYSTEM "file:///etc/hosts">]><opml><body><outline xmlUrl="&file;"/></body></opml>"#).unwrap();
-        assert!(Import::preview(&l, "list.opml", &cache).is_err());
+        assert!(preview_import(&l, "list.opml", &cache).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&path, root.path().join("link.opml")).unwrap();
-            assert!(Import::preview(&l, "link.opml", &cache).is_err());
+            assert!(preview_import(&l, "link.opml", &cache).is_err());
         }
     }
 
@@ -1194,13 +819,13 @@ mod tests {
             .unwrap();
         cache.apply(url.into(), channel).unwrap();
         cache.folders.insert(url.into(), "A & B".into());
-        assert_eq!(cache.export(&lib, "share.opml").unwrap(), 1);
+        assert_eq!(export_cache(&lib, &cache, "share.opml").unwrap(), 1);
         let xml = std::fs::read_to_string(lib.root.join("share.opml")).unwrap();
         assert!(!xml.contains("family.xml"));
         assert!(!xml.contains(&article));
-        assert!(cache.export(&lib, "share.opml").is_err());
-        assert!(cache.export(&lib, "../private.opml").is_err());
-        let preview = Import::preview(&lib, "share.opml", &Cache::default()).unwrap();
+        assert!(export_cache(&lib, &cache, "share.opml").is_err());
+        assert!(export_cache(&lib, &cache, "../private.opml").is_err());
+        let preview = preview_import(&lib, "share.opml", &Cache::default()).unwrap();
         assert_eq!(preview.entries[url], (title.into(), "A & B".into()));
     }
 
@@ -1219,8 +844,8 @@ mod tests {
         cache.saved.insert(first.id.clone(), first.clone());
         cache.folders.insert(source.into(), "Clips".into());
         assert!(cache.refresh_result(source, fetch(&lib, source)).is_err());
-        lib.store(STORE, &cache).unwrap();
-        let mut restored: Cache = lib.load(STORE).unwrap();
+        store_cache(&lib, &cache).unwrap();
+        let mut restored = load_cache(&lib).unwrap();
         assert_eq!(restored.sources[source].stories[0].id, first.id);
         assert!(restored.read.contains(&first.id));
         assert_eq!(restored.last_read.as_deref(), Some(first.id.as_str()));
