@@ -11,8 +11,9 @@ use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyn
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AuthorizationState, AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
-    ObservationFreshness, ObservationProvenance, OsAuthorizationObservation, OsPermissionProvider,
-    ProviderDescriptor, ProviderRegistry, ProviderRuntimeReport,
+    ObservationFreshness, ObservationProvenance, OsAuthorizationError,
+    OsAuthorizationObservation, OsPermissionProvider, ProviderDescriptor, ProviderRegistry,
+    ProviderRuntimeReport,
 };
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -551,22 +552,28 @@ impl OsPermissionProvider for PlatformOsPermissionProvider {
     fn request_os_authorization(
         &self,
         capability_id: &str,
-    ) -> Result<OsAuthorizationObservation, String> {
+    ) -> Result<OsAuthorizationObservation, OsAuthorizationError> {
         let obs = self.query_os_authorization(capability_id);
         match &obs.deployment {
             DeploymentReadiness::Ready => Ok(obs),
-            DeploymentReadiness::MissingDeclaration { details } => Err(format!(
-                "cannot prompt '{}' on {}: missing declaration ({})",
-                capability_id, self.platform, details
-            )),
-            DeploymentReadiness::RestrictedByPolicy { details } => Err(format!(
-                "cannot prompt '{}' on {}: restricted by policy ({})",
-                capability_id, self.platform, details
-            )),
-            DeploymentReadiness::Unknown => Err(format!(
-                "cannot prompt '{}' on {}: unknown deployment readiness",
-                capability_id, self.platform
-            )),
+            DeploymentReadiness::MissingDeclaration { details } => {
+                Err(OsAuthorizationError::MissingDeclaration {
+                    capability_id: capability_id.to_string(),
+                    platform: self.platform.to_string(),
+                    details: details.clone(),
+                })
+            }
+            DeploymentReadiness::RestrictedByPolicy { details } => {
+                Err(OsAuthorizationError::RestrictedByPolicy {
+                    capability_id: capability_id.to_string(),
+                    platform: self.platform.to_string(),
+                    details: details.clone(),
+                })
+            }
+            DeploymentReadiness::Unknown => Err(OsAuthorizationError::UnknownReadiness {
+                capability_id: capability_id.to_string(),
+                platform: self.platform.to_string(),
+            }),
         }
     }
 }

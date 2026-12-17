@@ -17,6 +17,7 @@ pub use environment::{
 };
 pub use permission::{
     HostPolicyOsPermissionProvider,
+    OsAuthorizationError,
     OsAuthorizationObservation,
     OsPermissionProvider,
 };
