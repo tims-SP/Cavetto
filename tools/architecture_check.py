@@ -946,6 +946,58 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
                         deps_union.add(e["target"])
         unit["internal_normal_deps"] = sorted(deps_union)
 
+    # I5 transition freeze: application UI must be TSX, not new Rust/GPUI views.
+    retiring_ui = policy.get("retiring_ui", [])
+    if not isinstance(retiring_ui, list):
+        raise ValueError("architecture policy 'retiring_ui' must be a list")
+    retiring_by_unit: dict[str, dict] = {}
+    for idx, entry in enumerate(retiring_ui):
+        rctx = f"retiring_ui[{idx}]"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{rctx} must be an object")
+        _check_exact_keys(entry, {"unit", "component", "reason", "exit_criteria"}, rctx)
+        unit_name = _require_non_empty_str(entry, "unit", rctx)
+        component_id = _require_non_empty_str(entry, "component", rctx)
+        _require_non_empty_str(entry, "reason", rctx)
+        _require_non_empty_str(entry, "exit_criteria", rctx)
+        if unit_name in retiring_by_unit:
+            raise ValueError(f"{rctx}: duplicate retiring_ui unit {unit_name!r}")
+        component = component_map.get(component_id)
+        if component is None:
+            raise ValueError(f"{rctx}: unknown catalog component {component_id!r}")
+        if component.get("kind") != "app":
+            raise ValueError(f"{rctx}: {component_id!r} must be an app component")
+        retiring_by_unit[unit_name] = entry
+
+    rust_by_name = {u["name"]: u for u in rust_units}
+    for unit in rust_units:
+        component = component_map[unit["component"]]
+        if component.get("kind") != "app" or unit["layer"] == "L4-adapter":
+            continue
+        uses_gpui = any(
+            target.startswith("gpui")
+            for mode_key, edges in unit["_active"].items()
+            for target in {e["target"] for e in edges}
+        )
+        if not uses_gpui:
+            continue
+        entry = retiring_by_unit.get(unit["name"])
+        if entry is None:
+            raise ValueError(
+                f"new Rust/GPUI application UI is prohibited by I5: {unit['name']} "
+                f"({unit['component']}) depends on gpui; implement upper-layer UI in SolidJS TSX"
+            )
+        if entry["component"] != unit["component"]:
+            raise ValueError(
+                f"retiring_ui component mismatch for {unit['name']}: "
+                f"policy {entry['component']!r}, metadata {unit['component']!r}"
+            )
+    stale_retiring = sorted(set(retiring_by_unit) - set(rust_by_name))
+    if stale_retiring:
+        raise ValueError(
+            f"stale retiring_ui entries (unit removed, delete freeze record): {stale_retiring}"
+        )
+
     # JS compliance checks
     for unit in js_units:
         layer_cfg = layers[unit["layer"]]

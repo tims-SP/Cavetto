@@ -8,13 +8,14 @@ publish = false
 layer = "L6-prod-composition"
 owner_domain = "DOM-ECO"
 component = "CMP-DESKTOP-WORKSPACE"
-role = "Linux 桌面工作区过渡性生产组装根（保留 Rust/GPUI 原生视图；后续上层 UI 仅使用 SolidJS）"
+role = "Linux 桌面工作区已冻结退役中的过渡性生产组装根（禁止新增 Rust/GPUI 上层视图；按清理计划迁入 SolidJS 后整体删除）"
 
 [dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false, features = ["font-kit"] }
 gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
 cavetto-core = { path = "../cavetto-core" }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
+cavetto-host-files = { path = "../cavetto-host-files" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

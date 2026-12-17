@@ -14,10 +14,10 @@ use tempfile::{NamedTempFile, TempDir};
 
 const MAX_SCAN: usize = 10_000;
 const MAX_DEPTH: usize = 32;
-pub(super) const PREVIEW: u64 = 8192;
+pub const PREVIEW: u64 = 8192;
 
 #[derive(Default)]
-pub(super) struct Progress {
+pub struct Progress {
     pub stop: AtomicBool,
     pub bytes: AtomicU64,
 }
@@ -31,7 +31,7 @@ impl Progress {
     }
 }
 
-pub(super) fn name(s: &str) -> Result<&str> {
+pub fn name(s: &str) -> Result<&str> {
     if s.trim().is_empty()
         || matches!(s, "." | "..")
         || s.len() > 255
@@ -47,7 +47,7 @@ pub(super) fn name(s: &str) -> Result<&str> {
     Ok(s)
 }
 
-pub(super) fn parts(path: &Path) -> Result<Vec<&str>> {
+pub fn parts(path: &Path) -> Result<Vec<&str>> {
     path.components()
         .map(|c| match c {
             Component::Normal(n) => name(n.to_str().ok_or_else(|| Error::other("Non-UTF-8 name"))?),
@@ -57,13 +57,13 @@ pub(super) fn parts(path: &Path) -> Result<Vec<&str>> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Revision {
+pub enum Revision {
     Local(u64, u64, i64, i64),
     Dav(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Entry {
+pub struct Entry {
     pub path: PathBuf,
     pub folder: bool,
     pub size: Option<u64>,
@@ -99,7 +99,7 @@ impl Entry {
 }
 
 #[derive(Default)]
-pub(super) struct Listing {
+pub struct Listing {
     pub entries: Vec<Entry>,
     pub skipped: usize,
     pub partial: bool,
@@ -112,7 +112,7 @@ impl Listing {
     }
 }
 
-pub(super) fn preview(reader: impl Read) -> Result<String> {
+pub fn preview(reader: impl Read) -> Result<String> {
     let mut bytes = vec![];
     reader.take(PREVIEW + 1).read_to_end(&mut bytes)?;
     if bytes.is_empty() {
@@ -153,7 +153,7 @@ pub(super) fn preview(reader: impl Read) -> Result<String> {
 }
 
 #[derive(Clone)]
-pub(super) struct Local {
+pub struct Local {
     root: Arc<File>,
     base: PathBuf,
     private: PathBuf,

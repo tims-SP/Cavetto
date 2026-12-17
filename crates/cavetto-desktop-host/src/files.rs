@@ -1,23 +1,18 @@
 //! User-selected local library and optional WebDAV collection.
-mod dav;
-mod local;
-#[cfg(test)]
-mod tests;
-
 use crate::{
     input::{Input, Submit},
     library::{button, err, row, MINT, MUTED, PANEL},
     Share,
 };
-use dav::{Dav, Methods};
+use cavetto_host_files::{
+    dav::{can_send_subtitles, Dav, Methods},
+    local::{self, Entry, Listing, Local, Progress},
+};
+pub use cavetto_host_files::SubtitleRequest;
 use gpui::{div, prelude::*, px, rgb, uniform_list, Context, Entity, EventEmitter, Window};
-use local::{Entry, Listing, Local, Progress};
 use std::io::{Error, Result as IoResult};
 use std::path::PathBuf;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::{atomic::Ordering, Arc};
 use std::time::Duration;
 
 pub struct Files {
@@ -98,31 +93,6 @@ impl Files {
 impl EventEmitter<Share> for Files {}
 impl EventEmitter<SubtitleRequest> for Files {}
 
-/// One explicit selection authorizes a single read of that WebDAV revision.
-/// The shell can bind this request to an existing playback session before I/O.
-#[derive(Clone)]
-pub struct SubtitleRequest {
-    server: Arc<Dav>,
-    item: Entry,
-    consumed: Arc<AtomicBool>,
-}
-
-impl SubtitleRequest {
-    fn new(server: Arc<Dav>, item: Entry) -> Self {
-        Self {
-            server,
-            item,
-            consumed: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub fn read(&self) -> Result<Vec<u8>, String> {
-        if self.consumed.swap(true, Ordering::AcqRel) {
-            return Err("Subtitle request already used".into());
-        }
-        self.server.subtitles(&self.item).map_err(err)
-    }
-}
 
 impl Drop for Files {
     fn drop(&mut self) {
@@ -507,7 +477,7 @@ impl Files {
                     }),
                     Action::Subtitles => {
                         if let Ok(server) = server {
-                            if remote && dav::can_send_subtitles(&item) && !self.sending_subtitles {
+                            if remote && can_send_subtitles(&item) && !self.sending_subtitles {
                                 self.sending_subtitles = true;
                                 self.status = "Sending subtitles…".into();
                                 self.error = false;
@@ -732,7 +702,7 @@ impl Files {
                                 Action::Download,
                                 cx,
                             ));
-                            if !self.sending_subtitles && dav::can_send_subtitles(item) {
+                            if !self.sending_subtitles && can_send_subtitles(item) {
                                 actions = actions.child(control(
                                     "send-subtitles",
                                     "Send subtitles to Video",

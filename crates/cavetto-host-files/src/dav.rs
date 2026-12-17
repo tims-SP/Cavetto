@@ -20,7 +20,7 @@ const XML_LIMIT: u64 = 4 * 1024 * 1024;
 const PROPS: &str = r#"<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getetag/></D:prop></D:propfind>"#;
 
 #[derive(Default, Clone, Copy)]
-pub(super) struct Methods {
+pub struct Methods {
     pub mkdir: bool,
     pub copy: bool,
     pub relocate: bool,
@@ -53,12 +53,12 @@ impl Methods {
     }
 }
 
-pub(super) struct Dav {
+pub struct Dav {
     base: Url,
     auth: Option<(String, String)>,
 }
 
-pub(super) fn can_send_subtitles(entry: &Entry) -> bool {
+pub fn can_send_subtitles(entry: &Entry) -> bool {
     !entry.folder
         && matches!(entry.revision, Revision::Dav(Some(_)))
         && entry.size.is_none_or(|n| n <= SUBTITLE_LIMIT)

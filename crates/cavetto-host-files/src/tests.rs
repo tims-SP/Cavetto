@@ -1,5 +1,5 @@
-use super::dav::Dav;
-use super::local::{self, Entry, Local, Progress};
+use crate::dav::Dav;
+use crate::local::{self, Entry, Local, Progress};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -321,20 +321,20 @@ fn webdav_subtitle_is_read_once_in_memory_for_the_selected_revision() {
         size: Some(text.len() as u64),
         revision: local::Revision::Dav(Some("\"v1\"".into())),
     };
-    let request = super::SubtitleRequest::new(dav.clone(), entry.clone());
+    let request = crate::SubtitleRequest::new(dav.clone(), entry.clone());
     let copy = request.clone();
     assert_eq!(request.read().unwrap(), text.as_bytes());
     assert!(copy.read().unwrap_err().contains("already used"));
     server.join().unwrap();
     entry.size = Some(512 * 1024 + 1);
-    assert!(!super::dav::can_send_subtitles(&entry));
+    assert!(!crate::dav::can_send_subtitles(&entry));
     entry.size = None;
     entry.path = "cue.txt".into();
-    assert!(!super::dav::can_send_subtitles(&entry));
+    assert!(!crate::dav::can_send_subtitles(&entry));
     entry.path = "cue.SRT".into();
-    assert!(super::dav::can_send_subtitles(&entry));
+    assert!(crate::dav::can_send_subtitles(&entry));
     entry.revision = local::Revision::Dav(None);
-    assert!(!super::dav::can_send_subtitles(&entry));
+    assert!(!crate::dav::can_send_subtitles(&entry));
 }
 
 #[test]

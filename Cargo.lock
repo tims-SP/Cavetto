@@ -975,6 +975,7 @@ version = "0.1.0"
 dependencies = [
  "cavetto-capability-gateway",
  "cavetto-core",
+ "cavetto-host-files",
  "gpui",
  "gpui_platform",
  "image",
@@ -1190,6 +1191,18 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "cavetto-host-files"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "reqwest",
+ "roxmltree 0.21.2",
+ "rustix",
+ "tempfile",
+ "url",
 ]
 
 [[package]]

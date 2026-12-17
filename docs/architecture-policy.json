@@ -252,5 +252,13 @@
     "@cavetto/test-sdk": [
       "index.mjs"
     ]
-  }
+  },
+  "retiring_ui": [
+    {
+      "unit": "cavetto-desktop",
+      "component": "CMP-DESKTOP-WORKSPACE",
+      "reason": "过渡期 Linux 桌面 Rust/GPUI 原生视图已冻结；只允许迁移、缺陷修复或删除，禁止新增上层应用界面。",
+      "exit_criteria": "删除 crates/cavetto-desktop-host 与 apps/desktop/tests，六个内置应用与 Home 全部迁入 SolidJS（TSX）+ Foundation Host/Capability Gateway。"
+    }
+  ]
 }

@@ -31,9 +31,19 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 以下事项来自 PR #63 治理收敛后的遗留工程尾项以及目标架构对照核查，均**尚未闭环**，不得标为完成：
 
 ### 4.1 明确过渡：桌面端原生 GPUI 视图退役与 SolidJS 唯一上层 UI 收口
+- **执行状态：阶段 0 已冻结，破坏性清理执行中**。不保留 `cavetto-desktop` 作为长期兼容路径，也不维持 Rust/GPUI 与 SolidJS 双轨运行。
 - **`crates/cavetto-desktop-host`（`cavetto-desktop`）明确为阶段性过渡实现**：当前内部仍保留用 Rust/GPUI 直接编写的原生视图（包括尚未在 TSX 端覆盖的照片查看器、视频播放器、电子书阅读器，以及模块内直连的文件/WebDAV/媒体逻辑）。
+- **冻结规则**：`docs/architecture-policy.json` 的 `retiring_ui` 登记了唯一过渡单元 `cavetto-desktop`。架构校验器禁止新增 Rust/GPUI 上层应用界面；该单元只允许迁移、缺陷修复和删除，删除后必须同步移除冻结记录。
 - **既定方向与平权原则**：**后续所有上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再新增 Rust/GPUI 直连上层应用视图。基础 App 与普通 App **权限完全一致**（仅在产品设计中承担更多默认角色与生态职责，不享有 Core 私有权限或免授权特权）。
-- **待完成收口**：将照片、视频、电子书等能力迁入 SolidJS（TSX）+ Capability Gateway + `Surface`/`Feature` 应用生态后，退役 `cavetto-desktop-host` 中的原生 UI 视图，并同步清理 `apps/desktop/tests/` 遗留目录，使内置基础能力与普通 App 运行在同一平权权限边界上。
+- **破坏性边界**：不保留旧 `cavetto-desktop` 二进制/CLI、旧 Rust GPUI 应用视图、旧 Python 桌面流程测试及旧私有状态格式的运行时兼容；用户资料库文件原位保留。旧私有状态需要时只提供一次性离线导出/导入，不进入双读路径。
+- **执行顺序**：
+  1. [x] 冻结过渡实现并在架构校验器中禁止新增 Rust/GPUI 应用 UI。
+  2. [ ] 将原生视图中的文件/WebDAV、图片、电子书、视频、Feed/Home 能力收敛到 Capability Gateway / Foundation Host，并补无 UI 测试。（进展：文件/WebDAV Provider 已抽取为 L2 `crates/cavetto-host-files`，原桌面 `files/local.rs`、`files/dav.rs` 与 9 项纯逻辑测试已迁入；其余能力待迁移。）
+  3. [ ] 在 `apps/foundation` 完成 Shell/Home、Feed、Board、Files、Image Library、Video Player、E-book Reader 的 SolidJS（TSX）实现与行为核对。
+  4. [ ] 用 Foundation/Dev Host 真实输入测试替换 `apps/desktop/tests/` 旧流程，保留有价值的 X11/WebDAV/mpv 验证场景。
+  5. [ ] 破坏性删除 `crates/cavetto-desktop-host`、`apps/desktop/tests/`、旧文档、CI、打包和 catalog 引用，并同步清理 `retiring_ui` 记录。
+  6. [ ] 通过 `npm run test:protocol`、`npm run test:ts`、`cargo test --workspace`、`python3 tools/architecture_check.py`、`python3 tools/docs_catalog.py --check`、Python 工具链测试与 Linux GPUI 真实输入验证。
+- **最终退出条件**：仓库中不再存在 Rust/GPUI 直写的上层应用视图；六个内置应用与 Home 均由 TSX/SolidJS 编写；平台能力全部经由 Host/Capability Gateway；旧过渡 crate、测试、文档、打包和 CI 路径全部消失。
 
 ### 4.2 Rust 工具链与规范尾项（见 `RUST_STYLE.md` §5、§7.1 及 `docs/references/rust/`）
 - **`spidermonkey.rs` 缩小 `unsafe` 作用域并补齐 `// SAFETY:` 注释**：PR #63 在 `crates/cavetto-spidermonkey/src/spidermonkey.rs` 为满足 `unsafe_op_in_unsafe_fn` 将 9 处 `unsafe fn` / `unsafe extern "C" fn`（`check_interrupt`、`track_rejection`、`console_log`、`emit`、`capability`、`callback`、`debug_exchange_pause`、`debug_reply`、`debug_eval_with_permit`）整个函数体包进了 `unsafe { ... }`，未缩小 `unsafe` 块边界也未逐块补齐 `// SAFETY:` 安全前提说明（对照 Google Rust Style Guide 与 Microsoft `M-UNSAFE`）。

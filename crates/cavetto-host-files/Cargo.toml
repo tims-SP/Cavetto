@@ -1,0 +1,22 @@
+[package]
+name = "cavetto-host-files"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata.cavetto]
+layer = "L2-services"
+owner_domain = "DOM-CAP"
+component = "CMP-HOST-FILES"
+role = "受控本地文件与 WebDAV 存储能力 Provider（路径约束、事务写入、回执与一次性字幕读取）"
+
+[dependencies]
+percent-encoding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+roxmltree = "0.21"
+rustix = { version = "1", features = ["fs"] }
+tempfile = "3"
+url = "2"
+
+[lints]
+workspace = true

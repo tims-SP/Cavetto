@@ -1,6 +1,6 @@
 # cavetto-desktop
 
-> 架构定位：`L6-prod-composition` · `DOM-ECO` · `CMP-DESKTOP-WORKSPACE` · **Linux 桌面工作区过渡性生产组装根（保留 Rust/GPUI 原生视图；后续上层 UI 仅使用 SolidJS）**
+> 架构定位：`L6-prod-composition` · `DOM-ECO` · `CMP-DESKTOP-WORKSPACE` · **Linux 桌面工作区已冻结退役中的过渡性生产组装根（禁止新增 Rust/GPUI 上层视图，按清理计划迁入 SolidJS 后整体删除）**
 
 本文件是该单元的就近说明；全局分层、依赖方向与合规状态以 [../../docs/ARCHITECTURE_MAP.zh-CN.md](../../docs/ARCHITECTURE_MAP.zh-CN.md) 和 [../../docs/architecture-policy.json](../../docs/architecture-policy.json) 为准，行为契约与功能状态以产品目录/所属契约为准，项目方向见 [AGENTS.md](../../AGENTS.md)。
 

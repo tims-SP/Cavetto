@@ -500,6 +500,21 @@
       "summary": "Unified Rust Capability Registry, Dynamic Permission Engine (default-deny, async prompt, persistent store, OS revoke & AppLifecyclePhase cleanup), Linux host adapters with honest unsupported probing, and SSRF-safe reqwest Network Gateway (CAP0-CAP2)."
     },
     {
+      "id": "CMP-HOST-FILES",
+      "name": "Host File & WebDAV Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-files/Cargo.toml",
+        "crates/cavetto-host-files/src/lib.rs",
+        "crates/cavetto-host-files/src/local.rs",
+        "crates/cavetto-host-files/src/dav.rs",
+        "crates/cavetto-host-files/src/tests.rs"
+      ],
+      "summary": "Bounded local-library and optional WebDAV provider with descriptor-based path containment, conditional writes, receipts, and one-shot subtitle reads."
+    },
+    {
       "id": "CMP-MOTION-ENGINE",
       "name": "cavetto-motion Engine crate (M1)",
       "kind": "crate",
@@ -610,9 +625,6 @@
         "crates/cavetto-desktop-host/src/books.rs",
         "crates/cavetto-desktop-host/src/books/parse.rs",
         "crates/cavetto-desktop-host/src/files.rs",
-        "crates/cavetto-desktop-host/src/files/dav.rs",
-        "crates/cavetto-desktop-host/src/files/local.rs",
-        "crates/cavetto-desktop-host/src/files/tests.rs",
         "crates/cavetto-desktop-host/src/home.rs",
         "crates/cavetto-desktop-host/src/images.rs",
         "crates/cavetto-desktop-host/src/images/assets.rs",

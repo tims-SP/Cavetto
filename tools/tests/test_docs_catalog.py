@@ -199,6 +199,33 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "architecture external dependency violation"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
+    def test_arch_policy_rejects_unregistered_rust_gpui_app_ui(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            policy_path = tmp_root / "docs" / "architecture-policy.json"
+            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            policy["retiring_ui"] = []
+            policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "new Rust/GPUI application UI is prohibited by I5"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
+    def test_arch_policy_rejects_stale_retiring_ui_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            policy_path = tmp_root / "docs" / "architecture-policy.json"
+            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            policy["retiring_ui"].append({
+                "unit": "cavetto-removed-desktop",
+                "component": "CMP-DESKTOP-WORKSPACE",
+                "reason": "negative-test fixture",
+                "exit_criteria": "remove fixture entry",
+            })
+            policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "stale retiring_ui entries"):
+                docs_catalog.validate_architecture_policy(tmp_root, cat)
+
     def test_arch_policy_rejects_missing_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
