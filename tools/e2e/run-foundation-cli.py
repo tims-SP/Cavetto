@@ -307,8 +307,9 @@ def verify(args, env, root, browser=None, *, driver=None):
         if boots[-1]["storage"] == "IndexedDB":
             return bytes(idb_file("read", path))
         data = page.evaluate("""async ([library, folder, name]) => {
-          const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
-          const sub = await dir.getDirectoryHandle(folder);
+          const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+          const home = await root.getDirectoryHandle("home");
+          const sub = await home.getDirectoryHandle(folder);
           const file = await (await sub.getFileHandle(name)).getFile();
           return Array.from(new Uint8Array(await file.arrayBuffer()));
         }""", [library, path.parent.name, path.name])
@@ -322,8 +323,9 @@ def verify(args, env, root, browser=None, *, driver=None):
             idb_file("edit", path, list(content))
             return
         page.evaluate("""async ([library, folder, name, value]) => {
-          const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
-          const sub = await dir.getDirectoryHandle(folder);
+          const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+          const home = await root.getDirectoryHandle("home");
+          const sub = await home.getDirectoryHandle(folder);
           const stream = await (await sub.getFileHandle(name)).createWritable();
           await stream.write(value);
           await stream.close();
@@ -364,11 +366,14 @@ def verify(args, env, root, browser=None, *, driver=None):
                   tx.onabort = () => reject(tx.error || Error("No confirmed save"));
                 });
               } finally { db.close(); }
-            }""", [library, key])
+            }""", [library, "sandboxes/file-manager/business/" + key])
         else:
             page.evaluate("""async ([library, key]) => {
-              const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
-              const handle = await dir.getFileHandle(key);
+              const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+              const sandboxes = await root.getDirectoryHandle("sandboxes");
+              const app = await sandboxes.getDirectoryHandle("file-manager");
+              const business = await app.getDirectoryHandle("business");
+              const handle = await business.getFileHandle(key);
               const value = JSON.parse(await (await handle.getFile()).text());
               if (value.result?.status !== "saved") throw Error("No confirmed save");
               const stream = await handle.createWritable();
@@ -384,8 +389,8 @@ def verify(args, env, root, browser=None, *, driver=None):
         if boots[-1]["storage"] == "IndexedDB":
             return idb_file("count") == 0
         return page.evaluate("""async library => {
-          const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
-          // Before Files first mounts, one or both folders may not yet exist.
+          const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(library);
+          const dir = await root.getDirectoryHandle("home");
           for await (const [folder, sub] of dir.entries()) {
             if (!['Documents', 'Archive'].includes(folder)) continue;
             for await (const name of sub.keys()) if (name.endsWith('.txt')) return false;
