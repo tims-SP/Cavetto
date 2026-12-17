@@ -329,7 +329,9 @@ impl AsymKey {
                 (_, true) => "sign",
                 (_, false) => "verify",
             };
-            if usage.iter().any(|v| v != expected) || self.private() && usage.is_empty() {
+            if usage.iter().any(|v| v != expected)
+                || (self.private() && usage.is_empty() && algorithm != "RSA-OAEP")
+            {
                 return Err("EACCES: key usage".into());
             }
         }
@@ -714,6 +716,10 @@ fn from_jwk(raw: &[u8], spec: &Value) -> R<AsymKey> {
                 ("RSA-PSS", Some("sha256"), _) => "PS256",
                 ("RSA-PSS", Some("sha384"), _) => "PS384",
                 ("RSA-PSS", Some("sha512"), _) => "PS512",
+                ("RSA-OAEP", Some("sha1"), _) => "RSA-OAEP",
+                ("RSA-OAEP", Some("sha256"), _) => "RSA-OAEP-256",
+                ("RSA-OAEP", Some("sha384"), _) => "RSA-OAEP-384",
+                ("RSA-OAEP", Some("sha512"), _) => "RSA-OAEP-512",
                 ("ECDSA", _, Some("P-256")) => "ES256",
                 ("ECDSA", _, Some("P-384")) => "ES384",
                 ("ED25519", _, _) => "EdDSA",
@@ -723,7 +729,12 @@ fn from_jwk(raw: &[u8], spec: &Value) -> R<AsymKey> {
                 return Err("EINVAL: JWK algorithm mismatch".into());
             }
         }
-        if j.get("use").is_some() && j["use"] != "sig" {
+        let expected_use = if spec["algorithm"] == "RSA-OAEP" {
+            "enc"
+        } else {
+            "sig"
+        };
+        if j.get("use").is_some() && j["use"] != expected_use {
             return Err("EACCES: JWK use".into());
         }
     }
@@ -920,6 +931,28 @@ pub(super) fn import(spec: &Value, raw: &[u8]) -> R<AsymKey> {
     Ok(k)
 }
 pub(super) fn generate(spec: &Value) -> R<Zeroizing<Vec<u8>>> {
+    if let Some(bits) = spec["modulusLength"].as_u64() {
+        if !(2048..=4096).contains(&bits) {
+            return Err("ERR_OUT_OF_RANGE: RSA key size policy 2048-4096".into());
+        }
+        let exponent = match spec.get("publicExponent") {
+            None | Some(Value::Null) => 65_537u64,
+            Some(v) => v.as_u64().ok_or("EINVAL: RSA public exponent")?,
+        };
+        if exponent < 3 || exponent > 0x1_ffff_ffff || exponent % 2 == 0 {
+            return Err("ERR_OUT_OF_RANGE: RSA public exponent policy".into());
+        }
+        use rsa::pkcs8::EncodePrivateKey as _;
+        let mut rng = getrandom::SysRng;
+        let key = if exponent == 65_537 {
+            RsaPrivateKey::new(&mut rng, bits as usize)
+        } else {
+            RsaPrivateKey::new_with_exp(&mut rng, bits as usize, rsa::BoxedUint::from(exponent))
+        }
+        .map_err(|e| format!("EIO: RSA key generation failed: {e}"))?;
+        let der = key.to_pkcs8_der().map_err(invalid)?;
+        return Ok(Zeroizing::new(der.as_bytes().to_vec()));
+    }
     let kind = match spec["curve"].as_str() {
         Some("P-256") => Kind::P256,
         Some("P-384") => Kind::P384,
@@ -1052,5 +1085,31 @@ mod tests {
             "unsupported padding must fail",
         );
         assert!(err.contains("ENOTSUP"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn rsa_generation_honors_policy_and_supports_weba_oaep_keys() {
+        let der =
+            generate(&json!({"modulusLength":2048,"publicExponent":65537})).expect("generate");
+        let spec = json!({
+            "algorithm":"RSA-OAEP","format":"pkcs8","type":"private",
+            "hash":"sha256","extractable":true,"usages":["decrypt"]
+        });
+        let key = import(&spec, &der).expect("import RSA-OAEP private key");
+        let public = key.public_only();
+        let args = json!({"padding":"oaep","hash":"sha256"});
+        let cipher = public
+            .encrypt_or_decrypt("asym.encrypt", &args, b"webcrypto")
+            .expect("encrypt")
+            .bytes
+            .expect("ciphertext");
+        let plain = key
+            .encrypt_or_decrypt("asym.decrypt", &args, &cipher)
+            .expect("decrypt")
+            .bytes
+            .expect("plaintext");
+        assert_eq!(plain, b"webcrypto");
+        assert!(generate(&json!({"modulusLength":1024})).is_err());
+        assert!(generate(&json!({"modulusLength":2048,"publicExponent":2})).is_err());
     }
 }

@@ -105,23 +105,33 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   sign(k,enc){if(!this.#sign)throw invalid('Expected Sign');const v=buffer(this.#finish(k));return enc?v.toString(enc):v}
   verify(k,sig,enc){if(this.#sign)throw invalid('Expected Verify');return this.#finish(k,bytes(sig,enc))}
  }
+ function rsaParams(bits,exp){
+  if(!Number.isSafeInteger(bits)||bits<2048||bits>4096)throw error('ERR_OUT_OF_RANGE','RSA modulusLength must be 2048-4096');
+  let pe=exp??65537;
+  if(pe instanceof Uint8Array){let n=0;for(const b of pe)n=n*256+b;pe=n}
+  if(!Number.isSafeInteger(pe)||pe<3||pe>0xffffffff||pe%2===0)throw error('ERR_OUT_OF_RANGE','Invalid RSA publicExponent');
+  return {modulusLength:bits,publicExponent:pe};
+ }
  function nodeGen(type,opts){
+  if(type==='rsa')return {...nodeSpec('any','pkcs8'),...rsaParams(opts?.modulusLength??2048,opts?.publicExponent)};
   let curve;if(type==='ec')curve=({'prime256v1':'P-256','secp256r1':'P-256','P-256':'P-256','secp384r1':'P-384','P-384':'P-384'})[opts?.namedCurve];else if(type==='ed25519')curve='Ed25519';
-  if(!curve)throw unsupported('Only P-256, P-384 and Ed25519 key generation supported');
+  if(!curve)throw unsupported('Only RSA, P-256, P-384 and Ed25519 key generation supported');
   return {...nodeSpec('any','pkcs8'),curve};
  }
  function nodePair(pair,opts){const pub=new AsymmetricKey(pair.publicKey),priv=new AsymmetricKey(pair.privateKey);return {publicKey:opts?.publicKeyEncoding?pub.export(opts.publicKeyEncoding):pub,privateKey:opts?.privateKeyEncoding?priv.export(opts.privateKeyEncoding):priv}}
  function generateKeyPairSync(type,opts){return nodePair(sync('asym.generate',nodeGen(type,opts)),opts)}
  function generateKeyPair(type,opts,cb){if(typeof opts==='function'){cb=opts;opts=undefined}if(typeof cb!=='function')throw invalid('callback');asyncOp('asym.generate',nodeGen(type,opts)).then(p=>{let pair;try{pair=nodePair(p,opts)}catch(e){cb(e);return}cb(null,pair.publicKey,pair.privateKey)},cb)}
  const name=a=>(typeof a==='string'?a:a?.name)?.toUpperCase();
- const isAsym=a=>['RSASSA-PKCS1-V1_5','RSA-PSS','ECDSA','ED25519'].includes(name(a));
+ const isAsym=a=>['RSASSA-PKCS1-V1_5','RSA-PSS','RSA-OAEP','ECDSA','ED25519'].includes(name(a));
  const canonical=n=>n==='RSASSA-PKCS1-V1_5'?'RSASSA-PKCS1-v1_5':n==='ED25519'?'Ed25519':n;
  function webSpec(a,extractable,usages,type,format){
-  if(!Array.isArray(usages)||usages.some(u=>!['sign','verify'].includes(u)))throw dom('SyntaxError','Invalid key usage');
   const algorithm=name(a);if(!isAsym(a))throw dom('NotSupportedError','Unsupported algorithm');
+  const allowed=algorithm==='RSA-OAEP'?['encrypt','decrypt']:['sign','verify'];
+  if(!Array.isArray(usages)||usages.some(u=>!allowed.includes(u)))throw dom('SyntaxError','Invalid key usage');
   const spec={algorithm,type,format,extractable:!!extractable,usages:[...new Set(usages)]};
   if(algorithm==='ECDSA'){if(!['P-256','P-384'].includes(a.namedCurve))throw dom('NotSupportedError','Unsupported curve');spec.curve=a.namedCurve}
   else if(algorithm==='ED25519')spec.curve='Ed25519';
+  else if(algorithm==='RSA-OAEP'){Object.assign(spec,rsaParams(a.modulusLength??2048,a.publicExponent));spec.hash=webHash(a.hash).toLowerCase().replace('-','')}
   else spec.hash=webHash(a.hash).toLowerCase().replace('-','');
   return spec;
  }
@@ -150,7 +160,11 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
  async function webVerify(a,k,s,v){return keyOp(k.id,'verify','asym.verify',webParams(a,k),bytes(v),bytes(s))}
  async function webGenerate(a,extractable,usages){
   const spec=webSpec(a,extractable,usages,'any','pkcs8');
-  if(!spec.curve)throw dom('NotSupportedError','RSA generation unsupported');
+  if(spec.algorithm==='RSA-OAEP'){
+   let pair;try{pair=await asyncOp('asym.generate',spec)}catch(e){throw dom('OperationError',e.message)}
+   return {privateKey:webAdopt(pair.privateKey,spec,spec.usages.filter(u=>u==='decrypt'),!!extractable),publicKey:webAdopt(pair.publicKey,spec,spec.usages.filter(u=>u==='encrypt'),true)};
+  }
+  if(!spec.curve)throw dom('NotSupportedError','Key generation unsupported');
   if(!spec.usages.includes('sign'))throw dom('SyntaxError','Private key requires sign usage');
   const pair=await asyncOp('asym.generate',spec);
   return {privateKey:webAdopt(pair.privateKey,spec,['sign']),publicKey:webAdopt(pair.publicKey,spec,spec.usages.filter(u=>u==='verify'),true)};

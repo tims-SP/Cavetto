@@ -110,6 +110,13 @@ const subtle={
 };
 function cipher(op,a,k,v){
  const info=usable(k,a,op),name=info.algorithm.name;
+ if(name==='RSA-OAEP'){
+  if(info.type==='secret')throw dom('InvalidAccessError','RSA key required');
+  const hash=info.algorithm.hash?.name.toLowerCase().replace('-','');
+  if(!hash)throw dom('OperationError','RSA-OAEP hash missing');
+  try{return keyOp(info.id,op,op==='encrypt'?'asym.encrypt':'asym.decrypt',{padding:'oaep',hash},bytes(v)).then(r=>ab(r),e=>{throw dom('OperationError',e.message)})}
+  catch(e){throw dom('OperationError',e.message)}
+ }
  if(!['AES-GCM','AES-CBC','AES-CTR'].includes(name))throw dom('NotSupportedError','Unsupported AES algorithm');
  if(name==='AES-GCM'&&a.tagLength!==undefined&&a.tagLength!==128)throw dom('NotSupportedError','Only 128-bit GCM tags supported');
  if(name==='AES-CTR'&&a.length!==128)throw dom('NotSupportedError','Only 128-bit CTR counter supported');

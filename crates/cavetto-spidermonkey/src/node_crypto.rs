@@ -289,14 +289,29 @@ impl CryptoTable {
         public["extractable"] = json!(true);
         if spec["algorithm"] != "NODE" {
             let usages = spec["usages"].as_array().ok_or("EINVAL: key usages")?;
-            if !usages.contains(&json!("sign"))
-                || usages.iter().any(|u| u != "sign" && u != "verify")
-            {
+            let (private_usage, public_usage) = if spec["algorithm"] == "RSA-OAEP" {
+                ("decrypt", "encrypt")
+            } else {
+                ("sign", "verify")
+            };
+            let valid = if spec["algorithm"] == "RSA-OAEP" {
+                usages.iter().all(|u| u == "encrypt" || u == "decrypt")
+            } else {
+                usages.contains(&json!(private_usage))
+                    && usages
+                        .iter()
+                        .all(|u| u == private_usage || u == public_usage)
+            };
+            if !valid {
                 return Err("EACCES: key generation usages".into());
             }
-            private["usages"] = json!(["sign"]);
-            public["usages"] = json!(if usages.contains(&json!("verify")) {
-                vec!["verify"]
+            private["usages"] = json!(if usages.contains(&json!(private_usage)) {
+                vec![private_usage]
+            } else {
+                vec![]
+            });
+            public["usages"] = json!(if usages.contains(&json!(public_usage)) {
+                vec![public_usage]
             } else {
                 vec![]
             });

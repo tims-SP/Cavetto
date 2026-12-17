@@ -1,7 +1,7 @@
 const fixture=require('./r7-key-fixtures.json'),{Buffer}=require('buffer');
 const check=(v,m)=>{if(!v)throw Error(m)};
 function fails(fn,label){let err;try{fn()}catch(e){err=e}check(err,label);check(typeof err.code==='string'&&err.code.length>0,label+' error code')}
-module.exports=function workload(crypto){
+module.exports=async function workload(crypto){
  const entry=fixture.entries.find(e=>e.type==='rsa');
  const pub=crypto.createPublicKey(entry.publicPem),priv=crypto.createPrivateKey(entry.privatePem);
  const data=Buffer.from('cavetto R8.2 OAEP payload');
@@ -25,5 +25,27 @@ module.exports=function workload(crypto){
  fails(()=>crypto.publicEncrypt(pub,Buffer.alloc(300),{}),'oversized plaintext rejected');
  fails(()=>crypto.publicEncrypt({key:pub,padding:crypto.constants.RSA_PKCS1_PADDING},data),'pkcs1 padding rejected');
  fails(()=>crypto.publicEncrypt({key:pub,oaepHash:'md5'},data),'md5 OAEP hash rejected');
- return {results:['rsa-oaep-sha1','rsa-oaep-sha256','rsa-oaep-sha384','rsa-oaep-sha512','oaep-label','tamper-reject','pem-input','error-paths']};
+ const pair=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
+ check(pair.publicKey.asymmetricKeyType==='rsa'&&pair.publicKey.asymmetricKeyDetails.modulusLength===2048,'Node RSA keygen metadata');
+ const gc=crypto.publicEncrypt(pair.publicKey,data);
+ check(crypto.privateDecrypt(pair.privateKey,gc).equals(data),'Node RSA keygen OAEP roundtrip');
+ const encoded=crypto.generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
+ check(typeof encoded.privateKey==='string'&&encoded.privateKey.startsWith('-----BEGIN PRIVATE KEY-----'),'RSA private PEM encoding');
+ check(typeof encoded.publicKey==='string'&&encoded.publicKey.startsWith('-----BEGIN PUBLIC KEY-----'),'RSA public PEM encoding');
+ fails(()=>crypto.generateKeyPairSync('rsa',{modulusLength:1024}),'RSA key size policy');
+ const subtle=crypto.webcrypto.subtle,alg={name:'RSA-OAEP',hash:'SHA-256'};
+ const wk=await subtle.importKey('jwk',entry.privateJwk,alg,true,['decrypt']);
+ const wv=await subtle.importKey('jwk',entry.publicJwk,alg,true,['encrypt']);
+ const wct=await subtle.encrypt(alg,wv,data);
+ check(new Uint8Array(wct).length===256,'WebCrypto RSA-OAEP ciphertext length');
+ check(Buffer.from(await subtle.decrypt(alg,wk,wct)).equals(data),'WebCrypto RSA-OAEP roundtrip');
+ let bad=false;try{await subtle.decrypt(alg,wk,wct.slice(0,255))}catch{bad=true}check(bad,'WebCrypto RSA-OAEP rejects short ciphertext');
+ const generated=await subtle.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['encrypt','decrypt']);
+ check(generated.publicKey.algorithm.modulusLength===2048&&generated.privateKey.algorithm.hash.name==='SHA-256','WebCrypto RSA-OAEP generated metadata');
+ const gct=await subtle.encrypt({name:'RSA-OAEP'},generated.publicKey,data);
+ check(Buffer.from(await subtle.decrypt({name:'RSA-OAEP'},generated.privateKey,gct)).equals(data),'WebCrypto RSA-OAEP generated roundtrip');
+ const jwk=await subtle.exportKey('jwk',generated.publicKey);
+ const reimported=await subtle.importKey('jwk',jwk,{name:'RSA-OAEP',hash:'SHA-256'},true,['encrypt']);
+ check(Buffer.from(await subtle.decrypt({name:'RSA-OAEP'},generated.privateKey,await subtle.encrypt({name:'RSA-OAEP'},reimported,data))).equals(data),'WebCrypto RSA-OAEP JWK reimport');
+ return {results:['rsa-oaep-sha1','rsa-oaep-sha256','rsa-oaep-sha384','rsa-oaep-sha512','oaep-label','tamper-reject','pem-input','error-paths','node-rsa-keygen','webcrypto-rsa-oaep','webcrypto-rsa-keygen']};
 };
