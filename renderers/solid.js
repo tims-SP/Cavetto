@@ -1,1 +1,22 @@
-export * from "./solid.ts";
+export {
+  createComponent,
+  render,
+  effect,
+  memo,
+  createElement,
+  createTextNode,
+  insertNode,
+  spread,
+  setProp,
+  mergeProps,
+  applyRef,
+  ref,
+  insert,
+  For,
+  Repeat,
+  Show,
+  Switch,
+  Match,
+  flush,
+  onSettled,
+} from "./solid.ts";

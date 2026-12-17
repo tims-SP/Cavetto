@@ -419,7 +419,7 @@ window.__cavettoWebHostOnEvents = function (eventsJson) {
   }
   if (cap && evsList.length > 0) {
     const first = evsList[0];
-    if (cap.routedNodeId == null && first?.target_node_id != null) {
+    if ((cap.routedNodeId === null || cap.routedNodeId === undefined) && first?.target_node_id !== null && first?.target_node_id !== undefined) {
       cap.routedNodeId = Number(first.target_node_id);
       cap.routedPublicId = first.public_id ?? null;
     }
@@ -471,7 +471,7 @@ function updatePreviewHud(snapOverride = null) {
 
 function collectNodesMap(node, out = new Map()) {
   if (!node || typeof node !== "object") return out;
-  if (node.scene_node_id != null) {
+  if (node.scene_node_id !== null && node.scene_node_id !== undefined) {
     out.set(Number(node.scene_node_id), node);
   }
   if (Array.isArray(node.children)) {
@@ -485,7 +485,7 @@ function updateBoundsOverlay() {
   const label = document.getElementById("cavetto-bounds-label");
   if (!overlay || !label) return;
   const targetId = selectedNodeId ?? hoveredNodeId;
-  if (targetId == null || !latestInspectorData) {
+  if ((targetId === null || targetId === undefined) || !latestInspectorData) {
     overlay.style.display = "none";
     return;
   }
@@ -498,7 +498,7 @@ function updateBoundsOverlay() {
   }
   const crect = canvas.getBoundingClientRect();
   overlay.style.display = "block";
-  overlay.classList.toggle("selected", selectedNodeId != null && targetId === selectedNodeId);
+  overlay.classList.toggle("selected", (selectedNodeId !== null && selectedNodeId !== undefined) && targetId === selectedNodeId);
   overlay.style.left = `${crect.left + Number(b.x || 0)}px`;
   overlay.style.top = `${crect.top + Number(b.y || 0)}px`;
   overlay.style.width = `${Math.max(2, Number(b.width || 0))}px`;
@@ -583,7 +583,7 @@ function renderInspectorBody() {
     renderInspectorTreeNode(root, 0, treeWrap, nodeMap);
     body.appendChild(treeWrap);
 
-    if (selectedNodeId != null && nodeMap.has(selectedNodeId)) {
+    if (selectedNodeId !== null && selectedNodeId !== undefined && nodeMap.has(selectedNodeId)) {
       const sel = nodeMap.get(selectedNodeId);
       const card = document.createElement("div");
       card.className = "cavetto-insp-card";
@@ -849,14 +849,14 @@ function initPreviewHud() {
 
   // Passive canvas hover hit-testing for BoundsRect overlay (does not intercept clicks)
   document.addEventListener("mousemove", (ev) => {
-    if (!inspectorOpen || selectedNodeId != null || !latestInspectorData?.boundsByNode) return;
+    if (!inspectorOpen || (selectedNodeId !== null && selectedNodeId !== undefined) || !latestInspectorData?.boundsByNode) return;
     const canvas = document.querySelector("canvas");
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const x = ev.clientX - rect.left;
     const y = ev.clientY - rect.top;
     if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
-      if (hoveredNodeId != null) {
+      if (hoveredNodeId !== null && hoveredNodeId !== undefined) {
         hoveredNodeId = null;
         updateBoundsOverlay();
       }

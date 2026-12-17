@@ -1,1 +1,10 @@
-export * from "./collections.tsx";
+export {
+  Collapsible,
+  Accordion,
+  Tabs,
+  Select,
+  Combobox,
+  Command,
+  Menubar,
+  NavigationMenu,
+} from "./collections.tsx";

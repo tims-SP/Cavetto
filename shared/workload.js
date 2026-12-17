@@ -1,1 +1,1 @@
-export * from "./workload.ts";
+export { runBenchmark } from "./workload.ts";

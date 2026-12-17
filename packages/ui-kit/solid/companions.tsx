@@ -343,7 +343,7 @@ export function BottomTabBar(props: BottomTabBarProps) {
             color={props.activeId === it.id ? t().primaryForeground : t().secondaryForeground}
             onClick={() => props.onChange?.(it.id)}
           >
-            {it.badge != null ? `${it.label} (${it.badge})` : it.label}
+            {it.badge !== null && it.badge !== undefined ? `${it.label} (${it.badge})` : it.label}
           </button>
         )}
       </For>

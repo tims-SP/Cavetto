@@ -8,10 +8,10 @@ import http from "node:http";
 import { CavettoTestSdkClient as TsClient } from "../../packages/cavetto-test-sdk/src/index.ts";
 import { CavettoTestSdkClient as MjsClient } from "../../packages/cavetto-test-sdk/index.mjs";
 
-type RpcCallRecord = { method: string; params: Record<string, any> };
+type RpcCallRecord = { method: string; params: Record<string, unknown> };
 
 async function withMockRpcServer(
-  handler: (method: string, params: Record<string, any>) => { ok: boolean; data?: any; error?: any },
+  handler: (method: string, params: Record<string, unknown>) => { ok: boolean; data?: unknown; error?: unknown },
   fn: (endpoint: string) => Promise<void>
 ) {
   const srv = http.createServer((req, res) => {
