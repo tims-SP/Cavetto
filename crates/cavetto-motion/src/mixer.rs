@@ -132,7 +132,7 @@ impl PropertyMixer {
                                 element_id: element_id.clone(),
                                 channel: Some(channel),
                                 track_ids: vec![winning_track_id.clone(), sub.track_id.clone()],
-                                message: err,
+                                message: err.to_string(),
                                 timestamp_us,
                             }),
                         }

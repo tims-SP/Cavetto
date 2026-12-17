@@ -88,7 +88,9 @@ impl SpringPreset {
                 mass: mass.max(0.05),
             },
             _ => {
-                let (duration_ms, bounce, mass) = self.duration_and_bounce().unwrap();
+                let (duration_ms, bounce, mass) = self
+                    .duration_and_bounce()
+                    .expect("every non-Raw SpringPreset has duration and bounce");
                 spring_from_duration_bounce(duration_ms, bounce, mass)
             }
         }
