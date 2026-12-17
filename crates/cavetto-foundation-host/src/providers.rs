@@ -4,8 +4,14 @@
 use crate::storage;
 use cavetto_core::Core;
 use cavetto_host_books::{Book, Excerpt, LIMIT as BOOK_LIMIT};
-use cavetto_host_home::{restore_with, validate_save, Edit, Layout, Placement, Provider as HomeProvider, Size, MAX_LAYOUT};
-use cavetto_host_images::{export_png, metadata, preview, thumbnail, Edits, Entry as ImageEntry, EXTENSIONS as IMAGE_EXTENSIONS, MAX_FILE as IMAGE_LIMIT};
+use cavetto_host_home::{
+    restore_with, validate_save, Edit, Layout, Placement, Provider as HomeProvider, Size,
+    MAX_LAYOUT,
+};
+use cavetto_host_images::{
+    export_png, metadata, preview, thumbnail, Edits, Entry as ImageEntry,
+    EXTENSIONS as IMAGE_EXTENSIONS, MAX_FILE as IMAGE_LIMIT,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -64,13 +70,20 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-fn library_path(root: &Path, rel: &str, extensions: &[&str], limit: u64) -> Result<(String, Vec<u8>), String> {
+fn library_path(
+    root: &Path,
+    rel: &str,
+    extensions: &[&str],
+    limit: u64,
+) -> Result<(String, Vec<u8>), String> {
     if rel.is_empty()
         || rel.len() > 512
         || rel.starts_with('/')
         || rel.contains('\\')
         || rel.chars().any(char::is_control)
-        || rel.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
+        || rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
     {
         return Err("choose a visible file inside the library".into());
     }
@@ -79,7 +92,10 @@ fn library_path(root: &Path, rel: &str, extensions: &[&str], limit: u64) -> Resu
         return Err("unsupported library file type".into());
     }
     let canonical_root = root.canonicalize().map_err(err_msg)?;
-    let target = canonical_root.join(rel).canonicalize().map_err(|_| "library file not found")?;
+    let target = canonical_root
+        .join(rel)
+        .canonicalize()
+        .map_err(|_| "library file not found")?;
     if !target.starts_with(&canonical_root) || target == canonical_root {
         return Err("selected file escapes the library".into());
     }
@@ -87,11 +103,18 @@ fn library_path(root: &Path, rel: &str, extensions: &[&str], limit: u64) -> Resu
     Ok((rel.to_owned(), data))
 }
 
-fn validate_existing_path(root: &Path, rel: &str, extensions: &[&str], limit: u64) -> Result<PathBuf, String> {
+fn validate_existing_path(
+    root: &Path,
+    rel: &str,
+    extensions: &[&str],
+    limit: u64,
+) -> Result<PathBuf, String> {
     if rel.is_empty()
         || rel.starts_with('/')
         || rel.contains('\\')
-        || rel.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
+        || rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
     {
         return Err("invalid media path".into());
     }
@@ -100,7 +123,10 @@ fn validate_existing_path(root: &Path, rel: &str, extensions: &[&str], limit: u6
         return Err("unsupported media type".into());
     }
     let canonical_root = root.canonicalize().map_err(err_msg)?;
-    let target = canonical_root.join(rel).canonicalize().map_err(|_| "media file not found")?;
+    let target = canonical_root
+        .join(rel)
+        .canonicalize()
+        .map_err(|_| "media file not found")?;
     if !target.starts_with(&canonical_root) || target == canonical_root {
         return Err("selected media escapes the library".into());
     }
@@ -112,11 +138,20 @@ fn validate_existing_path(root: &Path, rel: &str, extensions: &[&str], limit: u6
 }
 
 fn scan_library(root: &Path, extensions: &[&str], limit: u64) -> Vec<String> {
-    fn walk(dir: &Path, root: &Path, extensions: &[&str], limit: u64, depth: usize, out: &mut Vec<String>) {
+    fn walk(
+        dir: &Path,
+        root: &Path,
+        extensions: &[&str],
+        limit: u64,
+        depth: usize,
+        out: &mut Vec<String>,
+    ) {
         if depth > 2 || out.len() >= 100 {
             return;
         }
-        let Ok(entries) = fs::read_dir(dir) else { return };
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
         let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
@@ -127,12 +162,18 @@ fn scan_library(root: &Path, extensions: &[&str], limit: u64) -> Vec<String> {
             if name.starts_with('.') {
                 continue;
             }
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             let path = entry.path();
             if kind.is_dir() {
                 walk(&path, root, extensions, limit, depth + 1, out);
             } else if kind.is_file() {
-                let ext = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+                let ext = path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
                 let size = entry.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
                 if extensions.contains(&ext.as_str()) && size <= limit {
                     if let Ok(rel) = path.strip_prefix(root) {
@@ -145,7 +186,9 @@ fn scan_library(root: &Path, extensions: &[&str], limit: u64) -> Vec<String> {
             }
         }
     }
-    let Ok(canonical) = root.canonicalize() else { return Vec::new() };
+    let Ok(canonical) = root.canonicalize() else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     walk(&canonical, &canonical, extensions, limit, 0, &mut out);
     out.sort();
@@ -236,16 +279,28 @@ impl ImagesState {
         }
     }
 
-    fn refresh_preview(&self, business: &Path, cache: &Path, record: &ImageRecord) -> Result<(), String> {
+    fn refresh_preview(
+        &self,
+        business: &Path,
+        cache: &Path,
+        record: &ImageRecord,
+    ) -> Result<(), String> {
         let data = read_bounded(&stored_path(business, &record.stored), IMAGE_LIMIT)?;
         let mut entry = Self::entry(record);
         entry.revision = digest(&data);
         let (_, png) = preview(&data, &entry)?;
         fs::create_dir_all(cache).map_err(err_msg)?;
-        storage::write_private(&cache.join(format!("{}-preview.png", record.id)), &png).map_err(err_msg)
+        storage::write_private(&cache.join(format!("{}-preview.png", record.id)), &png)
+            .map_err(err_msg)
     }
 
-    pub fn import(&mut self, business: &Path, cache: &Path, root: &Path, rel: &str) -> Result<(), String> {
+    pub fn import(
+        &mut self,
+        business: &Path,
+        cache: &Path,
+        root: &Path,
+        rel: &str,
+    ) -> Result<(), String> {
         if self.items.len() >= MAX_IMAGES {
             return Err("image library supports up to 200 images".into());
         }
@@ -288,7 +343,13 @@ impl ImagesState {
         self.save(business)
     }
 
-    pub fn edit(&mut self, business: &Path, cache: &Path, id: &str, edit: &str) -> Result<(), String> {
+    pub fn edit(
+        &mut self,
+        business: &Path,
+        cache: &Path,
+        id: &str,
+        edit: &str,
+    ) -> Result<(), String> {
         let record = self.find_mut(id)?;
         match edit {
             "rotate" => record.edits.rotation = (record.edits.rotation + 1) % 4,
@@ -334,7 +395,9 @@ impl ImagesState {
         let file = format!("Documents/images/image-{}.png", record.id);
         match core.write_home_file(&file, &png) {
             Ok(entry) => {
-                self.receipt = Some(json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}));
+                self.receipt = Some(
+                    json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}),
+                );
                 self.status = format!("Exported · {}", record.name);
             }
             Err(error) if error.starts_with("conflict:") => {
@@ -432,7 +495,10 @@ impl BooksState {
 
     fn open(&self, business: &Path, id: &str) -> Result<(BookRecord, Book), String> {
         let record = self.record(id)?;
-        let data = read_bounded(&stored_path(business, &format!("books/{}.bin", record.id)), BOOK_LIMIT)?;
+        let data = read_bounded(
+            &stored_path(business, &format!("books/{}.bin", record.id)),
+            BOOK_LIMIT,
+        )?;
         if digest(&data) != record.revision {
             return Err("book content changed or corrupted".into());
         }
@@ -477,7 +543,12 @@ impl BooksState {
 
     pub fn select(&mut self, business: &Path, id: &str) -> Result<(), String> {
         let record = self.record(id)?;
-        let position = self.positions.get(id).copied().unwrap_or(0).min(record.passages.saturating_sub(1));
+        let position = self
+            .positions
+            .get(id)
+            .copied()
+            .unwrap_or(0)
+            .min(record.passages.saturating_sub(1));
         self.current = Some(id.to_owned());
         self.positions.insert(id.to_owned(), position);
         self.status = "Book opened".into();
@@ -522,9 +593,11 @@ impl BooksState {
             return Err("excerpt collection is full".into());
         }
         let excerpt = book.excerpt(position, &record.revision);
-        if !self.excerpts.iter().any(|item| {
-            item.revision == excerpt.revision && item.passage == excerpt.passage
-        }) {
+        if !self
+            .excerpts
+            .iter()
+            .any(|item| item.revision == excerpt.revision && item.passage == excerpt.passage)
+        {
             self.excerpts.push(excerpt);
         }
         self.status = "Excerpt saved".into();
@@ -532,12 +605,21 @@ impl BooksState {
     }
 
     pub fn export(&mut self, core: &Core, business: &Path, index: usize) -> Result<(), String> {
-        let excerpt = self.excerpts.get(index).cloned().ok_or("excerpt unavailable")?;
+        let excerpt = self
+            .excerpts
+            .get(index)
+            .cloned()
+            .ok_or("excerpt unavailable")?;
         let text = format!("{excerpt}\n");
-        let name = format!("Documents/books/excerpt-{}.md", &digest(text.as_bytes())[..12]);
+        let name = format!(
+            "Documents/books/excerpt-{}.md",
+            &digest(text.as_bytes())[..12]
+        );
         match core.write_home_file(&name, text.as_bytes()) {
             Ok(entry) => {
-                self.receipt = Some(json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}));
+                self.receipt = Some(
+                    json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}),
+                );
                 self.status = "Excerpt exported".into();
             }
             Err(error) if error.starts_with("conflict:") => {
@@ -573,7 +655,11 @@ impl BooksState {
     }
 
     pub fn payload(&self, root: &Path, business: &Path) -> Value {
-        let available = scan_library(root, &["txt", "md", "markdown", "htm", "html", "epub"], BOOK_LIMIT);
+        let available = scan_library(
+            root,
+            &["txt", "md", "markdown", "htm", "html", "epub"],
+            BOOK_LIMIT,
+        );
         let shelf: Vec<_> = self
             .shelf
             .iter()
@@ -729,7 +815,8 @@ impl VideosState {
             .iter()
             .position(|item| item.id == id)
             .ok_or("video unavailable")?;
-        let next = (index as i64 + i64::from(delta)).rem_euclid(self.playlist.len() as i64) as usize;
+        let next =
+            (index as i64 + i64::from(delta)).rem_euclid(self.playlist.len() as i64) as usize;
         let next_id = self.playlist[next].id.clone();
         self.current = Some(next_id.clone());
         self.positions.entry(next_id).or_insert(0.0);
@@ -769,7 +856,10 @@ impl VideosState {
     pub fn payload(&self, root: &Path) -> Value {
         let available = scan_library(root, &["mp4", "webm", "mkv"], VIDEO_LIMIT);
         let id = self.current.as_deref();
-        let position = id.and_then(|key| self.positions.get(key)).copied().unwrap_or(0.0);
+        let position = id
+            .and_then(|key| self.positions.get(key))
+            .copied()
+            .unwrap_or(0.0);
         let subtitle_loaded = id.is_some_and(|key| self.subtitles.contains_key(key));
         let playlist: Vec<_> = self
             .playlist
@@ -815,7 +905,11 @@ impl HomeState {
         let (layout, notice) = restore_with(read_layout(HOME_FILE), || read_layout(HOME_PREVIOUS));
         Ok(Self {
             layout,
-            status: if notice.is_empty() { "Ready".into() } else { notice.clone() },
+            status: if notice.is_empty() {
+                "Ready".into()
+            } else {
+                notice.clone()
+            },
             notice,
         })
     }
@@ -909,7 +1003,9 @@ mod tests {
         fs::create_dir_all(&business).unwrap();
         let cache = temp.path().join("cache");
         let mut state = ImagesState::default();
-        state.import(&business, &cache, &root, "sample.png").unwrap();
+        state
+            .import(&business, &cache, &root, "sample.png")
+            .unwrap();
         let id = state.selected.clone().unwrap();
         assert!(cache.join(format!("{id}.png")).is_file());
         state.edit(&business, &cache, &id, "favorite").unwrap();
@@ -964,9 +1060,19 @@ mod tests {
         state.seek(&business, &root, 12.5).unwrap();
         assert!(state.seek(&business, &root, f64::NAN).is_err());
         state.pause(&business, &root).unwrap();
-        state.subtitle(&business, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+        state
+            .subtitle(&business, "1\n00:00:01,000 --> 00:00:02,000\nHello\n")
+            .unwrap();
         assert!(state.subtitle(&business, "plain text").is_err());
-        assert_eq!(VideosState::load(&business).unwrap().positions.values().next().copied(), Some(12.5));
+        assert_eq!(
+            VideosState::load(&business)
+                .unwrap()
+                .positions
+                .values()
+                .next()
+                .copied(),
+            Some(12.5)
+        );
         assert!(library_path(&root, "../clip.mp4", &["mp4"], VIDEO_LIMIT).is_err());
     }
 
@@ -983,10 +1089,16 @@ mod tests {
         assert!(dir.join(HOME_FILE).is_file());
         assert!(dir.join(HOME_PREVIOUS).is_file());
         let restored = HomeState::load(&dir).unwrap();
-        assert_eq!(restored.layout.placements.len(), initial.placements.len() + 1);
+        assert_eq!(
+            restored.layout.placements.len(),
+            initial.placements.len() + 1
+        );
         fs::write(dir.join(HOME_FILE), b"corrupt").unwrap();
         let recovered = HomeState::load(&dir).unwrap();
         assert!(!recovered.notice.is_empty());
-        assert_eq!(recovered.layout.placements.len(), initial.placements.len() + 1);
+        assert_eq!(
+            recovered.layout.placements.len(),
+            initial.placements.len() + 1
+        );
     }
 }

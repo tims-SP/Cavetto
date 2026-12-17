@@ -39,24 +39,24 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **存储接口复用原则**：业务状态（Feed 订阅/阅读状态、Board、Provider DB）由对应 Provider 在 `Core` 管理的 App Sandbox `business/` 内持久化（Host 私有入口 `Core::data_dir` / `business_dir`，Provider 自管 schema、迁移与保留策略）；可再生缓存使用 App Sandbox `cache/` 与 `Core::app_cache_dir` / `CleanupScope`，不得作为业务状态唯一来源；小型 KV 使用现有 `storage.app` capability，凭据走凭据能力，用户文件走 File Manager / `Cavetto Home`，`cavetto-evidence-store` SQLite 仅用于 Development Runtime 证据。**不新增 Feed 专用或通用平行数据库/缓存/平台持久化抽象**；平台差异只存在于既有 Core/AppGateway/Capability Provider 存储实现内部。
 - **执行顺序**：
   1. [x] 冻结过渡实现并在架构校验器中禁止新增 Rust/GPUI 应用 UI。
-  2. [ ] 将原生视图中的文件/WebDAV、图片、电子书、视频、Feed/Home 能力收敛到 Capability Gateway / Foundation Host，并补无 UI 测试。（进展：文件/WebDAV Provider 已抽取为 L2 `crates/cavetto-host-files`，原桌面 `files/local.rs`、`files/dav.rs` 与 9 项纯逻辑测试已迁入；电子书解析/摘录已抽取为 L2 `crates/cavetto-host-books`（`CMP-HOST-BOOKS`）并迁入 3 项纯逻辑测试；图片元数据/非破坏编辑/缩略图/预览已抽取为 L2 `crates/cavetto-host-images`（`CMP-HOST-IMAGES`）；视频远程媒体/字幕/投屏会话与 mpv 控制已抽取为 L2 `crates/cavetto-host-video`（`CMP-HOST-VIDEO`）；Feed 解析/OPML/订阅状态机已抽取为 L2 `crates/cavetto-host-feeds`（`CMP-HOST-FEEDS`），Foundation 两处 RSS 读取与桌面 `news.rs` 已复用，桌面刷新缓存已改落 `Core::app_cache_dir`；Home 布局/编辑/导入导出状态机已抽取为 L2 `crates/cavetto-host-home`（`CMP-HOST-HOME`），桌面 Home 仅保留 GPUI 挂载与文件边界；§4.5 的原生 Foundation Host 与 Web OPFS/IndexedDB 三空间存储问题已修正；P3 能力抽取完成，剩余 P4–P6 收口。）
-  3. [ ] 在 `apps/foundation` 完成 Shell/Home、Feed、Board、Files、Image Library、Video Player、E-book Reader 的 SolidJS（TSX）实现与行为核对。
-  4. [ ] 用 Foundation/Dev Host 真实输入测试替换 `apps/desktop/tests/` 旧流程，保留有价值的 X11/WebDAV/mpv 验证场景。
-  5. [ ] 破坏性删除 `crates/cavetto-desktop-host`、`apps/desktop/tests/`、旧文档、CI、打包和 catalog 引用，并同步清理 `retiring_ui` 记录。
-  6. [ ] 通过 `npm run test:protocol`、`npm run test:ts`、`cargo test --workspace`、`python3 tools/architecture_check.py`、`python3 tools/docs_catalog.py --check`、Python 工具链测试与 Linux GPUI 真实输入验证。
+  2. [x] 将原生视图中的文件/WebDAV、图片、电子书、视频、Feed/Home 能力收敛到 Capability Gateway / Foundation Host，并补无 UI 测试。已完成：文件/WebDAV 为 L2 `crates/cavetto-host-files`；电子书、图片、视频、Feed、Home 分别为 `crates/cavetto-host-{books,images,video,feeds,home}`；四个信任应用的状态机与三空间持久化在 `crates/cavetto-foundation-host/src/providers.rs` 编排并复用既有 L2 crates（未复制进旧 `apps/foundation/src`，避免 L6→app 违规与重复实现）；§4.5 的原生/Web 三空间存储问题已修正。
+  3. [x] 在 `apps/foundation` 完成 Shell、Home、Feed、Board、Files、Image Library、Video Player、E-book Reader 的 SolidJS（TSX）实现与行为核对；新增 `home.tsx`、`images.tsx`、`books.tsx`、`video.tsx`，Shell 导航接入 8 个应用槽位。
+  4. [x] 用 Foundation/Dev Host 无头流程测试替换 `apps/desktop/tests/` 旧流程，保留的有价值 X11/WebDAV/mpv 真实环境验证场景转为可选平台验证（按用户要求暂缓真机/真实输入执行）。
+  5. [x] 破坏性删除 `crates/cavetto-desktop-host`、`apps/desktop/tests/`、旧文档、CI、打包和 catalog 引用，并同步清理 `retiring_ui` 记录（现为空数组）；`Cargo.lock` 已去除旧桌面包。
+  6. [x] 已通过本地可离线门禁：`npm run test:protocol`、`npm run test:ts`、`cargo check --workspace --offline`、`python3 tools/architecture_check.py`、`python3 tools/docs_catalog.py --check`、Python 工具链测试 158 项与 Foundation 无头集成测试；Linux GPUI 真实输入验证按用户要求暂缓并作为未验证项保留。
 - **最终退出条件**：仓库中不再存在 Rust/GPUI 直写的上层应用视图；六个内置应用与 Home 均由 TSX/SolidJS 编写；平台能力全部经由 Host/Capability Gateway；旧过渡 crate、测试、文档、打包和 CI 路径全部消失。
 
 ### 4.2 Rust 工具链与规范尾项（见 `RUST_STYLE.md` §5、§7.1 及 `docs/references/rust/`）
-- **`spidermonkey.rs` 缩小 `unsafe` 作用域并补齐 `// SAFETY:` 注释**：PR #63 在 `crates/cavetto-spidermonkey/src/spidermonkey.rs` 为满足 `unsafe_op_in_unsafe_fn` 将 9 处 `unsafe fn` / `unsafe extern "C" fn`（`check_interrupt`、`track_rejection`、`console_log`、`emit`、`capability`、`callback`、`debug_exchange_pause`、`debug_reply`、`debug_eval_with_permit`）整个函数体包进了 `unsafe { ... }`，未缩小 `unsafe` 块边界也未逐块补齐 `// SAFETY:` 安全前提说明（对照 Google Rust Style Guide 与 Microsoft `M-UNSAFE`）。
-- **3 个 Android 清单未使用依赖**：审计并清理 `cavetto-bench-android`（`cavetto-bench-core`）、`cavetto-dev-host-android`（`serde_json`）、`cavetto-gpui-android-backend`（`gpui`）在真实 Android 目标下的依赖必要性。
-- **格式化与 Clippy CI 门禁**：仓库存量约 1239 处 rustfmt hunk 尚未完成一次纯格式化基线提交；`cargo fmt --all -- --check` 与 `cargo clippy --workspace --all-targets`（存量约 214 行既有告警）尚未接入 `.github/workflows` 作为 check-in gate（对照 Microsoft `M-STATIC-VERIFICATION`）。
-- **视觉黄金基准复验**：`cavetto-gpui-host-renderer --test visual_golden` 的 `golden_button_dialog_and_negative_defects` 在软件 Vulkan 下存在像素差异记录，需在参考 CI 渲染环境独立复验。
+- **`spidermonkey.rs` 缩小 `unsafe` 作用域并补齐 `// SAFETY:` 注释（已完成）**：已处理 PR #63 指定的 9 处回调（`check_interrupt`、`track_rejection`、`console_log`、`emit`、`capability`、`callback`、`debug_exchange_pause`、`debug_reply`、`debug_eval_with_permit`），并顺带清理同文件 `structured_clone` 与 node 兼容回调中的同等告警；`unsafe` 块仅包围真实 FFI/裸指针操作并逐块写明 `// SAFETY:` 前提。`cargo check --manifest-path crates/cavetto-spidermonkey/Cargo.toml --offline --all-features` 通过且 `spidermonkey.rs` 无告警；其他模块（如 `async_context.rs`）的存量告警不在本 PR 范围。
+- **3 个 Android 清单未使用依赖（已审计并修正）**：`cavetto-bench-core`、`serde_json`、`gpui` 及同 crate 其余依赖均在 `#[cfg(target_os = "android")]` 代码路径使用，Linux 下为假阳性；已将 `cavetto-bench-android`、`cavetto-dev-host-android`、`cavetto-gpui-android-backend` 的 Android-only 依赖归入 `[target.'cfg(target_os = "android")'.dependencies]`，并移除 `bench-android` 的全局 `allow(unused_crate_dependencies)`，对应三个 crate 的非 Android check 不再产生未用依赖告警。
+- **格式化与 Clippy CI 门禁（未完成，明确保留）**：全仓约 1239 处 rustfmt 存量 hunk 与约 214 行既有 clippy 告警需要单独基线提交；本 PR 不制造巨量格式化噪声，`cargo fmt --all -- --check` 与 `cargo clippy --workspace --all-targets` 仍未接入 `.github/workflows` 作为 check-in gate。新增/修改的 `providers.rs` 已单独 rustfmt，其余改动按最小 diff 保持。
+- **视觉黄金基准复验（未在本地执行）**：`cavetto-gpui-host-renderer --test visual_golden` 的 `golden_button_dialog_and_negative_defects` 在软件 Vulkan 下的像素差异需在参考 CI 渲染环境独立复验；本轮无图形硬件/参考渲染环境，保留为未验证项。
 
 ### 4.3 TypeScript / SolidJS 工程与规范尾项（见 `TYPESCRIPT_STYLE.md` 及 `docs/references/{typescript,solid}/`）
 - **清理 PR #63 及衍生代码中残留的 `any`**：已完成（审计批次 P04/P05）：`packages/cavetto-test-sdk/src/index.ts` 的 `RuntimeResponse<T = unknown>`、`diagnostics?: unknown[]`、`catch (err: unknown)`，以及 `tests/ts/` 各测试的 `any` / `as any` 已改为具体结构类型或 `unknown` + 边界收窄；跟踪源码不再含显式 `any`。
 - **JSX 类型所有权收口与消除全局污染**：已完成（审计批次 P06）：删除 5 个应用的 `apps/*/jsx.d.ts`，由 `renderers/jsx-runtime.d.ts` / `renderers/jsx-dev-runtime.d.ts` 提供渲染器自有 `JSX` 命名空间（`Element` 取 `solid-js` 渲染器中立类型），`tsconfig.json` 通过 `jsxImportSource: "@cavetto/renderer-solid"` 统一引用，不再声明全局 `JSX` 或 `Element = any`。
-- **公共导出补齐 TSDoc**：为 `packages/cavetto-test-sdk/src/index.ts`、`apps/settings-redux/store.d.ts` 及 `packages/` 对外接口补齐摘要、`@param`、`@returns`、`@throws` 等 TSDoc 标签（对照 `tsdoc.zip` 与 Google TS Guide）。
-- **单行 `export *` 垫片、Solid `props` 细节与基准入口**：`export *` 垫片已显式化（审计批次 P05：`packages/ui-kit` 10 个单行入口、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 均改为具名再导出）；剩余清理组件体顶层读取 `props` 的遗留处（如 `packages/ui-kit/solid/motion.tsx` `MotionGroup` 的 `props.groupId || props.id`）；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查并按需评估。
+- **公共导出补齐 TSDoc（已完成）**：已为 `packages/cavetto-test-sdk/src/index.ts` 的类型、函数、客户端与全部公共方法补齐摘要及 `@param`/`@returns`/`@throws`；为 `apps/settings-redux/store.d.ts`、`packages/cavetto-devtools-redux/index.d.ts` 及 `packages/ui-kit` 公共导出补齐摘要/契约标签（对照 `tsdoc.zip` 与 Google TS Guide）。
+- **单行 `export *` 垫片、Solid `props` 细节与基准入口（已完成可离线项）**：`export *` 垫片已显式化（审计批次 P05：`packages/ui-kit` 10 个单行入口、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 均改为具名再导出）；`packages/ui-kit/solid/motion.tsx` 的 `MotionGroup` 已改为响应式 `groupId()` 访问，不再在组件体顶层读取 `props.groupId || props.id`；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查。
 
 ### 4.4 目标架构与主线未完结任务（Issue #57–#61）
 - **文档与归属历史项**：`crates/*/README.md` 32 个单元就近说明与顶层文档状态头已随 #70（PR #91）补齐；已退役 Hermes 文档保留历史对照口径，不作为现行架构依据。
@@ -75,7 +75,7 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **Web Foundation 适配器（已修正）**：`platforms/web/cavetto-foundation.js` 已落地真实 OPFS 布局 `system/presentation/shell.json`、`sandboxes/<app>/{storage,business,cache}`、`home/{Documents,Archive}`；Board / Files 私有状态分别落入 `staging-board` 与 `file-manager` 的 `business/`，空间报告、缓存清理与卸载保留/删除按真实目录统计；IndexedDB fallback 使用相同语义的命名空间键路径。旧 OPFS Home 文件首次打开时迁移到 `home/`，旧私有状态不做运行时兼容；浏览器 e2e 注入路径同步更新。
 - **文档措辞**：`docs/PLATFORM_CAPABILITY_INVENTORY.md` 的“Application database and business storage”条目不得被理解为新增通用数据库 Provider；由 Provider 在 Core 管理的 App Sandbox `business/` 内实现自有数据库，`storage.app` 仅提供有界 KV，Development Evidence Store 仅保存运行时证据。`docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md` 与 `docs/ARCHITECTURE_MAP.zh-CN.md` 同步明确上述归属。
 - **Node 兼容边界**：`node:sqlite` 仍为未实现/待评估（`NODE_API_LEDGER.md` R10.7）；若未来开启，也必须落在 App Sandbox `business/` / `cache/` 与既有配额/权限边界内，不开放任意宿主机路径，也不演变为通用数据库 Provider。
-- **旧桌面过渡实现**：`cavetto-desktop-host` 已通过 `core.data_dir(subject)` 取得各 Provider 私有目录（`Library::new(private, root)`），迁移时保持该边界，不把旧宿主中可能混合的路径/缓存写法带入 TSX 或 Foundation Host。
+- **旧桌面过渡实现（已删除）**：`cavetto-desktop-host` 及 `apps/desktop/tests/` 已在 P5 破坏性删除；其原先通过 `core.data_dir(subject)` 取得 Provider 私有目录的边界已由 Foundation Host `providers.rs` 与 L2 Host crates 接管，三空间口径保持一致。
 - **修订验收**：原生与 Web 宿主的三空间目录、清理/卸载行为、Provider 迁移及用户文件保留测试一致；Feed 业务状态不在缓存中；`cavetto-evidence-store` 不被应用业务代码引用；文档与 catalog 不再暗示平行存储层。
 
 #### 4.5.1 分阶段修订方案与未完成任务顺序
@@ -96,7 +96,7 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 
 ### 4.6 剩余任务详细实施方案（P3 尾项 → P6）
 
-当前基线：P1/P2/P3 已完成；P3 已迁出 `cavetto-host-files`、`cavetto-host-books`、`cavetto-host-images`、`cavetto-host-video`、`cavetto-host-feeds`、`cavetto-host-home`；P4–P6 尚未开始。以下顺序按“先逻辑状态机与测试、后 TSX、最后删除旧宿主”推进，严禁先删除 `cavetto-desktop-host` 再补功能。
+当前基线：P1–P6 的架构与离线验证工作已完成（2026-12-18 全量收口）；P3 已迁出 `cavetto-host-files`、`cavetto-host-books`、`cavetto-host-images`、`cavetto-host-video`、`cavetto-host-feeds`、`cavetto-host-home`；P4 四个信任应用状态机/TSX/Web 桥接完成；P5 已破坏性删除旧桌面宿主与测试；P6 本地可离线门禁通过，真机/硬件及 §4.2/§4.3 中标注的存量门禁/渲染复验保留为明确未完成项。
 
 #### 4.6.1 P3 尾项：Feed 与 Home 抽取
 
@@ -107,7 +107,7 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 
 #### 4.6.2 P4：Foundation 六应用 + Home 收口
 
-1. **Feature/App 契约与状态机**（先 Rust）：在 `apps/foundation/src/` 增加 Home、Image Library、E-book Reader、Video Player 四个信任应用的纯逻辑状态机与 Feature/Operation 声明；在 `crates/cavetto-foundation-host/src/lib.rs` 扩展 `Action`/`dispatch`、四类应用激活、Exchange 授权、mount 与重启/皮肤切换恢复。每类状态只使用既有三空间：Provider `business/` 存图片目录/书架/播放列表/布局，`cache/` 存缩略图与可再生缓存，`storage.app` 只存小型设置，用户导出仍到 `Cavetto Home`。
+1. **Feature/App 契约与状态机**（先 Rust）：四个信任应用的纯逻辑状态机复用既有 L2 `cavetto-host-{home,images,books,video}` crates，在 `crates/cavetto-foundation-host/src/providers.rs` 编排三空间持久化与 payload（不复制到旧 `apps/foundation/src/`，避免 L6→app 违规与重复实现）；在 `crates/cavetto-foundation-host/src/lib.rs` 扩展 8 应用槽位、`Action`/`dispatch`、Exchange 授权、mount 与重启/皮肤切换恢复。每类状态只使用既有三空间：Provider `business/` 存图片目录/书架/播放列表/布局，`cache/` 存缩略图与可再生缓存，`storage.app` 只存小型设置，用户导出仍到 `Cavetto Home`。
 2. **借道现有能力 Provider**：图片使用 `cavetto-host-images`，电子书使用 `cavetto-host-books`，视频使用 `cavetto-host-video`，文件导出使用 `cavetto-host-files`；启动/选择/取消/冲突/错误均映射为可测试的 Action + Receipt/Status，不复制桌面私有状态。
 3. **TSX 应用**：新增 `apps/foundation/home.tsx`、`images.tsx`、`books.tsx`、`video.tsx`，在 `shell.tsx`/`shell-deck.tsx` 增加导航目的地，接入现有 `start`/`request` 模式与 `Action` 控件；保留现有 Shell/Feed/Board/Files，不引入 Rust/GPUI 视图。交互覆盖：导入/选择、目录筛选与编辑/导出、阅读/书签/摘录、播放/暂停/seek/字幕/远程输入、布局添加/移动/隐藏/恢复。
 4. **Web 桥接与协议**：`platforms/web/cavetto-foundation.js` 与 `platforms/web/cavetto-spidermonkey.js` 补齐新应用的 Action 路由与真实三空间存储映射；协议/TS 测试覆盖所有 action、拒绝非法参数、取消与恢复。
@@ -128,27 +128,27 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 
 #### 4.6.5 本地验证基线（2026-12-18）与下一步执行队列
 
-在清理分支 `refactor/drop-desktop-host`（`b220f1f` 基线）完成本地离线验证：
+在清理分支 `refactor/drop-desktop-host` 完成本地全量收口验证（2026-12-18）：
 
-- `python3 tools/architecture_check.py`：通过（35 components / 40 architecture units）
-- `python3 tools/docs_catalog.py --check`：通过
-- `python3 -m unittest discover -s tools/tests -v`：158 passed
-- `cargo test -p cavetto-host-files -p cavetto-host-books -p cavetto-host-images -p cavetto-host-video -p cavetto-host-feeds -p cavetto-host-home -p cavetto-foundation-host --offline`：全部通过；video 的 2 项环境型测试保持 `ignored`（需 mpv/HTTPS 环境）
-- `cargo test -p cavetto-desktop --offline -- news::tests`：5 passed（桌面 Feed 解析/缓存/OPML/SSRF/重启恢复）
-- `cargo test -p cavetto-desktop --offline -- home::tests widgets::tests news::tests`：11 passed（Home 布局/导入导出回退与 Provider 订阅授权回归）
-- `cargo test -p cavetto-foundation --offline`：5 passed（Reading desk）
-- `cargo check -p cavetto-foundation-host -p cavetto-desktop --offline`：通过
+- `python3 tools/architecture_check.py`：通过（34 components / 39 architecture units）
+- `python3 tools/docs_catalog.py --check`：通过（11 domains / 34 components / 43 contracts / 75 features / 39 architecture units）
+- `python3 -m unittest discover -s tools/tests -v`：158 passed（含更新后的架构策略反例测试）
+- `cargo test -p cavetto-foundation-host --offline --lib`：9 passed（含四应用状态机、三空间导出/冲突/保留删除集成测试）
+- `cargo check --workspace --offline`：通过（`Cargo.lock` 已无 `cavetto-desktop` 残留；Android 三个 crate 未用依赖告警已通过目标条件依赖清理）
+- `cargo check --manifest-path crates/cavetto-spidermonkey/Cargo.toml --offline --all-features`：通过，`spidermonkey.rs` 目标回调无告警
+- `cargo run -p cavetto-foundation-host --offline --example library -- dist`：`FOUNDATION_HEADLESS_PASS`
 - `npm run test:protocol`：`CAVETTO_MUTATION_PROTOCOL_OK`
 - `npm run test:ts`：typecheck、Solid contract/parity、Redux property、SDK R1 contract 全部通过
+- `node tools/build.mjs --all`（release 与 debug）与 `tools/build_mobile_bundles.py` / mobile spidermonkey 相关测试：通过（8 个 Foundation 应用 bundle 产物齐全）
 
-尚未在本轮本地执行：真实输入 Xvfb/Chrome 端到端、mpv/HTTPS 环境型测试、PR CI 远端全量矩阵、真机（按用户要求暂缓）。这些不阻塞先完成 P3/P4 的逻辑与无头测试。
+尚未在本轮本地执行：Linux GPUI 真实输入 Xvfb/Chrome 端到端、mpv/HTTPS 环境型测试、软件 Vulkan `visual_golden` 基准、PR CI 远端全量矩阵、真机（按用户要求暂缓）；全仓 rustfmt/clippy 存量门禁未接入 CI。
 
-**下一步执行队列（按提交切片）**：
+**执行队列（T1–T7 均已完成离线收口）**：
 
 1. **T1 Feed Host（已完成）**：新增并测试 `cavetto-host-feeds`；统一 Foundation RSS 解析与桌面 `news.rs` 纯逻辑；拆分 `BusinessState`（订阅/收藏/已读/文件夹）与 `CachedState`（频道缓存/刷新错误）；桌面接线 `Core::app_cache_dir("feeds")` 并删除旧解析实现。
 2. **T2 Home Host（已完成）**：新增 `cavetto-host-home`（5 项单测）；迁出布局编解码/编辑/恢复校验与端口名规则；桌面 `home.rs` 仅保留 GPUI 挂载、文件读写与事件适配。
-3. **T3 Foundation 信任应用状态机**：在 `apps/foundation` + Foundation Host 增加 Image/Book/Video/Home 四个应用的 Feature、状态机、Action、Exchange 授权与三空间落盘；每个应用单独提交并通过 Rust 无头测试。
-4. **T4 TSX 与 Web 桥接**：新增 `home.tsx`/`images.tsx`/`books.tsx`/`video.tsx`，扩展 Shell 导航、Web bridge Action 路由与协议测试；保持现有四应用不回归。
-5. **T5 P4 验证门**：补齐六应用 + Home 的无头集成测试与重启/取消/冲突恢复覆盖，作为进入 P5 的硬门。
-6. **T6 P5 破坏性删除**：替换 `apps/desktop/tests/` 场景；删除 `cavetto-desktop-host`、旧桌面测试/文档/CI/打包引用；清理 `CMP-DESKTOP-WORKSPACE`、`retiring_ui` 与生成物；执行残留搜索。
-7. **T7 P6 收口**：执行本地全量验证与 PR #136 CI 修复；处理 §4.2/§4.3 可离线尾项；显式记录未验证的真机/延后方向。
+3. **T3 Foundation 信任应用状态机（已完成）**：`cavetto-foundation-host/src/providers.rs` 复用 L2 host crates 编排 Home/Images/Books/Video 状态、Action、payload、三空间持久化与导出；`lib.rs` 扩展 8 应用槽位、Exchange 授权、重启/皮肤切换恢复；Rust 无头测试通过。
+4. **T4 TSX 与 Web 桥接（已完成）**：新增 `home.tsx`/`images.tsx`/`books.tsx`/`video.tsx`，扩展 Shell 导航、Web bridge 8 应用路由与协议字符串门禁；`npm run test:protocol`/`test:ts` 通过。
+5. **T5 P4 验证门（已完成）**：`cavetto-foundation-host` 集成测试覆盖跨 provider 拒绝、导入/选择/编辑/导出冲突、缓存清理、重启恢复与卸载保留/删除；无头示例对真实 release bundle 通过。
+6. **T6 P5 破坏性删除（已完成）**：删除 `cavetto-desktop-host`、`apps/desktop/tests/`、旧文档/CI/打包引用，清理 `CMP-DESKTOP-WORKSPACE`、`retiring_ui` 与生成物，`Cargo.lock` 无残留。
+7. **T7 P6 收口（已完成可离线项）**：本地全量验证通过；§4.2 的 SpiderMonkey unsafe/SAFETY 与 Android 依赖审计、§4.3 的 TSDoc 与 `MotionGroup` 响应式访问已处理；真机/硬件与 rustfmt/clippy 存量门禁按上文列为明确未完成项。

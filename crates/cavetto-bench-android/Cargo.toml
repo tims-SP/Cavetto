@@ -19,12 +19,10 @@ doctest = false
 default = []
 fw-solid = ["cavetto-bench-core/fw-solid"]
 
-[dependencies]
+[target.'cfg(target_os = "android")'.dependencies]
 gpui = { path = "../../.zed-source/crates/gpui", default-features = false }
 gpui_platform = { path = "../../.zed-source/crates/gpui_platform" }
 cavetto-bench-core = { path = "../cavetto-bench-core" }
-
-[target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
 log = "0.4"

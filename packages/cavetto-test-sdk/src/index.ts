@@ -15,8 +15,10 @@ function describeError(err: unknown): string {
   return String(err);
 }
 
+/** Lease role granted to a controller over the development runtime session. */
 export type LeaseRole = "observer" | "controller" | "owner";
 
+/** Standard envelope returned by every Development Runtime RPC method. */
 export interface RuntimeResponse<T = unknown> {
   ok: boolean;
   summary?: string;
@@ -25,6 +27,7 @@ export interface RuntimeResponse<T = unknown> {
   error?: { code?: string; message?: string; retryable?: boolean };
 }
 
+/** Single recorded input step in a reusable scenario. */
 export interface ScenarioStep {
   action: "click" | "input" | "type" | "toggle" | "change" | "dismiss";
   target_id?: string;
@@ -32,6 +35,7 @@ export interface ScenarioStep {
   value?: unknown;
 }
 
+/** Assertion evaluated after a scenario run. */
 export interface ScenarioAssertion {
   assertion_id: string;
   target_id: string;
@@ -39,6 +43,7 @@ export interface ScenarioAssertion {
   expected: unknown;
 }
 
+/** Declarative scenario executed through `scenario.run`. */
 export interface ScenarioSpec {
   scenario_id: string;
   scenario_version: string;
@@ -49,6 +54,7 @@ export interface ScenarioSpec {
   required_for_pass?: boolean;
 }
 
+/** Aggregated latency statistics expressed in microseconds. */
 export interface LatencyStats {
   samples: number;
   min_us: number;
@@ -61,6 +67,7 @@ export interface LatencyStats {
   stddev_us: number;
 }
 
+/** Result returned by the matched-operation benchmark protocol. */
 export interface MatchedBenchResult {
   mode: string;
   framework: string;
@@ -80,6 +87,12 @@ export interface MatchedBenchResult {
   t4_gpu_present_latency_ms: null;
 }
 
+/**
+ * Computes min/max/percentile/mean/stddev latency statistics from raw samples.
+ *
+ * @param samplesUs - Latency samples in microseconds.
+ * @returns Aggregated latency statistics in microseconds.
+ */
 export function computeLatencyStats(samplesUs: number[]): LatencyStats {
   if (!samplesUs.length) {
     return {
@@ -151,6 +164,12 @@ function postJson(urlStr: string, headers: Record<string, string>, payload: stri
   });
 }
 
+/**
+ * Client for the Development Runtime RPC protocol.
+ *
+ * The client owns the controller lease epoch and posts JSON envelopes to the
+ * runtime endpoint, optionally accepting self-signed loopback TLS certificates.
+ */
 export class CavettoTestSdkClient {
   endpoint: string;
   token: string;
@@ -158,6 +177,11 @@ export class CavettoTestSdkClient {
   leaseEpoch: number | null;
   allowSelfSignedLoopback: boolean;
 
+  /**
+   * Creates a client bound to a development runtime endpoint.
+   *
+   * @param options - Endpoint, bearer token, principal identity, and TLS policy.
+   */
   constructor({
     endpoint = "http://127.0.0.1:8787",
     token = "local-dev-token",
@@ -176,6 +200,14 @@ export class CavettoTestSdkClient {
     this.allowSelfSignedLoopback = allowSelfSignedLoopback;
   }
 
+  /**
+   * Invokes one raw Development Runtime RPC method.
+   *
+   * @param method - RPC method name.
+   * @param params - RPC parameter object.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<RuntimeResponse<T>> {
     const payload = JSON.stringify({
       request_id: `ts-${crypto.randomUUID()}`,
@@ -199,6 +231,14 @@ export class CavettoTestSdkClient {
     return JSON.parse(res.body) as RuntimeResponse<T>;
   }
 
+  /**
+   * Invokes an RPC method and measures round-trip time.
+   *
+   * @param method - RPC method name.
+   * @param params - RPC parameter object.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   async callTimed<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<{ response: RuntimeResponse<T>; rttUs: number }> {
     const t0 = process.hrtime.bigint();
     const response = await this.call<T>(method, params);
@@ -206,6 +246,14 @@ export class CavettoTestSdkClient {
     return { response, rttUs };
   }
 
+  /**
+   * Acquires a session controller lease and stores its epoch on this client.
+   *
+   * @param ttlSecs - Lease lifetime in seconds.
+   * @param role - Lease role to request.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   async acquireController(ttlSecs = 600, role: LeaseRole = "controller"): Promise<number> {
     const res = await this.call<{ lease_epoch: number }>("session.lease.acquire", { role, ttlSecs });
     if (!res.ok || !res.data) throw new Error(`acquireController failed: ${JSON.stringify(res)}`);
@@ -213,26 +261,111 @@ export class CavettoTestSdkClient {
     return this.leaseEpoch;
   }
 
+  /**
+   * Queries the current session status.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   status() { return this.call("session.status", {}); }
+  /**
+   * Queries the active application status.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   appStatus() { return this.call("app.status", {}); }
+  /**
+   * Requests a UI observe snapshot.
+   *
+   * @param opts - Test suite and test names.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   observe(opts: Record<string, unknown> = {}) { return this.call("ui.observe", opts); }
+  /**
+   * Requests a UI diff snapshot.
+   *
+   * @param opts - Test suite and test names.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   diff(opts: Record<string, unknown> = {}) { return this.call("ui.diff", opts); }
+  /**
+   * Queries UI targets matching the supplied criteria.
+   *
+   * @param criteria - Target query criteria.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   query(criteria: Record<string, unknown>) { return this.call("ui.query", criteria); }
+  /**
+   * Dispatches a host input action against a target id.
+   *
+   * @param targetId - Target identifier.
+   * @param action - Action name.
+   * @param value - Optional action value.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   act(targetId: string, action = "click", value: unknown = undefined) {
     return this.call("host.input", { targetId, action, value });
   }
+  /**
+   * Dispatches a host input action and measures round-trip time.
+   *
+   * @param targetId - Target identifier.
+   * @param action - Action name.
+   * @param value - Optional action value.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   actTimed(targetId: string, action = "click", value: unknown = undefined) {
     return this.callTimed("host.input", { targetId, action, value });
   }
+  /**
+   * Dispatches a host input action at viewport coordinates.
+   *
+   * @param point - Viewport coordinates for the input.
+   * @param action - Action name.
+   * @param value - Optional action value.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   actAt(point: [number, number], action = "click", value: unknown = undefined) {
     return this.call("host.input", { point, action, value });
   }
+  /**
+   * Invokes a framework handler directly on a target id.
+   *
+   * @param targetId - Target identifier.
+   * @param action - Action name.
+   * @param value - Optional action value.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   invoke(targetId: string, action = "click", value: unknown = undefined) {
     return this.call("framework.invoke", { targetId, action, value });
   }
+  /**
+   * Waits for a UI condition described by the supplied query.
+   *
+   * @param cond - Wait condition query.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   waitFor(cond: Record<string, unknown>) {
     return this.call("ui.wait", cond);
   }
+  /**
+   * Waits for a target id to reach the requested state.
+   *
+   * @param targetId - Target identifier.
+   * @param timeoutMs - Timeout in milliseconds.
+   * @param state - Expected target state.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   async waitForId(targetId: string, timeoutMs = 8000, state = "exists"): Promise<RuntimeResponse> {
     const res = await this.call("ui.wait", {
       id: targetId,
@@ -252,102 +385,499 @@ export class CavettoTestSdkClient {
       },
     };
   }
+  /**
+   * Reloads the current application bundle.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   reloadApp() { return this.call("app.reload", {}); }
+  /**
+   * Queries runtime trace records.
+   *
+   * @param filter - Filter options.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   trace(filter: Record<string, unknown> = {}) { return this.call("trace.query", filter); }
+  /**
+   * Runs a declarative scenario specification.
+   *
+   * @param scenario - Scenario specification.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   runScenario(scenario: ScenarioSpec) { return this.call("scenario.run", { scenario }); }
+  /**
+   * Captures the current UI frame.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   capture() { return this.call("ui.capture_frame", {}); }
+  /**
+   * Reads a runtime evidence artifact by relative key.
+   *
+   * @param relativeKey - Evidence artifact key.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   readArtifact(relativeKey: string) { return this.call("evidence.artifact.read", { relativeKey }); }
+  /**
+   * Lists registered capabilities.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   capList() { return this.call("capability.list", {}); }
+  /**
+   * Invokes a capability action with arguments.
+   *
+   * @param capabilityId - Capability identifier.
+   * @param action - Action name.
+   * @param args - Capability arguments.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   capInvoke(capabilityId: string, action = "probe", args: Record<string, unknown> = {}) {
     return this.call("capability.invoke", { capabilityId, action, args });
   }
+  /**
+   * Queries the runtime inspection catalog.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   inspectCatalog() { return this.call("inspect.catalog", {}); }
+  /**
+   * Expands an inspection handle.
+   *
+   * @param handleId - Inspection handle id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   inspectExpand(handleId: string) { return this.call("inspect.expand", { handleId }); }
+  /**
+   * Grants a capability with the supplied scope.
+   *
+   * @param capabilityId - Capability identifier.
+   * @param scope - Capability or fixture scope.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   grantCapability(capabilityId: string, scope: Record<string, unknown> = { kind: "persistent" }) {
     return this.call("capability.grant", { capabilityId, scope });
   }
+  /**
+   * Runs the matched-operation latency benchmark.
+   *
+   * @param steps - Benchmark or trajectory steps.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   runMatchedBenchmark(steps = 30) {
     return this.call<MatchedBenchResult>("bench.run_matched", { steps });
   }
+  /**
+   * Sets the deterministic test clock mode.
+   *
+   * @param mode - Mode identifier.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   clockSetMode(mode = "deterministic_test") {
     return this.call("test_control.clock.set_mode", { mode });
   }
+  /**
+   * Resets the test clock to a starting time and mode.
+   *
+   * @param startUs - Initial clock time in microseconds.
+   * @param mode - Mode identifier.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   clockReset(startUs = 0, mode = "") {
     return this.call("test_control.clock.reset", { startUs, mode });
   }
+  /**
+   * Advances the test clock by a delta in milliseconds.
+   *
+   * @param deltaMs - Clock delta in milliseconds.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   clockAdvance(deltaMs = 16.667) {
     return this.call("test_control.clock.advance", { deltaMs });
   }
+  /**
+   * Steps the test clock by one frame.
+   *
+   * @param dtMs - Frame delta in null/milliseconds.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   clockStepFrame(dtMs: number | null = null) {
     return this.call("test_control.clock.step_frame", { dtMs });
   }
+  /**
+   * Queries a motion state snapshot.
+   *
+   * @param filter - Filter options.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   motionSnapshot(filter: Record<string, unknown> = {}) {
     return this.call("motion.snapshot", filter);
   }
+  /**
+   * Queries the motion dependency graph.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   motionGraph() {
     return this.call("motion.graph", {});
   }
+  /**
+   * Queries recent motion trace records.
+   *
+   * @param limit - Maximum result count.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   motionTrace(limit = 200) {
     return this.call("motion.trace", { limit });
   }
+  /**
+   * Evaluates a motion specification.
+   *
+   * @param spec - Motion specification.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   motionEvaluate(spec: Record<string, unknown>) {
     return this.call("motion.evaluate", { spec });
   }
+  /**
+   * Produces a motion report for a specification.
+   *
+   * @param spec - Motion specification.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   motionReport(spec: Record<string, unknown>) {
     return this.call("motion.report", { spec });
   }
+  /**
+   * Requests UI trajectory data for the supplied steps.
+   *
+   * @param steps - Benchmark or trajectory steps.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   uiTrajectory(steps: unknown[]) {
     return this.call("ui.trajectory", { steps });
   }
+  /**
+   * Queries renderer statistics.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   renderStats() {
     return this.call("render.stats", {});
   }
+  /**
+   * Overrides the renderer blur algorithm.
+   *
+   * @param algorithm - Blur algorithm override.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   setRenderBlurOverride(algorithm: "auto" | "gaussian" | "dual_kawase") {
     return this.call("render.set_blur_override", { algorithm });
   }
+  /**
+   * Lists session capabilities.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   sessionCapabilities() { return this.call("session.capabilities", {}); }
+  /**
+   * Lists registered state providers.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   stateList() { return this.call("state.list", {}); }
+  /**
+   * Reads the state exposed by one provider.
+   *
+   * @param providerId - State provider id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   stateRead(providerId: string) { return this.call("state.read", { providerId }); }
+  /**
+   * Applies a state edit operation.
+   *
+   * @param params - RPC parameter object.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   stateEdit(params: Record<string, unknown>) { return this.call("state.edit", params); }
+  /**
+   * Dispatches an action through a named state store.
+   *
+   * @param storeId - Store identifier.
+   * @param action - Action name.
+   * @param extra - Additional dispatch parameters.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   stateDispatch(storeId: string, action: Record<string, unknown>, extra: Record<string, unknown> = {}) {
     return this.call("state.dispatch", { storeId, action, ...extra });
   }
+  /**
+   * Lists available fixtures.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   fixtureList() { return this.call("fixture.list", {}); }
+  /**
+   * Applies fixture data within a scope.
+   *
+   * @param fixtureId - Fixture identifier.
+   * @param data - Fixture payload.
+   * @param scope - Capability or fixture scope.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   fixtureApply(fixtureId: string, data: Record<string, unknown> = {}, scope = "session") {
     return this.call("fixture.apply", { fixtureId, data, scope });
   }
+  /**
+   * Removes an installed fixture.
+   *
+   * @param fixtureId - Fixture identifier.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   fixtureRemove(fixtureId: string) { return this.call("fixture.remove", { fixtureId }); }
+  /**
+   * Lists installed mocks, optionally filtered by port.
+   *
+   * @param portId - Optional port id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   mockList(portId?: string) { return this.call("mock.list", portId ? { portId } : {}); }
+  /**
+   * Installs a mock override specification.
+   *
+   * @param spec - Motion specification.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   mockInstall(spec: Record<string, unknown>) { return this.call("mock.install", spec); }
+  /**
+   * Removes a mock override by id.
+   *
+   * @param overrideId - Mock override id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   mockRemove(overrideId: string) { return this.call("mock.remove", { overrideId }); }
+  /**
+   * Lists recorded runtime interventions.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   interventionList() { return this.call("intervention.list", {}); }
+  /**
+   * Rolls back an intervention to an expected revision.
+   *
+   * @param interventionId - Intervention id.
+   * @param expectedRevision - Expected intervention revision.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   interventionRollback(interventionId: string, expectedRevision?: number) {
     return this.call("intervention.rollback", { interventionId, expectedRevision });
   }
+  /**
+   * Queries application update status.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   appUpdateStatus() { return this.call("app.update.status", {}); }
+  /**
+   * Triggers an application update reload with parameters.
+   *
+   * @param params - RPC parameter object.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   appUpdateReload(params: Record<string, unknown> = {}) { return this.call("app.update.reload", params); }
+  /**
+   * Applies an application module update.
+   *
+   * @param params - RPC parameter object.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   appUpdateModule(params: Record<string, unknown>) { return this.call("app.update.module", params); }
+  /**
+   * Evaluates an expression in a paused debugger frame.
+   *
+   * @param pauseId - Debugger pause id.
+   * @param frameIndex - Frame index in the pause.
+   * @param expression - Expression to evaluate.
+   * @param expectedCodeRevision - Expected code revision digest.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   debugEvalFrame(pauseId: string, frameIndex: number, expression: string, expectedCodeRevision?: string) {
     return this.call("debug.eval_frame", { pauseId, frameIndex, expression, expectedCodeRevision });
   }
+  /**
+   * Starts a recording session.
+   *
+   * @param params - RPC parameter object.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   recordStart(params: Record<string, unknown> = {}) { return this.call("record.start", params); }
+  /**
+   * Stops the active recording session.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   recordStop() { return this.call("record.stop", {}); }
+  /**
+   * Lists available recordings.
+   *
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   recordList() { return this.call("record.list", {}); }
+  /**
+   * Inspects a recording by id.
+   *
+   * @param recordingId - Recording identifier.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   recordInspect(recordingId: string) { return this.call("record.inspect", { recordingId }); }
+  /**
+   * Opens a replay session for a recording.
+   *
+   * @param recordingId - Recording identifier.
+   * @param overrides - Optional replay overrides.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   replayOpen(recordingId: string, overrides?: unknown) { return this.call("replay.open", { recordingId, overrides }); }
+  /**
+   * Seeks a replay session to a sequence number.
+   *
+   * @param replayId - Replay session id.
+   * @param seq - Replay sequence number.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   replaySeek(replayId: string, seq: number) { return this.call("replay.seek", { replayId, seq }); }
+  /**
+   * Advances a replay session by one step.
+   *
+   * @param replayId - Replay session id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   replayStep(replayId: string) { return this.call("replay.step", { replayId }); }
+  /**
+   * Inspects replay state with an optional query.
+   *
+   * @param replayId - Replay session id.
+   * @param query - Optional replay query.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   replayInspect(replayId: string, query?: string) { return this.call("replay.inspect", { replayId, query }); }
+  /**
+   * Requests a replay diff.
+   *
+   * @param replayId - Replay session id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   replayDiff(replayId: string) { return this.call("replay.diff", { replayId }); }
+  /**
+   * Forks a replay session with overrides.
+   *
+   * @param replayId - Replay session id.
+   * @param overrides - Optional replay overrides.
+   * @param seekSeq - Method parameter.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   replayFork(replayId: string, overrides: unknown, seekSeq?: number) {
     return this.call("replay.fork", { replayId, overrides, seekSeq });
   }
+  /**
+   * Closes a replay session.
+   *
+   * @param replayId - Replay session id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   replayClose(replayId: string) { return this.call("replay.close", { replayId }); }
+  /**
+   * Records feature coverage evidence.
+   *
+   * @param params - RPC parameter object.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   coverageRecord(params: Record<string, unknown>) { return this.call("coverage.record", params); }
+  /**
+   * Produces a coverage report, optionally for one feature.
+   *
+   * @param featureId - Optional feature id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   coverageReport(featureId?: string) { return this.call("coverage.report", featureId ? { featureId } : {}); }
+  /**
+   * Lists coverage gaps, optionally for one feature.
+   *
+   * @param featureId - Optional feature id.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   coverageGaps(featureId?: string) { return this.call("coverage.gaps", featureId ? { featureId } : {}); }
+  /**
+   * Explains coverage for a target.
+   *
+   * @param target - Coverage target.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   coverageExplain(target: string) { return this.call("coverage.explain", { target }); }
 
+  /**
+   * Runs a test transaction through the debug-first protocol.
+   *
+   * @param opts - Test suite and test names.
+   * @param fn - Test body receiving run/attempt/step helpers.
+   * @returns The host RPC result envelope.
+   * @throws Throws when the HTTP request fails or returns a non-2xx status.
+   */
   async runDebugFirstTest(
     opts: { suiteName: string; testName: string },
     fn: (ctx: {

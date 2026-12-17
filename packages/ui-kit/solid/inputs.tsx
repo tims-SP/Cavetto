@@ -29,10 +29,12 @@ interface ToggleGroupProps { id?: string | undefined; items?: ToggleItem[] | und
 interface NativeSelectProps { id?: string | undefined; options?: RadioOption[] | undefined; value?: string | undefined; onValueChange?: ((value: string) => void) | undefined; }
 interface InputOTPProps { id?: string | undefined; value?: string | undefined; placeholder?: string | undefined; maxLength?: number | undefined; onChange?: ((value: string) => void) | undefined; }
 
+/** UI Kit primitive for the `Label` component. */
 export function Label(props: LabelProps) {
   return <label id={props.id} fontSize={scales.fontSize.sm} fontWeight="medium">{props.children ?? props.text}</label>;
 }
 
+/** UI Kit primitive for the `Field` component. */
 export function Field(props: FieldProps) {
   return (
     <column id={props.id} gap={4}>
@@ -50,6 +52,7 @@ export function Field(props: FieldProps) {
   );
 }
 
+/** UI Kit primitive for the `Input` component. */
 export function Input(props: TextInputProps) {
   return (
     <input
@@ -68,6 +71,7 @@ export function Input(props: TextInputProps) {
   );
 }
 
+/** UI Kit primitive for the `Textarea` component. */
 export function Textarea(props: TextInputProps) {
   return (
     <textarea
@@ -83,6 +87,7 @@ export function Textarea(props: TextInputProps) {
   );
 }
 
+/** UI Kit primitive for the `InputGroup` component. */
 export function InputGroup(props: InputGroupProps) {
   return (
     <row id={props.id} gap={4} borderColor={themes.dark.border} borderWidth={1} radius={6} padding={4}>
@@ -97,6 +102,7 @@ export function InputGroup(props: InputGroupProps) {
   );
 }
 
+/** UI Kit primitive for the `Checkbox` component. */
 export function Checkbox(props: CheckProps) {
   return (
     <checkbox
@@ -112,6 +118,7 @@ export function Checkbox(props: CheckProps) {
   );
 }
 
+/** UI Kit primitive for the `Switch` component. */
 export function Switch(props: CheckProps) {
   return (
     <switch
@@ -127,6 +134,7 @@ export function Switch(props: CheckProps) {
   );
 }
 
+/** UI Kit primitive for the `RadioGroup` component. */
 export function RadioGroup(props: RadioGroupProps) {
   const options = () => props.options || [];
   return (
@@ -147,6 +155,7 @@ export function RadioGroup(props: RadioGroupProps) {
   );
 }
 
+/** UI Kit primitive for the `Slider` component. */
 export function Slider(props: SliderProps) {
   const min = () => Number(props.min ?? 0);
   const max = () => Number(props.max ?? 100);
@@ -179,6 +188,7 @@ export function Slider(props: SliderProps) {
   );
 }
 
+/** UI Kit primitive for the `Toggle` component. */
 export function Toggle(props: ToggleProps) {
   return (
     <button
@@ -193,6 +203,7 @@ export function Toggle(props: ToggleProps) {
   );
 }
 
+/** UI Kit primitive for the `ToggleGroup` component. */
 export function ToggleGroup(props: ToggleGroupProps) {
   const items = () => props.items || [];
   return (
@@ -208,6 +219,7 @@ export function ToggleGroup(props: ToggleGroupProps) {
   );
 }
 
+/** UI Kit primitive for the `NativeSelect` component. */
 export function NativeSelect(props: NativeSelectProps) {
   const options = () => props.options || [];
   return (
@@ -223,6 +235,7 @@ export function NativeSelect(props: NativeSelectProps) {
   );
 }
 
+/** UI Kit primitive for the `InputOTP` component. */
 export function InputOTP(props: InputOTPProps) {
   return (
     <Input
@@ -234,6 +247,7 @@ export function InputOTP(props: InputOTPProps) {
   );
 }
 
+/** UI Kit primitive for the `Questionnaire` component. */
 export function Questionnaire(props: BaseProps & { title?: unknown }) {
   return (
     <column id={props.id} role="form" gap={8}>

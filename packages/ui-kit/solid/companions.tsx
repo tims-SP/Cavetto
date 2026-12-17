@@ -9,6 +9,7 @@ interface TitleBarProps extends ThemeProp {
   children?: unknown; actions?: unknown; showControls?: boolean | undefined;
   onMinimize?: (() => void) | undefined; onMaximize?: (() => void) | undefined; onClose?: (() => void) | undefined;
 }
+/** UI Kit primitive for the `TitleBar` component. */
 export function TitleBar(props: TitleBarProps) {
   const t = () => themeOf(props);
   return (
@@ -57,6 +58,7 @@ export function TitleBar(props: TitleBarProps) {
 
 interface ToolbarItem { id?: string | undefined; label?: unknown; active?: boolean | undefined; disabled?: boolean | undefined; onSelect?: ((item: ToolbarItem) => void) | undefined; }
 interface ToolbarProps extends ThemeProp { id?: string | undefined; orientation?: string | undefined; items?: ToolbarItem[] | undefined; children?: unknown; }
+/** UI Kit primitive for the `Toolbar` component. */
 export function Toolbar(props: ToolbarProps) {
   const t = () => themeOf(props);
   return (
@@ -94,6 +96,7 @@ interface SplitPaneProps extends ThemeProp {
   orientation?: string | undefined; width?: number | string | undefined; height?: number | string | undefined;
   left?: unknown; right?: unknown; onRatioChange?: ((ratio: number) => void) | undefined;
 }
+/** UI Kit primitive for the `SplitPane` component. */
 export function SplitPane(props: SplitPaneProps) {
   const t = () => themeOf(props);
   const ratio = () => Math.max(0.15, Math.min(0.85, Number(props.ratio ?? 0.4)));
@@ -163,6 +166,7 @@ export function SplitPane(props: SplitPaneProps) {
 
 type StatusItem = string | { label: string; value: unknown };
 interface StatusBarProps extends ThemeProp { id?: string | undefined; leftText?: unknown; status?: unknown; rightText?: unknown; items?: StatusItem[] | undefined; children?: unknown; }
+/** UI Kit primitive for the `StatusBar` component. */
 export function StatusBar(props: StatusBarProps) {
   const t = () => themeOf(props);
   return (
@@ -210,6 +214,7 @@ function flattenTree(items: TreeItem[] | undefined, expandedSet: Set<string>, de
 }
 
 interface TreeViewProps extends ThemeProp { id?: string | undefined; items?: TreeItem[] | undefined; expandedIds?: string[] | undefined; selectedId?: string | undefined; onToggle?: ((id: string) => void) | undefined; onSelect?: ((id: string) => void) | undefined; }
+/** UI Kit primitive for the `TreeView` component. */
 export function TreeView(props: TreeViewProps) {
   const t = () => themeOf(props);
   const rows = () => flattenTree(props.items, new Set(props.expandedIds || []));
@@ -256,6 +261,7 @@ export function TreeView(props: TreeViewProps) {
 }
 
 interface SafeAreaProps extends ThemeProp { id?: string | undefined; width?: number | string | undefined; height?: number | string | undefined; top?: number | undefined; right?: number | undefined; bottom?: number | undefined; left?: number | undefined; background?: string | undefined; children?: unknown; }
+/** UI Kit primitive for the `SafeArea` component. */
 export function SafeArea(props: SafeAreaProps) {
   const t = () => themeOf(props);
   return (
@@ -277,6 +283,7 @@ export function SafeArea(props: SafeAreaProps) {
 }
 
 interface TopBarProps extends ThemeProp { id?: string | undefined; canGoBack?: boolean | undefined; onBack?: (() => void) | undefined; backLabel?: unknown; title?: unknown; subtitle?: unknown; rightAction?: unknown; children?: unknown; }
+/** UI Kit primitive for the `TopBar` component. */
 export function TopBar(props: TopBarProps) {
   const t = () => themeOf(props);
   return (
@@ -316,6 +323,7 @@ export function TopBar(props: TopBarProps) {
 
 interface TabItem { id: string; label: string; badge?: string | number | null | undefined; }
 interface BottomTabBarProps extends ThemeProp { id?: string | undefined; items?: TabItem[] | undefined; activeId?: string | undefined; onChange?: ((id: string) => void) | undefined; }
+/** UI Kit primitive for the `BottomTabBar` component. */
 export function BottomTabBar(props: BottomTabBarProps) {
   const t = () => themeOf(props);
   return (
@@ -353,6 +361,7 @@ export function BottomTabBar(props: BottomTabBarProps) {
 
 interface SheetAction { id?: string | undefined; label?: unknown; variant?: string | undefined; closeOnSelect?: boolean | undefined; onSelect?: (() => void) | undefined; }
 interface ActionSheetProps extends ThemeProp { id?: string | undefined; open?: boolean | undefined; title?: unknown; description?: unknown; cancelLabel?: unknown; actions?: SheetAction[] | undefined; onOpenChange?: ((open: boolean) => void) | undefined; }
+/** UI Kit primitive for the `ActionSheet` component. */
 export function ActionSheet(props: ActionSheetProps) {
   const t = () => themeOf(props);
   return (
@@ -405,6 +414,7 @@ export function ActionSheet(props: ActionSheetProps) {
 }
 
 interface BottomSheetProps extends ThemeProp { id?: string | undefined; open?: boolean | undefined; title?: unknown; description?: unknown; snapHeight?: number | undefined; children?: unknown; onOpenChange?: ((open: boolean) => void) | undefined; }
+/** UI Kit primitive for the `BottomSheet` component. */
 export function BottomSheet(props: BottomSheetProps) {
   const t = () => themeOf(props);
   return (

@@ -80,11 +80,12 @@ interface AnimatedPresenceProps extends MotionStyleProps {
 
 const MotionGroupContext = createContext<string | null>(null);
 
+/** UI Kit primitive for the `MotionGroup` component. */
 export function MotionGroup(props: MotionGroupProps) {
-  const groupId = props.groupId || props.id || "motion-group";
+  const groupId = () => props.groupId || props.id || "motion-group";
   onSettled(() => {
     registerMotionGroup({
-      groupId,
+      groupId: groupId(),
       kind: props.mode === "sequence"
         ? { kind: "sequence" }
         : props.staggerMs
@@ -95,10 +96,10 @@ export function MotionGroup(props: MotionGroupProps) {
   });
 
   return (
-    <MotionGroupContext value={groupId}>
+    <MotionGroupContext value={groupId()}>
       <panel
         id={props.id}
-        motionGroup={groupId}
+        motionGroup={groupId()}
         width={props.width}
         height={props.height}
         padding={props.padding}
@@ -111,6 +112,7 @@ export function MotionGroup(props: MotionGroupProps) {
   );
 }
 
+/** UI Kit primitive for the `SharedElement` component. */
 export function SharedElement(props: SharedElementProps) {
   let nodeRef: SceneNode | null = null;
   const groupId = useContext(MotionGroupContext);
@@ -160,6 +162,7 @@ export function SharedElement(props: SharedElementProps) {
   );
 }
 
+/** UI Kit primitive for the `Animated` component. */
 export function Animated(props: AnimatedProps) {
   let nodeRef: SceneNode | null = null;
   let lastVal = props.from ?? 0;
@@ -234,6 +237,7 @@ export function Animated(props: AnimatedProps) {
   );
 }
 
+/** UI Kit primitive for the `Transition` component. */
 export function Transition(props: TransitionProps) {
   const groupId = useContext(MotionGroupContext);
   const show = () => props.show !== false;
@@ -274,6 +278,7 @@ export function Transition(props: TransitionProps) {
   );
 }
 
+/** UI Kit primitive for the `AnimatedPresence` component. */
 export function AnimatedPresence(props: AnimatedPresenceProps) {
   const present = () => props.present !== false;
   return (

@@ -1,6 +1,5 @@
 //! `cavetto-bench-android`: Standalone pure Release benchmark host on Zed v1.30.2 `gpui_android` lineage (`cavetto-gpui-android-backend`).
 //! Zero `cavetto-dev` / HTTP / Inspector / Debugger dependencies; embeds 1 framework SpiderMonkey JS bundle per APK.
-#![cfg_attr(not(target_os = "android"), allow(unused_crate_dependencies))]
 
 #[cfg(target_os = "android")]
 mod android_bench_entry {

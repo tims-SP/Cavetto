@@ -60,6 +60,7 @@ export const themes = {
   },
 };
 
+/** UI Kit export `scales`. */
 export const scales = {
   radius: { none: 0, sm: 2, md: 4, lg: 6, full: 9999 },
   spacing: { 0: 0, 1: 4, 2: 8, 3: 12, 4: 16, 6: 24, 8: 32 },
@@ -95,10 +96,12 @@ export interface ButtonRecipe {
   stateRecipes: Record<string, ButtonStateRecipe>;
 }
 
+/** UI Kit primitive for the `resolveTheme` component. */
 export function resolveTheme(theme?: string) {
   return theme === "light" ? themes.light : themes.dark;
 }
 
+/** UI Kit primitive for the `resolveButtonRecipe` component. */
 export function resolveButtonRecipe({ variant = "default", size = "md", theme = "dark" }: ButtonRecipeInput = {}): ButtonRecipe {
   const t = resolveTheme(theme);
   const variantStyles: Record<ButtonVariant, Omit<ButtonRecipe, "variant" | "size" | "padding" | "fontSize" | "radius">> = {
@@ -158,6 +161,7 @@ export function resolveButtonRecipe({ variant = "default", size = "md", theme = 
   };
 }
 
+/** UI Kit primitive for the `resolveCardRecipe` component. */
 export function resolveCardRecipe(theme: string = "dark") {
   const t = resolveTheme(theme);
   return {
@@ -171,6 +175,7 @@ export function resolveCardRecipe(theme: string = "dark") {
   };
 }
 
+/** UI Kit export `motion`. */
 export const motion = {
   spring: {
     smooth: { preset: "smooth", durationMs: 500, bounce: 0.0, mass: 1.0 },
