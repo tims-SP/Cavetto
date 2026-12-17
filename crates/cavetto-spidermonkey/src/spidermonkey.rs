@@ -1271,11 +1271,12 @@ fn crypto_operation(
     if n > MAX_BINARY {
         return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
     }
-    let derived = if op == "pbkdf2" && req["key"].is_u64() && req["usage"] == "deriveKey" {
-        req["derive"].clone()
-    } else {
-        serde_json::Value::Null
-    };
+    let derived =
+        if matches!(op, "pbkdf2" | "hkdf") && req["key"].is_u64() && req["usage"] == "deriveKey" {
+            req["derive"].clone()
+        } else {
+            serde_json::Value::Null
+        };
     if asynchronous {
         let enqueue = submit
             .as_mut()
