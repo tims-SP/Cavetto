@@ -1794,7 +1794,13 @@ impl DevRuntimeCore {
                 };
                 let file = p.get("file").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing file".into(), false))?;
                 let line = p.get("line").and_then(Value::as_u64).ok_or(("INVALID_ARGUMENT", "missing line".into(), false))? as u32;
-                self.host.set_breakpoint(file, line).map_err(|e| ("DEBUG_ERROR", e, false))?;
+                self.host.set_breakpoint(file, line).map_err(|e| {
+                    if e.contains("UNSUPPORTED_CAPABILITY") {
+                        ("UNSUPPORTED_CAPABILITY", e, false)
+                    } else {
+                        ("DEBUG_ERROR", e, false)
+                    }
+                })?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let bp = self.debugger.set_breakpoint(&ctx, file, line, None).map_err(|e| ("DEBUG_ERROR", e, false))?;
                 Ok((format!("breakpoint {} set", bp.breakpoint_id), json!({ "breakpoint": bp }), vec![]))
@@ -2890,7 +2896,13 @@ impl DevRuntimeCore {
             // ── L4 Paused-Frame Variable Write / Eval ─────────────
             "debug.snapshot" => {
                 self.sync_host_debugger_pause();
-                let res = self.host.debugger_snapshot().map_err(|e| ("DEBUG_ERROR", e, false))?;
+                let res = self.host.debugger_snapshot().map_err(|e| {
+                    if e.contains("UNSUPPORTED_CAPABILITY") {
+                        ("UNSUPPORTED_CAPABILITY", e, false)
+                    } else {
+                        ("DEBUG_ERROR", e, false)
+                    }
+                })?;
                 Ok(("captured paused VM snapshot".into(), json!({ "snapshot": res }), vec![]))
             }
             "debug.set_variable" => {
@@ -2926,7 +2938,13 @@ impl DevRuntimeCore {
                 }
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let res = self.host.debugger_set_variable_in_frame(frame_index, name, value)
-                    .map_err(|e| ("DEBUG_SET_VARIABLE_UNSUPPORTED", e, false))?;
+                    .map_err(|e| {
+                        if e.contains("UNSUPPORTED_CAPABILITY") {
+                            ("UNSUPPORTED_CAPABILITY", e, false)
+                        } else {
+                            ("DEBUG_SET_VARIABLE_UNSUPPORTED", e, false)
+                        }
+                    })?;
                 let updated_frames = res.get("snapshot").and_then(|sn| sn.get("frames")).and_then(Value::as_array).cloned();
                 self.debugger.update_pause_frames_after_eval(&ctx, pause_id, frame_index, updated_frames);
                 let iv = self.intervention.record_scoped_intervention(
@@ -2986,7 +3004,13 @@ impl DevRuntimeCore {
                 }
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let res = self.host.debugger_eval_in_frame(frame_index, expr)
-                    .map_err(|e| ("DEBUG_EVAL_UNSUPPORTED", e, false))?;
+                    .map_err(|e| {
+                        if e.contains("UNSUPPORTED_CAPABILITY") {
+                            ("UNSUPPORTED_CAPABILITY", e, false)
+                        } else {
+                            ("DEBUG_EVAL_UNSUPPORTED", e, false)
+                        }
+                    })?;
                 let updated_frames = res.get("snapshot").and_then(|sn| sn.get("frames")).and_then(Value::as_array).cloned();
                 self.debugger.update_pause_frames_after_eval(&ctx, pause_id, frame_index, updated_frames);
                 let iv = self.intervention.record_scoped_intervention(
@@ -6865,6 +6889,32 @@ mod tests {
             ] {
                 assert!(err.contains("UNSUPPORTED_CAPABILITY"), "{err}");
             }
+            let dir_web = TempDir::new().unwrap();
+            let store_web = Arc::new(SqliteEvidenceStore::open(dir_web.path().join("ev.sqlite"), dir_web.path().join("arts")).unwrap());
+            let perms_web = Arc::new(DynamicPermissionEngine::new(None, Some(store_web.clone())).unwrap());
+            let net_web = Arc::new(NetworkGateway::new(perms_web.clone(), Some(store_web.clone())).unwrap());
+            let cap_web = Arc::new(LinuxHostBackend::new(dir_web.path().join("app"), perms_web.clone()).unwrap());
+            let rt_web = DevRuntimeCore::new(
+                SessionState::new("cavetto", if web { "web" } else { "linux-x64" }, "min-web", "solid", "debug"),
+                store_web, perms_web, net_web, cap_web, Arc::new(MinimalNoopHost { web }),
+            );
+            let lease_web = rt_web.handle_request(RuntimeRequest {
+                request_id: "min-web-l".into(), principal_id: "min-agent".into(), lease_epoch: None,
+                method: "session.lease.acquire".into(), params: json!({ "role": "controller" }),
+            });
+            let ep_web = lease_web["data"]["lease_epoch"].as_u64().unwrap();
+            let snap_res = rt_web.handle_request(RuntimeRequest {
+                request_id: "min-web-snap".into(), principal_id: "min-agent".into(), lease_epoch: Some(ep_web),
+                method: "debug.snapshot".into(), params: json!({}),
+            });
+            assert_eq!(snap_res["ok"], false, "{snap_res}");
+            assert_eq!(snap_res["error"]["code"], "UNSUPPORTED_CAPABILITY", "{snap_res}");
+            let bp_res = rt_web.handle_request(RuntimeRequest {
+                request_id: "min-web-bp".into(), principal_id: "min-agent".into(), lease_epoch: Some(ep_web),
+                method: "debug.breakpoints.set".into(), params: json!({ "file": "app.js", "line": 1 }),
+            });
+            assert_eq!(bp_res["ok"], false, "{bp_res}");
+            assert_eq!(bp_res["error"]["code"], "UNSUPPORTED_CAPABILITY", "{bp_res}");
         }
 
         // Full runtime for R1.1, R1.2, DT0.7, R1.3, R1.4
