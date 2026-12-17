@@ -16,6 +16,13 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use uuid::Uuid;
 
+fn enum_wire_name<T: serde::Serialize>(value: &T) -> Result<String, String> {
+    match serde_json::to_value(value).map_err(|error| format!("serialize enum value: {error}"))? {
+        Value::String(name) => Ok(name),
+        other => Err(format!("expected serialized enum string, got {other}")),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommitAck {
@@ -981,39 +988,16 @@ impl SqliteEvidenceStore {
         let int_kind = record
             .intervention
             .as_ref()
-            .map(|i| serde_json::to_value(i.kind).unwrap().as_str().unwrap().to_string());
+            .map(|i| enum_wire_name(&i.kind))
+            .transpose()?;
         let int_id = record.intervention.as_ref().map(|i| i.id.as_str());
 
-        let kind_str = serde_json::to_value(record.record_kind)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_string();
-        let prod_kind_str = serde_json::to_value(record.producer.kind)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_string();
-        let actor_str = serde_json::to_value(record.origin.actor)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_string();
-        let chan_str = serde_json::to_value(record.origin.channel)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_string();
-        let cap_level_str = serde_json::to_value(record.capture.level)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_string();
-        let persist_str = serde_json::to_value(record.persistence_class)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_string();
+        let kind_str = enum_wire_name(&record.record_kind)?;
+        let prod_kind_str = enum_wire_name(&record.producer.kind)?;
+        let actor_str = enum_wire_name(&record.origin.actor)?;
+        let chan_str = enum_wire_name(&record.origin.channel)?;
+        let cap_level_str = enum_wire_name(&record.capture.level)?;
+        let persist_str = enum_wire_name(&record.persistence_class)?;
 
         tx.execute(
             "INSERT INTO event_records (
@@ -1104,7 +1088,8 @@ impl SqliteEvidenceStore {
                             record.context.runtime_process_instance_id,
                             record.record_id,
                             store_seq,
-                            serde_json::to_string(&attrs).unwrap(),
+                            serde_json::to_string(&attrs)
+                                .map_err(|error| format!("serialize span attrs: {error}"))?,
                         ],
                     )
                     .map_err(|e| format!("insert span projection: {e}"))?;
@@ -1128,7 +1113,11 @@ impl SqliteEvidenceStore {
                             let summary = record
                                 .payload
                                 .get("result_summary")
-                                .map(|v| serde_json::to_string(v).unwrap());
+                                .map(serde_json::to_string)
+                                .transpose()
+                                .map_err(|error| {
+                                    format!("serialize span result summary: {error}")
+                                })?;
                             tx.execute(
                                 "UPDATE spans SET status = ?1, terminal_record_id = ?2, end_store_sequence = ?3, result_summary_json = ?4 WHERE span_id = ?5",
                                 params![next_status, record.record_id, store_seq, summary, sid],
@@ -1432,8 +1421,9 @@ impl SqliteEvidenceStore {
             "files": ["evidence.sqlite"]
         });
         let manifest_path = out_dir.join("manifest.json");
-        fs::write(&manifest_path, serde_json::to_string_pretty(&manifest).unwrap())
-            .map_err(|e| e.to_string())?;
+        let manifest_json = serde_json::to_string_pretty(&manifest)
+            .map_err(|error| format!("serialize diagnostic manifest: {error}"))?;
+        fs::write(&manifest_path, manifest_json).map_err(|e| e.to_string())?;
         Ok(out_dir.to_path_buf())
     }
 }
