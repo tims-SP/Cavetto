@@ -17,7 +17,6 @@ pub(crate) enum DebugCmd {
     Step {
         action: String,
     },
-    #[allow(dead_code)]
     Detach,
 }
 

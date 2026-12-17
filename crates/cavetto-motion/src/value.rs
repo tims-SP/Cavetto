@@ -503,7 +503,7 @@ pub fn interpolate_path_ops(
                 y: y0 + (y1 - y0) * t,
             },
             (PathSegment::Close, PathSegment::Close) => PathSegment::Close,
-            _ => unreachable!(),
+            _ => unreachable!("validate_path_topology guarantees matching segment kinds"),
         })
         .collect())
 }

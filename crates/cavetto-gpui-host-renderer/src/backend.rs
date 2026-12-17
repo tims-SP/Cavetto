@@ -912,8 +912,6 @@ impl UiBackendHost for GpuiUiBackend {
 
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             let options = {
-                let displays = cx.displays();
-                eprintln!("{}: displays={}", spec.title, displays.len());
                 let bounds = gpui::Bounds {
                     origin: gpui::point(px(0.0), px(0.0)),
                     size: size(px(spec.width_px), px(spec.height_px)),
@@ -945,7 +943,6 @@ impl UiBackendHost for GpuiUiBackend {
                 let title = spec.title.clone();
                 let _ = wh.update(cx, |_, window, _| {
                     window.set_window_title(&title);
-                    eprintln!("{}: opened window bounds={:?}", title, window.bounds());
                 });
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
