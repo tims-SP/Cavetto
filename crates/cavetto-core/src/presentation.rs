@@ -225,7 +225,10 @@ impl Presentation {
     fn detach_shell(&mut self) {
         self.shell = None;
         self.roots.retain(|_, root| !root.home);
-        self.capture = None;
+        // Home chrome has a shorter lifetime than independent provider roots.
+        // Release capture only when its owning mount disappeared; an unrelated
+        // provider's active gesture stays intact across a shell skin switch.
+        self.capture = self.captured();
         self.restore_focus();
     }
 
@@ -617,6 +620,53 @@ mod tests {
         assert!(host.route(id, 2, 2, "click").is_err());
         assert!(host.capture(id, 2, 2).is_err());
         assert!(host.focus(id, 2).is_err());
+    }
+
+    #[test]
+    fn shell_switch_and_provider_retirement_release_only_affected_roots() {
+        let a = Subject::test("home");
+        let b = Subject::test("alt-home");
+        let reader = Subject::test("reader");
+        let board = Subject::test("board");
+        let mut host = Presentation::default();
+        host.switch_skin(&a, Skin::columns(), |_| Ok(())).unwrap();
+        let home = host.mount_home(&a, button()).unwrap();
+        let reader_root = host.mount(&reader, button(), true).unwrap();
+        let board_root = host.mount(&board, button(), true).unwrap();
+        host.focus(home, 2).unwrap();
+        host.focus(reader_root, 2).unwrap();
+        host.focus(board_root, 2).unwrap();
+        host.capture(reader_root, 1, 2).unwrap();
+
+        // Switching the shell replaces only home chrome. Surviving provider
+        // focus and capture remain owned by their original roots.
+        host.switch_skin(&b, Skin::rows(), |_| Ok(())).unwrap();
+        assert!(host.scene(home).is_err());
+        assert_eq!(host.focused(), Some((board_root, 2)));
+        assert_eq!(host.captured(), Some((reader_root, 2)));
+        assert_eq!(host.route(reader_root, 1, 2, "click").unwrap(), &reader);
+
+        // Retiring an unrelated provider never revokes the surviving provider.
+        host.retire(&a);
+        assert_eq!(host.focused(), Some((board_root, 2)));
+        assert_eq!(host.captured(), Some((reader_root, 2)));
+
+        // Retiring the capture owner releases capture and falls focus back to
+        // the surviving live root.
+        host.retire(&reader);
+        assert_eq!(host.captured(), None);
+        assert_eq!(host.focused(), Some((board_root, 2)));
+        assert!(host.scene(reader_root).is_err());
+
+        // A home root captured on the active shell is released by the next
+        // valid shell switch because that home mount is replaced.
+        let c = Subject::test("third-home");
+        host.switch_skin(&c, Skin::columns(), |_| Ok(())).unwrap();
+        let new_home = host.mount_home(&c, button()).unwrap();
+        host.capture(new_home, 1, 2).unwrap();
+        host.switch_skin(&b, Skin::rows(), |_| Ok(())).unwrap();
+        assert_eq!(host.captured(), None);
+        assert_eq!(host.focused(), Some((board_root, 2)));
     }
 
     #[test]
