@@ -209,7 +209,7 @@ impl TestRunEngine {
         Ok(attempt)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn begin_step(
         &self,
         ctx: &ExecutionContext,
@@ -291,7 +291,7 @@ impl TestRunEngine {
         Ok(step)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn end_step(
         &self,
         ctx: &ExecutionContext,

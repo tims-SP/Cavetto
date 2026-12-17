@@ -21,7 +21,7 @@ pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
         rustls::crypto::aws_lc_rs::default_provider()
     }
     #[cfg(not(feature = "node-compat-aws-lc"))]
-    #[allow(deprecated)]
+    #[expect(deprecated, reason = "ring provider is the default rustls backend unless node-compat-aws-lc is enabled; install_default is deprecated but is the process-wide provider hook")]
     {
         rustls::crypto::ring::default_provider()
     }

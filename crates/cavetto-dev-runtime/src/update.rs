@@ -202,7 +202,7 @@ impl UpdateManager {
         Ok(manifest)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn record_full_reload(
         &self,
         ctx: &ExecutionContext,
@@ -274,7 +274,7 @@ impl UpdateManager {
         Ok(receipt)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn apply_module_hmr(
         &self,
         ctx: &ExecutionContext,

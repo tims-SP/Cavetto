@@ -52,7 +52,7 @@ mod android_bench_entry {
     static ANDROID_LOGGER: AndroidLogSink = AndroidLogSink;
 
     #[no_mangle]
-    #[allow(improper_ctypes_definitions)]
+    #[expect(improper_ctypes_definitions, reason = "android_main signature is fixed by the Android/GPUI entry-point contract over the C ABI")]
     pub extern "C" fn android_main(app: AndroidApp) {
         let process_start = Instant::now();
         let _ = log::set_logger(&ANDROID_LOGGER);
