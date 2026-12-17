@@ -80,7 +80,8 @@ fn load(root: &Path) -> Result<State> {
                 candidate.version,
                 highest.version,
                 state.active.is_none() && candidate == highest,
-            )?;
+            )
+            .map_err(|error| error.to_string())?;
         }
     }
     Ok(state)
@@ -102,7 +103,8 @@ impl Registry {
         if create {
             fs::create_dir_all(root).map_err(|e| e.to_string())?;
         }
-        let lease = crate::Lease::acquire(&root.join(".lock"))?;
+        let lease = crate::Lease::acquire(&root.join(".lock"))
+            .map_err(|error| error.to_string())?;
         let publisher = hash(&public);
         let state = if create
             && !root
@@ -188,7 +190,8 @@ pub fn stage(root: &Path, key: &Path, package: &Path) -> Result<Value> {
     let mut registry = Registry::open(root, public, true)?;
     if let Some(highest) = &registry.state.highest {
         let restore = registry.state.active.is_none() && *highest == rev;
-        crate::check_version(rev.version, highest.version, restore)?;
+        crate::check_version(rev.version, highest.version, restore)
+            .map_err(|error| error.to_string())?;
     }
     let releases = root.join("releases");
     fs::create_dir_all(&releases).map_err(|e| e.to_string())?;

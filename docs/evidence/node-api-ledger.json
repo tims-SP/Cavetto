@@ -474,8 +474,8 @@
       "reference_export_count": 77,
       "platform_limits": [],
       "restrictions": [
-        "AES-CBC/CTR/GCM、ChaCha20-Poly1305、Hash/HMAC、PBKDF2/HKDF、RSA/ECDSA/Ed25519 签验与 KeyObject 子集",
-        "RSA-OAEP、ECDH/X25519、scrypt、X509Certificate、加密 PEM、流式 AEAD 语义等未实现"
+        "AES-CBC/CTR/GCM、ChaCha20-Poly1305、Hash/HMAC、PBKDF2/HKDF、scrypt、RSA/ECDSA/Ed25519 签验、RSA-OAEP 与 RSA-PSS 参数、ECDH/X25519 密钥协商、加密 PKCS#8/PEM（PBES2+PBKDF2-SHA256+AES-128/256-CBC）、KeyObject 与 RSA/EC/X25519 密钥生成子集",
+        "X509Certificate、流式 AEAD 语义、其他加密导出 cipher/KDF 变体等未实现"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_crypto.rs",
@@ -488,13 +488,27 @@
         "docs/evidence/node-r81-ci-final.json",
         "docs/evidence/node-r7-ci-final.json",
         "tools/node-compat/r81-cipher.cjs",
-        "tools/node-compat/r7-asym.cjs"
+        "tools/node-compat/r7-asym.cjs",
+        "docs/evidence/node-r82-rsa.json",
+        "tools/node-compat/r82-rsa.cjs",
+        "docs/evidence/node-r84-scrypt-hkdf.json",
+        "tools/node-compat/r84-scrypt-hkdf.cjs",
+        "docs/evidence/node-r83-ecdh.json",
+        "tools/node-compat/r83-ecdh.cjs",
+        "docs/evidence/node-r85-encrypted-pkcs8.json",
+        "tools/node-compat/r85-encrypted-keys.cjs"
       ],
       "tested_surfaces": [
         "R8.1 AES-CBC/CTR/GCM 与 ChaCha20-Poly1305 加解密/分片边界",
         "R7 RSA/ECDSA/Ed25519 签名验签与 Node 双向互通",
         "R6 Hash/HMAC/PBKDF2/HKDF/WebCrypto 密钥句柄",
-        "jose/node-jose/jsonwebtoken 真实 npm 工作负载"
+        "jose/node-jose/jsonwebtoken 真实 npm 工作负载",
+        "R8.2.1–R8.2.4 RSA-OAEP 加解密（SHA-1/256/384/512、label、密钥生成、WebCrypto RSA-OAEP）",
+        "R8.2.5 RSA-PSS SHA-1/256/384/512 与 saltLength（-2/-1/0/16）",
+        "R8.2.8 jose/node-jose RSA-OAEP-256 JWE 互操作",
+        "R8.4 scrypt RFC 7914 同步/异步向量与 WebCrypto HKDF deriveBits/deriveKey 及错误边界",
+        "R8.3 ECDH P-256/P-384 与 X25519 密钥协商（createECDH、diffieHellman、WebCrypto deriveBits/deriveKey、raw/JWK/PKCS8 导入导出）",
+        "R8.5 加密 PKCS#8/PEM 与 DER 导入导出（PBES2+PBKDF2-SHA256+AES-128/256-CBC、错误口令失败、Node 固定向量互通）"
       ],
       "note": ""
     },

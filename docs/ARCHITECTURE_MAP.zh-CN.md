@@ -101,14 +101,14 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 | `DOM-SCN` Scene & Rendering | `CMP-UI-MUTATION` cavetto-scene-mutation crate | `cavetto-scene-mutation` (L1-primitives) |
 | `DOM-SCN` Scene & Rendering | `CMP-HOST-RENDERER` cavetto-gpui-host-renderer Renderer Crate | `cavetto-gpui-host-renderer` (L4-adapter)、`cavetto-dev-host` (L6-dev-composition) |
 | `DOM-SCN` Scene & Rendering | `CMP-MOTION-ENGINE` cavetto-motion Engine crate (M1) | `cavetto-motion` (L1-primitives) |
-| `DOM-INP` Input & Event | `CMP-EVENT-BRIDGE` Bidirectional GPUI-to-Hermes Event Bridge | —（文档/契约型 Component） |
+| `DOM-INP` Input & Event | `CMP-EVENT-BRIDGE` Bidirectional GPUI-to-SpiderMonkey Event Bridge | —（文档/契约型 Component） |
 | `DOM-DEV` Development Runtime | `CMP-AGENT-RUNTIME` cavetto-dev-runtime Core Library | `cavetto-dev-runtime` (L5-devtools) |
 | `DOM-DEV` Development Runtime | `CMP-REDUX-DEVTOOLS-ADAPTER` Cavetto First-Party Redux Toolkit DevTools Adapter | `@cavetto/devtools-redux` (L5-devtools)、`@cavetto/app-settings-redux` (L6-dev-composition) |
 | `DOM-DEV` Development Runtime | `CMP-APP-UPDATE-MANAGER` Cavetto Application Update Manager | —（文档/契约型 Component） |
 | `DOM-OBS` Observability & Evidence | `CMP-EVIDENCE-STORE` SQLite Persistent Evidence Store | `cavetto-evidence-store` (L1-primitives) |
 | `DOM-IFC` Developer Interface | `CMP-CLI-MCP-SDK` cavetto-dev CLI, MCP Server & Test SDK | `cavetto-dev-cli` (L5-devtools)、`cavetto-dev-mcp` (L5-devtools)、`cavetto-test-sdk` (L5-devtools)、`@cavetto/test-sdk` (L5-devtools) |
 | `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-NATIVE` Native Cavetto Benchmark Runner | `cavetto-bench-core` (L6-bench-composition)、`cavetto-bench-runner` (L6-bench-composition) |
-| `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-WEB` Web/WASM Hermes & gpui_web Runner | `cavetto-bench-web` (L6-bench-composition)、`cavetto-gpui-web-host` (L6-prod-composition) |
+| `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-WEB` Web/WASM SpiderMonkey & gpui_web Runner | `cavetto-bench-web` (L6-bench-composition)、`cavetto-gpui-web-host` (L6-prod-composition) |
 | `DOM-PLT` Platform & Benchmark | `CMP-PLATFORM-MOBILE` iOS gpui_ios and Cavetto Android GPUI Runners | `cavetto-gpui-android-backend` (L4-adapter)、`cavetto-bench-android` (L6-bench-composition)、`cavetto-dev-host-android` (L6-dev-composition) |
 | `DOM-PLT` Platform & Benchmark | `CMP-CI-TOOLS` Build, Packaging, Matrix & Docs Tools | —（文档/契约型 Component） |
 | `DOM-UIK` Cavetto UI Kit & Components | `CMP-UIK-UPSTREAM` shadcn/ui Upstream Reference | —（文档/契约型 Component） |

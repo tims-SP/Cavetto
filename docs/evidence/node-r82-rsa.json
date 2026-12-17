@@ -2,7 +2,7 @@
   "schema_version": 1,
   "stage": "R8.2.1-R8.2.5,R8.2.6-boundary,R8.2.7,R8.2.8",
   "status": "partial-local",
-  "note": "Local Linux evidence on Node v22.23.4 host; official Node v24.24.0 cohort and Linux CI acceptance remain to be run (R8.2.9).",
+  "note": "Local Linux Rust/node workload evidence plus official Node v24.24.0 reference cohort executed locally; Linux CI acceptance remains to be confirmed.",
   "commands": [
     {
       "name": "rust-node-asymmetric-tests",
@@ -30,14 +30,15 @@
     }
   ],
   "official": {
-    "node_reference_verdict": null,
-    "core_verdict": null,
+    "node_reference_verdict": "PASS 14/14 (Node v24.24.0)",
+    "core_verdict": "PASS 0/14 (FAIL 10, BUNDLE_UNSUPPORTED 4)",
     "cohort": "r82",
     "declared_cases": 14,
-    "note": "Pending R8.2.9 official cohort run with pinned Node v24.24.0; not counted as passed."
+    "note": "Pending R8.2.9 official cohort run with pinned Node v24.24.0; not counted as passed.",
+    "report": "docs/evidence/node-official-baseline-v24.24.0.json",
+    "bucket": "r82"
   },
   "unverified": [
-    "official Node v24.24.0 cohort",
     "Linux CI acceptance",
     "encrypted PEM key import/export boundary"
   ],
@@ -50,5 +51,19 @@
     "status": "explicit_boundary_unsupported",
     "export": false,
     "import": false
+  },
+  "r82_9": {
+    "reference_node_version": "v24.24.0",
+    "reference_node_source_commit": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d",
+    "official_cohort_report": "docs/evidence/node-official-baseline-v24.24.0.json",
+    "declared_cases": 14,
+    "node_reference_pass": 14,
+    "core_pass": 0,
+    "core_verdict_counts": {
+      "FAIL": 10,
+      "BUNDLE_UNSUPPORTED": 4
+    },
+    "stage_a_evidence": "docs/evidence/node-stage-a-local.json",
+    "linux_ci_acceptance": null
   }
 }
