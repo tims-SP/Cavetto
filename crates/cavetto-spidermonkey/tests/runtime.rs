@@ -456,6 +456,26 @@ fn sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness() -> Result
         .set_variable_in_frame(0, "no_such_binding", &json!(1), Duration::from_secs(5))
         .expect_err("missing binding must fail explicitly");
     assert!(missing.contains("not found"), "{missing}");
+    let bad_frame = ctrl_a
+        .set_variable_in_frame(9, "total", &json!(1), Duration::from_secs(5))
+        .expect_err("out-of-range frame must fail explicitly");
+    assert!(bad_frame.contains("out of range"), "{bad_frame}");
+    let empty_name = ctrl_a
+        .set_variable_in_frame(0, "   ", &json!(1), Duration::from_secs(5))
+        .expect_err("empty variable name must fail explicitly");
+    assert!(empty_name.contains("empty variable name"), "{empty_name}");
+    let const_write = ctrl_a
+        .set_variable_in_frame(0, "factor", &json!(9), Duration::from_secs(5))
+        .expect_err("const binding must reject writes");
+    assert!(!const_write.is_empty(), "const write error must be reported");
+    // Snapshot after mutation must reflect the live scope value rather than the initial pause cache.
+    let refreshed = ctrl_a.snapshot(Duration::from_secs(5))?;
+    let refreshed_scopes = refreshed["frames"][0]["scopes"].as_array().expect("refreshed scopes");
+    let refreshed_total = refreshed_scopes
+        .iter()
+        .find_map(|s| s["variables"].get("total").cloned())
+        .expect("total in refreshed snapshot");
+    assert_eq!(refreshed_total["value"], 50);
 
     // Evaluate real expression inside paused frame (reading closed-over + local vars).
     let eval_res = ctrl_a.eval_in_frame(0, "total + factor", Duration::from_secs(5))?;
