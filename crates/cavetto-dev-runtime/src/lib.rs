@@ -324,6 +324,7 @@ impl DevRuntimeCore {
         }
     }
 
+    #[expect(clippy::type_complexity, reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch")]
     fn dispatch_inner(
         &self,
         op_id: &str,

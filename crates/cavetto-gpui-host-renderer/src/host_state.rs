@@ -715,6 +715,7 @@ impl HostStateTable {
     }
 
     /// Computes Target + Bubble propagation chain (`HostEvent` list ready for JS runtime queue).
+    #[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
     pub fn build_dispatch_chain(
         &mut self,
         scene: &Scene,

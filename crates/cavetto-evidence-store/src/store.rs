@@ -416,6 +416,7 @@ pub trait EvidenceStoreBackend: Send + Sync {
     }
 }
 
+#[expect(clippy::large_enum_variant, reason = "private writer command carries the persisted evidence envelope; boxing is a separate representation refactor")]
 enum WriterCmd {
     Write {
         fencing_token: u64,
@@ -1315,7 +1316,8 @@ impl SqliteEvidenceStore {
                  FROM spans WHERE status = 'open' AND process_instance_id = ?1",
             )
             .map_err(|e| e.to_string())?;
-        let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>, Option<String>)> = stmt
+        type CrashedSpanRow = (String, String, Option<String>, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<CrashedSpanRow> = stmt
             .query_map(params![crashed_process_id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
             })
@@ -1377,6 +1379,7 @@ impl SqliteEvidenceStore {
         Ok(recovered)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
     pub fn upsert_scenario_run(
         &self,
         run_id: &str,
@@ -2401,6 +2404,7 @@ impl Drop for SqliteEvidenceStore {
 }
 
 /// Pure helper to construct a canonical event envelope quickly without fabricating fake IDs.
+#[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
 pub fn make_event(
     event_name: &str,
     payload: Value,

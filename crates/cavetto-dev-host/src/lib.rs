@@ -1101,6 +1101,7 @@ pub struct HostRuntimeInit {
     pub ui_backend: Arc<dyn UiBackendHost>,
 }
 
+#[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
 pub fn start_dev_host(
     bundle_source: BundleSource,
     framework: String,
@@ -1148,13 +1149,15 @@ pub fn start_dev_host(
     let session_id = session.session_id.clone();
     let process_id = session.runtime_process_instance_id.clone();
 
-    let mut init_state = SharedHostState::default();
-    init_state.generation = 1;
-    init_state.started_at = Some(Instant::now());
     let (motion_tx, motion_rx) = async_channel::unbounded();
-    init_state.motion_rx = Some(motion_rx);
     let (host_input_tx, host_input_rx) = async_channel::unbounded();
-    init_state.host_input_rx = Some(host_input_rx);
+    let init_state = SharedHostState {
+        generation: 1,
+        started_at: Some(Instant::now()),
+        motion_rx: Some(motion_rx),
+        host_input_rx: Some(host_input_rx),
+        ..Default::default()
+    };
     let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
     // Wakes are level-triggered. Commands and Scene deltas are not coalesced.
     let (wake_tx, wake_rx) = async_channel::bounded(1);
@@ -1365,11 +1368,13 @@ mod frame_tests {
 
     #[test]
     fn unpainted_generation_and_superseded_timings_cannot_pass() {
-        let mut state = SharedHostState::default();
-        state.frame_seq = 7;
-        state.painted_generation = 3;
-        state.painted_scene_rev = 2;
-        state.generation = 3;
+        let mut state = SharedHostState {
+            frame_seq: 7,
+            painted_generation: 3,
+            painted_scene_rev: 2,
+            generation: 3,
+            ..Default::default()
+        };
         assert!(!state.has_frame(6, 3, 2));
         assert!(state.painted_input_scene(3, false).is_err());
         state.painted_scene = Some(state.scene.clone());

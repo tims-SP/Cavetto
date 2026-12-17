@@ -301,6 +301,7 @@ impl InterventionEngine {
         format!("{:x}", hasher.finalize())
     }
 
+    #[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
     fn emit_event(
         &self,
         ctx: &ExecutionContext,

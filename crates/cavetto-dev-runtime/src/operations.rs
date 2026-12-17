@@ -274,6 +274,7 @@ impl OperationTracker {
 }
 
 /// Formats an Agent 0.2 compliant OperationResult envelope (`schemas/dev-runtime/0.2/operation-result.schema.json`).
+#[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
 pub fn build_operation_result(
     operation_id: &str,
     session_id: Option<&str>,

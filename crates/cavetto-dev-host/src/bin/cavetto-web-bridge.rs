@@ -957,6 +957,7 @@ fn bundle_label_for_name(name: &str) -> String {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
 async fn handle_web_conn(
     mut stream: TcpStream,
     web_root: PathBuf,
