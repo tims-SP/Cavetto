@@ -1471,9 +1471,12 @@ mod tests {
                     }],
                     ["create", 3, "element", "custom_paint", ""],
                     ["attr", 3, "paintCommands", [
-                        {"kind": "path", "fill": false, "stroke_width": 2.0, "color": {"r": 0.51, "g": 0.62, "b": 0.54, "a": 1.0}, "ops": [
+                        {"kind": "path", "fill": false, "stroke_width": 2.0, "color": {"r": 0.51, "g": 0.62, "b": 0.54, "a": 1.0},
+                         "line_cap": "round", "line_join": "round", "miter_limit": 6.0, "dash": [4.0, 2.0],
+                         "fill_rule": "nonzero", "ops": [
                             {"op": "move_to", "x": 4.0, "y": 24.0},
-                            {"op": "curve_to", "x": 44.0, "y": 8.0, "cx": 24.0, "cy": 2.0}
+                            {"op": "curve_to", "x": 44.0, "y": 8.0, "cx": 24.0, "cy": 2.0},
+                            {"op": "cubic_to", "x": 64.0, "y": 20.0, "cp1x": 48.0, "cp1y": 0.0, "cp2x": 58.0, "cp2y": 30.0}
                         ]}
                     ]],
                     ["insert", 2, 3, null],
@@ -1508,7 +1511,19 @@ mod tests {
         let n3 = scene.node(3).unwrap();
         let cmds: Vec<contract::PaintCommand> =
             serde_json::from_value(n3.attrs["paintCommands"].clone()).unwrap();
-        assert!(matches!(cmds[0], contract::PaintCommand::Path { .. }));
+        match &cmds[0] {
+            contract::PaintCommand::Path {
+                ops, line_cap, line_join, miter_limit, dash, fill_rule, ..
+            } => {
+                assert_eq!(*line_cap, Some(contract::StrokeLineCap::Round));
+                assert_eq!(*line_join, Some(contract::StrokeLineJoin::Round));
+                assert_eq!(*miter_limit, Some(6.0));
+                assert_eq!(dash, &vec![4.0, 2.0]);
+                assert_eq!(*fill_rule, Some(contract::PathFillRule::NonZero));
+                assert!(ops.iter().any(|op| matches!(op, contract::PathOp::CubicTo { .. })));
+            }
+            other => panic!("expected path command, got {other:?}"),
+        }
 
         assert!(
             scene

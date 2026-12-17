@@ -489,6 +489,59 @@ fn golden_button_dialog_and_negative_defects() -> anyhow::Result<()> {
 }
 
 #[test]
+fn custom_paint_primitives_render_expected_pixels() -> anyhow::Result<()> {
+    let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let scene = build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 240],
+        ["attr", 2, "height", 120],
+        ["attr", 2, "background", "#101010"],
+        ["create", 3, "element", "custom_paint", ""],
+        ["attr", 3, "width", 240],
+        ["attr", 3, "height", 120],
+        ["attr", 3, "paintCommands", [
+            {"kind": "rect", "x": 10.0, "y": 10.0, "w": 60.0, "h": 40.0, "color": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0}},
+            {"kind": "line", "x1": 90.0, "y1": 70.0, "x2": 210.0, "y2": 70.0, "width": 8.0, "color": {"r": 0.0, "g": 1.0, "b": 0.0, "a": 1.0}},
+            {"kind": "path", "fill": true, "color": {"r": 0.0, "g": 0.0, "b": 1.0, "a": 1.0}, "ops": [
+                {"op": "move_to", "x": 20.0, "y": 90.0},
+                {"op": "line_to", "x": 60.0, "y": 90.0},
+                {"op": "line_to", "x": 40.0, "y": 112.0},
+                {"op": "close"}
+            ]},
+            {"kind": "path", "fill": false, "stroke_width": 4.0, "line_cap": "round", "dash": [8.0, 4.0],
+             "color": {"r": 1.0, "g": 1.0, "b": 0.0, "a": 1.0}, "ops": [
+                {"op": "move_to", "x": 100.0, "y": 20.0},
+                {"op": "cubic_to", "x": 200.0, "y": 20.0, "cp1x": 130.0, "cp1y": 0.0, "cp2x": 170.0, "cp2y": 40.0}
+            ]},
+            {"kind": "path", "fill": true, "fill_rule": "evenodd", "color": {"r": 1.0, "g": 0.0, "b": 1.0, "a": 1.0}, "ops": [
+                {"op": "move_to", "x": 170.0, "y": 80.0},
+                {"op": "line_to", "x": 230.0, "y": 80.0},
+                {"op": "line_to", "x": 230.0, "y": 115.0},
+                {"op": "line_to", "x": 170.0, "y": 115.0},
+                {"op": "close"},
+                {"op": "move_to", "x": 185.0, "y": 90.0},
+                {"op": "line_to", "x": 215.0, "y": 90.0},
+                {"op": "line_to", "x": 215.0, "y": 105.0},
+                {"op": "line_to", "x": 185.0, "y": 105.0},
+                {"op": "close"}
+            ]}
+        ]],
+        ["insert", 2, 3, null],
+        ["insert", 1, 2, null]
+    ]))?;
+    let img = render_offscreen(&scene, 240, 120, 1.0)?;
+    assert_eq!((img.width(), img.height()), (240, 120));
+    assert_px_near(&img, 40, 30, [255, 0, 0, 255], 3, "custom paint red rect");
+    assert_px_near(&img, 150, 70, [0, 255, 0, 255], 3, "custom paint green line");
+    assert_px_near(&img, 40, 100, [0, 0, 255, 255], 3, "custom paint blue filled path");
+    assert_px_near(&img, 20, 60, [16, 16, 16, 255], 3, "custom paint background");
+    assert_px_near(&img, 175, 85, [255, 0, 255, 255], 3, "custom paint evenodd outer ring");
+    assert_px_near(&img, 200, 97, [16, 16, 16, 255], 3, "custom paint evenodd hole");
+    Ok(())
+}
+
+#[test]
 fn custom_paint_text_renders_ink_pixels() -> anyhow::Result<()> {
     let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let scene = build_scene(json!([
