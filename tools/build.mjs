@@ -45,7 +45,7 @@ const baselineTargets = [
   ["solid", "apps/solid/main.tsx", [solidPlugin]],
 ];
 const demoTargets = [
-  ...["shell", "shell-deck", "feed-reader", "staging-board", "file-manager"].map(name =>
+  ...["shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"].map(name =>
     [name, `apps/foundation/${name}.tsx`, [solidPlugin]]),
   ["settings-solid", "apps/settings-solid/main.tsx", [solidPlugin]],
   ["settings-redux", "apps/settings-redux/main.tsx", [solidPlugin]],

@@ -970,31 +970,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cavetto-desktop"
-version = "0.1.0"
-dependencies = [
- "cavetto-capability-gateway",
- "cavetto-core",
- "cavetto-host-books",
- "cavetto-host-feeds",
- "cavetto-host-files",
- "cavetto-host-home",
- "cavetto-host-images",
- "cavetto-host-video",
- "gpui",
- "gpui_platform",
- "image",
- "kamadak-exif",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "unicode-segmentation",
- "url",
-]
-
-[[package]]
 name = "cavetto-dev-cli"
 version = "0.1.0"
 dependencies = [
@@ -1122,9 +1097,14 @@ name = "cavetto-foundation-host"
 version = "0.1.0"
 dependencies = [
  "cavetto-core",
+ "cavetto-host-books",
  "cavetto-host-feeds",
+ "cavetto-host-home",
+ "cavetto-host-images",
+ "cavetto-host-video",
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
+ "image",
  "serde",
  "serde_json",
  "sha2",

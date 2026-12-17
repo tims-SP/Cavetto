@@ -1,0 +1,992 @@
+//! Foundation provider state machines for Home, Images, Books and Video.
+//! Pure state transitions and bounded local-file projections live here so the
+//! Host remains a thin runtime adapter over Core and the L2 host providers.
+use crate::storage;
+use cavetto_core::Core;
+use cavetto_host_books::{Book, Excerpt, LIMIT as BOOK_LIMIT};
+use cavetto_host_home::{restore_with, validate_save, Edit, Layout, Placement, Provider as HomeProvider, Size, MAX_LAYOUT};
+use cavetto_host_images::{export_png, metadata, preview, thumbnail, Edits, Entry as ImageEntry, EXTENSIONS as IMAGE_EXTENSIONS, MAX_FILE as IMAGE_LIMIT};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{Cursor, Read},
+    path::{Path, PathBuf},
+};
+
+const MAX_IMAGES: usize = 200;
+const MAX_BOOKS: usize = 64;
+const MAX_VIDEOS: usize = 64;
+const MAX_EXCERPTS: usize = 500;
+const VIDEO_LIMIT: u64 = 512 * 1024 * 1024;
+const HOME_FILE: &str = "home.json";
+const HOME_PREVIOUS: &str = "home.previous.json";
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn short(bytes: &[u8]) -> String {
+    digest(bytes).chars().take(16).collect()
+}
+
+fn err_msg(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn remove_if_present(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let meta = fs::symlink_metadata(path).map_err(err_msg)?;
+    if !meta.is_file() {
+        return Err("select a regular library file".into());
+    }
+    if meta.len() > limit {
+        return Err("selected file exceeds the provider size limit".into());
+    }
+    let mut data = Vec::new();
+    File::open(path)
+        .map_err(err_msg)?
+        .take(limit + 1)
+        .read_to_end(&mut data)
+        .map_err(err_msg)?;
+    if data.len() as u64 > limit {
+        return Err("selected file exceeds the provider size limit".into());
+    }
+    Ok(data)
+}
+
+fn library_path(root: &Path, rel: &str, extensions: &[&str], limit: u64) -> Result<(String, Vec<u8>), String> {
+    if rel.is_empty()
+        || rel.len() > 512
+        || rel.starts_with('/')
+        || rel.contains('\\')
+        || rel.chars().any(char::is_control)
+        || rel.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
+    {
+        return Err("choose a visible file inside the library".into());
+    }
+    let ext = rel.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if !extensions.contains(&ext.as_str()) {
+        return Err("unsupported library file type".into());
+    }
+    let canonical_root = root.canonicalize().map_err(err_msg)?;
+    let target = canonical_root.join(rel).canonicalize().map_err(|_| "library file not found")?;
+    if !target.starts_with(&canonical_root) || target == canonical_root {
+        return Err("selected file escapes the library".into());
+    }
+    let data = read_bounded(&target, limit)?;
+    Ok((rel.to_owned(), data))
+}
+
+fn validate_existing_path(root: &Path, rel: &str, extensions: &[&str], limit: u64) -> Result<PathBuf, String> {
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.contains('\\')
+        || rel.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
+    {
+        return Err("invalid media path".into());
+    }
+    let ext = rel.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if !extensions.contains(&ext.as_str()) {
+        return Err("unsupported media type".into());
+    }
+    let canonical_root = root.canonicalize().map_err(err_msg)?;
+    let target = canonical_root.join(rel).canonicalize().map_err(|_| "media file not found")?;
+    if !target.starts_with(&canonical_root) || target == canonical_root {
+        return Err("selected media escapes the library".into());
+    }
+    let meta = fs::symlink_metadata(&target).map_err(err_msg)?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err("selected media is invalid or too large".into());
+    }
+    Ok(target)
+}
+
+fn scan_library(root: &Path, extensions: &[&str], limit: u64) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, extensions: &[&str], limit: u64, depth: usize, out: &mut Vec<String>) {
+        if depth > 2 || out.len() >= 100 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            if out.len() >= 100 {
+                return;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(&path, root, extensions, limit, depth + 1, out);
+            } else if kind.is_file() {
+                let ext = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+                let size = entry.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
+                if extensions.contains(&ext.as_str()) && size <= limit {
+                    if let Ok(rel) = path.strip_prefix(root) {
+                        let rel = rel.to_string_lossy().replace('\\', "/");
+                        if !rel.split('/').any(|part| part.starts_with('.')) {
+                            out.push(rel);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let Ok(canonical) = root.canonicalize() else { return Vec::new() };
+    let mut out = Vec::new();
+    walk(&canonical, &canonical, extensions, limit, 0, &mut out);
+    out.sort();
+    out
+}
+
+fn write_state<T: Serialize>(dir: &Path, file: &str, state: &T) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(state).map_err(err_msg)?;
+    storage::write_private(&dir.join(file), &bytes).map_err(err_msg)
+}
+
+fn load_state<T: for<'de> Deserialize<'de> + Default>(dir: &Path, file: &str) -> Result<T, String> {
+    match fs::read(dir.join(file)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(err_msg),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn stored_path(dir: &Path, rel: &str) -> PathBuf {
+    dir.join(rel)
+}
+
+fn write_owned(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = dir.join(rel);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(err_msg)?;
+    }
+    storage::write_private(&path, bytes).map_err(err_msg)
+}
+
+// ---------- Images ----------
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct ImageRecord {
+    id: String,
+    name: String,
+    meta: String,
+    stored: String,
+    edits: Edits,
+    favorite: bool,
+    hidden: bool,
+    tags: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ImagesState {
+    items: Vec<ImageRecord>,
+    selected: Option<String>,
+    pub status: String,
+    receipt: Option<Value>,
+}
+
+impl ImagesState {
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        load_state(dir, "images.json")
+    }
+
+    fn save(&self, dir: &Path) -> Result<(), String> {
+        write_state(dir, "images.json", self)
+    }
+
+    fn find(&self, id: &str) -> Result<&ImageRecord, String> {
+        self.items
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| "image unavailable".to_string())
+    }
+
+    fn find_mut(&mut self, id: &str) -> Result<&mut ImageRecord, String> {
+        self.items
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or_else(|| "image unavailable".to_string())
+    }
+
+    fn entry(record: &ImageRecord) -> ImageEntry {
+        ImageEntry {
+            albums: Default::default(),
+            collections: Default::default(),
+            tags: record.tags.iter().cloned().collect(),
+            favorite: record.favorite,
+            hidden: record.hidden,
+            edits: record.edits.clone(),
+            revision: String::new(),
+        }
+    }
+
+    fn refresh_preview(&self, business: &Path, cache: &Path, record: &ImageRecord) -> Result<(), String> {
+        let data = read_bounded(&stored_path(business, &record.stored), IMAGE_LIMIT)?;
+        let mut entry = Self::entry(record);
+        entry.revision = digest(&data);
+        let (_, png) = preview(&data, &entry)?;
+        fs::create_dir_all(cache).map_err(err_msg)?;
+        storage::write_private(&cache.join(format!("{}-preview.png", record.id)), &png).map_err(err_msg)
+    }
+
+    pub fn import(&mut self, business: &Path, cache: &Path, root: &Path, rel: &str) -> Result<(), String> {
+        if self.items.len() >= MAX_IMAGES {
+            return Err("image library supports up to 200 images".into());
+        }
+        let (rel, data) = library_path(root, rel, IMAGE_EXTENSIONS, IMAGE_LIMIT)?;
+        let id = short(&data);
+        if self.items.iter().any(|item| item.id == id) {
+            self.receipt = Some(json!({"status":"conflict","reason":"image already imported"}));
+            self.status = "Image already imported".into();
+            return Ok(());
+        }
+        let mut cursor = Cursor::new(&data);
+        let meta = metadata(&mut cursor, data.len() as u64)?;
+        let thumb = thumbnail(&data)?;
+        let stored = format!("images/{id}.bin");
+        write_owned(business, &stored, &data)?;
+        let record = ImageRecord {
+            id: id.clone(),
+            name: rel,
+            meta,
+            stored,
+            edits: Edits::default(),
+            favorite: false,
+            hidden: false,
+            tags: Vec::new(),
+        };
+        fs::create_dir_all(cache).map_err(err_msg)?;
+        storage::write_private(&cache.join(format!("{id}.png")), &thumb).map_err(err_msg)?;
+        self.refresh_preview(business, cache, &record)?;
+        self.items.push(record);
+        self.selected = Some(id);
+        self.receipt = None;
+        self.status = "Image imported".into();
+        self.save(business)
+    }
+
+    pub fn select(&mut self, business: &Path, id: &str) -> Result<(), String> {
+        self.find(id)?;
+        self.selected = Some(id.to_owned());
+        self.status = "Image selected".into();
+        self.save(business)
+    }
+
+    pub fn edit(&mut self, business: &Path, cache: &Path, id: &str, edit: &str) -> Result<(), String> {
+        let record = self.find_mut(id)?;
+        match edit {
+            "rotate" => record.edits.rotation = (record.edits.rotation + 1) % 4,
+            "mirror" => record.edits.mirror = !record.edits.mirror,
+            "monochrome" => record.edits.monochrome = !record.edits.monochrome,
+            "square" => record.edits.square = !record.edits.square,
+            "brightness_up" => record.edits.brightness = (record.edits.brightness + 15).min(90),
+            "brightness_down" => record.edits.brightness = (record.edits.brightness - 15).max(-90),
+            "favorite" => record.favorite = !record.favorite,
+            "hidden" => record.hidden = !record.hidden,
+            _ => return Err("unsupported image edit".into()),
+        }
+        let snapshot = record.clone();
+        self.refresh_preview(business, cache, &snapshot)?;
+        self.status = "Image updated".into();
+        self.save(business)
+    }
+
+    pub fn tag(&mut self, business: &Path, id: &str, tag: &str) -> Result<(), String> {
+        let tag = tag.trim();
+        if tag.is_empty() || tag.len() > 32 || tag.chars().any(char::is_control) {
+            return Err("tag must be 1-32 visible characters".into());
+        }
+        let record = self.find_mut(id)?;
+        if let Some(index) = record.tags.iter().position(|item| item == tag) {
+            record.tags.remove(index);
+        } else {
+            if record.tags.len() >= 16 {
+                return Err("image supports up to 16 tags".into());
+            }
+            record.tags.push(tag.to_owned());
+        }
+        self.status = "Image tags updated".into();
+        self.save(business)
+    }
+
+    pub fn export(&mut self, core: &Core, business: &Path, id: &str) -> Result<(), String> {
+        let record = self.find(id)?.clone();
+        let data = read_bounded(&stored_path(business, &record.stored), IMAGE_LIMIT)?;
+        let mut entry = Self::entry(&record);
+        entry.revision = digest(&data);
+        let png = export_png(&data, &entry)?;
+        let file = format!("Documents/images/image-{}.png", record.id);
+        match core.write_home_file(&file, &png) {
+            Ok(entry) => {
+                self.receipt = Some(json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}));
+                self.status = format!("Exported · {}", record.name);
+            }
+            Err(error) if error.starts_with("conflict:") => {
+                self.receipt = Some(json!({"status":"conflict","file":file}));
+                self.status = "Already exists. Existing file unchanged.".into();
+            }
+            Err(error) => {
+                self.receipt = Some(json!({"status":"failed","reason":error}));
+                self.status = "Export failed".into();
+            }
+        }
+        self.save(business)
+    }
+
+    pub fn remove(&mut self, business: &Path, id: &str) -> Result<(), String> {
+        let index = self
+            .items
+            .iter()
+            .position(|item| item.id == id)
+            .ok_or("image unavailable")?;
+        remove_if_present(&stored_path(business, &self.items[index].stored))?;
+        self.items.remove(index);
+        if self.selected.as_deref() == Some(id) {
+            self.selected = self.items.first().map(|item| item.id.clone());
+        }
+        self.status = "Image removed".into();
+        self.save(business)
+    }
+
+    pub fn payload(&self, root: &Path) -> Value {
+        let available = scan_library(root, IMAGE_EXTENSIONS, IMAGE_LIMIT);
+        let items: Vec<_> = self
+            .items
+            .iter()
+            .map(|item| {
+                let entry = Self::entry(item);
+                json!({
+                    "id": item.id,
+                    "name": item.name,
+                    "meta": item.meta,
+                    "edits": item.edits,
+                    "favorite": item.favorite,
+                    "hidden": item.hidden,
+                    "tags": item.tags,
+                    "labels": entry.labels(),
+                })
+            })
+            .collect();
+        json!({"items":items, "available":available, "selected":self.selected, "status":self.status, "receipt":self.receipt})
+    }
+}
+
+// ---------- Books ----------
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct BookRecord {
+    id: String,
+    name: String,
+    title: String,
+    author: String,
+    revision: String,
+    passages: usize,
+    chapters: Vec<(usize, String)>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BooksState {
+    shelf: Vec<BookRecord>,
+    current: Option<String>,
+    positions: BTreeMap<String, usize>,
+    bookmarks: BTreeMap<String, Vec<usize>>,
+    excerpts: Vec<Excerpt>,
+    pub status: String,
+    receipt: Option<Value>,
+}
+
+impl BooksState {
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        load_state(dir, "books.json")
+    }
+
+    fn save(&self, dir: &Path) -> Result<(), String> {
+        write_state(dir, "books.json", self)
+    }
+
+    fn record(&self, id: &str) -> Result<BookRecord, String> {
+        self.shelf
+            .iter()
+            .find(|book| book.id == id)
+            .cloned()
+            .ok_or_else(|| "book unavailable".to_string())
+    }
+
+    fn open(&self, business: &Path, id: &str) -> Result<(BookRecord, Book), String> {
+        let record = self.record(id)?;
+        let data = read_bounded(&stored_path(business, &format!("books/{}.bin", record.id)), BOOK_LIMIT)?;
+        if digest(&data) != record.revision {
+            return Err("book content changed or corrupted".into());
+        }
+        let book = Book::parse(&record.name, &data)?;
+        Ok((record, book))
+    }
+
+    pub fn import(&mut self, business: &Path, root: &Path, rel: &str) -> Result<(), String> {
+        if self.shelf.len() >= MAX_BOOKS {
+            return Err("bookshelf supports up to 64 books".into());
+        }
+        let (rel, data) = library_path(
+            root,
+            rel,
+            &["txt", "md", "markdown", "htm", "html", "epub"],
+            BOOK_LIMIT,
+        )?;
+        let id = short(&data);
+        if self.shelf.iter().any(|book| book.id == id) {
+            self.receipt = Some(json!({"status":"conflict","reason":"book already imported"}));
+            self.status = "Book already imported".into();
+            return Ok(());
+        }
+        let book = Book::parse(&rel, &data)?;
+        let stored = format!("books/{id}.bin");
+        write_owned(business, &stored, &data)?;
+        self.shelf.push(BookRecord {
+            id: id.clone(),
+            name: rel,
+            title: book.title.clone(),
+            author: book.author.clone(),
+            revision: digest(&data),
+            passages: book.passages.len(),
+            chapters: book.chapters.clone(),
+        });
+        self.current = Some(id.clone());
+        self.positions.insert(id, 0);
+        self.receipt = None;
+        self.status = "Book imported".into();
+        self.save(business)
+    }
+
+    pub fn select(&mut self, business: &Path, id: &str) -> Result<(), String> {
+        let record = self.record(id)?;
+        let position = self.positions.get(id).copied().unwrap_or(0).min(record.passages.saturating_sub(1));
+        self.current = Some(id.to_owned());
+        self.positions.insert(id.to_owned(), position);
+        self.status = "Book opened".into();
+        self.save(business)
+    }
+
+    pub fn page(&mut self, business: &Path, delta: i32) -> Result<(), String> {
+        let id = self.current.clone().ok_or("select a book first")?;
+        let record = self.record(&id)?;
+        let current = self.positions.get(&id).copied().unwrap_or(0) as i64;
+        let next = (current + i64::from(delta)).clamp(0, record.passages.saturating_sub(1) as i64);
+        self.positions.insert(id, next as usize);
+        self.status = format!("Passage {}", next + 1);
+        self.save(business)
+    }
+
+    pub fn bookmark(&mut self, business: &Path) -> Result<(), String> {
+        let id = self.current.clone().ok_or("select a book first")?;
+        let position = self.positions.get(&id).copied().unwrap_or(0);
+        let marks = self.bookmarks.entry(id).or_default();
+        if let Some(index) = marks.iter().position(|item| *item == position) {
+            marks.remove(index);
+        } else {
+            marks.push(position);
+            marks.sort_unstable();
+            marks.dedup();
+        }
+        self.status = "Bookmark updated".into();
+        self.save(business)
+    }
+
+    pub fn excerpt(&mut self, business: &Path) -> Result<(), String> {
+        let id = self.current.clone().ok_or("select a book first")?;
+        let (record, book) = self.open(business, &id)?;
+        let position = self
+            .positions
+            .get(&id)
+            .copied()
+            .unwrap_or(0)
+            .min(book.passages.len().saturating_sub(1));
+        if self.excerpts.len() >= MAX_EXCERPTS {
+            return Err("excerpt collection is full".into());
+        }
+        let excerpt = book.excerpt(position, &record.revision);
+        if !self.excerpts.iter().any(|item| {
+            item.revision == excerpt.revision && item.passage == excerpt.passage
+        }) {
+            self.excerpts.push(excerpt);
+        }
+        self.status = "Excerpt saved".into();
+        self.save(business)
+    }
+
+    pub fn export(&mut self, core: &Core, business: &Path, index: usize) -> Result<(), String> {
+        let excerpt = self.excerpts.get(index).cloned().ok_or("excerpt unavailable")?;
+        let text = format!("{excerpt}\n");
+        let name = format!("Documents/books/excerpt-{}.md", &digest(text.as_bytes())[..12]);
+        match core.write_home_file(&name, text.as_bytes()) {
+            Ok(entry) => {
+                self.receipt = Some(json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}));
+                self.status = "Excerpt exported".into();
+            }
+            Err(error) if error.starts_with("conflict:") => {
+                self.receipt = Some(json!({"status":"conflict","file":name}));
+                self.status = "Already exists. Existing file unchanged.".into();
+            }
+            Err(reason) => {
+                self.receipt = Some(json!({"status":"failed","reason":reason}));
+                self.status = "Export failed".into();
+            }
+        }
+        self.save(business)
+    }
+
+    pub fn remove(&mut self, business: &Path, id: &str) -> Result<(), String> {
+        let index = self
+            .shelf
+            .iter()
+            .position(|book| book.id == id)
+            .ok_or("book unavailable")?;
+        remove_if_present(&stored_path(
+            business,
+            &format!("books/{}.bin", self.shelf[index].id),
+        ))?;
+        self.shelf.remove(index);
+        self.positions.remove(id);
+        self.bookmarks.remove(id);
+        if self.current.as_deref() == Some(id) {
+            self.current = self.shelf.first().map(|book| book.id.clone());
+        }
+        self.status = "Book removed".into();
+        self.save(business)
+    }
+
+    pub fn payload(&self, root: &Path, business: &Path) -> Value {
+        let available = scan_library(root, &["txt", "md", "markdown", "htm", "html", "epub"], BOOK_LIMIT);
+        let shelf: Vec<_> = self
+            .shelf
+            .iter()
+            .map(|book| json!({"id":book.id, "name":book.name, "title":book.title, "author":book.author, "passages":book.passages}))
+            .collect();
+        let current = self.current.as_deref().and_then(|id| self.open(business, id).ok()).map(|(record, book)| {
+            let requested = self.positions.get(&record.id).copied().unwrap_or(0);
+            let position = requested.min(book.passages.len().saturating_sub(1));
+            let chapter = book.chapter(position);
+            let chapter_title = book.chapters.get(chapter).map(|(_, title)| title.clone()).unwrap_or_default();
+            json!({
+                "id": record.id,
+                "title": book.title,
+                "author": book.author,
+                "chapter": chapter_title,
+                "position": position,
+                "passages": book.passages.len(),
+                "text": book.passages.get(position).cloned().unwrap_or_default(),
+                "bookmarked": self.bookmarks.get(&record.id).is_some_and(|marks| marks.contains(&position)),
+                "bookmarks": self.bookmarks.get(&record.id).cloned().unwrap_or_default(),
+            })
+        });
+        let excerpts: Vec<_> = self
+            .excerpts
+            .iter()
+            .enumerate()
+            .map(|(index, excerpt)| json!({"index":index, "title":excerpt.title, "chapter":excerpt.chapter, "passage":excerpt.passage, "text":excerpt.text}))
+            .collect();
+        json!({
+            "shelf":shelf,
+            "available":available,
+            "current":current,
+            "excerpts":excerpts,
+            "status":self.status,
+            "receipt":self.receipt,
+        })
+    }
+}
+
+// ---------- Video ----------
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct VideoRecord {
+    id: String,
+    name: String,
+    path: String,
+    title: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct VideosState {
+    playlist: Vec<VideoRecord>,
+    current: Option<String>,
+    positions: BTreeMap<String, f64>,
+    playing: bool,
+    subtitles: BTreeMap<String, String>,
+    pub status: String,
+    receipt: Option<Value>,
+}
+
+impl VideosState {
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        load_state(dir, "videos.json")
+    }
+
+    fn save(&self, dir: &Path) -> Result<(), String> {
+        write_state(dir, "videos.json", self)
+    }
+
+    fn record(&self, id: &str) -> Result<VideoRecord, String> {
+        self.playlist
+            .iter()
+            .find(|item| item.id == id)
+            .cloned()
+            .ok_or_else(|| "video unavailable".to_string())
+    }
+
+    fn checked_current(&self, root: &Path) -> Result<VideoRecord, String> {
+        let id = self.current.as_deref().ok_or("select a video first")?;
+        let record = self.record(id)?;
+        validate_existing_path(root, &record.path, &["mp4", "webm", "mkv"], VIDEO_LIMIT)?;
+        Ok(record)
+    }
+
+    pub fn import(&mut self, business: &Path, root: &Path, rel: &str) -> Result<(), String> {
+        if self.playlist.len() >= MAX_VIDEOS {
+            return Err("playlist supports up to 64 videos".into());
+        }
+        validate_existing_path(root, rel, &["mp4", "webm", "mkv"], VIDEO_LIMIT)?;
+        let id = short(rel.as_bytes());
+        if self.playlist.iter().any(|item| item.id == id) {
+            self.receipt = Some(json!({"status":"conflict","reason":"video already in playlist"}));
+            self.status = "Video already in playlist".into();
+            return Ok(());
+        }
+        let title = rel.rsplit('/').next().unwrap_or(rel).to_owned();
+        self.playlist.push(VideoRecord {
+            id: id.clone(),
+            name: rel.to_owned(),
+            path: rel.to_owned(),
+            title,
+        });
+        self.current = Some(id.clone());
+        self.positions.insert(id, 0.0);
+        self.playing = false;
+        self.receipt = None;
+        self.status = "Video added".into();
+        self.save(business)
+    }
+
+    pub fn select(&mut self, business: &Path, id: &str) -> Result<(), String> {
+        self.record(id)?;
+        self.current = Some(id.to_owned());
+        self.positions.entry(id.to_owned()).or_insert(0.0);
+        self.playing = false;
+        self.status = "Video selected".into();
+        self.save(business)
+    }
+
+    pub fn play(&mut self, business: &Path, root: &Path) -> Result<(), String> {
+        self.checked_current(root)?;
+        self.playing = true;
+        self.status = "Playing".into();
+        self.save(business)
+    }
+
+    pub fn pause(&mut self, business: &Path, root: &Path) -> Result<(), String> {
+        let record = self.checked_current(root)?;
+        self.playing = false;
+        if let Some(position) = self.positions.get_mut(&record.id) {
+            *position = position.max(0.0);
+        }
+        self.status = "Paused".into();
+        self.save(business)
+    }
+
+    pub fn seek(&mut self, business: &Path, root: &Path, position: f64) -> Result<(), String> {
+        if !position.is_finite() || position < 0.0 || position > 86_400.0 {
+            return Err("seek position must be a finite non-negative number".into());
+        }
+        let record = self.checked_current(root)?;
+        self.positions.insert(record.id, position);
+        self.status = format!("Seek {position:.1}s");
+        self.save(business)
+    }
+
+    pub fn step(&mut self, business: &Path, delta: i32) -> Result<(), String> {
+        let id = self.current.clone().ok_or("select a video first")?;
+        let index = self
+            .playlist
+            .iter()
+            .position(|item| item.id == id)
+            .ok_or("video unavailable")?;
+        let next = (index as i64 + i64::from(delta)).rem_euclid(self.playlist.len() as i64) as usize;
+        let next_id = self.playlist[next].id.clone();
+        self.current = Some(next_id.clone());
+        self.positions.entry(next_id).or_insert(0.0);
+        self.playing = false;
+        self.status = "Video selected".into();
+        self.save(business)
+    }
+
+    pub fn subtitle(&mut self, business: &Path, text: &str) -> Result<(), String> {
+        let id = self.current.clone().ok_or("select a video first")?;
+        let parsed = cavetto_host_video::captions(text.as_bytes().to_vec())?;
+        if parsed.len() > cavetto_host_video::CAPTION_LIMIT as usize {
+            return Err("subtitle exceeds 512 KiB".into());
+        }
+        self.subtitles.insert(id, parsed);
+        self.status = "Subtitles loaded".into();
+        self.save(business)
+    }
+
+    pub fn remove(&mut self, business: &Path, id: &str) -> Result<(), String> {
+        let index = self
+            .playlist
+            .iter()
+            .position(|item| item.id == id)
+            .ok_or("video unavailable")?;
+        self.playlist.remove(index);
+        self.positions.remove(id);
+        self.subtitles.remove(id);
+        if self.current.as_deref() == Some(id) {
+            self.current = self.playlist.first().map(|item| item.id.clone());
+            self.playing = false;
+        }
+        self.status = "Video removed".into();
+        self.save(business)
+    }
+
+    pub fn payload(&self, root: &Path) -> Value {
+        let available = scan_library(root, &["mp4", "webm", "mkv"], VIDEO_LIMIT);
+        let id = self.current.as_deref();
+        let position = id.and_then(|key| self.positions.get(key)).copied().unwrap_or(0.0);
+        let subtitle_loaded = id.is_some_and(|key| self.subtitles.contains_key(key));
+        let playlist: Vec<_> = self
+            .playlist
+            .iter()
+            .map(|item| json!({"id":item.id, "name":item.name, "title":item.title}))
+            .collect();
+        json!({
+            "playlist":playlist,
+            "available":available,
+            "current":id,
+            "position":position,
+            "playing":self.playing,
+            "subtitle_loaded":subtitle_loaded,
+            "status":self.status,
+            "receipt":self.receipt,
+        })
+    }
+}
+
+// ---------- Home ----------
+
+pub struct HomeState {
+    pub layout: Layout,
+    pub status: String,
+    pub notice: String,
+}
+
+impl HomeState {
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        let read_layout = |name: &str| -> Result<Option<Layout>, String> {
+            let path = dir.join(name);
+            match fs::read(&path) {
+                Ok(bytes) => {
+                    if bytes.len() as u64 > MAX_LAYOUT {
+                        return Err("layout file exceeds 32 KiB".into());
+                    }
+                    Layout::decode(&bytes).map(Some)
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        let (layout, notice) = restore_with(read_layout(HOME_FILE), || read_layout(HOME_PREVIOUS));
+        Ok(Self {
+            layout,
+            status: if notice.is_empty() { "Ready".into() } else { notice.clone() },
+            notice,
+        })
+    }
+
+    fn save(&self, dir: &Path, next: &Layout) -> Result<Layout, String> {
+        let previous_ok = validate_save(&self.layout, next)?;
+        if previous_ok {
+            let bytes = serde_json::to_vec_pretty(&self.layout).map_err(err_msg)?;
+            storage::write_private(&dir.join(HOME_PREVIOUS), &bytes).map_err(err_msg)?;
+        }
+        let bytes = next.export_json()?;
+        storage::write_private(&dir.join(HOME_FILE), &bytes).map_err(err_msg)?;
+        Ok(next.clone())
+    }
+
+    fn provider(raw: &str) -> Result<HomeProvider, String> {
+        match raw.to_ascii_lowercase().as_str() {
+            "news" => Ok(HomeProvider::News),
+            "files" => Ok(HomeProvider::Files),
+            _ => Err("unknown Home provider".into()),
+        }
+    }
+
+    pub fn add(&mut self, dir: &Path, provider: &str) -> Result<(), String> {
+        let provider = Self::provider(provider)?;
+        let mut next = self.layout.clone();
+        next.add(provider, Size::Standard)?;
+        self.layout = self.save(dir, &next)?;
+        self.status = "Widget added".into();
+        Ok(())
+    }
+
+    pub fn edit(&mut self, dir: &Path, edit: &str, id: Option<u32>) -> Result<(), String> {
+        let id = id.unwrap_or_default();
+        let action = match edit {
+            "duplicate" => Edit::Duplicate(id),
+            "resize" => Edit::Resize(id),
+            "hide" => Edit::Hide(id),
+            "remove" => Edit::Remove(id),
+            "earlier" => Edit::Earlier(id),
+            "later" => Edit::Later(id),
+            _ => return Err("unknown Home edit".into()),
+        };
+        let mut next = self.layout.clone();
+        next.edit(action)?;
+        self.layout = self.save(dir, &next)?;
+        self.status = format!("Layout · {edit}");
+        Ok(())
+    }
+
+    pub fn reset(&mut self, dir: &Path) -> Result<(), String> {
+        let next = Layout::default();
+        self.layout = self.save(dir, &next)?;
+        self.status = "Layout reset".into();
+        Ok(())
+    }
+
+    pub fn payload(&self) -> Value {
+        let placements: Vec<&Placement> = self.layout.placements.iter().collect();
+        json!({
+            "placements":placements,
+            "next_id":self.layout.next_id,
+            "status":self.status,
+            "notice":self.notice,
+            "providers":["news","files"],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png_bytes() -> Vec<u8> {
+        let mut image = image::RgbImage::new(4, 4);
+        image.put_pixel(0, 0, image::Rgb([200, 220, 240]));
+        let mut cursor = Cursor::new(Vec::new());
+        image
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .unwrap();
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn images_state_machine_persists_and_respects_conflicts() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("sample.png"), png_bytes()).unwrap();
+        let business = temp.path().join("business");
+        fs::create_dir_all(&business).unwrap();
+        let cache = temp.path().join("cache");
+        let mut state = ImagesState::default();
+        state.import(&business, &cache, &root, "sample.png").unwrap();
+        let id = state.selected.clone().unwrap();
+        assert!(cache.join(format!("{id}.png")).is_file());
+        state.edit(&business, &cache, &id, "favorite").unwrap();
+        state.edit(&business, &cache, &id, "rotate").unwrap();
+        state.tag(&business, &id, "trip").unwrap();
+        assert!(state.edit(&business, &cache, &id, "unknown").is_err());
+        assert!(ImagesState::load(&business).unwrap().items[0].favorite);
+        assert!(library_path(&root, "../escape.png", IMAGE_EXTENSIONS, IMAGE_LIMIT).is_err());
+    }
+
+    #[test]
+    fn books_state_machine_supports_pages_bookmarks_excerpts_and_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("notes.txt"),
+            "Chapter 1\nFirst passage line.\nSecond passage line.\n",
+        )
+        .unwrap();
+        let business = temp.path().join("business");
+        fs::create_dir_all(&business).unwrap();
+        let mut state = BooksState::default();
+        state.import(&business, &root, "notes.txt").unwrap();
+        state.page(&business, 1).unwrap();
+        state.bookmark(&business).unwrap();
+        state.excerpt(&business).unwrap();
+        assert_eq!(state.shelf.len(), 1);
+        assert_eq!(state.excerpts.len(), 1);
+        let payload = state.payload(&root, &business);
+        assert_eq!(payload["current"]["position"], 1);
+        assert_eq!(payload["current"]["bookmarked"], true);
+        let mut restored = BooksState::load(&business).unwrap();
+        assert_eq!(restored.current, state.current);
+        restored.page(&business, -5).unwrap();
+        assert_eq!(restored.positions[&restored.current.clone().unwrap()], 0);
+        assert!(BooksState::default().page(&business, 1).is_err());
+    }
+
+    #[test]
+    fn video_state_machine_validates_media_and_subtitles() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("clip.mp4"), b"not-a-real-video").unwrap();
+        let business = temp.path().join("business");
+        fs::create_dir_all(&business).unwrap();
+        let mut state = VideosState::default();
+        state.import(&business, &root, "clip.mp4").unwrap();
+        state.play(&business, &root).unwrap();
+        assert!(state.payload(&root)["playing"] == true);
+        state.seek(&business, &root, 12.5).unwrap();
+        assert!(state.seek(&business, &root, f64::NAN).is_err());
+        state.pause(&business, &root).unwrap();
+        state.subtitle(&business, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+        assert!(state.subtitle(&business, "plain text").is_err());
+        assert_eq!(VideosState::load(&business).unwrap().positions.values().next().copied(), Some(12.5));
+        assert!(library_path(&root, "../clip.mp4", &["mp4"], VIDEO_LIMIT).is_err());
+    }
+
+    #[test]
+    fn home_state_machine_saves_previous_and_recovers() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("home");
+        fs::create_dir_all(&dir).unwrap();
+        let mut state = HomeState::load(&dir).unwrap();
+        let initial = state.layout.clone();
+        state.add(&dir, "news").unwrap();
+        state.edit(&dir, "hide", Some(1)).unwrap();
+        state.add(&dir, "unknown").unwrap_err();
+        assert!(dir.join(HOME_FILE).is_file());
+        assert!(dir.join(HOME_PREVIOUS).is_file());
+        let restored = HomeState::load(&dir).unwrap();
+        assert_eq!(restored.layout.placements.len(), initial.placements.len() + 1);
+        fs::write(dir.join(HOME_FILE), b"corrupt").unwrap();
+        let recovered = HomeState::load(&dir).unwrap();
+        assert!(!recovered.notice.is_empty());
+        assert_eq!(recovered.layout.placements.len(), initial.placements.len() + 1);
+    }
+}

@@ -2,7 +2,7 @@
 
 Cavetto hosts applications in GPUI. [AGENTS.md](AGENTS.md) explains the engineering workflow. [The product catalog](docs/product/catalog.json) records decisions, implementation and verification separately. See the [unified architecture overview (中文)](docs/ARCHITECTURE_MAP.zh-CN.md) for runtime diagrams, platform boundaries and review history.
 
-[Cavetto Core](docs/CAVETTO_CORE_ARCHITECTURE.md) uses the [architecture convergence plan and evidence](docs/CAVETTO_CORE_IMPLEMENTATION_PLAN.md#7-architecture-convergence--execution-handoff-s0s7) tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. For the six trusted Rust applications, use [the Linux Desktop command](#run-the-linux-applications).
+[Cavetto Core](docs/CAVETTO_CORE_ARCHITECTURE.md) uses the [architecture convergence plan and evidence](docs/CAVETTO_CORE_IMPLEMENTATION_PLAN.md#7-architecture-convergence--execution-handoff-s0s7) tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. The Foundation workspace hosts eight SolidJS applications through [Foundation Host](crates/cavetto-foundation-host/README.md); see [the workspace guide](#run-the-foundation-workspace).
 
 ## Run the SpiderMonkey development build
 
@@ -35,20 +35,21 @@ The `npm run preview:web` shortcut runs the SpiderMonkey WASI Workers directly. 
 
 For Chinese, Japanese or Korean articles, install fonts covering those characters on the machine displaying the window or browser. On Ubuntu, install `fonts-noto-cjk`. Web uses the browser's fonts for missing horizontal CJK glyphs.
 
-## Run the Linux applications
+## Run the Foundation workspace
 
-Prepare the pinned GPUI checkout with the [Linux build dependencies](.github/workflows/cavetto-cross-platform-runtime.yml). The Android patch profile matches the workspace lockfile.
+Build the bundled SolidJS bundles, then start the native development window or the Web bridge:
 
 ```sh
-python3 tools/prepare_gpui_source.py --fetch --profile android
-cargo run --locked -p cavetto-desktop
+npm ci
+npm run build
+npm run dev
+# or, for the browser bridge:
+npm run preview:web
 ```
 
-[Desktop](docs/product/features/FTR-ECO-002-desktop-workspace.md) starts with [Feed reader](crates/cavetto-desktop-host/FEEDS.md) and can restore the last selected application. Use the sidebar or tabs to open Staging board, [File manager](crates/cavetto-desktop-host/FILES.md), [Image library and Books](crates/cavetto-desktop-host/LIBRARIES.md) or [Video player](crates/cavetto-desktop-host/VIDEO.md). Choose [Home](crates/cavetto-desktop-host/HOME.md) to edit a layout with RSS and recent-file panels. Select **Pin board** to keep collected items beside another application. Video playback requires mpv.
+[Foundation workspace](docs/product/features/FTR-ECO-002-foundation-workspace.md) hosts Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video. Use the Shell navigation to switch applications; switching skins preserves provider generations and persisted state. Business state stays in each Provider sandbox, caches in app cache, and user exports in Cavetto Home. Real hardware playback (mpv/GPU), optional WebDAV accounts and production signing remain platform verification items.
 
-The defaults are `.cavetto/desktop` for private state and `.cavetto/library` for user files. To choose another location and starting application, append `-- private-state library files` to the Cargo command. Select separate, trusted directories. File manager can modify and delete files under the library. Use a disposable library for an initial trial. To clear a broken layout preference, close the previous process and start with `-- private-state library --recover` using the same two directories.
-
-The smaller [Reading desk](docs/product/features/FTR-ECO-001-reading-desk.md) example runs Feed Reader → Staging Board → File Manager with three Scene roots. Its [Foundation logic](apps/foundation/src/lib.rs) also runs without a window. Both applications use [Core](crates/cavetto-core/README.md) with trusted Rust bindings. The six-platform JavaScript matrix covers a separate runtime.
+The smaller [Reading desk](docs/product/features/FTR-ECO-001-reading-desk.md) example remains a minimal Feed Reader → Staging Board → File Manager Rust workflow with three Scene roots. Both use [Core](crates/cavetto-core/README.md) with trusted bindings. The six-platform JavaScript matrix covers a separate runtime.
 
 ## JavaScript development and packaged baseline
 

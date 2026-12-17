@@ -72,7 +72,7 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 
 | 目标 | 生产组装（L6-prod / 跨目标） | 开发组装（L6-dev） | 基准组装（L6-bench） | 引擎 / UI 后端 / 平台分支 |
 |---|---|---|---|---|
-| Linux | `cavetto-foundation-host`、`cavetto-desktop`（过渡）、`cavetto-gpui-web-host`（非本目标） | `cavetto-dev-host` | `cavetto-bench-core` + `cavetto-bench-runner` | `cavetto-spidermonkey`、`cavetto-gpui-host-renderer`（`cfg(target_os = "linux")` 引入 `gpui` / `gpui_platform`） |
+| Linux | `cavetto-foundation-host`、`cavetto-gpui-web-host`（非本目标） | `cavetto-dev-host` | `cavetto-bench-core` + `cavetto-bench-runner` | `cavetto-spidermonkey`、`cavetto-gpui-host-renderer`（`cfg(target_os = "linux")` 引入 `gpui` / `gpui_platform`） |
 | Windows | `cavetto-foundation-host` | `cavetto-dev-host` | `cavetto-bench-core` + `cavetto-bench-runner` | `cavetto-gpui-host-renderer`（`cfg(target_os = "windows")` 引入 `gpui`，dev 目标 `gpui_windows`） |
 | macOS | `cavetto-foundation-host` | `cavetto-dev-host` | `cavetto-bench-core` + `cavetto-bench-runner` | `cavetto-gpui-host-renderer`（`cfg(target_os = "macos")` 引入 `gpui_platform`，dev 目标 `gpui_apple`） |
 | Android | `cavetto-foundation-host`（跨目标库） | `cavetto-dev-host-android` | `cavetto-bench-android` | `cavetto-gpui-android-backend`（由 `cavetto-dev-host-android` 在 L6 组装入口直接接线） |
@@ -127,8 +127,7 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 | `DOM-CAP` Platform Capabilities, Permissions & Network Gateway | `CMP-PLATFORM-CORE` cavetto-platform-core crate | `cavetto-platform-core` (L1-primitives) |
 | `DOM-ECO` In-Program Application Ecosystem | `CMP-CAVETTO-CORE` cavetto-core | `cavetto-core` (L3-core) |
 | `DOM-ECO` In-Program Application Ecosystem | `CMP-FOUNDATION` Cavetto Reading desk applications | `cavetto-foundation` (app) |
-| `DOM-ECO` In-Program Application Ecosystem | `CMP-DESKTOP-WORKSPACE` Cavetto Desktop | `cavetto-desktop` (L6-prod-composition) |
-| `DOM-ECO` In-Program Application Ecosystem | `CMP-FOUNDATION-APPS` Bundled Shell, Reader, Board and Files | `cavetto-foundation-host` (L6-prod-composition)、`@cavetto/app-foundation` (app) |
+| `DOM-ECO` In-Program Application Ecosystem | `CMP-FOUNDATION-APPS` Bundled Foundation Shell and workspace applications | `cavetto-foundation-host` (L6-prod-composition)、`@cavetto/app-foundation` (app) |
 | `DOM-ECO` In-Program Application Ecosystem | `CMP-CAVETTO-INSTALL` Package trust and signed Foundation installation | `cavetto-install` (L1-primitives) |
 
 ### 3.2 分层单元清单（自动生成，请勿手改）
@@ -167,8 +166,7 @@ apps/foundation(Rust) · SolidJS(TSX) 应用`")
 | `L6-dev-composition` | JS/TS | [`apps/settings-redux`](../apps/settings-redux) | `@cavetto/app-settings-redux` | `DOM-DEV` | `CMP-REDUX-DEVTOOLS-ADAPTER` | `@cavetto/devtools-redux`, `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
 | `L6-dev-composition` | Rust | [`crates/cavetto-dev-host`](../crates/cavetto-dev-host) | `cavetto-dev-host` | `DOM-SCN` | `CMP-HOST-RENDERER` | `cavetto-capability-gateway`, `cavetto-dev-mcp`, `cavetto-dev-runtime`, `cavetto-evidence-store`, `cavetto-foundation-host`, `cavetto-gpui-host-renderer`, `cavetto-install`, `cavetto-motion`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
 | `L6-dev-composition` | Rust | [`crates/cavetto-dev-host-android`](../crates/cavetto-dev-host-android) | `cavetto-dev-host-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | `cavetto-dev-host`, `cavetto-gpui-android-backend`, `cavetto-gpui-host-renderer`, `cavetto-scene-mutation` | 合规 |
-| `L6-prod-composition` | Rust | [`crates/cavetto-desktop-host`](../crates/cavetto-desktop-host) | `cavetto-desktop` | `DOM-ECO` | `CMP-DESKTOP-WORKSPACE` | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-host-books`, `cavetto-host-feeds`, `cavetto-host-files`, `cavetto-host-home`, `cavetto-host-images`, `cavetto-host-video` | 合规 |
-| `L6-prod-composition` | Rust | [`crates/cavetto-foundation-host`](../crates/cavetto-foundation-host) | `cavetto-foundation-host` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | `cavetto-core`, `cavetto-host-feeds`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
+| `L6-prod-composition` | Rust | [`crates/cavetto-foundation-host`](../crates/cavetto-foundation-host) | `cavetto-foundation-host` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | `cavetto-core`, `cavetto-host-books`, `cavetto-host-feeds`, `cavetto-host-home`, `cavetto-host-images`, `cavetto-host-video`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
 | `L6-prod-composition` | Rust | [`crates/cavetto-gpui-web-host`](../crates/cavetto-gpui-web-host) | `cavetto-gpui-web-host` | `DOM-PLT` | `CMP-PLATFORM-WEB` | `cavetto-gpui-host-renderer`, `cavetto-motion`, `cavetto-scene-mutation` | 合规 |
 | `app` | Rust | [`apps/foundation`](../apps/foundation) | `cavetto-foundation` | `DOM-ECO` | `CMP-FOUNDATION` | `cavetto-core`, `cavetto-host-feeds` | 合规 |
 | `app` | JS/TS | [`apps/foundation`](../apps/foundation) | `@cavetto/app-foundation` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
@@ -233,7 +231,7 @@ SQLite 与制品`")]
   class Clients,DevRuntime,Evidence dev
 ```
 
-- **现行与待收敛边界**：上层 JS 应用经 SolidJS（TSX）→ `shared/scene.js` → `cavetto-spidermonkey` → `cavetto-scene-mutation` → `cavetto-gpui-host-renderer` 渲染。Linux 桌面工作区组装根已迁入 L6 生产组装 `crates/cavetto-desktop-host`（`cavetto-desktop`，不再作为 app 单元登记 EX-001/EX-002），但其内部的 Rust/GPUI 原生视图（含尚未迁入 TSX 端的照片、视频、电子书模块）属于**已冻结的过渡实现**——**后续所有上层 UI 只使用 SolidJS 编写**，不再新增 Rust/GPUI 直连上层应用视图；`docs/architecture-policy.json` 的 `retiring_ui` 与架构校验器会拒绝新增此类应用 UI（待完成项见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md) §4）。[Reading desk](../crates/cavetto-dev-host/examples/core_desktop.rs) 与渲染器响应性集成测试已迁入 L6 开发宿主 `cavetto-dev-host`，L4 不再反向依赖上层 app（EX-004 已清理）。
+- **现行与待收敛边界**：上层 JS 应用经 SolidJS（TSX）→ `shared/scene.js` → `cavetto-spidermonkey` → `cavetto-scene-mutation` → `cavetto-gpui-host-renderer` 渲染。生产工作区由 L6 `cavetto-foundation-host` 组装 Shell、Feed Reader、Staging Board、File Manager、Home、Images、Books 与 Video 八个 SolidJS 应用；L2/Host crates 复用存储、WebDAV、图片、电子书、视频、Feed 与 Home 状态能力。过渡性 `cavetto-desktop-host` 与 `apps/desktop/tests` 已删除，`retiring_ui` 冻结记录已清空；所有上层 UI 只使用 SolidJS 编写，架构校验器禁止新增 Rust/GPUI 上层应用视图。[Reading desk](../crates/cavetto-dev-host/examples/core_desktop.rs) 与渲染器响应性集成测试已迁入 L6 开发宿主 `cavetto-dev-host`，L4 不再反向依赖上层 app（EX-004 已清理）。
 
 ### 4.2 一次点击到一帧的线程、事务与动画边界
 

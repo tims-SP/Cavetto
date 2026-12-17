@@ -206,7 +206,13 @@ class TestDocsCatalog(unittest.TestCase):
             policy_path = tmp_root / "docs" / "architecture-policy.json"
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
             policy["retiring_ui"] = []
+            for layer_cfg in policy["layers"].values():
+                layer_cfg["forbidden_external_deps"] = [
+                    dep for dep in layer_cfg["forbidden_external_deps"] if dep != "gpui*"
+                ]
             policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
+            manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
+            self._insert_dep(manifest, 'gpui = "0.1"')
             with self.assertRaisesRegex(ValueError, "new Rust/GPUI application UI is prohibited by I5"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
@@ -218,7 +224,7 @@ class TestDocsCatalog(unittest.TestCase):
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
             policy["retiring_ui"].append({
                 "unit": "cavetto-removed-desktop",
-                "component": "CMP-DESKTOP-WORKSPACE",
+                "component": "CMP-FOUNDATION",
                 "reason": "negative-test fixture",
                 "exit_criteria": "remove fixture entry",
             })

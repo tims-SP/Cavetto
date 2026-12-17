@@ -122,7 +122,7 @@ def verify(args, env, root, report):
     rss = root / "load.xml"
     titles, report["input"] = workload(args.feed, rss)
     # Keep all reloads on the same bytes, even if a build updates dist.
-    for name in ("shell", "feed-reader", "staging-board", "file-manager"):
+    for name in ("shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"):
         for suffix in (".js", ".js.manifest.json"):
             filename = name + suffix
             raw = Path("dist", filename).read_bytes()

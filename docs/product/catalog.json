@@ -675,30 +675,7 @@
         "apps/foundation/src/feed.rs",
         "apps/foundation/src/lib.rs"
       ],
-      "summary": "Bundled Feed Reader, Staging Board and File Manager with two layout choices."
-    },
-    {
-      "id": "CMP-DESKTOP-WORKSPACE",
-      "name": "Cavetto Desktop",
-      "kind": "app",
-      "status": "existing",
-      "owner_domain": "DOM-ECO",
-      "source_paths": [
-        "crates/cavetto-desktop-host/Cargo.toml",
-        "crates/cavetto-desktop-host/src/board.rs",
-        "crates/cavetto-desktop-host/src/books.rs",
-        "crates/cavetto-desktop-host/src/files.rs",
-        "crates/cavetto-desktop-host/src/home.rs",
-        "crates/cavetto-desktop-host/src/images.rs",
-        "crates/cavetto-desktop-host/src/input.rs",
-        "crates/cavetto-desktop-host/src/inspect.rs",
-        "crates/cavetto-desktop-host/src/library.rs",
-        "crates/cavetto-desktop-host/src/main.rs",
-        "crates/cavetto-desktop-host/src/news.rs",
-        "crates/cavetto-desktop-host/src/video.rs",
-        "crates/cavetto-desktop-host/src/widgets.rs"
-      ],
-      "summary": "Linux GPUI shell, six trusted applications, shared library, private state and explicit transfers."
+      "summary": "Legacy trusted Reading desk Rust composition (Feed Reader, Staging Board, File Manager and two layouts); Foundation Host is the production workspace."
     },
     {
       "id": "CMP-CAVETTO-SPIDERMONKEY",
@@ -725,25 +702,31 @@
     },
     {
       "id": "CMP-FOUNDATION-APPS",
-      "name": "Bundled Shell, Reader, Board and Files",
+      "name": "Bundled Foundation Shell and workspace applications",
       "kind": "runtime",
       "status": "existing",
       "owner_domain": "DOM-ECO",
       "source_paths": [
         "crates/cavetto-foundation-host/Cargo.toml",
         "crates/cavetto-foundation-host/src/lib.rs",
+        "crates/cavetto-foundation-host/src/providers.rs",
         "crates/cavetto-foundation-host/src/storage.rs",
         "crates/cavetto-scene-mutation/src/surface.rs",
         "platforms/web/cavetto-foundation.js",
         "tools/dev-core.mjs",
         "apps/foundation/app.tsx",
+        "apps/foundation/home.tsx",
+        "apps/foundation/images.tsx",
+        "apps/foundation/books.tsx",
+        "apps/foundation/video.tsx",
         "apps/foundation/feed-reader.tsx",
         "apps/foundation/file-manager.tsx",
         "apps/foundation/shell.tsx",
+        "apps/foundation/shell-deck.tsx",
         "apps/foundation/staging-board.tsx",
         "apps/foundation/welcome.xml"
       ],
-      "summary": "Trusted article import, scoped Surface mounting, durable Board references, provider-owned picker and create-only local text export."
+      "summary": "SolidJS Shell plus Feed Reader, Staging Board, File Manager, Home, Images, Books and Video orchestrated by Foundation Host with Three-Space persistence and explicit exports."
     },
     {
       "id": "CMP-CAVETTO-INSTALL",
@@ -5086,17 +5069,17 @@
     },
     {
       "id": "FTR-ECO-002",
-      "title": "Desktop workspace and six bundled applications",
+      "title": "Foundation workspace with bundled applications",
       "domain": "DOM-ECO",
       "capability": "Provider-owned Surface & Composition",
-      "summary": "Open independent applications, pin the board, exchange articles, excerpts, files and subtitles, and recover saved activity across layout and process changes.",
+      "summary": "Open eight bundled SolidJS applications, exchange articles and files, persist Home, Images, Books and Video state across Three Spaces, and recover cleanly after layout or process changes.",
       "complexity": "complex",
       "status": {
         "decision": "proposed",
         "development": "implemented",
         "verification": "partial"
       },
-      "spec_path": "docs/product/features/FTR-ECO-002-desktop-workspace.md",
+      "spec_path": "docs/product/features/FTR-ECO-002-foundation-workspace.md",
       "phase_refs": [
         "Phase E"
       ],
@@ -5113,7 +5096,7 @@
         ]
       },
       "implemented_by": [
-        "CMP-DESKTOP-WORKSPACE",
+        "CMP-FOUNDATION-APPS",
         "CMP-CAVETTO-CORE",
         "CMP-CAVETTO-INSTALL",
         "CMP-CAPABILITY-GATEWAY"
@@ -5123,18 +5106,15 @@
         "CTR-PLATFORM-NATIVE-API"
       ],
       "verified_by": [
-        "crates/cavetto-core/tests/packages.rs",
-        "apps/desktop/tests/files.py",
-        "apps/desktop/tests/home.py",
-        "apps/desktop/tests/inspect_desktop.py",
-        "apps/desktop/tests/libraries.py",
-        "apps/desktop/tests/video.py",
-        "apps/desktop/tests/workspace.py"
+        "crates/cavetto-foundation-host/src/permissions.rs",
+        "crates/cavetto-foundation-host/src/providers.rs",
+        "tools/e2e/run-foundation-cli.py"
       ],
       "evidence": [
-        "Local GPUI on Linux with Xvfb and Mesa. The workspace, Home, inspection, Files, libraries and video test scripts verify application workflows using isolated fixtures."
+        "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
+        "tools/e2e/run-foundation-cli.py drives the bundled SolidJS applications through SpiderMonkey and the Web bridge."
       ],
-      "platforms": "Linux with GPUI, Xvfb, Mesa and trusted Rust bindings. Playback needs mpv. Physical outputs and other platforms require separate verification."
+      "platforms": "Cross-platform Foundation Host with SolidJS TSX applications, Core, Capability Gateway and SpiderMonkey. Real hardware playback and device-specific checks remain separate."
     },
     {
       "id": "FTR-ECO-003",

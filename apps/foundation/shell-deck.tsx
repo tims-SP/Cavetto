@@ -51,6 +51,10 @@ start<DeckState>({ selected: "reader", status: "Deck workspace ready" }, (state,
           <DeckDestination name="reader" selected={state().selected} request={request}>Reader</DeckDestination>
           <DeckDestination name="board" selected={state().selected} request={request}>Board</DeckDestination>
           <DeckDestination name="files" selected={state().selected} request={request}>Files</DeckDestination>
+          <DeckDestination name="home" selected={state().selected} request={request}>Home</DeckDestination>
+          <DeckDestination name="images" selected={state().selected} request={request}>Images</DeckDestination>
+          <DeckDestination name="books" selected={state().selected} request={request}>Books</DeckDestination>
+          <DeckDestination name="video" selected={state().selected} request={request}>Video</DeckDestination>
         </row>
         <label id="shell-status" fontSize={13} color="#1F473F">{state().status || "Ready"}</label>
       </row>

@@ -1,6 +1,6 @@
 # DOM-ECO — In-Program Application Ecosystem
 
-The broader architecture remains a proposal. Rust applications include [Reading desk](../features/FTR-ECO-001-reading-desk.md) with three provider Scenes and [Desktop workspace](../features/FTR-ECO-002-desktop-workspace.md) with six trusted Linux applications. The SpiderMonkey development Host runs [the Foundation article workflow](../features/FTR-ECO-003-article-save.md) and supports [signed release updates and recovery](../features/FTR-ECO-004-signed-install.md) on desktop and Web. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
+The broader architecture remains a proposal. The minimal Rust [Reading desk](../features/FTR-ECO-001-reading-desk.md) uses three provider Scenes, while the production [Foundation workspace](../features/FTR-ECO-002-foundation-workspace.md) hosts eight trusted SolidJS applications across desktop and Web. The SpiderMonkey development Host runs [the Foundation article workflow](../features/FTR-ECO-003-article-save.md) and supports [signed release updates and recovery](../features/FTR-ECO-004-signed-install.md) on desktop and Web. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
 
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
@@ -38,7 +38,7 @@ Application A and Application B are logical applications hosted by the same Runt
 
 ## 3. Capability Areas
 
-[Reading desk](../features/FTR-ECO-001-reading-desk.md) defines a local three-application workflow and its acceptance criteria. [Desktop workspace](../features/FTR-ECO-002-desktop-workspace.md) adds independent activities and cross-application operations. Broader capabilities require independent scope before promotion.
+[Reading desk](../features/FTR-ECO-001-reading-desk.md) defines a local three-application workflow and its acceptance criteria. [Foundation workspace](../features/FTR-ECO-002-foundation-workspace.md) adds independent activities, cross-application operations and Three-Space persistence. Broader capabilities require independent scope before promotion.
 
 ### Application Identity & Dependencies
 

@@ -54,6 +54,10 @@ impl BundleSource {
                             (READER_MANIFEST, READER_JS),
                             (BOARD_MANIFEST, BOARD_JS),
                             (FILES_MANIFEST, FILES_JS),
+                            (HOME_MANIFEST, HOME_JS),
+                            (IMAGES_MANIFEST, IMAGES_JS),
+                            (BOOKS_MANIFEST, BOOKS_JS),
+                            (VIDEO_MANIFEST, VIDEO_JS),
                         ],
                         FEED_XML,
                     )

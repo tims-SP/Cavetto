@@ -25,7 +25,7 @@ class MobileSourceTest(unittest.TestCase):
         self.addCleanup(env.stop)
         Path("dist").mkdir()
         for app in ("shell", "feed-reader", "file-manager", "staging-board",
-                    "settings-solid", "uikit-showcase"):
+                    "home", "images", "books", "video", "settings-solid", "uikit-showcase"):
             source = Path(f"dist/{app}.debug.js")
             source.write_text(f"// {app}")
             manifest = {"artifact_id": app + ":debug",
@@ -36,9 +36,9 @@ class MobileSourceTest(unittest.TestCase):
         with patch("subprocess.check_call") as compiler:
             result = build_all(Path("build"))
             compiler.assert_not_called()
-        self.assertEqual(len(result), 13)
+        self.assertEqual(len(result), 21)
         self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed)
-        for package in ("SOLID", "UIKIT", "SHELL", "READER", "FILES", "BOARD"):
+        for package in ("SOLID", "UIKIT", "SHELL", "READER", "FILES", "BOARD", "HOME", "IMAGES", "BOOKS", "VIDEO"):
             for suffix in ("JS", "MANIFEST"):
                 path = Path(result[f"CAVETTO_DEV_{package}_{suffix}"])
                 self.assertTrue(path.is_absolute() and path.is_file())

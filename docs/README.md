@@ -8,7 +8,7 @@ Start with [AGENTS.md](../AGENTS.md) for project direction and [Development work
 
 For SpiderMonkey development start with [the Foundation workflow](product/features/FTR-ECO-003-article-save.md), [signed releases](product/features/FTR-ECO-004-signed-install.md) and [build and verification instructions](CORE_VERIFICATION.zh-CN.md).
 
-For the Linux application workflow start with [Desktop workspace](product/features/FTR-ECO-002-desktop-workspace.md), [Reading desk](product/features/FTR-ECO-001-reading-desk.md) and [Core package and execution behavior](../crates/cavetto-core/README.md). For local measurements see [Host responsiveness](RESPONSIVENESS_IMPLEMENTATION.md) and the [benchmark index](../benchmarks/README.md).
+For the application workspace start with [Foundation workspace](product/features/FTR-ECO-002-foundation-workspace.md), [Reading desk](product/features/FTR-ECO-001-reading-desk.md) and [Core package and execution behavior](../crates/cavetto-core/README.md). For local measurements see [Host responsiveness](RESPONSIVENESS_IMPLEMENTATION.md) and the [benchmark index](../benchmarks/README.md).
 
 ## Project Identity & Naming (Normative)
 

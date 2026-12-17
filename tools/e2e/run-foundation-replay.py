@@ -50,7 +50,7 @@ def digest(path):
 
 def build_identity(args):
     files = {"host": args.web_bridge or args.host, "cli": args.cli, "feed": FEED}
-    for name in ("shell", "feed-reader", "staging-board", "file-manager"):
+    for name in ("shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"):
         files[name] = f"dist/{name}.js"
     if args.web_bridge:
         for name in ("foundation", "web-runtime", "spidermonkey", "spidermonkey-worker", "wasi"):
@@ -110,7 +110,7 @@ def observe(cli, minimum_revision=0, *, saving=False):
             nodes[node["id"]] = node
             pending.extend(node.get("children", []))
         labels = {key: nodes[key].get("name") for key in LABELS if key in nodes}
-        visible = [name for name in ("reader", "board", "files") if name in nodes]
+        visible = [name for name in ("reader", "board", "files", "home", "images", "books", "video") if name in nodes]
         require(len(visible) == 1, "Expected one active application")
         labels["active"] = visible[0]
         value = nodes.get("file-receipt", {}).get("value")

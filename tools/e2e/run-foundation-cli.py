@@ -239,7 +239,7 @@ def verify(args, env, root, browser=None, *, driver=None):
                     proof = until(booted, 90)
                 except TimeoutError as error:
                     raise TimeoutError(f"Web Host did not reach a usable frame. Last state {last_state}") from error
-                assert proof["engine"].startswith("JavaScript-C") and proof["instances"] == 4, proof
+                assert proof["engine"].startswith("JavaScript-C") and proof["instances"] == 8, proof
                 boots.append(proof)
                 epoch = cli("acquire", "--role", "controller")["lease_epoch"]
                 check_engine()

@@ -8,7 +8,6 @@ members = [
     "crates/cavetto-host-video",
     "crates/cavetto-host-feeds",
     "crates/cavetto-host-home",
-    "crates/cavetto-desktop-host",
     "apps/foundation",
     "crates/cavetto-core",
     "crates/cavetto-foundation-host",

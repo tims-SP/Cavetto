@@ -47,6 +47,10 @@ start<ShellState>({ rail: false, skin: "columns", selected: "reader" }, (state, 
         <Destination name="reader" selected={state().selected} request={request}>Reader</Destination>
         <Destination name="board" selected={state().selected} request={request}>Board</Destination>
         <Destination name="files" selected={state().selected} request={request}>Files</Destination>
+        <Destination name="home" selected={state().selected} request={request}>Home</Destination>
+        <Destination name="images" selected={state().selected} request={request}>Images</Destination>
+        <Destination name="books" selected={state().selected} request={request}>Books</Destination>
+        <Destination name="video" selected={state().selected} request={request}>Video</Destination>
       </panel>
       <row flex={1} minWidth={0} minHeight={0} gap={10}>
         <column id="app-surface" minWidth={0} flex={1} padding={state().rail ? 10 : 14} gap={10} overflow="scroll" minHeight={0} background="#FFFFFF" radius={12} />

@@ -51,7 +51,7 @@ Current Motion features and verification are tracked under FTR-SCN-005, FTR-DEV-
 
 ### In-Program Application Ecosystem (DOM-ECO)
 
-[Reading desk](features/FTR-ECO-001-reading-desk.md) covers a single local article transfer between trusted applications. [Desktop workspace](features/FTR-ECO-002-desktop-workspace.md) covers six trusted applications with explicit file, text, excerpt and subtitle transfers. The [SpiderMonkey article workflow](features/FTR-ECO-003-article-save.md) and [signed Foundation releases](features/FTR-ECO-004-signed-install.md) cover four trusted JavaScript bundles. The general contracts beyond these features remain candidates.
+[Reading desk](features/FTR-ECO-001-reading-desk.md) covers a single local article transfer between trusted applications. [Foundation workspace](features/FTR-ECO-002-foundation-workspace.md) covers eight trusted applications with explicit exports, layout recovery and Three-Space persistence. The [SpiderMonkey article workflow](features/FTR-ECO-003-article-save.md) and [signed Foundation releases](features/FTR-ECO-004-signed-install.md) cover coordinated JavaScript bundles. The general contracts beyond these features remain candidates.
 
 See [Application Ecosystem Architecture](../APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Current scope and prerequisites are governed by that proposal. First-party capability sharing is the initial scope; broader third-party distribution is deferred pending isolation and capability contracts, not rejected. Candidate behaviors:
 

@@ -24,8 +24,16 @@ BUNDLES = {
     "BOARD_MANIFEST": "dist/staging-board{suffix}.js.manifest.json",
     "FILES_JS": "dist/file-manager{suffix}.js",
     "FILES_MANIFEST": "dist/file-manager{suffix}.js.manifest.json",
+    "HOME_JS": "dist/home{suffix}.js",
+    "HOME_MANIFEST": "dist/home{suffix}.js.manifest.json",
+    "IMAGES_JS": "dist/images{suffix}.js",
+    "IMAGES_MANIFEST": "dist/images{suffix}.js.manifest.json",
+    "BOOKS_JS": "dist/books{suffix}.js",
+    "BOOKS_MANIFEST": "dist/books{suffix}.js.manifest.json",
+    "VIDEO_JS": "dist/video{suffix}.js",
+    "VIDEO_MANIFEST": "dist/video{suffix}.js.manifest.json",
 }
-APP_KEYS = ("SOLID", "UIKIT", "SHELL", "READER", "BOARD", "FILES")
+APP_KEYS = ("SOLID", "SHELL", "HOME", "READER", "BOARD", "FILES", "IMAGES", "BOOKS", "VIDEO")
 
 
 def build_all(
