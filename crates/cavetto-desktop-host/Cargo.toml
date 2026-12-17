@@ -17,6 +17,7 @@ cavetto-core = { path = "../cavetto-core" }
 cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
 cavetto-host-files = { path = "../cavetto-host-files" }
 cavetto-host-books = { path = "../cavetto-host-books" }
+cavetto-host-images = { path = "../cavetto-host-images" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

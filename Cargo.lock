@@ -977,6 +977,7 @@ dependencies = [
  "cavetto-core",
  "cavetto-host-books",
  "cavetto-host-files",
+ "cavetto-host-images",
  "gpui",
  "gpui_platform",
  "image",
@@ -1215,6 +1216,16 @@ dependencies = [
  "rustix",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "cavetto-host-images"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "kamadak-exif",
+ "serde",
+ "sha2",
 ]
 
 [[package]]

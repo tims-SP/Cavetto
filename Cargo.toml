@@ -4,6 +4,7 @@ exclude = ["crates/cavetto-spidermonkey", ".zed-source", ".ibex-source", ".gpui-
 members = [
     "crates/cavetto-host-files",
     "crates/cavetto-host-books",
+    "crates/cavetto-host-images",
     "crates/cavetto-desktop-host",
     "apps/foundation",
     "crates/cavetto-core",

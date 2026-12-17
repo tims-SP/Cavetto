@@ -527,6 +527,18 @@
       "summary": "Bounded local text, Markdown, HTML and unencrypted text-EPUB parser with no script execution, linked-resource fetching, or ZIP path extraction; exposes portable Excerpt projection."
     },
     {
+      "id": "CMP-HOST-IMAGES",
+      "name": "Host Image Processing Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-images/Cargo.toml",
+        "crates/cavetto-host-images/src/lib.rs"
+      ],
+      "summary": "Bounded image metadata (dimensions/EXIF), decoding limits, non-destructive edit recipes, thumbnails, revision-bound previews and PNG export."
+    },
+    {
       "id": "CMP-MOTION-ENGINE",
       "name": "cavetto-motion Engine crate (M1)",
       "kind": "crate",
@@ -638,7 +650,6 @@
         "crates/cavetto-desktop-host/src/files.rs",
         "crates/cavetto-desktop-host/src/home.rs",
         "crates/cavetto-desktop-host/src/images.rs",
-        "crates/cavetto-desktop-host/src/images/assets.rs",
         "crates/cavetto-desktop-host/src/input.rs",
         "crates/cavetto-desktop-host/src/inspect.rs",
         "crates/cavetto-desktop-host/src/library.rs",
