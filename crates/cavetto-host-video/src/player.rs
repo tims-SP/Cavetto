@@ -1,10 +1,16 @@
 //! mpv's private, inherited socket is the only control channel. No public socket,
 //! shell invocation, user scripts or automatic companion file lookup.
+#[cfg(unix)]
 use crate::err;
-use serde_json::{json, Value};
+#[cfg(unix)]
+use serde_json::json;
+use serde_json::Value;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::Child;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::sync::{mpsc, Arc, Mutex};
 
 #[derive(Default, Debug, Clone)]
@@ -53,6 +59,7 @@ impl Status {
             .collect()
     }
 
+    #[cfg(unix)]
     fn update(&mut self, data: Value) {
         if let Some(error) = data["error"].as_str().filter(|e| *e != "success") {
             self.error = Some(format!("Player command failed · {error}"));

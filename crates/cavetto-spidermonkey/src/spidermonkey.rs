@@ -1558,7 +1558,9 @@ unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
     unsafe { callback(cx, argc, vp, handler) }
 }
 
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 struct EvalPermitGuard<'a>(&'a Cell<bool>);
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 impl Drop for EvalPermitGuard<'_> {
     fn drop(&mut self) {
         self.0.set(false);
