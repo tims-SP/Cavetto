@@ -194,10 +194,12 @@ Web 目标有三类内存/时序口径，含义不同，不能互换：
 | 浏览器 | 引擎 | COOP/COEP | SharedArrayBuffer | 结果 |
 |---|---|---|---|---|
 | Chromium 146（ANGLE/SwiftShader） | `spidermonkey-worker` | ✓ | ✓ | PASS 3/3 |
+| Firefox 137（CI gate1，Playwright build v1482） | `spidermonkey-worker` | ✓ | ✓ | PASS（solid） |
 | WebKitGTK 2.50（Epiphany 42） | `spidermonkey-worker` | ✓（`crossOriginIsolated=true`） | ✗ | `unsupported: shared_array_buffer_unavailable` |
-| Firefox | — | — | — | 本镜像 apt 只有 snap 桩，未验证；由 CI `gate1` 的 Firefox trial 步骤覆盖 |
 
 WebKitGTK 的这条限制来自浏览器构建本身：页面已经渲染（`frameSeq=3`、`GPU Host Ready`），但 `SharedArrayBuffer` 未暴露，SpiderMonkey WASI worker 无法启动。失败时 harness 会把根窗口截图和 `/bridge/state` 摘要写进 `results/<suite>/debug-<browser>-<framework>.png` 并打印 `WEB_CHROME_E2E_DIAG`。
+
+Firefox 在本地镜像里装不上（apt 只有 snap 桩、Playwright 下载目录 root-only），由 CI `gate1` 的 Firefox trial 步骤用 Playwright 下载的 Firefox 137 实测：solid 套件通过，`first_frame_ms=3379.74`、`frames_painted=4`、`browser_tree_rss_kib=1896340`、`post_reload_generation=gen-3`、DB5 重载持久化与 Fetch 网关拦截均成立；`performance.memory` 不是 Firefox 的标准 API，因此 `js_heap_bytes` 为 null，`ua_memory_unavailable=measureUserAgentSpecificMemory_unavailable`。该 trial 步骤当前为非阻断（`continue-on-error: true`），且只跑 solid 一套，它不替代 Chromium 的阻断门禁；是否升级为阻断门禁与覆盖三套件仍待决定。
 
 ```sh
 python3 tools/e2e/run-web-chrome-e2e.py --browser firefox --allow-unsupported --suite-dir results/web-firefox

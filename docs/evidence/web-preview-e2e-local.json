@@ -1,6 +1,6 @@
 {
   "schema": "cavetto-web-preview-e2e-local/v2",
-  "recorded_at": "2026-12-17T23:00+08:00",
+  "recorded_at": "2026-12-17T23:40+08:00",
   "commit": "25ed3f9ab6537204f5208844124558078693e325",
   "command": "python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/e2e-local-tls",
   "environment": {
@@ -224,8 +224,33 @@
     },
     {
       "browser": "firefox",
-      "status": "not_verified_locally",
-      "note": "本镜像 apt 只有 snap 桩，Playwright 下载目录 root-only；由 CI gate1 的 Firefox trial 步骤覆盖。"
+      "version": "137.0 (Playwright build v1482, CI gate1)",
+      "source": "CI gate1 Firefox trial (continue-on-error, non-blocking)",
+      "engine": "spidermonkey-worker",
+      "cross_origin_isolated": true,
+      "shared_array_buffer": true,
+      "status": "pass",
+      "frameworks": [
+        "solid"
+      ],
+      "first_frame_ms": {
+        "solid": 3379.74
+      },
+      "frames_painted": {
+        "solid": 4
+      },
+      "browser_tree_rss_kib": {
+        "solid": 1896340
+      },
+      "js_heap_bytes": {
+        "solid": null
+      },
+      "ua_memory_unavailable": "measureUserAgentSpecificMemory_unavailable",
+      "post_reload_generation": "gen-3",
+      "db5_reload_persisted": true,
+      "fetch_gateway_verified": true,
+      "webgl_renderer": "llvmpipe, or similar",
+      "note": "本地镜像装不上 Firefox（apt 只有 snap 桩，Playwright 下载目录 root-only）；由 CI gate1 的 Firefox trial 用 Playwright 1.52.0 下载的 Firefox 137 实测通过。js_heap_bytes 为 null：performance.memory 非 Firefox 标准 API；仅覆盖 solid 一套。"
     }
   ],
   "metric_definitions": {
