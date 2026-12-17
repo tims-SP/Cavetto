@@ -1,32 +1,32 @@
 //! Portable asymmetric signing provider. ring performs private-key signing;
 //! RustCrypto DER/curve libraries handle standard key encoding and validation.
 //! No custom RSA arithmetic or signature scheme is implemented here.
-use super::node_binary::{body, empty, TaskResult};
+use super::node_binary::{TaskResult, body, empty};
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use pkcs8::{
-    der::{
-        asn1::{AnyRef, BitStringRef, OctetStringRef, UintRef},
-        Decode, Encode, Tag,
-    },
     DecodePrivateKey, EncodePrivateKey, PrivateKeyInfo,
+    der::{
+        Decode, Encode, Tag,
+        asn1::{AnyRef, BitStringRef, OctetStringRef, UintRef},
+    },
 };
 use ring::{
-    rand::SystemRandom,
+    rand::{SecureRandom as _, SystemRandom},
     signature::{self, KeyPair},
 };
 use rsa::{
+    PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey,
     oaep::{DecryptingKey, EncryptingKey},
     pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey},
     pss::{SigningKey as PssSigningKey, VerifyingKey as PssVerifyingKey},
     signature::{RandomizedSigner as _, Verifier as _},
     traits::{Decryptor, PublicKeyParts as _, RandomizedEncryptor},
-    PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use spki::{AlgorithmIdentifierRef, ObjectIdentifier, SubjectPublicKeyInfoRef};
 use zeroize::Zeroizing;
 
@@ -39,6 +39,7 @@ const EC: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
 const P256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
 const P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 const ED: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
+const X25519_OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.110");
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Kind {
@@ -46,6 +47,7 @@ enum Kind {
     P256,
     P384,
     Ed25519,
+    X25519,
 }
 impl Kind {
     fn algorithm(self) -> AlgorithmIdentifierRef<'static> {
@@ -60,6 +62,7 @@ impl Kind {
                 Some(AnyRef::new(Tag::ObjectIdentifier, P384.as_bytes()).expect("static OID")),
             ),
             Self::Ed25519 => (ED, None),
+            Self::X25519 => (X25519_OID, None),
         };
         AlgorithmIdentifierRef { oid, parameters }
     }
@@ -75,6 +78,7 @@ impl Kind {
                 _ => Err("ENOTSUP: EC curve".into()),
             },
             ED if a.parameters.is_none() => Ok(Self::Ed25519),
+            X25519_OID if a.parameters.is_none() => Ok(Self::X25519),
             _ => Err("ENOTSUP: key algorithm".into()),
         }
     }
@@ -83,6 +87,7 @@ impl Kind {
             Self::Rsa => "rsa",
             Self::P256 | Self::P384 => "ec",
             Self::Ed25519 => "ed25519",
+            Self::X25519 => "x25519",
         }
     }
     fn curve(self) -> &'static str {
@@ -90,6 +95,7 @@ impl Kind {
             Self::P256 => "P-256",
             Self::P384 => "P-384",
             Self::Ed25519 => "Ed25519",
+            Self::X25519 => "X25519",
             Self::Rsa => "",
         }
     }
@@ -105,6 +111,12 @@ enum Private {
     Rsa(signature::RsaKeyPair),
     Ec(signature::EcdsaKeyPair),
     Ed(signature::Ed25519KeyPair),
+    X25519,
+}
+enum Agreement {
+    P256(p256::SecretKey),
+    P384(p384::SecretKey),
+    X25519(x25519_dalek::StaticSecret),
 }
 pub(super) struct AsymKey {
     kind: Kind,
@@ -113,6 +125,7 @@ pub(super) struct AsymKey {
     export_der: Option<Zeroizing<Vec<u8>>>,
     rsa_public: Option<RsaPublicKey>,
     rsa_private: Option<RsaPrivateKey>,
+    agreement: Option<Agreement>,
 }
 impl AsymKey {
     fn from_public(kind: Kind, raw: &[u8]) -> R<Self> {
@@ -134,6 +147,8 @@ impl AsymKey {
                 .to_vec(),
             Kind::Ed25519 if raw.len() == 32 => raw.to_vec(),
             Kind::Ed25519 => return Err(invalid(())),
+            Kind::X25519 if raw.len() == 32 => raw.to_vec(),
+            Kind::X25519 => return Err(invalid(())),
         };
         let rsa_public = if kind == Kind::Rsa {
             Some(RsaPublicKey::from_pkcs1_der(&public).map_err(invalid)?)
@@ -147,6 +162,7 @@ impl AsymKey {
             export_der: None,
             rsa_public,
             rsa_private: None,
+            agreement: None,
         })
     }
     fn from_private(kind: Kind, der: &[u8], extractable: bool) -> R<Self> {
@@ -165,6 +181,7 @@ impl AsymKey {
             }
         }
         let mut rsa_private: Option<RsaPrivateKey> = None;
+        let mut agreement: Option<Agreement> = None;
         let (private, public, canonical) = match kind {
             Kind::Rsa => {
                 let parsed = pkcs1::RsaPrivateKey::from_der(p.private_key).map_err(invalid)?;
@@ -198,11 +215,9 @@ impl AsymKey {
                     &SystemRandom::new(),
                 )
                 .map_err(invalid)?;
-                (
-                    Private::Ec(k),
-                    q.as_bytes().to_vec(),
-                    Zeroizing::new(s.to_pkcs8_der().map_err(invalid)?.as_bytes().to_vec()),
-                )
+                let der = Zeroizing::new(s.to_pkcs8_der().map_err(invalid)?.as_bytes().to_vec());
+                agreement = Some(Agreement::P256(s));
+                (Private::Ec(k), q.as_bytes().to_vec(), der)
             }
             Kind::P384 => {
                 let s = p384::SecretKey::from_pkcs8_der(der).map_err(invalid)?;
@@ -214,11 +229,9 @@ impl AsymKey {
                     &SystemRandom::new(),
                 )
                 .map_err(invalid)?;
-                (
-                    Private::Ec(k),
-                    q.as_bytes().to_vec(),
-                    Zeroizing::new(s.to_pkcs8_der().map_err(invalid)?.as_bytes().to_vec()),
-                )
+                let der = Zeroizing::new(s.to_pkcs8_der().map_err(invalid)?.as_bytes().to_vec());
+                agreement = Some(Agreement::P384(s));
+                (Private::Ec(k), q.as_bytes().to_vec(), der)
             }
             Kind::Ed25519 => {
                 // RFC 8410 private key is an OCTET STRING containing the seed. ring
@@ -228,6 +241,22 @@ impl AsymKey {
                 let q = k.public_key().as_ref().to_vec();
                 (
                     Private::Ed(k),
+                    q,
+                    Zeroizing::new(
+                        PrivateKeyInfo::new(kind.algorithm(), p.private_key)
+                            .to_der()
+                            .map_err(invalid)?,
+                    ),
+                )
+            }
+            Kind::X25519 => {
+                let raw = OctetStringRef::from_der(p.private_key).map_err(invalid)?;
+                let raw: [u8; 32] = raw.as_bytes().try_into().map_err(invalid)?;
+                let secret = x25519_dalek::StaticSecret::from(raw);
+                let q = x25519_dalek::PublicKey::from(&secret).to_bytes().to_vec();
+                agreement = Some(Agreement::X25519(secret));
+                (
+                    Private::X25519,
                     q,
                     Zeroizing::new(
                         PrivateKeyInfo::new(kind.algorithm(), p.private_key)
@@ -254,10 +283,11 @@ impl AsymKey {
             export_der: extractable.then_some(canonical),
             rsa_public,
             rsa_private,
+            agreement,
         })
     }
     pub(super) fn private(&self) -> bool {
-        self.private.is_some()
+        self.private.is_some() || self.agreement.is_some()
     }
     pub(super) fn public_only(&self) -> Self {
         Self {
@@ -267,6 +297,7 @@ impl AsymKey {
             export_der: None,
             rsa_public: self.rsa_public.clone(),
             rsa_private: None,
+            agreement: None,
         }
     }
     pub(super) fn equals(&self, other: &Self) -> bool {
@@ -292,6 +323,7 @@ impl AsymKey {
             Kind::P256 => json!({"namedCurve":"prime256v1"}),
             Kind::P384 => json!({"namedCurve":"secp384r1"}),
             Kind::Ed25519 => json!({}),
+            Kind::X25519 => json!({}),
         };
         json!({"type":if self.private(){"private"}else{"public"},"kind":self.kind.name(),"curve":self.kind.curve(),"details":details})
     }
@@ -318,6 +350,10 @@ impl AsymKey {
                 matches!(self.kind, Kind::P256 | Kind::P384) && spec["curve"] == self.kind.curve()
             }
             "ED25519" => self.kind == Kind::Ed25519,
+            "ECDH" => {
+                matches!(self.kind, Kind::P256 | Kind::P384) && spec["curve"] == self.kind.curve()
+            }
+            "X25519" => self.kind == Kind::X25519,
             _ => false,
         };
         if !valid {
@@ -328,10 +364,11 @@ impl AsymKey {
             let allowed: &[&str] = match (algorithm, self.private()) {
                 ("RSA-OAEP", true) => &["decrypt", "unwrapKey"],
                 ("RSA-OAEP", false) => &["encrypt", "wrapKey"],
+                ("ECDH" | "X25519", true) => &["deriveBits", "deriveKey"],
+                ("ECDH" | "X25519", false) => &[],
                 (_, true) => &["sign"],
                 (_, false) => &["verify"],
             };
-            let expected = allowed[0];
             if usage
                 .iter()
                 .any(|v| !v.as_str().is_some_and(|u| allowed.contains(&u)))
@@ -339,13 +376,43 @@ impl AsymKey {
             {
                 return Err("EACCES: key usage".into());
             }
-            let _ = expected;
         }
         Ok(())
     }
     pub(super) fn export(&self, format: &str, typ: &str) -> TaskResult {
         if format == "jwk" {
             return body(serde_json::to_vec(&self.jwk()?).map_err(invalid)?);
+        }
+        if !self.private()
+            && typ == "raw-compressed"
+            && matches!(self.kind, Kind::P256 | Kind::P384)
+        {
+            let raw = if self.kind == Kind::P256 {
+                p256::PublicKey::from_sec1_bytes(&self.public)
+                    .map_err(invalid)?
+                    .to_encoded_point(true)
+                    .as_bytes()
+                    .to_vec()
+            } else {
+                p384::PublicKey::from_sec1_bytes(&self.public)
+                    .map_err(invalid)?
+                    .to_encoded_point(true)
+                    .as_bytes()
+                    .to_vec()
+            };
+            return body(raw);
+        }
+        if self.private() && typ == "raw" && self.kind != Kind::Rsa {
+            let raw = match &self.agreement {
+                Some(Agreement::P256(s)) => s.to_bytes().to_vec(),
+                Some(Agreement::P384(s)) => s.to_bytes().to_vec(),
+                Some(Agreement::X25519(s)) => Zeroizing::new(s.to_bytes().to_vec()).to_vec(),
+                None => return Err("EACCES: key is nonextractable".into()),
+            };
+            return match format {
+                "der" | "raw" => body(raw),
+                _ => Err("ENOTSUP: key export encoding".into()),
+            };
         }
         let (label, der) = match (self.private(), typ) {
             (false, "spki") => (
@@ -425,6 +492,7 @@ impl AsymKey {
                 json!({"kty":"EC","crv":self.kind.curve(),"x":b(&self.public[1..1+n]),"y":b(&self.public[1+n..])})
             }
             Kind::Ed25519 => json!({"kty":"OKP","crv":"Ed25519","x":b(&self.public)}),
+            Kind::X25519 => json!({"kty":"OKP","crv":"X25519","x":b(&self.public)}),
         };
         if self.private() {
             let der = self
@@ -462,11 +530,18 @@ impl AsymKey {
                         .map_err(invalid)?
                         .as_bytes()))
                 }
+                Kind::X25519 => match &self.agreement {
+                    Some(Agreement::X25519(s)) => j["d"] = json!(b(&s.to_bytes())),
+                    _ => return Err("EACCES: key is nonextractable".into()),
+                },
             }
         }
         Ok(j)
     }
     pub(super) fn operation(&self, op: &str, args: &Value, data: &[u8], sig: &[u8]) -> TaskResult {
+        if op == "asym.derive" {
+            return self.derive(args, data);
+        }
         if matches!(op, "asym.encrypt" | "asym.decrypt") {
             return self.encrypt_or_decrypt(op, args, data);
         }
@@ -483,6 +558,7 @@ impl AsymKey {
             Kind::P256 => hash == "sha256" && matches!(encoding, "der" | "p1363"),
             Kind::P384 => hash == "sha384" && matches!(encoding, "der" | "p1363"),
             Kind::Ed25519 => hash.is_empty(),
+            Kind::X25519 => false,
         };
         if !valid {
             return Err("ENOTSUP: signature algorithm or padding parameters".into());
@@ -532,6 +608,7 @@ impl AsymKey {
                     }
                 }
                 Private::Ed(k) => k.sign(data).as_ref().to_vec(),
+                Private::X25519 => return Err("ENOTSUP: signature algorithm".into()),
             };
             body(out)
         } else if self.kind == Kind::Rsa && padding == "pss" {
@@ -564,10 +641,43 @@ impl AsymKey {
                         "validated (kind, padding, hash, encoding) combinations are exhaustive"
                     ),
                 };
-            empty(json!(signature::UnparsedPublicKey::new(alg, &self.public)
-                .verify(data, sig)
-                .is_ok()))
+            empty(json!(
+                signature::UnparsedPublicKey::new(alg, &self.public)
+                    .verify(data, sig)
+                    .is_ok()
+            ))
         }
+    }
+    fn derive(&self, args: &Value, peer: &[u8]) -> TaskResult {
+        let secret = match &self.agreement {
+            Some(Agreement::P256(s)) => {
+                let p = p256::PublicKey::from_sec1_bytes(peer).map_err(invalid)?;
+                p256::elliptic_curve::ecdh::diffie_hellman(s.to_nonzero_scalar(), p.as_affine())
+                    .raw_secret_bytes()
+                    .to_vec()
+            }
+            Some(Agreement::P384(s)) => {
+                let p = p384::PublicKey::from_sec1_bytes(peer).map_err(invalid)?;
+                p384::elliptic_curve::ecdh::diffie_hellman(s.to_nonzero_scalar(), p.as_affine())
+                    .raw_secret_bytes()
+                    .to_vec()
+            }
+            Some(Agreement::X25519(s)) => {
+                let raw: [u8; 32] = peer.try_into().map_err(invalid)?;
+                let p = x25519_dalek::PublicKey::from(raw);
+                let shared = s.diffie_hellman(&p).to_bytes();
+                if shared.iter().all(|&b| b == 0) {
+                    return Err("EINVAL: low-order X25519 public key".into());
+                }
+                shared.to_vec()
+            }
+            None => return Err("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE: private key required".into()),
+        };
+        let len = args["length"].as_u64().unwrap_or(0) as usize;
+        if len == 0 || len > secret.len() {
+            return Err("EINVAL: derived key length".into());
+        }
+        body(secret[..len].to_vec())
     }
     fn encrypt_or_decrypt(&self, op: &str, args: &Value, data: &[u8]) -> TaskResult {
         if self.kind != Kind::Rsa {
@@ -830,13 +940,19 @@ fn from_jwk(raw: &[u8], spec: &Value) -> R<AsymKey> {
                 ("ECDSA", _, Some("P-256")) => "ES256",
                 ("ECDSA", _, Some("P-384")) => "ES384",
                 ("ED25519", _, _) => "EdDSA",
+                ("ECDH", _, Some("P-256")) => "ECDH-ES",
+                ("ECDH", _, Some("P-384")) => "ECDH-ES+A256KW",
+                ("X25519", _, _) => "ECDH-ES",
                 _ => "",
             };
             if alg != expected {
                 return Err("EINVAL: JWK algorithm mismatch".into());
             }
         }
-        let expected_use = if spec["algorithm"] == "RSA-OAEP" {
+        let expected_use = if matches!(
+            spec["algorithm"].as_str(),
+            Some("RSA-OAEP" | "ECDH" | "X25519")
+        ) {
             "enc"
         } else {
             "sig"
@@ -956,6 +1072,34 @@ fn from_jwk(raw: &[u8], spec: &Value) -> R<AsymKey> {
                 extractable,
             )
         }
+        Some("OKP") if j["crv"] == "X25519" => {
+            let x = get("x")?;
+            if x.len() != 32 {
+                return Err(invalid(()));
+            }
+            if !private {
+                return AsymKey::from_public(Kind::X25519, &x);
+            }
+            let d = get("d")?;
+            if d.len() != 32 {
+                return Err(invalid(()));
+            }
+            let inner = Zeroizing::new(
+                OctetStringRef::new(&d)
+                    .map_err(invalid)?
+                    .to_der()
+                    .map_err(invalid)?,
+            );
+            let k = AsymKey::from_private(
+                Kind::X25519,
+                &wrap_private(Kind::X25519, &inner)?,
+                extractable,
+            )?;
+            if k.public != x.to_vec() {
+                return Err(invalid(()));
+            }
+            Ok(k)
+        }
         _ => Err("ENOTSUP: JWK algorithm".into()),
     }
 }
@@ -1021,10 +1165,43 @@ pub(super) fn import(spec: &Value, raw: &[u8]) -> R<AsymKey> {
                 let kind = match spec["curve"].as_str() {
                     Some("P-256") => Kind::P256,
                     Some("P-384") => Kind::P384,
+                    Some("X25519") => Kind::X25519,
                     _ if spec["algorithm"] == "ED25519" => Kind::Ed25519,
-                    _ => return Err("ENOTSUP: raw public key".into()),
+                    _ => return Err("ENOTSUP: raw key curve".into()),
                 };
-                AsymKey::from_public(kind, bytes)?
+                if spec["type"] == "private" {
+                    let der = match kind {
+                        Kind::P256 => Zeroizing::new(
+                            p256::SecretKey::from_slice(bytes)
+                                .map_err(invalid)?
+                                .to_pkcs8_der()
+                                .map_err(invalid)?
+                                .as_bytes()
+                                .to_vec(),
+                        ),
+                        Kind::P384 => Zeroizing::new(
+                            p384::SecretKey::from_slice(bytes)
+                                .map_err(invalid)?
+                                .to_pkcs8_der()
+                                .map_err(invalid)?
+                                .as_bytes()
+                                .to_vec(),
+                        ),
+                        Kind::X25519 if bytes.len() == 32 => {
+                            let inner = Zeroizing::new(
+                                OctetStringRef::new(bytes)
+                                    .map_err(invalid)?
+                                    .to_der()
+                                    .map_err(invalid)?,
+                            );
+                            wrap_private(kind, &inner)?
+                        }
+                        _ => return Err(invalid(())),
+                    };
+                    AsymKey::from_private(kind, &der, extractable)?
+                } else {
+                    AsymKey::from_public(kind, bytes)?
+                }
             }
             _ => return Err("ENOTSUP: key format".into()),
         }
@@ -1064,6 +1241,19 @@ pub(super) fn generate(spec: &Value) -> R<Zeroizing<Vec<u8>>> {
         Some("P-256") => Kind::P256,
         Some("P-384") => Kind::P384,
         Some("Ed25519") => Kind::Ed25519,
+        Some("X25519") => {
+            let mut raw = [0u8; 32];
+            SystemRandom::new()
+                .fill(&mut raw)
+                .map_err(|_| "EIO: random")?;
+            let inner = Zeroizing::new(
+                OctetStringRef::new(&raw)
+                    .map_err(invalid)?
+                    .to_der()
+                    .map_err(invalid)?,
+            );
+            return wrap_private(Kind::X25519, &inner);
+        }
         _ => return Err("ENOTSUP: key generation algorithm; RSA import supported".into()),
     };
     let rng = SystemRandom::new();
@@ -1147,9 +1337,10 @@ mod tests {
         );
         let mut wrong = oaep_hash("sha256");
         wrong["label"] = json!(STANDARD.encode(b"context-b"));
-        assert!(key
-            .encrypt_or_decrypt("asym.decrypt", &wrong, &ciphertext)
-            .is_err());
+        assert!(
+            key.encrypt_or_decrypt("asym.decrypt", &wrong, &ciphertext)
+                .is_err()
+        );
         let mut tampered = ciphertext.clone();
         tampered[0] ^= 0x01;
         let err = expect_err(
@@ -1264,21 +1455,64 @@ mod tests {
                 .value,
             false
         );
-        assert!(key
-            .operation(
+        assert!(
+            key.operation(
                 "asym.sign",
                 &json!({"padding":"pss","hash":"sha256","salt":999}),
                 data,
                 &[]
             )
-            .is_err());
-        assert!(key
-            .operation(
+            .is_err()
+        );
+        assert!(
+            key.operation(
                 "asym.sign",
                 &json!({"padding":"pss","hash":"md5","salt":32}),
                 data,
                 &[]
             )
-            .is_err());
+            .is_err()
+        );
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
+            .collect()
+    }
+
+    #[test]
+    fn ecdh_and_x25519_derivation_interoperates_with_node_vectors() {
+        let raw: Vec<u8> = (1..=32).collect();
+        let spec = json!({"algorithm":"NODE","format":"raw","type":"private","extractable":true,"usages":[],"curve":"P-256"});
+        let key = import(&spec, &raw).expect("raw P-256 private key");
+        let peer = unhex(
+            "04143a2728636b2f346ec09aa499a9f0d6ddf78a5a07d4a0b574c77b5c40e340e53f04afeeedd2cfba032d9ea663ee8f347349ffe5e0ebb2dc47aada1c30affb37",
+        );
+        let out = key
+            .operation("asym.derive", &json!({"length":32}), &peer, &[])
+            .expect("P-256 derive")
+            .bytes
+            .expect("secret");
+        assert_eq!(
+            out,
+            unhex("dbec3121790762d2a0631677892d45b9bf8e63775ee6138621309c92f34ff69a")
+        );
+        let jwk = br#"{"kty":"OKP","crv":"X25519","x":"Pe1gnMCXrXjYUqOjft7ZVQTJkZQ9I96LhIRR2KFflWE","d":"yOXzFekKbTVw4Uk5yRJ17k5h6PwMovOkLkO2DozIg1Q"}"#;
+        let spec = json!({"algorithm":"X25519","format":"jwk","type":"private","extractable":true,"usages":["deriveBits"],"curve":"X25519"});
+        let key = import(&spec, jwk).expect("X25519 JWK private key");
+        let peer = URL_SAFE_NO_PAD
+            .decode("ktE54Ri2Ly0ZZ66NayORMmoWc0u8qOBJDCz6fEoWCls")
+            .unwrap();
+        let out = key
+            .operation("asym.derive", &json!({"length":32}), &peer, &[])
+            .expect("X25519 derive")
+            .bytes
+            .expect("secret");
+        assert_eq!(
+            out,
+            unhex("94cfa1048f21fab660cc564a22edee614fb79dbf83fa87d4ed59b706c33f1f56")
+        );
     }
 }

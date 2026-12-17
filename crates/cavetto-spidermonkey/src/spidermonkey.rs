@@ -1253,7 +1253,7 @@ fn crypto_operation(
     }
     let lease = if matches!(
         op,
-        "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt"
+        "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive"
     ) {
         let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
         Some(super::node_crypto::CryptoLease::Asym(table.asym_key(
@@ -1272,7 +1272,7 @@ fn crypto_operation(
         return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
     }
     let derived =
-        if matches!(op, "pbkdf2" | "hkdf") && req["key"].is_u64() && req["usage"] == "deriveKey" {
+        if matches!(op, "pbkdf2" | "hkdf" | "asym.derive") && req["key"].is_u64() && req["usage"] == "deriveKey" {
             req["derive"].clone()
         } else {
             serde_json::Value::Null
