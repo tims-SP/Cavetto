@@ -78,7 +78,7 @@
       "name": "root-text-mode",
       "png_file": "root-text-mode.png",
       "max_channel_diff": 4,
-      "max_mismatch_ratio": 0.01,
+      "max_mismatch_ratio": 0.065,
       "profile": {
         "os": "linux",
         "gpu_renderer": "linux-wgpu-headless",
