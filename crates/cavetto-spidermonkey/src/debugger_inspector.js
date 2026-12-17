@@ -274,9 +274,13 @@
           for (const [file, lines] of desiredBreakpoints.entries()) {
             breakpoints.push({ file, lines: [...lines] });
           }
+          let snapshotFrames = jsonFrames;
+          try {
+            snapshotFrames = captureFrames(topFrame).jsonFrames;
+          } catch (_) {}
           __cavettoDebugReply(true, JSON.stringify({
             reason: pauseSnap.reason,
-            frames: jsonFrames,
+            frames: snapshotFrames,
             breakpoints,
             scripts,
           }));
