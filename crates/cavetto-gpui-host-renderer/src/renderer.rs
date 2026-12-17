@@ -2267,6 +2267,11 @@ mod tests {
                 fill: false,
                 stroke_width: Some(2.0),
                 color: RgbaColor { r: 1.0, g: 0.0, b: 0.0, a: 1.0 },
+                line_cap: None,
+                line_join: None,
+                miter_limit: None,
+                dash: Vec::new(),
+                fill_rule: None,
             },
         ];
         apply_motion_path_to_commands(&mut commands, &segments);
