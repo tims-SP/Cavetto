@@ -1,5 +1,5 @@
 #![cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-use cavetto_spidermonkey::{Bundle, Runtime, NodeConfig};
+use cavetto_spidermonkey::{Bundle, NodeConfig, Runtime};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -20,6 +20,21 @@ fn crypto_and_async_context_real_npm_and_lifetime() -> Result<(), String> {
     run(
         &mut core,
         include_str!("../../../tools/node-compat/dist/r81-cipher.js"),
+        true,
+    )?;
+    run(
+        &mut core,
+        include_str!("../../../tools/node-compat/dist/r82-rsa.js"),
+        true,
+    )?;
+    run(
+        &mut core,
+        include_str!("../../../tools/node-compat/dist/r83-ecdh.js"),
+        true,
+    )?;
+    run(
+        &mut core,
+        include_str!("../../../tools/node-compat/dist/r84-scrypt-hkdf.js"),
         true,
     )?;
     run(

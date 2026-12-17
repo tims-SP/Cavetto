@@ -1,0 +1,60 @@
+{
+  "schema": "cavetto.node-evidence-schema.v1",
+  "envelope": "cavetto.node-evidence.v1",
+  "description": "Unified Node compatibility acceptance evidence. Existing per-stage reports (docs/evidence/node-r*.json) remain the source payloads; this envelope carries the fields required by plan A08 so every stage reports the same minimum facts.",
+  "required_sections": {
+    "version": {
+      "required": ["commit", "tree", "runtime_commit"],
+      "types": "non-empty strings or explicit 'unknown'"
+    },
+    "environment": {
+      "required": ["platform", "arch", "runner", "engine", "build"],
+      "types": "non-empty strings"
+    },
+    "parameters": {
+      "required": ["level", "commands"],
+      "types": "object; commands is a list"
+    },
+    "results": {
+      "required": ["pass", "fail", "skip", "unverified", "suites"],
+      "statuses": ["PASS", "FAIL", "SKIP", "UNVERIFIED"],
+      "rules": [
+        "counts are non-negative integers equal to the tally of suites by status",
+        "at least one suite",
+        "SKIP and UNVERIFIED are never counted as PASS"
+      ]
+    },
+    "independent_reference": {
+      "required": ["kind", "verdict", "details"],
+      "verdicts": ["HEALTHY", "UNHEALTHY", "NOT_RUN"],
+      "rules": ["Node reference verdicts are recorded separately from Cavetto Core verdicts"]
+    },
+    "performance": {
+      "required": ["runs", "median"]
+    },
+    "peak_resources": {
+      "required": []
+    },
+    "copy_accounting": {
+      "required": ["copied_reads", "copied_bytes"],
+      "types": "non-negative integers"
+    },
+    "authorization_revocation": {
+      "required": []
+    },
+    "gc_and_close": {
+      "required": ["after_gc", "after_close"]
+    },
+    "ci": {
+      "required": ["run", "url", "jobs", "artifacts"]
+    }
+  },
+  "verdict_rules": {
+    "official_report": [
+      "every selected case appears exactly once",
+      "every row carries both an independent Node reference verdict and a Cavetto Core verdict",
+      "SKIP, TIMEOUT, BUNDLE_UNSUPPORTED, HARNESS_UNSUPPORTED and FAIL are never counted as PASS",
+      "per-cohort denominators match official-cohorts.json"
+    ]
+  }
+}

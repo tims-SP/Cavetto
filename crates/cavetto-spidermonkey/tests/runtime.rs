@@ -437,9 +437,29 @@ fn sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness() -> Result
     assert_eq!(find_var("total").unwrap()["value"], 17);
     assert_eq!(find_var("delta").unwrap()["value"], 7);
 
+    // Full paused VM snapshot through the real DevTools path.
+    let snapshot = ctrl_a.snapshot(Duration::from_secs(5))?;
+    assert_eq!(snapshot["reason"], "breakpoint");
+    assert_eq!(snapshot["frames"][0]["functionName"], "compute");
+    assert_eq!(snapshot["frames"][0]["location"]["lineNumber"], 5);
+    assert!(snapshot["breakpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|bp| bp["file"] == "sm5:target-a" && bp["lines"].as_array().unwrap().contains(&json!(5))));
+
+    // Write a paused frame variable through the real Debugger.Environment path.
+    let written = ctrl_a.set_variable_in_frame(0, "total", &json!(50), Duration::from_secs(5))?;
+    assert_eq!(written["name"], "total");
+    assert_eq!(written["value"]["value"], 50);
+    let missing = ctrl_a
+        .set_variable_in_frame(0, "no_such_binding", &json!(1), Duration::from_secs(5))
+        .expect_err("missing binding must fail explicitly");
+    assert!(missing.contains("not found"), "{missing}");
+
     // Evaluate real expression inside paused frame (reading closed-over + local vars).
     let eval_res = ctrl_a.eval_in_frame(0, "total + factor", Duration::from_secs(5))?;
-    assert_eq!(eval_res["result"]["value"], 22);
+    assert_eq!(eval_res["result"]["value"], 55);
 
     // Sibling app B must remain completely responsive while Target A is paused at breakpoint!
     let sibling_reply = rt_b.message(target_b, &json!("time"))?;
@@ -449,18 +469,18 @@ fn sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness() -> Result
     let sec_err = ctrl_a.eval_in_frame(0, "globalThis.__cavettoDebugEvalWithPermit", Duration::from_secs(5))?;
     assert_eq!(sec_err["result"]["type"], "undefined");
 
-    // Step over to line 6 (`return scaled + delta;`), verify `scaled` binding now holds 85.
+    // Step over to line 6 (`return scaled + delta;`), verify `scaled` reflects the written variable.
     ctrl_a.step_or_continue("step_over", Duration::from_secs(5))?;
     let stepped = ctrl_a.active_frames().expect("must remain paused after step_over");
     assert_eq!(stepped[0]["location"]["lineNumber"], 6);
     let scaled_eval = ctrl_a.eval_in_frame(0, "scaled", Duration::from_secs(5))?;
-    assert_eq!(scaled_eval["result"]["value"], 85);
+    assert_eq!(scaled_eval["result"]["value"], 250);
 
     // Resume execution and verify Target A completed its DOM mutation cleanly.
     ctrl_a.step_or_continue("continue", Duration::from_secs(5))?;
     let (_, dispatch_handle) = guard.0.take().unwrap();
     let (mut rt_a, target_a) = dispatch_handle.join().unwrap()?;
-    assert_eq!(rt_a.scene(target_a)?.text_content(1), "res=92;calls=1");
+    assert_eq!(rt_a.scene(target_a)?.text_content(1), "res=257;calls=1");
 
     rt_a.close(target_a)?;
     rt_b.close(target_b)?;

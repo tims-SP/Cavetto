@@ -773,6 +773,14 @@ impl HostDriver for WebProxyHostDriver {
         Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose scope debugger".into())
     }
 
+    fn debugger_snapshot(&self) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose scope debugger".into())
+    }
+
+    fn debugger_set_variable_in_frame(&self, _frame_index: u32, _name: &str, _value: &Value) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: browser SpiderMonkey WASI worker does not expose scope debugger".into())
+    }
+
     #[cfg(feature = "spidermonkey")]
     fn open_replay_target(
         &self,

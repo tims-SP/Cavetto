@@ -85,7 +85,9 @@ impl Worker {
                 let _ = tx.send(compile_stencil_isolated(engine, &name, &source));
             })
             .map_err(|e| e.to_string())?;
-        let res = rx.recv().map_err(|_| "stencil compiler thread exited".to_string())?;
+        let res = rx
+            .recv()
+            .map_err(|_| "stencil compiler thread exited".to_string())?;
         let _ = thread.join();
         res
     }
@@ -255,6 +257,10 @@ impl Interrupt {
 
     pub(super) fn poke(&self) {
         if let Some(target) = self.target.lock().unwrap().as_ref() {
+            // SAFETY: `InterruptTarget` is installed only while its owning
+            // `Context` is alive and removed under the same mutex before context
+            // destruction; SpiderMonkey allows requesting an interrupt from any
+            // thread while that context exists.
             unsafe { js::JS_RequestInterruptCallback(target.0.as_ptr()) };
         }
     }

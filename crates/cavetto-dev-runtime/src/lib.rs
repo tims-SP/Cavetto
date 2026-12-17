@@ -2888,6 +2888,72 @@ impl DevRuntimeCore {
             }
 
             // ── L4 Paused-Frame Variable Write / Eval ─────────────
+            "debug.snapshot" => {
+                self.sync_host_debugger_pause();
+                let res = self.host.debugger_snapshot().map_err(|e| ("DEBUG_ERROR", e, false))?;
+                Ok(("captured paused VM snapshot".into(), json!({ "snapshot": res }), vec![]))
+            }
+            "debug.set_variable" => {
+                let s = {
+                    let g = self.session.lock();
+                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    g.clone()
+                };
+                let pause_id = p.get("pauseId").or_else(|| p.get("pause_id")).and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
+                let frame_index = p.get("frameIndex").or_else(|| p.get("frame_index")).and_then(Value::as_u64).unwrap_or(0) as u32;
+                let name = p.get("name").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing name".into(), false))?;
+                if name.is_empty() || name.len() > 512 {
+                    return Err(("INVALID_ARGUMENT", "name must be 1..=512 bytes".into(), false));
+                }
+                let value = p.get("value").ok_or(("INVALID_ARGUMENT", "missing value".into(), false))?;
+                if let Some(exp_rev) = p.get("expectedCodeRevision").and_then(Value::as_str) {
+                    let active_rev = self.update_manager.active_code_revision();
+                    if exp_rev != active_rev {
+                        return Err((
+                            "REVISION_MISMATCH",
+                            format!("expectedCodeRevision '{exp_rev}' != active '{active_rev}'"),
+                            false,
+                        ));
+                    }
+                }
+                let snap = self.debugger.validate_active_pause(pause_id, &s.generation_id)
+                    .map_err(|e| ("STALE_PAUSE", e, false))?;
+                if (frame_index as usize) >= snap.frames.len() {
+                    return Err(("INVALID_ARGUMENT", format!("frameIndex {frame_index} out of bounds"), false));
+                }
+                let ctx = s.execution_context(Some(op_id.to_string()));
+                let res = self.host.debugger_set_variable_in_frame(frame_index, name, value)
+                    .map_err(|e| ("DEBUG_SET_VARIABLE_UNSUPPORTED", e, false))?;
+                let updated_frames = res.get("snapshot").and_then(|sn| sn.get("frames")).and_then(Value::as_array).cloned();
+                self.debugger.update_pause_frames_after_eval(&ctx, pause_id, frame_index, updated_frames);
+                let iv = self.intervention.record_scoped_intervention(
+                    &ctx,
+                    InterventionKind::DebuggerEdit,
+                    "debugger_edit",
+                    InterventionScope::Operation,
+                    pause_id,
+                    Some(&format!("frame:{frame_index}")),
+                    OriginActor::Agent,
+                    OriginChannel::Cli,
+                    p.get("reason").and_then(Value::as_str).unwrap_or("L4 paused-frame debugger variable write"),
+                    None,
+                    None,
+                    Some(json!({ "frameIndex": frame_index, "name": name })),
+                    Some(res.clone()),
+                    Some(&self.update_manager.active_code_revision()),
+                    p.get("testRunId").and_then(Value::as_str),
+                    p.get("stepId").and_then(Value::as_str),
+                    None,
+                ).map_err(|e| ("STORE_ERROR", e, true))?;
+                Ok((
+                    format!("updated variable '{name}' in frame {frame_index}"),
+                    json!({ "set": res, "snapshotInvalidated": true, "intervention": iv }),
+                    vec![],
+                ))
+            }
             "debug.eval_frame" => {
                 let s = {
                     let g = self.session.lock();
@@ -5570,6 +5636,33 @@ mod tests {
                 }
             }))
         }
+        fn debugger_snapshot(&self) -> Result<Value, String> {
+            if !self.supports_debug {
+                return Err("scope-debug disabled on DummyHost".into());
+            }
+            Ok(json!({
+                "reason": "interrupt",
+                "frames": [{ "frameIndex": 0, "functionName": "saveHandler", "locals": { "x": 42 } }],
+                "breakpoints": [{ "file": "app.js", "line": 1 }]
+            }))
+        }
+        fn debugger_set_variable_in_frame(
+            &self, frame_index: u32, name: &str, value: &Value,
+        ) -> Result<Value, String> {
+            if !self.supports_debug {
+                return Err("scope-debug disabled on DummyHost".into());
+            }
+            if name == "locked" {
+                return Err("Assignment to constant variable".into());
+            }
+            Ok(json!({
+                "ok": true,
+                "value": value,
+                "snapshot": {
+                    "frames": [{ "frameIndex": frame_index, "functionName": "saveHandler", "locals": { "x": value } }]
+                }
+            }))
+        }
         fn motion_snapshot(&self) -> Result<Value, String> {
             let m = self.motion.lock();
             Ok(json!({ "snapshot": m.snapshot(), "presentation": m.presentation_snapshot() }))
@@ -6326,6 +6419,30 @@ mod tests {
         assert_eq!(l4_ok["ok"], true);
         assert_eq!(l4_ok["data"]["snapshotInvalidated"], true);
 
+        // Full VM snapshot and paused-frame variable write through the DevHost bridge.
+        let snap = rt.handle_request(RuntimeRequest {
+            request_id: "l4-snap".into(), principal_id: "upd-agent".into(), lease_epoch: Some(epoch),
+            method: "debug.snapshot".into(), params: json!({}),
+        });
+        assert_eq!(snap["ok"], true);
+        assert_eq!(snap["data"]["snapshot"]["reason"], "interrupt");
+        assert_eq!(snap["data"]["snapshot"]["frames"][0]["locals"]["x"], 42);
+        let set_ok = rt.handle_request(RuntimeRequest {
+            request_id: "l4-set-ok".into(), principal_id: "upd-agent".into(), lease_epoch: Some(epoch),
+            method: "debug.set_variable".into(),
+            params: json!({ "pauseId": pause_id, "frameIndex": 0, "name": "x", "value": 77 }),
+        });
+        assert_eq!(set_ok["ok"], true);
+        assert_eq!(set_ok["data"]["snapshotInvalidated"], true);
+        assert_eq!(set_ok["data"]["intervention"]["kind"], "debugger_edit");
+        let set_bad = rt.handle_request(RuntimeRequest {
+            request_id: "l4-set-bad".into(), principal_id: "upd-agent".into(), lease_epoch: Some(epoch),
+            method: "debug.set_variable".into(),
+            params: json!({ "pauseId": pause_id, "frameIndex": 0, "name": "locked", "value": 1 }),
+        });
+        assert_eq!(set_bad["ok"], false);
+        assert_eq!(set_bad["error"]["code"], "DEBUG_SET_VARIABLE_UNSUPPORTED");
+
         // HMR while paused MUST NOT mutate half-paused module graph; escalates to Full Reload (gen-2 -> gen-3)
         let hmr_paused = rt.handle_request(RuntimeRequest {
             request_id: "u-hmr-paused".into(),
@@ -6692,6 +6809,8 @@ mod tests {
                 (&active["sourceReload"], "source_reload"),
                 (&active["l0_l4_tiers"]["L2_eval_hooks_fakes"], "dev_eval"),
                 (&active["l0_l4_tiers"]["L4_paused_frame_eval"], "debugger_eval_in_frame"),
+                (&active["l0_l4_tiers"]["L4_paused_frame_eval"], "debugger_snapshot"),
+                (&active["l0_l4_tiers"]["L4_paused_frame_eval"], "debugger_set_variable_in_frame"),
             ] {
                 let entry = inventory["capabilities"].as_array().unwrap().iter()
                     .find(|entry| entry["capability"] == capability).unwrap();
@@ -6735,6 +6854,18 @@ mod tests {
             request_id: "min-ov".into(), principal_id: "min-agent".into(), lease_epoch: Some(min_ep),
             method: "mock.install".into(), params: json!({ "override_id": "ov1", "port_id": "net" }),
         })["ok"], false);
+        // Minimal and WASI-worker hosts must declare an explicit capability boundary.
+        for web in [false, true] {
+            let host = MinimalNoopHost { web };
+            for err in [
+                host.debugger_snapshot().unwrap_err(),
+                host.debugger_set_variable_in_frame(0, "x", &json!(1)).unwrap_err(),
+                host.debugger_eval_in_frame(0, "x").unwrap_err(),
+                host.set_breakpoint("app.js", 1).unwrap_err(),
+            ] {
+                assert!(err.contains("UNSUPPORTED_CAPABILITY"), "{err}");
+            }
+        }
 
         // Full runtime for R1.1, R1.2, DT0.7, R1.3, R1.4
         let (_dir, rt) = make_runtime(true);

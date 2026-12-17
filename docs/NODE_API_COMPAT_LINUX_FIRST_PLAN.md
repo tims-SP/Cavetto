@@ -2,7 +2,7 @@
 
 > **Status:** 现行 Linux 优先实施与六端对齐计划；实际覆盖以源码与产品目录为准。
 
-> 状态：A04 工作流分流与架构收敛已在 [PR #52](https://github.com/tims-SP/Cavetto/pull/52) 中落地（合入主分支后作为 R8.1 收敛基线，后续按 R8.2–R13 拆分为独立功能 PR 推进）；A01/A02 全量内置模块清单与台账见 [NODE_API_LEDGER.md](NODE_API_LEDGER.md)（由 `tools/node-compat/generate-api-ledger.cjs` 从 Node.js v24.24.0 生成）；现行架构和实际实现仍以源码、[Architecture Map](ARCHITECTURE_MAP.zh-CN.md) 与 [Node compatibility README](../tools/node-compat/README.md) 为准。
+> 状态：A01/A02 台账见 [NODE_API_LEDGER.md](NODE_API_LEDGER.md)（`tools/node-compat/generate-api-ledger.cjs`，Node.js v24.24.0）；A03/A06/A08 已落地：固定样本与分母见 `tools/node-compat/official-cohorts.json`（保留原 128 个 + 预先固定 R8.2 的 14 个样本，共 142），阶段入口为 `tools/node-compat/run-stage-a.py`（module / regression / acceptance），统一证据格式与校验见 `tools/node-compat/evidence-schema.json`、`tools/node-compat/validate-evidence.py` 和 `docs/evidence/node-stage-a-local.json`；A04 工作流分流与架构收敛已在 [PR #52](https://github.com/tims-SP/Cavetto/pull/52) 中落地。后续按 R8.2–R13 拆分为独立功能 PR 推进；现行架构和实际实现仍以源码、[Architecture Map](ARCHITECTURE_MAP.zh-CN.md) 与 [Node compatibility README](../tools/node-compat/README.md) 为准。
 
 ## 1. 决策、范围与起点
 
@@ -41,6 +41,8 @@
 | A08 | 统一证据格式：版本/提交、基准环境、运行参数、实际通过/失败/跳过/未验证、独立参考、性能统计、峰值资源、复制次数/字节、授权与撤销、GC/关闭后计量、CI run/job/artifact 链接；复用既有报告结构而非平行系统。 |
 
 **A 阶段验收：** 可复现 R8.1 Linux 基线；证明普通开发触发只跑 Linux，六端入口仍独立保留；失败可定位；API 台账足以规划并查漏。此后才启动 R8.2。本文档写入时不修改工作流、不执行 A。
+
+**阶段 A 执行进展：** A03/A06/A08 已交付并通过本地静态验证（`python3 tools/node-compat/run-stage-a.py --level module` 与 `tools/tests/test_node_stage_a.py`）；本地证据见 [evidence/node-stage-a-local.json](evidence/node-stage-a-local.json)（Node v22 本机上的 API 台账检查与官方报告校验如实记为 UNVERIFIED/SKIP，待 Linux CI 使用 Node v24.24.0 运行后补齐）。
 
 ## 4. 阶段 B：Linux 功能建设
 

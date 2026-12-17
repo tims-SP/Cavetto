@@ -202,6 +202,8 @@ pub struct UiHostState {
     pub superseded_timings: u64,
     pub stale_dispatches: u64,
     pub failed_dispatches: u64,
+    pub failed_publishes: u64,
+    pub last_publish_error: Option<String>,
     pub failed_timer_polls: u64,
     pub js_dispatch_seq: u64,
     pub host_input_seq: u64,

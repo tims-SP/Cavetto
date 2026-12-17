@@ -57,6 +57,9 @@ impl RawTranscodeBuffer {
         if self.length == 0 || self.capacity == 0 || (self.begin as usize) <= 1 {
             &[]
         } else {
+            // SAFETY: `RawTranscodeBuffer` owns `capacity` initialized bytes at
+            // `begin` (the sentinel values are filtered above) and is not mutated
+            // through `&self`, so the slice stays within the allocation for `&self`.
             unsafe { std::slice::from_raw_parts(self.begin, self.length) }
         }
     }
@@ -65,6 +68,9 @@ impl RawTranscodeBuffer {
 impl Drop for RawTranscodeBuffer {
     fn drop(&mut self) {
         if self.capacity > 0 && (self.begin as usize) > 1 {
+            // SAFETY: `RawTranscodeBuffer` mirrors mozilla::Vector, whose
+            // non-empty capacity is allocated with the process C allocator this
+            // buffer is paired with; `free` is called once from `Drop`.
             unsafe { free(self.begin.cast()) };
         }
     }
@@ -124,6 +130,9 @@ pub(super) fn compile_to_stencil_bytes(
     let raw_stencil = {
         let mut slot =
             std::mem::MaybeUninit::<mozjs::jsapi::already_AddRefed<RawStencil>>::uninit();
+        // SAFETY: `slot` is a writable, properly aligned out-parameter; `cx`,
+        // `opts.ptr` and `src_text` are live for the duration of the call, and
+        // mozjs initializes the slot on every return path before `assume_init`.
         unsafe {
             CompileGlobalScriptToStencilMsvc(
                 slot.as_mut_ptr(),
@@ -135,13 +144,20 @@ pub(super) fn compile_to_stencil_bytes(
         }
     };
     #[cfg(not(target_env = "msvc"))]
+    // SAFETY: `cx`, `opts.ptr` and `src_text` are live references owned by this
+    // frame, and the API returns a refcounted stencil pointer or null.
     let raw_stencil =
         unsafe { api::CompileGlobalScriptToStencil(cx, opts.ptr, &raw mut src_text) };
+    // SAFETY: `raw_stencil` is an owning `already_AddRefed<Stencil>` returned by
+    // the compile call or null; `Stencil::from_raw` takes ownership exactly once.
     let stencil = unsafe { Stencil::from_raw(raw_stencil) };
     if stencil.is_null() {
         return Err(error_fn(cx));
     }
     let mut buffer = RawTranscodeBuffer::new();
+    // SAFETY: `stencil` is non-null and live, `cx` is the context that compiled
+    // it, and `buffer` has the `#[repr(C)]` layout expected by `EncodeStencil`
+    // and remains owned by this frame until `Drop`.
     let status = unsafe { EncodeStencil(cx.raw_cx(), *stencil, &raw mut buffer) };
     if status != TranscodeResult::Ok {
         if status == TranscodeResult::Throw {
@@ -172,10 +188,14 @@ pub(super) fn instantiate_and_execute_stencil(
     // Guarantee JS::IsTranscodingBytecodeAligned (4-byte alignment) regardless of caller buffer.
     let word_count = bytes.len().div_ceil(4);
     let mut aligned = vec![0u32; word_count];
+    // SAFETY: `aligned` has `word_count * 4 >= bytes.len()` initialized bytes,
+    // is writable and does not overlap the immutable slice `bytes`.
     unsafe {
         ptr::copy_nonoverlapping(bytes.as_ptr(), aligned.as_mut_ptr().cast::<u8>(), bytes.len());
     }
     let start_ptr = aligned.as_mut_ptr().cast::<u8>();
+    // SAFETY: `bytes.len()` is at most `aligned.len() * 4`, so the resulting
+    // pointer is within or one-past the `aligned` allocation.
     let end_ptr = unsafe { start_ptr.add(bytes.len()) };
     let range = TranscodeRange {
         mStart: mozjs::jsapi::mozilla::RangedPtr {
@@ -188,11 +208,17 @@ pub(super) fn instantiate_and_execute_stencil(
         },
         _phantom_0: std::marker::PhantomData,
     };
+    // SAFETY: `ReadOnlyDecodeOptions` is a C POD options struct with no
+    // references; the all-zero value is valid before the required fields below
+    // are overwritten explicitly.
     let mut decode_opts: ReadOnlyDecodeOptions = unsafe { std::mem::zeroed() };
     decode_opts.borrowBuffer = false;
     decode_opts.usePinnedBytecode = false;
 
     let mut raw_stencil: *mut RawStencil = ptr::null_mut();
+    // SAFETY: `cx` is live, `range` points into the 4-byte-aligned `aligned`
+    // buffer kept alive for the whole call, and `raw_stencil` is a writable
+    // out-pointer. `borrowBuffer = false` prevents retaining that buffer.
     let status = unsafe { api::DecodeStencil(cx, &raw const decode_opts, &raw const range, &raw mut raw_stencil) };
     if status != TranscodeResult::Ok || raw_stencil.is_null() {
         if status == TranscodeResult::Throw {
@@ -200,6 +226,8 @@ pub(super) fn instantiate_and_execute_stencil(
         }
         return Err(transcode_error("decode stencil failed", status));
     }
+    // SAFETY: DecodeStencil succeeded and returned a non-null owning stencil;
+    // `Stencil::from_raw` assumes ownership of that single refcounted pointer.
     let stencil = unsafe {
         Stencil::from_raw(mozjs::jsapi::already_AddRefed {
             mRawPtr: raw_stencil,
@@ -209,6 +237,8 @@ pub(super) fn instantiate_and_execute_stencil(
 
     let c_name = CString::new(name).map_err(|e| e.to_string())?;
     let opts = CompileOptionsWrapper::new(cx, c_name, 1);
+    // SAFETY: `opts` is a live RAII wrapper owning `opts.ptr` for this scope;
+    // the shared reference is only read during the calls below.
     let raw_opts = unsafe { &*opts.ptr };
     let inst_opts = InstantiateOptions {
         skipFilenameValidation: raw_opts._base.skipFilenameValidation_,
@@ -220,12 +250,18 @@ pub(super) fn instantiate_and_execute_stencil(
 
     let mut realm = AutoRealm::new_from_handle(cx, global);
     let (_, realm_cx) = realm.global_and_reborrow();
-    rooted!(&in(realm_cx) let script = unsafe {
-        api::InstantiateGlobalStencil(realm_cx, &raw const inst_opts, *stencil, ptr::null_mut())
-    });
+    rooted!(&in(realm_cx) let script =
+        // SAFETY: `realm_cx` is entered into `global`'s realm, `stencil` is a
+        // live decoded stencil, and the API returns an owning script handle
+        // that is immediately rooted by the surrounding macro.
+        unsafe {
+            api::InstantiateGlobalStencil(realm_cx, &raw const inst_opts, *stencil, ptr::null_mut())
+        });
     if script.get().is_null() {
         return Err(error_fn(realm_cx));
     }
+    // SAFETY: `realm_cx` is live, `script` is a non-null rooted handle in that
+    // realm, and `out` is a valid handle supplied by the caller for the result.
     let ok = unsafe { mozjs::jsapi::JS_ExecuteScript(realm_cx.raw_cx(), script.handle().into(), out.into()) };
     if !ok {
         return Err(error_fn(realm_cx));
