@@ -13,13 +13,13 @@ FTR-INP-001/002 retain the Hermes implementation and its verification scope. Spi
 ## 2. Explicit Non-Goals
 
 - Does **not** treat direct JS `dispatchEvent` calls (`shared/scene.js`, `click.js`) as proof of GPUI host input or hit testing.
-- Does **not** allow Rust to re-enter Hermes while `eval_hbc` is actively executing on the foreground thread.
+- Does **not** allow Rust to re-enter the JS runtime while a JS evaluation frame is actively executing on the foreground thread.
 - Does **not** allow mutating Scene control values directly as a substitute for framework state updates.
 
 ## 3. Capabilities
 
-### Host-to-Hermes Event Bridge
-- `FTR-INP-001`: Reverse GPUI host event normalization, actual in-process Host input (ID-to-point and explicit point), separate framework invocation, typed pointer/keyboard/text/gesture routing and delivery to Hermes (`P2`, `DT2`, `DT6`).
+### Host-to-Framework Event Bridge
+- `FTR-INP-001`: Reverse GPUI host event normalization, actual in-process Host input (ID-to-point and explicit point), separate framework invocation, typed pointer/keyboard/text/gesture routing and delivery to the JS runtime (`P2`, `DT2`, `DT6`).
 - `FTR-INP-002`: Thread-affine Hermes owner-thread command queue preventing runtime re-entry.
 
 ### Listener & Commit Synchronization

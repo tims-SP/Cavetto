@@ -50,8 +50,8 @@ Real Host input normalization and reverse Host-to-JS-runtime event bridge (GPUI 
 
 | Feature ID | Title | Capability | Decision | Development | Verification | Spec | Depends On | Implemented By |
 |---|---|---|---|---|---|---|---|---|
-| `FTR-INP-001` | Bidirectional Hermes Event Bridge | Host-to-Hermes Event Bridge | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-002`, `FTR-INP-003` | `CMP-EVENT-BRIDGE` |
-| `FTR-INP-002` | Hermes Owner-Thread Command Queue | Host-to-Hermes Event Bridge | `deprecated` | `not_started` | `not_verified` | — | `FTR-FRM-001` | — |
+| `FTR-INP-001` | Bidirectional GPUI Event Bridge | Host-to-Framework Event Bridge | `accepted` | `implemented` | `verified` | — | `FTR-SCN-002`, `FTR-SCN-003`, `FTR-INP-002`, `FTR-INP-003` | `CMP-EVENT-BRIDGE` |
+| `FTR-INP-002` | Hermes Owner-Thread Command Queue | Host-to-Framework Event Bridge | `deprecated` | `not_started` | `not_verified` | — | `FTR-FRM-001` | — |
 | `FTR-INP-003` | Event Listener Lifecycle | Listener & Commit Synchronization | `accepted` | `implemented` | `verified` | — | `FTR-SCN-001` | `CMP-EVENT-BRIDGE`, `CMP-UI-MUTATION`, `CMP-SHARED-SCENE` |
 | `FTR-INP-004` | Framework Flush & Commit Barrier | Listener & Commit Synchronization | `accepted` | `implemented` | `verified` | — | `FTR-INP-001` | `CMP-EVENT-BRIDGE`, `CMP-AGENT-RUNTIME` |
 
@@ -65,7 +65,7 @@ Shared live Development Runtime, authorized JavaScript execution and dynamic int
 | `FTR-DEV-002` | Bounded Object Inspector | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001` | `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-003` | Solid 2.0 Framework Inspection Adapter | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002`, `FTR-FRM-004` | `CMP-AGENT-RUNTIME`, `CMP-SOLID-ADAPTER` |
 | `FTR-DEV-004` | Application Debug Providers & Watch/Diff | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-002` | `CMP-AGENT-RUNTIME` |
-| `FTR-DEV-005` | Hermes Scope Debugger | Execution Scope Debugging | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-CAVETTO-SPIDERMONKEY`, `CMP-AGENT-RUNTIME` |
+| `FTR-DEV-005` | Execution Scope Debugger | Execution Scope Debugging | `accepted` | `implemented` | `verified` | — | `FTR-FRM-001`, `FTR-DEV-001` | `CMP-CAVETTO-SPIDERMONKEY`, `CMP-AGENT-RUNTIME` |
 | `FTR-DEV-006` | Motion Graph Inspection & MotionSpec Evaluator (M3/M5) | State & Object Inspection | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-SCN-005`, `FTR-OBS-006` | `CMP-AGENT-RUNTIME`, `CMP-MOTION-ENGINE` |
 | `FTR-DEV-007` | Deterministic Recording & Time-Travel Replay | Deterministic Recording & Time Travel | `accepted` | `implemented` | `verified` | — | `FTR-DEV-001`, `FTR-FRM-001`, `FTR-OBS-003`, `FTR-OBS-005`, `FTR-TST-002` | `CMP-AGENT-RUNTIME`, `CMP-EVIDENCE-STORE` |
 | `FTR-DEV-008` | First-Party Redux Toolkit State Adapter | First-Party Application State Adapter | `accepted` | `implemented` | `verified` | — | `FTR-DEV-004`, `FTR-OBS-001`, `FTR-OBS-003`, `FTR-OBS-005` | `CMP-REDUX-DEVTOOLS-ADAPTER`, `CMP-AGENT-RUNTIME` |
@@ -221,7 +221,7 @@ Logical Applications hosted by one Cavetto Runtime Program: package dependencies
 | `CTR-EVIDENCE-OBS-0.1` | Evidence Observation Schema 0.1 | `schema` | `accepted` | `0.1` | `DOM-OBS` | — | `schemas/evidence/0.1/observation.schema.json` |
 | `CTR-EVIDENCE-STORE` | Persistent Evidence Store Design | `spec` | `accepted` | `0.2` | `DOM-OBS` | `CTR-RUNTIME-EVENT-CATALOG` | `docs/PERSISTENT_EVIDENCE_STORE_DESIGN.md` |
 | `CTR-REMOTE-DEBUG` | Remote Debugging Design | `spec` | `accepted` | `0.1` | `DOM-DEV` | `CTR-DEV-RUNTIME-DESIGN`, `CTR-RUNTIME-EVAL` | `docs/REMOTE_DEBUGGING_DESIGN.md` |
-| `CTR-MATRIX-SPEC-V1` | Six-Platform Matrix & Hermes Spec v1 | `protocol` | `active` | `1` | `DOM-PLT` | — | `tools/matrix_spec.json` |
+| `CTR-MATRIX-SPEC-V1` | Six-Platform Target Matrix & Engine Pin Spec v1 | `protocol` | `active` | `1` | `DOM-PLT` | — | `tools/matrix_spec.json` |
 | `CTR-BROWSER-BENCH-V1` | Browser Differential & Extreme Benchmark Schema v1 | `schema` | `active` | `1` | `DOM-PLT` | — | `schemas/bench/cavetto-browser-benchmark-v1.schema.json` |
 | `CTR-DOCS-CATALOG-0.1` | Feature Catalog Schema 0.1 | `schema` | `active` | `0.1` | `DOM-IFC` | — | `schemas/docs/0.1/catalog.schema.json` |
 | `CTR-UIK-ARCH-0.1` | Cavetto UI Kit Architecture | `spec` | `accepted` | `0.1` | `DOM-UIK` | `CTR-HOST-CONTRACT-0.1` | `docs/ui-kit/README.md` |
