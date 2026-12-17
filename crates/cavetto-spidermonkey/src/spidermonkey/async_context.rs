@@ -92,6 +92,14 @@ impl AsyncContext {
             dispatcher: Box::new(dispatcher),
         }
     }
+    /// Installs this queue and its host callbacks on `cx`.
+    ///
+    /// # Safety
+    ///
+    /// `cx` must be the single-threaded SpiderMonkey context that owns
+    /// `self`, `state` must remain at a stable address for the full lifetime
+    /// of that context and every callback registered here, and this method
+    /// must be called at most once per context before any job is queued.
     pub unsafe fn install(&self, cx: &mut JSContext, state: &State) -> bool {
         let q = glue::CreateJobQueue(&glue::JobQueueTraps {
             getHostDefinedData: Some(host_data),
@@ -126,6 +134,14 @@ impl AsyncContext {
         }
         installed
     }
+    /// Removes this queue and its host callbacks from `cx` and releases queued
+    /// dispatchables.
+    ///
+    /// # Safety
+    ///
+    /// `cx` and `state` must be the same live context/state pair passed to
+    /// [`Self::install`], and the caller must have exclusive access to `cx` so
+    /// no job callback can run while the queue is being torn down.
     pub unsafe fn close(&self, cx: &mut JSContext, state: &State) {
         if self.queue.get().is_null() {
             return;
@@ -160,8 +176,12 @@ impl AsyncContext {
         glue::DeleteJobQueue(self.queue.replace(ptr::null_mut()));
     }
     fn record(&self, cx: *mut RawJSContext) -> Result<(), String> {
+        // SAFETY: `cx` is the live context passed in by the job-queue callback
+        // owner, and this JSAPI call only reads its microtask bookkeeping.
         let n = unsafe { js::GetRegularMicroTaskCount(cx) };
-        if n < self.count.get() || unsafe { js::HasDebuggerMicroTasks(cx) } {
+        // SAFETY: Same live context as above; the query does not retain `cx`.
+        let has_debugger_jobs = unsafe { js::HasDebuggerMicroTasks(cx) };
+        if n < self.count.get() || has_debugger_jobs {
             return Err("unsupported async job queue mutation".into());
         }
         let delta = n - self.count.replace(n);
@@ -204,12 +224,22 @@ impl AsyncContext {
         ready
     }
 }
+// SAFETY: The context private slot is initialized with the owning `State` before
+// any callback is registered and stays valid for the context lifetime; only the
+// context's owner thread invokes this helper.
 unsafe fn state(cx: *mut RawJSContext) -> &'static State {
     &*js::JS_GetContextPrivate(cx).cast::<State>()
 }
+// SAFETY: `cx` must carry the `State` initialized by `Context`; `async_context`
+// is installed before any job callback can call this and is cleared only after
+// callbacks are unregistered during context teardown.
 unsafe fn ctx(cx: *mut RawJSContext) -> &'static AsyncContext {
     state(cx).async_context.as_ref().unwrap()
 }
+// SAFETY: Registered as the extra GC roots tracer with `data` pointing at the
+// live `State`; SpiderMonkey calls it on the context thread during GC while all
+// rooted heap pointers remain valid and all borrowed RefCells are drained
+// without re-entering JS.
 unsafe extern "C" fn trace(trc: *mut JSTracer, data: *mut c_void) {
     let a = (&*data.cast::<State>()).async_context.as_ref().unwrap();
     a.current.borrow().trace(trc);
@@ -222,6 +252,9 @@ unsafe extern "C" fn trace(trc: *mut JSTracer, data: *mut c_void) {
         global.trace(trc)
     }
 }
+// SAFETY: Registered with `data` pointing at the live `State`; the callback only
+// roots the finalized function/global in the cleanup queue and never re-enters
+// JSAPI or application code.
 unsafe extern "C" fn schedule_cleanup(
     fun: *mut JSFunction,
     global: *mut JSObject,
@@ -233,6 +266,9 @@ unsafe extern "C" fn schedule_cleanup(
         .borrow_mut()
         .push_back((Heap::boxed(fun), root(global)));
 }
+// SAFETY: SpiderMonkey invokes this job-queue trap on the context owner thread
+// with a live `cx` whose private slot holds `State`; `global` is a valid out
+// handle for the current global and `data` receives the rooted current scope.
 unsafe extern "C" fn host_data(
     cx: *mut RawJSContext,
     global: js::MutableHandleObject,
@@ -243,15 +279,23 @@ unsafe extern "C" fn host_data(
     data.set(a.current.borrow().get());
     true
 }
+// SAFETY: Invoked by SpiderMonkey on the context owner thread with a live `cx`
+// and a writable `global` out-handle; only reads the current global.
 unsafe extern "C" fn host_global(cx: *mut RawJSContext, global: js::MutableHandleObject) -> bool {
     global.set(js::CurrentGlobalOrNull(cx));
     true
 }
 // The generated mozjs binding models the C++ rvalue reference as an opaque
 // pointer. Forward it unchanged to its own compiled C++ ownership adapter.
+// SAFETY: SpiderMonkey calls this callback with the `data` pointer registered in
+// `install` (a live `Dispatcher`) and passes ownership of the C++ dispatchable
+// opaque pointer `p`, which is forwarded unchanged to the compiled adapter.
 unsafe extern "C" fn dispatch(data: *mut c_void, p: *mut u8) -> bool {
     dispatch_delayed(data, p, 0)
 }
+// SAFETY: Same registration and ownership contract as `dispatch`; `delay` is
+// interpreted as milliseconds, and every accepted dispatchable is stored in the
+// queue until it is run or shut down by `close`.
 unsafe extern "C" fn dispatch_delayed(data: *mut c_void, p: *mut u8, delay: u32) -> bool {
     let d = &*data.cast::<Dispatcher>();
     let mut q = d.queue.lock().unwrap();
@@ -259,6 +303,9 @@ unsafe extern "C" fn dispatch_delayed(data: *mut c_void, p: *mut u8, delay: u32)
         return false;
     }
     let mut slot: usize = 0;
+    // SAFETY: `accept` is called synchronously by `DispatchToEventLoop` with
+    // `closure` pointing at the live local `slot`; writing the opaque pointer
+    // into that `usize` is the glue's expected ownership transfer.
     unsafe extern "C" fn accept(data: *mut c_void, p: *mut glue::DispatchablePointer) -> bool {
         *data.cast::<usize>() = p as usize;
         true
@@ -292,6 +339,9 @@ unsafe extern "C" fn dispatch_delayed(data: *mut c_void, p: *mut u8, delay: u32)
     }
     true
 }
+// SAFETY: Registered as the `swap` JS function on a context carrying `State`;
+// SpiderMonkey supplies a live `cx`/`vp` pair, and this callback only mutates
+// the rooted async snapshot on the context owner thread.
 pub(super) unsafe extern "C" fn swap(cx: *mut RawJSContext, argc: u32, vp: *mut js::Value) -> bool {
     super::callback(cx, argc, vp, |state, cx, args| {
         let a = state
@@ -319,6 +369,9 @@ pub(super) unsafe extern "C" fn swap(cx: *mut RawJSContext, argc: u32, vp: *mut 
         Ok(())
     })
 }
+// SAFETY: Installed through `SetJobQueue` with a live `State` in the context
+// private slot; SpiderMonkey invokes it only on the owning thread, and all
+// dispatchables/rooted values stay alive in `AsyncContext` for the whole call.
 unsafe extern "C" fn run_jobs(raw: *mut RawJSContext) {
     let state = state(raw);
     let a = ctx(raw);
