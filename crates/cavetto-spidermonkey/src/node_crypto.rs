@@ -21,7 +21,10 @@ pub(super) fn tls_provider() -> rustls::crypto::CryptoProvider {
         rustls::crypto::aws_lc_rs::default_provider()
     }
     #[cfg(not(feature = "node-compat-aws-lc"))]
-    #[expect(deprecated, reason = "ring provider is the default rustls backend unless node-compat-aws-lc is enabled; install_default is deprecated but is the process-wide provider hook")]
+    #[expect(
+        deprecated,
+        reason = "ring provider is the default rustls backend unless node-compat-aws-lc is enabled; install_default is deprecated but is the process-wide provider hook"
+    )]
     {
         rustls::crypto::ring::default_provider()
     }
@@ -325,22 +328,37 @@ impl CryptoTable {
         let expected = match op {
             "asym.sign" => "sign",
             "asym.verify" => "verify",
-            _ => return Err("EINVAL: signature operation".into()),
+            "asym.encrypt" => "encrypt",
+            "asym.decrypt" => "decrypt",
+            _ => return Err("EINVAL: asymmetric operation".into()),
         };
         if usage != expected {
-            return Err("EACCES: signature usage".into());
+            return Err("EACCES: key operation usage".into());
         }
         if algorithm != "NODE" {
             if !k.spec["usages"]
                 .as_array()
                 .is_some_and(|u| u.iter().any(|v| v == usage))
-                || k.key.private() != (usage == "sign")
+                || k.key.private() != matches!(usage, "sign" | "decrypt")
             {
                 return Err("EACCES: key usage".into());
             }
             let valid = match algorithm {
-                "RSASSA-PKCS1-V1_5" => args["hash"] == k.spec["hash"] && args["padding"] == "pkcs1",
-                "RSA-PSS" => args["hash"] == k.spec["hash"] && args["padding"] == "pss",
+                "RSASSA-PKCS1-V1_5" => {
+                    matches!(op, "asym.sign" | "asym.verify")
+                        && args["hash"] == k.spec["hash"]
+                        && args["padding"] == "pkcs1"
+                }
+                "RSA-PSS" => {
+                    matches!(op, "asym.sign" | "asym.verify")
+                        && args["hash"] == k.spec["hash"]
+                        && args["padding"] == "pss"
+                }
+                "RSA-OAEP" => {
+                    matches!(op, "asym.encrypt" | "asym.decrypt")
+                        && args["hash"] == k.spec["hash"]
+                        && args["padding"] == "oaep"
+                }
                 "ECDSA" => args["encoding"] == "p1363",
                 "ED25519" => args["hash"] == "",
                 _ => false,
@@ -477,12 +495,17 @@ impl CryptoTable {
                     args["type"].as_str().unwrap_or(""),
                 )
             }
-            "asym.sign" | "asym.verify" => self
+            "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" => self
                 .asym_key(
                     args["id"].as_u64().unwrap_or(0),
                     op,
                     &args["params"],
-                    if op == "asym.sign" { "sign" } else { "verify" },
+                    match op {
+                        "asym.sign" => "sign",
+                        "asym.verify" => "verify",
+                        "asym.encrypt" => "encrypt",
+                        _ => "decrypt",
+                    },
                 )?
                 .operation(op, &args["params"], a, b),
             "sig.new" => {
