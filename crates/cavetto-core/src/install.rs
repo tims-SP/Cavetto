@@ -244,7 +244,8 @@ impl InstallStore {
         let root = spaces.system_root.join("installs");
         fs::create_dir_all(&root).map_err(err)?;
         let mut store = Self {
-            _lock: cavetto_install::Lease::acquire(&root.join("store.lock"))?,
+            _lock: cavetto_install::Lease::acquire(&root.join("store.lock"))
+                .map_err(|error| error.to_string())?,
             root,
             spaces,
             blocked: BTreeMap::new(),
@@ -436,7 +437,8 @@ impl InstallStore {
                 return Ok(());
             }
         }
-        cavetto_install::check_version(version, record.latest.version, record.latest == revision)?;
+        cavetto_install::check_version(version, record.latest.version, record.latest == revision)
+            .map_err(|error| error.to_string())?;
         fs::create_dir_all(&dir).map_err(err)?;
         sync_dir(&self.root).map_err(err)?;
         if !first {

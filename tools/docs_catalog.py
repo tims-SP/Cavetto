@@ -361,6 +361,63 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
     for ftr_id in features:
         _visit(ftr_id, [])
 
+    check_retired_engine_naming(catalog)
+
+
+# Engines and artifacts that have been replaced. They may still appear in
+# deprecated records and historical evidence, but an `existing` component or an
+# accepted feature/contract that still presents one as its current
+# implementation makes the catalog lie about what ships.
+RETIRED_ENGINE_NAMES = ("Hermes", "HBC")
+
+# Accepted records that may still name a retired engine on purpose, with the
+# reason recorded next to the waiver. `evidence` and `verified_by` are never
+# scanned: they keep historical provenance.
+RETIRED_ENGINE_WAIVERS = {
+    "FTR-FRM-010": "summary names Hermes only as the engine being retired after replacement gates",
+    "CTR-BROWSER-BENCH-V1": "legacy benchmark schema wording, pending separate decision",
+    "CTR-RUNTIME-EVAL": "legacy runtime eval boundary wording, pending separate decision",
+    "CTR-HERMES-MAINTENANCE-PLAN": "legacy Hermes maintenance plan record, pending separate decision",
+}
+
+
+def check_retired_engine_naming(catalog: dict) -> None:
+    offenders: list[str] = []
+
+    def scan(record_id: str, fields: tuple[str, ...], record: dict) -> None:
+        if record_id in RETIRED_ENGINE_WAIVERS:
+            return
+        for field in fields:
+            text = record.get(field) or ""
+            lowered = text.lower()
+            for retired in RETIRED_ENGINE_NAMES:
+                if retired.lower() in lowered:
+                    offenders.append(f"{record_id}.{field} still names retired engine {retired!r}")
+                    break
+
+    for comp in catalog["components"]:
+        if comp.get("status") != "existing":
+            continue
+        scan(comp["id"], ("name", "summary"), comp)
+
+    for ftr in catalog["features"]:
+        status = ftr.get("status") or {}
+        if status.get("decision") != "accepted":
+            continue
+        scan(ftr["id"], ("title", "capability", "summary", "platforms"), ftr)
+
+    for ctr in catalog["contracts"]:
+        if ctr.get("status") not in ("active", "accepted"):
+            continue
+        scan(ctr["id"], ("name", "summary"), ctr)
+
+    if offenders:
+        raise ValueError(
+            "existing components and accepted records must describe the engine that ships; "
+            "move replaced Hermes/HBC wording to deprecated records, historical evidence, or a recorded waiver:\n  "
+            + "\n  ".join(offenders)
+        )
+
 
 def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
     for md_file in markdown_files:

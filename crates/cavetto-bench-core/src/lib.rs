@@ -52,6 +52,8 @@ pub fn current_process_rss_kib() -> Option<u64> {
     const MACH_TASK_BASIC_INFO: u32 = 20;
     let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::uninit();
     let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / std::mem::size_of::<u32>()) as u32;
+    // SAFETY: `mach_task_self()` 返回当前任务的有效端口；`info`/`count` 指向栈上存活的
+    // MaybeUninit<MachTaskBasicInfo> 与对应 u32 字数，调用期间仅由 `task_info` 写入。
     let kr = unsafe {
         task_info(
             mach_task_self(),
@@ -61,6 +63,7 @@ pub fn current_process_rss_kib() -> Option<u64> {
         )
     };
     if kr == 0 {
+        // SAFETY: `task_info` 返回 0(KERN_SUCCESS) 时已完整写入 `MachTaskBasicInfo`，MaybeUninit 已初始化。
         let info = unsafe { info.assume_init() };
         Some(info.resident_size / 1024)
     } else {
@@ -96,6 +99,8 @@ pub fn current_process_rss_kib() -> Option<u64> {
         ) -> i32;
     }
     let mut pmc = std::mem::MaybeUninit::<ProcessMemoryCounters>::zeroed();
+    // SAFETY: `pmc` 为栈上存活的零初始化 ProcessMemoryCounters，先写入其 cb 大小；
+    // GetCurrentProcess 返回有效伪句柄，仅当 K32GetProcessMemoryInfo 返回非零(已写满结构体)时 assume_init 读取。
     unsafe {
         (*pmc.as_mut_ptr()).cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
         if K32GetProcessMemoryInfo(

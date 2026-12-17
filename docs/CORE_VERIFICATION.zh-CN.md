@@ -154,6 +154,60 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
   --out target/reports/sm-web-uikit.json
 ```
 
+### Web Preview 真机浏览器验收
+
+`cavetto-web-bridge` 在 Linux 上链接 `gpui_linux`，需要 xkbcommon 与 X11/Wayland 的开发库。只装运行库（存在 `libxkbcommon.so.0` 而没有 `.so` 软链）时，链接会以 `rust-lld: error: unable to find library -lxkbcommon` 失败；`apt-get install ca-certificates` 之类的运行期依赖无法替代。
+
+```sh
+sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+  libx11-dev libxcb1-dev libfontconfig1-dev libfreetype-dev
+cargo build --locked -p cavetto-dev-host --bin cavetto-web-bridge
+cargo build --locked -p cavetto-dev-cli --bin cavetto-dev
+```
+
+两个包要分别构建：同一条 `cargo build` 里混用 `-p A --bin x -p B` 时 `--bin` 会过滤掉 `B` 的全部二进制，只留下 `x`。
+
+`run-web-chrome-e2e.py` 不需要 Playwright 或 CDP。它自行拉起 `Xvfb 1280x800x24`，以 ANGLE/SwiftShader 启动真实浏览器，按 bridge 的 `CAVETTO_WEB_BRIDGE_READY` 判定 `engine == "spidermonkey-worker"`，等 `/bridge/state` 的 `frameSeq` 与 `gpui_web` bounds 同时就绪，再用 `import` 截取根窗口（要求 `max_stddev > 8`）并用 `xdotool` 发真实鼠标点击。
+
+```sh
+node tools/build.mjs --all --profile=debug
+python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
+```
+
+`--all` 覆盖 solid、settings-redux 与 81 组件 uikit-showcase；solid 额外跑热重载、`host.input` 空点击、`framework.invoke` 与 `debug targets`。CI 的 `gate1-linux-xvfb-and-web-chrome` 使用同一条命令，本地复跑应与之一致。
+
+2026-12-17 在 Chromium 146.0.7680.31 / SwiftShader Vulkan 1.3 上以 `25ed3f9` 复跑：三套件在 `--tls` 与不带 TLS 两种模式下都通过，`coop_coep`、`engine: spidermonkey-worker`、`frame_capture_ok` 与截图标准差（56.6–62.8）在全部套件成立，solid 的 `db5_reload_persisted`、`fetch_gateway_verified` 与热重载 `gen-3` 也成立。结构化结果见 [Web Preview 本地 e2e 证据](evidence/web-preview-e2e-local.json)。
+
+Web 目标有三类内存/时序口径，含义不同，不能互换：
+
+| 字段 | 含义 | 典型值（Chromium 146 / SwiftShader） |
+|---|---|---|
+| `first_frame_ms` | `navigationStart` → 首个已绘制帧，覆盖 wasm 抓取、SpiderMonkey worker 启动与首帧 | 2.24–2.43 s |
+| `browser_tree_rss_kib` | 浏览器进程树 RSS，由 harness 从 `/proc` 采样取中位数（3 次） | 430–538 MB |
+| `js_heap_bytes` | `performance.memory.usedJSHeapSize`，仅 JS 堆，不含 wasm 线性内存 | 7.9–14.2 MB |
+| `ua_memory_bytes` | `performance.measureUserAgentSpecificMemory()`；本环境请求后不 settle，记为 `ua_memory_unavailable=pending_timeout` | null |
+
+### 跨浏览器矩阵
+
+`--browser chromium|firefox|webkit` 走同一套断言与同一套 OS 级输入/截图；无法满足前置能力的浏览器用 `--allow-unsupported` 记为 `unsupported` 并给出 reason code，不伪装成通过，也不直接判红。
+
+| 浏览器 | 引擎 | COOP/COEP | SharedArrayBuffer | 结果 |
+|---|---|---|---|---|
+| Chromium 146（ANGLE/SwiftShader） | `spidermonkey-worker` | ✓ | ✓ | PASS 3/3 |
+| Firefox 137（CI gate1，Playwright build v1482） | `spidermonkey-worker` | ✓ | ✓ | PASS（solid） |
+| WebKitGTK 2.50（Epiphany 42） | `spidermonkey-worker` | ✓（`crossOriginIsolated=true`） | ✗ | `unsupported: shared_array_buffer_unavailable` |
+
+WebKitGTK 的这条限制来自浏览器构建本身：页面已经渲染（`frameSeq=3`、`GPU Host Ready`），但 `SharedArrayBuffer` 未暴露，SpiderMonkey WASI worker 无法启动。失败时 harness 会把根窗口截图和 `/bridge/state` 摘要写进 `results/<suite>/debug-<browser>-<framework>.png` 并打印 `WEB_CHROME_E2E_DIAG`。
+
+Firefox 在本地镜像里装不上（apt 只有 snap 桩、Playwright 下载目录 root-only），由 CI `gate1` 的 Firefox trial 步骤用 Playwright 下载的 Firefox 137 实测：solid 套件通过，`first_frame_ms=3379.74`、`frames_painted=4`、`browser_tree_rss_kib=1896340`、`post_reload_generation=gen-3`、DB5 重载持久化与 Fetch 网关拦截均成立；`performance.memory` 不是 Firefox 的标准 API，因此 `js_heap_bytes` 为 null，`ua_memory_unavailable=measureUserAgentSpecificMemory_unavailable`。该 trial 步骤当前为非阻断（`continue-on-error: true`），且只跑 solid 一套，它不替代 Chromium 的阻断门禁；是否升级为阻断门禁与覆盖三套件仍待决定。
+
+```sh
+python3 tools/e2e/run-web-chrome-e2e.py --browser firefox --allow-unsupported --suite-dir results/web-firefox
+python3 tools/e2e/run-web-chrome-e2e.py --all --browser chromium --tls --suite-dir results/standard-suite
+```
+
+`process_rss_kib` 在 Web 目标上保持 null：原生语义是宿主进程自身 RSS，浏览器里没有对应物。`t4_gpu_present_latency_ms` 仍强制 null（基线校验与 `core_matrix` 双重断言）。
+
 [文章保存测试](../tools/e2e/run-foundation-cli.py) 默认从仓库夹具读取两篇文章。使用 `--feed PATH` 可以换成本地 Atom 或 RSS。本轮另取 [Rust 官方订阅](https://blog.rust-lang.org/feed.xml) 的本地快照，输入 SHA-256 为 `e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88`。订阅会更新，后续输出应随内容变化。
 
 无窗口的跨应用回归执行 `cargo run --locked -p cavetto-foundation-host --example library`。它从 `dist/` 加载四个 release 源码包，使用独立临时目录，验证布局配置损坏时恢复默认值、跨应用与同应用旧输入拒绝、取消后再次保存和工作区重建。Android ARM64、x86_64 均已链接完整宿主。Android 35 x86_64 另用 NDK 构建该例，将二进制、libc++_shared.so 与四个包及清单复制到一次性模拟器，使用 adb shell 在其本地文件系统内运行。测试进程在 Android 上直接加载 SpiderMonkey。

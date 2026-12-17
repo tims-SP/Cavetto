@@ -20,6 +20,8 @@ mod android_bench_entry {
     fn log_info(msg: &str) {
         // Split very long JSON payloads into <=3600 byte chunks if needed, or emit single line when <3800
         if let (Ok(tag), Ok(text)) = (CString::new("cavetto-bench-android"), CString::new(msg)) {
+            // SAFETY: tag/text 由 CString::new 成功构造，指针指向以 NUL 结尾且在本调用期间存活的缓冲区；
+            // __android_log_write 仅读取这两个 C 字符串与有效优先级值 4。
             unsafe {
                 __android_log_write(4, tag.as_ptr(), text.as_ptr());
             }
@@ -40,6 +42,8 @@ mod android_bench_entry {
             let prio = if record.level() == log::Level::Error { 6 } else { 5 };
             let msg = format!("[{}] {}", record.target(), record.args());
             if let (Ok(tag), Ok(text)) = (CString::new("cavetto-bench-rust"), CString::new(msg)) {
+                // SAFETY: tag/text 由 CString::new 成功构造，指针指向以 NUL 结尾且在本调用期间存活的缓冲区；
+                // prio 由日志级别映射为 5/6, __android_log_write 仅读取 C 字符串。
                 unsafe {
                     __android_log_write(prio, tag.as_ptr(), text.as_ptr());
                 }

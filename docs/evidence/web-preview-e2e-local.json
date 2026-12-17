@@ -1,0 +1,264 @@
+{
+  "schema": "cavetto-web-preview-e2e-local/v2",
+  "recorded_at": "2026-12-17T23:40+08:00",
+  "commit": "25ed3f9ab6537204f5208844124558078693e325",
+  "command": "python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/e2e-local-tls",
+  "environment": {
+    "browser": "Chromium 146.0.7680.31 (--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader)",
+    "display": "Xvfb 1280x800x24",
+    "webgl_renderer_reported": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)",
+    "wasi_sdk": "wasi-sdk 35.0",
+    "wasm_bindgen": "0.2.130",
+    "artifacts": {
+      "pkg/cavetto_gpui_web_host_bg.wasm": 17327234,
+      "pkg/cavetto_gpui_web_host.js": 166763,
+      "pkg/cavetto_spidermonkey.wasm": 39529790
+    }
+  },
+  "runs": [
+    {
+      "schema": "cavetto-standard-suite/v1",
+      "mode": "full",
+      "platform": "web",
+      "arch": "wasm32",
+      "backend": "zed-v1.30.2-gpui_web",
+      "framework": "redux",
+      "db5_backend": "native_sqlite_wal",
+      "lease_epoch": 4,
+      "post_reload_generation": "gen-3",
+      "frame_capture_ok": true,
+      "os_smoke": {
+        "coop_coep": true,
+        "engine": "spidermonkey-worker",
+        "png_size": [
+          1280,
+          800
+        ],
+        "max_stddev": 62.76,
+        "xdotool_clicks": 3,
+        "fetch_gateway_verified": false,
+        "db5_reload_persisted": false,
+        "webgl_renderer": null
+      },
+      "sdk_action_rtt_us": {
+        "samples": 14,
+        "min_us": 92527,
+        "p50_us": 137938,
+        "p90_us": 163869,
+        "p95_us": 163869,
+        "p99_us": 188605,
+        "max_us": 188605,
+        "mean_us": 138026.4,
+        "stddev_us": 23697.2
+      },
+      "host_benchmark": {
+        "mode": "sdk_host_input_fallback",
+        "framework": "redux",
+        "steps": 10,
+        "dropped_or_overwritten": 0,
+        "t4_gpu_present_latency_ms": null
+      },
+      "coop_coep": true,
+      "spidermonkey_worker": true,
+      "fetch_gateway_verified": false,
+      "db5_reload_persisted": false,
+      "spidermonkey_debug_info": null
+    },
+    {
+      "schema": "cavetto-standard-suite/v1",
+      "mode": "full",
+      "platform": "web",
+      "arch": "wasm32",
+      "backend": "zed-v1.30.2-gpui_web",
+      "framework": "solid",
+      "db5_backend": "native_sqlite_wal",
+      "lease_epoch": 2,
+      "post_reload_generation": "gen-3",
+      "frame_capture_ok": true,
+      "os_smoke": {
+        "coop_coep": true,
+        "engine": "spidermonkey-worker",
+        "png_size": [
+          1280,
+          800
+        ],
+        "max_stddev": 59.3,
+        "xdotool_clicks": 3,
+        "fetch_gateway_verified": true,
+        "db5_reload_persisted": true,
+        "webgl_renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+      },
+      "sdk_action_rtt_us": {
+        "samples": 14,
+        "min_us": 86258,
+        "p50_us": 136105,
+        "p90_us": 213674,
+        "p95_us": 213674,
+        "p99_us": 389857,
+        "max_us": 389857,
+        "mean_us": 151777.9,
+        "stddev_us": 75019.6
+      },
+      "host_benchmark": {
+        "mode": "sdk_host_input_fallback",
+        "framework": "solid",
+        "steps": 10,
+        "dropped_or_overwritten": 0,
+        "t4_gpu_present_latency_ms": null
+      },
+      "coop_coep": true,
+      "spidermonkey_worker": true,
+      "fetch_gateway_verified": true,
+      "db5_reload_persisted": true,
+      "spidermonkey_debug_info": {
+        "target": {
+          "build_profile": "web-wasi-debug",
+          "engine": "spidermonkey",
+          "engine_version": "JavaScript-C153.9.0",
+          "execution_mode": "web-wasi-worker",
+          "framework": "solid",
+          "generation_id": "gen-2",
+          "process_instance_id": "proc-0e59fefc-9138-4598-89d9-53534d493dc0",
+          "scope_debug_supported": false,
+          "session_id": "sess-688dd7cc-c7a8-400f-87b7-964396bb83e9",
+          "source_breakpoints_supported": false
+        },
+        "scopeDebugSupported": false
+      }
+    },
+    {
+      "schema": "cavetto-standard-suite/v1",
+      "mode": "full",
+      "platform": "web",
+      "arch": "wasm32",
+      "backend": "zed-v1.30.2-gpui_web",
+      "framework": "uikit",
+      "db5_backend": "native_sqlite_wal",
+      "lease_epoch": 2,
+      "post_reload_generation": null,
+      "frame_capture_ok": true,
+      "os_smoke": {
+        "coop_coep": true,
+        "engine": "spidermonkey-worker",
+        "png_size": [
+          1280,
+          800
+        ],
+        "max_stddev": 56.63,
+        "xdotool_clicks": 6,
+        "fetch_gateway_verified": false,
+        "db5_reload_persisted": false,
+        "webgl_renderer": null
+      },
+      "sdk_action_rtt_us": {
+        "samples": 15,
+        "min_us": 99220,
+        "p50_us": 178894,
+        "p90_us": 275835,
+        "p95_us": 275835,
+        "p99_us": 301054,
+        "max_us": 301054,
+        "mean_us": 198111.9,
+        "stddev_us": 55102.7
+      },
+      "host_benchmark": {
+        "mode": "sdk_ui_act_fallback",
+        "framework": "uikit",
+        "steps": 10,
+        "dropped_or_overwritten": 0,
+        "t4_gpu_present_latency_ms": null
+      },
+      "coop_coep": true,
+      "spidermonkey_worker": true,
+      "fetch_gateway_verified": false,
+      "db5_reload_persisted": false,
+      "spidermonkey_debug_info": null
+    }
+  ],
+  "notes": [
+    "coop_coep / engine=spidermonkey-worker / frame_capture_ok 三套件全部成立。",
+    "first_frame_ms、process_rss_kib、t4_gpu_present_latency_ms 在 Web 目标上仍为空（未埋点），不构成通过依据。",
+    "同一命令不带 --tls 亦全通过，见 results/e2e-local-all。"
+  ],
+  "browsers": [
+    {
+      "browser": "chromium",
+      "version": "146.0.7680.31",
+      "flags": "--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader",
+      "engine": "spidermonkey-worker",
+      "cross_origin_isolated": true,
+      "shared_array_buffer": true,
+      "status": "pass",
+      "frameworks": [
+        "solid",
+        "settings-redux",
+        "uikit-showcase"
+      ],
+      "first_frame_ms": {
+        "solid": 2402.4,
+        "settings-redux": 2244.0,
+        "uikit-showcase": 2431.2
+      },
+      "browser_tree_rss_kib": {
+        "solid": 537972,
+        "settings-redux": 429704,
+        "uikit-showcase": 454148
+      },
+      "js_heap_bytes": {
+        "solid": 14166182,
+        "settings-redux": 7945213,
+        "uikit-showcase": 10996134
+      },
+      "ua_memory": "pending_timeout"
+    },
+    {
+      "browser": "webkit",
+      "engine": "spidermonkey-worker",
+      "widget": "Epiphany 42.4 / WebKitGTK 2.50.4",
+      "cross_origin_isolated": true,
+      "shared_array_buffer": false,
+      "status": "unsupported",
+      "unsupported_reason": "shared_array_buffer_unavailable",
+      "frames_before_failure": 3,
+      "note": "页面完成渲染（GPU Host Ready, frameSeq=3），但构建未暴露 SharedArrayBuffer，SpiderMonkey WASI worker 无法启动。"
+    },
+    {
+      "browser": "firefox",
+      "version": "137.0 (Playwright build v1482, CI gate1)",
+      "source": "CI gate1 Firefox trial (continue-on-error, non-blocking)",
+      "engine": "spidermonkey-worker",
+      "cross_origin_isolated": true,
+      "shared_array_buffer": true,
+      "status": "pass",
+      "frameworks": [
+        "solid"
+      ],
+      "first_frame_ms": {
+        "solid": 3379.74
+      },
+      "frames_painted": {
+        "solid": 4
+      },
+      "browser_tree_rss_kib": {
+        "solid": 1896340
+      },
+      "js_heap_bytes": {
+        "solid": null
+      },
+      "ua_memory_unavailable": "measureUserAgentSpecificMemory_unavailable",
+      "post_reload_generation": "gen-3",
+      "db5_reload_persisted": true,
+      "fetch_gateway_verified": true,
+      "webgl_renderer": "llvmpipe, or similar",
+      "note": "本地镜像装不上 Firefox（apt 只有 snap 桩，Playwright 下载目录 root-only）；由 CI gate1 的 Firefox trial 用 Playwright 1.52.0 下载的 Firefox 137 实测通过。js_heap_bytes 为 null：performance.memory 非 Firefox 标准 API；仅覆盖 solid 一套。"
+    }
+  ],
+  "metric_definitions": {
+    "first_frame_ms": "navigationStart → 首个已绘制帧，覆盖 wasm 抓取、worker 启动与首帧",
+    "browser_tree_rss_kib": "浏览器进程树 RSS，/proc 采样 3 次取中位数",
+    "js_heap_bytes": "performance.memory.usedJSHeapSize，仅 JS 堆，不含 wasm 线性内存",
+    "ua_memory_bytes": "performance.measureUserAgentSpecificMemory()，本环境不 settle，记 pending_timeout",
+    "process_rss_kib": "Web 目标保持 null：原生语义为宿主进程自身 RSS",
+    "t4_gpu_present_latency_ms": "强制 null（基线校验与 core_matrix 双重断言）"
+  }
+}

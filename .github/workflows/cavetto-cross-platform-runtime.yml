@@ -44,27 +44,21 @@ permissions:
   contents: read
   actions: read
 
-jobs:
-  mozjs-prebuilt-release:
-    name: Verify SpiderMonkey prebuilt release manifest
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Validate manifest and pinned release digests
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 tools/verify_mozjs_prebuilt.py --remote
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+jobs:
   linux-xvfb-and-web-chrome:
     name: gate1-linux-xvfb-and-web-chrome
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Verify SpiderMonkey prebuilt release manifest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/verify_mozjs_prebuilt.py --remote
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -79,6 +73,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-linux-v2
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
@@ -126,6 +121,20 @@ jobs:
           wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
           bash tools/build-core-web.sh
           test -s pkg/cavetto_spidermonkey.wasm
+      - name: Verify Web Preview ABI parity (wasm exports vs browser runtime imports)
+        run: node tools/verify-web-abi.mjs
+      # Trial lane: the Chromium job is the blocking gate. Firefox is downloaded
+      # through Playwright here and reported through the same harness; a browser
+      # that cannot reach cross-origin isolation or a first frame is recorded as
+      # `unsupported` with a reason code instead of failing the gate.
+      - name: Web Preview Firefox trial (non-blocking)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --break-system-packages "playwright==1.52.0"
+          python3 -m playwright install --with-deps firefox
+          python3 tools/e2e/run-web-chrome-e2e.py --browser firefox --allow-unsupported \
+            --suite-dir results/standard-suite-firefox
       - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
         run: |
           set -euo pipefail
@@ -208,6 +217,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-macos-v3
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run Solid 2.0/UIKit/bench + live iOS Simulator Standard TS Suite + iOS Device IPA
         run: |
           set -euo pipefail
@@ -278,6 +288,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-windows-v3
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run Windows Solid 2.0/UIKit/bench Standard TS Suite
         shell: bash
         run: |
@@ -348,6 +359,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-android-${{ hashFiles('tools/matrix_spec.json') }}
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD
         run: |
           set -euo pipefail

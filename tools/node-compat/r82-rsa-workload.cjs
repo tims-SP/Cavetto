@@ -77,10 +77,13 @@ module.exports=async function workload(crypto,jose,nodeJose){
   const c=crypto.publicEncrypt(apub,data);
   check(crypto.privateDecrypt(apriv,c).equals(data),'async RSA keygen roundtrip');
  }
- fails(()=>priv.export({format:'pem',type:'pkcs8',cipher:'aes-256-cbc',passphrase:'secret'}),'encrypted PEM export boundary');
- fails(()=>crypto.createPrivateKey({key:entry.privatePem,format:'pem',passphrase:'secret'}),'encrypted PEM import boundary');
+ const encPem=priv.export({format:'pem',type:'pkcs8',cipher:'aes-256-cbc',passphrase:'secret'});
+ check(encPem.includes('BEGIN ENCRYPTED PRIVATE KEY'),'encrypted PEM export');
+ const encPriv=crypto.createPrivateKey({key:encPem,format:'pem',passphrase:'secret'});
+ check(encPriv.type==='private'&&encPriv.asymmetricKeyType==='rsa','encrypted PEM import');
+ fails(()=>crypto.createPrivateKey({key:encPem,format:'pem',passphrase:'wrong'}),'encrypted PEM wrong passphrase');
  const jwk=await subtle.exportKey('jwk',generated.publicKey);
  const reimported=await subtle.importKey('jwk',jwk,{name:'RSA-OAEP',hash:'SHA-256'},true,['encrypt']);
  check(Buffer.from(await subtle.decrypt({name:'RSA-OAEP'},generated.privateKey,await subtle.encrypt({name:'RSA-OAEP'},reimported,data))).equals(data),'WebCrypto RSA-OAEP JWK reimport');
- return {results:['rsa-oaep-sha1','rsa-oaep-sha256','rsa-oaep-sha384','rsa-oaep-sha512','oaep-label','tamper-reject','pem-input','error-paths','node-rsa-keygen','webcrypto-rsa-oaep','webcrypto-rsa-keygen','rsa-pss-saltlength','jose-jwe','node-jose-jwe','async-rsa-keygen-concurrency','encrypted-pem-boundary']};
+ return {results:['rsa-oaep-sha1','rsa-oaep-sha256','rsa-oaep-sha384','rsa-oaep-sha512','oaep-label','tamper-reject','pem-input','error-paths','node-rsa-keygen','webcrypto-rsa-oaep','webcrypto-rsa-keygen','rsa-pss-saltlength','jose-jwe','node-jose-jwe','async-rsa-keygen-concurrency','encrypted-pem-roundtrip']};
 };
