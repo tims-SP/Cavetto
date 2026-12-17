@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use thiserror::Error;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -24,6 +25,71 @@ pub enum PermissionState {
     Denied,
     Revoked,
     Unsupported,
+}
+
+/// Typed failures from permission grant persistence and handle lifecycle checks.
+#[derive(Debug, Error)]
+pub enum PermissionError {
+    /// Grant-store filesystem operation failed.
+    #[error("{action}: {source}")]
+    Io {
+        /// Operation that failed.
+        action: &'static str,
+        /// Underlying filesystem error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// Grant-store JSON encoding or decoding failed.
+    #[error("{action}: {source}")]
+    Json {
+        /// Operation that failed.
+        action: &'static str,
+        /// Underlying JSON error.
+        #[source]
+        source: serde_json::Error,
+    },
+    /// A grant referenced an unregistered capability.
+    #[error("unknown capability '{capability_id}'")]
+    UnknownCapability {
+        /// Missing capability identifier.
+        capability_id: String,
+    },
+    /// A pending prompt id was not found or already resolved.
+    #[error("pending prompt '{prompt_id}' not found")]
+    PromptNotFound {
+        /// Missing prompt identifier.
+        prompt_id: String,
+    },
+    /// Application is not active or the request budget is exhausted.
+    #[error("inactive application or request budget exhausted")]
+    RequestRejected,
+    /// A native capability handle cannot be opened in the current lifecycle phase.
+    #[error("cannot open capability handle '{capability_id}' while lifecycle phase is {phase:?}")]
+    HandleLifecycle {
+        /// Capability requested for the handle.
+        capability_id: String,
+        /// Current application lifecycle phase.
+        phase: AppLifecyclePhase,
+    },
+    /// Handle registration requires an active application.
+    #[error("inactive application")]
+    InactiveApplication,
+    /// A session- or host-scoped grant does not cover the requested handle.
+    #[error("EACCES: capability scope not granted")]
+    ScopeNotGranted,
+}
+
+impl PermissionState {
+    fn as_wire_str(self) -> &'static str {
+        match self {
+            Self::NotRequested => "not_requested",
+            Self::PromptRequired => "prompt_required",
+            Self::Granted => "granted",
+            Self::Denied => "denied",
+            Self::Revoked => "revoked",
+            Self::Unsupported => "unsupported",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,16 +192,26 @@ impl DynamicPermissionEngine {
     pub fn new(
         grant_store_path: Option<PathBuf>,
         evidence: Option<Arc<dyn EvidenceStoreBackend>>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, PermissionError> {
         let mut grants = BTreeMap::new();
         if let Some(ref p) = grant_store_path {
-            Self::finish_revocation(p).map_err(|e| format!("recover grant revocation: {e}"))?;
-            if p.try_exists()
-                .map_err(|e| format!("inspect grant store: {e}"))?
-            {
-                let raw = fs::read_to_string(p).map_err(|e| format!("read grant store: {e}"))?;
+            Self::finish_revocation(p).map_err(|source| PermissionError::Io {
+                action: "recover grant revocation",
+                source,
+            })?;
+            if p.try_exists().map_err(|source| PermissionError::Io {
+                action: "inspect grant store",
+                source,
+            })? {
+                let raw = fs::read_to_string(p).map_err(|source| PermissionError::Io {
+                    action: "read grant store",
+                    source,
+                })?;
                 let parsed: PersistedGrantsFile =
-                    serde_json::from_str(&raw).map_err(|e| format!("parse grant store: {e}"))?;
+                    serde_json::from_str(&raw).map_err(|source| PermissionError::Json {
+                        action: "parse grant store",
+                        source,
+                    })?;
                 grants = parsed.grants;
             }
         }
@@ -212,25 +288,42 @@ impl DynamicPermissionEngine {
         Ok(())
     }
 
-    fn persist_grants(inner: &EngineInner, revoking: bool) -> Result<(), String> {
+    fn persist_grants(inner: &EngineInner, revoking: bool) -> Result<(), PermissionError> {
         if let Some(ref p) = inner.grant_store_path {
             if let Some(parent) = p.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                fs::create_dir_all(parent).map_err(|source| PermissionError::Io {
+                    action: "create grant directory",
+                    source,
+                })?;
             }
             let file = PersistedGrantsFile {
                 grants: inner.grants.clone(),
             };
-            let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+            let bytes = serde_json::to_vec_pretty(&file).map_err(|source| {
+                PermissionError::Json {
+                    action: "serialize grant store",
+                    source,
+                }
+            })?;
             if revoking {
                 // Commit the entire replacement first. Even if the final
                 // rename fails, a restart cannot reload superseded grants.
-                crate::persistence::publish(&Self::revocation_path(p), &bytes)
-                    .map_err(|e| format!("stage grant revocation: {e}"))?;
+                crate::persistence::publish(&Self::revocation_path(p), &bytes).map_err(
+                    |source| PermissionError::Io {
+                        action: "stage grant revocation",
+                        source,
+                    },
+                )?;
             }
-            Self::finish_revocation(p).map_err(|e| format!("apply grant revocation: {e}"))?;
+            Self::finish_revocation(p).map_err(|source| PermissionError::Io {
+                action: "apply grant revocation",
+                source,
+            })?;
             if !revoking {
-                crate::persistence::publish(p, &bytes)
-                    .map_err(|e| format!("write grant store: {e}"))?;
+                crate::persistence::publish(p, &bytes).map_err(|source| PermissionError::Io {
+                    action: "write grant store",
+                    source,
+                })?;
             }
         }
         Ok(())
@@ -248,11 +341,7 @@ impl DynamicPermissionEngine {
         seq: u64,
     ) {
         if let Some(ref ev) = self.evidence {
-            let state_str = serde_json::to_value(state)
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .to_string();
+            let state_str = state.as_wire_str();
             let rec = make_event(
                 "capability.permission.evaluated",
                 json!({
@@ -474,11 +563,13 @@ impl DynamicPermissionEngine {
         ctx: &ExecutionContext,
         capability_id: &str,
         scope: GrantScope,
-    ) -> Result<(), String> {
+    ) -> Result<(), PermissionError> {
         let seq = {
             let mut g = self.inner.lock();
             if !g.registry.contains_key(capability_id) {
-                return Err(format!("unknown capability '{capability_id}'"));
+                return Err(PermissionError::UnknownCapability {
+                    capability_id: capability_id.to_string(),
+                });
             }
             g.pending_prompts
                 .retain(|p| p.capability_id != capability_id);
@@ -529,16 +620,24 @@ impl DynamicPermissionEngine {
         prompt_id: &str,
         approve: bool,
         scope: GrantScope,
-    ) -> Result<(), String> {
+    ) -> Result<(), PermissionError> {
         let cap_id = {
             let mut g = self.inner.lock();
-            let pos = g
+            let Some(pos) = g
                 .pending_prompts
                 .iter()
                 .position(|p| p.prompt_id == prompt_id)
-                .ok_or_else(|| format!("pending prompt '{prompt_id}' not found"))?;
-            let p = g.pending_prompts.remove(pos).unwrap();
-            p.capability_id
+            else {
+                return Err(PermissionError::PromptNotFound {
+                    prompt_id: prompt_id.to_string(),
+                });
+            };
+            let Some(prompt) = g.pending_prompts.remove(pos) else {
+                return Err(PermissionError::PromptNotFound {
+                    prompt_id: prompt_id.to_string(),
+                });
+            };
+            prompt.capability_id
         };
         if approve {
             self.grant(ctx, &cap_id, scope)
@@ -559,7 +658,7 @@ impl DynamicPermissionEngine {
         capability_id: &str,
         os_revoke: bool,
         reason: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), PermissionError> {
         let next_state = if os_revoke {
             PermissionState::Revoked
         } else {
@@ -616,10 +715,10 @@ impl DynamicPermissionEngine {
     /// and the first poll therefore also cancels the request (#52).
     pub(crate) fn begin_request(
         &self, capability: &str, generation: &str,
-    ) -> Result<(Uuid, tokio::sync::oneshot::Receiver<()>), String> {
+    ) -> Result<(Uuid, tokio::sync::oneshot::Receiver<()>), PermissionError> {
         let mut g = self.inner.lock();
         if g.lifecycle_phase != AppLifecyclePhase::Active || g.requests.len() >= 32 {
-            return Err("inactive application or request budget exhausted".into());
+            return Err(PermissionError::RequestRejected);
         }
         let id = Uuid::new_v4();
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -637,13 +736,13 @@ impl DynamicPermissionEngine {
         capability_id: &str,
         generation_id: &str,
         kind: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, PermissionError> {
         let mut g = self.inner.lock();
         if g.lifecycle_phase != AppLifecyclePhase::Active {
-            return Err(format!(
-                "cannot open capability handle '{capability_id}' while lifecycle phase is {:?}",
-                g.lifecycle_phase
-            ));
+            return Err(PermissionError::HandleLifecycle {
+                capability_id: capability_id.to_string(),
+                phase: g.lifecycle_phase,
+            });
         }
         let id = format!("cap-h-{}", Uuid::new_v4());
         g.active_handles.insert(
@@ -669,7 +768,7 @@ impl DynamicPermissionEngine {
         endpoint: &str,
         kind: &str,
         cancel: Arc<dyn Fn() + Send + Sync>,
-    ) -> Result<String, String> {
+    ) -> Result<String, PermissionError> {
         self.register_native_handle(capability_id, generation_id, kind, cancel, |scope| {
             matches!(scope, GrantScope::HostLocked { hosts } if hosts.iter().any(|h|h.eq_ignore_ascii_case(endpoint)))
         })
@@ -683,7 +782,7 @@ impl DynamicPermissionEngine {
         generation_id: &str,
         kind: &str,
         cancel: Arc<dyn Fn() + Send + Sync>,
-    ) -> Result<String, String> {
+    ) -> Result<String, PermissionError> {
         self.register_native_handle(capability_id, generation_id, kind, cancel, |scope| {
             matches!(scope, GrantScope::Session)
         })
@@ -696,10 +795,10 @@ impl DynamicPermissionEngine {
         kind: &str,
         cancel: Arc<dyn Fn() + Send + Sync>,
         matches_scope: impl FnOnce(&GrantScope) -> bool,
-    ) -> Result<String, String> {
+    ) -> Result<String, PermissionError> {
         let mut g = self.inner.lock();
         if g.lifecycle_phase != AppLifecyclePhase::Active {
-            return Err("inactive application".into());
+            return Err(PermissionError::InactiveApplication);
         }
         let grant = g
             .session_grants
@@ -708,7 +807,7 @@ impl DynamicPermissionEngine {
         if !grant.is_some_and(|grant| {
             grant.state == PermissionState::Granted && matches_scope(&grant.scope)
         }) {
-            return Err("EACCES: capability scope not granted".into());
+            return Err(PermissionError::ScopeNotGranted);
         }
         let id = format!("cap-h-{}", Uuid::new_v4());
         g.active_handles.insert(
@@ -826,7 +925,7 @@ impl DynamicPermissionEngine {
         &self,
         ctx: &ExecutionContext,
         obs: &cavetto_platform_core::OsAuthorizationObservation,
-    ) -> Result<(), String> {
+    ) -> Result<(), PermissionError> {
         use cavetto_platform_core::AuthorizationState;
         match obs.os_state {
             AuthorizationState::Revoked => self.deny_or_revoke(
@@ -843,5 +942,30 @@ impl DynamicPermissionEngine {
             ),
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_errors_keep_readable_messages() {
+        assert_eq!(
+            PermissionError::UnknownCapability {
+                capability_id: "media.camera".into()
+            }
+            .to_string(),
+            "unknown capability 'media.camera'"
+        );
+        assert_eq!(
+            PermissionError::HandleLifecycle {
+                capability_id: "clipboard".into(),
+                phase: AppLifecyclePhase::Suspended,
+            }
+            .to_string(),
+            "cannot open capability handle 'clipboard' while lifecycle phase is Suspended"
+        );
+        assert_eq!(PermissionState::PromptRequired.as_wire_str(), "prompt_required");
     }
 }

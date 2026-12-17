@@ -112,7 +112,9 @@ impl AppGateway {
         if generation.trim().is_empty() {
             return Err("missing app generation".into());
         }
-        let permissions = Arc::new(DynamicPermissionEngine::new(grants, None)?);
+        let permissions = Arc::new(
+            DynamicPermissionEngine::new(grants, None).map_err(|error| error.to_string())?,
+        );
         let backend = default_host_backend(storage, permissions.clone())?;
         Ok(Self {
             ctx: ExecutionContext {
@@ -215,7 +217,10 @@ impl AppGateway {
             {
                 return Err("application HTTP requires explicit allowed hosts".into());
             }
-            return self.permissions.grant(&self.ctx, capability, scope);
+            return self
+                .permissions
+                .grant(&self.ctx, capability, scope)
+                .map_err(|error| error.to_string());
         }
         if matches!(
             scope,
@@ -223,7 +228,9 @@ impl AppGateway {
         ) {
             return Err("this invocation path has no trusted picker or network scope".into());
         }
-        self.permissions.grant(&self.ctx, capability, scope)
+        self.permissions
+            .grant(&self.ctx, capability, scope)
+            .map_err(|error| error.to_string())
     }
 
     /// A valid request always denies access and drops resources in memory.
@@ -257,9 +264,10 @@ impl AppGateway {
         capability: &str,
         os: bool,
     ) -> Result<(), String> {
-        let result =
-            self.permissions
-                .deny_or_revoke(&self.ctx, capability, os, "app gateway revocation");
+        let result = self
+            .permissions
+            .deny_or_revoke(&self.ctx, capability, os, "app gateway revocation")
+            .map_err(|error| error.to_string());
         let retired = state.resources.remove(capability);
         if let Some(released) = &retired {
             for id in released.keys() {
@@ -294,7 +302,8 @@ impl AppGateway {
         }
         let id = self
             .permissions
-            .register_handle(capability, generation, kind)?;
+            .register_handle(capability, generation, kind)
+            .map_err(|error| error.to_string())?;
         state
             .resources
             .entry(capability.to_owned())

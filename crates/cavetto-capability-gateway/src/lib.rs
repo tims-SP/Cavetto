@@ -24,6 +24,7 @@ pub use permission::{
     GrantScope,
     PendingPrompt,
     PermissionDecision,
+    PermissionError,
     PermissionState,
     ResourceHandleEntry,
     StoredGrant,
