@@ -173,7 +173,8 @@ fn verify(public: &[u8], bytes: &[u8]) -> Result<Package> {
         .checked_sub(SIGNATURE_LEN)
         .ok_or("truncated package")?;
     let (signed, signature) = bytes.split_at(boundary);
-    crate::verify_signature(public, signed, signature)?;
+    crate::verify_signature(public, signed, signature)
+        .map_err(|error| error.to_string())?;
     let payload = signed
         .strip_prefix(HEADER)
         .ok_or("invalid package header")?;

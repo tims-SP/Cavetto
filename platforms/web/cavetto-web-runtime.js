@@ -257,7 +257,11 @@ let latestPaintedRev = 0;
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
 let activeFlushPromise = null;
-let latestBrowserReports = {};
+let latestBrowserReports = {
+  runtimeBuild: "metrics-v3",
+  sharedArrayBuffer: typeof SharedArrayBuffer !== "undefined",
+  crossOriginIsolatedAtBoot: Boolean(window.crossOriginIsolated),
+};
 let activeBundlePath = bundleUrl;
 
 // Read-only Inspector state
@@ -902,6 +906,13 @@ async function captureCanvasPngBase64() {
 window.__cavettoWebHostOnFrame = function (frameSeq, rev) {
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
+  // Cold-start frame timing: performance.now() is measured from navigationStart,
+  // so this covers wasm fetch, SpiderMonkey worker boot and the first painted frame.
+  if (latestBrowserReports.firstFrameMs == null && latestFrameSeq >= 1) {
+    latestBrowserReports.firstFrameMs = Math.round(performance.now() * 1000) / 1000;
+    latestBrowserReports.firstFrameAtIso = new Date().toISOString();
+  }
+  latestBrowserReports.framesPainted = (latestBrowserReports.framesPainted || 0) + 1;
   updatePreviewHud();
   flushTelemetrySoon();
 };
@@ -1512,7 +1523,7 @@ async function handleBridgeCommand(cmd) {
       const pausedSnap = settled?.paused || latestActivePause;
       const evalResult = pausedSnap?.evalResult || {
         ok: false,
-        error: "Hermes WASM didPause did not attach evalResult",
+        error: "SpiderMonkey WASM didPause did not attach evalResult",
         snapshot: pausedSnap || { reason: "eval_complete", frames: [] },
       };
       data = {
@@ -1661,6 +1672,52 @@ async function handleBridgeCommand(cmd) {
   }
 }
 
+function startMemoryReporting() {
+  // Requires cross-origin isolation (COOP/COEP), which the Web Preview always sets.
+  if (typeof performance.measureUserAgentSpecificMemory !== "function") {
+    latestBrowserReports.uaMemoryUnavailable = "measureUserAgentSpecificMemory_unavailable";
+    return;
+  }
+  if (!window.crossOriginIsolated) {
+    latestBrowserReports.uaMemoryUnavailable = "cross_origin_isolation_missing";
+    return;
+  }
+  const sample = () => {
+    latestBrowserReports.uaMemoryRequestedAtMs = Math.round(performance.now());
+    // Chrome-only synchronous fallback: covers the JS heap but not the wasm heap,
+    // so it is reported separately from `uaMemoryBytes`.
+    const legacy = performance.memory;
+    if (legacy) {
+      latestBrowserReports.jsHeapBytes = legacy.usedJSHeapSize;
+      latestBrowserReports.jsHeapLimitBytes = legacy.jsHeapSizeLimit;
+    }
+    try {
+      performance
+        .measureUserAgentSpecificMemory()
+        .then((m) => {
+          latestBrowserReports.uaMemoryBytes = m.bytes;
+          latestBrowserReports.uaMemoryBreakdown = (m.breakdown || []).map((b) => ({
+            types: b.types,
+            bytes: b.bytes,
+          }));
+          latestBrowserReports.uaMemorySettledAtMs = Math.round(performance.now());
+          latestBrowserReports.uaMemoryUnavailable = null;
+          dirtyBrowserReports = true;
+          flushTelemetrySoon();
+        })
+        .catch((e) => {
+          latestBrowserReports.uaMemoryUnavailable = String((e && e.message) || e);
+          dirtyBrowserReports = true;
+        });
+    } catch (e) {
+      latestBrowserReports.uaMemoryUnavailable = `throw:${String((e && e.message) || e)}`;
+      dirtyBrowserReports = true;
+    }
+  };
+  sample();
+  setInterval(sample, 2000);
+}
+
 async function main() {
   latestBrowserReports.pageBootId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   latestBrowserReports.workerBooted = false;
@@ -1682,6 +1739,7 @@ async function main() {
 
   await sleep(150);
   latestBrowserReports.workerBooted = true;
+  startMemoryReporting();
   dirtyBrowserReports = true;
   updatePreviewHud();
   await pushTelemetryNow();

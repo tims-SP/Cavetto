@@ -16,6 +16,7 @@ foundation = ["dep:serde", "dep:serde_json", "dep:tempfile"]
 
 [dependencies]
 ring = "0.17"
+thiserror = "2"
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 tempfile = { version = "3", optional = true }

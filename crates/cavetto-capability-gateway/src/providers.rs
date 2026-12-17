@@ -126,7 +126,9 @@ impl ComposedHostBackend {
         capability_id: &str,
     ) -> Result<OsAuthorizationObservation, String> {
         let obs = self.os_permissions.query_os_authorization(capability_id);
-        self.permissions.sync_os_observation(ctx, &obs)?;
+        self.permissions
+            .sync_os_observation(ctx, &obs)
+            .map_err(|error| error.to_string())?;
         Ok(obs)
     }
 }
