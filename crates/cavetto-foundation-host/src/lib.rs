@@ -362,6 +362,7 @@ fn reconcile_startup_receipt(
     Ok((receipt, status))
 }
 
+#[expect(clippy::type_complexity, reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch")]
 fn setup_core_generation(
     core: &mut Core,
     runtime: &mut Runtime,

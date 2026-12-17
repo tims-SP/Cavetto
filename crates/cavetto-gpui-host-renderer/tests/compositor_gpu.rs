@@ -1,4 +1,5 @@
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#![expect(clippy::arc_with_non_send_sync, reason = "GPUI compositor test layers are single-threaded test doubles; Arc only satisfies the compositor layer API")]
 
 fn gpu_telemetry_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

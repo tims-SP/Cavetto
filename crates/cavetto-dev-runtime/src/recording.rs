@@ -309,6 +309,7 @@ impl RecordingReplayEngine {
         self.inner.lock().active_recording.is_some()
     }
 
+    #[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
     pub fn append_entry(
         &self,
         ctx: &ExecutionContext,
@@ -456,6 +457,7 @@ impl RecordingReplayEngine {
         Ok(buf.manifest)
     }
 
+    #[expect(clippy::type_complexity, reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch")]
     pub fn load_recording_entries(&self, recording_id: &str) -> Result<(RecordingManifestRecord, Vec<RecordingEntry>, Option<Vec<u8>>), String> {
         let manifest = self
             .evidence

@@ -296,6 +296,7 @@ impl DiagnosticsAndPerfEngine {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
 pub fn inspect_node_detail(
     scene: &Scene,
     bounds: &BTreeMap<u64, BoundsRect>,

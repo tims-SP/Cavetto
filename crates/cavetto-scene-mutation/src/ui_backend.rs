@@ -299,6 +299,7 @@ impl UiHostState {
 }
 
 /// Computes Target + Bubble propagation chain (`HostEvent` list) from a `Scene`.
+#[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
 pub fn build_dispatch_chain(
     scene: &Scene,
     target_node_id: u64,
