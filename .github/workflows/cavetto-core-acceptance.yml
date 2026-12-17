@@ -39,40 +39,39 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  select:
-    runs-on: ubuntu-24.04
-    outputs:
-      matrix: ${{ steps.targets.outputs.matrix }}
-    steps:
-      - id: targets
-        shell: python
-        run: |
-          import json, os, pathlib
-          event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-          selected = event.get("inputs", {}).get("targets", "")
-          if event.get("ref") == "refs/heads/codex/core-spidermonkey-48" and "head_commit" in event:
-              for line in (event["head_commit"] or {}).get("message", "").splitlines():
-                  if line.startswith("Core-Targets:"):
-                      selected = line.partition(":")[2].strip()
-          runners = {"linux":"ubuntu-24.04", "web":"ubuntu-24.04", "windows":"windows-latest",
-                     "macos":"macos-15", "ios-simulator":"macos-15", "android-emulator":"ubuntu-24.04"}
-          targets = set(name.strip() for name in selected.split(",")) if selected else set(runners)
-          if targets - runners.keys():
-              raise ValueError("Unknown Core target")
-          # Keep the Android path dependency in the locked GPUI graph on every OS.
-          entries = [{"target":name, "runner":runner,
-                      "profile":"all-runtime" if runner.startswith("macos") else "android"}
-                     for name, runner in runners.items() if name in targets]
-          with open(os.environ["GITHUB_OUTPUT"], "a") as result:
-              print("matrix=" + json.dumps({"include":entries}), file=result)
   target:
-    needs: select
     name: ${{ matrix.target }}
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(format(',{0},', replace(inputs.targets, ' ', '')), format(',{0},', matrix.target))) &&
+      (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, matrix.target))
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+      matrix:
+        include:
+          - target: linux
+            runner: ubuntu-24.04
+            profile: android
+          - target: web
+            runner: ubuntu-24.04
+            profile: android
+          - target: windows
+            runner: windows-latest
+            profile: android
+          - target: macos
+            runner: macos-15
+            profile: all-runtime
+          - target: ios-simulator
+            runner: macos-15
+            profile: all-runtime
+          - target: android-emulator
+            runner: ubuntu-24.04
+            profile: android
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -90,13 +89,33 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/tests/requirements.txt
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: '1.100.1'
           cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: cavetto-core-${{ matrix.target }}-v1
+          cache-on-failure: false
+      - uses: taiki-e/install-action@v2
+        if: matrix.target == 'web'
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: Cache Playwright browsers
+        if: matrix.target == 'web'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.62.0-${{ hashFiles('tools/tests/requirements.txt') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-1.62.0-
       - name: Record revision and build configuration
         run: |
           mkdir -p target/reports
@@ -169,7 +188,6 @@ jobs:
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium firefox webkit
           rustup target add wasm32-unknown-unknown wasm32-wasip1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
           curl -fLsS --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$RUNNER_TEMP/wasi.tar.gz"
           echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $RUNNER_TEMP/wasi.tar.gz" | sha256sum --check
           tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
