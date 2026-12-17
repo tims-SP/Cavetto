@@ -14,8 +14,8 @@ role = "SpiderMonkey JS 引擎适配器、Stencil 缓存与原生/WASI 执行"
 
 [features]
 devtools = []
-node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:cap-std","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:rsa","dep:sha1_11","dep:getrandom","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
-node-compat-web = ["dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:rsa","dep:sha1_11","dep:getrandom","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
+node-compat = ["dep:tokio","dep:tokio-rustls","dep:rustls","dep:rustls-pemfile","dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:scrypt","dep:cap-std","dep:flate2","dep:libc","dep:hyper","dep:hyper-util","dep:http-body","dep:bytes","dep:socket2","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:rsa","dep:sha1_11","dep:getrandom","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
+node-compat-web = ["dep:ring","dep:sha1","dep:md-5","dep:hmac","dep:pbkdf2","dep:scrypt","dep:subtle","dep:zeroize","dep:pkcs8","dep:pkcs1","dep:spki","dep:sec1","dep:p256","dep:p384","dep:rsa","dep:sha1_11","dep:getrandom","dep:base64","dep:aes","dep:cbc","dep:ctr","dep:cipher"]
 node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs","rustls/prefer-post-quantum"]
 
 [workspace]
@@ -68,6 +68,7 @@ sha1 = {version="0.10",optional=true}
 md-5 = {version="0.10",optional=true}
 hmac = {version="0.12",optional=true}
 pbkdf2 = {version="0.12",optional=true}
+scrypt = {version="0.11",default-features=false,features=["simple"],optional=true}
 subtle={version="2",optional=true}
 zeroize={version="1",optional=true}
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
