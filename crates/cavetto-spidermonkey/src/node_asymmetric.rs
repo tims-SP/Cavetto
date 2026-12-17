@@ -86,7 +86,7 @@ impl Kind {
         match self {
             Self::P256 => &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             Self::P384 => &signature::ECDSA_P384_SHA384_FIXED_SIGNING,
-            _ => unreachable!(),
+            _ => unreachable!("ec_sign is only called for EC key kinds (P256/P384)"),
         }
     }
 }
@@ -453,7 +453,7 @@ impl AsymKey {
                         ("pss", "sha256") => &signature::RSA_PSS_SHA256,
                         ("pss", "sha384") => &signature::RSA_PSS_SHA384,
                         ("pss", "sha512") => &signature::RSA_PSS_SHA512,
-                        _ => unreachable!(),
+                        _ => unreachable!("validated RSA padding/hash pairs are exhaustive"),
                     };
                     let mut out = vec![0; k.public().modulus_len()];
                     k.sign(alg, &rng, data, &mut out)
@@ -495,7 +495,7 @@ impl AsymKey {
                     (Kind::P384, _, _, "der") => &signature::ECDSA_P384_SHA384_ASN1,
                     (Kind::P384, _, _, "p1363") => &signature::ECDSA_P384_SHA384_FIXED,
                     (Kind::Ed25519, _, _, _) => &signature::ED25519,
-                    _ => unreachable!(),
+                    _ => unreachable!("validated (kind, padding, hash, encoding) combinations are exhaustive"),
                 };
             empty(json!(signature::UnparsedPublicKey::new(alg, &self.public)
                 .verify(data, sig)

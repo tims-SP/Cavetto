@@ -1,6 +1,6 @@
 import { createMemo, For, onSettled, Show } from "solid-js";
 import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } from "../tokens.js";
-import type { ButtonSize, ButtonVariant, ThemeName } from "../tokens.js";
+import type { ButtonSize, ButtonVariant } from "../tokens.js";
 import { emitMotion } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
 

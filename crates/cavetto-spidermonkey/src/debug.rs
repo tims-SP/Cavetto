@@ -17,8 +17,6 @@ pub(crate) enum DebugCmd {
     Step {
         action: String,
     },
-    #[allow(dead_code)]
-    Detach,
 }
 
 impl DebugCmd {
@@ -49,7 +47,6 @@ impl DebugCmd {
                 })
                 .to_string(),
             ),
-            DebugCmd::Detach => None,
         }
     }
 }
@@ -171,7 +168,7 @@ impl DebugSession {
                 return None;
             }
             if let Some(cmd) = g.cmd_queue.pop_front() {
-                if matches!(cmd, DebugCmd::Step { .. } | DebugCmd::Detach) {
+                if matches!(cmd, DebugCmd::Step { .. }) {
                     g.paused = false;
                     g.active_pause = None;
                     if let Some(tx) = g.eval_waiter.take() {

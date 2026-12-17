@@ -549,7 +549,7 @@ impl Files {
                             target.join(item.name()).display()
                         )))
                     }),
-                    _ => unreachable!(),
+                    _ => unreachable!("all Action variants are handled above"),
                 }
             }
         }
