@@ -154,6 +154,30 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
   --out target/reports/sm-web-uikit.json
 ```
 
+### Web Preview 真机浏览器验收
+
+`cavetto-web-bridge` 在 Linux 上链接 `gpui_linux`，需要 xkbcommon 与 X11/Wayland 的开发库。只装运行库（存在 `libxkbcommon.so.0` 而没有 `.so` 软链）时，链接会以 `rust-lld: error: unable to find library -lxkbcommon` 失败；`apt-get install ca-certificates` 之类的运行期依赖无法替代。
+
+```sh
+sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+  libx11-dev libxcb1-dev libfontconfig1-dev libfreetype-dev
+cargo build --locked -p cavetto-dev-host --bin cavetto-web-bridge
+cargo build --locked -p cavetto-dev-cli --bin cavetto-dev
+```
+
+两个包要分别构建：同一条 `cargo build` 里混用 `-p A --bin x -p B` 时 `--bin` 会过滤掉 `B` 的全部二进制，只留下 `x`。
+
+`run-web-chrome-e2e.py` 不需要 Playwright 或 CDP。它自行拉起 `Xvfb 1280x800x24`，以 ANGLE/SwiftShader 启动真实浏览器，按 bridge 的 `CAVETTO_WEB_BRIDGE_READY` 判定 `engine == "spidermonkey-worker"`，等 `/bridge/state` 的 `frameSeq` 与 `gpui_web` bounds 同时就绪，再用 `import` 截取根窗口（要求 `max_stddev > 8`）并用 `xdotool` 发真实鼠标点击。
+
+```sh
+node tools/build.mjs --all --profile=debug
+python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard-suite
+```
+
+`--all` 覆盖 solid、settings-redux 与 81 组件 uikit-showcase；solid 额外跑热重载、`host.input` 空点击、`framework.invoke` 与 `debug targets`。CI 的 `gate1-linux-xvfb-and-web-chrome` 使用同一条命令，本地复跑应与之一致。
+
+2026-12-17 在 Chromium 146.0.7680.31 / SwiftShader Vulkan 1.3 上以 `25ed3f9` 复跑：三套件在 `--tls` 与不带 TLS 两种模式下都通过，`coop_coep`、`engine: spidermonkey-worker`、`frame_capture_ok` 与截图标准差（56.6–62.8）在全部套件成立，solid 的 `db5_reload_persisted`、`fetch_gateway_verified` 与热重载 `gen-3` 也成立。结构化结果见 [Web Preview 本地 e2e 证据](evidence/web-preview-e2e-local.json)。Web 目标的 `first_frame_ms`、`process_rss_kib` 与 `t4_gpu_present_latency_ms` 仍为空字段（未埋点），不能当作通过依据。
+
 [文章保存测试](../tools/e2e/run-foundation-cli.py) 默认从仓库夹具读取两篇文章。使用 `--feed PATH` 可以换成本地 Atom 或 RSS。本轮另取 [Rust 官方订阅](https://blog.rust-lang.org/feed.xml) 的本地快照，输入 SHA-256 为 `e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88`。订阅会更新，后续输出应随内容变化。
 
 无窗口的跨应用回归执行 `cargo run --locked -p cavetto-foundation-host --example library`。它从 `dist/` 加载四个 release 源码包，使用独立临时目录，验证布局配置损坏时恢复默认值、跨应用与同应用旧输入拒绝、取消后再次保存和工作区重建。Android ARM64、x86_64 均已链接完整宿主。Android 35 x86_64 另用 NDK 构建该例，将二进制、libc++_shared.so 与四个包及清单复制到一次性模拟器，使用 adb shell 在其本地文件系统内运行。测试进程在 Android 上直接加载 SpiderMonkey。
