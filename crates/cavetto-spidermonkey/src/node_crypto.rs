@@ -294,27 +294,54 @@ impl CryptoTable {
             } else {
                 ("sign", "verify")
             };
-            let valid = if spec["algorithm"] == "RSA-OAEP" {
-                usages.iter().all(|u| u == "encrypt" || u == "decrypt")
-            } else {
-                usages.contains(&json!(private_usage))
-                    && usages
-                        .iter()
-                        .all(|u| u == private_usage || u == public_usage)
-            };
-            if !valid {
-                return Err("EACCES: key generation usages".into());
-            }
-            private["usages"] = json!(if usages.contains(&json!(private_usage)) {
-                vec![private_usage]
-            } else {
-                vec![]
-            });
-            public["usages"] = json!(if usages.contains(&json!(public_usage)) {
-                vec![public_usage]
-            } else {
-                vec![]
-            });
+            let (private_usages, public_usages): (Vec<&str>, Vec<&str>) =
+                if spec["algorithm"] == "RSA-OAEP" {
+                    let valid = usages.iter().all(|u| {
+                        matches!(
+                            u.as_str(),
+                            Some("encrypt" | "decrypt" | "wrapKey" | "unwrapKey")
+                        )
+                    });
+                    if !valid {
+                        return Err("EACCES: key generation usages".into());
+                    }
+                    (
+                        usages
+                            .iter()
+                            .filter_map(|u| match u.as_str() {
+                                Some("decrypt") => Some("decrypt"),
+                                Some("unwrapKey") => Some("unwrapKey"),
+                                _ => None,
+                            })
+                            .collect(),
+                        usages
+                            .iter()
+                            .filter_map(|u| match u.as_str() {
+                                Some("encrypt") => Some("encrypt"),
+                                Some("wrapKey") => Some("wrapKey"),
+                                _ => None,
+                            })
+                            .collect(),
+                    )
+                } else {
+                    let valid = usages.contains(&json!(private_usage))
+                        && usages
+                            .iter()
+                            .all(|u| u == private_usage || u == public_usage);
+                    if !valid {
+                        return Err("EACCES: key generation usages".into());
+                    }
+                    (
+                        vec![private_usage],
+                        if usages.contains(&json!(public_usage)) {
+                            vec![public_usage]
+                        } else {
+                            vec![]
+                        },
+                    )
+                };
+            private["usages"] = json!(private_usages);
+            public["usages"] = json!(public_usages);
         }
         let key = node_asymmetric::import(&private, der)?;
         let pubkey = key.public_only();

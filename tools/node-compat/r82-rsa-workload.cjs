@@ -1,7 +1,7 @@
 const fixture=require('./r7-key-fixtures.json'),{Buffer}=require('buffer');
 const check=(v,m)=>{if(!v)throw Error(m)};
 function fails(fn,label){let err;try{fn()}catch(e){err=e}check(err,label);check(typeof err.code==='string'&&err.code.length>0,label+' error code')}
-module.exports=async function workload(crypto){
+module.exports=async function workload(crypto,jose,nodeJose){
  const entry=fixture.entries.find(e=>e.type==='rsa');
  const pub=crypto.createPublicKey(entry.publicPem),priv=crypto.createPrivateKey(entry.privatePem);
  const data=Buffer.from('cavetto R8.2 OAEP payload');
@@ -54,8 +54,25 @@ module.exports=async function workload(crypto){
  const pssSig=crypto.sign('sha256',data,{key:priv,padding:crypto.constants.RSA_PKCS1_PSS_PADDING,saltLength:16});
  check(!crypto.verify('sha256',data,{key:pub,padding:crypto.constants.RSA_PKCS1_PSS_PADDING,saltLength:32},pssSig),'RSA-PSS salt mismatch rejected');
  fails(()=>crypto.sign('sha256',data,{key:priv,padding:crypto.constants.RSA_PKCS1_PSS_PADDING,saltLength:999}),'RSA-PSS oversized salt rejected');
+ if(jose){
+  const pubKey=await jose.importSPKI(entry.publicPem,'RSA-OAEP-256');
+  const privKey=await jose.importPKCS8(entry.privatePem,'RSA-OAEP-256');
+  const jwe=await new jose.CompactEncrypt(new Uint8Array(data)).setProtectedHeader({alg:'RSA-OAEP-256',enc:'A256GCM'}).encrypt(pubKey);
+  check(Buffer.from((await jose.compactDecrypt(jwe,privKey)).plaintext).equals(data),'jose RSA-OAEP-256 JWE');
+  if(nodeJose){
+   const nPub=await nodeJose.JWK.asKey(entry.publicPem,'pem');
+   const nPriv=await nodeJose.JWK.asKey(entry.privatePem,'pem');
+   const njwe=await nodeJose.JWE.createEncrypt({format:'compact',contentAlg:'A256GCM',fields:{alg:'RSA-OAEP-256'}},nPub).update(data).final();
+   const dec=await nodeJose.JWE.createDecrypt(nPriv).decrypt(njwe);
+   check(Buffer.from(dec.plaintext).equals(data),'node-jose RSA-OAEP-256 JWE');
+   const cross=await jose.compactDecrypt(njwe,privKey);
+   check(Buffer.from(cross.plaintext).equals(data),'node-jose -> jose RSA-OAEP-256');
+   const crossDec=await nodeJose.JWE.createDecrypt(nPriv).decrypt(jwe);
+   check(Buffer.from(crossDec.plaintext).equals(data),'jose -> node-jose RSA-OAEP-256');
+  }
+ }
  const jwk=await subtle.exportKey('jwk',generated.publicKey);
  const reimported=await subtle.importKey('jwk',jwk,{name:'RSA-OAEP',hash:'SHA-256'},true,['encrypt']);
  check(Buffer.from(await subtle.decrypt({name:'RSA-OAEP'},generated.privateKey,await subtle.encrypt({name:'RSA-OAEP'},reimported,data))).equals(data),'WebCrypto RSA-OAEP JWK reimport');
- return {results:['rsa-oaep-sha1','rsa-oaep-sha256','rsa-oaep-sha384','rsa-oaep-sha512','oaep-label','tamper-reject','pem-input','error-paths','node-rsa-keygen','webcrypto-rsa-oaep','webcrypto-rsa-keygen','rsa-pss-saltlength']};
+ return {results:['rsa-oaep-sha1','rsa-oaep-sha256','rsa-oaep-sha384','rsa-oaep-sha512','oaep-label','tamper-reject','pem-input','error-paths','node-rsa-keygen','webcrypto-rsa-oaep','webcrypto-rsa-keygen','rsa-pss-saltlength','jose-jwe','node-jose-jwe']};
 };

@@ -325,17 +325,21 @@ impl AsymKey {
         }
         let usage = spec["usages"].as_array().ok_or("EINVAL: key usages")?;
         if algorithm != "NODE" {
-            let expected = match (algorithm, self.private()) {
-                ("RSA-OAEP", true) => "decrypt",
-                ("RSA-OAEP", false) => "encrypt",
-                (_, true) => "sign",
-                (_, false) => "verify",
+            let allowed: &[&str] = match (algorithm, self.private()) {
+                ("RSA-OAEP", true) => &["decrypt", "unwrapKey"],
+                ("RSA-OAEP", false) => &["encrypt", "wrapKey"],
+                (_, true) => &["sign"],
+                (_, false) => &["verify"],
             };
-            if usage.iter().any(|v| v != expected)
+            let expected = allowed[0];
+            if usage
+                .iter()
+                .any(|v| !v.as_str().is_some_and(|u| allowed.contains(&u)))
                 || (self.private() && usage.is_empty() && algorithm != "RSA-OAEP")
             {
                 return Err("EACCES: key usage".into());
             }
+            let _ = expected;
         }
         Ok(())
     }

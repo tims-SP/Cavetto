@@ -126,7 +126,7 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
  const canonical=n=>n==='RSASSA-PKCS1-V1_5'?'RSASSA-PKCS1-v1_5':n==='ED25519'?'Ed25519':n;
  function webSpec(a,extractable,usages,type,format){
   const algorithm=name(a);if(!isAsym(a))throw dom('NotSupportedError','Unsupported algorithm');
-  const allowed=algorithm==='RSA-OAEP'?['encrypt','decrypt']:['sign','verify'];
+  const allowed=algorithm==='RSA-OAEP'?['encrypt','decrypt','wrapKey','unwrapKey']:['sign','verify'];
   if(!Array.isArray(usages)||usages.some(u=>!allowed.includes(u)))throw dom('SyntaxError','Invalid key usage');
   const spec={algorithm,type,format,extractable:!!extractable,usages:[...new Set(usages)]};
   if(algorithm==='ECDSA'){if(!['P-256','P-384'].includes(a.namedCurve))throw dom('NotSupportedError','Unsupported curve');spec.curve=a.namedCurve}
@@ -162,7 +162,7 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   const spec=webSpec(a,extractable,usages,'any','pkcs8');
   if(spec.algorithm==='RSA-OAEP'){
    let pair;try{pair=await asyncOp('asym.generate',spec)}catch(e){throw dom('OperationError',e.message)}
-   return {privateKey:webAdopt(pair.privateKey,spec,spec.usages.filter(u=>u==='decrypt'),!!extractable),publicKey:webAdopt(pair.publicKey,spec,spec.usages.filter(u=>u==='encrypt'),true)};
+   return {privateKey:webAdopt(pair.privateKey,spec,spec.usages.filter(u=>u==='decrypt'||u==='unwrapKey'),!!extractable),publicKey:webAdopt(pair.publicKey,spec,spec.usages.filter(u=>u==='encrypt'||u==='wrapKey'),true)};
   }
   if(!spec.curve)throw dom('NotSupportedError','Key generation unsupported');
   if(!spec.usages.includes('sign'))throw dom('SyntaxError','Private key requires sign usage');
