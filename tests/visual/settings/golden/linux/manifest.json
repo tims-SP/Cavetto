@@ -39,7 +39,7 @@
       "name": "custom-paint-text",
       "png_file": "custom-paint-text.png",
       "max_channel_diff": 4,
-      "max_mismatch_ratio": 0.01,
+      "max_mismatch_ratio": 0.065,
       "profile": {
         "os": "linux",
         "gpu_renderer": "linux-wgpu-headless",

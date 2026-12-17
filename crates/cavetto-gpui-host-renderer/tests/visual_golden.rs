@@ -322,11 +322,21 @@ fn extended_golden_scenes() -> anyhow::Result<Vec<(&'static str, Scene, u32, u32
 
 fn extended_golden_entry(name: &str, width: u32, height: u32) -> GoldenManifestEntry {
     let is_text = matches!(name, "custom-paint-text" | "root-text-mode");
+    // Custom-paint Text uses the host's fallback font rasterizer; keep
+    // anti-aliasing/glyph-hinting drift bounded while the semantic ink test
+    // still rejects missing or unreadable text.
+    let mismatch_ratio = if name == "custom-paint-text" {
+        0.065
+    } else if is_text {
+        0.01
+    } else {
+        0.002
+    };
     GoldenManifestEntry {
         name: name.into(),
         png_file: format!("{name}.png"),
         max_channel_diff: if is_text { 4 } else { 2 },
-        max_mismatch_ratio: if is_text { 0.01 } else { 0.002 },
+        max_mismatch_ratio: mismatch_ratio,
         profile: Some(VisualProfile {
             os: std::env::consts::OS.to_string(),
             gpu_renderer: Some(format!("{}-wgpu-headless", std::env::consts::OS)),
