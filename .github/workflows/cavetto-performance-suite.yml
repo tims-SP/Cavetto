@@ -85,6 +85,7 @@ jobs:
         with:
           prefix-key: cavetto-perf-linux-v1
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
@@ -145,6 +146,7 @@ jobs:
         with:
           prefix-key: cavetto-perf-macos-v1
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build & run 4 macOS Release binaries + 4 iOS Simulator .app + 4 iOS Device TrollStore .ipa packages
         run: |
           set -euo pipefail
@@ -195,6 +197,7 @@ jobs:
         with:
           prefix-key: cavetto-perf-windows-v1
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build & run 4 Windows Release binaries
         shell: bash
         run: |
@@ -247,6 +250,7 @@ jobs:
         with:
           prefix-key: cavetto-perf-android-${{ hashFiles('tools/matrix_spec.json') }}
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD
         run: |
           set -euo pipefail

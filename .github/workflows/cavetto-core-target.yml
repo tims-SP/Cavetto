@@ -49,9 +49,13 @@ jobs:
           toolchain: '1.100.1'
           cache: false
       - uses: Swatinem/rust-cache@v2
+        if: inputs.target == 'linux' || inputs.target == 'web' || inputs.target == 'windows'
         with:
           prefix-key: cavetto-core-${{ inputs.target }}-v1
           cache-on-failure: false
+          # GitHub caches are capped at 10 GB per repository. Only main writes
+          # caches so PR runs can restore them without creating duplicates.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         if: inputs.target == 'web'
         with:
