@@ -47,7 +47,7 @@ jobs:
   target:
     name: ${{ matrix.target }}
     if: >-
-      (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(format(',{0},', replace(inputs.targets, ' ', '')), format(',{0},', matrix.target))) &&
+      (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, matrix.target)) &&
       (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, matrix.target))
     timeout-minutes: 120
     strategy:
