@@ -42,7 +42,8 @@ use std::{
 pub(super) use worker::Worker;
 
 pub(super) fn version() -> String {
-    // SpiderMonkey owns this static, nul-terminated string.
+    // SAFETY: SpiderMonkey owns this static, nul-terminated string for the
+    // lifetime of the process, so constructing a borrowed CStr is valid.
     unsafe { CStr::from_ptr(js::JS_GetImplementationVersion()) }
         .to_string_lossy()
         .into_owned()
@@ -57,6 +58,9 @@ static APPLICATION_POLICY: js::JSSecurityCallbacks = js::JSSecurityCallbacks {
     subsumes: None,
 };
 
+// SAFETY: Installed as the realm security callback; SpiderMonkey passes a live
+// context (or null), valid JS handles, and a writable `allowed` decision pointer
+// on the owning thread for the duration of the call.
 unsafe extern "C" fn deny_string_compilation(
     cx: *mut js::JSContext,
     _: js::RuntimeCode,
@@ -70,10 +74,14 @@ unsafe extern "C" fn deny_string_compilation(
 ) -> bool {
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
     if !cx.is_null() {
+        // SAFETY: `cx` is non-null and live while the security callback runs.
         let priv_ptr = unsafe { js::JS_GetContextPrivate(cx) };
         if !priv_ptr.is_null() {
+            // SAFETY: `Context::new` stores the owning `State` pointer in the
+            // context private slot, and `State` outlives the context.
             let state = unsafe { &*priv_ptr.cast::<State>() };
             if state.allow_debugger_eval.get() {
+                // SAFETY: JSAPI supplies a writable `allowed` out-pointer.
                 unsafe { *allowed = true };
                 return true;
             }
@@ -81,7 +89,7 @@ unsafe extern "C" fn deny_string_compilation(
     }
     #[cfg(not(all(not(target_os = "wasi"), feature = "devtools")))]
     let _ = cx;
-    // JSAPI supplies a valid out-parameter for the policy decision.
+    // SAFETY: JSAPI supplies a writable out-parameter for the policy decision.
     unsafe { *allowed = false };
     true
 }
@@ -96,6 +104,11 @@ impl<'a> Context<'a> {
     fn new(engine: JSEngineHandle, state: &'a State) -> Result<Self, String> {
         // mozjs::Runtime::new initializes self-hosted code immediately. The
         // internal job queue must be installed *before* that step (JSContext.cpp).
+        // SAFETY: Runs on the owning thread before the context is exposed to
+        // callbacks; `JS_NewContext` returns an owned pointer transferred into
+        // the `JSContext` RAII wrapper, `state` outlives this context, and all
+        // initialization APIs are called on the live context. The async queue
+        // is installed before self-hosted initialization as that API requires.
         unsafe {
             let raw = NonNull::new(js::JS_NewContext(
                 if state.isolated() {
@@ -163,9 +176,15 @@ impl Drop for Context<'_> {
             all(feature = "node-compat-web", target_os = "wasi")
         ))]
         if let Some(a) = &self._state.async_context {
+            // SAFETY: `self.cx` and `self._state` are the live context/state pair
+            // registered in `Context::new`, the interrupt target was removed
+            // above, and no JS callbacks can run during `Drop`.
             unsafe { a.close(&mut self.cx, self._state) }
         }
         // All rooted handles and realm guards have left scope by now.
+        // SAFETY: `JS_NewContext` created this context exactly once, all
+        // registered interrupt/async callbacks were removed above, and its
+        // owning wrapper `self.cx` owns the pointer being destroyed here.
         unsafe { js::JS_DestroyContext(self.cx.raw_cx()) };
     }
 }
@@ -233,8 +252,15 @@ impl State {
 }
 // The private pointer borrows State for Context's lifetime. Only its owner
 // thread calls these functions. Engine-internal interrupts must be allowed.
+// SAFETY: Installed as the interrupt callback; SpiderMonkey invokes it on the
+// owning thread with a live context whose private slot holds `State` for the
+// context lifetime. The callback reports cancellation and inspector pauses
+// without letting Rust unwind across the C ABI.
 #[cfg(not(target_os = "wasi"))]
 unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
+    // SAFETY: `cx` is the live context passed by SpiderMonkey; `State` is alive
+    // for the context lifetime, `insp` (when non-null) is rooted in the
+    // inspector realm, and the call handles stay valid until the callback returns.
     unsafe {
         let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
         if state.interrupt.requested.load(Ordering::Acquire) {
@@ -274,6 +300,9 @@ unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
     }
 }
 
+// SAFETY: Registered through `SetPromiseRejectionTrackerCallback` with `data`
+// pointing at the live `State`; SpiderMonkey calls it on the owning thread with
+// valid handles and keeps `State` alive for the context lifetime.
 unsafe extern "C" fn track_rejection(
     _: *mut RawJSContext,
     _: bool,
@@ -281,6 +310,7 @@ unsafe extern "C" fn track_rejection(
     status: js::PromiseRejectionHandlingState,
     data: *mut c_void,
 ) {
+    // SAFETY: `data` is the live `State` pointer installed at context creation.
     unsafe {
         let count = &(*data.cast::<State>()).unhandled;
         count.set(match status {
@@ -339,6 +369,8 @@ pub(super) fn compile_stencil_isolated(
     let mut owner = Context::new(engine, &state)?;
     let cx = &mut owner.cx;
     let options = RealmOptions::default();
+    // SAFETY: `cx` is a live owning-thread context, `options` lives in this
+    // frame, and the returned global pointer is immediately rooted by `rooted!`.
     rooted!(&in(cx) let global = unsafe {
         api::JS_NewGlobalObject(cx, &SIMPLE_GLOBAL_CLASS, ptr::null_mut(),
                                OnNewGlobalHookOption::FireOnNewGlobalHook, &*options)
@@ -376,6 +408,8 @@ fn sync_inspector_debug(cx: &mut JSContext, state: &State, allow_probe: bool) {
         elements_: arg_vals.as_ptr(),
     };
     rooted!(&in(realm_cx) let mut rval = UndefinedValue());
+    // SAFETY: `realm_cx` is entered into the rooted inspector realm and all
+    // argument/result values are live rooted handles for the duration of the call.
     unsafe {
         let _ = api::JS_CallFunctionName(
             realm_cx,
@@ -397,6 +431,8 @@ pub(super) fn run(
     let mut owner = Context::new(engine, state)?;
     let cx = &mut owner.cx;
     let options = RealmOptions::default();
+    // SAFETY: `cx` is a live owning-thread context, `options` lives in this
+    // frame, and the returned global pointer is immediately rooted by `rooted!`.
     rooted!(&in(cx) let global = unsafe {
         api::JS_NewGlobalObject(cx, &SIMPLE_GLOBAL_CLASS, ptr::null_mut(),
                                OnNewGlobalHookOption::FireOnNewGlobalHook, &*options)
@@ -407,6 +443,9 @@ pub(super) fn run(
     {
         let mut realm = AutoRealm::new_from_handle(cx, global.handle());
         let (global, cx) = realm.global_and_reborrow();
+        // SAFETY: `cx` is entered into the rooted application global's realm;
+        // every callback pointer matches the JS native ABI and stays live for
+        // the context lifetime.
         unsafe {
             if !api::InitRealmStandardClasses(cx)
                 || (!state.isolated()
@@ -454,6 +493,8 @@ pub(super) fn run(
     }
 
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    // SAFETY: `cx` is live on the owning thread, `options` lives in this frame,
+    // and the returned global pointer (or null) is immediately rooted.
     rooted!(&in(cx) let inspector = unsafe {
         if !state.isolated() && state.debug.is_some() {
             api::JS_NewGlobalObject(
@@ -472,6 +513,9 @@ pub(super) fn run(
         let mut insp_realm = AutoRealm::new_from_handle(cx, inspector.handle());
         let (insp_global, insp_cx) = insp_realm.global_and_reborrow();
         rooted!(&in(insp_cx) let mut target = global.get());
+        // SAFETY: `insp_cx` is entered into the rooted inspector realm, `target`
+        // is a rooted wrapper of the application global, and every debugger
+        // function pointer matches the JS native ABI.
         unsafe {
             if !api::InitRealmStandardClasses(insp_cx)
                 || !api::JS_DefineDebuggerObject(insp_cx, insp_global)
@@ -571,6 +615,8 @@ pub(super) fn run(
             (c"structuredClone", structured_clone, 1),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
         ] {
+            // SAFETY: `cx` and the rooted `global` are live in the application
+            // realm, and each function pointer in the table matches `JSNative`.
             if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null()
             {
                 return Err(exception(cx));
@@ -591,6 +637,8 @@ pub(super) fn run(
         (c"__cavettoAsyncSwap", async_context::swap, 1),
         (c"structuredClone", structured_clone, 1),
     ] {
+        // SAFETY: `cx` and the rooted `global` are live in the application
+        // realm, and each function pointer in the table matches `JSNative`.
         if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null() {
             return Err(exception(cx));
         }
@@ -637,6 +685,9 @@ pub(super) fn run(
     let mut last_key_gc = 0usize;
     loop {
         // Drain real engine jobs, then let Solid publish any pending work.
+        // SAFETY: Every call uses the live `cx` and rooted `global` on the
+        // owning thread. GC/job draining happen only at this host checkpoint
+        // outside native callbacks, and all handles used here are live roots.
         unsafe {
             api::RunJobs(cx);
             if let Some(error) = state.error.take() {
@@ -695,6 +746,8 @@ pub(super) fn run(
                 length_: 0,
                 elements_: ptr::null(),
             };
+            // SAFETY: `cx` and rooted `global` are live on the owning thread and
+            // all value handles stay valid for the duration of the call.
             if unsafe {
                 !api::JS_CallFunctionName(
                     cx,
@@ -738,6 +791,8 @@ pub(super) fn run(
         value = match input {
             #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
             Input::CollectGarbage => {
+                // SAFETY: Requested only between turns on the live owning-thread
+                // context, never while a native callback holds a JS slice.
                 unsafe { api::JS_GC(cx, js::GCReason::API) };
                 Ok(String::new())
             }
@@ -787,6 +842,8 @@ fn call(
         length_: 1,
         elements_: event.as_ptr(),
     };
+    // SAFETY: `cx` and rooted `global` are live in the same realm, `args`
+    // contains a root held in `event`, and `result` is a valid out-handle.
     if !unsafe { api::JS_CallFunctionName(cx, global, name.as_ptr(), &args, result) } {
         return Err(exception(cx));
     }
@@ -794,8 +851,12 @@ fn call(
 }
 
 fn value_string(cx: &mut JSContext, value: mozjs::rust::HandleValue) -> Result<String, String> {
+    // SAFETY: `cx` is live and `value` is a valid handle; ToString may run JS
+    // and returns a raw JSString pointer owned by the JS heap or null.
     let string = unsafe { mozjs::rust::ToString(cx, value) };
     let s = NonNull::new(string).ok_or_else(|| exception(cx))?;
+    // SAFETY: `s` is non-null and still rooted by the live handle above;
+    // `jsstr_to_string` only copies the string contents.
     Ok(unsafe { jsstr_to_string(cx, s) })
 }
 
@@ -804,11 +865,15 @@ fn parse_json(cx: &mut JSContext, text: &str, out: mozjs::rust::MutableHandleVal
     let Ok(len) = u32::try_from(chars.len()) else {
         return false;
     };
+    // SAFETY: `cx` is live, `chars` remains allocated for the call with length
+    // `len`, and `out` is a valid handle in that context.
     unsafe { api::JS_ParseJSON(cx, chars.as_ptr(), len, out) }
 }
 
 fn exception(cx: &mut JSContext) -> String {
     rooted!(&in(cx) let mut value = UndefinedValue());
+    // SAFETY: `cx` is a live owning-thread context and its pending-exception
+    // state is queried/cleared only here while `value` is a valid rooted handle.
     unsafe {
         if api::JS_IsExceptionPending(cx) && api::JS_GetPendingException(cx, value.handle_mut()) {
             api::JS_ClearPendingException(cx);
@@ -820,8 +885,13 @@ fn exception(cx: &mut JSContext) -> String {
     "SpiderMonkey execution failed".into()
 }
 
+// SAFETY: Registered as a JS native function; SpiderMonkey supplies a live
+// context/argument vector on the owning thread, and `callback` catches panics
+// and converts host errors before returning across the C ABI.
 #[cfg(feature = "devtools")]
 unsafe extern "C" fn console_log(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    // SAFETY: Entered from JSAPI with a live context and argument vector for the
+    // duration of this call.
     unsafe {
         callback(cx, argc, vp, |_, cx, args| {
             let level = string_arg(cx, args, 0)?;
@@ -833,7 +903,11 @@ unsafe extern "C" fn console_log(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
     }
 }
 
+// SAFETY: Registered as `cavettoEmit` in the application realm; SpiderMonkey
+// supplies a live context/argument vector and `callback` seals panics/errors
+// across the FFI boundary.
 unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    // SAFETY: Entered from JSAPI with a live context and argument vector.
     unsafe {
         callback(cx, argc, vp, |state, cx, args| {
             let text = string_arg(cx, args, 0)?;
@@ -850,8 +924,12 @@ unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> b
     }
 }
 
+// SAFETY: Registered as `__cavettoCapabilityCall`; SpiderMonkey supplies a live
+// context/argument vector and `callback` catches panics and reports host errors
+// without crossing the C ABI.
 #[cfg(not(target_os = "wasi"))]
 unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    // SAFETY: Entered from JSAPI with a live context and argument vector.
     unsafe {
         callback(cx, argc, vp, |state, cx, args| {
             let id = string_arg(cx, args, 0)?;
@@ -884,16 +962,24 @@ fn string_arg(cx: &JSContext, args: &CallArgs, index: u32) -> Result<String, Str
     if !value.is_string() {
         return Err("expected a string".into());
     }
-    // The JS stack roots this argument. No GC or user coercion is needed.
+    // SAFETY: `value.is_string()` was checked above, so `to_string()` returns a
+    // non-null JSString rooted by the argument vector, and `cx` is live on the
+    // owning thread. No GC or user coercion can run during this copy.
     Ok(unsafe { jsstr_to_string(cx, NonNull::new(value.to_string()).unwrap()) })
 }
 
+// SAFETY: Called only from registered JS native entry points with a valid live
+// context, `argc`, and `vp`; the context private slot holds `State` for the
+// context lifetime, and `catch_unwind` prevents Rust unwinding across the ABI.
 unsafe fn callback(
     cx: *mut RawJSContext,
     argc: u32,
     vp: *mut Value,
     f: impl FnOnce(&State, &mut JSContext, &CallArgs) -> Result<(), String>,
 ) -> bool {
+    // SAFETY: JSAPI grants exclusive use of the live context during a native
+    // callback; `State` and the argument vector remain valid until return, and
+    // no borrowed JS value escapes the closure.
     unsafe {
         // JSAPI grants exclusive use of the context during a native callback.
         // No Rust unwind or borrowed JS value may cross the ABI.
@@ -924,6 +1010,9 @@ fn node_id(args: &CallArgs, index: u32) -> Option<u64> {
     }
     None
 }
+// SAFETY: Registered as a JS native function in the application realm;
+// SpiderMonkey passes a live context/argument vector and `callback` catches
+// panics while converting errors to JS exceptions.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     callback(cx, argc, vp, |state, cx, args| {
@@ -953,6 +1042,9 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
         Ok(())
     })
 }
+// SAFETY: Registered as a JS native function in the application realm;
+// SpiderMonkey passes a live context/argument vector and `callback` seals
+// panics/errors across the FFI boundary.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 unsafe extern "C" fn node_write(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     callback(cx, argc, vp, |state, cx, args| {
@@ -981,6 +1073,9 @@ unsafe extern "C" fn node_write(cx: *mut RawJSContext, argc: u32, vp: *mut Value
         Ok(())
     })
 }
+// SAFETY: Registered as a JS native function in the application realm;
+// SpiderMonkey passes a live context/argument vector and `callback` catches
+// panics while reporting host errors to JS.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 unsafe extern "C" fn node_task(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     callback(cx, argc, vp, |state, cx, args| {
@@ -1043,6 +1138,9 @@ struct ExternalRead {
     all(feature = "node-compat", not(target_os = "wasi")),
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
+// SAFETY: Passed as the ArrayBuffer free callback together with an `owner`
+// created by `Box::into_raw` in `return_external`; SpiderMonkey invokes it once
+// when the buffer is released, so reconstructing the Box is unique and valid.
 unsafe extern "C" fn drop_external(_: *mut c_void, owner: *mut c_void) {
     let o = Box::from_raw(owner.cast::<ExternalRead>());
     o.metrics
@@ -1050,6 +1148,9 @@ unsafe extern "C" fn drop_external(_: *mut c_void, owner: *mut c_void) {
         .fetch_sub(o.bytes.capacity(), Ordering::Relaxed);
     o.metrics.external_freed.fetch_add(1, Ordering::Relaxed);
 }
+// SAFETY: Registered as a JS native function in the application realm;
+// SpiderMonkey supplies a live context/argument vector and `callback` contains
+// panics while translating errors to JS exceptions.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     callback(cx, argc, vp, |state, cx, args| {
@@ -1083,6 +1184,10 @@ unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
     })
 }
 
+// SAFETY: Called from node_read/node_crypto on the owning thread with a live
+// context and argument vector; ownership of `bytes`/`metrics` is either copied
+// into a JS-owned array or transferred to the Box whose owner pointer is paired
+// with `drop_external` for the lifetime of the external ArrayBuffer.
 #[cfg(any(
     all(feature = "node-compat", not(target_os = "wasi")),
     all(feature = "node-compat-web", target_os = "wasi")
@@ -1120,6 +1225,9 @@ unsafe fn return_external(
     args.rval().set(mozjs::jsval::ObjectValue(view.get()));
     Ok(())
 }
+// SAFETY: Registered as a JS native function in the application realm;
+// SpiderMonkey supplies a live context/argument vector and `callback` catches
+// panics and converts host failures into JS exceptions.
 #[cfg(any(
     all(feature = "node-compat", not(target_os = "wasi")),
     all(feature = "node-compat-web", target_os = "wasi")
@@ -1253,7 +1361,7 @@ fn crypto_operation(
     }
     let lease = if matches!(
         op,
-        "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt"
+        "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive"
     ) {
         let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
         Some(super::node_crypto::CryptoLease::Asym(table.asym_key(
@@ -1272,7 +1380,7 @@ fn crypto_operation(
         return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
     }
     let derived =
-        if matches!(op, "pbkdf2" | "hkdf") && req["key"].is_u64() && req["usage"] == "deriveKey" {
+        if matches!(op, "pbkdf2" | "hkdf" | "asym.derive") && req["key"].is_u64() && req["usage"] == "deriveKey" {
             req["derive"].clone()
         } else {
             serde_json::Value::Null
@@ -1317,6 +1425,9 @@ fn crypto_operation(
         }
     }
 }
+// SAFETY: Registered as a JS native function; SpiderMonkey passes a non-null
+// live context and a valid `(argc, vp)` argument vector on the owning thread
+// for the duration of the call.
 #[cfg(any(
     all(feature = "node-compat", not(target_os = "wasi")),
     all(feature = "node-compat-web", target_os = "wasi")
@@ -1342,20 +1453,28 @@ unsafe extern "C" fn structured_clone(cx: *mut RawJSContext, argc: u32, vp: *mut
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 fn new_js_string(cx: &mut JSContext, text: &str, mut out: mozjs::rust::MutableHandleValue) -> bool {
     let units: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: `cx` is live and `units` remains allocated for the call; the
+    // returned JSString pointer may be null and is checked before use.
     let s = unsafe { api::JS_NewUCStringCopyN(cx, units.as_ptr(), units.len()) };
     let Some(non_null) = NonNull::new(s) else {
         return false;
     };
+    // SAFETY: `non_null` was checked and points to a live JSString allocated in
+    // this context; creating a JS value from it keeps it rooted via `out`.
     out.set(mozjs::jsval::StringValue(unsafe { non_null.as_ref() }));
     true
 }
 
+// SAFETY: Registered as a JS native function in the inspector realm;
+// SpiderMonkey passes a live context/argument vector on the owning thread and
+// `callback` catches panics while reporting host errors to JS.
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn debug_exchange_pause(
     cx: *mut RawJSContext,
     argc: u32,
     vp: *mut Value,
 ) -> bool {
+    // SAFETY: Entered from JSAPI with a live context and argument vector.
     unsafe {
         callback(cx, argc, vp, |state, cx, args| {
             let text = string_arg(cx, args, 0)?;
@@ -1380,8 +1499,12 @@ unsafe extern "C" fn debug_exchange_pause(
     }
 }
 
+// SAFETY: Registered as a JS native function in the inspector realm;
+// SpiderMonkey passes a live context/argument vector and `callback` seals
+// panics/errors across the FFI boundary.
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    // SAFETY: Entered from JSAPI with a live context and argument vector.
     unsafe {
         callback(cx, argc, vp, |state, cx, args| {
             let ok = mozjs::rust::ToBoolean(mozjs::rust::Handle::from_raw(args.get(0)));
@@ -1404,12 +1527,17 @@ unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
     }
 }
 
+// SAFETY: Registered as a JS native function in the inspector realm;
+// SpiderMonkey supplies a live context/argument vector and `callback` catches
+// panics while restoring the eval permit guard before returning.
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn debug_eval_with_permit(
     cx: *mut RawJSContext,
     argc: u32,
     vp: *mut Value,
 ) -> bool {
+    // SAFETY: Entered from JSAPI with a live context and argument vector; the
+    // eval permit guard is dropped on every return path.
     unsafe {
         struct EvalPermitGuard<'a>(&'a Cell<bool>);
         impl Drop for EvalPermitGuard<'_> {

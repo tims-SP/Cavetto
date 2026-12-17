@@ -3,6 +3,7 @@ mod viewport;
 #[cfg(not(target_family = "wasm"))]
 pub mod backend;
 pub mod host_state;
+pub mod render_target;
 pub mod renderer;
 #[cfg(all(not(target_family = "wasm"), feature = "headless-capture"))]
 pub mod headless_capture;
@@ -21,11 +22,17 @@ pub use host_state::{
     NodeHostEntry,
     hit_test_nodes_with_transforms,
 };
+pub use render_target::{
+    MAX_RENDER_TARGET_DIMENSION, MAX_RENDER_TARGET_PIXELS, RenderPixelFormat, RenderTarget,
+    RenderTargetDescriptor, RenderTargetError, RenderTargetRegion, TextureAddressMode,
+    TextureFilter, TextureSampler,
+};
 pub use renderer::{EventDispatcherFn, render_scene_tree};
 #[cfg(all(not(target_family = "wasm"), feature = "headless-capture"))]
 pub use headless_capture::{
     detect_gpu_renderer_name,
     encode_rgba_to_png,
     render_scene_to_png,
+    render_scene_to_render_target,
     render_scene_to_rgba,
 };

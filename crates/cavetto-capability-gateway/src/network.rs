@@ -194,7 +194,8 @@ impl NetworkGateway {
     ) -> Result<HttpResponseData, String> {
         let (id, cancelled) = self
             .permissions
-            .begin_request(CAP_NET_HTTP, &ctx.generation_id)?;
+            .begin_request(CAP_NET_HTTP, &ctx.generation_id)
+            .map_err(|error| error.to_string())?;
         drop(admission);
         let result = self.request(ctx, spec, cancelled);
         if !self.permissions.finish_request(id) {

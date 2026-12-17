@@ -1,0 +1,50 @@
+{
+  "schema": "cavetto.node-compat.evidence.v1",
+  "task": "#59 R8.5 encrypted PKCS#8/PEM keys",
+  "status": "partial-local",
+  "date": "2026-12-17",
+  "node_reference_verdict": null,
+  "core_verdict": null,
+  "pinned_node": {
+    "version": "v24.24.0",
+    "source_commit": "5ce7963b998f5e944b6f18def1dbe23e7e2e164d"
+  },
+  "scope": [
+    "PBES2 PBKDF2-HMAC-SHA256 + AES-128-CBC/AES-256-CBC encrypted PKCS#8 PEM and DER import",
+    "encrypted PKCS#8 PEM and DER export with cipher/passphrase",
+    "Node-generated fixed RSA encrypted PEM/DER decrypt and wrong passphrase rejection"
+  ],
+  "local_checks": [
+    {
+      "command": "node tools/node-compat/r85-encrypted-keys.cjs",
+      "result": "PASS"
+    },
+    {
+      "command": "cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_crypto -- --nocapture",
+      "result": "PASS"
+    },
+    {
+      "command": "node tools/node-compat/build.cjs",
+      "result": "PASS"
+    },
+    {
+      "command": "python3 tools/docs_catalog.py --check",
+      "result": "PASS"
+    }
+  ],
+  "cohort": {
+    "r85": {
+      "declared_cases": 0,
+      "official_node_reference": "unverified",
+      "core": "unverified"
+    }
+  },
+  "unverified": [
+    "official fixed Node cohort entry and independent denominator",
+    "Linux CI acceptance verdict",
+    "WASI web bridge surface",
+    "six-target alignment",
+    "X509Certificate and encrypted key KDF/cipher variants beyond PBES2 PBKDF2-SHA256 AES-128/256-CBC"
+  ],
+  "failures": []
+}

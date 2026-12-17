@@ -34,6 +34,58 @@
         "height": 220,
         "scale_factor": 1.0
       }
+    },
+    {
+      "name": "custom-paint-text",
+      "png_file": "custom-paint-text.png",
+      "max_channel_diff": 4,
+      "max_mismatch_ratio": 0.065,
+      "profile": {
+        "os": "linux",
+        "gpu_renderer": "linux-wgpu-headless",
+        "width": 240,
+        "height": 80,
+        "scale_factor": 1.0
+      }
+    },
+    {
+      "name": "linear-gradient",
+      "png_file": "linear-gradient.png",
+      "max_channel_diff": 2,
+      "max_mismatch_ratio": 0.002,
+      "profile": {
+        "os": "linux",
+        "gpu_renderer": "linux-wgpu-headless",
+        "width": 200,
+        "height": 200,
+        "scale_factor": 1.0
+      }
+    },
+    {
+      "name": "box-shadow",
+      "png_file": "box-shadow.png",
+      "max_channel_diff": 2,
+      "max_mismatch_ratio": 0.002,
+      "profile": {
+        "os": "linux",
+        "gpu_renderer": "linux-wgpu-headless",
+        "width": 240,
+        "height": 120,
+        "scale_factor": 1.0
+      }
+    },
+    {
+      "name": "root-text-mode",
+      "png_file": "root-text-mode.png",
+      "max_channel_diff": 4,
+      "max_mismatch_ratio": 0.065,
+      "profile": {
+        "os": "linux",
+        "gpu_renderer": "linux-wgpu-headless",
+        "width": 200,
+        "height": 60,
+        "scale_factor": 1.0
+      }
     }
   ]
 }
