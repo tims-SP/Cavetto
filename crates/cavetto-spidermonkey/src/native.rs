@@ -111,6 +111,9 @@ extern "C" {
     fn atexit(func: extern "C" fn()) -> std::os::raw::c_int;
 }
 
+// SAFETY: Registered as the global SpiderMonkey build-id callback; it matches
+// the C ABI, never touches the output pointer, and always reports success so
+// SpiderMonkey accepts its built-in build id.
 unsafe extern "C" fn cavetto_build_id_op(
     _build_id: *mut mozjs::jsapi::BuildIdCharVector,
 ) -> bool {
@@ -124,12 +127,18 @@ fn shared_engine_handle() -> Result<JSEngineHandle, String> {
     if let Some(holder) = guard.as_ref() {
         return Ok(holder.0.handle());
     }
+    // SAFETY: The shared engine mutex guarantees this process-global callback is
+    // installed once before `JSEngine::init`, and `cavetto_build_id_op` matches
+    // the C ABI without dereferencing its output parameter.
     unsafe {
         mozjs::jsapi::SetProcessBuildIdOp(Some(cavetto_build_id_op));
     }
     let engine = JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
     let handle = engine.handle();
     *guard = Some(EngineHolder(engine));
+    // SAFETY: `shutdown_shared_engine` is a valid `extern "C"` function with no
+    // arguments that runs before process exit and only locks the static engine
+    // mutex. Registration is protected by the same mutex and happens once.
     unsafe {
         atexit(shutdown_shared_engine);
     }
