@@ -18,6 +18,8 @@ The broader architecture remains a proposal. The [Rust Reading desk](product/fea
 | Video Player | [Video](../crates/cavetto-desktop-host/VIDEO.md) controls mpv, local playlists, playback progress and subtitles | Playback uses a separate window. Cast requires additional software and compatible hardware |
 | E-book Reader | [Books](../crates/cavetto-desktop-host/LIBRARIES.md) reads local text, Markdown, HTML and unencrypted text EPUB publications | This path omits publisher scripts, DRM and fixed layouts |
 
+> **存储边界（强制）**：表中应用的业务状态统一由 Provider 在 App Sandbox `business/` 持久化，可再生缓存使用 `cache/`，小型设置走 `storage.app`，用户文件留在 `Cavetto Home`，开发证据走独立 `cavetto-evidence-store`。应用 UI、桌面过渡实现和 Web 适配器不得新建平行数据库/缓存接口或把私有业务状态写入用户 Home；详见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md) §4.5。
+
 The [Reading desk example](product/features/FTR-ECO-001-reading-desk.md) is a separate three-app workflow with local RSS and local file output. It tests the shared [Core](../crates/cavetto-core/README.md) and independent Scene roots. Desktop modules, optional remote services and hardware each require their own verification.
 
 For the [SpiderMonkey workflow](product/features/FTR-ECO-003-article-save.md), run `npm run dev` after installing dependencies. The bundled Reader imports local RSS or Atom. Files owns the destination picker, write, cancellation and verified receipt. The [Dev CLI workflow](../tools/e2e/run-foundation-cli.py) exercises the shared window on a selected target.

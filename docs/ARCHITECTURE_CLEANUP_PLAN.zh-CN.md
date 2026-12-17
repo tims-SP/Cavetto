@@ -36,9 +36,10 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **冻结规则**：`docs/architecture-policy.json` 的 `retiring_ui` 登记了唯一过渡单元 `cavetto-desktop`。架构校验器禁止新增 Rust/GPUI 上层应用界面；该单元只允许迁移、缺陷修复和删除，删除后必须同步移除冻结记录。
 - **既定方向与平权原则**：**后续所有上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再新增 Rust/GPUI 直连上层应用视图。基础 App 与普通 App **权限完全一致**（仅在产品设计中承担更多默认角色与生态职责，不享有 Core 私有权限或免授权特权）。
 - **破坏性边界**：不保留旧 `cavetto-desktop` 二进制/CLI、旧 Rust GPUI 应用视图、旧 Python 桌面流程测试及旧私有状态格式的运行时兼容；用户资料库文件原位保留。旧私有状态需要时只提供一次性离线导出/导入，不进入双读路径。
+- **存储接口复用原则**：业务状态（Feed 订阅/阅读状态、Board、Provider DB）由对应 Provider 在 `Core` 管理的 App Sandbox `business/` 内持久化（Host 私有入口 `Core::data_dir` / `business_dir`，Provider 自管 schema、迁移与保留策略）；可再生缓存使用 App Sandbox `cache/` 与 `Core::app_cache_dir` / `CleanupScope`，不得作为业务状态唯一来源；小型 KV 使用现有 `storage.app` capability，凭据走凭据能力，用户文件走 File Manager / `Cavetto Home`，`cavetto-evidence-store` SQLite 仅用于 Development Runtime 证据。**不新增 Feed 专用或通用平行数据库/缓存/平台持久化抽象**；平台差异只存在于既有 Core/AppGateway/Capability Provider 存储实现内部。
 - **执行顺序**：
   1. [x] 冻结过渡实现并在架构校验器中禁止新增 Rust/GPUI 应用 UI。
-  2. [ ] 将原生视图中的文件/WebDAV、图片、电子书、视频、Feed/Home 能力收敛到 Capability Gateway / Foundation Host，并补无 UI 测试。（进展：文件/WebDAV Provider 已抽取为 L2 `crates/cavetto-host-files`，原桌面 `files/local.rs`、`files/dav.rs` 与 9 项纯逻辑测试已迁入；其余能力待迁移。）
+  2. [ ] 将原生视图中的文件/WebDAV、图片、电子书、视频、Feed/Home 能力收敛到 Capability Gateway / Foundation Host，并补无 UI 测试。（进展：文件/WebDAV Provider 已抽取为 L2 `crates/cavetto-host-files`，原桌面 `files/local.rs`、`files/dav.rs` 与 9 项纯逻辑测试已迁入；其余能力待迁移。迁移必须复用三空间存储/缓存接口，并修正 §4.5 发现的宿主适配问题。）
   3. [ ] 在 `apps/foundation` 完成 Shell/Home、Feed、Board、Files、Image Library、Video Player、E-book Reader 的 SolidJS（TSX）实现与行为核对。
   4. [ ] 用 Foundation/Dev Host 真实输入测试替换 `apps/desktop/tests/` 旧流程，保留有价值的 X11/WebDAV/mpv 验证场景。
   5. [ ] 破坏性删除 `crates/cavetto-desktop-host`、`apps/desktop/tests/`、旧文档、CI、打包和 catalog 引用，并同步清理 `retiring_ui` 记录。
@@ -64,3 +65,15 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **Capability 深化**：在现有 `Register`/`Bind`/`Invoke`/`Authorization`/`Lifecycle` 骨架上，补齐通用的 `Subscribe`/`Session` 语义，以及文件/通信/媒体领域契约与第三方服务接入。
 - **Storage 同步**：`storage.sync`（宿主机目录按摘要增量同步、保留冲突副本、不静默传播删除）当前显式延后并在全平台返回 `UNSUPPORTED_CAPABILITY`，待后续专项开启。
 - **Node 兼容 / 并发响应性 / GPUI 能力开放**：分别由 `#59`（Node v24.24.0 API 台账与 Linux 优先扩展）、`#60`（R6-C5 多应用公平调度与 IR01–IR20 验收）、`#61`（固定 GPUI `v1.30.2` P0–P1 能力经 Scene/Host 契约暴露）跟进；多图形后端（`#62` / R6.4–R8）与 MCU 方向当前明确不启动。
+
+### 4.5 三空间存储接口复用审计（2026-12）
+
+以下为清理过程中对“是否另造数据库/缓存/持久化层”进行全仓核对后发现、需要随清理一并修正的同类问题：
+
+- **原则**：三空间模型（`System` / `App Sandbox` / `Cavetto Home`）与 `storage.app` capability 是唯一应用存储边界。Provider 业务数据放 App Sandbox `business/`，可再生缓存放 `cache/`，用户文件放 `Cavetto Home`，开发/测试证据放 `cavetto-evidence-store` SQLite；不得在 TSX 应用、桌面视图或 Web 适配器中新建私有数据库/缓存接口或把应用私有状态写入用户 Home。
+- **原生 Foundation Host**：`crates/cavetto-foundation-host/src/lib.rs` 当前把 `board.json`、`last-save.json` 直接写入传入的 `root`（在 `StorageSpaces::from_roots` 中作为 `home_root`），`storage_usage` 还要手工过滤这两个文件。应改为通过当前 Board / File Manager Provider 的 `Core::data_dir` 私有业务目录读写并参与 Provider 迁移/卸载；`root/Documents`、`root/Archive` 只保留用户显式保存的文章导出。
+- **Web Foundation 适配器**：`platforms/web/cavetto-foundation.js` 当前把 `board.json`、`shell.json`、`last-save.json`、`cache/` 与用户文件夹都放在同一个 OPFS library 根目录，并在空间报告中返回合成的 `.../system`、`.../sandbox`、`.../home` 路径。应按 `Core` 三空间语义落实真实的 OPFS 目录分离、业务数据隔离、缓存清理与卸载保留/删除行为，避免把私有状态呈现为用户 Home 文件。
+- **文档措辞**：`docs/PLATFORM_CAPABILITY_INVENTORY.md` 的“Application database and business storage”条目不得被理解为新增通用数据库 Provider；由 Provider 在 Core 管理的 App Sandbox `business/` 内实现自有数据库，`storage.app` 仅提供有界 KV，Development Evidence Store 仅保存运行时证据。`docs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md` 与 `docs/ARCHITECTURE_MAP.zh-CN.md` 同步明确上述归属。
+- **Node 兼容边界**：`node:sqlite` 仍为未实现/待评估（`NODE_API_LEDGER.md` R10.7）；若未来开启，也必须落在 App Sandbox `business/` / `cache/` 与既有配额/权限边界内，不开放任意宿主机路径，也不演变为通用数据库 Provider。
+- **旧桌面过渡实现**：`cavetto-desktop-host` 已通过 `core.data_dir(subject)` 取得各 Provider 私有目录（`Library::new(private, root)`），迁移时保持该边界，不把旧宿主中可能混合的路径/缓存写法带入 TSX 或 Foundation Host。
+- **修订验收**：原生与 Web 宿主的三空间目录、清理/卸载行为、Provider 迁移及用户文件保留测试一致；Feed 业务状态不在缓存中；`cavetto-evidence-store` 不被应用业务代码引用；文档与 catalog 不再暗示平行存储层。
