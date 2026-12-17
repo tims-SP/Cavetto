@@ -12,9 +12,31 @@ async function existing(dir, name) {
   }
 }
 
+async function folderHandle(root, folder) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await root.getDirectoryHandle(folder, {create:true}); }
+    catch (error) {
+      if (error.name !== "NotFoundError" || attempt >= 1) throw error;
+    }
+  }
+}
+
 async function write(dir, name, data) {
-  const handle = await dir.getFileHandle(name, {create:true});
-  const writer = await handle.createWritable();
+  let handle;
+  for (let attempt = 0; ; attempt++) {
+    try { handle = await dir.getFileHandle(name, {create:true}); break; }
+    catch (error) {
+      if (error.name !== "NotFoundError" || attempt >= 1) throw error;
+    }
+  }
+  let writer;
+  for (let attempt = 0; ; attempt++) {
+    try { writer = await handle.createWritable(); break; }
+    catch (error) {
+      if (error.name !== "NotFoundError" || attempt >= 1) throw error;
+      handle = await dir.getFileHandle(name, {create:true});
+    }
+  }
   try {
     await writer.write(data);
     await writer.close();
@@ -146,7 +168,7 @@ function startSave(library, folder, record, id, wake) {
 }
 
 async function save(root, folder, {file, name, sha256, bytes}, verifying) {
-  const dir = await root.getDirectoryHandle(folder, {create:true});
+  const dir = await folderHandle(root, folder);
   if (await existing(dir, name)) return {status:"conflict", file};
   try {
     const handle = await write(dir, name, bytes);
@@ -166,6 +188,7 @@ async function openLibrary(installation) {
   if (navigator.storage?.getDirectory && navigator.locks) {
     const root = await (await navigator.storage.getDirectory())
       .getDirectoryHandle(name, {create:true});
+    for (const folder of Object.values(FOLDERS)) await folderHandle(root, folder);
     const opfsSpaceReport = async () => {
       const homeEntries = [];
       let homeBytes = 0;
