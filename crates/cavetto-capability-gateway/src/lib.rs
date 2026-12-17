@@ -8,11 +8,27 @@ pub mod network;
 pub mod permission;
 pub mod providers;
 
-pub use linux_host::*;
-pub use native_hosts::*;
-pub use network::*;
-pub use permission::*;
-pub use providers::*;
+pub use linux_host::{CapabilityBackend, LinuxHostBackend};
+pub use native_hosts::{
+    MacosHostBackend,
+    TargetProfileHostBackend,
+    WindowsHostBackend,
+    default_host_backend,
+};
+pub use network::{CAP_NET_HTTP, HttpRequestSpec, HttpResponseData, NetworkGateway};
+pub use permission::{
+    AppLifecyclePhase,
+    CapabilityDescriptor,
+    CapabilitySupport,
+    DynamicPermissionEngine,
+    GrantScope,
+    PendingPrompt,
+    PermissionDecision,
+    PermissionState,
+    ResourceHandleEntry,
+    StoredGrant,
+};
+pub use providers::{ComposedHostBackend, DomainCapabilityProvider};
 
 #[cfg(test)]
 mod tests {

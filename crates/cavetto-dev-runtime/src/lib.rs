@@ -16,23 +16,141 @@ pub mod test_run;
 pub mod update;
 pub use cavetto_evidence_store::visual;
 
-pub use coverage::*;
-pub use debugger::*;
-pub use diagnostics::*;
-pub use inspector::*;
-pub use intervention::*;
-pub use jobs::*;
-pub use operations::*;
-pub use protocol::*;
-pub use recording::*;
-pub use scenario::*;
-pub use session::*;
-pub use sourcemap::*;
-pub use stress_replay::*;
-pub use test_control::*;
-pub use test_run::*;
-pub use update::*;
-pub use visual::*;
+pub use coverage::{CoverageLedger, CoverageState};
+pub use debugger::{
+    BreakpointEntry,
+    DebugPauseController,
+    DebugTargetDescriptor,
+    EngineIdentity,
+    PauseRequestOutcome,
+    PauseSnapshot,
+};
+pub use diagnostics::{
+    DiagnosticsAndPerfEngine,
+    FlightRecordEntry,
+    PerfInstrumentationLevel,
+    PerfSnapshotRecord,
+    annotate_png_overlay,
+    inspect_hit_test,
+    inspect_node_detail,
+};
+pub use inspector::{
+    ChangeRecord,
+    DebugValue,
+    ExpandPage,
+    InspectorRegistry,
+    ModuleSummary,
+};
+pub use intervention::{
+    CapabilitySupportEntry,
+    InterventionEngine,
+    InterventionScope,
+    ProviderFieldSchema,
+    RegisteredProvider,
+    TargetCapabilityInventory,
+};
+pub use jobs::{
+    CursorManager,
+    CursorSubscription,
+    DevBudgets,
+    JobManager,
+    JobSnapshot,
+    JobStatus,
+    JobStepReceipt,
+};
+pub use operations::{
+    OperationReceipt,
+    OperationStage,
+    OperationTracker,
+    StageReceipt,
+    StageStatus,
+    build_operation_result,
+};
+pub use protocol::{
+    CoherentHostSnapshot,
+    HostDriver,
+    HostInputOutcome,
+    HostInputRequest,
+    InputAnchor,
+    LiveHostCapabilities,
+    RuntimeRequest,
+    WaitCondition,
+};
+pub use recording::{
+    InMemoryReplayTarget,
+    InputFamily,
+    RecordingEntry,
+    RecordingReplayEngine,
+    ReplayPolicy,
+    ReplayStepOutcome,
+    ReplayTargetSession,
+};
+pub use scenario::{
+    AssertionResult,
+    EvidenceStatusKind,
+    EvidenceStatusReport,
+    ScenarioAssertion,
+    ScenarioDefinition,
+    ScenarioLifecyclePolicy,
+    ScenarioOutcome,
+    ScenarioResult,
+    ScenarioStep,
+    ScenarioStepReceipt,
+    finalize_scenario_result,
+    new_run_id,
+    promote_trace_to_scenario,
+};
+pub use session::{
+    LeaseRole,
+    RuntimeReadyDescriptor,
+    SessionState,
+    default_ready_dir,
+    discover_ready_targets,
+    is_pid_alive,
+    write_ready_descriptor,
+};
+pub use sourcemap::{
+    ComponentOwnershipEntry,
+    OriginalLocation,
+    ParsedSourceMap,
+    SourceLookupRegistry,
+};
+pub use stress_replay::{
+    GesturePointSpec,
+    GestureStepSpec,
+    SeededPrng,
+    ddmin_shrink,
+    expand_gesture_steps,
+};
+pub use test_control::{
+    DependencyCallRecord,
+    DependencyOverride,
+    FaultRule,
+    FixtureEntry,
+    HookEntry,
+    HookFamily,
+    ProviderKind,
+    RouteEntryMode,
+    RouteState,
+    TestControlEngine,
+};
+pub use test_run::{FailureClassification, TestRunEngine};
+pub use update::{
+    ArtifactFormat,
+    ArtifactManifest,
+    ModuleDigestEntry,
+    UpdateManager,
+    UpdateStatusSnapshot,
+};
+pub use visual::{
+    GoldenCompareOutcome,
+    GoldenManifest,
+    GoldenManifestEntry,
+    VisualProfile,
+    compare_png_bytes,
+    encode_rgba_png,
+    verify_visual_profile,
+};
 
 use cavetto_capability_gateway::{
     AppLifecyclePhase, CapabilityBackend, DynamicPermissionEngine, GrantScope, HttpRequestSpec,

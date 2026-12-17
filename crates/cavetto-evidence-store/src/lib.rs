@@ -2,8 +2,49 @@ pub mod envelope;
 pub mod store;
 pub mod visual;
 
-pub use envelope::*;
-pub use store::*;
+pub use envelope::{
+    CaptureInfo,
+    CaptureLevel,
+    EvidenceRecordEnvelope,
+    ExecutionContext,
+    InterventionKind,
+    InterventionRef,
+    OccurredAt,
+    OriginActor,
+    OriginChannel,
+    OriginInfo,
+    PersistenceClass,
+    ProducerInfo,
+    ProducerKind,
+    RecordContext,
+    RecordKind,
+    TraceContextRef,
+    is_known_event_name,
+    monotonic_ns_now,
+};
+pub use store::{
+    AppUpdateReceiptRecord,
+    ArtifactRecord,
+    CommitAck,
+    CoverageRecord,
+    EvidenceStoreBackend,
+    InterventionRecord,
+    PersistenceBackendKind,
+    PersistenceCapabilityReport,
+    RecordingManifestRecord,
+    RecordingSegmentRecord,
+    ReplayRunRecord,
+    SqliteEvidenceStore,
+    StoreHealth,
+    StoredEvent,
+    StoredSpan,
+    TestAttemptRecord,
+    TestRunDetail,
+    TestRunRecord,
+    TestStepRecord,
+    make_event,
+    summarize_span_tree,
+};
 
 #[cfg(test)]
 mod tests {
