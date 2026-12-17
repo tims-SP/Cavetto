@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "stage": "R8.2.1-R8.2.5,R8.2.8",
+  "stage": "R8.2.1-R8.2.5,R8.2.6-boundary,R8.2.7,R8.2.8",
   "status": "partial-local",
   "note": "Local Linux evidence on Node v22.23.4 host; official Node v24.24.0 cohort and Linux CI acceptance remain to be run (R8.2.9).",
   "commands": [
@@ -25,7 +25,7 @@
       "passed": 1,
       "failed": 0,
       "workloads": [
-        "r82-rsa.js (publicEncrypt/privateDecrypt OAEP SHA-1/256/384/512, label, tamper, keygen, WebCrypto RSA-OAEP, RSA-PSS saltLength, jose/node-jose RSA-OAEP-256 JWE)"
+        "r82-rsa.js (publicEncrypt/privateDecrypt OAEP SHA-1/256/384/512, label, tamper, keygen, async concurrency 8, WebCrypto RSA-OAEP, RSA-PSS saltLength, jose/node-jose RSA-OAEP-256 JWE, encrypted PEM rejection boundary)"
       ]
     }
   ],
@@ -40,5 +40,15 @@
     "official Node v24.24.0 cohort",
     "Linux CI acceptance",
     "encrypted PEM key import/export boundary"
-  ]
+  ],
+  "r82_7": {
+    "async_generate_key_pair_2048_concurrency": 8,
+    "all_round_trips_passed": true,
+    "gc_cleanup": "node_crypto harness verifies active_crypto_keys returns to 0 after GC and close"
+  },
+  "encrypted_pem": {
+    "status": "explicit_boundary_unsupported",
+    "export": false,
+    "import": false
+  }
 }
