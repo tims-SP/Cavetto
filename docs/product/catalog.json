@@ -37,7 +37,7 @@
       "summary": "Real Host input normalization and reverse Host-to-JS-runtime event bridge (GPUI today), owner-thread command queue, listener lifecycle, and flush barriers.",
       "doc_path": "docs/product/domains/input-events.md",
       "capabilities": [
-        "Host-to-Hermes Event Bridge",
+        "Host-to-Framework Event Bridge",
         "Listener & Commit Synchronization"
       ]
     },
@@ -912,12 +912,12 @@
     },
     {
       "id": "CTR-MATRIX-SPEC-V1",
-      "name": "Six-Platform Matrix & Hermes Spec v1",
+      "name": "Six-Platform Target Matrix & Engine Pin Spec v1",
       "kind": "protocol",
       "status": "active",
       "path": "tools/matrix_spec.json",
       "version": "1",
-      "summary": "Authoritative target matrix, pinned Hermes commit, and unsupported target exclusions.",
+      "summary": "Authoritative target matrix: supported targets, SpiderMonkey target pins and prebuilt sources, and unsupported target exclusions.",
       "owner_domain": "DOM-PLT",
       "depends_on": []
     },
@@ -1757,10 +1757,10 @@
     },
     {
       "id": "FTR-INP-001",
-      "title": "Bidirectional Hermes Event Bridge",
+      "title": "Bidirectional GPUI Event Bridge",
       "domain": "DOM-INP",
-      "capability": "Host-to-Hermes Event Bridge",
-      "summary": "Actual in-process GPUI Window input via current ID-to-coordinate or explicit point and typed owner-thread dispatch to Hermes; explicit separate framework invocation, pointer/key/text/gesture coverage and actual routing evidence.",
+      "capability": "Host-to-Framework Event Bridge",
+      "summary": "Actual in-process GPUI Window input via current ID-to-coordinate or explicit point and typed owner-thread dispatch to the JS runtime; explicit separate framework invocation, pointer/key/text/gesture coverage and actual routing evidence.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -1824,7 +1824,7 @@
       "id": "FTR-INP-002",
       "title": "Hermes Owner-Thread Command Queue",
       "domain": "DOM-INP",
-      "capability": "Host-to-Hermes Event Bridge",
+      "capability": "Host-to-Framework Event Bridge",
       "summary": "Thread-affine command queue ensuring GPUI host events drain safely into Hermes without runtime re-entry during eval_hbc.",
       "complexity": "simple",
       "status": {
@@ -2150,10 +2150,10 @@
     },
     {
       "id": "FTR-DEV-005",
-      "title": "Hermes Scope Debugger",
+      "title": "Execution Scope Debugger",
       "domain": "DOM-DEV",
       "capability": "Execution Scope Debugging",
-      "summary": "Hermes scope debugger with real pause/step, source mapping, paused-frame evaluation and supported variable/closure edits; report exact engine capability and pause lifecycle.",
+      "summary": "Scope debugger with real pause/step, source mapping, paused-frame evaluation and supported variable/closure edits; record exact engine capability, pause lifecycle and per-platform availability.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -2201,7 +2201,7 @@
         "python3 tools/e2e/run-xvfb-e2e.py --tls --expect-scope-debug",
         "python3 tools/e2e/run-web-chrome-e2e.py --all --tls (Dedicated Hermes WASM Worker -DHERMES_ENABLE_DEBUGGER=true HBC v99 SharedArrayBuffer+Atomics pause/stack/step-over/source-breakpoint/continue via cavetto-dev debug)"
       ],
-      "platforms": "Opt-in native scope-debug profile & Cavetto Web Preview Hermes WASM Worker (-DHERMES_ENABLE_DEBUGGER=true, HBC v99); strictly gated by D0/D8 verification."
+      "platforms": "Opt-in native scope-debug profile; the Cavetto Web Preview bridge reports the scope debugger as UNSUPPORTED_CAPABILITY. Strictly gated by D0/D8 verification and the recorded engine evidence."
     },
     {
       "id": "FTR-TST-001",
