@@ -1944,7 +1944,9 @@ impl DevRuntimeCore {
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or(GrantScope::Session);
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                self.permissions.grant(&ctx, cap_id, scope).map_err(|e| ("CAPABILITY_ERROR", e, false))?;
+                self.permissions
+                    .grant(&ctx, cap_id, scope)
+                    .map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
                 Ok((format!("granted capability '{cap_id}'"), json!({ "ok": true }), vec![]))
             }
             "capability.revoke" => {
@@ -1959,7 +1961,7 @@ impl DevRuntimeCore {
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 self.permissions
                     .deny_or_revoke(&ctx, cap_id, os_rev, "revoked via runtime control")
-                    .map_err(|e| ("CAPABILITY_ERROR", e, false))?;
+                    .map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
                 Ok((format!("revoked capability '{cap_id}'"), json!({ "ok": true }), vec![]))
             }
             "capability.invoke" => {
