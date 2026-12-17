@@ -227,7 +227,6 @@ impl RecordingReplayEngine {
         let _ = self.evidence.submit(rec);
     }
 
-    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn start_recording(
         &self,
         ctx: &ExecutionContext,
@@ -496,7 +495,6 @@ impl RecordingReplayEngine {
         Ok((manifest, all_entries, bundle_bytes))
     }
 
-    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn open_replay(
         &self,
         ctx: &ExecutionContext,
