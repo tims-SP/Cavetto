@@ -2,14 +2,14 @@
 //! dependencies; synchronous inputs are borrowed for the duration of JSAPI's
 //! no-GC scope. No JS references or borrowed pointers cross a worker boundary.
 use super::node_asymmetric::{self, AsymKey};
-use super::node_binary::{body, empty, BinaryMetrics, TaskResult, MAX_BINARY};
+use super::node_binary::{BinaryMetrics, MAX_BINARY, TaskResult, body, empty};
 use hmac::{Hmac, Mac};
 use ring::rand::{SecureRandom, SystemRandom};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::Digest;
 use std::{
     collections::HashMap,
-    sync::{atomic::Ordering, Arc},
+    sync::{Arc, atomic::Ordering},
 };
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
@@ -289,57 +289,77 @@ impl CryptoTable {
         public["extractable"] = json!(true);
         if spec["algorithm"] != "NODE" {
             let usages = spec["usages"].as_array().ok_or("EINVAL: key usages")?;
+            let algorithm = spec["algorithm"].as_str().unwrap_or("");
+            let agreement = matches!(algorithm, "ECDH" | "X25519");
             let (private_usage, public_usage) = if spec["algorithm"] == "RSA-OAEP" {
                 ("decrypt", "encrypt")
+            } else if agreement {
+                ("deriveBits", "")
             } else {
                 ("sign", "verify")
             };
-            let (private_usages, public_usages): (Vec<&str>, Vec<&str>) =
-                if spec["algorithm"] == "RSA-OAEP" {
-                    let valid = usages.iter().all(|u| {
-                        matches!(
-                            u.as_str(),
-                            Some("encrypt" | "decrypt" | "wrapKey" | "unwrapKey")
-                        )
-                    });
-                    if !valid {
-                        return Err("EACCES: key generation usages".into());
+            let (private_usages, public_usages): (Vec<&str>, Vec<&str>) = if agreement {
+                let valid = !usages.is_empty()
+                    && usages
+                        .iter()
+                        .all(|u| matches!(u.as_str(), Some("deriveBits" | "deriveKey")));
+                if !valid {
+                    return Err("EACCES: key generation usages".into());
+                }
+                let mut private = Vec::new();
+                for u in usages {
+                    if let Some(u) = u.as_str() {
+                        if !private.contains(&u) {
+                            private.push(u);
+                        }
                     }
-                    (
-                        usages
-                            .iter()
-                            .filter_map(|u| match u.as_str() {
-                                Some("decrypt") => Some("decrypt"),
-                                Some("unwrapKey") => Some("unwrapKey"),
-                                _ => None,
-                            })
-                            .collect(),
-                        usages
-                            .iter()
-                            .filter_map(|u| match u.as_str() {
-                                Some("encrypt") => Some("encrypt"),
-                                Some("wrapKey") => Some("wrapKey"),
-                                _ => None,
-                            })
-                            .collect(),
+                }
+                (private, Vec::new())
+            } else if spec["algorithm"] == "RSA-OAEP" {
+                let valid = usages.iter().all(|u| {
+                    matches!(
+                        u.as_str(),
+                        Some("encrypt" | "decrypt" | "wrapKey" | "unwrapKey")
                     )
-                } else {
-                    let valid = usages.contains(&json!(private_usage))
-                        && usages
-                            .iter()
-                            .all(|u| u == private_usage || u == public_usage);
-                    if !valid {
-                        return Err("EACCES: key generation usages".into());
-                    }
-                    (
-                        vec![private_usage],
-                        if usages.contains(&json!(public_usage)) {
-                            vec![public_usage]
-                        } else {
-                            vec![]
-                        },
-                    )
-                };
+                });
+                if !valid {
+                    return Err("EACCES: key generation usages".into());
+                }
+                (
+                    usages
+                        .iter()
+                        .filter_map(|u| match u.as_str() {
+                            Some("decrypt") => Some("decrypt"),
+                            Some("unwrapKey") => Some("unwrapKey"),
+                            _ => None,
+                        })
+                        .collect(),
+                    usages
+                        .iter()
+                        .filter_map(|u| match u.as_str() {
+                            Some("encrypt") => Some("encrypt"),
+                            Some("wrapKey") => Some("wrapKey"),
+                            _ => None,
+                        })
+                        .collect(),
+                )
+            } else {
+                let valid = usages.contains(&json!(private_usage))
+                    && usages
+                        .iter()
+                        .all(|u| u == private_usage || u == public_usage);
+                if !valid {
+                    return Err("EACCES: key generation usages".into());
+                }
+                (
+                    vec![private_usage],
+                    if usages.contains(&json!(public_usage)) {
+                        vec![public_usage]
+                    } else {
+                        vec![]
+                    },
+                )
+            };
             private["usages"] = json!(private_usages);
             public["usages"] = json!(public_usages);
         }
@@ -372,16 +392,22 @@ impl CryptoTable {
             "asym.verify" => "verify",
             "asym.encrypt" => "encrypt",
             "asym.decrypt" => "decrypt",
+            "asym.derive" => "deriveBits",
             _ => return Err("EINVAL: asymmetric operation".into()),
         };
-        if usage != expected {
+        if op == "asym.derive" {
+            if !matches!(usage, "deriveBits" | "deriveKey") {
+                return Err("EACCES: key operation usage".into());
+            }
+        } else if usage != expected {
             return Err("EACCES: key operation usage".into());
         }
         if algorithm != "NODE" {
             if !k.spec["usages"]
                 .as_array()
                 .is_some_and(|u| u.iter().any(|v| v == usage))
-                || k.key.private() != matches!(usage, "sign" | "decrypt")
+                || k.key.private()
+                    != matches!(usage, "sign" | "decrypt" | "deriveBits" | "deriveKey")
             {
                 return Err("EACCES: key usage".into());
             }
@@ -403,6 +429,16 @@ impl CryptoTable {
                 }
                 "ECDSA" => args["encoding"] == "p1363",
                 "ED25519" => args["hash"] == "",
+                "ECDH" => {
+                    matches!(op, "asym.derive")
+                        && args["curve"] == k.spec["curve"]
+                        && k.key.description()["curve"] == k.spec["curve"]
+                }
+                "X25519" => {
+                    matches!(op, "asym.derive")
+                        && args["curve"] == "X25519"
+                        && k.spec["curve"] == "X25519"
+                }
                 _ => false,
             };
             if !valid {
@@ -529,15 +565,17 @@ impl CryptoTable {
                     .asym
                     .get(&args["id"].as_u64().unwrap_or(0))
                     .ok_or("EINVAL: asymmetric key handle")?;
-                if k.spec["extractable"] != true {
+                if k.spec["extractable"] != true && args["internal"] != true {
                     return Err("EACCES: key is nonextractable".into());
                 }
                 k.key.export(
                     args["format"].as_str().unwrap_or(""),
                     args["type"].as_str().unwrap_or(""),
+                    args["cipher"].as_str(),
+                    args["passphraseB64"].as_str(),
                 )
             }
-            "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" => self
+            "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive" => self
                 .asym_key(
                     args["id"].as_u64().unwrap_or(0),
                     op,
@@ -546,6 +584,7 @@ impl CryptoTable {
                         "asym.sign" => "sign",
                         "asym.verify" => "verify",
                         "asym.encrypt" => "encrypt",
+                        "asym.derive" => "deriveBits",
                         _ => "decrypt",
                     },
                 )?
@@ -866,7 +905,11 @@ pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<CryptoLease>) -> Ta
     let (c, aad) = rest.split_at(split);
     let op = args[0].as_str().ok_or("EINVAL: crypto task")?;
     if let Some(CryptoLease::Asym(key)) = &key {
-        return key.operation(op, &args[1], a, b);
+        let mut result = key.operation(op, &args[1], a, b)?;
+        if op == "asym.derive" && !args[5].is_null() {
+            result.value = json!({"derived_key": args[5]});
+        }
+        return Ok(result);
     }
     if let Some(CryptoLease::Secret(k, m)) = &key {
         if is_cipher(op) {

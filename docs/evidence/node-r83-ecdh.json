@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "stage": "R8.3",
+  "status": "partial-local",
+  "note": "Local Linux evidence including Node v24.24.0 workload control; official fixed-cohort entry and Linux CI acceptance remain to be run.",
+  "commands": [
+    {
+      "name": "node-workload-control",
+      "command": "node tools/node-compat/r83-ecdh.cjs",
+      "result": "PASS",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "name": "node-crypto-integration",
+      "command": "cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_crypto",
+      "result": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "workloads": [
+        "r83-ecdh.js (fixed Node/OpenSSL P-256 and P-384 createECDH vectors, Node KeyObject diffieHellman sync/async, WebCrypto ECDH/X25519 deriveBits/deriveKey, raw/JWK/PKCS8/SPKI import/export, fixed X25519 JWK vector)"
+      ]
+    }
+  ],
+  "official": {
+    "node_reference_verdict": null,
+    "core_verdict": null,
+    "cohort": "r83",
+    "declared_cases": 0,
+    "note": "Official cohort entry pending; not counted as passed."
+  },
+  "unverified": [
+    "official fixed cohort entry",
+    "Linux CI acceptance",
+    "WASI web build and end-to-end browser check",
+    "six-platform alignment"
+  ],
+  "r83_4": {
+    "ecdh": {
+      "curves": ["P-256", "P-384"],
+      "create_ecdh": true,
+      "diffie_hellman_node_keyobjects": true,
+      "webcrypto_derive_bits": true,
+      "webcrypto_derive_key": true,
+      "formats": ["raw", "jwk", "pkcs8", "spki", "der", "pem"]
+    },
+    "x25519": {
+      "webcrypto_generate": true,
+      "webcrypto_derive_bits": true,
+      "webcrypto_derive_key": true,
+      "node_generate_key_pair": true,
+      "node_diffie_hellman": true,
+      "jwk": true,
+      "raw_public": true
+    }
+  }
+}

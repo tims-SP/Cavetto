@@ -29,7 +29,17 @@ fn crypto_and_async_context_real_npm_and_lifetime() -> Result<(), String> {
     )?;
     run(
         &mut core,
+        include_str!("../../../tools/node-compat/dist/r83-ecdh.js"),
+        true,
+    )?;
+    run(
+        &mut core,
         include_str!("../../../tools/node-compat/dist/r84-scrypt-hkdf.js"),
+        true,
+    )?;
+    run(
+        &mut core,
+        include_str!("../../../tools/node-compat/dist/r85-encrypted-keys.js"),
         true,
     )?;
     run(

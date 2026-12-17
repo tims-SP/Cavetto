@@ -21,6 +21,8 @@ mod android_entry {
 
     fn log_info(msg: &str) {
         if let (Ok(tag), Ok(text)) = (CString::new("cavetto-dev-host-android"), CString::new(msg)) {
+            // SAFETY: tag/text 由 CString::new 成功构造，指针指向以 NUL 结尾且在本调用期间存活的缓冲区；
+            // __android_log_write 仅读取这两个 C 字符串与有效优先级值 4。
             unsafe {
                 __android_log_write(4, tag.as_ptr(), text.as_ptr());
             }
@@ -47,6 +49,8 @@ mod android_entry {
             };
             let msg = format!("[{}] {}", record.target(), record.args());
             if let (Ok(tag), Ok(text)) = (CString::new("cavetto-rust"), CString::new(msg)) {
+                // SAFETY: tag/text 由 CString::new 成功构造，指针指向以 NUL 结尾且在本调用期间存活的缓冲区；
+                // prio 由日志级别映射为 5/6, __android_log_write 仅读取 C 字符串。
                 unsafe {
                     __android_log_write(prio, tag.as_ptr(), text.as_ptr());
                 }

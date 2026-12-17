@@ -616,8 +616,14 @@ pub enum PaintCommand {
     Path {
         #[serde(default)]
         ops: Vec<PathOp>,
+        /// When `true`, paints the fill. If a positive `stroke_width` is also
+        /// supplied, the same path is stroked after the fill (fill + stroke in
+        /// one command).
         #[serde(default)]
         fill: bool,
+        /// Stroke width. Stroke-only commands (`fill: false`) default to 2.0
+        /// when omitted. Filled commands stroke only when a positive width is
+        /// supplied; `None` or a non-positive value stays fill-only.
         #[serde(default)]
         stroke_width: Option<f32>,
         color: RgbaColor,

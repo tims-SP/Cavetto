@@ -32,6 +32,14 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
         raise ValueError(f"{path}: suite cell must be a JSON object")
     if cell.get("schema") != SUITE_SCHEMA:
         raise ValueError(f"{path}: expected schema {SUITE_SCHEMA!r}, got {cell.get('schema')!r}")
+    if cell.get("status") == "unsupported":
+        # A browser that cannot satisfy the Web Preview prerequisites records why,
+        # and is skipped here instead of being compared as a passing cell.
+        if not isinstance(cell.get("unsupported_reason"), str) or not cell["unsupported_reason"]:
+            raise ValueError(f"{path}: unsupported cell needs unsupported_reason")
+        if cell.get("first_frame_ms") is not None:
+            raise ValueError(f"{path}: unsupported cell must not report first_frame_ms")
+        return
     if cell.get("t4_gpu_present_latency_ms") is not None:
         raise ValueError(f"{path}: t4_gpu_present_latency_ms must stay strictly null")
     hb = cell.get("host_benchmark")
@@ -44,6 +52,20 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
         val = cell.get(req_key)
         if not isinstance(val, str) or not val.strip():
             raise ValueError(f"{path}: missing required string field {req_key!r}")
+    for opt_key in ("first_frame_ms", "browser_tree_rss_kib", "ua_memory_bytes"):
+        val = cell.get(opt_key)
+        if val is None:
+            continue
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0:
+            raise ValueError(f"{path}: {opt_key} must be a positive number when present, got {val!r}")
+    smoke = cell.get("os_smoke")
+    if isinstance(smoke, dict):
+        for opt_key in ("first_frame_ms", "browser_tree_rss_kib", "ua_memory_bytes"):
+            val = smoke.get(opt_key)
+            if val is None:
+                continue
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0:
+                raise ValueError(f"{path}: os_smoke.{opt_key} must be a positive number, got {val!r}")
     if cell.get("mode", "full") == "full":
         if cell.get("db5_backend") not in VALID_DB5:
             raise ValueError(f"{path}: invalid db5_backend {cell.get('db5_backend')!r}")

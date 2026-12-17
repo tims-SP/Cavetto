@@ -64,6 +64,52 @@ class TestDocsCatalog(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "existing component"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)
 
+    def test_rejects_retired_engine_name_on_existing_component(self):
+        cat = self._load_repo_catalog()
+        for cmp_obj in cat["components"]:
+            if cmp_obj["id"] == "CMP-PLATFORM-WEB":
+                cmp_obj["name"] = "Web/WASM Hermes & gpui_web Runner"
+        with self.assertRaisesRegex(ValueError, "retired engine"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_retired_engine_artifact_in_existing_summary(self):
+        cat = self._load_repo_catalog()
+        for cmp_obj in cat["components"]:
+            if cmp_obj["id"] == "CMP-PLATFORM-WEB":
+                cmp_obj["summary"] = "Cavetto Web Preview: dedicated HBC v99 worker."
+        with self.assertRaisesRegex(ValueError, "retired engine"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_retired_engine_name_on_accepted_feature_summary(self):
+        cat = self._load_repo_catalog()
+        by_id = {f["id"]: f for f in cat["features"]}
+        by_id["FTR-DEV-001"]["summary"] += " Recreates a fresh Hermes VM on reload."
+        with self.assertRaisesRegex(ValueError, "retired engine"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_retired_engine_name_on_accepted_feature_platforms(self):
+        cat = self._load_repo_catalog()
+        by_id = {f["id"]: f for f in cat["features"]}
+        by_id["FTR-DEV-008"]["platforms"] = "First-party app adapter for Hermes-hosted frameworks."
+        with self.assertRaisesRegex(ValueError, "retired engine"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_rejects_retired_engine_name_on_accepted_contract_summary(self):
+        cat = self._load_repo_catalog()
+        for ctr in cat["contracts"]:
+            if ctr["id"] == "CTR-HOST-CONTRACT-0.1":
+                ctr["summary"] = "Frozen boundary for the Full Hermes VM."
+        with self.assertRaisesRegex(ValueError, "retired engine"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
+    def test_allows_retired_engine_in_deprecated_records_and_evidence(self):
+        cat = self._load_repo_catalog()
+        by_id = {f["id"]: f for f in cat["features"]}
+        self.assertEqual(by_id["FTR-FRM-001"]["status"]["decision"], "deprecated")
+        self.assertIn("Hermes", by_id["FTR-FRM-001"]["title"])
+        by_id["FTR-DEV-005"]["evidence"].append("历史（Hermes，已退役）：cargo test --features scope-debug -p cavetto-hermes-bridge")
+        docs_catalog.validate_catalog(cat, REPO_ROOT)
+
     def test_rejects_verified_without_evidence(self):
         cat = self._load_repo_catalog()
         verified_ftr = next(f for f in cat["features"] if f["status"]["verification"] == "verified")
