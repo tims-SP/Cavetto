@@ -104,7 +104,8 @@ Cavetto's motion path is: Scene mutation/motion command → `MotionDomain` track
 | `BorderWidth` / `FontSize` | Overrides visual props | Executed |
 | `ContentBlur` / `BackdropBlur` | Override `VisualProps.content_blur` / `backdrop_blur`; routed through `CompositorLayerSpec` | Executed |
 | `Transform3D` | Capability reports `supports_transform_3d: false`; parser emits unsupported diagnostic | Not executed |
-| `PathProgress` / `ClipRect` / `ScrollOffset` / `ZIndex` / `NumericValue` | Domain tracks exist; no matching renderer override in `render_scene_tree` for visual properties | Incomplete execution / domain-only |
+| `PathProgress` / `ClipRect` | `PathProgress` writes the resolved `PathOps` segments into `VisualProps.motion_path` and replaces custom-paint `Path` command ops; `ClipRect` writes a node-relative `[x, y, width, height]` mask into `VisualProps.clip_rect`, applied as a GPUI `ContentMask` in `MeasuredControl` (and custom-paint canvases) | Executed at the host; unit tests cover channel-to-visual application, mask bounds, path-op conversion and a deterministic MotionDomain clip-rect tween. Path clipping / arbitrary alpha masks remain unsupported |
+| `ScrollOffset` / `ZIndex` / `NumericValue` | Domain tracks exist; no matching renderer override in `render_scene_tree` for visual properties | Incomplete execution / domain-only |
 | `CompositorLayer` group opacity / blend / blur from static `VisualProps` | Mapped in `MeasuredControl` | Executed and GPU-tested |
 
 ### 4.2 Track control behavior
@@ -134,7 +135,7 @@ The motion domain implements `TrackControlOp::{Pause, Resume, Cancel, Finish, Se
 3. Arbitrary custom shaders/materials: no public GPUI contract; only bounded built-in materials should be considered in P1.5.
 4. Public reusable offscreen `RenderTarget` handle and explicit capture/sampling contract: internal compositor pool exists; P1.1/P1.4 work.
 5. Path custom-paint options (caps, joins, miter, dash, fill rule, fill+stroke combination) are available in `PathBuilder` but not yet in the typed contract.
-6. Motion gaps listed in §4.1 (`PathProgress`/`ClipRect` execution; per-corner radii aggregation is now mapped).
+6. Motion gaps listed in §4.1: `PathProgress` and `ClipRect` now execute at the host (`PathProgress` replaces custom-paint `Path` command ops; `ClipRect` applies a GPUI `ContentMask` in `MeasuredControl` and custom-paint canvases); `ScrollOffset`/`ZIndex`/`NumericValue` remain domain-only; per-corner radii aggregation is mapped.
 7. Test gaps: linear gradient, box shadow, root text rendering mode, and the custom-paint `Text` command now have dedicated pixel goldens; Rect/Line/Path custom-paint pixel goldens remain follow-up. Host-level deterministic animation pause/resume/finish/cancel tests are covered by `motion_resync.rs`.
 8. Backends not covered by the current matrix if a future platform adapter uses an unpatched GPUI renderer: `RendererCapabilities::zed_v1_30_2()` intentionally reports `supports_compositor_layers: false` and related blur/transform flags false, which must remain the fallback declaration.
 

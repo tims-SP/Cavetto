@@ -7,13 +7,13 @@ use base64::Engine as _;
 use gpui::{
     anchored, canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, point,
     prelude::*, px, size, uniform_list, AnyElement, App, Background, Bounds, BoxShadow,
-    CompositorBlendMode, CompositorBlurAlgorithm, CompositorLayerSpec, Corners, DefiniteLength,
-    Element, ElementId, FocusHandle, FontWeight, GlobalElementId, Image, ImageFormat, ImageSource,
-    InspectorElementId, LayoutId, Length, MouseButton, ObjectFit, PathBuilder, Pixels, Position,
-    Radians, Rgba, SharedString, SharedUri, TextAlign, TextRenderingMode, TextRun,
-    TransformationMatrix, Window,
+    CompositorBlendMode, CompositorBlurAlgorithm, CompositorLayerSpec, ContentMask, Corners,
+    DefiniteLength, Element, ElementId, FocusHandle, FontWeight, GlobalElementId, Image,
+    ImageFormat, ImageSource, InspectorElementId, LayoutId, Length, MouseButton, ObjectFit,
+    PathBuilder, Pixels, Position, Radians, Rgba, SharedString, SharedUri, TextAlign,
+    TextRenderingMode, TextRun, TransformationMatrix, Window,
 };
-use cavetto_motion::{MotionPropertyChannel, MotionValue};
+use cavetto_motion::{MotionPropertyChannel, MotionValue, PathSegment};
 use cavetto_scene_mutation::contract::{
     parse_focus_props, parse_layout_and_visual, AlignProp, BlendModeProp, BlurAlgorithmProp,
     BoxShadowSpec, DirectionProp, HostEvent, JustifyProp, LengthValue, LinearGradientSpec,
@@ -339,6 +339,9 @@ struct MeasuredControl {
     node_id: u64,
     host: Rc<RefCell<HostStateTable>>,
     visual: Option<Box<VisualProps>>,
+    /// Whether the visual props should be painted through a compositor layer.
+    /// A clip-rect-only wrapper keeps `visual` but paints normally inside a content mask.
+    composite: bool,
     clip_to_bounds: bool,
     blur_override: Option<BlurAlgorithmProp>,
 }
@@ -375,15 +378,29 @@ impl Element for MeasuredControl {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let host = self.host.clone();
+        let node_id = self.node_id;
+        let visual = self.visual.as_deref();
+        let inner = &mut self.inner;
+        let clip_mask = visual.and_then(|v| motion_clip_mask_content(bounds, v));
         let mut record = |window: &mut Window| {
-            self.host.borrow_mut().record_prepaint_bounds(self.node_id, bounds, window);
-            self.inner.prepaint(window, cx);
+            match visual {
+                Some(visual) => {
+                    let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
+                    window.with_element_transform(local_tf, |window| {
+                        host.borrow_mut().record_prepaint_bounds(node_id, bounds, window);
+                        inner.prepaint(window, cx);
+                    });
+                }
+                None => {
+                    host.borrow_mut().record_prepaint_bounds(node_id, bounds, window);
+                    inner.prepaint(window, cx);
+                }
+            }
         };
-        if let Some(visual) = &self.visual {
-            let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
-            window.with_element_transform(local_tf, record);
-        } else {
-            record(window);
+        match clip_mask {
+            Some(mask) => window.with_content_mask(Some(mask), |window| record(window)),
+            None => record(window),
         }
     }
 
@@ -401,40 +418,88 @@ impl Element for MeasuredControl {
             self.inner.paint(window, cx);
             return;
         };
-        let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
-        let radii = visual_corner_radii(visual).unwrap_or([0.0; 4]);
-        let corner_radii = Corners {
-            top_left: px(radii[0]),
-            top_right: px(radii[1]),
-            bottom_right: px(radii[2]),
-            bottom_left: px(radii[3]),
+        let clip_mask = motion_clip_mask_content(bounds, visual);
+        let inner = &mut self.inner;
+        let composite = self.composite;
+        let spec = if composite {
+            let local_tf = compute_gpui_transform(bounds, visual.transform_2d);
+            let radii = visual_corner_radii(visual).unwrap_or([0.0; 4]);
+            let corner_radii = Corners {
+                top_left: px(radii[0]),
+                top_right: px(radii[1]),
+                bottom_right: px(radii[2]),
+                bottom_left: px(radii[3]),
+            };
+            let effective_algo = self.blur_override.or(visual.blur_algorithm);
+            Some(CompositorLayerSpec {
+                bounds,
+                corner_radii,
+                opacity: visual.group_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
+                transform: local_tf,
+                content_blur_radius: px(visual.content_blur.unwrap_or(0.0).max(0.0)),
+                content_blur_algorithm: match effective_algo {
+                    Some(BlurAlgorithmProp::Gaussian) => {
+                        CompositorBlurAlgorithm::GaussianSeparable
+                    }
+                    Some(BlurAlgorithmProp::DualKawase) => CompositorBlurAlgorithm::DualKawase,
+                    None => CompositorBlurAlgorithm::Auto,
+                },
+                backdrop_blur_radius: px(visual.backdrop_blur.unwrap_or(0.0).max(0.0)),
+                backdrop_tint: visual
+                    .backdrop_tint
+                    .map(|c| gpui::Hsla::from(to_gpui_rgba(c)))
+                    .unwrap_or_else(gpui::Hsla::transparent_black),
+                blend_mode: match visual.blend_mode {
+                    Some(BlendModeProp::Multiply) => CompositorBlendMode::Multiply,
+                    Some(BlendModeProp::Screen) => CompositorBlendMode::Screen,
+                    _ => CompositorBlendMode::Normal,
+                },
+                clip_to_bounds: self.clip_to_bounds,
+            })
+        } else {
+            None
         };
-        let effective_algo = self.blur_override.or(visual.blur_algorithm);
-        let spec = CompositorLayerSpec {
-            bounds,
-            corner_radii,
-            opacity: visual.group_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
-            transform: local_tf,
-            content_blur_radius: px(visual.content_blur.unwrap_or(0.0).max(0.0)),
-            content_blur_algorithm: match effective_algo {
-                Some(BlurAlgorithmProp::Gaussian) => CompositorBlurAlgorithm::GaussianSeparable,
-                Some(BlurAlgorithmProp::DualKawase) => CompositorBlurAlgorithm::DualKawase,
-                None => CompositorBlurAlgorithm::Auto,
-            },
-            backdrop_blur_radius: px(visual.backdrop_blur.unwrap_or(0.0).max(0.0)),
-            backdrop_tint: visual.backdrop_tint
-                .map(|c| gpui::Hsla::from(to_gpui_rgba(c)))
-                .unwrap_or_else(gpui::Hsla::transparent_black),
-            blend_mode: match visual.blend_mode {
-                Some(BlendModeProp::Multiply) => CompositorBlendMode::Multiply,
-                Some(BlendModeProp::Screen) => CompositorBlendMode::Screen,
-                _ => CompositorBlendMode::Normal,
-            },
-            clip_to_bounds: self.clip_to_bounds,
+        let record = |window: &mut Window| match spec {
+            Some(spec) => {
+                window.paint_compositor_layer(spec, |window| {
+                    inner.paint(window, cx);
+                });
+            }
+            None => inner.paint(window, cx),
         };
-        window.paint_compositor_layer(spec, |window| {
-            self.inner.paint(window, cx);
-        });
+        match clip_mask {
+            Some(mask) => window.with_content_mask(Some(mask), |window| record(window)),
+            None => record(window),
+        }
+    }
+}
+
+/// Build the GPUI content mask for a motion `ClipRect`, folding the node's own
+/// 2D transform into the mask bounds so translated/scaled nodes clip where they
+/// actually paint.
+fn motion_clip_mask_content(
+    bounds: Bounds<Pixels>,
+    visual: &VisualProps,
+) -> Option<ContentMask<Pixels>> {
+    let rect = visual.clip_rect?;
+    let raw = motion_clip_mask_bounds(bounds, rect);
+    let masked = if visual.transform_2d.is_some() {
+        compute_gpui_transform(bounds, visual.transform_2d).transform_bounds_pixels(raw)
+    } else {
+        raw
+    };
+    Some(ContentMask { bounds: masked })
+}
+
+/// Translate a motion `ClipRect` (`[x, y, width, height]`, node-relative) into
+/// absolute bounds for a GPUI content mask.
+fn motion_clip_mask_bounds(bounds: Bounds<Pixels>, rect: [f32; 4]) -> Bounds<Pixels> {
+    Bounds {
+        origin: point(
+            bounds.origin.x + px(rect[0]),
+            bounds.origin.y + px(rect[1]),
+        ),
+        size: size(px(rect[2].max(0.0)), px(rect[3].max(0.0))),
     }
 }
 
@@ -455,11 +520,13 @@ fn measured_control(
         );
     let hs = host_state.borrow();
     let composite = needs_compositor && hs.motion_domain.capabilities.supports_compositor_layers;
+    let has_clip_rect = visual.clip_rect.is_some();
     MeasuredControl {
         node_id,
         host: host_state.clone(),
         inner: el,
-        visual: composite.then(|| Box::new(visual.clone())),
+        visual: (composite || has_clip_rect).then(|| Box::new(visual.clone())),
+        composite,
         clip_to_bounds,
         blur_override: hs.blur_algorithm_override,
     }
@@ -717,6 +784,11 @@ fn render_node(
         return div().into_any_element();
     }
 
+    // Motion M1–M2: apply resolved typed channels from authoritative MotionDomain
+    // before specialized primitives consume the parsed visual props.
+    let (motion_overrides, _) = host_state.borrow().resolved_node_channels(node_id);
+    apply_motion_overrides(&mut visual, &mut layout, motion_overrides);
+
     // Specialized Host Primitives (`VirtualList`, `CustomPaint`, `Surface`, `OverlayScope`)
     if cat == NodeCategory::VirtualList {
         return render_virtual_list(
@@ -730,7 +802,7 @@ fn render_node(
         );
     }
     if cat == NodeCategory::CustomPaint {
-        return render_custom_paint(node, &layout, host_state);
+        return render_custom_paint(node, &layout, &visual, host_state);
     }
     if cat == NodeCategory::Image {
         return render_image_node(scene, node, &layout, &visual, host_state);
@@ -749,148 +821,6 @@ fn render_node(
             window,
             cx,
         );
-    }
-
-    // Motion M1–M2: apply resolved typed channels from authoritative MotionDomain
-    let (motion_overrides, _) = host_state.borrow().resolved_node_channels(node_id);
-    for (ch, mval) in motion_overrides {
-        match (ch, mval) {
-            (MotionPropertyChannel::Opacity, MotionValue::Scalar { value }) => {
-                visual.opacity = Some(value.clamp(0.0, 1.0));
-            }
-            (MotionPropertyChannel::Width, MotionValue::Scalar { value }) => {
-                layout.width = Some(LengthValue::Px(value.max(0.0)));
-            }
-            (MotionPropertyChannel::Height, MotionValue::Scalar { value }) => {
-                layout.height = Some(LengthValue::Px(value.max(0.0)));
-            }
-            (MotionPropertyChannel::Top, MotionValue::Scalar { value }) => {
-                layout.top = Some(LengthValue::Px(value));
-            }
-            (MotionPropertyChannel::Left, MotionValue::Scalar { value }) => {
-                layout.left = Some(LengthValue::Px(value));
-            }
-            (MotionPropertyChannel::Rect, MotionValue::Rect(r)) => {
-                layout.left = Some(LengthValue::Px(r.x));
-                layout.top = Some(LengthValue::Px(r.y));
-                layout.width = Some(LengthValue::Px(r.width.max(0.0)));
-                layout.height = Some(LengthValue::Px(r.height.max(0.0)));
-            }
-            (MotionPropertyChannel::Size, MotionValue::Size { width, height }) => {
-                layout.width = Some(LengthValue::Px(width.max(0.0)));
-                layout.height = Some(LengthValue::Px(height.max(0.0)));
-            }
-            (MotionPropertyChannel::Point, MotionValue::Point { x, y }) => {
-                layout.left = Some(LengthValue::Px(x));
-                layout.top = Some(LengthValue::Px(y));
-            }
-            (MotionPropertyChannel::CornerRadius, MotionValue::Scalar { value }) => {
-                visual.radius = Some(value.max(0.0));
-                visual.corner_radii = None;
-            }
-            (MotionPropertyChannel::CornerRadii, MotionValue::CornerRadii { radii }) => {
-                visual.corner_radii = Some(radii.map(|radius| radius.max(0.0)));
-            }
-            (MotionPropertyChannel::Padding, MotionValue::Scalar { value }) => {
-                layout.padding = Some([value.max(0.0); 4]);
-            }
-            (MotionPropertyChannel::BorderWidth, MotionValue::Scalar { value }) => {
-                visual.border_width = Some(value.max(0.0));
-            }
-            (MotionPropertyChannel::FontSize, MotionValue::Scalar { value }) => {
-                visual.font_size = Some(value.max(6.0));
-            }
-            (MotionPropertyChannel::Gap, MotionValue::Scalar { value }) => {
-                layout.gap = Some(value.max(0.0));
-            }
-            (MotionPropertyChannel::Background, MotionValue::Color(c)) => {
-                visual.background = Some(RgbaColor {
-                    r: c.r,
-                    g: c.g,
-                    b: c.b,
-                    a: c.a,
-                });
-            }
-            (MotionPropertyChannel::Color, MotionValue::Color(c)) => {
-                visual.color = Some(RgbaColor {
-                    r: c.r,
-                    g: c.g,
-                    b: c.b,
-                    a: c.a,
-                });
-            }
-            (MotionPropertyChannel::BorderColor, MotionValue::Color(c)) => {
-                visual.border_color = Some(RgbaColor {
-                    r: c.r,
-                    g: c.g,
-                    b: c.b,
-                    a: c.a,
-                });
-            }
-            (MotionPropertyChannel::BoxShadow, MotionValue::BoxShadow(s)) => {
-                visual.box_shadow = Some(vec![BoxShadowSpec {
-                    color: RgbaColor {
-                        r: s.color.r,
-                        g: s.color.g,
-                        b: s.color.b,
-                        a: s.color.a,
-                    },
-                    offset_x: s.offset_x,
-                    offset_y: s.offset_y,
-                    blur_radius: s.blur_radius,
-                    spread_radius: s.spread_radius,
-                    inset: s.inset,
-                }]);
-            }
-            (MotionPropertyChannel::LinearGradient, MotionValue::LinearGradient(g))
-                if g.stops.len() >= 2 =>
-            {
-                let a = g.stops[0];
-                let b = g.stops[g.stops.len() - 1];
-                visual.gradient = Some(LinearGradientSpec {
-                    angle: g.angle_deg,
-                    from: LinearGradientStopSpec {
-                        color: RgbaColor {
-                            r: a.color.r,
-                            g: a.color.g,
-                            b: a.color.b,
-                            a: a.color.a,
-                        },
-                        percentage: a.percentage,
-                    },
-                    to: LinearGradientStopSpec {
-                        color: RgbaColor {
-                            r: b.color.r,
-                            g: b.color.g,
-                            b: b.color.b,
-                            a: b.color.a,
-                        },
-                        percentage: b.percentage,
-                    },
-                });
-            }
-            (MotionPropertyChannel::Transform2D, MotionValue::Transform2D(t)) => {
-                visual.transform_2d = Some(Transform2DSpec {
-                    translate_x: t.translate[0],
-                    translate_y: t.translate[1],
-                    rotate_deg: t.rotate_deg,
-                    scale_x: t.scale[0],
-                    scale_y: t.scale[1],
-                    skew_x_deg: t.skew_deg[0],
-                    skew_y_deg: t.skew_deg[1],
-                    origin_x: t.origin[0],
-                    origin_y: t.origin[1],
-                    origin_is_pixels: false,
-                });
-            }
-            (MotionPropertyChannel::ContentBlur, MotionValue::Scalar { value }) => {
-                visual.content_blur = Some(value.max(0.0));
-            }
-            (MotionPropertyChannel::BackdropBlur, MotionValue::Scalar { value }) => {
-                visual.backdrop_blur = Some(value.max(0.0));
-            }
-            _ => {}
-        }
     }
 
     let el_id = ElementId::Name(SharedString::from(format!("scene-node-{node_id}")));
@@ -1477,16 +1407,196 @@ fn render_virtual_list(
         .into_any_element()
 }
 
+fn apply_motion_overrides(
+    visual: &mut VisualProps,
+    layout: &mut cavetto_scene_mutation::contract::LayoutProps,
+    motion_overrides: Vec<(MotionPropertyChannel, MotionValue)>,
+) {
+    for (ch, mval) in motion_overrides {
+        match (ch, mval) {
+            (MotionPropertyChannel::Opacity, MotionValue::Scalar { value }) => {
+                visual.opacity = Some(value.clamp(0.0, 1.0));
+            }
+            (MotionPropertyChannel::Width, MotionValue::Scalar { value }) => {
+                layout.width = Some(LengthValue::Px(value.max(0.0)));
+            }
+            (MotionPropertyChannel::Height, MotionValue::Scalar { value }) => {
+                layout.height = Some(LengthValue::Px(value.max(0.0)));
+            }
+            (MotionPropertyChannel::Top, MotionValue::Scalar { value }) => {
+                layout.top = Some(LengthValue::Px(value));
+            }
+            (MotionPropertyChannel::Left, MotionValue::Scalar { value }) => {
+                layout.left = Some(LengthValue::Px(value));
+            }
+            (MotionPropertyChannel::Rect, MotionValue::Rect(r)) => {
+                layout.left = Some(LengthValue::Px(r.x));
+                layout.top = Some(LengthValue::Px(r.y));
+                layout.width = Some(LengthValue::Px(r.width.max(0.0)));
+                layout.height = Some(LengthValue::Px(r.height.max(0.0)));
+            }
+            (MotionPropertyChannel::Size, MotionValue::Size { width, height }) => {
+                layout.width = Some(LengthValue::Px(width.max(0.0)));
+                layout.height = Some(LengthValue::Px(height.max(0.0)));
+            }
+            (MotionPropertyChannel::Point, MotionValue::Point { x, y }) => {
+                layout.left = Some(LengthValue::Px(x));
+                layout.top = Some(LengthValue::Px(y));
+            }
+            (MotionPropertyChannel::CornerRadius, MotionValue::Scalar { value }) => {
+                visual.radius = Some(value.max(0.0));
+                visual.corner_radii = None;
+            }
+            (MotionPropertyChannel::CornerRadii, MotionValue::CornerRadii { radii }) => {
+                visual.corner_radii = Some(radii.map(|radius| radius.max(0.0)));
+            }
+            (MotionPropertyChannel::Padding, MotionValue::Scalar { value }) => {
+                layout.padding = Some([value.max(0.0); 4]);
+            }
+            (MotionPropertyChannel::BorderWidth, MotionValue::Scalar { value }) => {
+                visual.border_width = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::FontSize, MotionValue::Scalar { value }) => {
+                visual.font_size = Some(value.max(6.0));
+            }
+            (MotionPropertyChannel::Gap, MotionValue::Scalar { value }) => {
+                layout.gap = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::Background, MotionValue::Color(c)) => {
+                visual.background = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::Color, MotionValue::Color(c)) => {
+                visual.color = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::BorderColor, MotionValue::Color(c)) => {
+                visual.border_color = Some(RgbaColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    a: c.a,
+                });
+            }
+            (MotionPropertyChannel::BoxShadow, MotionValue::BoxShadow(s)) => {
+                visual.box_shadow = Some(vec![BoxShadowSpec {
+                    color: RgbaColor {
+                        r: s.color.r,
+                        g: s.color.g,
+                        b: s.color.b,
+                        a: s.color.a,
+                    },
+                    offset_x: s.offset_x,
+                    offset_y: s.offset_y,
+                    blur_radius: s.blur_radius,
+                    spread_radius: s.spread_radius,
+                    inset: s.inset,
+                }]);
+            }
+            (MotionPropertyChannel::LinearGradient, MotionValue::LinearGradient(g))
+                if g.stops.len() >= 2 =>
+            {
+                let a = g.stops[0];
+                let b = g.stops[g.stops.len() - 1];
+                visual.gradient = Some(LinearGradientSpec {
+                    angle: g.angle_deg,
+                    from: LinearGradientStopSpec {
+                        color: RgbaColor {
+                            r: a.color.r,
+                            g: a.color.g,
+                            b: a.color.b,
+                            a: a.color.a,
+                        },
+                        percentage: a.percentage,
+                    },
+                    to: LinearGradientStopSpec {
+                        color: RgbaColor {
+                            r: b.color.r,
+                            g: b.color.g,
+                            b: b.color.b,
+                            a: b.color.a,
+                        },
+                        percentage: b.percentage,
+                    },
+                });
+            }
+            (MotionPropertyChannel::Transform2D, MotionValue::Transform2D(t)) => {
+                visual.transform_2d = Some(Transform2DSpec {
+                    translate_x: t.translate[0],
+                    translate_y: t.translate[1],
+                    rotate_deg: t.rotate_deg,
+                    scale_x: t.scale[0],
+                    scale_y: t.scale[1],
+                    skew_x_deg: t.skew_deg[0],
+                    skew_y_deg: t.skew_deg[1],
+                    origin_x: t.origin[0],
+                    origin_y: t.origin[1],
+                    origin_is_pixels: false,
+                });
+            }
+            (MotionPropertyChannel::ContentBlur, MotionValue::Scalar { value }) => {
+                visual.content_blur = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::BackdropBlur, MotionValue::Scalar { value }) => {
+                visual.backdrop_blur = Some(value.max(0.0));
+            }
+            (MotionPropertyChannel::ClipRect, MotionValue::ClipRect(r)) => {
+                visual.clip_rect = Some([r.x, r.y, r.width.max(0.0), r.height.max(0.0)]);
+            }
+            (MotionPropertyChannel::PathProgress, MotionValue::PathOps { segments }) => {
+                visual.motion_path = Some(segments);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn path_op_from_segment(segment: &PathSegment) -> PathOp {
+    match segment {
+        PathSegment::MoveTo { x, y } => PathOp::MoveTo { x: *x, y: *y },
+        PathSegment::LineTo { x, y } => PathOp::LineTo { x: *x, y: *y },
+        PathSegment::CurveTo { cx, cy, x, y } => PathOp::CurveTo {
+            x: *x,
+            y: *y,
+            cx: *cx,
+            cy: *cy,
+        },
+        PathSegment::Close => PathOp::Close,
+    }
+}
+
+fn apply_motion_path_to_commands(commands: &mut [PaintCommand], segments: &[PathSegment]) {
+    let motion_ops: Vec<PathOp> = segments.iter().map(path_op_from_segment).collect();
+    for cmd in commands {
+        if let PaintCommand::Path { ops, .. } = cmd {
+            *ops = motion_ops.clone();
+        }
+    }
+}
+
 fn render_custom_paint(
     node: &SceneNode,
     layout: &cavetto_scene_mutation::contract::LayoutProps,
+    visual: &VisualProps,
     host_state: Rc<RefCell<HostStateTable>>,
 ) -> AnyElement {
-    let commands: Vec<PaintCommand> = node
+    let mut commands: Vec<PaintCommand> = node
         .attrs
         .get("paintCommands")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
+    if let Some(segments) = visual.motion_path.as_ref() {
+        apply_motion_path_to_commands(&mut commands, segments);
+    }
+    let clip_rect = visual.clip_rect;
     let nid = node.id;
     let hs = host_state.clone();
     let mut el = canvas(
@@ -1495,6 +1605,10 @@ fn render_custom_paint(
             commands
         },
         move |bounds, cmds, window, cx| {
+            let clip_mask = clip_rect.map(|rect| ContentMask {
+                bounds: motion_clip_mask_bounds(bounds, rect),
+            });
+            let draw = |window: &mut Window, cx: &mut App| {
             for cmd in cmds {
                 match cmd {
                     PaintCommand::Rect { x, y, w, h, color, radius } => {
@@ -1575,6 +1689,11 @@ fn render_custom_paint(
                         }
                     }
                 }
+            }
+            };
+            match clip_mask {
+                Some(mask) => window.with_content_mask(Some(mask), |window| draw(window, cx)),
+                None => draw(window, cx),
             }
         },
     );
@@ -1966,6 +2085,146 @@ mod tests {
         assert!(matches!(parse_object_fit(&attrs), ObjectFit::ScaleDown));
         attrs.insert("objectFit".to_string(), Value::String("fill".to_string()));
         assert!(matches!(parse_object_fit(&attrs), ObjectFit::Fill));
+    }
+
+    #[test]
+    fn motion_clip_rect_and_path_progress_apply_to_visual_props() {
+        let clip = MotionValue::ClipRect(cavetto_motion::RectValue {
+            x: 8.0,
+            y: 12.0,
+            width: 64.0,
+            height: -4.0,
+        });
+        let segments = vec![
+            PathSegment::MoveTo { x: 0.0, y: 0.0 },
+            PathSegment::LineTo { x: 10.0, y: 0.0 },
+            PathSegment::CurveTo { cx: 12.0, cy: 4.0, x: 16.0, y: 8.0 },
+            PathSegment::Close,
+        ];
+        let path = MotionValue::PathOps {
+            segments: segments.clone(),
+        };
+        let mut visual = VisualProps::default();
+        let mut layout = cavetto_scene_mutation::contract::LayoutProps::default();
+        apply_motion_overrides(
+            &mut visual,
+            &mut layout,
+            vec![
+                (MotionPropertyChannel::ClipRect, clip),
+                (MotionPropertyChannel::PathProgress, path),
+            ],
+        );
+        // Negative dimensions clamp to zero so the mask can never invert.
+        assert_eq!(visual.clip_rect, Some([8.0, 12.0, 64.0, 0.0]));
+        assert_eq!(visual.motion_path, Some(segments.clone()));
+
+        let mask_bounds = motion_clip_mask_bounds(
+            Bounds {
+                origin: point(px(10.0), px(20.0)),
+                size: size(px(200.0), px(120.0)),
+            },
+            [5.0, 6.0, 30.0, 40.0],
+        );
+        assert_eq!(f32::from(mask_bounds.origin.x), 15.0);
+        assert_eq!(f32::from(mask_bounds.origin.y), 26.0);
+        assert_eq!(f32::from(mask_bounds.size.width), 30.0);
+        assert_eq!(f32::from(mask_bounds.size.height), 40.0);
+
+        // A node-local transform is folded into the mask bounds so a translated
+        // node clips where it actually paints.
+        let transformed = VisualProps {
+            clip_rect: Some([0.0, 0.0, 50.0, 50.0]),
+            transform_2d: Some(cavetto_scene_mutation::contract::Transform2DSpec {
+                translate_x: 10.0,
+                ..Default::default()
+            }),
+            ..VisualProps::default()
+        };
+        let mask = motion_clip_mask_content(
+            Bounds {
+                origin: point(px(100.0), px(100.0)),
+                size: size(px(200.0), px(200.0)),
+            },
+            &transformed,
+        )
+        .expect("mask");
+        assert_eq!(f32::from(mask.bounds.origin.x), 110.0);
+        assert_eq!(f32::from(mask.bounds.origin.y), 100.0);
+
+        let converted: Vec<PathOp> = segments.iter().map(path_op_from_segment).collect();
+        assert_eq!(
+            converted,
+            vec![
+                PathOp::MoveTo { x: 0.0, y: 0.0 },
+                PathOp::LineTo { x: 10.0, y: 0.0 },
+                PathOp::CurveTo { x: 16.0, y: 8.0, cx: 12.0, cy: 4.0 },
+                PathOp::Close,
+            ]
+        );
+
+        let mut commands = vec![
+            PaintCommand::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 10.0,
+                h: 10.0,
+                color: RgbaColor { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
+                radius: None,
+            },
+            PaintCommand::Path {
+                ops: vec![PathOp::MoveTo { x: 1.0, y: 1.0 }],
+                fill: false,
+                stroke_width: Some(2.0),
+                color: RgbaColor { r: 1.0, g: 0.0, b: 0.0, a: 1.0 },
+            },
+        ];
+        apply_motion_path_to_commands(&mut commands, &segments);
+        match &commands[0] {
+            PaintCommand::Rect { x, .. } => assert_eq!(*x, 0.0),
+            _ => panic!("rect command must stay untouched"),
+        }
+        match &commands[1] {
+            PaintCommand::Path { ops, fill, .. } => {
+                assert!(!*fill);
+                assert_eq!(ops, &converted);
+            }
+            _ => panic!("path command expected"),
+        }
+    }
+
+    #[test]
+    fn host_motion_domain_resolves_clip_rect_and_path_progress_channels() {
+        use cavetto_motion::ClockMode;
+        use serde_json::json;
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "canvas", ""]),
+                json!(["attr", 2, "id", "paint"]),
+                json!(["insert", 1, 2, null]),
+                json!(["motion", 2, {"op":"submit_track", "track":{
+                    "track_id":"paint-clip","identity":{"scene_id":"main","element_id":"paint"},
+                    "channel":"clip_rect","driver":{"kind":"tween","duration_ms":100,"easing":"linear"},
+                    "from":{"kind":"clip_rect","x":0.0,"y":0.0,"width":100.0,"height":100.0},
+                    "to":{"kind":"clip_rect","x":0.0,"y":0.0,"width":40.0,"height":100.0}
+                }}]),
+            ])
+            .unwrap();
+        let mut hs = HostStateTable::new();
+        hs.element_id_by_node.insert(2, "paint".into());
+        hs.node_id_by_element.insert("paint".into(), 2);
+        hs.motion_domain.clock.set_mode(ClockMode::DeterministicTest);
+        hs.ingest_scene_motion_events(&scene);
+        hs.motion_domain.advance_ms(50.0);
+        let (channels, active) = hs.resolved_node_channels(2);
+        assert!(active);
+        let mut visual = VisualProps::default();
+        let mut layout = cavetto_scene_mutation::contract::LayoutProps::default();
+        apply_motion_overrides(&mut visual, &mut layout, channels);
+        let rect = visual.clip_rect.expect("clip_rect override");
+        assert!(rect[2] > 40.0 && rect[2] < 100.0, "width should interpolate, got {rect:?}");
+        assert_eq!(rect[3], 100.0);
     }
 }
 
