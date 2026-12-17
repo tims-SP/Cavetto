@@ -244,6 +244,99 @@ fn golden_dir() -> PathBuf {
         .join(std::env::consts::OS)
 }
 
+fn custom_paint_text_scene() -> anyhow::Result<Scene> {
+    build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 240],
+        ["attr", 2, "height", 80],
+        ["attr", 2, "background", "#101010"],
+        ["create", 3, "element", "custom_paint", ""],
+        ["attr", 3, "width", 240],
+        ["attr", 3, "height", 80],
+        ["attr", 3, "paintCommands", [
+            {"kind": "text", "x": 16.0, "y": 24.0, "text": "Golden Text", "size": 20.0,
+             "color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}
+        ]],
+        ["insert", 2, 3, null],
+        ["insert", 1, 2, null]
+    ]))
+}
+
+fn linear_gradient_scene() -> anyhow::Result<Scene> {
+    build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 200],
+        ["attr", 2, "height", 200],
+        ["attr", 2, "gradient", {"angle": 180.0, "colors": ["#ff0000", "#0000ff"]}],
+        ["insert", 1, 2, null]
+    ]))
+}
+
+fn box_shadow_scene() -> anyhow::Result<Scene> {
+    build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 240],
+        ["attr", 2, "height", 120],
+        ["attr", 2, "background", "#eeeeee"],
+        ["attr", 2, "flexDirection", "column"],
+        ["attr", 2, "alignItems", "center"],
+        ["create", 3, "element", "view", ""],
+        ["attr", 3, "width", 160],
+        ["attr", 3, "height", 60],
+        ["attr", 3, "background", "#ffffff"],
+        ["attr", 3, "boxShadow", {"color": "rgba(0,0,0,0.55)", "offsetY": 8.0, "blurRadius": 14.0}],
+        ["insert", 2, 3, null],
+        ["insert", 1, 2, null]
+    ]))
+}
+
+fn root_text_mode_scene() -> anyhow::Result<Scene> {
+    build_scene(json!([
+        ["create", 1, "fragment", "", ""],
+        ["create", 2, "element", "view", ""],
+        ["attr", 2, "width", 200],
+        ["attr", 2, "height", 60],
+        ["attr", 2, "background", "#101010"],
+        ["attr", 2, "textRenderingMode", "grayscale"],
+        ["create", 3, "element", "text", ""],
+        ["create", 4, "text", "", "Mode"],
+        ["attr", 3, "color", "#ffffff"],
+        ["attr", 3, "fontSize", 16],
+        ["insert", 3, 4, null],
+        ["insert", 2, 3, null],
+        ["insert", 1, 2, null]
+    ]))
+}
+
+fn extended_golden_scenes() -> anyhow::Result<Vec<(&'static str, Scene, u32, u32)>> {
+    Ok(vec![
+        ("custom-paint-text", custom_paint_text_scene()?, 240, 80),
+        ("linear-gradient", linear_gradient_scene()?, 200, 200),
+        ("box-shadow", box_shadow_scene()?, 240, 120),
+        ("root-text-mode", root_text_mode_scene()?, 200, 60),
+    ])
+}
+
+fn extended_golden_entry(name: &str, width: u32, height: u32) -> GoldenManifestEntry {
+    let is_text = matches!(name, "custom-paint-text" | "root-text-mode");
+    GoldenManifestEntry {
+        name: name.into(),
+        png_file: format!("{name}.png"),
+        max_channel_diff: if is_text { 4 } else { 2 },
+        max_mismatch_ratio: if is_text { 0.01 } else { 0.002 },
+        profile: Some(VisualProfile {
+            os: std::env::consts::OS.to_string(),
+            gpu_renderer: Some(format!("{}-wgpu-headless", std::env::consts::OS)),
+            width,
+            height,
+            scale_factor: 1.0,
+        }),
+    }
+}
+
 #[test]
 fn calibration_known_color_orientation_scale_and_stability() -> anyhow::Result<()> {
     let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -340,7 +433,7 @@ fn golden_button_dialog_and_negative_defects() -> anyhow::Result<()> {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("button-card.png"), &card_png)?;
         std::fs::write(dir.join("confirm-dialog.png"), &dialog_png)?;
-        let manifest = GoldenManifest {
+        let mut manifest = GoldenManifest {
             schema: "cavetto.golden.manifest.v1".into(),
             suite_id: "settings-minimal-v1".into(),
             profile: VisualProfile {
@@ -379,6 +472,12 @@ fn golden_button_dialog_and_negative_defects() -> anyhow::Result<()> {
                 },
             ],
         };
+        for (name, scene, width, height) in extended_golden_scenes()? {
+            let img = render_offscreen(&scene, width, height, 1.0)?;
+            let png = encode_rgba_png(&img).map_err(|e| anyhow::anyhow!(e))?;
+            std::fs::write(dir.join(format!("{name}.png")), &png)?;
+            manifest.entries.push(extended_golden_entry(name, width, height));
+        }
         std::fs::write(
             &manifest_path,
             serde_json::to_string_pretty(&manifest)? + "\n",
@@ -428,6 +527,32 @@ fn golden_button_dialog_and_negative_defects() -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!(e))?;
     assert!(dlg_cmp.matched, "confirm-dialog golden mismatch: {dlg_cmp:?}");
+
+    // Remaining feature PNG baselines: custom paint text, linear gradient, box shadow, root text mode.
+    for (name, scene, width, height) in extended_golden_scenes()? {
+        let entry = manifest.entries.iter().find(|e| e.name == name)
+            .ok_or_else(|| anyhow::anyhow!("missing manifest entry for {name}"))?;
+        let img = render_offscreen(&scene, width, height, 1.0)?;
+        let png = encode_rgba_png(&img).map_err(|e| anyhow::anyhow!(e))?;
+        let expected = std::fs::read(dir.join(&entry.png_file))?;
+        let profile = VisualProfile {
+            os: std::env::consts::OS.to_string(),
+            gpu_renderer: Some(format!("{}-wgpu-headless", std::env::consts::OS)),
+            width: img.width(),
+            height: img.height(),
+            scale_factor: 1.0,
+        };
+        verify_visual_profile(entry.profile.as_ref().unwrap_or(&manifest.profile), &profile)
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let cmp = compare_png_bytes(
+            &expected,
+            &png,
+            entry.max_channel_diff,
+            entry.max_mismatch_ratio,
+        )
+        .map_err(|e| anyhow::anyhow!(e))?;
+        assert!(cmp.matched, "{name} golden mismatch: {cmp:?}");
+    }
 
     // Negative defect 1: Color defect
     let color_defect = encode_rgba_png(&render_offscreen(
@@ -544,22 +669,7 @@ fn custom_paint_primitives_render_expected_pixels() -> anyhow::Result<()> {
 #[test]
 fn custom_paint_text_renders_ink_pixels() -> anyhow::Result<()> {
     let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let scene = build_scene(json!([
-        ["create", 1, "fragment", "", ""],
-        ["create", 2, "element", "view", ""],
-        ["attr", 2, "width", 240],
-        ["attr", 2, "height", 80],
-        ["attr", 2, "background", "#101010"],
-        ["create", 3, "element", "custom_paint", ""],
-        ["attr", 3, "width", 240],
-        ["attr", 3, "height", 80],
-        ["attr", 3, "paintCommands", [
-            {"kind": "text", "x": 16.0, "y": 24.0, "text": "Golden Text", "size": 20.0,
-             "color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}
-        ]],
-        ["insert", 2, 3, null],
-        ["insert", 1, 2, null]
-    ]))?;
+    let scene = custom_paint_text_scene()?;
     let img = render_offscreen(&scene, 240, 80, 1.0)?;
     let ink = count_pixels_in(&img, 16, 18, 180, 58, |p| p[0] > 170 && p[1] > 170 && p[2] > 170);
     assert!(ink >= 12, "expected white custom-paint text ink pixels, got {ink}");
@@ -570,14 +680,7 @@ fn custom_paint_text_renders_ink_pixels() -> anyhow::Result<()> {
 #[test]
 fn linear_gradient_renders_distinct_endpoint_colors() -> anyhow::Result<()> {
     let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let scene = build_scene(json!([
-        ["create", 1, "fragment", "", ""],
-        ["create", 2, "element", "view", ""],
-        ["attr", 2, "width", 200],
-        ["attr", 2, "height", 200],
-        ["attr", 2, "gradient", {"angle": 180.0, "colors": ["#ff0000", "#0000ff"]}],
-        ["insert", 1, 2, null]
-    ]))?;
+    let scene = linear_gradient_scene()?;
     let img = render_offscreen(&scene, 200, 200, 1.0)?;
     let top = img.get_pixel(100, 8).0;
     let bottom = img.get_pixel(100, 192).0;
@@ -599,22 +702,7 @@ fn linear_gradient_renders_distinct_endpoint_colors() -> anyhow::Result<()> {
 #[test]
 fn box_shadow_renders_outside_card_shadow() -> anyhow::Result<()> {
     let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let scene = build_scene(json!([
-        ["create", 1, "fragment", "", ""],
-        ["create", 2, "element", "view", ""],
-        ["attr", 2, "width", 240],
-        ["attr", 2, "height", 120],
-        ["attr", 2, "background", "#eeeeee"],
-        ["attr", 2, "flexDirection", "column"],
-        ["attr", 2, "alignItems", "center"],
-        ["create", 3, "element", "view", ""],
-        ["attr", 3, "width", 160],
-        ["attr", 3, "height", 60],
-        ["attr", 3, "background", "#ffffff"],
-        ["attr", 3, "boxShadow", {"color": "rgba(0,0,0,0.55)", "offsetY": 8.0, "blurRadius": 14.0}],
-        ["insert", 2, 3, null],
-        ["insert", 1, 2, null]
-    ]))?;
+    let scene = box_shadow_scene()?;
     let img = render_offscreen(&scene, 240, 120, 1.0)?;
     let shadow = count_pixels_in(&img, 50, 70, 190, 94, |p| p[0] < 190 && p[1] < 190 && p[2] < 190);
     assert!(shadow >= 5, "expected shadow pixels below the card, got {shadow}");
@@ -625,21 +713,7 @@ fn box_shadow_renders_outside_card_shadow() -> anyhow::Result<()> {
 #[test]
 fn root_text_rendering_mode_propagates_and_renders_ink() -> anyhow::Result<()> {
     let _guard = GPU_RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let scene = build_scene(json!([
-        ["create", 1, "fragment", "", ""],
-        ["create", 2, "element", "view", ""],
-        ["attr", 2, "width", 200],
-        ["attr", 2, "height", 60],
-        ["attr", 2, "background", "#101010"],
-        ["attr", 2, "textRenderingMode", "grayscale"],
-        ["create", 3, "element", "text", ""],
-        ["create", 4, "text", "", "Mode"],
-        ["attr", 3, "color", "#ffffff"],
-        ["attr", 3, "fontSize", 16],
-        ["insert", 3, 4, null],
-        ["insert", 2, 3, null],
-        ["insert", 1, 2, null]
-    ]))?;
+    let scene = root_text_mode_scene()?;
     let (img, host_state) = render_offscreen_with_state(&scene, 200, 60, 1.0)?;
     assert_eq!(
         host_state.borrow().last_text_rendering_mode,
