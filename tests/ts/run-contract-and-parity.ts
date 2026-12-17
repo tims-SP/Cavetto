@@ -52,11 +52,21 @@ function normalizeScene(node: SceneNode | null | undefined): SceneNode | null {
   };
 }
 
+type EmitOp = unknown[];
+type DemoCtx = Record<string, unknown> & {
+  __cavettoTick?: () => Promise<void>;
+  __cavettoDispatchEvent?: (payload: { publicId: string; eventType: string }) => void;
+};
+type ReactiveCtx = Record<string, unknown> & {
+  __cavettoMatchedInit?: () => Promise<void>;
+  __cavettoMatchedStep?: (step: number) => Promise<void>;
+};
+
 async function runDemoConformance(bundlePath: string, label: string) {
   const code = fs.readFileSync(bundlePath, "utf8");
-  let opsLog: any[] = [];
-  let inspectorSnapshot: any = null;
-  const ctx: Record<string, any> = {
+  let opsLog: EmitOp[] = [];
+  const state: { inspectorSnapshot: { apiKey?: unknown } | null } = { inspectorSnapshot: null };
+  const ctx: DemoCtx = {
     console,
     setTimeout,
     clearTimeout,
@@ -68,10 +78,10 @@ async function runDemoConformance(bundlePath: string, label: string) {
     ArrayBuffer,
     process: { env: { NODE_ENV: "development" } },
     cavettoEmit: (jsonStr: string) => {
-      opsLog.push(...JSON.parse(jsonStr));
+      opsLog.push(...(JSON.parse(jsonStr) as EmitOp[]));
     },
     __cavettoInspectorPublish: (_mod: string, val: unknown) => {
-      inspectorSnapshot = val;
+      state.inspectorSnapshot = val as { apiKey?: unknown } | null;
     },
     __cavettoCapabilityCall: (capId: string) => ({
       status: capId === "hardware.camera" ? "unsupported" : "invoked",
@@ -93,37 +103,37 @@ async function runDemoConformance(bundlePath: string, label: string) {
 
   const t0 = process.hrtime.bigint();
   opsLog = [];
-  ctx.__cavettoDispatchEvent({ publicId: "save-settings-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent?.({ publicId: "save-settings-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "retry-save-btn"), `${label}: retry button mounted`);
 
   opsLog = [];
-  ctx.__cavettoDispatchEvent({ publicId: "retry-save-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent?.({ publicId: "retry-save-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "saved-toast"), `${label}: toast mounted`);
 
   opsLog = [];
-  ctx.__cavettoDispatchEvent({ publicId: "theme-toggle-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent?.({ publicId: "theme-toggle-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "theme" && op[3] === "light"), `${label}: light theme applied`);
 
   opsLog = [];
-  ctx.__cavettoDispatchEvent({ publicId: "open-dialog-btn", eventType: "click" });
+  ctx.__cavettoDispatchEvent?.({ publicId: "open-dialog-btn", eventType: "click" });
   await settle();
   assert.ok(opsLog.some((op) => op[0] === "attr" && op[2] === "id" && op[3] === "confirm-dialog"), `${label}: dialog mounted`);
   const flowMs = Number((process.hrtime.bigint() - t0) / 1000n) / 1000;
 
   if (label === "solid") {
-    assert.ok(inspectorSnapshot && inspectorSnapshot.apiKey, "inspector state snapshot populated");
+    assert.ok(state.inspectorSnapshot?.apiKey, "inspector state snapshot populated");
   }
   return { framework: label, flow_ms: Math.round(flowMs * 100) / 100 };
 }
 
 async function runReactiveBundle(bundlePath: string, fw: string) {
   const code = fs.readFileSync(bundlePath, "utf8");
-  const batches: any[][] = [];
+  const batches: EmitOp[][] = [];
   const logs: string[] = [];
-  const ctx: Record<string, any> = {
+  const ctx: ReactiveCtx = {
     console: { log: (m: unknown) => logs.push(String(m)), warn: () => {}, error: () => {} },
     queueMicrotask: (cb: () => void) => Promise.resolve().then(cb),
     setTimeout: (cb: () => void) => {
@@ -139,7 +149,7 @@ async function runReactiveBundle(bundlePath: string, fw: string) {
     TextEncoder,
     Uint8Array,
     ArrayBuffer,
-    cavettoEmit: (raw: string) => batches.push(JSON.parse(raw)),
+    cavettoEmit: (raw: string) => batches.push(JSON.parse(raw) as EmitOp[]),
   };
   ctx.globalThis = ctx;
   ctx.self = ctx;
@@ -156,11 +166,11 @@ async function runReactiveBundle(bundlePath: string, fw: string) {
   assert.deepEqual(bench.final, { count: 256, start: 40, theme: "light", renderedRows: 48 }, `${fw} wrong final state`);
 
   const matchedUs: number[] = [];
-  await ctx.__cavettoMatchedInit();
+  await ctx.__cavettoMatchedInit?.();
   for (let s = 1; s <= 12; s++) {
     const beforeLen = batches.length;
     const t0 = process.hrtime.bigint();
-    await ctx.__cavettoMatchedStep(s);
+    await ctx.__cavettoMatchedStep?.(s);
     const stepUs = Number((process.hrtime.bigint() - t0) / 1000n);
     matchedUs.push(stepUs);
     const emitted = batches.slice(beforeLen);
@@ -214,14 +224,14 @@ async function main() {
     }
   }
 
-  const demoResults: Record<string, any> = {};
+  const demoResults: Record<string, unknown> = {};
   for (const fw of ["solid"]) {
     const debugBundle = path.join("dist", `settings-${fw}.debug.js`);
     assert.ok(fs.existsSync(debugBundle), `Missing bundle ${debugBundle} (run node tools/build.mjs --all --profile=debug)`);
     demoResults[fw] = await runDemoConformance(debugBundle, fw);
   }
 
-  const reactiveResults: Record<string, any> = {};
+  const reactiveResults: Record<string, unknown> = {};
   for (const fw of ["solid"]) {
     const benchBundle = path.join("dist", `${fw}.js`);
     assert.ok(fs.existsSync(benchBundle), `Missing bundle ${benchBundle} (run node tools/build.mjs)`);

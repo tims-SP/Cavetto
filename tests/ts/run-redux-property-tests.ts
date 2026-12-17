@@ -40,7 +40,7 @@ function testRedactionAndHashing() {
         }),
       }),
       (payload) => {
-        const redacted = redactValue(payload, ["secretKey"]) as Record<string, any>;
+        const redacted = redactValue(payload, ["secretKey"]) as Record<string, unknown> & { nested: { password?: unknown } };
         assert.equal(redacted.apiToken, "[REDACTED]");
         assert.equal(redacted.secretKey, "[REDACTED]");
         assert.equal(redacted.nested.password, "[REDACTED]");
@@ -79,7 +79,7 @@ async function testBaseQueryFaultAndReplayIsolation() {
     behavior: { fault: true, status: 503, message: "Injected 503" },
   });
   const faultRes = await bq({ url: "/prefs", method: "POST" });
-  assert.equal((faultRes.error as any).status, 503);
+  assert.equal((faultRes.error as { status?: unknown } | undefined)?.status, 503);
 
   globalThis.__cavettoRemoveHostOverride?.("ov-ok");
 
@@ -87,8 +87,9 @@ async function testBaseQueryFaultAndReplayIsolation() {
   globalThis.__cavettoReplayMode = true;
   try {
     const blockedRes = await bq({ url: "/prefs", method: "POST" });
-    assert.equal((blockedRes.error as any).status, 499);
-    assert.match(String((blockedRes.error as any).error), /REPLAY_NETWORK_BLOCKED/);
+    const blockedError = blockedRes.error as { status?: unknown; error?: unknown } | undefined;
+    assert.equal(blockedError?.status, 499);
+    assert.match(String(blockedError?.error), /REPLAY_NETWORK_BLOCKED/);
   } finally {
     globalThis.__cavettoReplayMode = undefined;
   }
@@ -213,8 +214,9 @@ function testCounterexampleCaptureInRacyMode() {
       ),
       { numRuns: 200, seed: 777 }
     );
-  } catch (err: any) {
-    capturedCounterexample = `${String(err)}\n${String(err?.cause || "")}`;
+  } catch (err: unknown) {
+    const cause = err instanceof Error && "cause" in err ? (err as { cause?: unknown }).cause : undefined;
+    capturedCounterexample = `${String(err)}\n${String(cause || "")}`;
   }
   assert.ok(
     capturedCounterexample && String(capturedCounterexample).includes("STALE_RACE_OVERWRITE"),

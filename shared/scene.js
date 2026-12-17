@@ -130,7 +130,7 @@ export function toMotionValue(v){
   if(v&&typeof v==="object"&&typeof v.kind==="string")return v;
   if(typeof v==="number")return {kind:"scalar",value:Number(v)};
   if(v&&typeof v==="object"){
-    if("r"in v&&"g"in v&&"b"in v)return {kind:"color",r:Number(v.r),g:Number(v.g),b:Number(v.b),a:v.a==null?1:Number(v.a)};
+    if("r"in v&&"g"in v&&"b"in v)return {kind:"color",r:Number(v.r),g:Number(v.g),b:Number(v.b),a:(v.a===null||v.a===undefined)?1:Number(v.a)};
     if("width"in v&&"height"in v&&"x"in v&&"y"in v)return {kind:"rect",x:Number(v.x),y:Number(v.y),width:Number(v.width),height:Number(v.height)};
     if("x"in v&&"y"in v)return {kind:"point",x:Number(v.x),y:Number(v.y)};
     if("width"in v&&"height"in v)return {kind:"size",width:Number(v.width),height:Number(v.height)};
@@ -146,10 +146,10 @@ function toSpringPreset(opts){
   }
   if(opts&&typeof opts==="object"){
     if(typeof opts.preset==="string")return opts;
-    if(opts.durationMs!=null||opts.duration_ms!=null||opts.bounce!=null){
+    if((opts.durationMs!==null&&opts.durationMs!==undefined)||(opts.duration_ms!==null&&opts.duration_ms!==undefined)||(opts.bounce!==null&&opts.bounce!==undefined)){
       return {preset:"custom",duration_ms:Number(opts.durationMs??opts.duration_ms??450),bounce:Number(opts.bounce??0.05),mass:Number(opts.mass??1.0)};
     }
-    if(opts.stiffness!=null||opts.damping!=null){
+    if((opts.stiffness!==null&&opts.stiffness!==undefined)||(opts.damping!==null&&opts.damping!==undefined)){
       return {preset:"raw",stiffness:Number(opts.stiffness??240),damping:Number(opts.damping??26),mass:Number(opts.mass??1.0)};
     }
   }
@@ -206,7 +206,7 @@ export function emitMotion(node,opts={}){
       composition:opts.composition??"replace",
       priority:Number(opts.priority??0),
       delay_ms:Math.max(0,Math.round(Number(opts.delayMs??0))),
-      repeat_count:opts.repeatCount!=null?Number(opts.repeatCount):null,
+      repeat_count:(opts.repeatCount!==null&&opts.repeatCount!==undefined)?Number(opts.repeatCount):null,
       auto_reverse:Boolean(opts.autoReverse??false),
       declared_fallback:opts.declaredFallback??null,
       group_id:opts.groupId??null,
@@ -264,7 +264,7 @@ export function evictMotionElement(node,elementId,reason="unmounted"){
 export function updateMotionEnvironment(opts={}){
   record(["motion",null,{
     op:"update_environment",
-    reduce_motion:opts.reduceMotion!=null?{enabled:Boolean(opts.reduceMotion),crossfade_max_ms:Number(opts.crossfadeMaxMs??140)}:null,
+    reduce_motion:(opts.reduceMotion!==null&&opts.reduceMotion!==undefined)?{enabled:Boolean(opts.reduceMotion),crossfade_max_ms:Number(opts.crossfadeMaxMs??140)}:null,
   }]);
 }
 export function attach(parent,node,before=null){
@@ -478,7 +478,7 @@ export function registerDebugProvider(providerId, handlers) {
 }
 
 globalThis.__cavettoReadProviders = function (providerId = null) {
-  if (providerId != null && providerId !== "") {
+  if (providerId !== null && providerId !== undefined && providerId !== "") {
     const p = _debugProviders.get(String(providerId));
     if (!p) throw Error("unknown debug provider: " + providerId);
     return JSON.stringify({

@@ -137,7 +137,7 @@ export function insert(parent: SceneNode, accessor: unknown, marker?: unknown, i
       if((t==="string"&&v!=="")||t==="number"){
         return t==="string"?v:""+v;
       }
-      if(v==null||t==="boolean"||v===""){
+      if((v===null||v===undefined)||t==="boolean"||v===""){
         return null;
       }
       if(t==="function"){
