@@ -43,7 +43,7 @@ async function main() {
       await step("l0_capabilities", async () => {
         const caps = await client.sessionCapabilities();
         assert.equal(caps.ok, true);
-        assert.ok(Array.isArray(caps.data.capabilities));
+        assert.ok(Array.isArray((caps.data as { capabilities?: unknown } | undefined)?.capabilities));
       });
 
       await step("l2_provider_sync_edit_and_rollback", async () => {
@@ -70,23 +70,23 @@ async function main() {
 
         const rd = await client.stateRead("settings.redux.runtime");
         assert.equal(rd.ok, true);
-        assert.equal(rd.data.values.apiToken, "[REDACTED]");
+        assert.equal((rd.data as { values?: { apiToken?: unknown } } | undefined)?.values?.apiToken, "[REDACTED]");
 
         const ed = await client.stateEdit({
           providerId: "settings.redux.runtime",
           field: "retries",
           value: 4,
-          expectedRevision: rd.data.revision,
+          expectedRevision: (rd.data as { revision?: number } | undefined)?.revision,
           reason: "E2E retry budget adjustment",
         });
         assert.equal(ed.ok, true);
-        assert.equal(ed.data.intervention.readback_value, 4);
+        assert.equal((ed.data as { intervention?: { readback_value?: unknown } } | undefined)?.intervention?.readback_value, 4);
 
-        const ivId = ed.data.intervention.intervention_id as string;
+        const ivId = (ed.data as { intervention?: { intervention_id?: string } } | undefined)?.intervention?.intervention_id as string;
         const rb = await client.interventionRollback(ivId);
         assert.equal(rb.ok, true);
         const rdAfter = await client.stateRead("settings.redux.runtime");
-        assert.equal(rdAfter.data.values.retries, 1);
+        assert.equal((rdAfter.data as { values?: { retries?: unknown } } | undefined)?.values?.retries, 1);
       });
 
       await step("l2_store_dispatch_action", async () => {
@@ -95,7 +95,7 @@ async function main() {
           payload: "canary",
         });
         assert.equal(disp.ok, true, `state.dispatch failed: ${JSON.stringify(disp)}`);
-        assert.equal(disp.data.readback.state.settings.env, "canary");
+        assert.equal((disp.data as { readback?: { state?: { settings?: { env?: unknown } } } } | undefined)?.readback?.state?.settings?.env, "canary");
       });
 
       await step("l3_storage_fault_override_save_and_retry", async () => {
@@ -140,9 +140,9 @@ async function main() {
             "JSON.stringify(globalThis.__cavettoHmrApply('apps/settings-redux/App.tsx', 'rev-e2e-hmr-1'));",
         });
         assert.equal(hmr.ok, true, `app.update.module failed: ${JSON.stringify(hmr)}`);
-        hmrStatus = hmr.data.receipt.status;
+        hmrStatus = (hmr.data as { receipt?: { status?: string } } | undefined)?.receipt?.status ?? "";
         assert.equal(hmrStatus, "committed", `unexpected hmr receipt: ${JSON.stringify(hmr)}`);
-        assert.equal(hmr.data.receipt.details.hmr_result.preserved, true);
+        assert.equal((hmr.data as { receipt?: { details?: { hmr_result?: { preserved?: unknown } } } } | undefined)?.receipt?.details?.hmr_result?.preserved, true);
         await client.waitForId("settings-redux-root", 4000);
       });
 
@@ -155,7 +155,7 @@ async function main() {
           bundleBase64: bundleB64,
         });
         assert.equal(recStart.ok, true, `record.start failed: ${JSON.stringify(recStart)}`);
-        recordingId = recStart.data.recording.recording_id;
+        recordingId = (recStart.data as { recording: { recording_id: string } }).recording.recording_id;
 
         const d1 = await client.stateDispatch("settingsStore", {
           type: "settings/toggleTheme",
@@ -170,24 +170,24 @@ async function main() {
 
         const recInsp = await client.recordInspect(recordingId);
         assert.equal(recInsp.ok, true, `record.inspect failed: ${JSON.stringify(recInsp)}`);
-        assert.ok(recInsp.data.entries.length >= 2);
+        assert.ok(((recInsp.data as { entries?: unknown[] } | undefined)?.entries?.length ?? 0) >= 2);
 
         const repOpen = await client.replayOpen(recordingId);
         assert.equal(repOpen.ok, true, `replay.open failed: ${JSON.stringify(repOpen)}`);
-        replayId = repOpen.data.replay.replay_id;
+        replayId = (repOpen.data as { replay: { replay_id: string } }).replay.replay_id;
 
-        const repSeekEnd = await client.replaySeek(replayId, recInsp.data.entries.length);
+        const repSeekEnd = await client.replaySeek(replayId, (recInsp.data as { entries?: unknown[] } | undefined)?.entries?.length ?? 0);
         assert.equal(repSeekEnd.ok, true, `replay.seek end failed: ${JSON.stringify(repSeekEnd)}`);
 
         // Rewind cursor back to seq 1
         const repRewind = await client.replaySeek(replayId, 1);
         assert.equal(repRewind.ok, true, `replay.seek rewind failed: ${JSON.stringify(repRewind)}`);
-        assert.equal(repRewind.data.replay.current_seq, 1);
+        assert.equal((repRewind.data as { replay?: { current_seq?: unknown } } | undefined)?.replay?.current_seq, 1);
 
         // Fork immutable What-If replay branch
         const forked = await client.replayFork(replayId, { raceMode: "guarded", retries: 5 }, 2);
         assert.equal(forked.ok, true, `replay.fork failed: ${JSON.stringify(forked)}`);
-        forkReplayId = forked.data.replay.replay_id;
+        forkReplayId = (forked.data as { replay: { replay_id: string } }).replay.replay_id;
         assert.notEqual(forkReplayId, replayId);
 
         const diff = await client.replayDiff(replayId);
@@ -209,7 +209,7 @@ async function main() {
           metadata: { hmrStatus },
         });
         assert.equal(covOk.ok, true, `coverage.record failed: ${JSON.stringify(covOk)}`);
-        assert.equal(covOk.data.coverage.state, "evidenced");
+        assert.equal((covOk.data as { coverage?: { state?: unknown } } | undefined)?.coverage?.state, "evidenced");
 
         const rep = await client.coverageReport("FTR-DEV-008");
         assert.equal(rep.ok, true, `coverage.report failed: ${JSON.stringify(rep)}`);
@@ -226,7 +226,7 @@ async function main() {
   const summary = {
     ok: true,
     suite: "pr20-pr21-live-e2e",
-    testRunId: report.data.run.run_id,
+    testRunId: (report.data as { run?: { run_id?: string } } | undefined)?.run?.run_id,
     recordingId,
     replayId,
     forkReplayId,

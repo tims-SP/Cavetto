@@ -1,6 +1,13 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+function describeError(err) {
+  if (typeof err === "object" && err !== null && "message" in err) {
+    const message = err.message;
+    if (message) return String(message);
+  }
+  return String(err);
+}
 function computeLatencyStats(samplesUs) {
   if (!samplesUs.length) {
     return {
@@ -378,11 +385,11 @@ class CavettoTestSdkClient {
               runId,
               stepId,
               passed: false,
-              diagnostics: { message: String(err?.message || err) }
+              diagnostics: { message: describeError(err) }
             });
             if (!se.ok) {
               throw new Error(
-                `step '${name}' failed (${String(err?.message || err)}) and test.step_end failed: ${se.error?.message || JSON.stringify(se)}`
+                `step '${name}' failed (${describeError(err)}) and test.step_end failed: ${se.error?.message || JSON.stringify(se)}`
               );
             }
             throw err;
@@ -394,7 +401,7 @@ class CavettoTestSdkClient {
       const finErr = await this.call("test.finish", { runId, passed: false });
       if (!finErr.ok) {
         throw new Error(
-          `test run failed (${String(err?.message || err)}) and test.finish failed: ${finErr.error?.message || JSON.stringify(finErr)}`
+          `test run failed (${describeError(err)}) and test.finish failed: ${finErr.error?.message || JSON.stringify(finErr)}`
         );
       }
       throw err;

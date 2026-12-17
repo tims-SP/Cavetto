@@ -49,6 +49,17 @@ async function main() {
   const requireCapture = hasFlag(argv, "--require-capture");
   const expectScopeDebug = hasFlag(argv, "--expect-scope-debug");
 
+  
+interface StatusData {
+  storeHealth?: { db5_capability?: { backend?: string } };
+  telemetry?: { first_frame_ms?: number | null; process_rss_kib?: number | null; t4_gpu_present_latency_ms?: null; [key: string]: unknown } | null;
+  session?: { generation_id?: string };
+}
+interface ObserveData { nodeCount?: number }
+interface RenderStatsData { compositor_layers_drawn?: number; blur_passes_executed?: number; last_resolved_blur_algorithm?: string }
+interface InspectModule { module_id?: string; root_handle_id?: string }
+interface TraceData { events?: unknown[] }
+
   const sdk = new CavettoTestSdkClient({
     endpoint,
     token,
@@ -57,10 +68,11 @@ async function main() {
 
   const statusRes = await sdk.status();
   assert.equal(statusRes.ok, true, `session.status failed: ${JSON.stringify(statusRes)}`);
-  const db5 = statusRes.data?.storeHealth?.db5_capability;
+  const statusData = (statusRes.data ?? {}) as StatusData;
+  const db5 = statusData.storeHealth?.db5_capability;
   assert.ok(db5 && typeof db5.backend === "string", `missing DB5 capability in status: ${JSON.stringify(statusRes.data)}`);
 
-  const initialTelemetry = statusRes.data?.telemetry ?? null;
+  const initialTelemetry = statusData.telemetry ?? null;
   if (initialTelemetry && "t4_gpu_present_latency_ms" in initialTelemetry) {
     assert.equal(initialTelemetry.t4_gpu_present_latency_ms, null, "T4 metric must remain strictly null");
   }
@@ -70,11 +82,11 @@ async function main() {
 
   const initialObs = await sdk.observe();
   assert.equal(initialObs.ok, true, `ui.observe failed: ${JSON.stringify(initialObs)}`);
-  assert.ok((initialObs.data?.nodeCount ?? 0) >= 5, `expected live scene nodeCount >= 5`);
+  assert.ok((((initialObs.data ?? {}) as ObserveData).nodeCount ?? 0) >= 5, `expected live scene nodeCount >= 5`);
 
   const actionRttsUs: number[] = [];
-  let benchReport: any = null;
-  let replaySummary: any = null;
+  let benchReport: unknown = null;
+  let replaySummary: unknown = null;
   let postReloadGeneration: string | null = null;
   let captureOk = false;
 
@@ -108,14 +120,14 @@ async function main() {
 
     const ovRes = await sdk.setRenderBlurOverride("dual_kawase");
     assert.equal(ovRes.ok, true, `render.set_blur_override(dual_kawase) failed: ${JSON.stringify(ovRes)}`);
-    assert.equal(ovRes.data?.active_blur_override, "dual_kawase");
+    assert.equal((ovRes.data as { active_blur_override?: unknown } | undefined)?.active_blur_override, "dual_kawase");
 
-    let statsData: any = null;
+    let statsData: RenderStatsData | null = null;
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
       const stRes = await sdk.renderStats();
       assert.equal(stRes.ok, true, `render.stats failed: ${JSON.stringify(stRes)}`);
-      statsData = stRes.data;
+      statsData = (stRes.data ?? null) as RenderStatsData | null;
       if (
         (statsData?.compositor_layers_drawn ?? 0) >= 1 &&
         (statsData?.blur_passes_executed ?? 0) >= 1 &&
@@ -166,12 +178,12 @@ async function main() {
     // 1. Inspector redaction check
     const insp = await sdk.inspectCatalog();
     assert.equal(insp.ok, true, `inspect.catalog failed`);
-    const mods: any[] = insp.data?.modules ?? [];
+    const mods = ((insp.data ?? {}) as { modules?: InspectModule[] }).modules ?? [];
     const settingsMod = mods.find((m) => m.module_id === "settings");
-    if (settingsMod) {
+    if (settingsMod?.root_handle_id) {
       const exp = await sdk.inspectExpand(settingsMod.root_handle_id);
       assert.equal(exp.ok, true, "inspect.expand(settings) failed");
-      const entries = Object.fromEntries(exp.data?.page?.entries ?? []);
+      const entries = Object.fromEntries(((exp.data ?? {}) as { page?: { entries?: [string, { kind?: string }][] } }).page?.entries ?? []) as Record<string, { kind?: string }>;
       if (entries.apiKey) {
         assert.equal(entries.apiKey.kind, "redacted", `apiKey must stay redacted`);
       }
@@ -208,7 +220,7 @@ async function main() {
     const caps = await sdk.capList();
     assert.equal(caps.ok, true, "capability.list failed");
     assert.ok(
-      (caps.data?.capabilities ?? []).some((c: any) => c.descriptor?.id === "media.camera"),
+      (((caps.data ?? {}) as { capabilities?: { descriptor?: { id?: string } }[] }).capabilities ?? []).some((c) => c.descriptor?.id === "media.camera"),
       "media.camera descriptor missing"
     );
     const camProbe = await sdk.capInvoke("media.camera", "probe");
@@ -216,19 +228,20 @@ async function main() {
 
     // 4. Optional live Hermes debugger verification
     if (expectScopeDebug) {
-      const tgts = await sdk.call("debug.targets", {});
+      const tgts = await sdk.call<{ targets?: { scope_debug_supported?: boolean }[] }>("debug.targets", {});
       assert.equal(tgts.ok, true);
       assert.equal(tgts.data?.targets?.[0]?.scope_debug_supported, true);
     }
 
     // 5. Hot reload -> advances generation monotonically while keeping controller lease
-    const initialGenStr = String(statusRes.data?.session?.generation_id ?? "gen-1");
+    const initialGenStr = String(statusData.session?.generation_id ?? "gen-1");
     const initialGenNum = Number.parseInt(initialGenStr.replace(/^gen-/, ""), 10) || 1;
     const expectedNextGen = `gen-${initialGenNum + 1}`;
     const rel = await sdk.reloadApp();
     assert.equal(rel.ok, true, `reloadApp failed: ${JSON.stringify(rel)}`);
-    assert.equal(rel.data?.new_generation, expectedNextGen, `expected ${expectedNextGen}, got ${rel.data?.new_generation}`);
-    postReloadGeneration = rel.data.new_generation;
+    const relData = (rel.data ?? {}) as { new_generation?: string };
+    assert.equal(relData.new_generation, expectedNextGen, `expected ${expectedNextGen}, got ${relData.new_generation}`);
+    postReloadGeneration = relData.new_generation ?? null;
 
     // 6. Matched host benchmark (live Hermes + cavetto-gpui-host-renderer OR SDK timed host.input fallback on Web)
     const matchedRes = await sdk.runMatchedBenchmark(benchSteps);
@@ -280,17 +293,18 @@ async function main() {
         const r = await sdk.runScenario(scenario);
         const dtUs = Number((process.hrtime.bigint() - t0) / 1000n);
         assert.equal(r.ok, true, `replay ${i} failed: ${JSON.stringify(r)}`);
-        assert.equal(r.data?.outcome, "passed", `replay ${i} outcome != passed: ${JSON.stringify(r.data)}`);
+        assert.equal((r.data as { outcome?: unknown } | undefined)?.outcome, "passed", `replay ${i} outcome != passed: ${JSON.stringify(r.data)}`);
         replayTimesUs.push(dtUs);
       }
       const replayTotalMs = Math.round((Number((process.hrtime.bigint() - replayStart) / 1000n) / 1000) * 100) / 100;
       const tr = await sdk.trace();
       assert.equal(tr.ok, true);
-      assert.ok((tr.data?.events?.length ?? 0) >= replayCount, "expected trace events >= replays");
+      const traceData = (tr.data ?? {}) as TraceData;
+      assert.ok((traceData.events?.length ?? 0) >= replayCount, "expected trace events >= replays");
       replaySummary = {
         replays: replayCount,
         total_ms: replayTotalMs,
-        events_recorded: tr.data.events.length,
+        events_recorded: traceData.events?.length ?? 0,
         latency_us: computeLatencyStats(replayTimesUs),
       };
     }
@@ -306,7 +320,7 @@ async function main() {
   }
 
   const finalStatus = await sdk.status();
-  const finalTelemetry = finalStatus.data?.telemetry ?? initialTelemetry;
+  const finalTelemetry = ((finalStatus.data ?? {}) as StatusData).telemetry ?? initialTelemetry;
   if (finalTelemetry && "t4_gpu_present_latency_ms" in finalTelemetry) {
     assert.equal(finalTelemetry.t4_gpu_present_latency_ms, null, "T4 must remain null");
   }
