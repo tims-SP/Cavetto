@@ -77,3 +77,19 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **Node 兼容边界**：`node:sqlite` 仍为未实现/待评估（`NODE_API_LEDGER.md` R10.7）；若未来开启，也必须落在 App Sandbox `business/` / `cache/` 与既有配额/权限边界内，不开放任意宿主机路径，也不演变为通用数据库 Provider。
 - **旧桌面过渡实现**：`cavetto-desktop-host` 已通过 `core.data_dir(subject)` 取得各 Provider 私有目录（`Library::new(private, root)`），迁移时保持该边界，不把旧宿主中可能混合的路径/缓存写法带入 TSX 或 Foundation Host。
 - **修订验收**：原生与 Web 宿主的三空间目录、清理/卸载行为、Provider 迁移及用户文件保留测试一致；Feed 业务状态不在缓存中；`cavetto-evidence-store` 不被应用业务代码引用；文档与 catalog 不再暗示平行存储层。
+
+#### 4.5.1 分阶段修订方案与未完成任务顺序
+
+> 约束：先打通逻辑、代码架构与自动化验证；用户已明确真机测试暂缓，因此本表除真机项外均作为当前可执行范围。开始任何一个 Rust Host 新功能/特性前，按 `AGENTS.md` 的“Rust Host 功能复用”先检索并复用现有实现。
+
+| 批次 | 范围 | 具体修订/剩余任务 | 退出条件与验证 |
+|---|---|---|---|
+| **P0 基线** | PR #136 与清理分支 | 等当前 CI 收敛并修复失败项（曾出现 `web` job 失败）；保持 `refactor/drop-desktop-host` 单一清理分支；所有新修订补回归测试 | PR 检查可解释/通过；`architecture_check.py`、`docs_catalog.py --check`、Python 工具链测试通过 |
+| **P1 原生宿主存储修订** | `crates/cavetto-foundation-host` | `Workspace` 不再把 `board.json`/`last-save.json` 写入 `root`（`Cavetto Home`）：通过当前 Board/File Manager Provider 的 `Core::data_dir` 读取各自 `business/` 状态；移除 `storage_usage` 对 Home 的过滤 hack；保留 `Documents/`、`Archive/` 为用户导出；同步 `permissions.rs`、`examples/library.rs`、`tools/e2e/run-foundation-cli.py` 的断言/注入路径；补 Home 纯净与 Provider 私有状态重启/卸载测试 | `cargo test -p cavetto-foundation-host --offline`、桌面编译检查；Home 中不再出现私有状态文件；Provider 业务数据随 `DeleteAppData` 清理、随 `RetainAppData` 保留 |
+| **P2 Web 宿主存储修订** | `platforms/web/cavetto-foundation.js`、`tools/e2e` Web 分支 | 落地真实 OPFS 三空间目录（`system/`、`sandboxes/<app>/{storage,business,cache}`、`home/{Documents,Archive}`）；Provider 状态从发现层根目录迁入对应 sandbox `business/`，缓存迁入 `cache/`；`storage_usage`、`cleanup`、`uninstall` 返回真实路径与保留/删除语义；更新浏览器 e2e 对 `last-save.json` 的注入位置 | Foundation Web 协议/适配器测试与 headless 浏览器流程通过；空间报告不存在合成路径；`cavetto_home_preserved` 与缓存清理仍成立 |
+| **P3 Host 能力抽取与复用** | `crates/cavetto-desktop-host` 非 UI 逻辑 → L2/Host | 在 `cavetto-host-files` 已完成 local/DAV 抽取基础上，逐项审计并迁出：图片元数据/缩略图与资产解码（`images/assets.rs` 等）、电子书解析（`books/parse.rs`）、视频会话/远程媒体/字幕请求（`video/*.rs`）、Feed 拉取缓存/导入（`news.rs` 纯逻辑）、Home 布局与 Provider 状态（`home.rs`/`library.rs` 中不依赖 GPUI 的部分）；优先扩展现有 `cavetto-core`/`cavetto-capability-gateway`/`cavetto-host-files`，确需新 crate 时按 `AGENTS.md` 说明不复用原因；不新建平行数据库/缓存接口 | 每个 L2/Host crate 有纯逻辑单测且不依赖 `gpui*`/`mozjs`；业务状态落 `Core::data_dir`、缓存落 `Core::app_cache_dir`、小 KV 走 `storage.app`；架构校验器通过 |
+| **P4 TSX 六应用与 Home 收口** | `apps/foundation` + 宿主 Feature 接线 | 保留并复核现有 Shell/Feed/Board/Files TSX；补齐 Home、Image Library、Video Player、E-book Reader 的 SolidJS（TSX）实现与宿主 Feature 调用；覆盖导入、浏览/阅读/播放、保存/导出、冲突/取消、Skin 切换与重载状态恢复；旧桌面会话恢复规则变为一次性迁移/明确丢弃 | `npm run test:protocol`、`npm run test:ts`；Foundation/Dev Host 逻辑与交互测试覆盖六应用 + Home；应用层无 Rust/GPUI 视图、无平行存储层 |
+| **P5 测试替换与破坏性删除** | 旧桌面与仓库引用 | 以 Foundation/Dev Host 流程替换 `apps/desktop/tests/` 中 files/home/libraries/video/workspace 场景（保留 X11/WebDAV/mpv 有价值输入验证）；删除 `crates/cavetto-desktop-host`、`apps/desktop/tests/`、`FEEDS/FILES/LIBRARIES/VIDEO.md` 等旧文档、旧 CI/打包入口；更新 `Cargo.toml`、`package.json`、`catalog.json`、`architecture-policy.json` 的 `retiring_ui`/`CMP-DESKTOP-WORKSPACE`、`ARCHITECTURE_MAP.zh-CN.md` 及生成块 | 仓库搜索无旧单元/旧路径引用；`retiring_ui` 记录已移除；`architecture_check.py` 与 catalog 校验通过 |
+| **P6 最终验证与其余未完结项** | 全仓与不阻塞清理的主线尾项 | 运行 §4.1 第 6 项全量验证与 Linux GPUI 真实输入验证；并行处理 §4.2（spidermonkey unsafe 注释、Android 未用依赖、格式化/Clippy 门禁、软件 Vulkan 视觉黄金复验）、§4.3（公共导出 TSDoc、Solid `props` 细节等）及 §4.4 中可离线/无真机的项；#57 真机实测、`storage.sync`、#58/#59/#60/#61 的硬件/真机与未启动方向继续显式保留为未完成，不伪装闭环 | 所有可离线验证通过并记录未验证项；最终工作树不残留过渡 UI/双轨存储叙事 |
+
+**推荐执行顺序**：P0 → P1 → P2（与 P3 可部分并行，但先完成 P1/P2 避免把错误落盘模型带进新 Provider）→ P3 → P4 → P5 → P6；每一批独立提交并在 PR 描述中更新进度，避免把破坏性删除与尚不稳定能力抽取混在同一大提交。
