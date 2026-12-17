@@ -8,7 +8,17 @@
 mod android;
 
 #[cfg(target_os = "android")]
-pub use android::*;
+pub use android::{
+    AndroidPlatform,
+    AndroidWindow,
+    android_app,
+    current_platform,
+    dispatcher,
+    display,
+    platform,
+    set_android_app,
+    window,
+};
 
 #[cfg(not(target_os = "android"))]
 pub fn host_stub_info() -> &'static str {

@@ -8,8 +8,24 @@ pub mod renderer;
 pub mod headless_capture;
 
 #[cfg(not(target_family = "wasm"))]
-pub use backend::*;
-pub use host_state::*;
-pub use renderer::*;
+pub use backend::{GpuiUiBackend, RootHostView};
+// HeadlessTestWindow 仅在 headless-capture feature 下存在；backend 模块本身非 wasm。
 #[cfg(all(not(target_family = "wasm"), feature = "headless-capture"))]
-pub use headless_capture::*;
+pub use backend::HeadlessTestWindow;
+pub use host_state::{
+    FrameCaptureBackend,
+    HostStateTable,
+    InputHostState,
+    LinuxXvfbCapture,
+    NativeFrameCapture,
+    NodeHostEntry,
+    hit_test_nodes_with_transforms,
+};
+pub use renderer::{EventDispatcherFn, render_scene_tree};
+#[cfg(all(not(target_family = "wasm"), feature = "headless-capture"))]
+pub use headless_capture::{
+    detect_gpu_renderer_name,
+    encode_rgba_to_png,
+    render_scene_to_png,
+    render_scene_to_rgba,
+};

@@ -3,10 +3,39 @@ pub mod permission;
 pub mod provider;
 pub mod state;
 
-pub use environment::*;
-pub use permission::*;
-pub use provider::*;
-pub use state::*;
+pub use environment::{
+    BoundedEventStream,
+    DomainSample,
+    DomainSnapshot,
+    EnvironmentEvent,
+    EnvironmentService,
+    EventReadBatch,
+    HostLifecyclePhase,
+    LifecyclePowerSnapshot,
+    LocaleConfigSnapshot,
+    WindowDisplaySnapshot,
+};
+pub use permission::{
+    HostPolicyOsPermissionProvider,
+    OsAuthorizationObservation,
+    OsPermissionProvider,
+};
+pub use provider::{
+    DomainResolution,
+    ProviderDescriptor,
+    ProviderRegistry,
+    ProviderRuntimeReport,
+    ResolutionPolicy,
+};
+pub use state::{
+    AuthorizationState,
+    AvailabilityState,
+    ClockDomain,
+    DeploymentReadiness,
+    ObservationFreshness,
+    ObservationProvenance,
+    SupportState,
+};
 
 #[cfg(test)]
 mod tests {
