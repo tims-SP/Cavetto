@@ -73,6 +73,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-linux-v2
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
@@ -216,6 +217,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-macos-v3
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run Solid 2.0/UIKit/bench + live iOS Simulator Standard TS Suite + iOS Device IPA
         run: |
           set -euo pipefail
@@ -286,6 +288,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-windows-v3
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run Windows Solid 2.0/UIKit/bench Standard TS Suite
         shell: bash
         run: |
@@ -356,6 +359,7 @@ jobs:
         with:
           prefix-key: cavetto-xplat-android-${{ hashFiles('tools/matrix_spec.json') }}
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Android NDK, cargo-ndk, KVM Android 35 AVD
         run: |
           set -euo pipefail
