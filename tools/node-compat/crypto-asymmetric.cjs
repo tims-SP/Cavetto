@@ -15,9 +15,16 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   toCryptoKey(a,extractable,usages){const spec=webSpec(a,extractable,usages,this.type,"handle");return webAdopt(sync("asym.toCryptoKey",{id:info(this).id,spec}),spec)}
   export(options){
    if(!options||typeof options!=='object')throw invalid('Key export options required');
-   if(options.cipher!==undefined||options.passphrase!==undefined)throw unsupported('Encrypted key export');
    const {format,type}=options;if(!['pem','der','jwk'].includes(format))throw invalid('Invalid key format');
-   const v=buffer(sync('asym.export',{id:info(this).id,format,type}));
+   if((options.cipher!==undefined)!==(options.passphrase!==undefined))throw invalid('cipher and passphrase must be specified together');
+   const spec={id:info(this).id,format,type};
+   if(options.passphrase!==undefined){
+    if(format==='jwk')throw invalid('Encrypted JWK export is not supported');
+    if(typeof options.cipher!=='string')throw invalid('Invalid encryption cipher');
+    spec.cipher=options.cipher.toLowerCase();
+    spec.passphraseB64=bytes(options.passphrase).toString("base64");
+   }
+   const v=buffer(sync('asym.export',spec));
    return format==='jwk'?JSON.parse(v.toString('utf8')):format==='pem'?v.toString('utf8'):v;
   }
   equals(other){const d=info(other);if(!d||this.type!==d.type||this.asymmetricKeyType!==d.kind)return false;return sync('asym.equals',[info(this).id,d.id])}
@@ -27,15 +34,15 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
    if(type==='public')return new AsymmetricKey(sync('asym.public',[info(input).id]));
    throw invalid('Expected private key material');
   }
-  let key=input,format='pem',encoding;
+  let key=input,format='pem',encoding,passphrase;
   if(input&&typeof input==='object'&&!ArrayBuffer.isView(input)&&!(input instanceof ArrayBuffer)){
-   ({key,format='pem',encoding}=input);
-   if(input.passphrase!==undefined)throw unsupported('Encrypted key import');
+   ({key,format='pem',encoding,passphrase}=input);
    if(format==='der'){format=input.type;if(!['pkcs8','spki','pkcs1','sec1'].includes(format))throw invalid('DER key type required')}
   }
   if(!['pem','pkcs8','spki','pkcs1','sec1','jwk'].includes(format))throw unsupported('Key format');
   const data=format==='jwk'?bytes(JSON.stringify(key)):bytes(key,encoding);
   let spec=nodeSpec(type,format);
+  if(passphrase!==undefined)spec.passphraseB64=bytes(passphrase).toString("base64");
   return new AsymmetricKey(sync('asym.import',spec,data));
  }
  function createPrivateKey(k){return importNode(k,'private')}

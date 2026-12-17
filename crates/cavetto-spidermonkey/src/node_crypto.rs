@@ -571,6 +571,8 @@ impl CryptoTable {
                 k.key.export(
                     args["format"].as_str().unwrap_or(""),
                     args["type"].as_str().unwrap_or(""),
+                    args["cipher"].as_str(),
+                    args["passphraseB64"].as_str(),
                 )
             }
             "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt" | "asym.derive" => self

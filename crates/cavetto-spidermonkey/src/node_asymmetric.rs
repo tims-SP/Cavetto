@@ -8,7 +8,7 @@ use base64::{
 };
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use pkcs8::{
-    DecodePrivateKey, EncodePrivateKey, PrivateKeyInfo,
+    DecodePrivateKey, EncodePrivateKey, EncryptedPrivateKeyInfo, PrivateKeyInfo,
     der::{
         Decode, Encode, Tag,
         asn1::{AnyRef, BitStringRef, OctetStringRef, UintRef},
@@ -379,7 +379,62 @@ impl AsymKey {
         }
         Ok(())
     }
-    pub(super) fn export(&self, format: &str, typ: &str) -> TaskResult {
+    pub(super) fn export(
+        &self,
+        format: &str,
+        typ: &str,
+        cipher: Option<&str>,
+        passphrase_b64: Option<&str>,
+    ) -> TaskResult {
+        if cipher.is_some() || passphrase_b64.is_some() {
+            let encoded = passphrase_b64.ok_or("EINVAL: encrypted export requires passphrase")?;
+            let cipher = cipher.ok_or("EINVAL: encrypted export requires cipher")?;
+            if !matches!(cipher, "aes-256-cbc" | "aes-128-cbc") {
+                return Err("ENOTSUP: encrypted key export cipher".into());
+            }
+            let password = Zeroizing::new(STANDARD.decode(encoded).map_err(|_| "EINVAL: passphrase encoding")?);
+            if password.len() > 1024 {
+                return Err("ERR_OUT_OF_RANGE: passphrase budget".into());
+            }
+            if !self.private() || typ != "pkcs8" {
+                return Err("EINVAL: encrypted export requires a private pkcs8 key".into());
+            }
+            let der = self
+                .export_der
+                .as_ref()
+                .ok_or("EACCES: key is nonextractable")?;
+            let info = PrivateKeyInfo::from_der(der).map_err(invalid)?;
+            let mut salt = [0u8; 16];
+            let mut iv = [0u8; 16];
+            {
+                use pkcs8::rand_core::{OsRng, RngCore as _};
+                let mut rng = OsRng;
+                rng.fill_bytes(&mut salt);
+                rng.fill_bytes(&mut iv);
+            }
+            let params = if cipher == "aes-256-cbc" {
+                pkcs8::pkcs5::pbes2::Parameters::pbkdf2_sha256_aes256cbc(10_000, &salt, &iv)
+            } else {
+                pkcs8::pkcs5::pbes2::Parameters::pbkdf2_sha256_aes128cbc(10_000, &salt, &iv)
+            }
+            .map_err(invalid)?;
+            let doc = info
+                .encrypt_with_params(params, password.as_slice())
+                .map_err(|_| "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE: key encryption failed")?;
+            return match format {
+                "der" => body(doc.as_bytes().to_vec()),
+                "pem" => body(
+                    pkcs8::der::pem::encode_string(
+                        "ENCRYPTED PRIVATE KEY",
+                        pkcs8::der::pem::LineEnding::LF,
+                        doc.as_bytes(),
+                    )
+                    .map_err(invalid)?
+                    .into_bytes(),
+                ),
+                _ => Err("ENOTSUP: key export encoding".into()),
+            };
+        }
         if format == "jwk" {
             return body(serde_json::to_vec(&self.jwk()?).map_err(invalid)?);
         }
@@ -1109,27 +1164,52 @@ pub(super) fn import(spec: &Value, raw: &[u8]) -> R<AsymKey> {
     }
     let format = spec["format"].as_str().ok_or("EINVAL: key format")?;
     let extractable = spec["extractable"] == true;
+    let password = match spec.get("passphraseB64").and_then(Value::as_str) {
+        Some(encoded) => {
+            let decoded = STANDARD.decode(encoded).map_err(|_| "EINVAL: passphrase encoding")?;
+            if decoded.len() > 1024 {
+                return Err("ERR_OUT_OF_RANGE: passphrase budget".into());
+            }
+            Some(Zeroizing::new(decoded))
+        }
+        None => None,
+    };
+    let decrypt_pkcs8 = |bytes: &[u8]| -> R<Zeroizing<Vec<u8>>> {
+        let pw = password
+            .as_deref()
+            .ok_or("EINVAL: encrypted key requires passphrase")?;
+        let info = EncryptedPrivateKeyInfo::from_der(bytes).map_err(invalid)?;
+        let doc = info
+            .decrypt(pw)
+            .map_err(|_| "ERR_OSSL_BAD_DECRYPT: unable to decrypt private key")?;
+        Ok(Zeroizing::new(doc.as_bytes().to_vec()))
+    };
     let k = if format == "jwk" {
         from_jwk(raw, spec)?
     } else {
         let (typ, decoded) = if format == "pem" {
             let (label, der) = pkcs8::der::pem::decode_vec(raw).map_err(invalid)?;
-            let typ = match label {
-                "PRIVATE KEY" => "pkcs8",
-                "PUBLIC KEY" => "spki",
-                "RSA PRIVATE KEY" => "pkcs1-private",
-                "RSA PUBLIC KEY" => "pkcs1-public",
-                "EC PRIVATE KEY" => "sec1",
-                _ => return Err("ENOTSUP: PEM label or encrypted key".into()),
+            let (typ, der) = match label {
+                "PRIVATE KEY" => ("pkcs8", Zeroizing::new(der)),
+                "ENCRYPTED PRIVATE KEY" => ("pkcs8", decrypt_pkcs8(&der)?),
+                "PUBLIC KEY" => ("spki", Zeroizing::new(der)),
+                "RSA PRIVATE KEY" => ("pkcs1-private", Zeroizing::new(der)),
+                "RSA PUBLIC KEY" => ("pkcs1-public", Zeroizing::new(der)),
+                "EC PRIVATE KEY" => ("sec1", Zeroizing::new(der)),
+                _ => return Err("ENOTSUP: PEM label".into()),
             };
-            (typ, Zeroizing::new(der))
+            (typ, der)
         } else {
             let typ = match format {
                 "pkcs1" if spec["type"] == "private" => "pkcs1-private",
                 "pkcs1" => "pkcs1-public",
                 other => other,
             };
-            (typ, Zeroizing::new(raw.to_vec()))
+            if typ == "pkcs8" && spec["type"] == "private" && password.is_some() {
+                ("pkcs8", decrypt_pkcs8(raw)?)
+            } else {
+                (typ, Zeroizing::new(raw.to_vec()))
+            }
         };
         let bytes = decoded.as_slice();
         match typ {
