@@ -628,10 +628,28 @@ impl HostDriver for WebProxyHostDriver {
 
     fn host_telemetry(&self) -> Value {
         let g = self.shared.0.lock();
+        // `firstFrameMs` is reported by the page once the first gpui_web frame is
+        // painted; it is measured from navigationStart, so it covers wasm fetch,
+        // SpiderMonkey worker boot and the first painted frame.
+        let first_frame_ms = g
+            .browser_reports
+            .get("firstFrameMs")
+            .and_then(Value::as_f64);
+        let frames_painted = g
+            .browser_reports
+            .get("framesPainted")
+            .and_then(Value::as_u64);
+        let ua_memory_bytes = g
+            .browser_reports
+            .get("uaMemoryBytes")
+            .and_then(Value::as_u64);
         json!({
             "frame_seq": g.frame_seq,
             "generation": g.generation,
             "browser_connected": g.last_browser_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
+            "first_frame_ms": first_frame_ms,
+            "browser_frames_painted": frames_painted,
+            "browser_ua_memory_bytes": ua_memory_bytes,
             "t4_gpu_present_latency_ms": Value::Null
         })
     }

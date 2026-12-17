@@ -148,7 +148,7 @@ impl Manifest {
         if bytes.len() < HEADER || bytes.len() > MAX_PACKAGE || !bytes.starts_with(MAGIC) {
             return Err("unsupported or untrusted package".into());
         }
-        let publisher = source.verify(bytes)?;
+        let publisher = source.verify(bytes).map_err(|error| error.to_string())?;
         let len = u32::from_be_bytes(bytes[MAGIC.len()..HEADER].try_into().unwrap()) as usize;
         if len > MAX_MANIFEST || HEADER + len >= bytes.len() {
             return Err("invalid package length".into());
