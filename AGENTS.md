@@ -26,6 +26,8 @@ Cavetto 处于活跃开发中。替换内部设计时，优先只保留一个正
 
 **架构变更审查：** 变更模块归属、依赖、执行流或边界时，必须同时检查其上下层单元与横向关联模块，确认 [architecture-policy.json](docs/architecture-policy.json) 的声明、[catalog.json](docs/product/catalog.json) 的归属与实现无关的描述仍然成立；局部跨域关系变化必须向上检查全局影响，并从全局入口反向追溯到实际实现与测试证据。新增模块、抽象或兼容层必须说明实际必要性，不能仅以“依赖合规”代替架构合理性与最小充分实现。
 
+**Rust Host 功能复用：** 在 Rust Host 侧（`crates/cavetto-core`、`cavetto-foundation-host`、`cavetto-capability-gateway`、`cavetto-dev-host`、`cavetto-host-*` 及各平台适配 crate）新增功能、特性或能力前，必须先检索并阅读相关现有实现与调用链，检查是否已有可复用的接口、类型、Provider、存储/缓存、权限、任务、Exchange 或平台适配路径；优先复用或在原归属边界内扩展现有实现，禁止平行造第二套抽象或绕过既有三空间/能力网关边界。确认无法复用时，必须在变更说明中写明已检查的现有实现及不复用的原因，再添加最小充分的新代码，并按“架构变更审查”同步契约、文档与测试。
+
 ## 工作位置
 
 | 领域 | 入口 |
