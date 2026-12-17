@@ -4689,7 +4689,8 @@
         "docs/CORE_ACTIONS.zh-CN.md",
         "docs/DEVTOOLS_CLI_ERGONOMICS_LOG.md",
         "cargo test --locked --features node-compat,devtools --manifest-path crates/cavetto-spidermonkey/Cargo.toml --lib debug::tests",
-        "cargo test --locked --features devtools --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness"
+        "cargo test --locked --features devtools --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness",
+    "docs/evidence/sm5-release-verification.md"
       ],
       "platforms": "SpiderMonkey development Hosts on Linux, Windows, macOS, Web, Android Emulator and iOS Simulator. Check the evidence for the specific revision and engine. Physical-device and release verification remain open."
     },
