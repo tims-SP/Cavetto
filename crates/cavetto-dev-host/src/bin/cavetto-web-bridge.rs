@@ -1250,7 +1250,7 @@ async fn handle_web_conn(
                 let proof = &g.browser_reports["spiderMonkeyProof"];
                 g.frame_seq > 0 && g.painted_scene_rev == rev_now
                     && parsed.get("paintedRev").and_then(Value::as_u64) == Some(rev_now)
-                    && g.browser_reports["workerBooted"] == true && proof["instances"] == 4
+                    && g.browser_reports["workerBooted"] == true && proof["instances"] == 8
                     && g.painted_scene.as_ref().is_some_and(|scene| {
                         cavetto_dev_host::usable_reader(scene,&g.painted_bounds)
                     })
