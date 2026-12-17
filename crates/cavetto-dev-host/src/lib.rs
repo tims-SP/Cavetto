@@ -629,6 +629,8 @@ impl HostDriver for LiveBridge {
             "superseded_timings": g.superseded_timings,
             "stale_dispatches": g.stale_dispatches,
             "failed_dispatches": g.failed_dispatches,
+            "failed_publishes": g.failed_publishes,
+            "last_publish_error": g.last_publish_error,
             "failed_timer_polls": g.failed_timer_polls,
             "frame_seq": g.frame_seq,
             "js_dispatch_seq": g.js_dispatch_seq,
@@ -968,6 +970,29 @@ impl HostDriver for LiveBridge {
             .clone()
             .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
         ctrl.eval_in_frame(frame_index, expression, Duration::from_secs(10))
+    }
+
+    fn debugger_snapshot(&self) -> Result<Value, String> {
+        let ctrl = self
+            .sm_debug_ctrl
+            .lock()
+            .clone()
+            .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
+        ctrl.snapshot(Duration::from_secs(10))
+    }
+
+    fn debugger_set_variable_in_frame(
+        &self,
+        frame_index: u32,
+        name: &str,
+        value: &Value,
+    ) -> Result<Value, String> {
+        let ctrl = self
+            .sm_debug_ctrl
+            .lock()
+            .clone()
+            .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
+        ctrl.set_variable_in_frame(frame_index, name, value, Duration::from_secs(10))
     }
 
     fn open_replay_target(

@@ -150,6 +150,24 @@ impl TargetCapabilityInventory {
                     },
                 },
                 CapabilitySupportEntry {
+                    capability: "debugger_snapshot".into(),
+                    supported: frame_eval,
+                    notes: if frame_eval {
+                        "Paused VM snapshot (frames, scopes, breakpoints) from active debug target".into()
+                    } else {
+                        "Requires scope debugging and source breakpoints".into()
+                    },
+                },
+                CapabilitySupportEntry {
+                    capability: "debugger_set_variable_in_frame".into(),
+                    supported: frame_eval,
+                    notes: if frame_eval {
+                        "L4 paused-frame variable write locked to pause/generation/revision".into()
+                    } else {
+                        "Requires scope debugging and source breakpoints".into()
+                    },
+                },
+                CapabilitySupportEntry {
                     capability: "app_full_reload".into(),
                     supported: true,
                     notes: "U1 Artifact-bound Reliable Full Reload with Generation advance".into(),

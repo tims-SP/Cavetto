@@ -1613,6 +1613,46 @@ fn fill_rule_from_contract(rule: Option<PathFillRule>) -> FillRule {
     }
 }
 
+/// Decide whether a `PaintCommand::Path` emits a stroke after its optional fill.
+///
+/// Stroke-only commands keep the historical 2.0 default width. Filled commands
+/// stroke only when a positive width is supplied, enabling fill + stroke in one
+/// command without changing existing fill-only or stroke-only fixtures.
+fn resolved_stroke_width(is_fill: bool, stroke_width: Option<f32>) -> Option<f32> {
+    match (is_fill, stroke_width) {
+        (false, width) => Some(width.unwrap_or(2.0)),
+        (true, Some(width)) if width > 0.0 => Some(width),
+        _ => None,
+    }
+}
+
+fn trace_path_ops(pb: &mut PathBuilder, ops: &[PathOp], bounds: Bounds<Pixels>) {
+    for op in ops {
+        match op {
+            PathOp::MoveTo { x, y } => {
+                pb.move_to(point(bounds.origin.x + px(*x), bounds.origin.y + px(*y)));
+            }
+            PathOp::LineTo { x, y } => {
+                pb.line_to(point(bounds.origin.x + px(*x), bounds.origin.y + px(*y)));
+            }
+            PathOp::CurveTo { x, y, cx: ctrl_x, cy: ctrl_y } => {
+                pb.curve_to(
+                    point(bounds.origin.x + px(*x), bounds.origin.y + px(*y)),
+                    point(bounds.origin.x + px(*ctrl_x), bounds.origin.y + px(*ctrl_y)),
+                );
+            }
+            PathOp::CubicTo { x, y, cp1x, cp1y, cp2x, cp2y } => {
+                pb.cubic_bezier_to(
+                    point(bounds.origin.x + px(*x), bounds.origin.y + px(*y)),
+                    point(bounds.origin.x + px(*cp1x), bounds.origin.y + px(*cp1y)),
+                    point(bounds.origin.x + px(*cp2x), bounds.origin.y + px(*cp2y)),
+                );
+            }
+            PathOp::Close => pb.close(),
+        }
+    }
+}
+
 fn render_custom_paint(
     node: &SceneNode,
     layout: &cavetto_scene_mutation::contract::LayoutProps,
@@ -1702,13 +1742,20 @@ fn render_custom_paint(
                         fill_rule,
                     } => {
                         if !ops.is_empty() {
-                            let mut pb = if is_fill {
-                                PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
-                                    fill_rule: fill_rule_from_contract(fill_rule),
-                                }))
-                            } else {
+                            if is_fill {
+                                let mut pb = PathBuilder::fill().with_style(PathStyle::Fill(
+                                    FillOptions {
+                                        fill_rule: fill_rule_from_contract(fill_rule),
+                                    },
+                                ));
+                                trace_path_ops(&mut pb, &ops, bounds);
+                                if let Ok(path) = pb.build() {
+                                    window.paint_path(path, to_gpui_rgba(color));
+                                }
+                            }
+                            if let Some(width) = resolved_stroke_width(is_fill, stroke_width) {
                                 let options = stroke_options_from_contract(
-                                    stroke_width,
+                                    Some(width),
                                     line_cap,
                                     line_join,
                                     miter_limit,
@@ -1723,34 +1770,10 @@ fn render_custom_paint(
                                 if !dash_px.is_empty() {
                                     pb = pb.dash_array(&dash_px);
                                 }
-                                pb
-                            };
-                            for op in ops {
-                                match op {
-                                    PathOp::MoveTo { x, y } => {
-                                        pb.move_to(point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
-                                    }
-                                    PathOp::LineTo { x, y } => {
-                                        pb.line_to(point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
-                                    }
-                                    PathOp::CurveTo { x, y, cx: ctrl_x, cy: ctrl_y } => {
-                                        pb.curve_to(
-                                            point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
-                                            point(bounds.origin.x + px(ctrl_x), bounds.origin.y + px(ctrl_y)),
-                                        );
-                                    }
-                                    PathOp::CubicTo { x, y, cp1x, cp1y, cp2x, cp2y } => {
-                                        pb.cubic_bezier_to(
-                                            point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
-                                            point(bounds.origin.x + px(cp1x), bounds.origin.y + px(cp1y)),
-                                            point(bounds.origin.x + px(cp2x), bounds.origin.y + px(cp2y)),
-                                        );
-                                    }
-                                    PathOp::Close => pb.close(),
+                                trace_path_ops(&mut pb, &ops, bounds);
+                                if let Ok(path) = pb.build() {
+                                    window.paint_path(path, to_gpui_rgba(color));
                                 }
-                            }
-                            if let Ok(path) = pb.build() {
-                                window.paint_path(path, to_gpui_rgba(color));
                             }
                         }
                     }
@@ -2321,6 +2344,51 @@ mod tests {
         let rect = visual.clip_rect.expect("clip_rect override");
         assert!(rect[2] > 40.0 && rect[2] < 100.0, "width should interpolate, got {rect:?}");
         assert_eq!(rect[3], 100.0);
+    }
+
+    #[test]
+    fn single_path_command_can_combine_fill_and_stroke() {
+        // Fill-only remains fill-only.
+        assert_eq!(resolved_stroke_width(true, None), None);
+        // A filled path with a positive width strokes after the fill.
+        assert_eq!(resolved_stroke_width(true, Some(3.5)), Some(3.5));
+        // Zero or negative widths never produce an accidental hairline stroke.
+        assert_eq!(resolved_stroke_width(true, Some(0.0)), None);
+        assert_eq!(resolved_stroke_width(true, Some(-2.0)), None);
+        // Stroke-only keeps the historical default width.
+        assert_eq!(resolved_stroke_width(false, None), Some(2.0));
+        assert_eq!(resolved_stroke_width(false, Some(1.25)), Some(1.25));
+
+        // Contract JSON accepts fill + stroke options on one path command.
+        let cmds: Vec<PaintCommand> = serde_json::from_value(serde_json::json!([{
+            "kind": "path",
+            "ops": [
+                {"op": "move_to", "x": 4.0, "y": 4.0},
+                {"op": "line_to", "x": 60.0, "y": 4.0},
+                {"op": "line_to", "x": 60.0, "y": 40.0},
+                {"op": "close"}
+            ],
+            "fill": true,
+            "stroke_width": 4.0,
+            "color": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0},
+            "line_cap": "round",
+            "line_join": "bevel",
+            "dash": [6.0, 2.0],
+            "fill_rule": "evenodd"
+        }]))
+        .unwrap();
+        match &cmds[0] {
+            PaintCommand::Path { fill, stroke_width, line_cap, line_join, dash, fill_rule, .. } => {
+                assert!(*fill);
+                assert_eq!(*stroke_width, Some(4.0));
+                assert_eq!(*line_cap, Some(StrokeLineCap::Round));
+                assert_eq!(*line_join, Some(StrokeLineJoin::Bevel));
+                assert_eq!(dash, &vec![6.0, 2.0]);
+                assert_eq!(*fill_rule, Some(PathFillRule::EvenOdd));
+                assert_eq!(resolved_stroke_width(*fill, *stroke_width), Some(4.0));
+            }
+            other => panic!("expected path command, got {other:?}"),
+        }
     }
 }
 

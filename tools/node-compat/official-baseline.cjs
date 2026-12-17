@@ -1,70 +1,50 @@
 // Node source files are bundled unchanged. The deterministic sample is
 // stratified by module, with additional explicitly named API-focused cases.
 // Node executes the original file and original common harness separately.
+// Cohort membership and denominators come from official-cohorts.json; a cohort
+// is frozen once added and new scope is only appended under a new cohort key.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=require('node:child_process'),esbuild=require('esbuild');
 const {base,app}=require('./build.cjs');
 const [checkout,exe,out]=process.argv.slice(2).map(x=>path.resolve(x));
 const here=__dirname,root=path.join(checkout,'test','parallel');
+const manifest=JSON.parse(fs.readFileSync(path.join(here,'official-cohorts.json'),'utf8'));
 const groups=['http','https','fs','dns','zlib'];
-const inventory={},cjsInventory={};const selected=new Set();
-const risky=/16gb|memory|huge|large|stress|flood|stack-overflow|benchmark|dos|many-|spawn/i;
+const inventory={},cjsInventory={};
 for(const group of groups){
  const all=fs.readdirSync(root).filter(n=>n.startsWith('test-'+group+'-')).sort();
- inventory[group]=all;const files=all.filter(n=>n.endsWith('.js'));cjsInventory[group]=files;
- const safe=files.filter(n=>!risky.test(n));
- for(let i=0;i<8;i++)selected.add(safe[Math.floor(i*(safe.length-1)/7)]);
+ inventory[group]=all;cjsInventory[group]=all.filter(n=>n.endsWith('.js'));
 }
-for(const name of [
- 'test-http-methods.js','test-http-get-raw-header-names.js','test-http-client-headers-array.js','test-http-status-code.js',
- 'test-https-client-reject.js','test-fs-readfile-empty.js','test-fs-promises-readfile-empty.js',
- 'test-fs-mkdir-rmdir.js','test-fs-promises-writefile.js','test-fs-readdir.js','test-fs-rename-type-check.js',
- 'test-dns-lookup.js','test-dns-promises-exists.js','test-dns-default-order-verbatim.js',
- 'test-zlib-create-raw.js','test-zlib-deflate-constructors.js','test-zlib-zero-byte.js','test-zlib-unzip-one-byte-chunks.js'
-])if(fs.existsSync(path.join(root,name)))selected.add(name);
-const baselineSelection=[...selected].sort();
-const additional=[
-  'test-fs-close-errors.js','test-fs-close.js','test-fs-fsync.js','test-fs-open-flags.js','test-fs-open-numeric-flags.js','test-fs-open.js',
-  'test-fs-promises-file-handle-close.js','test-fs-promises-file-handle-read.js','test-fs-promises-file-handle-write.js','test-fs-promises-file-handle-truncate.js',
-  'test-fs-read-stream-fd-leak.js','test-fs-read-stream-pos.js','test-fs-write-stream-close-without-callback.js','test-fs-readv-sync.js','test-fs-writev-promises.js',
-  'test-zlib-maxOutputLength.js'
-];
-for(const name of additional){if(!fs.existsSync(path.join(root,name)))throw Error('missing targeted source '+name);selected.add(name);}
-const extendedSelection=[...selected].filter(n=>!baselineSelection.includes(n)).sort();
-// Predeclared R5 cohort; keep the previous two denominators unchanged.
-const r5Selection=['test-http-listening.js','test-http-bind-twice.js','test-http-server-response-standalone.js','test-http-server-timeouts-validation.js','test-http-outgoing-message-inheritance.js','test-http-server-async-dispose.js','test-https-argument-of-creating.js','test-https-server-headers-timeout.js'];
-for(const name of r5Selection){if(!fs.existsSync(path.join(root,name))||selected.has(name))throw Error('invalid R5 cohort '+name);selected.add(name)}
-const r6Selection=[
- 'test-crypto-hash.js','test-crypto-hash-stream-pipe.js','test-crypto-hash-stream-error.js','test-crypto-hmac.js','test-crypto-pbkdf2.js','test-crypto-hkdf.js','test-crypto-random.js','test-crypto-randomuuid.js','test-crypto-randomfill-properties.js','test-crypto-randomfillsync-regression.js',
- 'test-async-local-storage-bind.js','test-async-local-storage-contexts.js','test-async-local-storage-deep-stack.js','test-async-local-storage-enter-with.js','test-async-local-storage-exit-does-not-leak.js','test-async-local-storage-http-agent.js','test-async-local-storage-http-multiclients.js','test-async-local-storage-http-parser-leak.js','test-async-local-storage-isolation.js','test-async-local-storage-run-scope.js','test-async-local-storage-snapshot.js','test-async-local-storage-weak-asyncwrap-leak.js'
-];
-for(const name of r6Selection){if(!fs.existsSync(path.join(root,name))||selected.has(name))throw Error('invalid R6 cohort '+name);selected.add(name)}
-// R7 predeclared asymmetric operation, key encoding and WebCrypto cohorts.
-const r7Selection=[
- 'test-crypto-sign-verify.js','test-crypto-async-sign-verify.js','test-crypto-key-objects.js','test-crypto-key-objects-ec-jwk-private.js','test-crypto-rsa-pkcs1-public-key.js','test-crypto-rsa-pss-default-salt-length.js','test-crypto-keygen-eddsa.js','test-crypto-keygen-async-rsa.js',
- 'test-webcrypto-sign-verify-rsa.js','test-webcrypto-sign-verify-ecdsa.js','test-webcrypto-sign-verify-eddsa.js','test-webcrypto-export-import-rsa.js','test-webcrypto-ec-pkcs8-public-key.js','test-webcrypto-key-ops-duplicates.js'
-];
-for(const name of r7Selection){if(!fs.existsSync(path.join(root,name))||selected.has(name))throw Error('invalid R7 cohort '+name);selected.add(name)}
-// R8.1 predeclared symmetric-mode/stream/AEAD validation cohort.
-const r81Selection=[
- 'test-crypto-cipheriv-decipheriv.js','test-crypto-padding.js','test-crypto-padding-aes256.js','test-crypto-cipherbase-options-fast-path.js',
- 'test-crypto-gcm-explicit-short-tag.js','test-crypto-gcm-implicit-short-tag.js','test-crypto-getcipherinfo.js','test-crypto-cipheriv-xts.js',
- 'test-webcrypto-encrypt-decrypt-aes.js','test-webcrypto-encrypt-decrypt-chacha20-poly1305.js','test-webcrypto-aes-gcm-iv-length.js','test-crypto-webcrypto-aes-decrypt-tag-too-small.js'
-];
-for(const name of r81Selection){if(!fs.existsSync(path.join(root,name))||selected.has(name))throw Error('invalid R8.1 cohort '+name);selected.add(name)}
+const actualNode=cp.execFileSync('git',['-C',checkout,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
+if(actualNode!==manifest.node_source_commit)throw Error('unexpected Node source revision: '+actualNode);
+const cohortOrder=Object.keys(manifest.cohorts);
+const seen=new Set(),selected=new Set(),cohortOf={};
+const selections={};
+for(const key of cohortOrder){
+ const spec=manifest.cohorts[key];
+ if(!Array.isArray(spec.selection)||spec.selection.length!==spec.denominator)throw Error('cohort denominator mismatch '+key);
+ if(new Set(spec.selection).size!==spec.selection.length)throw Error('duplicate within cohort '+key);
+ for(const name of spec.selection){
+  if(!fs.existsSync(path.join(root,name)))throw Error('missing official source '+key+' '+name);
+  if(seen.has(name))throw Error('official sample reused across cohorts: '+name);
+  seen.add(name);selected.add(name);cohortOf[name]=key;
+ }
+ selections[key]=[...spec.selection];
+}
+const totalDeclared=cohortOrder.reduce((n,k)=>n+manifest.cohorts[k].denominator,0);
+if(totalDeclared!==manifest.total_denominator)throw Error('manifest total_denominator mismatch');
+const baselineSelection=selections.baseline,extendedSelection=selections.extended;
+const r5Selection=selections.r5,r6Selection=selections.r6,r7Selection=selections.r7,r81Selection=selections.r81,r82Selection=selections.r82||[];
 for(const group of ['crypto','webcrypto','async-local-storage','async-hooks']){inventory[group]=fs.readdirSync(root).filter(n=>n.startsWith('test-'+group+'-')).sort();cjsInventory[group]=inventory[group].filter(n=>n.endsWith('.js'))}
 fs.mkdirSync(out,{recursive:true});const dataRoot=fs.mkdtempSync(path.join(os.tmpdir(),'official-core-'));
 const shimPath=path.join(here,'official-common.cjs');
 const fixtureDir=path.join(checkout,'test','fixtures');
-const actual=cp.execFileSync('git',['-C',checkout,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
-const expected='5ce7963b998f5e944b6f18def1dbe23e7e2e164d';
-if(actual!==expected)throw Error('unexpected Node source revision: '+actual);
 // Isolate the original test tree from Cavetto's parent package.json type=module.
 // Do not rewrite the official test files or modify their assertions.
 const referenceRoot=fs.mkdtempSync(path.join(os.tmpdir(),'official-node-reference-'));
 fs.cpSync(path.join(checkout,'test'),path.join(referenceRoot,'test'),{recursive:true,verbatimSymlinks:true});
 const referenceParallel=path.join(referenceRoot,'test','parallel');
 
-const report={node_source:actual,node_version:process.version,inventory,cjsInventory,baseline_selected:baselineSelection,extended_selected:extendedSelection,r5_selected:r5Selection,r6_selected:r6Selection,r7_selected:r7Selection,r81_selected:r81Selection,selected:[...selected].sort(),sampling:'8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.',results:[]};
+const report={node_source:actualNode,node_version:process.version,inventory,cjsInventory,baseline_selected:baselineSelection,extended_selected:extendedSelection,r5_selected:r5Selection,r6_selected:r6Selection,r7_selected:r7Selection,r81_selected:r81Selection,r82_selected:r82Selection,cohorts_manifest:{file:'official-cohorts.json',total_denominator:manifest.total_denominator,denominators:Object.fromEntries(cohortOrder.map(k=>[k,manifest.cohorts[k].denominator]))},selected:[...selected].sort(),sampling:'8 evenly spaced filenames per module excluding resource-intensive patterns, plus predeclared API-focused tests. Only CommonJS .js source files sampled; ESM and other files remain unverified.',results:[]};
 function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encoding:'utf8',timeout,env:{...process.env,...env},maxBuffer:8*1024*1024});return {status:r.status,signal:r.signal,error:r.error?.code,output:(r.stdout||'')+'\n'+(r.stderr||'')};}
 (async()=>{
  for(const name of report.selected){
@@ -115,7 +95,7 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
    core={status:r.status,verdict:result?.verdict==='PASS'&&r.status!==0?'FAIL_RESOURCE':result?.verdict||(r.error==='ETIMEDOUT'?'TIMEOUT':'FAIL'),result,output:r.output.slice(-2000)};
   }catch(e){core={verdict:'BUNDLE_UNSUPPORTED',output:String(e).slice(0,2000)}}
   const nodeVerdict=node.error==='REFERENCE_FLAG_UNSUPPORTED'?'REFERENCE_FLAG_UNSUPPORTED':node.error==='ETIMEDOUT'?'TIMEOUT':node.status===0?(/\bSKIP\b/i.test(node.output)?'SKIP':'PASS'):'FAIL';
-  report.results.push({name,cohort:baselineSelection.includes(name)?'baseline':r5Selection.includes(name)?'r5':r6Selection.includes(name)?'r6':r7Selection.includes(name)?'r7':r81Selection.includes(name)?'r81':'extended',node_flags:flags,node:{verdict:nodeVerdict,output:node.output.slice(-600)},core});
+  report.results.push({name,cohort:cohortOf[name],node_flags:flags,node:{verdict:nodeVerdict,output:node.output.slice(-600)},core});
   fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
   fs.rmSync(target,{force:true});
   console.log(name,nodeVerdict,core.verdict);
@@ -127,7 +107,9 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
  report.r6_summary=summarize(report.results.filter(r=>r.cohort==='r6'));
  report.r7_summary=summarize(report.results.filter(r=>r.cohort==='r7'));
  report.r81_summary=summarize(report.results.filter(r=>r.cohort==='r81'));
+ if(r82Selection.length)report.r82_summary=summarize(report.results.filter(r=>r.cohort==='r82'));
  console.log('SUMMARY',JSON.stringify(report.summary));console.log('EXTENDED_SUMMARY',JSON.stringify(report.extended_summary));console.log('R5_SUMMARY',JSON.stringify(report.r5_summary));console.log('R6_SUMMARY',JSON.stringify(report.r6_summary));console.log('R7_SUMMARY',JSON.stringify(report.r7_summary));console.log('R81_SUMMARY',JSON.stringify(report.r81_summary));
+ console.log('R82_SUMMARY',JSON.stringify(report.r82_summary));
  fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
  fs.rmSync(dataRoot,{recursive:true,force:true});
  fs.rmSync(referenceRoot,{recursive:true,force:true});

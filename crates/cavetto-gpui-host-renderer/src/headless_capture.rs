@@ -3,6 +3,9 @@
 //! pipeline and `gpui_wgpu::WgpuHeadlessRenderer` without touching host window management.
 
 use crate::host_state::HostStateTable;
+use crate::render_target::{
+    RenderTarget, RenderTargetDescriptor, RenderTargetError,
+};
 use crate::renderer::{render_scene_tree, EventDispatcherFn};
 use cavetto_scene_mutation::Scene;
 use gpui::{
@@ -93,6 +96,26 @@ pub fn encode_rgba_to_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
         .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
         .map_err(|e| format!("encode PNG failed: {e}"))?;
     Ok(out)
+}
+
+/// Renders a committed `Scene` offscreen into an owned reusable [`RenderTarget`].
+///
+/// The descriptor is validated before GPU work starts, and its pixel format
+/// must match the headless RGBA8 readback (both sRGB and linear RGBA8 store
+/// the same byte layout).
+pub fn render_scene_to_render_target(
+    scene: &Scene,
+    descriptor: RenderTargetDescriptor,
+) -> Result<RenderTarget, RenderTargetError> {
+    descriptor.validate()?;
+    let rgba = render_scene_to_rgba(
+        scene,
+        descriptor.width(),
+        descriptor.height(),
+        descriptor.scale_factor(),
+    )
+    .map_err(RenderTargetError::Render)?;
+    RenderTarget::from_rgba8(descriptor, rgba.into_raw())
 }
 
 /// Renders a committed `Scene` offscreen directly to encoded PNG bytes.

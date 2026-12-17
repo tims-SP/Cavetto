@@ -23,7 +23,10 @@ struct AndroidNativeWindowHandle {
     window: NativeWindow,
 }
 
+// SAFETY: NativeWindow 持有的 ANativeWindow 引用计数由 NDK 原子 acquire/release 管理；
+// 本包装仅在有效引用持有期间共享读取窗口指针，窗口销毁由平台层串行执行。
 unsafe impl Send for AndroidNativeWindowHandle {}
+// SAFETY: 共享引用只读取窗口指针用于创建 raw window handle，不暴露可变别名；底层引用计数线程安全。
 unsafe impl Sync for AndroidNativeWindowHandle {}
 
 impl HasWindowHandle for AndroidNativeWindowHandle {

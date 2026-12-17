@@ -148,6 +148,8 @@ pub fn mcp_tools_manifest() -> Value {
         ("test.abort", "Abort running TestRun retaining all captured steps"),
         ("test.list", "List recorded TestRuns"),
         ("test.inspect", "Inspect full TestRun attempts, steps, and captured diagnostics"),
+        ("debug.snapshot", "Capture full paused VM snapshot (frames, scopes, breakpoints) from active debug target"),
+        ("debug.set_variable", "Write a variable in a paused frame locked to active pause_id, generation_id, code_revision, and frameIndex"),
         ("debug.eval_frame", "Evaluate expression locked to active pause_id, generation_id, code_revision, and frameIndex"),
         ("app.update.status", "Inspect AppUpdateManager revision, generation, and HMR readiness"),
         ("app.update.validate", "Validate build ArtifactManifest digest and compatibility"),
@@ -264,6 +266,7 @@ pub fn handle_mcp_jsonrpc(
                     | "debug.step_into"
                     | "debug.step_out"
                     | "debug.breakpoints.set"
+                    | "debug.set_variable"
                     | "debug.eval_frame"
                     | "state.register_provider"
                     | "state.edit"
