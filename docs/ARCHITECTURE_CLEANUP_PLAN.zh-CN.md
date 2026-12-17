@@ -125,3 +125,28 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - 必跑：`python3 tools/architecture_check.py`、`python3 tools/docs_catalog.py --check`、`python3 -m unittest discover -s tools/tests -v`、相关 `cargo test --offline`、`cargo check --workspace --offline`（按环境可行）、`npm run test:protocol`、`npm run test:ts`、Foundation 无头 e2e；PR #136 检查全部为通过或明确 skipped（真机项）。
 - 并行尾项：§4.2（`spidermonkey.rs` unsafe 作用域与 SAFETY 注释、Android 未使用依赖清单、格式化/Clippy 门禁、软件 Vulkan 视觉黄金复验）；§4.3（公共导出 TSDoc、Solid 顶层读取 `props` 等）；§4.4 中可离线项。
 - 明确不伪装完成：真机/多端硬件实测继续按用户要求暂缓；`storage.sync`、多图形后端、MCU、#57 P1 真机、#58/#59/#60/#61 中依赖硬件或尚未启动的方向保留为未完成，并在 PR 说明中列出原因与后续入口。
+
+#### 4.6.5 本地验证基线（2026-12-18）与下一步执行队列
+
+在清理分支 `refactor/drop-desktop-host`（`b220f1f` 基线）完成本地离线验证：
+
+- `python3 tools/architecture_check.py`：通过（33 components / 38 architecture units）
+- `python3 tools/docs_catalog.py --check`：通过
+- `python3 -m unittest discover -s tools/tests -v`：158 passed
+- `cargo test -p cavetto-host-files -p cavetto-host-books -p cavetto-host-images -p cavetto-host-video -p cavetto-foundation-host --offline`：全部通过；video 的 2 项环境型测试保持 `ignored`（需 mpv/HTTPS 环境）
+- `cargo test -p cavetto-foundation --offline`：5 passed（Reading desk）
+- `cargo check -p cavetto-foundation-host -p cavetto-desktop --offline`：通过
+- `npm run test:protocol`：`CAVETTO_MUTATION_PROTOCOL_OK`
+- `npm run test:ts`：typecheck、Solid contract/parity、Redux property、SDK R1 contract 全部通过
+
+尚未在本轮本地执行：真实输入 Xvfb/Chrome 端到端、mpv/HTTPS 环境型测试、PR CI 远端全量矩阵、真机（按用户要求暂缓）。这些不阻塞先完成 P3/P4 的逻辑与无头测试。
+
+**下一步执行队列（按提交切片）**：
+
+1. **T1 Feed Host**：新建并测试 `cavetto-host-feeds`；统一 Foundation RSS 解析与桌面 `news.rs` 纯逻辑；拆分业务状态与刷新缓存；迁入桌面并删旧实现。
+2. **T2 Home Host**：新建并测试 `cavetto-host-home`；迁出布局状态机与恢复规则；桌面 UI 仅保留渲染适配。
+3. **T3 Foundation 信任应用状态机**：在 `apps/foundation` + Foundation Host 增加 Image/Book/Video/Home 四个应用的 Feature、状态机、Action、Exchange 授权与三空间落盘；每个应用单独提交并通过 Rust 无头测试。
+4. **T4 TSX 与 Web 桥接**：新增 `home.tsx`/`images.tsx`/`books.tsx`/`video.tsx`，扩展 Shell 导航、Web bridge Action 路由与协议测试；保持现有四应用不回归。
+5. **T5 P4 验证门**：补齐六应用 + Home 的无头集成测试与重启/取消/冲突恢复覆盖，作为进入 P5 的硬门。
+6. **T6 P5 破坏性删除**：替换 `apps/desktop/tests/` 场景；删除 `cavetto-desktop-host`、旧桌面测试/文档/CI/打包引用；清理 `CMP-DESKTOP-WORKSPACE`、`retiring_ui` 与生成物；执行残留搜索。
+7. **T7 P6 收口**：执行本地全量验证与 PR #136 CI 修复；处理 §4.2/§4.3 可离线尾项；显式记录未验证的真机/延后方向。
