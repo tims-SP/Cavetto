@@ -260,6 +260,68 @@
           }
           continue;
         }
+        if (cmd.op === "snapshot") {
+          let scripts = [];
+          try {
+            scripts = dbg.findScripts().slice(0, 256).map(s => ({
+              url: s.url || "<eval>",
+              startLine: s.startLine || 0,
+              lineCount: s.lineCount || 0,
+              format: s.format || "",
+            }));
+          } catch (_) {}
+          const breakpoints = [];
+          for (const [file, lines] of desiredBreakpoints.entries()) {
+            breakpoints.push({ file, lines: [...lines] });
+          }
+          __cavettoDebugReply(true, JSON.stringify({
+            reason: pauseSnap.reason,
+            frames: jsonFrames,
+            breakpoints,
+            scripts,
+          }));
+          continue;
+        }
+        if (cmd.op === "set_variable") {
+          const idx = typeof cmd.frameIndex === "number" ? cmd.frameIndex : 0;
+          const target = rawFrames[idx];
+          if (!target) {
+            __cavettoDebugReply(false, JSON.stringify({ error: `frame index ${idx} out of range` }));
+            continue;
+          }
+          const name = typeof cmd.name === "string" ? cmd.name : "";
+          if (!name) {
+            __cavettoDebugReply(false, JSON.stringify({ error: "variable name is required" }));
+            continue;
+          }
+          let env = target.environment;
+          let depth = 0;
+          let outcome = "not found";
+          let current;
+          while (env && depth < 10) {
+            let names = [];
+            try { names = env.names(); } catch (_) {}
+            if (names.includes(name)) {
+              try {
+                env.setVariable(name, cmd.value);
+                current = env.getVariable(name);
+                outcome = "written";
+              } catch (err) {
+                outcome = "error";
+                __cavettoDebugReply(false, JSON.stringify({ error: String(err) }));
+              }
+              break;
+            }
+            env = env.parent;
+            depth++;
+          }
+          if (outcome === "not found") {
+            __cavettoDebugReply(false, JSON.stringify({ error: `variable ${name} not found in frame ${idx}` }));
+          } else if (outcome === "written") {
+            __cavettoDebugReply(true, JSON.stringify({ frameIndex: idx, name, value: summarizeValue(current) }));
+          }
+          continue;
+        }
         if (cmd.op === "step") {
           const action = cmd.action || "continue";
           const startLine = jsonFrames[0]?.location?.lineNumber ?? null;

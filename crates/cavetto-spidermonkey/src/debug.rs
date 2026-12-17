@@ -17,6 +17,12 @@ pub(crate) enum DebugCmd {
     Step {
         action: String,
     },
+    Snapshot,
+    SetVariable {
+        frame_index: u32,
+        name: String,
+        value: Value,
+    },
 }
 
 impl DebugCmd {
@@ -44,6 +50,20 @@ impl DebugCmd {
                 serde_json::json!({
                     "op": "step",
                     "action": action,
+                })
+                .to_string(),
+            ),
+            DebugCmd::Snapshot => Some(serde_json::json!({"op": "snapshot"}).to_string()),
+            DebugCmd::SetVariable {
+                frame_index,
+                name,
+                value,
+            } => Some(
+                serde_json::json!({
+                    "op": "set_variable",
+                    "frameIndex": frame_index,
+                    "name": name,
+                    "value": value,
                 })
                 .to_string(),
             ),
@@ -172,7 +192,7 @@ impl DebugSession {
                     g.paused = false;
                     g.active_pause = None;
                     if let Some(tx) = g.eval_waiter.take() {
-                        let _ = tx.send(Err("resumed before eval completed".into()));
+                        let _ = tx.send(Err("resumed before debugger request completed".into()));
                     }
                     if matches!(cmd, DebugCmd::Step { ref action } if action == "continue") {
                         if let Some((_, _, tx)) = g.step_waiter.take() {
@@ -385,5 +405,152 @@ impl DebugControl {
         }
         rx.recv_timeout(timeout)
             .map_err(|_| "debugger eval_in_frame timed out".to_string())?
+    }
+
+    /// Capture the full paused VM inspection snapshot: pause reason, all frames with
+    /// scopes/variables, desired breakpoints and the live script inventory.
+    pub fn snapshot(&self, timeout: Duration) -> Result<Value, String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut g = self.session.state.lock().unwrap();
+            if g.closed {
+                return Err("target debugger is closed".into());
+            }
+            if !g.paused {
+                return Err("target is not paused".into());
+            }
+            if g.eval_waiter.is_some() {
+                return Err("another debugger request is in progress".into());
+            }
+            g.eval_waiter = Some(tx);
+            g.cmd_queue.push_back(DebugCmd::Snapshot);
+            self.session.cv.notify_all();
+        }
+        rx.recv_timeout(timeout)
+            .map_err(|_| "debugger snapshot timed out".to_string())?
+    }
+
+    /// Write a scope variable in the given paused frame through `Debugger.Environment.setVariable`.
+    /// Only the paused target is affected; scopes are searched innermost-first and the written value is returned.
+    pub fn set_variable_in_frame(
+        &self,
+        frame_index: u32,
+        name: &str,
+        value: &Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        if name.trim().is_empty() {
+            return Err("empty variable name".into());
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut g = self.session.state.lock().unwrap();
+            if g.closed {
+                return Err("target debugger is closed".into());
+            }
+            if !g.paused {
+                return Err("target is not paused".into());
+            }
+            if g.eval_waiter.is_some() {
+                return Err("another debugger request is in progress".into());
+            }
+            g.eval_waiter = Some(tx);
+            g.cmd_queue.push_back(DebugCmd::SetVariable {
+                frame_index,
+                name: name.to_string(),
+                value: value.clone(),
+            });
+            self.session.cv.notify_all();
+        }
+        rx.recv_timeout(timeout)
+            .map_err(|_| "debugger set_variable timed out".to_string())?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn wait_until_paused(control: &DebugControl) {
+        for _ in 0..1000 {
+            if control.is_paused() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("target did not pause");
+    }
+
+    #[test]
+    fn snapshot_requires_paused_target() {
+        let control = DebugControl::new(Arc::new(DebugSession::default()));
+        let err = control
+            .snapshot(Duration::from_millis(10))
+            .expect_err("not paused");
+        assert!(err.contains("not paused"), "{err}");
+    }
+
+    #[test]
+    fn snapshot_round_trips_through_pause_exchange() {
+        let session = Arc::new(DebugSession::default());
+        let control = DebugControl::new(session.clone());
+        let worker = {
+            let session = session.clone();
+            std::thread::spawn(move || {
+                let cmd = session
+                    .exchange_pause("breakpoint".into(), vec![json!({"frameId": "frame-0"})])
+                    .expect("pause command");
+                session.complete_eval(Ok(json!({
+                    "reason": "breakpoint",
+                    "frames": [{"frameId": "frame-0"}],
+                    "breakpoints": [{"file": "app.js", "lines": [3]}],
+                    "scripts": [{"url": "app.js"}],
+                })));
+                cmd
+            })
+        };
+        wait_until_paused(&control);
+        let snapshot = control
+            .snapshot(Duration::from_secs(2))
+            .expect("snapshot reply");
+        let cmd = worker.join().expect("worker");
+        assert!(cmd.to_json().unwrap().contains("\"op\":\"snapshot\""));
+        assert_eq!(snapshot["reason"], "breakpoint");
+        assert_eq!(snapshot["frames"][0]["frameId"], "frame-0");
+        assert_eq!(snapshot["breakpoints"][0]["file"], "app.js");
+    }
+
+    #[test]
+    fn set_variable_round_trips_and_rejects_empty_name() {
+        let session = Arc::new(DebugSession::default());
+        let control = DebugControl::new(session.clone());
+        let worker = {
+            let session = session.clone();
+            std::thread::spawn(move || {
+                let cmd = session
+                    .exchange_pause("breakpoint".into(), vec![json!({"frameId": "frame-0"})])
+                    .expect("pause command");
+                session.complete_eval(Ok(json!({
+                    "frameIndex": 0,
+                    "name": "value",
+                    "value": {"type": "number", "value": 12},
+                })));
+                cmd
+            })
+        };
+        wait_until_paused(&control);
+        let reply = control
+            .set_variable_in_frame(0, "value", &json!(12), Duration::from_secs(2))
+            .expect("set variable reply");
+        let cmd = worker.join().expect("worker");
+        let json_cmd = cmd.to_json().unwrap();
+        assert!(json_cmd.contains("\"op\":\"set_variable\""), "{json_cmd}");
+        assert!(json_cmd.contains("\"name\":\"value\""), "{json_cmd}");
+        assert_eq!(reply["value"]["value"], 12);
+        let err = control
+            .set_variable_in_frame(0, "  ", &json!(1), Duration::from_millis(10))
+            .expect_err("empty name");
+        assert!(err.contains("empty variable name"), "{err}");
     }
 }
