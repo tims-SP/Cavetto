@@ -421,12 +421,12 @@ fn setup_core_generation(
 
     core.exchange().register(&subjects[BOARD], Operation::Collect, 1)?;
     core.exchange().register(&subjects[FILES], Operation::Save, 1)?;
-    core.exchange().resolve(Operation::Collect, 1, None)?;
-    core.exchange().resolve(Operation::Save, 1, None)?;
+    let board_provider = core.resolve_dependency(&subjects[READER], Operation::Collect, 1)?;
+    let files_provider = core.resolve_dependency(&board_provider, Operation::Save, 1)?;
     core.exchange()
-        .grant(&subjects[READER], &subjects[BOARD], Operation::Collect, 1)?;
+        .grant(&subjects[READER], &board_provider, Operation::Collect, 1)?;
     core.exchange()
-        .grant(&subjects[BOARD], &subjects[FILES], Operation::Save, 1)?;
+        .grant(&board_provider, &files_provider, Operation::Save, 1)?;
     let resources = articles
         .iter_mut()
         .map(|a| {
@@ -555,8 +555,9 @@ impl Workspace {
                 &shell_bundles,
                 &mut articles,
             )?;
+            let files_provider = core.resolve_dependency(&subjects[BOARD], Operation::Save, 1)?;
             let (receipt, status) =
-                reconcile_startup_receipt(&root, &mut core, &subjects[FILES])?;
+                reconcile_startup_receipt(&root, &mut core, &files_provider)?;
 
             let mut app = Self {
                 core,
@@ -659,8 +660,11 @@ impl Workspace {
             &mut articles,
         )?;
         let board: Vec<String> = read_private(&self.root.join("board.json"))?;
+        let files_provider = self
+            .core
+            .resolve_dependency(&subjects[BOARD], Operation::Save, 1)?;
         let (receipt, status) =
-            reconcile_startup_receipt(&self.root, &mut self.core, &subjects[FILES])?;
+            reconcile_startup_receipt(&self.root, &mut self.core, &files_provider)?;
 
         self.targets = cand_targets;
         self.subjects = subjects;
@@ -699,7 +703,9 @@ impl Workspace {
     }
     pub fn close(mut self, runtime: &mut Runtime) {
         if let Some((ref task_id, _)) = self.active_task {
-            let _ = self.core.tasks().cancel(&self.subjects[FILES], task_id);
+            if let Ok(files_provider) = self.save_provider() {
+                let _ = self.core.tasks().cancel(&files_provider, task_id);
+            }
         }
         for target in self.targets {
             let _ = runtime.close(target);
@@ -919,6 +925,16 @@ impl Workspace {
         Ok(())
     }
 
+    fn collect_provider(&self) -> Result<Subject, String> {
+        self.core
+            .resolve_dependency(&self.subjects[READER], Operation::Collect, 1)
+    }
+
+    fn save_provider(&self) -> Result<Subject, String> {
+        let board = self.collect_provider()?;
+        self.core.resolve_dependency(&board, Operation::Save, 1)
+    }
+
     pub fn dispatch(&mut self, runtime: &mut Runtime, events: &[HostEvent]) -> Result<(), String> {
         let Some(first) = events.first() else {
             return Ok(());
@@ -1095,9 +1111,10 @@ impl Workspace {
                     .iter()
                     .position(|a| a.id == id)
                     .ok_or("operation denied for this provider or task state")?;
+                let board_provider = self.collect_provider()?;
                 let lease = self.core.exchange().collect(
                     &self.subjects[READER],
-                    &self.subjects[BOARD],
+                    &board_provider,
                     &self.resources[index],
                     std::time::Duration::from_secs(300),
                 )?;
@@ -1124,20 +1141,22 @@ impl Workspace {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
                     return Ok(());
                 };
+                let board_provider = self.collect_provider()?;
+                let files_provider = self.save_provider()?;
                 let lease = self.core.exchange().collect(
                     &self.subjects[READER],
-                    &self.subjects[BOARD],
+                    &board_provider,
                     &self.resources[index],
                     std::time::Duration::from_secs(300),
                 )?;
                 let req = self
                     .core
                     .exchange()
-                    .delegate_save(&self.subjects[READER], &lease, &self.subjects[FILES])
+                    .delegate_save(&self.subjects[READER], &lease, &files_provider)
                     .and_then(|()| {
                         self.core.exchange().request_save(
-                            &self.subjects[BOARD],
-                            &self.subjects[FILES],
+                            &board_provider,
+                            &files_provider,
                             &lease,
                         )
                     });
@@ -1171,7 +1190,7 @@ impl Workspace {
                 if requested != active_id.as_str() {
                     return Err("stale save task".into());
                 }
-                let files_sub = self.subjects[FILES].clone();
+                let files_sub = self.save_provider()?;
                 if self.core.tasks().cancel(&files_sub, active_id)? {
                     self.status = "Cancelling…".into();
                 }
@@ -1181,10 +1200,11 @@ impl Workspace {
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
                 let picker = self.picker.take().ok_or("no save request")?;
+                let files_provider = self.save_provider()?;
                 let result = self
                     .core
                     .exchange()
-                    .accept_save(&self.subjects[FILES], picker.request);
+                    .accept_save(&files_provider, picker.request);
                 self.core.exchange().release(&picker.lease);
                 let data = match result {
                     Ok(bytes) => bytes,
@@ -1212,8 +1232,8 @@ impl Workspace {
                 let file_name = format!("article-{}.txt", &sha256_hex(&data)[..16]);
                 let expected_sha = sha256_hex(&data);
                 let rel_file = format!("{}/{file_name}", folder.name());
-                let board_sub = self.subjects[BOARD].clone();
-                let files_sub = self.subjects[FILES].clone();
+                let board_sub = self.collect_provider()?;
+                let files_sub = self.save_provider()?;
                 let task_id = match self
                     .core
                     .tasks()
@@ -1264,10 +1284,11 @@ impl Workspace {
         let Some((ref task_id, _)) = self.active_task else {
             return Ok(false);
         };
+        let files_provider = self.save_provider()?;
         let snap = self
             .core
             .tasks()
-            .snapshot(&self.subjects[FILES], task_id)?;
+            .snapshot(&files_provider, task_id)?;
         if !snap.is_terminal() {
             if snap.revision == self.last_task_rev {
                 return Ok(false);
