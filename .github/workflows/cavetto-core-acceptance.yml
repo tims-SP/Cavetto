@@ -15,6 +15,7 @@ on:
       - 'Cargo.*'
       - 'package*.json'
       - '.github/workflows/cavetto-core-acceptance.yml'
+      - '.github/workflows/cavetto-core-target.yml'
   pull_request:
     paths:
       - 'apps/**'
@@ -29,6 +30,7 @@ on:
       - 'Cargo.*'
       - 'package*.json'
       - '.github/workflows/cavetto-core-acceptance.yml'
+      - '.github/workflows/cavetto-core-target.yml'
   workflow_dispatch:
     inputs:
       targets:
