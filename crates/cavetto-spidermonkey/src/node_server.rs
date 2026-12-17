@@ -571,15 +571,18 @@ impl NodeServer {
         };
         let (cancel, _) = watch::channel(false);
         let signal = cancel.clone();
-        let handle = self.permissions.register_host_locked_handle(
-            LISTEN_CAPABILITY,
-            &self.ctx.generation_id,
-            &requested.to_string(),
-            "http.listener",
-            Arc::new(move || {
-                signal.send_replace(true);
-            }),
-        )?;
+        let handle = self
+            .permissions
+            .register_host_locked_handle(
+                LISTEN_CAPABILITY,
+                &self.ctx.generation_id,
+                &requested.to_string(),
+                "http.listener",
+                Arc::new(move || {
+                    signal.send_replace(true);
+                }),
+            )
+            .map_err(|error| error.to_string())?;
         let grant = Arc::new(ListenerGrant {
             permissions: self.permissions.clone(),
             handle,

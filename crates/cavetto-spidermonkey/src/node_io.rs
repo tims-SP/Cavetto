@@ -508,15 +508,18 @@ impl NodeIo {
         let lease = SocketLease::admit(&self.metrics)?;
         let (cancel, rx) = watch::channel(false);
         let c = cancel.clone();
-        let handle = self.permissions.register_host_locked_handle(
-            TCP_CAPABILITY,
-            &self.ctx.generation_id,
-            &addr.to_string(),
-            "tcp",
-            Arc::new(move || {
-                c.send_replace(true);
-            }),
-        )?;
+        let handle = self
+            .permissions
+            .register_host_locked_handle(
+                TCP_CAPABILITY,
+                &self.ctx.generation_id,
+                &addr.to_string(),
+                "tcp",
+                Arc::new(move || {
+                    c.send_replace(true);
+                }),
+            )
+            .map_err(|error| error.to_string())?;
         let id = self.next;
         self.next += 1;
         let (tx, commands) = mpsc::channel(MAX_QUEUE);
@@ -568,15 +571,18 @@ impl NodeIo {
         }
         let (cancel, rx) = watch::channel(false);
         let signal = cancel.clone();
-        let handle = self.permissions.register_host_locked_handle(
-            super::node_server::LISTEN_CAPABILITY,
-            &self.ctx.generation_id,
-            &scope,
-            "http.upgrade",
-            Arc::new(move || {
-                signal.send_replace(true);
-            }),
-        )?;
+        let handle = self
+            .permissions
+            .register_host_locked_handle(
+                super::node_server::LISTEN_CAPABILITY,
+                &self.ctx.generation_id,
+                &scope,
+                "http.upgrade",
+                Arc::new(move || {
+                    signal.send_replace(true);
+                }),
+            )
+            .map_err(|error| error.to_string())?;
         let (tx, commands) = mpsc::channel(MAX_QUEUE);
         let resource = Resource {
             _lease: lease,

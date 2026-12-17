@@ -5,15 +5,15 @@ use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
 use super::spidermonkey::{self, Input, Worker};
 #[cfg(feature = "devtools")]
 use super::DebugControl;
-#[cfg(feature = "node-compat")]
-use super::{
-    node_host::{NodeConfig, NodeHost, NodeObserver},
-    node_io::{NodeIo, TCP_CAPABILITY},
-};
 use super::{
     encode_events,
     stencil::{dir_opt, StencilCache, StencilCacheStats},
     Bundle,
+};
+#[cfg(feature = "node-compat")]
+use super::{
+    node_host::{NodeConfig, NodeHost, NodeObserver},
+    node_io::{NodeIo, TCP_CAPABILITY},
 };
 #[cfg(feature = "node-compat")]
 use cavetto_capability_gateway::{CapabilityDescriptor, CapabilitySupport, GrantScope};
@@ -114,9 +114,7 @@ extern "C" {
 // SAFETY: Registered as the global SpiderMonkey build-id callback; it matches
 // the C ABI, never touches the output pointer, and always reports success so
 // SpiderMonkey accepts its built-in build id.
-unsafe extern "C" fn cavetto_build_id_op(
-    _build_id: *mut mozjs::jsapi::BuildIdCharVector,
-) -> bool {
+unsafe extern "C" fn cavetto_build_id_op(_build_id: *mut mozjs::jsapi::BuildIdCharVector) -> bool {
     true
 }
 
@@ -283,7 +281,12 @@ impl Runtime {
             .generation
             .checked_add(1)
             .ok_or("generation exhausted")?;
-        self.start(Target { generation, ..old }, bundle, declarations, Some(sandbox_dir))
+        self.start(
+            Target { generation, ..old },
+            bundle,
+            declarations,
+            Some(sandbox_dir),
+        )
     }
 
     #[cfg(feature = "node-compat")]
@@ -474,13 +477,15 @@ impl Runtime {
                 },
             );
             if let Some(endpoint) = config.endpoint {
-                permissions.grant(
-                    &context,
-                    TCP_CAPABILITY,
-                    GrantScope::HostLocked {
-                        hosts: vec![endpoint.to_string()],
-                    },
-                )?;
+                permissions
+                    .grant(
+                        &context,
+                        TCP_CAPABILITY,
+                        GrantScope::HostLocked {
+                            hosts: vec![endpoint.to_string()],
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
             }
             permissions.register_capability(
                 CapabilityDescriptor {
@@ -494,13 +499,15 @@ impl Runtime {
                 },
             );
             if let Some(endpoint) = config.listen {
-                permissions.grant(
-                    &context,
-                    LISTEN_CAPABILITY,
-                    GrantScope::HostLocked {
-                        hosts: vec![endpoint.to_string()],
-                    },
-                )?;
+                permissions
+                    .grant(
+                        &context,
+                        LISTEN_CAPABILITY,
+                        GrantScope::HostLocked {
+                            hosts: vec![endpoint.to_string()],
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
             }
             for (id, category, description, backend) in [
                 (
@@ -529,16 +536,20 @@ impl Runtime {
                 );
             }
             if config.app_files {
-                permissions.grant(&context, FS_CAPABILITY, GrantScope::Session)?;
+                permissions
+                    .grant(&context, FS_CAPABILITY, GrantScope::Session)
+                    .map_err(|error| error.to_string())?;
             }
             if !config.dns_hosts.is_empty() {
-                permissions.grant(
-                    &context,
-                    DNS_CAPABILITY,
-                    GrantScope::HostLocked {
-                        hosts: config.dns_hosts.clone(),
-                    },
-                )?;
+                permissions
+                    .grant(
+                        &context,
+                        DNS_CAPABILITY,
+                        GrantScope::HostLocked {
+                            hosts: config.dns_hosts.clone(),
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
             }
             let reactor_handle = self.reactor.as_ref().unwrap().handle().clone();
             let io = NodeIo::new(

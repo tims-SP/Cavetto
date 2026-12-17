@@ -313,16 +313,19 @@ impl FileTable {
         let weak = Arc::downgrade(&slot);
         let cleanup = self.cleanup.clone();
         let opened = (|| -> Result<(), String> {
-            let handle = self.permissions.register_session_handle(
-                FS_CAPABILITY,
-                &self.generation,
-                "node.file",
-                Arc::new(move || {
-                    if let Some(slot) = weak.upgrade() {
-                        slot.revoke(&cleanup)
-                    }
-                }),
-            )?;
+            let handle = self
+                .permissions
+                .register_session_handle(
+                    FS_CAPABILITY,
+                    &self.generation,
+                    "node.file",
+                    Arc::new(move || {
+                        if let Some(slot) = weak.upgrade() {
+                            slot.revoke(&cleanup)
+                        }
+                    }),
+                )
+                .map_err(|error| error.to_string())?;
             slot.permission_id
                 .set(handle)
                 .map_err(|_| "EIO: duplicate permission handle")?;
