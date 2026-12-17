@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "stage": "R8.4",
+  "status": "partial-local",
+  "note": "Local Linux evidence on Node v22.23.4 host; official Node v24.24.0 cohort and Linux CI acceptance remain to be run.",
+  "commands": [
+    {
+      "name": "node-crypto-integration",
+      "command": "cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_crypto",
+      "result": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "workloads": [
+        "r84-scrypt-hkdf.js (RFC 7914 scrypt vectors sync/async, option error boundaries, RFC 5869 WebCrypto HKDF deriveBits and deriveKey, non-extractable/usages checks, Node KeyObject hkdfSync/hkdf interop)"
+      ]
+    }
+  ],
+  "official": {
+    "node_reference_verdict": null,
+    "core_verdict": null,
+    "cohort": "r84",
+    "declared_cases": 0,
+    "note": "Official cohort pending; not counted as passed."
+  },
+  "unverified": [
+    "official Node v24.24.0 parity run",
+    "Linux CI acceptance",
+    "WASI web build and end-to-end browser check",
+    "six-platform alignment"
+  ],
+  "r84_4": {
+    "scrypt": {
+      "vectors": 3,
+      "sync": true,
+      "async": true,
+      "options": ["N", "r", "p", "maxmem"],
+      "errors": ["ERR_CRYPTO_INVALID_SCRYPT_PARAMS", "ERR_OUT_OF_RANGE"]
+    },
+    "hkdf": {
+      "node_api": true,
+      "webcrypto_derive_bits": true,
+      "webcrypto_derive_key": true,
+      "hashes": ["sha1", "sha256", "sha384", "sha512"],
+      "non_extractable": true
+    }
+  }
+}

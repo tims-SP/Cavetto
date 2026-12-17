@@ -172,7 +172,7 @@ impl CryptoTable {
             "AES-GCM" if matches!(bytes.len(), 16 | 32) => &["encrypt", "decrypt"],
             "AES-CBC" | "AES-CTR" if matches!(bytes.len(), 16 | 24 | 32) => &["encrypt", "decrypt"],
             "NODE-SECRET" if extractable => &["sign", "verify", "encrypt", "decrypt", "deriveBits"],
-            "PBKDF2" if !extractable => &["deriveBits", "deriveKey"],
+            "PBKDF2" | "HKDF" if !extractable => &["deriveBits", "deriveKey"],
             _ => return Err("EINVAL: unsupported secret key parameters".into()),
         };
         let usages = args[2]
@@ -231,7 +231,7 @@ impl CryptoTable {
             | ("AES-CTR", "aes-ctr.encrypt", "encrypt")
             | ("AES-CTR", "aes-ctr.decrypt", "decrypt")
             | ("NODE-SECRET", "hkdf", "deriveBits")
-            | ("PBKDF2", "pbkdf2", "deriveBits" | "deriveKey") => true,
+            | ("PBKDF2" | "HKDF", "pbkdf2" | "hkdf", "deriveBits" | "deriveKey") => true,
             _ => false,
         };
         if !valid || !k.usages.iter().any(|u| u == usage) {
@@ -754,6 +754,26 @@ pub(super) fn stateless(
             }
             body(out)
         }
+        "scrypt" => {
+            let n = number(&args[0], 2, 1 << 20)?;
+            if !n.is_power_of_two() {
+                return Err("ERR_CRYPTO_INVALID_SCRYPT_PARAMS: N must be a power of two".into());
+            }
+            let r = number(&args[1], 1, 32)?;
+            let p = number(&args[2], 1, 16)?;
+            let len = number(&args[3], 1, 512)?;
+            if n.saturating_mul(r).saturating_mul(p) > 16_000_000 {
+                return Err("ERR_CRYPTO_INVALID_SCRYPT_PARAMS: scrypt work budget".into());
+            }
+            let params = scrypt::Params::new(n.trailing_zeros() as u8, r as u32, p as u32, len)
+                .map_err(|_| {
+                    "ERR_CRYPTO_INVALID_SCRYPT_PARAMS: invalid scrypt params".to_string()
+                })?;
+            let mut out = vec![0; len];
+            scrypt::scrypt(a, b, &params, &mut out)
+                .map_err(|_| "EIO: scrypt derivation failed".to_string())?;
+            body(out)
+        }
         "hkdf" => {
             use ring::hkdf;
             struct Length(usize);
@@ -873,7 +893,7 @@ pub(super) fn task(args: &Value, input: Vec<u8>, key: Option<CryptoLease>) -> Ta
         (a, b)
     };
     let mut result = stateless(op, &args[1], a, b, c, aad)?;
-    if op == "pbkdf2" && !args[5].is_null() {
+    if matches!(op, "pbkdf2" | "hkdf") && !args[5].is_null() {
         result.value = json!({"derived_key":args[5]});
     }
     Ok(result)
