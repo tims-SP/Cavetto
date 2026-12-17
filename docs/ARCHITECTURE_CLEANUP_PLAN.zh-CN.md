@@ -93,3 +93,35 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 | **P6 最终验证与其余未完结项** | 全仓与不阻塞清理的主线尾项 | 运行 §4.1 第 6 项全量验证与 Linux GPUI 真实输入验证；并行处理 §4.2（spidermonkey unsafe 注释、Android 未用依赖、格式化/Clippy 门禁、软件 Vulkan 视觉黄金复验）、§4.3（公共导出 TSDoc、Solid `props` 细节等）及 §4.4 中可离线/无真机的项；#57 真机实测、`storage.sync`、#58/#59/#60/#61 的硬件/真机与未启动方向继续显式保留为未完成，不伪装闭环 | 所有可离线验证通过并记录未验证项；最终工作树不残留过渡 UI/双轨存储叙事 |
 
 **推荐执行顺序**：P0 → P1 → P2（与 P3 可部分并行，但先完成 P1/P2 避免把错误落盘模型带进新 Provider）→ P3 → P4 → P5 → P6；每一批独立提交并在 PR 描述中更新进度，避免把破坏性删除与尚不稳定能力抽取混在同一大提交。
+
+### 4.6 剩余任务详细实施方案（P3 尾项 → P6）
+
+当前基线：P1/P2 已完成；P3 已迁出 `cavetto-host-files`、`cavetto-host-books`、`cavetto-host-images`、`cavetto-host-video`；P3 剩余 Feed 与 Home，P4–P6 尚未开始。以下顺序按“先逻辑状态机与测试、后 TSX、最后删除旧宿主”推进，严禁先删除 `cavetto-desktop-host` 再补功能。
+
+#### 4.6.1 P3 尾项：Feed 与 Home 抽取
+
+| 项 | 抽取目标 | 复用与边界 | 验收 |
+|---|---|---|---|
+| Feed 解析/缓存/导入 | 新 L2 `cavetto-host-feeds`（若确认现有 feed 代码无可扩展 crate） | 统一 `apps/foundation/src/feed.rs` 的 RSS 2.0 解析与桌面 `news.rs` 的 JSON Feed/Atom/RSS、OPML 导入、公共 HTTPS URL 校验、限额与纯文本化逻辑，禁止保留两份解析器；订阅/收藏/已读/文件夹/错误状态按业务状态放 Provider App Sandbox `business/`，刷新得到的频道内容/缓存放 `cache/`，凭据走已有凭据能力；不建新数据库/缓存接口 | 解析/OPML/SSRF/限额/缓存重建/重启恢复单测；`apps/foundation` 与桌面 `news.rs` 都复用同一 crate；架构校验与 catalog 通过 |
+| Home 布局状态机 | 新 L2 `cavetto-host-home` | 抽离 `Layout`/`Placement`/`Size`/`Edit`、版本与未知字段拒绝、20 项上限、前一份布局回退、添加/复制/缩放/隐藏/移除/排序纯逻辑；状态通过 `Core::data_dir` 进入 Home Provider `business/`，GPUI 只保留渲染与事件适配 | 布局编解码、损坏回退、版本不兼容、顺序/上限单测；桌面仅薄封装；无 `gpui*` 依赖 |
+
+#### 4.6.2 P4：Foundation 六应用 + Home 收口
+
+1. **Feature/App 契约与状态机**（先 Rust）：在 `apps/foundation/src/` 增加 Home、Image Library、E-book Reader、Video Player 四个信任应用的纯逻辑状态机与 Feature/Operation 声明；在 `crates/cavetto-foundation-host/src/lib.rs` 扩展 `Action`/`dispatch`、四类应用激活、Exchange 授权、mount 与重启/皮肤切换恢复。每类状态只使用既有三空间：Provider `business/` 存图片目录/书架/播放列表/布局，`cache/` 存缩略图与可再生缓存，`storage.app` 只存小型设置，用户导出仍到 `Cavetto Home`。
+2. **借道现有能力 Provider**：图片使用 `cavetto-host-images`，电子书使用 `cavetto-host-books`，视频使用 `cavetto-host-video`，文件导出使用 `cavetto-host-files`；启动/选择/取消/冲突/错误均映射为可测试的 Action + Receipt/Status，不复制桌面私有状态。
+3. **TSX 应用**：新增 `apps/foundation/home.tsx`、`images.tsx`、`books.tsx`、`video.tsx`，在 `shell.tsx`/`shell-deck.tsx` 增加导航目的地，接入现有 `start`/`request` 模式与 `Action` 控件；保留现有 Shell/Feed/Board/Files，不引入 Rust/GPUI 视图。交互覆盖：导入/选择、目录筛选与编辑/导出、阅读/书签/摘录、播放/暂停/seek/字幕/远程输入、布局添加/移动/隐藏/恢复。
+4. **Web 桥接与协议**：`platforms/web/cavetto-foundation.js` 与 `platforms/web/cavetto-spidermonkey.js` 补齐新应用的 Action 路由与真实三空间存储映射；协议/TS 测试覆盖所有 action、拒绝非法参数、取消与恢复。
+5. **P4 测试门**：`cargo test -p cavetto-foundation-host --offline`、`cargo test -p cavetto-foundation --offline`、`npm run test:protocol`、`npm run test:ts`，以及无头 Foundation 集成测试覆盖四应用 + Home 的打开/操作/重启恢复/卸载保留；全部通过后才允许进入 P5。
+
+#### 4.6.3 P5：替代测试 + 破坏性删除
+
+1. 将 `apps/desktop/tests/{files,home,libraries,video,workspace}.py` 的有效场景迁入 Foundation/Dev Host 流程测试：保留 X11 真实输入、WebDAV/本地文件边界、mpv 真实播放环境测试作为可选平台验证，其余改为无头协议/状态机测试。
+2. 在同一次清理提交中删除：`crates/cavetto-desktop-host/`、`apps/desktop/tests/`、旧 `FEEDS.md`/`FILES.md`/`LIBRARIES.md`/`VIDEO.md`（如仍在仓库）、旧桌面文档/CI/打包入口。
+3. 清理登记与生成物：从 `Cargo.toml` workspace members 移除桌面 crate；删除 `docs/architecture-policy.json` 中 `retiring_ui` 的 `cavetto-desktop` 条目并确保校验器不再要求冻结记录；移除 `docs/product/catalog.json` 中 `CMP-DESKTOP-WORKSPACE` 及旧文件路径；运行 `python3 tools/docs_catalog.py --generate` 更新 `ARCHITECTURE_MAP.zh-CN.md`、feature catalog；同步根 README、`apps/foundation/README.md`、打包脚本与 CI job。
+4. 全局搜索残留：`rg -n "cavetto-desktop-host|cavetto-desktop|apps/desktop/tests|CMP-DESKTOP-WORKSPACE|retiring_ui"` 仅允许出现在明确的历史清理文档/测试夹具说明中，不能出现在活动构建/CI/架构策略。
+
+#### 4.6.4 P6：全量验证与尾项收口
+
+- 必跑：`python3 tools/architecture_check.py`、`python3 tools/docs_catalog.py --check`、`python3 -m unittest discover -s tools/tests -v`、相关 `cargo test --offline`、`cargo check --workspace --offline`（按环境可行）、`npm run test:protocol`、`npm run test:ts`、Foundation 无头 e2e；PR #136 检查全部为通过或明确 skipped（真机项）。
+- 并行尾项：§4.2（`spidermonkey.rs` unsafe 作用域与 SAFETY 注释、Android 未使用依赖清单、格式化/Clippy 门禁、软件 Vulkan 视觉黄金复验）；§4.3（公共导出 TSDoc、Solid 顶层读取 `props` 等）；§4.4 中可离线项。
+- 明确不伪装完成：真机/多端硬件实测继续按用户要求暂缓；`storage.sync`、多图形后端、MCU、#57 P1 真机、#58/#59/#60/#61 中依赖硬件或尚未启动的方向保留为未完成，并在 PR 说明中列出原因与后续入口。
