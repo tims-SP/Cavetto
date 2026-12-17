@@ -95,3 +95,36 @@ class TestWebMetricCells(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUnsupportedCells(unittest.TestCase):
+    def _cell(self):
+        return {
+            "schema": collect.SUITE_SCHEMA,
+            "mode": "full",
+            "platform": "web",
+            "arch": "wasm32",
+            "backend": "zed-v1.30.2-gpui_web",
+            "framework": "solid",
+            "browser": "webkit",
+            "status": "unsupported",
+            "unsupported_reason": "shared_array_buffer_unavailable",
+            "first_frame_ms": None,
+            "process_rss_kib": None,
+            "t4_gpu_present_latency_ms": None,
+        }
+
+    def test_unsupported_cell_needs_no_db5_backend(self):
+        collect.validate_suite_cell(self._cell(), Path("cell.json"))
+
+    def test_unsupported_cell_requires_reason(self):
+        cell = self._cell()
+        cell.pop("unsupported_reason")
+        with self.assertRaisesRegex(ValueError, "unsupported_reason"):
+            collect.validate_suite_cell(cell, Path("cell.json"))
+
+    def test_unsupported_cell_must_not_claim_first_frame(self):
+        cell = self._cell()
+        cell["first_frame_ms"] = 1200
+        with self.assertRaisesRegex(ValueError, "must not report first_frame_ms"):
+            collect.validate_suite_cell(cell, Path("cell.json"))

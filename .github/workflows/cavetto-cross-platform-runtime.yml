@@ -128,6 +128,18 @@ jobs:
           test -s pkg/cavetto_spidermonkey.wasm
       - name: Verify Web Preview ABI parity (wasm exports vs browser runtime imports)
         run: node tools/verify-web-abi.mjs
+      # Trial lane: the Chromium job is the blocking gate. Firefox is downloaded
+      # through Playwright here and reported through the same harness; a browser
+      # that cannot reach cross-origin isolation or a first frame is recorded as
+      # `unsupported` with a reason code instead of failing the gate.
+      - name: Web Preview Firefox trial (non-blocking)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --break-system-packages "playwright==1.52.0"
+          python3 -m playwright install --with-deps firefox
+          python3 tools/e2e/run-web-chrome-e2e.py --browser firefox --allow-unsupported \
+            --suite-dir results/standard-suite-firefox
       - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
         run: |
           set -euo pipefail

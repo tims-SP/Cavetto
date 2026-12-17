@@ -32,6 +32,14 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
         raise ValueError(f"{path}: suite cell must be a JSON object")
     if cell.get("schema") != SUITE_SCHEMA:
         raise ValueError(f"{path}: expected schema {SUITE_SCHEMA!r}, got {cell.get('schema')!r}")
+    if cell.get("status") == "unsupported":
+        # A browser that cannot satisfy the Web Preview prerequisites records why,
+        # and is skipped here instead of being compared as a passing cell.
+        if not isinstance(cell.get("unsupported_reason"), str) or not cell["unsupported_reason"]:
+            raise ValueError(f"{path}: unsupported cell needs unsupported_reason")
+        if cell.get("first_frame_ms") is not None:
+            raise ValueError(f"{path}: unsupported cell must not report first_frame_ms")
+        return
     if cell.get("t4_gpu_present_latency_ms") is not None:
         raise ValueError(f"{path}: t4_gpu_present_latency_ms must stay strictly null")
     hb = cell.get("host_benchmark")
