@@ -3,7 +3,7 @@
 
 Uniform light themes have low full-image standard deviation, so a global
 standard-deviation threshold cannot distinguish blank from valid UI.
-The expected Hermes scene contains 48 dark GPUI-rendered track labels on the
+The expected SpiderMonkey scene contains 48 dark GPUI-rendered track labels on the
 left. A screenshot containing only the HTML badge at top-right must fail.
 """
 from pathlib import Path

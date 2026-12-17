@@ -6,15 +6,6 @@ on:
     paths:
       - 'docs/**'
       - 'schemas/**'
-      - 'tools/**'
-      - 'Cargo.toml'
-      - 'crates/**/Cargo.toml'
-      - 'apps/**/Cargo.toml'
-      - 'apps/**'
-      - 'crates/**'
-      - 'packages/**'
-      - 'renderers/**'
-      - 'shared/**'
       - 'benchmarks/**'
       - 'README.md'
       - 'AGENTS.md'
@@ -23,15 +14,6 @@ on:
     paths:
       - 'docs/**'
       - 'schemas/**'
-      - 'tools/**'
-      - 'Cargo.toml'
-      - 'crates/**/Cargo.toml'
-      - 'apps/**/Cargo.toml'
-      - 'apps/**'
-      - 'crates/**'
-      - 'packages/**'
-      - 'renderers/**'
-      - 'shared/**'
       - 'benchmarks/**'
       - 'README.md'
       - 'AGENTS.md'
@@ -40,6 +22,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   docs-check:
