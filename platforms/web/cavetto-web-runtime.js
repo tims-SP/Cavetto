@@ -1512,7 +1512,7 @@ async function handleBridgeCommand(cmd) {
       const pausedSnap = settled?.paused || latestActivePause;
       const evalResult = pausedSnap?.evalResult || {
         ok: false,
-        error: "Hermes WASM didPause did not attach evalResult",
+        error: "SpiderMonkey WASM didPause did not attach evalResult",
         snapshot: pausedSnap || { reason: "eval_complete", frames: [] },
       };
       data = {

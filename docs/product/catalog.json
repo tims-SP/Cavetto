@@ -213,7 +213,7 @@
     },
     {
       "id": "CMP-PLATFORM-WEB",
-      "name": "Web/WASM Hermes & gpui_web Runner",
+      "name": "Web/WASM SpiderMonkey & gpui_web Runner",
       "kind": "platform",
       "status": "existing",
       "owner_domain": "DOM-PLT",
@@ -224,12 +224,16 @@
         "crates/cavetto-bench-web/src/lib.rs",
         "crates/cavetto-dev-host/src/bin/cavetto-web-bridge.rs",
         "platforms/web/bench-index.html",
+        "platforms/web/cavetto-foundation.js",
+        "platforms/web/cavetto-spidermonkey-worker.js",
+        "platforms/web/cavetto-spidermonkey.js",
+        "platforms/web/cavetto-wasi.js",
         "platforms/web/cavetto-web-runtime.html",
         "platforms/web/cavetto-web-runtime.js",
         "platforms/web/verify-cavetto-canvas.py",
         "platforms/web/verify-cavetto-live.py"
       ],
-      "summary": "Cavetto Web Preview: Dedicated Hermes WASM Worker (HBC v99 debug), single-threaded Zed v1.30.2 gpui_web WebGL2 host, COOP/COEP bridge, read-only Cavetto Preview Inspector, and Chrome E2E verification."
+      "summary": "Cavetto Web Preview: dedicated SpiderMonkey WASI Worker (JS source plus Stencil cache, single VM per generation) driving a single-threaded Zed v1.30.2 gpui_web WebGL2 host over the `cavetto_web_*` wasm ABI, COOP/COEP bridge, OPFS three-space storage (system/app_sandbox/cavetto_home), read-only Cavetto Preview Inspector, and Chrome E2E verification."
     },
     {
       "id": "CMP-PLATFORM-MOBILE",
@@ -331,7 +335,7 @@
     },
     {
       "id": "CMP-EVENT-BRIDGE",
-      "name": "Bidirectional GPUI-to-Hermes Event Bridge",
+      "name": "Bidirectional GPUI-to-SpiderMonkey Event Bridge",
       "kind": "runtime",
       "status": "existing",
       "owner_domain": "DOM-INP",
@@ -367,7 +371,7 @@
         "crates/cavetto-dev-runtime/src/test_run.rs",
         "crates/cavetto-dev-runtime/src/update.rs"
       ],
-      "summary": "In-process Rust Agent & Development Runtime core with single hierarchical lease, bounded inspector, D4 test control, Scenario IR 20x replay, and Hermes debugger controller (P5, P8, D1-D8)."
+      "summary": "In-process Rust Agent & Development Runtime core with single hierarchical lease, bounded inspector, D4 test control, Scenario IR 20x replay, and SpiderMonkey debugger controller (P5, P8, D1-D8)."
     },
     {
       "id": "CMP-EVIDENCE-STORE",
@@ -517,7 +521,7 @@
         "crates/cavetto-motion/src/domain.rs",
         "crates/cavetto-motion/src/inspector.rs"
       ],
-      "summary": "Platform-independent Rust Motion Engine crate (no GPUI/Hermes deps): typed MotionValue channels, Apple (duration, bounce) spring physics, inertial decay/rubber-band, drivers, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, and PresentationScene assembly."
+      "summary": "Platform-independent Rust Motion Engine crate (no GPUI/JS-engine deps): typed MotionValue channels, Apple (duration, bounce) spring physics, inertial decay/rubber-band, drivers, MotionDomain, TransitionSession, Lookahead FLIP, PropertyMixer, and PresentationScene assembly."
     },
     {
       "id": "CMP-REDUX-DEVTOOLS-ADAPTER",

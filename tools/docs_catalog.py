@@ -361,6 +361,33 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
     for ftr_id in features:
         _visit(ftr_id, [])
 
+    check_retired_engine_naming(catalog)
+
+
+# Engines and artifacts that have been replaced. They may still appear in
+# deprecated records and historical evidence, but an `existing` component that
+# still presents one as its current implementation makes the catalog lie about
+# what ships.
+RETIRED_ENGINE_NAMES = ("Hermes", "HBC")
+
+
+def check_retired_engine_naming(catalog: dict) -> None:
+    offenders: list[str] = []
+    for comp in catalog["components"]:
+        if comp.get("status") != "existing":
+            continue
+        for field in ("name", "summary"):
+            text = comp.get(field) or ""
+            for retired in RETIRED_ENGINE_NAMES:
+                if retired in text:
+                    offenders.append(f"{comp['id']}.{field} still names retired engine {retired!r}")
+                    break
+    if offenders:
+        raise ValueError(
+            "existing components must describe the engine that ships; "
+            "move replaced Hermes/HBC wording to deprecated records:\n  " + "\n  ".join(offenders)
+        )
+
 
 def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
     for md_file in markdown_files:
