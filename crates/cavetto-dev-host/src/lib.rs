@@ -629,6 +629,8 @@ impl HostDriver for LiveBridge {
             "superseded_timings": g.superseded_timings,
             "stale_dispatches": g.stale_dispatches,
             "failed_dispatches": g.failed_dispatches,
+            "failed_publishes": g.failed_publishes,
+            "last_publish_error": g.last_publish_error,
             "failed_timer_polls": g.failed_timer_polls,
             "frame_seq": g.frame_seq,
             "js_dispatch_seq": g.js_dispatch_seq,

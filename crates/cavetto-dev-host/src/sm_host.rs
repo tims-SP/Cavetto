@@ -125,12 +125,19 @@ impl App {
         }
     }
 
+    /// Record worker-side publication failures through the shared host telemetry instead of stderr.
+    fn record_publish_error(&self, error: String) {
+        let mut state = self.shared.0.lock();
+        state.failed_publishes = state.failed_publishes.saturating_add(1);
+        state.last_publish_error = Some(error);
+    }
+
     fn next_command(&mut self, rx: &js_queue::Commands) -> Option<JsCmd> {
         while let Some(workspace) = self.workspace.as_mut().filter(|w| w.saving()) {
             match workspace.poll(&mut self.core) {
                 Ok(true) => {
                     if let Err(error) = self.publish(None) {
-                        eprintln!("Task publication: {error}");
+                        self.record_publish_error(error);
                     }
                     // Progress can arrive before the terminal receipt. Keep
                     // polling without waiting for another user command.
@@ -139,7 +146,7 @@ impl App {
                     }
                 }
                 Err(error) => {
-                    eprintln!("Save completion: {error}");
+                    self.record_publish_error(error);
                     if !self.workspace.as_ref().is_some_and(Workspace::saving) {
                         break;
                     }
@@ -282,8 +289,6 @@ impl App {
                 };
                 if let Some(reply) = reply {
                     let _ = reply.send(out);
-                } else if let Err(error) = out {
-                    eprintln!("Cavetto input failed: {error}");
                 }
             }
             JsCmd::HotReload {
