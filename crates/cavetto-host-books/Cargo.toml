@@ -1,0 +1,26 @@
+[package]
+name = "cavetto-host-books"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata.cavetto]
+layer = "L2-services"
+owner_domain = "DOM-CAP"
+component = "CMP-HOST-BOOKS"
+role = "受控本地电子书解析与摘录能力 Provider（纯文本投影，不执行书内脚本或访问外链）"
+
+[dependencies]
+percent-encoding = "2"
+pulldown-cmark = "0.13"
+roxmltree = "0.21"
+scraper = "0.24"
+serde = { version = "1", features = ["derive"] }
+unicode-segmentation = "1"
+zip = { version = "4.6", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

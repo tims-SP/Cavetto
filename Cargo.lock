@@ -975,13 +975,12 @@ version = "0.1.0"
 dependencies = [
  "cavetto-capability-gateway",
  "cavetto-core",
+ "cavetto-host-books",
  "cavetto-host-files",
  "gpui",
  "gpui_platform",
  "image",
  "kamadak-exif",
- "percent-encoding",
- "pulldown-cmark",
  "reqwest",
  "roxmltree 0.21.2",
  "rustix",
@@ -992,7 +991,6 @@ dependencies = [
  "tempfile",
  "unicode-segmentation",
  "url",
- "zip",
 ]
 
 [[package]]
@@ -1191,6 +1189,20 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "cavetto-host-books"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "pulldown-cmark",
+ "roxmltree 0.21.2",
+ "scraper",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "zip",
 ]
 
 [[package]]

@@ -515,6 +515,18 @@
       "summary": "Bounded local-library and optional WebDAV provider with descriptor-based path containment, conditional writes, receipts, and one-shot subtitle reads."
     },
     {
+      "id": "CMP-HOST-BOOKS",
+      "name": "Host E-book Parser Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-books/Cargo.toml",
+        "crates/cavetto-host-books/src/lib.rs"
+      ],
+      "summary": "Bounded local text, Markdown, HTML and unencrypted text-EPUB parser with no script execution, linked-resource fetching, or ZIP path extraction; exposes portable Excerpt projection."
+    },
+    {
       "id": "CMP-MOTION-ENGINE",
       "name": "cavetto-motion Engine crate (M1)",
       "kind": "crate",
@@ -623,7 +635,6 @@
         "crates/cavetto-desktop-host/Cargo.toml",
         "crates/cavetto-desktop-host/src/board.rs",
         "crates/cavetto-desktop-host/src/books.rs",
-        "crates/cavetto-desktop-host/src/books/parse.rs",
         "crates/cavetto-desktop-host/src/files.rs",
         "crates/cavetto-desktop-host/src/home.rs",
         "crates/cavetto-desktop-host/src/images.rs",

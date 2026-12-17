@@ -1,34 +1,13 @@
 //! Local reader. Import indexes the selected file. Positions are bound to its content.
-mod parse;
 use crate::{input::Input, library::*, Share};
+use cavetto_host_books::{Book, EXTENSIONS, LIMIT};
 use gpui::{div, prelude::*, px, rgb, Context, Entity, EventEmitter, Window};
-use parse::{Book, EXTENSIONS, LIMIT};
+pub use cavetto_host_books::Excerpt;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
-
-/// A portable quotation. The one-based passage and digest locate the source
-/// without granting access to the reader's files or annotations.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Excerpt {
-    pub title: String,
-    pub chapter: String,
-    pub passage: usize,
-    pub text: String,
-    pub revision: String,
-}
-
-impl std::fmt::Display for Excerpt {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}\n\n— {} · {} · passage {}",
-            self.text, self.title, self.chapter, self.passage
-        )
-    }
-}
 
 #[derive(Default, Serialize, Deserialize)]
 struct Reading {
