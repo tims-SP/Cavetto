@@ -126,6 +126,8 @@ jobs:
           wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
           bash tools/build-core-web.sh
           test -s pkg/cavetto_spidermonkey.wasm
+      - name: Verify Web Preview ABI parity (wasm exports vs browser runtime imports)
+        run: node tools/verify-web-abi.mjs
       - name: L4-L6 Linux Xvfb & Chrome WebGL2 Standard TS Suite + Baseline Check
         run: |
           set -euo pipefail

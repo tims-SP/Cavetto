@@ -273,6 +273,7 @@
         "tools/build_bench.mjs",
         "tools/matrix_spec.json",
         "tools/verify_package.py",
+        "tools/verify-web-abi.mjs",
         "tools/docs_catalog.py",
         "tools/extract_apple_present.py",
         "tools/patch_zed_macos.py",

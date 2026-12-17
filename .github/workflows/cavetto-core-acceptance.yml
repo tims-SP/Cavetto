@@ -177,6 +177,7 @@ jobs:
           cargo build --locked -p cavetto-dev-host --bin cavetto-web-bridge
           cargo build --locked -p cavetto-gpui-web-host --target wasm32-unknown-unknown --release
           wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
+          node tools/verify-web-abi.mjs
           bash tools/build-core-web.sh
           bash tools/test-core-debugger.sh chromium firefox webkit
       - name: Browser GPUI, storage and signed upgrade recovery
