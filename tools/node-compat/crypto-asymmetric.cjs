@@ -2,7 +2,7 @@
 const {Writable}=require('stream');
 module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,keyOp,error,invalid,dom,keyClean,adoptKey,webHash}){
  const records=new WeakMap();
- const constants=Object.freeze({RSA_PKCS1_PADDING:1,RSA_PKCS1_PSS_PADDING:6,RSA_PSS_SALTLEN_DIGEST:-1,RSA_PSS_SALTLEN_AUTO:-2,RSA_PSS_SALTLEN_MAX_SIGN:-2});
+ const constants=Object.freeze({RSA_PKCS1_PADDING:1,RSA_PKCS1_OAEP_PADDING:4,RSA_PKCS1_PSS_PADDING:6,RSA_PSS_SALTLEN_DIGEST:-1,RSA_PSS_SALTLEN_AUTO:-2,RSA_PSS_SALTLEN_MAX_SIGN:-2});
  const unsupported=m=>error('ENOTSUP',m);
  const nodeSpec=(type,format)=>({algorithm:'NODE',type,format,extractable:true,usages:[]});
  const info=k=>records.get(k);
@@ -62,6 +62,38 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
  }
  const sign=(h,v,k,cb)=>one('asym.sign',h,v,k,undefined,cb);
  const verify=(h,v,k,s,cb)=>one('asym.verify',h,v,k,s,cb);
+ function oaepHashName(h){
+  if(h===undefined)return 'sha1';
+  if(typeof h!=='string')throw invalid('oaepHash must be a string');
+  const name=h.toLowerCase().replaceAll('-','');
+  if(!['sha1','sha256','sha384','sha512'].includes(name))throw unsupported('Unsupported OAEP digest');
+  return name;
+ }
+ function encryptParams(opts){
+  const padding=opts.padding??constants.RSA_PKCS1_OAEP_PADDING;
+  if(padding!==constants.RSA_PKCS1_OAEP_PADDING)throw unsupported('Only RSA_PKCS1_OAEP_PADDING is supported');
+  const p={padding:'oaep',hash:oaepHashName(opts.oaepHash)};
+  if(opts.oaepLabel!==undefined){
+   if(!ArrayBuffer.isView(opts.oaepLabel)&&!(opts.oaepLabel instanceof ArrayBuffer))throw invalid('oaepLabel must be an ArrayBuffer or TypedArray');
+   const label=bytes(opts.oaepLabel);
+   if(label.length>16*1024)throw error('ERR_OUT_OF_RANGE','OAEP label too long');
+   if(label.length)p.label=buffer(label).toString('base64');
+  }
+  return p;
+ }
+ function encryptOne(op,credentials,data,options){
+  let opts=options||{},k=credentials;
+  if(k&&typeof k==='object'&&!info(k)&&!ArrayBuffer.isView(k)&&!(k instanceof ArrayBuffer)&&'key' in k){opts={...k,...(options||{})};k=k.key}
+  if(opts===null||typeof opts!=='object')throw invalid('options must be an object');
+  const encrypting=op==='asym.encrypt';
+  const key=info(k)?k:(encrypting?createPublicKey(k):createPrivateKey(k));
+  const d=info(key);
+  if(d.kind!=='rsa')throw error('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE','RSA key required');
+  if(!encrypting&&d.type!=='private')throw invalid('Private key required');
+  return buffer(sync(op,{id:d.id,params:encryptParams(opts)},bytes(data)));
+ }
+ const publicEncrypt=(k,d,o)=>encryptOne('asym.encrypt',k,d,o);
+ const privateDecrypt=(k,d,o)=>encryptOne('asym.decrypt',k,d,o);
  const sigClean=typeof FinalizationRegistry==='function'?new FinalizationRegistry(id=>{try{sync('sig.drop',[id])}catch{}}):null;
  class Signature extends Writable {
   #id;#hash;#sign;
@@ -123,5 +155,5 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   const pair=await asyncOp('asym.generate',spec);
   return {privateKey:webAdopt(pair.privateKey,spec,['sign']),publicKey:webAdopt(pair.publicKey,spec,spec.usages.filter(u=>u==='verify'),true)};
  }
- return {isAsym,webImport,webExport,webSign,webVerify,webGenerate,node:{createPrivateKey,createPublicKey,createSign:(h,o)=>new Signature(h,true,o),createVerify:(h,o)=>new Signature(h,false,o),sign,verify,generateKeyPair,generateKeyPairSync,getCurves:()=>["prime256v1","secp384r1"],constants}};
+ return {isAsym,webImport,webExport,webSign,webVerify,webGenerate,node:{createPrivateKey,createPublicKey,createSign:(h,o)=>new Signature(h,true,o),createVerify:(h,o)=>new Signature(h,false,o),sign,verify,publicEncrypt,privateDecrypt,generateKeyPair,generateKeyPairSync,getCurves:()=>["prime256v1","secp384r1"],constants}};
 };

@@ -1233,7 +1233,7 @@ fn crypto_operation(
             .fetch_add(n as u64, Ordering::Relaxed);
         return table.execute(op, &req["args"], a, b, c, d);
     }
-    let lease = if matches!(op, "asym.sign" | "asym.verify") {
+    let lease = if matches!(op, "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt") {
         let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
         Some(super::node_crypto::CryptoLease::Asym(table.asym_key(
             id,
