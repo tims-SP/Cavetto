@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
+import type { Element } from "solid-js";
 import { themes } from "../tokens.js";
 
 interface CollapsibleProps {
@@ -6,13 +7,13 @@ interface CollapsibleProps {
   title?: unknown;
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
-  children?: JSX.Element;
+  children?: Element;
 }
 
 interface AccordionItem {
   title: unknown;
   value: string;
-  content: unknown;
+  content: Element;
 }
 
 interface AccordionProps {

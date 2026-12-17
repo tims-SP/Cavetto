@@ -122,8 +122,15 @@ export const createComponent = _isDevBuild
       }
     }
   : _origCreateComponent;
-export const {render,effect,memo,createElement,createTextNode,
+const {render:_renderRaw,effect,memo,createElement,createTextNode,
   insertNode,spread,setProp,mergeProps,applyRef,ref}=_renderer;
+// 本渲染器的 JSX 运行时只会生成 SceneNode；solid-js 的 Element 类型更宽（含基础值与 undefined），
+// 在 renderer 边界收窄为 SceneNode 以便调用方通过 JSX.Element 保持渲染器中立类型。
+export function render(code: () => import("solid-js").Element, root: SceneNode): () => void {
+  return _renderRaw(code as () => SceneNode, root);
+}
+export {effect,memo,createElement,createTextNode,
+  insertNode,spread,setProp,mergeProps,applyRef,ref};
 const INNER_OWNED={};
 export function insert(parent: SceneNode, accessor: unknown, marker?: unknown, initial?: unknown, options?: unknown): unknown {
   const read = accessor as (() => unknown) | undefined;
