@@ -474,8 +474,8 @@
       "reference_export_count": 77,
       "platform_limits": [],
       "restrictions": [
-        "AES-CBC/CTR/GCM、ChaCha20-Poly1305、Hash/HMAC、PBKDF2/HKDF、RSA/ECDSA/Ed25519 签验与 KeyObject 子集",
-        "RSA-OAEP、ECDH/X25519、scrypt、X509Certificate、加密 PEM、流式 AEAD 语义等未实现"
+        "AES-CBC/CTR/GCM、ChaCha20-Poly1305、Hash/HMAC、PBKDF2/HKDF、RSA/ECDSA/Ed25519 签验、RSA-OAEP 与 RSA-PSS 参数、KeyObject 与 RSA 密钥生成子集",
+        "ECDH/X25519、scrypt、X509Certificate、加密 PEM、流式 AEAD 语义等未实现"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_crypto.rs",
@@ -488,13 +488,18 @@
         "docs/evidence/node-r81-ci-final.json",
         "docs/evidence/node-r7-ci-final.json",
         "tools/node-compat/r81-cipher.cjs",
-        "tools/node-compat/r7-asym.cjs"
+        "tools/node-compat/r7-asym.cjs",
+        "docs/evidence/node-r82-rsa.json",
+        "tools/node-compat/r82-rsa.cjs"
       ],
       "tested_surfaces": [
         "R8.1 AES-CBC/CTR/GCM 与 ChaCha20-Poly1305 加解密/分片边界",
         "R7 RSA/ECDSA/Ed25519 签名验签与 Node 双向互通",
         "R6 Hash/HMAC/PBKDF2/HKDF/WebCrypto 密钥句柄",
-        "jose/node-jose/jsonwebtoken 真实 npm 工作负载"
+        "jose/node-jose/jsonwebtoken 真实 npm 工作负载",
+        "R8.2.1–R8.2.4 RSA-OAEP 加解密（SHA-1/256/384/512、label、密钥生成、WebCrypto RSA-OAEP）",
+        "R8.2.5 RSA-PSS SHA-1/256/384/512 与 saltLength（-2/-1/0/16）",
+        "R8.2.8 jose/node-jose RSA-OAEP-256 JWE 互操作"
       ],
       "note": ""
     },
