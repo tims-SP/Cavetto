@@ -176,7 +176,18 @@ python3 tools/e2e/run-web-chrome-e2e.py --all --tls --suite-dir results/standard
 
 `--all` 覆盖 solid、settings-redux 与 81 组件 uikit-showcase；solid 额外跑热重载、`host.input` 空点击、`framework.invoke` 与 `debug targets`。CI 的 `gate1-linux-xvfb-and-web-chrome` 使用同一条命令，本地复跑应与之一致。
 
-2026-12-17 在 Chromium 146.0.7680.31 / SwiftShader Vulkan 1.3 上以 `25ed3f9` 复跑：三套件在 `--tls` 与不带 TLS 两种模式下都通过，`coop_coep`、`engine: spidermonkey-worker`、`frame_capture_ok` 与截图标准差（56.6–62.8）在全部套件成立，solid 的 `db5_reload_persisted`、`fetch_gateway_verified` 与热重载 `gen-3` 也成立。结构化结果见 [Web Preview 本地 e2e 证据](evidence/web-preview-e2e-local.json)。Web 目标的 `first_frame_ms`、`process_rss_kib` 与 `t4_gpu_present_latency_ms` 仍为空字段（未埋点），不能当作通过依据。
+2026-12-17 在 Chromium 146.0.7680.31 / SwiftShader Vulkan 1.3 上以 `25ed3f9` 复跑：三套件在 `--tls` 与不带 TLS 两种模式下都通过，`coop_coep`、`engine: spidermonkey-worker`、`frame_capture_ok` 与截图标准差（56.6–62.8）在全部套件成立，solid 的 `db5_reload_persisted`、`fetch_gateway_verified` 与热重载 `gen-3` 也成立。结构化结果见 [Web Preview 本地 e2e 证据](evidence/web-preview-e2e-local.json)。
+
+Web 目标有三类内存/时序口径，含义不同，不能互换：
+
+| 字段 | 含义 | 典型值（Chromium 146 / SwiftShader） |
+|---|---|---|
+| `first_frame_ms` | `navigationStart` → 首个已绘制帧，覆盖 wasm 抓取、SpiderMonkey worker 启动与首帧 | 2.24–2.43 s |
+| `browser_tree_rss_kib` | 浏览器进程树 RSS，由 harness 从 `/proc` 采样取中位数（3 次） | 430–538 MB |
+| `js_heap_bytes` | `performance.memory.usedJSHeapSize`，仅 JS 堆，不含 wasm 线性内存 | 7.9–14.2 MB |
+| `ua_memory_bytes` | `performance.measureUserAgentSpecificMemory()`；本环境请求后不 settle，记为 `ua_memory_unavailable=pending_timeout` | null |
+
+`process_rss_kib` 在 Web 目标上保持 null：原生语义是宿主进程自身 RSS，浏览器里没有对应物。`t4_gpu_present_latency_ms` 仍强制 null（基线校验与 `core_matrix` 双重断言）。
 
 [文章保存测试](../tools/e2e/run-foundation-cli.py) 默认从仓库夹具读取两篇文章。使用 `--feed PATH` 可以换成本地 Atom 或 RSS。本轮另取 [Rust 官方订阅](https://blog.rust-lang.org/feed.xml) 的本地快照，输入 SHA-256 为 `e8bf6a655513d5a4ad8baa6caed198d1d9453e3c420d29b8cdedbbfeee2fcd88`。订阅会更新，后续输出应随内容变化。
 

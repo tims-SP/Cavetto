@@ -29,6 +29,8 @@ import urllib.request
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from browser_metrics import median_tree_rss_kib
+
 
 def http_json(url: str, body: dict | None = None, timeout: float = 15.0) -> dict:
     data = None if body is None else json.dumps(body).encode("utf-8")
@@ -265,6 +267,18 @@ def verify_single_target(
             sm_proof = (state_before.get("browserReports") or {}).get("spiderMonkeyProof") or {}
             assert sm_proof, f"Expected SpiderMonkey proof in browserReports: {state_before.get('browserReports')}"
 
+            # Browser-side timing and memory. `firstFrameMs` is reported by the page from
+            # navigationStart to the first painted gpui_web frame; browser RSS is sampled
+            # from /proc because the native `process_rss_kib` has no Web analogue.
+            reports_before = state_before.get("browserReports") or {}
+            first_frame_ms = reports_before.get("firstFrameMs")
+            assert isinstance(first_frame_ms, (int, float)) and first_frame_ms > 0, (
+                f"Expected firstFrameMs in browserReports for {framework}: {reports_before.keys()}"
+            )
+            ua_memory_bytes = reports_before.get("uaMemoryBytes")
+            browser_tree_rss_kib = median_tree_rss_kib(chrome_proc.pid) if chrome_proc else None
+            assert browser_tree_rss_kib, f"Could not sample browser process tree RSS for {framework}"
+
             # Verify dynamic /bridge/bundles & read-only /bridge/preview-inspector
             bundles_info = http_json(f"{web_url}bridge/bundles")
             assert any(b.get("label") == "UIKit Showcase (81)" for b in bundles_info.get("bundles", [])), (
@@ -473,6 +487,28 @@ def verify_single_target(
                     time.sleep(0.15)
                 assert reload_persisted, f"DB5 OPFS + IndexedDB marker did not survive Chrome page reload! last_state={st_after}"
 
+            # Steady-state browser metrics. Microtask memory sampling starts after the
+            # first paint and `measureUserAgentSpecificMemory()` resolves asynchronously,
+            # so re-read the page report once the suite has finished interacting.
+            reports_late: dict = {}
+            for _ in range(24):
+                reports_late = http_json(f"{web_url}bridge/state").get("browserReports") or {}
+                if reports_late.get("uaMemoryBytes") or reports_late.get("uaMemoryUnavailable"):
+                    break
+                time.sleep(0.25)
+            ua_memory_bytes = reports_late.get("uaMemoryBytes")
+            ua_memory_unavailable = reports_late.get("uaMemoryUnavailable")
+            if ua_memory_bytes is None and not ua_memory_unavailable:
+                # The probe is requested but never settles in this Chromium build,
+                # so record the timeout instead of a silently missing value.
+                ua_memory_unavailable = "pending_timeout"
+            js_heap_bytes = reports_late.get("jsHeapBytes")
+            tree_rss = median_tree_rss_kib(chrome_proc.pid) if chrome_proc else None
+            if tree_rss:
+                browser_tree_rss_kib = tree_rss
+            if ua_memory_unavailable:
+                print(f"WEB_UA_MEMORY_UNAVAILABLE: {ua_memory_unavailable}", flush=True)
+
             out_tag = f"web-wasm32-{framework}-full.json"
             out_json = suite_dir / out_tag
             smoke_payload = {
@@ -484,6 +520,12 @@ def verify_single_target(
                 "fetch_gateway_verified": bool(gateway_res),
                 "db5_reload_persisted": reload_persisted,
                 "webgl_renderer": (gateway_res or {}).get("capabilities", {}).get("webglRenderer"),
+                "first_frame_ms": first_frame_ms,
+                "frames_painted": reports_late.get("framesPainted") or reports_before.get("framesPainted"),
+                "browser_tree_rss_kib": browser_tree_rss_kib,
+                "ua_memory_bytes": ua_memory_bytes,
+                "ua_memory_unavailable": ua_memory_unavailable,
+                "js_heap_bytes": js_heap_bytes,
             }
             ts_replays = 5 if framework == "solid" else 0
             subprocess.check_call([
@@ -506,6 +548,13 @@ def verify_single_target(
             summary["wasm_gpui_web"] = True
             summary["coop_coep"] = True
             summary["spidermonkey_worker"] = True
+            summary["first_frame_ms"] = first_frame_ms
+            summary["browser_tree_rss_kib"] = browser_tree_rss_kib
+            summary["ua_memory_bytes"] = ua_memory_bytes
+            assert summary.get("first_frame_ms"), (
+                f"{framework}: telemetry first_frame_ms did not reach the suite cell: "
+                f"{json.dumps(summary.get('os_smoke'), ensure_ascii=False)}"
+            )
             summary["spidermonkey_debug_info"] = debug_report
             summary["fetch_gateway_verified"] = bool(gateway_res)
             summary["db5_reload_persisted"] = reload_persisted
