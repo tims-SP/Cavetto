@@ -970,6 +970,29 @@ impl HostDriver for LiveBridge {
         ctrl.eval_in_frame(frame_index, expression, Duration::from_secs(10))
     }
 
+    fn debugger_snapshot(&self) -> Result<Value, String> {
+        let ctrl = self
+            .sm_debug_ctrl
+            .lock()
+            .clone()
+            .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
+        ctrl.snapshot(Duration::from_secs(10))
+    }
+
+    fn debugger_set_variable_in_frame(
+        &self,
+        frame_index: u32,
+        name: &str,
+        value: &Value,
+    ) -> Result<Value, String> {
+        let ctrl = self
+            .sm_debug_ctrl
+            .lock()
+            .clone()
+            .ok_or_else(|| "no active SpiderMonkey debug handle".to_string())?;
+        ctrl.set_variable_in_frame(frame_index, name, value, Duration::from_secs(10))
+    }
+
     fn open_replay_target(
         &self,
         manifest: &Value,
