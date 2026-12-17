@@ -1,10 +1,54 @@
 //! Trusted local installation policy. The Host supplies trust inputs,
 //! never the archive. Neither verification nor selection executes code.
-use std::fs::File;
-use std::path::Path;
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+};
+use thiserror::Error;
 
 #[cfg(feature = "foundation")]
 pub mod foundation;
+
+/// Public errors from installation trust checks and OS file leases.
+#[derive(Debug, Error)]
+pub enum InstallError {
+    /// A package does not match the trusted SHA-256 pin.
+    #[error("untrusted package digest")]
+    UntrustedPackageDigest,
+    /// An Ed25519 source was supplied without a publisher identity.
+    #[error("missing trusted publisher")]
+    MissingTrustedPublisher,
+    /// The detached Ed25519 signature failed verification for the pinned key.
+    #[error("untrusted publisher or invalid signature")]
+    InvalidSignature,
+    /// A package would downgrade the version pin or reuse a changed identity.
+    #[error("version downgrade or changed release identity")]
+    VersionDowngrade,
+    /// Opening the installation lease file failed.
+    #[error("open {}: {source}", path.display())]
+    Open {
+        /// Lease file path that could not be opened.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// Locking the installation lease file failed.
+    #[error("lock {}: {source}", path.display())]
+    Lock {
+        /// Lease file path that could not be locked.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// Another host process currently owns the installation lease.
+    #[error("installation busy, close its host before modifying it")]
+    LeaseBusy,
+}
+
+/// Result type for public installation policy operations.
+pub type Result<T> = std::result::Result<T, InstallError>;
 
 pub enum Source<'a> {
     Sha256(&'a str),
@@ -19,11 +63,11 @@ impl<'a> Source<'a> {
     /// Verify the entire signed envelope before parsing. A detached key is
     /// trusted for one publisher only. Check that pin against any declared ID.
     #[must_use = "check the publisher binding against the decoded manifest"]
-    pub fn verify(self, bytes: &[u8]) -> Result<Option<&'a str>, String> {
+    pub fn verify(self, bytes: &[u8]) -> Result<Option<&'a str>> {
         match self {
             Self::Sha256(pin) => {
                 if sha256(bytes) != pin {
-                    return Err("untrusted package digest".into());
+                    return Err(InstallError::UntrustedPackageDigest);
                 }
                 Ok(None)
             }
@@ -33,7 +77,7 @@ impl<'a> Source<'a> {
                 signature,
             } => {
                 if publisher.trim().is_empty() {
-                    return Err("missing trusted publisher".into());
+                    return Err(InstallError::MissingTrustedPublisher);
                 }
                 verify_signature(public_key, bytes, signature)?;
                 Ok(Some(publisher))
@@ -42,10 +86,10 @@ impl<'a> Source<'a> {
     }
 }
 
-fn verify_signature(key: &[u8], bytes: &[u8], signature: &[u8]) -> Result<(), String> {
+fn verify_signature(key: &[u8], bytes: &[u8], signature: &[u8]) -> Result<()> {
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
         .verify(bytes, signature)
-        .map_err(|_| "untrusted publisher or invalid signature".into())
+        .map_err(|_| InstallError::InvalidSignature)
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -59,9 +103,9 @@ pub fn sha256(bytes: &[u8]) -> String {
 
 /// Ordinary selection never lowers the version pin. Only an exact restore
 /// can reuse its version. Explicit rollback is a separate verified operation.
-pub fn check_version(version: u64, highest: u64, exact_restore: bool) -> Result<(), String> {
+pub fn check_version(version: u64, highest: u64, exact_restore: bool) -> Result<()> {
     if version < highest || (version == highest && !exact_restore) {
-        return Err("version downgrade or changed release identity".into());
+        return Err(InstallError::VersionDowngrade);
     }
     Ok(())
 }
@@ -71,16 +115,24 @@ pub fn check_version(version: u64, highest: u64, exact_restore: bool) -> Result<
 pub struct Lease(File);
 
 impl Lease {
-    pub fn acquire(path: &Path) -> Result<Self, String> {
+    pub fn acquire(path: &Path) -> Result<Self> {
         let file = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)
-            .map_err(|e| e.to_string())?;
-        file.try_lock()
-            .map_err(|_| "installation busy, close its host before modifying it")?;
+            .map_err(|source| InstallError::Open {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        file.try_lock().map_err(|source| match source {
+            std::fs::TryLockError::WouldBlock => InstallError::LeaseBusy,
+            std::fs::TryLockError::Error(source) => InstallError::Lock {
+                path: path.to_path_buf(),
+                source,
+            },
+        })?;
         Ok(Self(file))
     }
 }
@@ -88,5 +140,25 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         let _ = self.0.unlock();
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn public_errors_preserve_messages_and_sources() {
+        let error = Source::Sha256("deadbeef").verify(b"payload").unwrap_err();
+        assert_eq!(error.to_string(), "untrusted package digest");
+        assert!(error.source().is_none());
+
+        let error = InstallError::Open {
+            path: PathBuf::from("lease.lock"),
+            source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+        };
+        assert_eq!(error.to_string(), "open lease.lock: denied");
+        assert_eq!(error.source().map(ToString::to_string).as_deref(), Some("denied"));
     }
 }
