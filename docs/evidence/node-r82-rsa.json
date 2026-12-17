@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "stage": "R8.2.1-R8.2.5,R8.2.8",
+  "status": "partial-local",
+  "note": "Local Linux evidence on Node v22.23.4 host; official Node v24.24.0 cohort and Linux CI acceptance remain to be run (R8.2.9).",
+  "commands": [
+    {
+      "name": "rust-node-asymmetric-tests",
+      "command": "cargo test --locked --features node-compat,devtools --manifest-path crates/cavetto-spidermonkey/Cargo.toml --lib node_asymmetric::tests",
+      "result": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "cases": [
+        "rsa_oaep_round_trips_all_supported_hashes",
+        "rsa_oaep_label_must_match_and_ciphertext_must_be_intact",
+        "rsa_oaep_rejects_oversized_plaintext_and_bad_parameters",
+        "rsa_generation_honors_policy_and_supports_weba_oaep_keys",
+        "rsa_pss_supports_hashes_and_salt_lengths"
+      ]
+    },
+    {
+      "name": "node-crypto-integration",
+      "command": "cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_crypto",
+      "result": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "workloads": [
+        "r82-rsa.js (publicEncrypt/privateDecrypt OAEP SHA-1/256/384/512, label, tamper, keygen, WebCrypto RSA-OAEP, RSA-PSS saltLength, jose/node-jose RSA-OAEP-256 JWE)"
+      ]
+    }
+  ],
+  "official": {
+    "node_reference_verdict": null,
+    "core_verdict": null,
+    "cohort": "r82",
+    "declared_cases": 14,
+    "note": "Pending R8.2.9 official cohort run with pinned Node v24.24.0; not counted as passed."
+  },
+  "unverified": [
+    "official Node v24.24.0 cohort",
+    "Linux CI acceptance",
+    "encrypted PEM key import/export boundary"
+  ]
+}
