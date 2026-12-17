@@ -223,7 +223,7 @@ impl CoverageLedger {
         Err(format!("unrecognized or unverified evidence ref '{trimmed}'"))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn record_entry(
         &self,
         ctx: &ExecutionContext,

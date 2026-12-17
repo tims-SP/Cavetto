@@ -381,7 +381,7 @@ impl InterventionEngine {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn edit_provider_field(
         &self,
         ctx: &ExecutionContext,
@@ -534,7 +534,7 @@ impl InterventionEngine {
         Ok(rec)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
     pub fn record_scoped_intervention(
         &self,
         ctx: &ExecutionContext,

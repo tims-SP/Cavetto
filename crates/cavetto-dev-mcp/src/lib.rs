@@ -424,7 +424,7 @@ pub fn build_loopback_tls_config() -> Result<(Vec<u8>, Arc<ServerConfig>), Strin
     let pem = cert.cert.pem().into_bytes();
     let cert_der = CertificateDer::from(cert.cert.der().to_vec());
     let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
-    #[allow(deprecated)]
+    #[expect(deprecated, reason = "dev MCP server installs the process-default rustls ring provider; install_default is deprecated but remains the supported process-wide hook")]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cfg = ServerConfig::builder()
         .with_no_client_auth()

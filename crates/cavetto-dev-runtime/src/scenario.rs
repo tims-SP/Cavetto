@@ -140,7 +140,7 @@ pub struct EvidenceStatusReport {
 /// Validates the core evidence integrity invariant (`schemas/dev-runtime/0.1/scenario-result.schema.json`):
 /// A Scenario CANNOT report `Passed` unless ALL steps completed, ALL assertions passed AND
 /// `evidence.status == Committed` when `required_for_pass == true`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public dev-runtime API mirrors the persisted contract fields; a parameter struct would change the stable call surface")]
 pub fn finalize_scenario_result(
     scenario_id: &str,
     scenario_version: &str,

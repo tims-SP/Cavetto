@@ -227,7 +227,6 @@ impl RecordingReplayEngine {
         let _ = self.evidence.submit(rec);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn start_recording(
         &self,
         ctx: &ExecutionContext,
@@ -496,7 +495,6 @@ impl RecordingReplayEngine {
         Ok((manifest, all_entries, bundle_bytes))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn open_replay(
         &self,
         ctx: &ExecutionContext,

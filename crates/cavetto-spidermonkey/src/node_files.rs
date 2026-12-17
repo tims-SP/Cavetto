@@ -265,8 +265,7 @@ impl FileTable {
         if self.closed.load(Ordering::Acquire) {
             return Err("EACCES: generation closed".into());
         }
-        #[allow(unused_mut)]
-        let (mut options, append) = flags(flag)?;
+        let (options, append) = flags(flag)?;
         let mode = if mode.is_null() {
             0o666
         } else {
@@ -275,10 +274,12 @@ impl FileTable {
                 .ok_or("EINVAL: file mode")? as u32
         };
         #[cfg(unix)]
-        {
+        let options = {
             use cap_std::fs::OpenOptionsExt;
+            let mut options = options;
             options.mode(mode);
-        }
+            options
+        };
         #[cfg(not(unix))]
         let _ = mode;
         let id = NEXT_DESCRIPTOR
