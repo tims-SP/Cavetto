@@ -21,7 +21,9 @@ use ring::{
 use rsa::{
     oaep::{DecryptingKey, EncryptingKey},
     pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey},
-    traits::{Decryptor, RandomizedEncryptor},
+    pss::{SigningKey as PssSigningKey, VerifyingKey as PssVerifyingKey},
+    signature::{RandomizedSigner as _, Verifier as _},
+    traits::{Decryptor, PublicKeyParts as _, RandomizedEncryptor},
     PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey,
 };
 use serde_json::{json, Value};
@@ -469,17 +471,11 @@ impl AsymKey {
         let encoding = args["encoding"].as_str().unwrap_or("der");
         let sign = op == "asym.sign";
         let valid = match self.kind {
-            Kind::Rsa => {
-                matches!(hash, "sha256" | "sha384" | "sha512")
-                    && matches!(padding, "pkcs1" | "pss")
-                    && (padding != "pss"
-                        || args["salt"].as_i64() == Some(-1)
-                        || args["salt"].as_u64()
-                            == hash
-                                .strip_prefix("sha")
-                                .and_then(|v| v.parse::<u64>().ok())
-                                .map(|n| n / 8))
+            Kind::Rsa if padding == "pss" => {
+                matches!(hash, "sha1" | "sha256" | "sha384" | "sha512")
+                    && pss_salt_valid(args.get("salt"))
             }
+            Kind::Rsa => padding == "pkcs1" && matches!(hash, "sha256" | "sha384" | "sha512"),
             Kind::P256 => hash == "sha256" && matches!(encoding, "der" | "p1363"),
             Kind::P384 => hash == "sha384" && matches!(encoding, "der" | "p1363"),
             Kind::Ed25519 => hash.is_empty(),
@@ -494,14 +490,18 @@ impl AsymKey {
                 .ok_or("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE: private key required")?;
             let rng = SystemRandom::new();
             let out = match k {
+                Private::Rsa(k) if padding == "pss" => {
+                    let key = self
+                        .rsa_private
+                        .as_ref()
+                        .ok_or("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE: RSA key unavailable")?;
+                    rsa_pss_sign(key, hash, data, args.get("salt"))?
+                }
                 Private::Rsa(k) => {
-                    let alg: &dyn signature::RsaEncoding = match (padding, hash) {
-                        ("pkcs1", "sha256") => &signature::RSA_PKCS1_SHA256,
-                        ("pkcs1", "sha384") => &signature::RSA_PKCS1_SHA384,
-                        ("pkcs1", "sha512") => &signature::RSA_PKCS1_SHA512,
-                        ("pss", "sha256") => &signature::RSA_PSS_SHA256,
-                        ("pss", "sha384") => &signature::RSA_PSS_SHA384,
-                        ("pss", "sha512") => &signature::RSA_PSS_SHA512,
+                    let alg: &dyn signature::RsaEncoding = match hash {
+                        "sha256" => &signature::RSA_PKCS1_SHA256,
+                        "sha384" => &signature::RSA_PKCS1_SHA384,
+                        "sha512" => &signature::RSA_PKCS1_SHA512,
                         _ => unreachable!("validated RSA padding/hash pairs are exhaustive"),
                     };
                     let mut out = vec![0; k.public().modulus_len()];
@@ -530,6 +530,18 @@ impl AsymKey {
                 Private::Ed(k) => k.sign(data).as_ref().to_vec(),
             };
             body(out)
+        } else if self.kind == Kind::Rsa && padding == "pss" {
+            let key = self
+                .rsa_public
+                .as_ref()
+                .ok_or("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE: RSA key unavailable")?;
+            empty(json!(rsa_pss_verify(
+                key,
+                hash,
+                data,
+                sig,
+                args.get("salt")
+            )?))
         } else {
             let alg: &dyn signature::VerificationAlgorithm =
                 match (self.kind, padding, hash, encoding) {
@@ -642,6 +654,97 @@ fn decrypt_oaep(key: &RsaPrivateKey, hash: &str, data: &[u8], label: Option<&[u8
         "sha384" => decrypt!(rsa::sha2::Sha384),
         "sha512" => decrypt!(rsa::sha2::Sha512),
         _ => Err("ENOTSUP: OAEP hash algorithm".into()),
+    }
+}
+fn pss_salt_valid(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(v) => v.as_i64().is_some_and(|salt| salt >= -2),
+    }
+}
+fn digest_len(hash: &str) -> usize {
+    match hash {
+        "sha1" => 20,
+        "sha256" => 32,
+        "sha384" => 48,
+        "sha512" => 64,
+        _ => 0,
+    }
+}
+fn pss_salt_len(
+    key_size: usize,
+    hash: &str,
+    value: Option<&Value>,
+    signing: bool,
+) -> R<Option<usize>> {
+    let hash_len = digest_len(hash);
+    if hash_len == 0 || key_size < hash_len + 2 {
+        return Err("ERR_OUT_OF_RANGE: RSA-PSS key too small for digest".into());
+    }
+    let max_salt = key_size - hash_len - 2;
+    match value {
+        None | Some(Value::Null) => Ok(if signing { Some(max_salt) } else { None }),
+        Some(v) => match v.as_i64() {
+            Some(-2) => Ok(if signing { Some(max_salt) } else { None }),
+            Some(-1) => Ok(Some(hash_len)),
+            Some(salt) if salt >= 0 => {
+                let salt = salt as usize;
+                if salt > max_salt {
+                    return Err("ERR_OUT_OF_RANGE: RSA-PSS salt length".into());
+                }
+                Ok(Some(salt))
+            }
+            _ => Err("ERR_OUT_OF_RANGE: RSA-PSS salt length".into()),
+        },
+    }
+}
+fn rsa_pss_sign(key: &RsaPrivateKey, hash: &str, data: &[u8], salt: Option<&Value>) -> R<Vec<u8>> {
+    let salt_len = pss_salt_len(key.size(), hash, salt, true)?.unwrap_or(0);
+    macro_rules! sign {
+        ($digest:ty) => {{
+            let signing = PssSigningKey::<$digest>::new_with_salt_len(key.clone(), salt_len);
+            let mut rng = getrandom::SysRng;
+            let sig = signing
+                .try_sign_with_rng(&mut rng, data)
+                .map_err(|_| "EIO: RSA-PSS signature".to_string())?;
+            let bytes: Box<[u8]> = sig.into();
+            bytes.into_vec()
+        }};
+    }
+    match hash {
+        "sha1" => Ok(sign!(sha1_11::Sha1)),
+        "sha256" => Ok(sign!(rsa::sha2::Sha256)),
+        "sha384" => Ok(sign!(rsa::sha2::Sha384)),
+        "sha512" => Ok(sign!(rsa::sha2::Sha512)),
+        _ => Err("ENOTSUP: RSA-PSS hash".into()),
+    }
+}
+fn rsa_pss_verify(
+    key: &RsaPublicKey,
+    hash: &str,
+    data: &[u8],
+    sig: &[u8],
+    salt: Option<&Value>,
+) -> R<bool> {
+    let salt_len = pss_salt_len(key.size(), hash, salt, false)?;
+    let Ok(signature) = rsa::pss::Signature::try_from(sig) else {
+        return Ok(false);
+    };
+    macro_rules! verify {
+        ($digest:ty) => {{
+            let verifying = match salt_len {
+                Some(len) => PssVerifyingKey::<$digest>::new_with_salt_len(key.clone(), len),
+                None => PssVerifyingKey::<$digest>::new_with_auto_salt_len(key.clone()),
+            };
+            verifying.verify(data, &signature).is_ok()
+        }};
+    }
+    match hash {
+        "sha1" => Ok(verify!(sha1_11::Sha1)),
+        "sha256" => Ok(verify!(rsa::sha2::Sha256)),
+        "sha384" => Ok(verify!(rsa::sha2::Sha384)),
+        "sha512" => Ok(verify!(rsa::sha2::Sha512)),
+        _ => Err("ENOTSUP: RSA-PSS hash".into()),
     }
 }
 fn rsa_validate(n: &[u8], e: &[u8]) -> R<()> {
@@ -1111,5 +1214,67 @@ mod tests {
         assert_eq!(plain, b"webcrypto");
         assert!(generate(&json!({"modulusLength":1024})).is_err());
         assert!(generate(&json!({"modulusLength":2048,"publicExponent":2})).is_err());
+    }
+
+    #[test]
+    fn rsa_pss_supports_hashes_and_salt_lengths() {
+        let key = fixture_key();
+        let public = key.public_only();
+        let data = b"cavetto-pss";
+        for hash in ["sha1", "sha256", "sha384", "sha512"] {
+            for salt in [json!(-2), json!(-1), json!(0), json!(16)] {
+                let args = json!({"padding":"pss","hash":hash,"salt":salt});
+                let sig = key
+                    .operation("asym.sign", &args, data, &[])
+                    .expect("sign")
+                    .bytes
+                    .expect("signature bytes");
+                assert_eq!(sig.len(), 256, "hash={hash} salt={salt}");
+                let ok = public
+                    .operation("asym.verify", &args, data, &sig)
+                    .expect("verify")
+                    .value;
+                assert_eq!(ok, true, "hash={hash} salt={salt}");
+            }
+        }
+        let args = json!({"padding":"pss","hash":"sha256","salt":16});
+        let sig = key
+            .operation("asym.sign", &args, data, &[])
+            .expect("sign")
+            .bytes
+            .expect("signature");
+        let wrong = json!({"padding":"pss","hash":"sha256","salt":32});
+        assert_eq!(
+            public
+                .operation("asym.verify", &wrong, data, &sig)
+                .unwrap()
+                .value,
+            false
+        );
+        let mut tampered = sig.clone();
+        tampered[100] ^= 0x80;
+        assert_eq!(
+            public
+                .operation("asym.verify", &args, data, &tampered)
+                .unwrap()
+                .value,
+            false
+        );
+        assert!(key
+            .operation(
+                "asym.sign",
+                &json!({"padding":"pss","hash":"sha256","salt":999}),
+                data,
+                &[]
+            )
+            .is_err());
+        assert!(key
+            .operation(
+                "asym.sign",
+                &json!({"padding":"pss","hash":"md5","salt":32}),
+                data,
+                &[]
+            )
+            .is_err());
     }
 }

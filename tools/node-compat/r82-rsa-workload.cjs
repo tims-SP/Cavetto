@@ -44,8 +44,18 @@ module.exports=async function workload(crypto){
  check(generated.publicKey.algorithm.modulusLength===2048&&generated.privateKey.algorithm.hash.name==='SHA-256','WebCrypto RSA-OAEP generated metadata');
  const gct=await subtle.encrypt({name:'RSA-OAEP'},generated.publicKey,data);
  check(Buffer.from(await subtle.decrypt({name:'RSA-OAEP'},generated.privateKey,gct)).equals(data),'WebCrypto RSA-OAEP generated roundtrip');
+ for(const h of ['sha1','sha256','sha384','sha512']){
+  for(const sl of [-2,-1,0,16]){
+   const opts={padding:crypto.constants.RSA_PKCS1_PSS_PADDING,saltLength:sl};
+   const sig=crypto.sign(h,data,{key:priv,...opts});
+   check(crypto.verify(h,data,{key:pub,...opts},sig),`RSA-PSS ${h} saltLength=${sl}`);
+  }
+ }
+ const pssSig=crypto.sign('sha256',data,{key:priv,padding:crypto.constants.RSA_PKCS1_PSS_PADDING,saltLength:16});
+ check(!crypto.verify('sha256',data,{key:pub,padding:crypto.constants.RSA_PKCS1_PSS_PADDING,saltLength:32},pssSig),'RSA-PSS salt mismatch rejected');
+ fails(()=>crypto.sign('sha256',data,{key:priv,padding:crypto.constants.RSA_PKCS1_PSS_PADDING,saltLength:999}),'RSA-PSS oversized salt rejected');
  const jwk=await subtle.exportKey('jwk',generated.publicKey);
  const reimported=await subtle.importKey('jwk',jwk,{name:'RSA-OAEP',hash:'SHA-256'},true,['encrypt']);
  check(Buffer.from(await subtle.decrypt({name:'RSA-OAEP'},generated.privateKey,await subtle.encrypt({name:'RSA-OAEP'},reimported,data))).equals(data),'WebCrypto RSA-OAEP JWK reimport');
- return {results:['rsa-oaep-sha1','rsa-oaep-sha256','rsa-oaep-sha384','rsa-oaep-sha512','oaep-label','tamper-reject','pem-input','error-paths','node-rsa-keygen','webcrypto-rsa-oaep','webcrypto-rsa-keygen']};
+ return {results:['rsa-oaep-sha1','rsa-oaep-sha256','rsa-oaep-sha384','rsa-oaep-sha512','oaep-label','tamper-reject','pem-input','error-paths','node-rsa-keygen','webcrypto-rsa-oaep','webcrypto-rsa-keygen','rsa-pss-saltlength']};
 };

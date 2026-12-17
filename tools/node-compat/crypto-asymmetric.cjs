@@ -40,7 +40,7 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
  }
  function createPrivateKey(k){return importNode(k,'private')}
  function createPublicKey(k){return importNode(k,'public')}
- function hashName(h){if(h===null||h===undefined)return '';if(typeof h!=='string')throw invalid('Signature digest');const name=h.toLowerCase().replace(/^rsa-/,'').replaceAll('-','');if(!['sha256','sha384','sha512'].includes(name))throw unsupported('Signature digest');return name}
+ function hashName(h){if(h===null||h===undefined)return '';if(typeof h!=='string')throw invalid('Signature digest');const name=h.toLowerCase().replace(/^rsa-/,'').replaceAll('-','');if(!['sha1','sha256','sha384','sha512'].includes(name))throw unsupported('Signature digest');return name}
  function params(hash,opts={}){
   const padding=opts.padding??constants.RSA_PKCS1_PADDING;
   if(![1,6].includes(padding))throw unsupported('RSA signature padding');
@@ -154,7 +154,7 @@ module.exports=function makeAsymmetric({KeyObject,bytes,buffer,ab,sync,asyncOp,k
   return fmt==='jwk'?{...JSON.parse(buffer(data).toString('utf8')),key_ops:[...k.usages],ext:k.extractable}:ab(data);
  }
  function webParams(a,k){
-  const n=name(a);return {hash:n==='ECDSA'?webHash(a.hash).toLowerCase().replace('-',''):k.algorithm.hash?.name.toLowerCase().replace('-','')??'',padding:n==='RSA-PSS'?'pss':'pkcs1',salt:n==='RSA-PSS'?(Number.isSafeInteger(a?.saltLength)&&a.saltLength>=0?a.saltLength:null):undefined,encoding:'p1363'};
+  const n=name(a);return {hash:n==='ECDSA'?webHash(a.hash).toLowerCase().replace('-',''):k.algorithm.hash?.name.toLowerCase().replace('-','')??'',padding:n==='RSA-PSS'?'pss':'pkcs1',salt:n==='RSA-PSS'?(Number.isSafeInteger(a?.saltLength)&&(a.saltLength>=-2)?a.saltLength:null):undefined,encoding:'p1363'};
  }
  async function webSign(a,k,v){return ab(await keyOp(k.id,'sign','asym.sign',webParams(a,k),bytes(v)))}
  async function webVerify(a,k,s,v){return keyOp(k.id,'verify','asym.verify',webParams(a,k),bytes(v),bytes(s))}
