@@ -11,17 +11,14 @@ use gpui::{
     div, prelude::*, px, rgb, App, Context, Entity, EntityId, EventEmitter, Subscription,
     WeakEntity, Window,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use cavetto_host_home::{
+    portable_name, restore_with, validate_save, Edit, Layout, Placement, Size, CURRENT,
+    LIMIT, MAX_LAYOUT, PREVIOUS, VERSION,
+};
+use std::collections::BTreeMap;
 use std::fs::OpenOptions;
-use std::io::Read;
+use std::io::{Read, Write};
 use tempfile::NamedTempFile;
-
-const CURRENT: &str = "home.json";
-const PREVIOUS: &str = "home.previous.json";
-const LIMIT: usize = 20;
-const MAX_LAYOUT: u64 = 32 * 1024;
-const VERSION: u16 = 1;
 
 pub struct Launch(pub &'static str);
 impl EventEmitter<Launch> for Home {}
@@ -36,154 +33,6 @@ fn title(provider: Provider) -> &'static str {
     match provider {
         Provider::News => "RSS headlines",
         Provider::Files => "Recent files",
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
-enum Size {
-    Compact,
-    Standard,
-    Wide,
-}
-
-impl Size {
-    fn next(self) -> Self {
-        match self {
-            Self::Compact => Self::Standard,
-            Self::Standard => Self::Wide,
-            Self::Wide => Self::Compact,
-        }
-    }
-
-    fn bounds(self) -> (f32, f32) {
-        match self {
-            Self::Compact => (276., 152.),
-            Self::Standard => (376., 195.),
-            Self::Wide => (600., 256.),
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
-#[serde(deny_unknown_fields)]
-struct Placement {
-    id: u32,
-    provider: Provider,
-    contract: u16,
-    size: Size,
-    hidden: bool,
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
-#[serde(deny_unknown_fields)]
-struct Layout {
-    version: u16,
-    next_id: u32,
-    placements: Vec<Placement>,
-}
-
-impl Default for Layout {
-    fn default() -> Self {
-        let mut layout = Self {
-            version: VERSION,
-            next_id: 1,
-            placements: vec![],
-        };
-        for provider in [Provider::Files, Provider::News] {
-            layout.add(provider, Size::Standard).unwrap();
-        }
-        layout
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Edit {
-    Add(Provider),
-    Duplicate(u32),
-    Resize(u32),
-    Hide(u32),
-    Remove(u32),
-    Earlier(u32),
-    Later(u32),
-}
-
-impl Layout {
-    fn decode(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() as u64 > MAX_LAYOUT {
-            return Err("Layout exceeds 32 KiB".into());
-        }
-        let layout: Self =
-            serde_json::from_slice(bytes).map_err(|_| "Invalid layout or unsupported fields")?;
-        if layout.version != VERSION {
-            return Err("Incompatible Home layout version".into());
-        }
-        if layout.placements.len() > LIMIT || layout.next_id == 0 || layout.next_id == u32::MAX {
-            return Err("Invalid placement count or sequence".into());
-        }
-        let mut seen = BTreeSet::new();
-        if layout
-            .placements
-            .iter()
-            .any(|p| p.id == 0 || p.id >= layout.next_id || !seen.insert(p.id))
-        {
-            return Err("Invalid or duplicate placement identity".into());
-        }
-        Ok(layout)
-    }
-
-    fn compatible(&self) -> Result<(), String> {
-        if self.placements.iter().any(|p| p.contract != VERSION) {
-            return Err("Unsupported widget version. Remove or replace that widget.".into());
-        }
-        Ok(())
-    }
-
-    fn add(&mut self, provider: Provider, size: Size) -> Result<(), String> {
-        if self.placements.len() >= LIMIT || self.next_id >= u32::MAX - 1 {
-            return Err("Cannot add another widget. Home supports up to 20 placements.".into());
-        }
-        self.placements.push(Placement {
-            id: self.next_id,
-            provider,
-            contract: VERSION,
-            size,
-            hidden: false,
-        });
-        self.next_id += 1;
-        Ok(())
-    }
-
-    fn edit(&mut self, action: Edit) -> Result<(), String> {
-        let id = match action {
-            Edit::Add(provider) => return self.add(provider, Size::Standard),
-            Edit::Duplicate(id)
-            | Edit::Hide(id)
-            | Edit::Resize(id)
-            | Edit::Remove(id)
-            | Edit::Earlier(id)
-            | Edit::Later(id) => id,
-        };
-        let idx = self
-            .placements
-            .iter()
-            .position(|p| p.id == id)
-            .ok_or("Placement was removed")?;
-        let p = &mut self.placements[idx];
-        match action {
-            Edit::Duplicate(_) => {
-                let (provider, size) = (p.provider, p.size);
-                self.add(provider, size)?;
-            }
-            Edit::Resize(_) => p.size = p.size.next(),
-            Edit::Hide(_) => p.hidden = !p.hidden,
-            Edit::Remove(_) => {
-                self.placements.remove(idx);
-            }
-            Edit::Earlier(_) if idx > 0 => self.placements.swap(idx, idx - 1),
-            Edit::Later(_) if idx + 1 < self.placements.len() => self.placements.swap(idx, idx + 1),
-            _ => {}
-        }
-        Ok(())
     }
 }
 
@@ -214,47 +63,23 @@ fn read_saved(settings: &Library, file: &str) -> Result<Option<Layout>, String> 
 }
 
 fn restore(settings: &Library) -> (Layout, String) {
-    match read_saved(settings, CURRENT) {
-        Ok(Some(saved)) => (saved, String::new()),
-        Ok(None) => (Layout::default(), String::new()),
-        Err(_) => match read_saved(settings, PREVIOUS) {
-            Ok(Some(previous)) => (
-                previous,
-                "Could not load this layout. Showing the previous one.".into(),
-            ),
-            _ => (
-                Layout::default(),
-                "Could not load this layout. Showing the built-in layout.".into(),
-            ),
-        },
-    }
+    restore_with(read_saved(settings, CURRENT), || {
+        read_saved(settings, PREVIOUS)
+    })
 }
 
 fn save_layout(settings: &Library, saved: &Layout, draft: &Layout) -> Result<(), String> {
-    draft.compatible()?;
-    if saved.compatible().is_ok() {
+    if validate_save(saved, draft)? {
         settings.store(PREVIOUS, saved)?;
     }
     settings.store(CURRENT, draft)
 }
 
-fn portable_name(name: &str) -> Result<&str, String> {
-    if name.starts_with('.')
-        || !name.ends_with(".home.json")
-        || name.len() > 200
-        || name.contains(['/', '\\'])
-        || name.chars().any(char::is_control)
-    {
-        return Err("Choose a visible *.home.json file in the library root.".into());
-    }
-    Ok(name)
-}
-
 fn export(settings: &Library, layout: &Layout, name: &str) -> Result<(), String> {
     let file = portable_name(name)?;
-    layout.compatible()?;
-    let temp = NamedTempFile::new_in(&settings.root).map_err(err)?;
-    serde_json::to_writer_pretty(temp.as_file(), layout).map_err(err)?;
+    let bytes = layout.export_json()?;
+    let mut temp = NamedTempFile::new_in(&settings.root).map_err(err)?;
+    temp.write_all(&bytes).map_err(err)?;
     temp.as_file().sync_all().map_err(err)?;
     temp.persist_noclobber(settings.root.join(file))
         .map_err(|e| err(e.error))?;

@@ -39,7 +39,7 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **存储接口复用原则**：业务状态（Feed 订阅/阅读状态、Board、Provider DB）由对应 Provider 在 `Core` 管理的 App Sandbox `business/` 内持久化（Host 私有入口 `Core::data_dir` / `business_dir`，Provider 自管 schema、迁移与保留策略）；可再生缓存使用 App Sandbox `cache/` 与 `Core::app_cache_dir` / `CleanupScope`，不得作为业务状态唯一来源；小型 KV 使用现有 `storage.app` capability，凭据走凭据能力，用户文件走 File Manager / `Cavetto Home`，`cavetto-evidence-store` SQLite 仅用于 Development Runtime 证据。**不新增 Feed 专用或通用平行数据库/缓存/平台持久化抽象**；平台差异只存在于既有 Core/AppGateway/Capability Provider 存储实现内部。
 - **执行顺序**：
   1. [x] 冻结过渡实现并在架构校验器中禁止新增 Rust/GPUI 应用 UI。
-  2. [ ] 将原生视图中的文件/WebDAV、图片、电子书、视频、Feed/Home 能力收敛到 Capability Gateway / Foundation Host，并补无 UI 测试。（进展：文件/WebDAV Provider 已抽取为 L2 `crates/cavetto-host-files`，原桌面 `files/local.rs`、`files/dav.rs` 与 9 项纯逻辑测试已迁入；电子书解析/摘录已抽取为 L2 `crates/cavetto-host-books`（`CMP-HOST-BOOKS`）并迁入 3 项纯逻辑测试；图片元数据/非破坏编辑/缩略图/预览已抽取为 L2 `crates/cavetto-host-images`（`CMP-HOST-IMAGES`）；视频远程媒体/字幕/投屏会话与 mpv 控制已抽取为 L2 `crates/cavetto-host-video`（`CMP-HOST-VIDEO`）；Feed 解析/OPML/订阅状态机已抽取为 L2 `crates/cavetto-host-feeds`（`CMP-HOST-FEEDS`），Foundation 两处 RSS 读取与桌面 `news.rs` 已复用，桌面刷新缓存已改落 `Core::app_cache_dir`；§4.5 的原生 Foundation Host 与 Web OPFS/IndexedDB 三空间存储问题已修正；Home 布局状态机等剩余能力待迁移。）
+  2. [ ] 将原生视图中的文件/WebDAV、图片、电子书、视频、Feed/Home 能力收敛到 Capability Gateway / Foundation Host，并补无 UI 测试。（进展：文件/WebDAV Provider 已抽取为 L2 `crates/cavetto-host-files`，原桌面 `files/local.rs`、`files/dav.rs` 与 9 项纯逻辑测试已迁入；电子书解析/摘录已抽取为 L2 `crates/cavetto-host-books`（`CMP-HOST-BOOKS`）并迁入 3 项纯逻辑测试；图片元数据/非破坏编辑/缩略图/预览已抽取为 L2 `crates/cavetto-host-images`（`CMP-HOST-IMAGES`）；视频远程媒体/字幕/投屏会话与 mpv 控制已抽取为 L2 `crates/cavetto-host-video`（`CMP-HOST-VIDEO`）；Feed 解析/OPML/订阅状态机已抽取为 L2 `crates/cavetto-host-feeds`（`CMP-HOST-FEEDS`），Foundation 两处 RSS 读取与桌面 `news.rs` 已复用，桌面刷新缓存已改落 `Core::app_cache_dir`；Home 布局/编辑/导入导出状态机已抽取为 L2 `crates/cavetto-host-home`（`CMP-HOST-HOME`），桌面 Home 仅保留 GPUI 挂载与文件边界；§4.5 的原生 Foundation Host 与 Web OPFS/IndexedDB 三空间存储问题已修正；P3 能力抽取完成，剩余 P4–P6 收口。）
   3. [ ] 在 `apps/foundation` 完成 Shell/Home、Feed、Board、Files、Image Library、Video Player、E-book Reader 的 SolidJS（TSX）实现与行为核对。
   4. [ ] 用 Foundation/Dev Host 真实输入测试替换 `apps/desktop/tests/` 旧流程，保留有价值的 X11/WebDAV/mpv 验证场景。
   5. [ ] 破坏性删除 `crates/cavetto-desktop-host`、`apps/desktop/tests/`、旧文档、CI、打包和 catalog 引用，并同步清理 `retiring_ui` 记录。
@@ -87,7 +87,7 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 | **P0 基线** | PR #136 与清理分支 | 等当前 CI 收敛并修复失败项（曾出现 `web` job 失败）；保持 `refactor/drop-desktop-host` 单一清理分支；所有新修订补回归测试 | PR 检查可解释/通过；`architecture_check.py`、`docs_catalog.py --check`、Python 工具链测试通过 |
 | **P1 原生宿主存储修订（已完成）** | `crates/cavetto-foundation-host` | `Workspace` 不再把 `board.json`/`last-save.json` 写入 `root`（`Cavetto Home`）：通过当前 Board/File Manager Provider 的 `Core::data_dir` 读取各自 `business/` 状态；移除 `storage_usage` 对 Home 的过滤 hack；保留 `Documents/`、`Archive/` 为用户导出；同步 `permissions.rs`、`examples/library.rs`、`tools/e2e/run-foundation-cli.py` 的断言/注入路径；补 Home 纯净与 Provider 私有状态重启/卸载测试 | `cargo test -p cavetto-foundation-host --offline`、桌面编译检查；Home 中不再出现私有状态文件；Provider 业务数据随 `DeleteAppData` 清理、随 `RetainAppData` 保留 |
 | **P2 Web 宿主存储修订（已完成）** | `platforms/web/cavetto-foundation.js`、`tools/e2e` Web 分支 | 落地真实 OPFS 三空间目录（`system/`、`sandboxes/<app>/{storage,business,cache}`、`home/{Documents,Archive}`）；Provider 状态从发现层根目录迁入对应 sandbox `business/`，缓存迁入 `cache/`；`storage_usage`、`cleanup`、`uninstall` 返回真实路径与保留/删除语义；更新浏览器 e2e 对 `last-save.json` 的注入位置 | Foundation Web 协议/适配器测试与 headless 浏览器流程通过；空间报告不存在合成路径；`cavetto_home_preserved` 与缓存清理仍成立 |
-| **P3 Host 能力抽取与复用** | `crates/cavetto-desktop-host` 非 UI 逻辑 → L2/Host | 在 `cavetto-host-files` 已完成 local/DAV 抽取基础上，逐项审计并迁出：电子书解析（已完成：`cavetto-host-books`，含 `Book`/`Excerpt`/3 项解析测试）、图片元数据/缩略图与资产解码（已完成：`cavetto-host-images`，桌面仅保留 Library 文件边界适配）、视频会话/远程媒体/字幕请求（已完成：`cavetto-host-video`，含远程 HTTPS 校验、字幕/下载/投屏会话与 mpv 状态控制）、Feed 拉取缓存/导入（已完成：`cavetto-host-feeds`，统一 RSS/Atom/JSON/OPML 解析与业务状态/缓存拆分）、Home 布局与 Provider 状态（`home.rs`/`library.rs` 中不依赖 GPUI 的部分）；优先扩展现有 `cavetto-core`/`cavetto-capability-gateway`/`cavetto-host-files`，确需新 crate 时按 `AGENTS.md` 说明不复用原因；不新建平行数据库/缓存接口 | 每个 L2/Host crate 有纯逻辑单测且不依赖 `gpui*`/`mozjs`；业务状态落 `Core::data_dir`、缓存落 `Core::app_cache_dir`、小 KV 走 `storage.app`；架构校验器通过 |
+| **P3 Host 能力抽取与复用（已完成）** | `crates/cavetto-desktop-host` 非 UI 逻辑 → L2/Host | 在 `cavetto-host-files` 已完成 local/DAV 抽取基础上，逐项审计并迁出：电子书解析（已完成：`cavetto-host-books`，含 `Book`/`Excerpt`/3 项解析测试）、图片元数据/缩略图与资产解码（已完成：`cavetto-host-images`，桌面仅保留 Library 文件边界适配）、视频会话/远程媒体/字幕请求（已完成：`cavetto-host-video`，含远程 HTTPS 校验、字幕/下载/投屏会话与 mpv 状态控制）、Feed 拉取缓存/导入（已完成：`cavetto-host-feeds`，统一 RSS/Atom/JSON/OPML 解析与业务状态/缓存拆分）、Home 布局与 Provider 状态（已完成：`cavetto-host-home`，版本/未知字段拒绝、20 项上限、排序/复制/缩放/隐藏/移除与损坏回退）；优先扩展现有 `cavetto-core`/`cavetto-capability-gateway`/`cavetto-host-files`，确需新 crate 时按 `AGENTS.md` 说明不复用原因；不新建平行数据库/缓存接口 | 每个 L2/Host crate 有纯逻辑单测且不依赖 `gpui*`/`mozjs`；业务状态落 `Core::data_dir`、缓存落 `Core::app_cache_dir`、小 KV 走 `storage.app`；架构校验器通过 |
 | **P4 TSX 六应用与 Home 收口** | `apps/foundation` + 宿主 Feature 接线 | 保留并复核现有 Shell/Feed/Board/Files TSX；补齐 Home、Image Library、Video Player、E-book Reader 的 SolidJS（TSX）实现与宿主 Feature 调用；覆盖导入、浏览/阅读/播放、保存/导出、冲突/取消、Skin 切换与重载状态恢复；旧桌面会话恢复规则变为一次性迁移/明确丢弃 | `npm run test:protocol`、`npm run test:ts`；Foundation/Dev Host 逻辑与交互测试覆盖六应用 + Home；应用层无 Rust/GPUI 视图、无平行存储层 |
 | **P5 测试替换与破坏性删除** | 旧桌面与仓库引用 | 以 Foundation/Dev Host 流程替换 `apps/desktop/tests/` 中 files/home/libraries/video/workspace 场景（保留 X11/WebDAV/mpv 有价值输入验证）；删除 `crates/cavetto-desktop-host`、`apps/desktop/tests/`、`FEEDS/FILES/LIBRARIES/VIDEO.md` 等旧文档、旧 CI/打包入口；更新 `Cargo.toml`、`package.json`、`catalog.json`、`architecture-policy.json` 的 `retiring_ui`/`CMP-DESKTOP-WORKSPACE`、`ARCHITECTURE_MAP.zh-CN.md` 及生成块 | 仓库搜索无旧单元/旧路径引用；`retiring_ui` 记录已移除；`architecture_check.py` 与 catalog 校验通过 |
 | **P6 最终验证与其余未完结项** | 全仓与不阻塞清理的主线尾项 | 运行 §4.1 第 6 项全量验证与 Linux GPUI 真实输入验证；并行处理 §4.2（spidermonkey unsafe 注释、Android 未用依赖、格式化/Clippy 门禁、软件 Vulkan 视觉黄金复验）、§4.3（公共导出 TSDoc、Solid `props` 细节等）及 §4.4 中可离线/无真机的项；#57 真机实测、`storage.sync`、#58/#59/#60/#61 的硬件/真机与未启动方向继续显式保留为未完成，不伪装闭环 | 所有可离线验证通过并记录未验证项；最终工作树不残留过渡 UI/双轨存储叙事 |
@@ -96,14 +96,14 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 
 ### 4.6 剩余任务详细实施方案（P3 尾项 → P6）
 
-当前基线：P1/P2 已完成；P3 已迁出 `cavetto-host-files`、`cavetto-host-books`、`cavetto-host-images`、`cavetto-host-video`、`cavetto-host-feeds`；P3 剩余 Home，P4–P6 尚未开始。以下顺序按“先逻辑状态机与测试、后 TSX、最后删除旧宿主”推进，严禁先删除 `cavetto-desktop-host` 再补功能。
+当前基线：P1/P2/P3 已完成；P3 已迁出 `cavetto-host-files`、`cavetto-host-books`、`cavetto-host-images`、`cavetto-host-video`、`cavetto-host-feeds`、`cavetto-host-home`；P4–P6 尚未开始。以下顺序按“先逻辑状态机与测试、后 TSX、最后删除旧宿主”推进，严禁先删除 `cavetto-desktop-host` 再补功能。
 
 #### 4.6.1 P3 尾项：Feed 与 Home 抽取
 
 | 项 | 抽取目标 | 复用与边界 | 验收 |
 |---|---|---|---|
 | Feed 解析/缓存/导入（已完成） | 新 L2 `cavetto-host-feeds` | 统一 `apps/foundation/src/feed.rs` 的 RSS 2.0 解析与桌面 `news.rs` 的 JSON Feed/Atom/RSS、OPML 导入、公共 HTTPS URL 校验、限额与纯文本化逻辑，禁止保留两份解析器；订阅/收藏/已读/文件夹/错误状态按业务状态放 Provider App Sandbox `business/`，刷新得到的频道内容/缓存放 `cache/`，凭据走已有凭据能力；不建新数据库/缓存接口 | 解析/OPML/SSRF/限额/缓存重建/重启恢复单测；`apps/foundation` 与桌面 `news.rs` 都复用同一 crate；架构校验与 catalog 通过 |
-| Home 布局状态机 | 新 L2 `cavetto-host-home` | 抽离 `Layout`/`Placement`/`Size`/`Edit`、版本与未知字段拒绝、20 项上限、前一份布局回退、添加/复制/缩放/隐藏/移除/排序纯逻辑；状态通过 `Core::data_dir` 进入 Home Provider `business/`，GPUI 只保留渲染与事件适配 | 布局编解码、损坏回退、版本不兼容、顺序/上限单测；桌面仅薄封装；无 `gpui*` 依赖 |
+| Home 布局状态机（已完成） | 新 L2 `cavetto-host-home` | 抽离 `Layout`/`Placement`/`Size`/`Edit`、版本与未知字段拒绝、20 项上限、前一份布局回退、添加/复制/缩放/隐藏/移除/排序纯逻辑；状态通过 `Core::data_dir` 进入 Home Provider `business/`，GPUI 只保留渲染与事件适配 | 布局编解码、损坏回退、版本不兼容、顺序/上限单测；桌面仅薄封装；无 `gpui*` 依赖 |
 
 #### 4.6.2 P4：Foundation 六应用 + Home 收口
 
@@ -130,11 +130,12 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 
 在清理分支 `refactor/drop-desktop-host`（`b220f1f` 基线）完成本地离线验证：
 
-- `python3 tools/architecture_check.py`：通过（34 components / 39 architecture units）
+- `python3 tools/architecture_check.py`：通过（35 components / 40 architecture units）
 - `python3 tools/docs_catalog.py --check`：通过
 - `python3 -m unittest discover -s tools/tests -v`：158 passed
-- `cargo test -p cavetto-host-files -p cavetto-host-books -p cavetto-host-images -p cavetto-host-video -p cavetto-host-feeds -p cavetto-foundation-host --offline`：全部通过；video 的 2 项环境型测试保持 `ignored`（需 mpv/HTTPS 环境）
+- `cargo test -p cavetto-host-files -p cavetto-host-books -p cavetto-host-images -p cavetto-host-video -p cavetto-host-feeds -p cavetto-host-home -p cavetto-foundation-host --offline`：全部通过；video 的 2 项环境型测试保持 `ignored`（需 mpv/HTTPS 环境）
 - `cargo test -p cavetto-desktop --offline -- news::tests`：5 passed（桌面 Feed 解析/缓存/OPML/SSRF/重启恢复）
+- `cargo test -p cavetto-desktop --offline -- home::tests widgets::tests news::tests`：11 passed（Home 布局/导入导出回退与 Provider 订阅授权回归）
 - `cargo test -p cavetto-foundation --offline`：5 passed（Reading desk）
 - `cargo check -p cavetto-foundation-host -p cavetto-desktop --offline`：通过
 - `npm run test:protocol`：`CAVETTO_MUTATION_PROTOCOL_OK`
@@ -145,7 +146,7 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 **下一步执行队列（按提交切片）**：
 
 1. **T1 Feed Host（已完成）**：新增并测试 `cavetto-host-feeds`；统一 Foundation RSS 解析与桌面 `news.rs` 纯逻辑；拆分 `BusinessState`（订阅/收藏/已读/文件夹）与 `CachedState`（频道缓存/刷新错误）；桌面接线 `Core::app_cache_dir("feeds")` 并删除旧解析实现。
-2. **T2 Home Host**：新建并测试 `cavetto-host-home`；迁出布局状态机与恢复规则；桌面 UI 仅保留渲染适配。
+2. **T2 Home Host（已完成）**：新增 `cavetto-host-home`（5 项单测）；迁出布局编解码/编辑/恢复校验与端口名规则；桌面 `home.rs` 仅保留 GPUI 挂载、文件读写与事件适配。
 3. **T3 Foundation 信任应用状态机**：在 `apps/foundation` + Foundation Host 增加 Image/Book/Video/Home 四个应用的 Feature、状态机、Action、Exchange 授权与三空间落盘；每个应用单独提交并通过 Rust 无头测试。
 4. **T4 TSX 与 Web 桥接**：新增 `home.tsx`/`images.tsx`/`books.tsx`/`video.tsx`，扩展 Shell 导航、Web bridge Action 路由与协议测试；保持现有四应用不回归。
 5. **T5 P4 验证门**：补齐六应用 + Home 的无头集成测试与重启/取消/冲突恢复覆盖，作为进入 P5 的硬门。

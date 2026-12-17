@@ -8,13 +8,7 @@ use crate::{
 use gpui::{
     div, prelude::*, rgb, App, Context, Entity, EventEmitter, Subscription, WeakEntity, Window,
 };
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum Provider {
-    News,
-    Files,
-}
+pub use cavetto_host_home::Provider;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Summary {

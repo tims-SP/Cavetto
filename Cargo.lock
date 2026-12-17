@@ -978,6 +978,7 @@ dependencies = [
  "cavetto-host-books",
  "cavetto-host-feeds",
  "cavetto-host-files",
+ "cavetto-host-home",
  "cavetto-host-images",
  "cavetto-host-video",
  "gpui",
@@ -1227,6 +1228,14 @@ dependencies = [
  "rustix",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "cavetto-host-home"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -567,6 +567,18 @@
       "summary": "Bounded RSS/Atom/JSON Feed parsing, OPML preview/import/export and split subscription business state versus refresh cache."
     },
     {
+      "id": "CMP-HOST-HOME",
+      "name": "Host Home Layout Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-home/Cargo.toml",
+        "crates/cavetto-host-home/src/lib.rs"
+      ],
+      "summary": "Home placement layout state machine with versioned bounded decode, local repair, previous-layout fallback and provider identity."
+    },
+    {
       "id": "CMP-MOTION-ENGINE",
       "name": "cavetto-motion Engine crate (M1)",
       "kind": "crate",

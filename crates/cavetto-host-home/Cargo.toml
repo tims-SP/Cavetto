@@ -1,0 +1,18 @@
+[package]
+name = "cavetto-host-home"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata.cavetto]
+layer = "L2-services"
+owner_domain = "DOM-CAP"
+component = "CMP-HOST-HOME"
+role = "Home 布局状态机 Provider：版本/未知字段拒绝、20 项上限、排序/复制/缩放/隐藏/移除与损坏回退"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

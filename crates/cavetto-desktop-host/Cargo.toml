@@ -20,6 +20,7 @@ cavetto-host-books = { path = "../cavetto-host-books" }
 cavetto-host-images = { path = "../cavetto-host-images" }
 cavetto-host-video = { path = "../cavetto-host-video" }
 cavetto-host-feeds = { path = "../cavetto-host-feeds" }
+cavetto-host-home = { path = "../cavetto-host-home" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
