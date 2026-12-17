@@ -85,7 +85,9 @@ impl Worker {
                 let _ = tx.send(compile_stencil_isolated(engine, &name, &source));
             })
             .map_err(|e| e.to_string())?;
-        let res = rx.recv().map_err(|_| "stencil compiler thread exited".to_string())?;
+        let res = rx
+            .recv()
+            .map_err(|_| "stencil compiler thread exited".to_string())?;
         let _ = thread.join();
         res
     }

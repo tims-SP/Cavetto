@@ -2,7 +2,9 @@
 #[cfg(not(target_os = "wasi"))]
 use super::{
     native::Host,
-    stencil::{compile_to_stencil_bytes, load_or_compile_and_execute, StencilCache, StencilCacheStats},
+    stencil::{
+        compile_to_stencil_bytes, load_or_compile_and_execute, StencilCache, StencilCacheStats,
+    },
 };
 #[cfg(any(
     all(feature = "node-compat", not(target_os = "wasi")),
@@ -26,10 +28,10 @@ use mozjs::{
         SIMPLE_GLOBAL_CLASS,
     },
 };
-#[cfg(any(not(target_os = "wasi"), feature = "node-compat-web"))]
-use std::sync::{atomic::Ordering, Arc};
 #[cfg(not(target_os = "wasi"))]
 use std::sync::Mutex;
+#[cfg(any(not(target_os = "wasi"), feature = "node-compat-web"))]
+use std::sync::{atomic::Ordering, Arc};
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_void, CStr, CString},
@@ -232,43 +234,45 @@ impl State {
 // The private pointer borrows State for Context's lifetime. Only its owner
 // thread calls these functions. Engine-internal interrupts must be allowed.
 #[cfg(not(target_os = "wasi"))]
-unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool { unsafe {
-    let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
-    if state.interrupt.requested.load(Ordering::Acquire) {
-        #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-        if state.async_context.is_none() {
+unsafe extern "C" fn check_interrupt(cx: *mut RawJSContext) -> bool {
+    unsafe {
+        let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
+        if state.interrupt.requested.load(Ordering::Acquire) {
+            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+            if state.async_context.is_none() {
+                js::StopDrainingJobQueue(cx);
+            }
+            #[cfg(not(all(feature = "node-compat", not(target_os = "wasi"))))]
             js::StopDrainingJobQueue(cx);
+            return false;
         }
-        #[cfg(not(all(feature = "node-compat", not(target_os = "wasi"))))]
-        js::StopDrainingJobQueue(cx);
-        return false;
-    }
-    #[cfg(feature = "devtools")]
-    if let Some(ref debug) = state.debug {
-        if debug.pause_flag.swap(false, Ordering::AcqRel) && !debug.is_paused_flag() {
-            let insp = state.inspector_global.get();
-            if !insp.is_null() {
-                let mut js_cx = JSContext::from_ptr(NonNull::new_unchecked(cx));
-                rooted!(&in(&mut js_cx) let insp_root = insp);
-                let mut realm = AutoRealm::new_from_handle(&mut js_cx, insp_root.handle());
-                let (insp_global, realm_cx) = realm.global_and_reborrow();
-                rooted!(&in(realm_cx) let mut rval = UndefinedValue());
-                let empty = HandleValueArray {
-                    length_: 0,
-                    elements_: ptr::null(),
-                };
-                let _ = api::JS_CallFunctionName(
-                    realm_cx,
-                    insp_global,
-                    c"__cavettoDebugInterrupt".as_ptr(),
-                    &empty,
-                    rval.handle_mut(),
-                );
+        #[cfg(feature = "devtools")]
+        if let Some(ref debug) = state.debug {
+            if debug.pause_flag.swap(false, Ordering::AcqRel) && !debug.is_paused_flag() {
+                let insp = state.inspector_global.get();
+                if !insp.is_null() {
+                    let mut js_cx = JSContext::from_ptr(NonNull::new_unchecked(cx));
+                    rooted!(&in(&mut js_cx) let insp_root = insp);
+                    let mut realm = AutoRealm::new_from_handle(&mut js_cx, insp_root.handle());
+                    let (insp_global, realm_cx) = realm.global_and_reborrow();
+                    rooted!(&in(realm_cx) let mut rval = UndefinedValue());
+                    let empty = HandleValueArray {
+                        length_: 0,
+                        elements_: ptr::null(),
+                    };
+                    let _ = api::JS_CallFunctionName(
+                        realm_cx,
+                        insp_global,
+                        c"__cavettoDebugInterrupt".as_ptr(),
+                        &empty,
+                        rval.handle_mut(),
+                    );
+                }
             }
         }
+        true
     }
-    true
-}}
+}
 
 unsafe extern "C" fn track_rejection(
     _: *mut RawJSContext,
@@ -276,13 +280,15 @@ unsafe extern "C" fn track_rejection(
     _: js::HandleObject,
     status: js::PromiseRejectionHandlingState,
     data: *mut c_void,
-) { unsafe {
-    let count = &(*data.cast::<State>()).unhandled;
-    count.set(match status {
-        js::PromiseRejectionHandlingState::Unhandled => count.get().saturating_add(1),
-        js::PromiseRejectionHandlingState::Handled => count.get().saturating_sub(1),
-    });
-}}
+) {
+    unsafe {
+        let count = &(*data.cast::<State>()).unhandled;
+        count.set(match status {
+            js::PromiseRejectionHandlingState::Unhandled => count.get().saturating_add(1),
+            js::PromiseRejectionHandlingState::Handled => count.get().saturating_sub(1),
+        });
+    }
+}
 
 pub(crate) enum Input {
     Events(String),
@@ -364,10 +370,7 @@ fn sync_inspector_debug(cx: &mut JSContext, state: &State, allow_probe: bool) {
     if !new_js_string(realm_cx, &bps_json, js_bps.handle_mut()) {
         return;
     }
-    let arg_vals = [
-        js_bps.get(),
-        mozjs::jsval::BooleanValue(should_pause),
-    ];
+    let arg_vals = [js_bps.get(), mozjs::jsval::BooleanValue(should_pause)];
     let args = HandleValueArray {
         length_: 2,
         elements_: arg_vals.as_ptr(),
@@ -407,8 +410,15 @@ pub(super) fn run(
         unsafe {
             if !api::InitRealmStandardClasses(cx)
                 || (!state.isolated()
-                    && api::JS_DefineFunction(cx, global, c"cavettoEmit".as_ptr(), Some(emit), 1, 0)
-                        .is_null())
+                    && api::JS_DefineFunction(
+                        cx,
+                        global,
+                        c"cavettoEmit".as_ptr(),
+                        Some(emit),
+                        1,
+                        0,
+                    )
+                    .is_null())
             {
                 return Err(exception(cx));
             }
@@ -811,57 +821,63 @@ fn exception(cx: &mut JSContext) -> String {
 }
 
 #[cfg(feature = "devtools")]
-unsafe extern "C" fn console_log(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool { unsafe {
-    callback(cx, argc, vp, |_, cx, args| {
-        let level = string_arg(cx, args, 0)?;
-        let message = string_arg(cx, args, 1)?;
-        eprintln!("Cavetto JS {level:?}: {message:?}");
-        args.rval().set(UndefinedValue());
-        Ok(())
-    })
-}}
+unsafe extern "C" fn console_log(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    unsafe {
+        callback(cx, argc, vp, |_, cx, args| {
+            let level = string_arg(cx, args, 0)?;
+            let message = string_arg(cx, args, 1)?;
+            eprintln!("Cavetto JS {level:?}: {message:?}");
+            args.rval().set(UndefinedValue());
+            Ok(())
+        })
+    }
+}
 
-unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool { unsafe {
-    callback(cx, argc, vp, |state, cx, args| {
-        let text = string_arg(cx, args, 0)?;
-        let batch: Vec<serde_json::Value> =
-            serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        state.scene.borrow_mut().apply_batch(&batch)?;
-        #[cfg(target_os = "wasi")]
-        if !batch.is_empty() {
-            state.batches.borrow_mut().push(batch);
-        }
-        args.rval().set(UndefinedValue());
-        Ok(())
-    })
-}}
+unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    unsafe {
+        callback(cx, argc, vp, |state, cx, args| {
+            let text = string_arg(cx, args, 0)?;
+            let batch: Vec<serde_json::Value> =
+                serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            state.scene.borrow_mut().apply_batch(&batch)?;
+            #[cfg(target_os = "wasi")]
+            if !batch.is_empty() {
+                state.batches.borrow_mut().push(batch);
+            }
+            args.rval().set(UndefinedValue());
+            Ok(())
+        })
+    }
+}
 
 #[cfg(not(target_os = "wasi"))]
-unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool { unsafe {
-    callback(cx, argc, vp, |state, cx, args| {
-        let id = string_arg(cx, args, 0)?;
-        let action = string_arg(cx, args, 1)?;
-        let payload = if id == "storage.app" && argc >= 3 {
-            string_arg(cx, args, 2).ok()
-        } else {
-            None
-        };
-        let response = state
-            .host
-            .as_ref()
-            .ok_or("missing application host")?
-            .invoke(&id, &action, payload, state.active.get())
-            .unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}));
-        if !parse_json(
-            cx,
-            &response.to_string(),
-            mozjs::rust::MutableHandle::from_raw(args.rval()),
-        ) {
-            return Err("cannot encode capability response".into());
-        }
-        Ok(())
-    })
-}}
+unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    unsafe {
+        callback(cx, argc, vp, |state, cx, args| {
+            let id = string_arg(cx, args, 0)?;
+            let action = string_arg(cx, args, 1)?;
+            let payload = if id == "storage.app" && argc >= 3 {
+                string_arg(cx, args, 2).ok()
+            } else {
+                None
+            };
+            let response = state
+                .host
+                .as_ref()
+                .ok_or("missing application host")?
+                .invoke(&id, &action, payload, state.active.get())
+                .unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}));
+            if !parse_json(
+                cx,
+                &response.to_string(),
+                mozjs::rust::MutableHandle::from_raw(args.rval()),
+            ) {
+                return Err("cannot encode capability response".into());
+            }
+            Ok(())
+        })
+    }
+}
 
 fn string_arg(cx: &JSContext, args: &CallArgs, index: u32) -> Result<String, String> {
     let value = args.get(index).get();
@@ -877,23 +893,25 @@ unsafe fn callback(
     argc: u32,
     vp: *mut Value,
     f: impl FnOnce(&State, &mut JSContext, &CallArgs) -> Result<(), String>,
-) -> bool { unsafe {
-    // JSAPI grants exclusive use of the context during a native callback.
-    // No Rust unwind or borrowed JS value may cross the ABI.
-    let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let mut context = JSContext::from_ptr(NonNull::new_unchecked(cx));
-        f(state, &mut context, &CallArgs::from_vp(vp, argc))
-    }));
-    let error = match outcome {
-        Ok(Ok(())) => return true,
-        Ok(Err(e)) => e,
-        Err(_) => "Rust host callback panicked".into(),
-    };
-    state.error.replace(Some(error));
-    js::JS_ReportErrorASCII(cx, c"Cavetto host callback failed".as_ptr());
-    false
-}}
+) -> bool {
+    unsafe {
+        // JSAPI grants exclusive use of the context during a native callback.
+        // No Rust unwind or borrowed JS value may cross the ABI.
+        let state = &*js::JS_GetContextPrivate(cx).cast::<State>();
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            let mut context = JSContext::from_ptr(NonNull::new_unchecked(cx));
+            f(state, &mut context, &CallArgs::from_vp(vp, argc))
+        }));
+        let error = match outcome {
+            Ok(Ok(())) => return true,
+            Ok(Err(e)) => e,
+            Err(_) => "Rust host callback panicked".into(),
+        };
+        state.error.replace(Some(error));
+        js::JS_ReportErrorASCII(cx, c"Cavetto host callback failed".as_ptr());
+        false
+    }
+}
 
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 fn node_id(args: &CallArgs, index: u32) -> Option<u64> {
@@ -1233,7 +1251,10 @@ fn crypto_operation(
             .fetch_add(n as u64, Ordering::Relaxed);
         return table.execute(op, &req["args"], a, b, c, d);
     }
-    let lease = if matches!(op, "asym.sign" | "asym.verify") {
+    let lease = if matches!(
+        op,
+        "asym.sign" | "asym.verify" | "asym.encrypt" | "asym.decrypt"
+    ) {
         let id = req["key"].as_u64().ok_or("EINVAL: asymmetric key")?;
         Some(super::node_crypto::CryptoLease::Asym(table.asym_key(
             id,
@@ -1318,11 +1339,7 @@ unsafe extern "C" fn structured_clone(cx: *mut RawJSContext, argc: u32, vp: *mut
     )
 }
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
-fn new_js_string(
-    cx: &mut JSContext,
-    text: &str,
-    mut out: mozjs::rust::MutableHandleValue,
-) -> bool {
+fn new_js_string(cx: &mut JSContext, text: &str, mut out: mozjs::rust::MutableHandleValue) -> bool {
     let units: Vec<u16> = text.encode_utf16().collect();
     let s = unsafe { api::JS_NewUCStringCopyN(cx, units.as_ptr(), units.len()) };
     let Some(non_null) = NonNull::new(s) else {
@@ -1337,85 +1354,96 @@ unsafe extern "C" fn debug_exchange_pause(
     cx: *mut RawJSContext,
     argc: u32,
     vp: *mut Value,
-) -> bool { unsafe {
-    callback(cx, argc, vp, |state, cx, args| {
-        let text = string_arg(cx, args, 0)?;
-        let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let reason = parsed["reason"].as_str().unwrap_or("pause").to_string();
-        let frames = parsed["frames"].as_array().cloned().unwrap_or_default();
-        let debug = state.debug.as_ref().ok_or("missing debug session")?;
-        if let Some(cmd_json) = debug.exchange_pause(reason, frames).and_then(|c| c.to_json()) {
-            let mut rval = mozjs::rust::MutableHandle::from_raw(args.rval());
-            if !new_js_string(cx, &cmd_json, rval.reborrow()) {
-                return Err("failed to allocate debug command string".into());
+) -> bool {
+    unsafe {
+        callback(cx, argc, vp, |state, cx, args| {
+            let text = string_arg(cx, args, 0)?;
+            let parsed: serde_json::Value =
+                serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let reason = parsed["reason"].as_str().unwrap_or("pause").to_string();
+            let frames = parsed["frames"].as_array().cloned().unwrap_or_default();
+            let debug = state.debug.as_ref().ok_or("missing debug session")?;
+            if let Some(cmd_json) = debug
+                .exchange_pause(reason, frames)
+                .and_then(|c| c.to_json())
+            {
+                let mut rval = mozjs::rust::MutableHandle::from_raw(args.rval());
+                if !new_js_string(cx, &cmd_json, rval.reborrow()) {
+                    return Err("failed to allocate debug command string".into());
+                }
+            } else {
+                args.rval().set(UndefinedValue());
             }
-        } else {
-            args.rval().set(UndefinedValue());
-        }
-        Ok(())
-    })
-}}
+            Ok(())
+        })
+    }
+}
 
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
-unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool { unsafe {
-    callback(cx, argc, vp, |state, cx, args| {
-        let ok = mozjs::rust::ToBoolean(mozjs::rust::Handle::from_raw(args.get(0)));
-        let payload = string_arg(cx, args, 1)?;
-        let val: serde_json::Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-        let debug = state.debug.as_ref().ok_or("missing debug session")?;
-        if ok {
-            debug.complete_eval(Ok(val));
-        } else {
-            let msg = val["error"]
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| val.to_string());
-            debug.complete_eval(Err(msg));
-        }
-        args.rval().set(UndefinedValue());
-        Ok(())
-    })
-}}
+unsafe extern "C" fn debug_reply(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    unsafe {
+        callback(cx, argc, vp, |state, cx, args| {
+            let ok = mozjs::rust::ToBoolean(mozjs::rust::Handle::from_raw(args.get(0)));
+            let payload = string_arg(cx, args, 1)?;
+            let val: serde_json::Value =
+                serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+            let debug = state.debug.as_ref().ok_or("missing debug session")?;
+            if ok {
+                debug.complete_eval(Ok(val));
+            } else {
+                let msg = val["error"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| val.to_string());
+                debug.complete_eval(Err(msg));
+            }
+            args.rval().set(UndefinedValue());
+            Ok(())
+        })
+    }
+}
 
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn debug_eval_with_permit(
     cx: *mut RawJSContext,
     argc: u32,
     vp: *mut Value,
-) -> bool { unsafe {
-    struct EvalPermitGuard<'a>(&'a Cell<bool>);
-    impl Drop for EvalPermitGuard<'_> {
-        fn drop(&mut self) {
-            self.0.set(false);
+) -> bool {
+    unsafe {
+        struct EvalPermitGuard<'a>(&'a Cell<bool>);
+        impl Drop for EvalPermitGuard<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
         }
+        callback(cx, argc, vp, |state, cx, args| {
+            let target_val = args.get(0).get();
+            if !target_val.is_object() {
+                return Err("expected Debugger.Frame object".into());
+            }
+            let expr = string_arg(cx, args, 1)?;
+            rooted!(&in(cx) let frame_obj = target_val.to_object());
+            rooted!(&in(cx) let mut js_expr = UndefinedValue());
+            if !new_js_string(cx, &expr, js_expr.handle_mut()) {
+                return Err("failed to allocate eval expression string".into());
+            }
+            let arg_vals = [js_expr.get()];
+            let call_args = HandleValueArray {
+                length_: 1,
+                elements_: arg_vals.as_ptr(),
+            };
+            state.allow_debugger_eval.set(true);
+            let _guard = EvalPermitGuard(&state.allow_debugger_eval);
+            if !api::JS_CallFunctionName(
+                cx,
+                frame_obj.handle(),
+                c"eval".as_ptr(),
+                &call_args,
+                mozjs::rust::MutableHandle::from_raw(args.rval()),
+            ) {
+                return Err(exception(cx));
+            }
+            Ok(())
+        })
     }
-    callback(cx, argc, vp, |state, cx, args| {
-        let target_val = args.get(0).get();
-        if !target_val.is_object() {
-            return Err("expected Debugger.Frame object".into());
-        }
-        let expr = string_arg(cx, args, 1)?;
-        rooted!(&in(cx) let frame_obj = target_val.to_object());
-        rooted!(&in(cx) let mut js_expr = UndefinedValue());
-        if !new_js_string(cx, &expr, js_expr.handle_mut()) {
-            return Err("failed to allocate eval expression string".into());
-        }
-        let arg_vals = [js_expr.get()];
-        let call_args = HandleValueArray {
-            length_: 1,
-            elements_: arg_vals.as_ptr(),
-        };
-        state.allow_debugger_eval.set(true);
-        let _guard = EvalPermitGuard(&state.allow_debugger_eval);
-        if !api::JS_CallFunctionName(
-            cx,
-            frame_obj.handle(),
-            c"eval".as_ptr(),
-            &call_args,
-            mozjs::rust::MutableHandle::from_raw(args.rval()),
-        ) {
-            return Err(exception(cx));
-        }
-        Ok(())
-    })
-}}
+}
