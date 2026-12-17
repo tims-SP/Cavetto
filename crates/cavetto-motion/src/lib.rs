@@ -3,6 +3,7 @@
 
 pub mod clock;
 pub mod domain;
+pub mod error;
 pub mod graph;
 pub mod inspector;
 pub mod mixer;
@@ -16,6 +17,7 @@ pub use domain::{
     PresentationProxy, ProxyKind, RuntimeTrack, ScrollAxis, ScrollCoordinator, ScrollPhase,
     ScrollState, SessionStatus, TrackControlOp, TransitionSession,
 };
+pub use error::MotionError;
 pub use graph::{
     CompositionKind, CompositionNode, CompositionRule, DriverKind, InterruptionPolicy,
     MotionDescriptor, MotionIdentity, MotionModel, MotionTrackDescriptor, SourceLocation,
