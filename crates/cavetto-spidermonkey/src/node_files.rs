@@ -274,7 +274,7 @@ impl FileTable {
                 .ok_or("EINVAL: file mode")? as u32
         };
         #[cfg(unix)]
-        let options = {
+        let mut options = {
             use cap_std::fs::OpenOptionsExt;
             let mut options = options;
             options.mode(mode);
