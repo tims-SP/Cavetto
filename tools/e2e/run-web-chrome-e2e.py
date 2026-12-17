@@ -20,7 +20,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +28,7 @@ import urllib.request
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from browser_launcher import launch_browser, normalize_window, resolve_browser
 from browser_metrics import median_tree_rss_kib
 
 
@@ -139,10 +139,11 @@ def verify_single_target(
     bundle_path: Path,
     bridge_bin: str,
     cli_bin: str,
-    chrome_bin: str,
+    browser: str,
     tls: bool,
     full_suite: bool,
     suite_dir: Path,
+    allow_unsupported: bool = False,
 ) -> dict:
     assert bundle_path.exists(), f"Missing bundle: {bundle_path}"
     assert Path("pkg/cavetto_gpui_web_host_bg.wasm").exists(), "Missing pkg/cavetto_gpui_web_host_bg.wasm (run wasm-bindgen)"
@@ -160,7 +161,8 @@ def verify_single_target(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        env = dict(os.environ, DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1")
+        env = dict(os.environ, DISPLAY=display, LIBGL_ALWAYS_SOFTWARE="1",
+                   WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1", MOZ_DISABLE_CONTENT_SANDBOX="1")
 
         bridge_cmd = [
             bridge_bin,
@@ -202,27 +204,9 @@ def verify_single_target(
             web_url = ready["web_url"]
             token = "local-dev-token"
 
-            chrome_proc = subprocess.Popen(
-                [
-                    chrome_bin,
-                    "--no-sandbox",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--disable-dev-shm-usage",
-                    "--enable-webgl",
-                    "--ignore-gpu-blocklist",
-                    "--use-gl=angle",
-                    "--use-angle=swiftshader",
-                    "--enable-unsafe-swiftshader",
-                    f"--user-data-dir={user_data}",
-                    "--window-position=0,0",
-                    "--window-size=1280,800",
-                    f"--app={web_url}?backend=webgl",
-                ],
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-            )
+            chrome_proc = launch_browser(browser, web_url, td_path, env)
+            time.sleep(0.4)
+            normalize_window(env, browser)
 
             # Wait for real gpui_web WASM paint & SpiderMonkey Worker bounds telemetry via cavetto-dev CLI
             target_probe_id = (
@@ -231,7 +215,8 @@ def verify_single_target(
                 else ("save-btn" if framework == "redux" else "save-settings-btn")
             )
             ready_frame = False
-            for _ in range(160):
+            attempts = 160 if browser == "chromium" else 460
+            for _ in range(attempts):
                 try:
                     q = run_cli(cli_bin, rpc_endpoint, token, None, "query", "--id", target_probe_id)
                     matches = q.get("data", {}).get("matches", [])
@@ -247,7 +232,57 @@ def verify_single_target(
                 except Exception:
                     pass
                 time.sleep(0.15)
-            assert ready_frame, f"Timed out waiting for Chrome gpui_web WebGL2 render + SpiderMonkey Worker bounds for {framework}"
+            if not ready_frame and allow_unsupported:
+                diag = http_json(f"{web_url}bridge/state")
+                reports = diag.get("browserReports") or {}
+                if reports.get("crossOriginIsolated") is False:
+                    reason = "cross_origin_isolation_missing"
+                elif reports.get("sharedArrayBuffer") is False:
+                    reason = "shared_array_buffer_unavailable"
+                elif reports.get("engine") is None:
+                    reason = "bridge_state_unavailable"
+                elif not reports:
+                    reason = "page_never_reported"
+                else:
+                    reason = f"no_first_frame_after_{round(attempts * 0.15)}s"
+                shot = suite_dir / f"debug-{browser}-{framework}.png"
+                try:
+                    subprocess.run(["import", "-window", "root", str(shot)], env=env, check=False)
+                except Exception:
+                    pass
+                print(
+                    "WEB_CHROME_E2E_DIAG:"
+                    + json.dumps(
+                        {
+                            "browser": browser,
+                            "proc_alive": chrome_proc.poll() is None if chrome_proc else False,
+                            "frameSeq": diag.get("frameSeq"),
+                            "telemetryCount": diag.get("telemetryCount"),
+                            "engine": diag.get("engine"),
+                            "crossOriginIsolated": (diag.get("browserReports") or {}).get("crossOriginIsolated"),
+                            "sharedArrayBuffer": (diag.get("browserReports") or {}).get("sharedArrayBuffer"),
+                            "screenshot": str(shot),
+                        },
+                        ensure_ascii=False,
+                    ),
+                    flush=True,
+                )
+                print(f"WEB_CHROME_E2E_UNSUPPORTED:{json.dumps({'browser': browser, 'framework': framework, 'reason': reason})}", flush=True)
+                return {
+                    "schema": "cavetto-standard-suite/v1",
+                    "mode": "full",
+                    "platform": "web",
+                    "arch": "wasm32",
+                    "backend": "zed-v1.30.2-gpui_web",
+                    "framework": framework,
+                    "browser": browser,
+                    "status": "unsupported",
+                    "unsupported_reason": reason,
+                    "first_frame_ms": None,
+                    "process_rss_kib": None,
+                    "t4_gpu_present_latency_ms": None,
+                }
+            assert ready_frame, f"Timed out waiting for {browser} gpui_web WebGL2 render + SpiderMonkey Worker bounds for {framework}"
 
             acq = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
             epoch = acq["data"]["lease_epoch"]
@@ -509,11 +544,16 @@ def verify_single_target(
             if ua_memory_unavailable:
                 print(f"WEB_UA_MEMORY_UNAVAILABLE: {ua_memory_unavailable}", flush=True)
 
-            out_tag = f"web-wasm32-{framework}-full.json"
+            out_tag = (
+                f"web-wasm32-{framework}-full.json"
+                if browser == "chromium"
+                else f"web-{browser}-wasm32-{framework}-full.json"
+            )
             out_json = suite_dir / out_tag
             smoke_payload = {
                 "coop_coep": True,
                 "engine": "spidermonkey-worker",
+                "browser": browser,
                 "png_size": list(im.size),
                 "max_stddev": max_stddev,
                 "xdotool_clicks": len(clicks),
@@ -545,6 +585,7 @@ def verify_single_target(
                 "--out", str(out_json),
             ])
             summary = json.loads(out_json.read_text(encoding="utf-8"))
+            summary["browser"] = browser
             summary["wasm_gpui_web"] = True
             summary["coop_coep"] = True
             summary["spidermonkey_worker"] = True
@@ -582,15 +623,16 @@ def main() -> int:
     ap.add_argument("--all", action="store_true", help="Run full Chrome WASM suite across Solid 2.0, settings-redux, 81-component UIKit & DB5 reload")
     ap.add_argument("--bundle", default=None)
     ap.add_argument("--tls", action="store_true")
+    ap.add_argument("--browser", default="chromium", choices=["chromium", "firefox", "webkit"])
+    ap.add_argument("--allow-unsupported", action="store_true", help="Report a browser that cannot paint as unsupported instead of failing")
     ap.add_argument("--full-suite", action="store_true")
     ap.add_argument("--bridge-bin", default=None)
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--suite-dir", default="results/standard-suite")
     args = ap.parse_args()
 
-    chrome_bin = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
-    if not chrome_bin:
-        raise SystemExit("google-chrome not installed locally")
+    browser = args.browser
+    resolve_browser(browser)  # raises when the requested browser is missing
 
     suite_dir = Path(args.suite_dir)
     suite_dir.mkdir(parents=True, exist_ok=True)
@@ -599,11 +641,11 @@ def main() -> int:
 
     if args.all:
         results = []
-        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, True, suite_dir))
-        results.append(verify_single_target("redux", Path("dist/settings-redux.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir))
-        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, chrome_bin, args.tls, False, suite_dir))
+        results.append(verify_single_target("solid", Path("dist/settings-solid.debug.js"), bridge_bin, cli_bin, browser, args.tls, True, suite_dir))
+        results.append(verify_single_target("redux", Path("dist/settings-redux.debug.js"), bridge_bin, cli_bin, browser, args.tls, False, suite_dir))
+        results.append(verify_single_target("uikit", Path("dist/uikit-showcase.debug.js"), bridge_bin, cli_bin, browser, args.tls, False, suite_dir))
         for r in results:
-            print("WEB_CHROME_E2E_PASS:" + json.dumps(r))
+            print(f"WEB_CHROME_E2E_PASS:[{browser}]" + json.dumps(r))
         return 0
 
     default_bundle = (
@@ -616,12 +658,13 @@ def main() -> int:
         Path(args.bundle or default_bundle),
         bridge_bin,
         cli_bin,
-        chrome_bin,
+        browser,
         args.tls,
         args.full_suite or args.framework == "solid",
         suite_dir,
+        args.allow_unsupported,
     )
-    print("WEB_CHROME_E2E_PASS:" + json.dumps(res))
+    print(f"WEB_CHROME_E2E_PASS:[{browser}]" + json.dumps(res))
     return 0
 
 

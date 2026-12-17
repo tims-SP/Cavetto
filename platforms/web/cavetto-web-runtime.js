@@ -257,7 +257,11 @@ let latestPaintedRev = 0;
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
 let activeFlushPromise = null;
-let latestBrowserReports = { runtimeBuild: "metrics-v3" };
+let latestBrowserReports = {
+  runtimeBuild: "metrics-v3",
+  sharedArrayBuffer: typeof SharedArrayBuffer !== "undefined",
+  crossOriginIsolatedAtBoot: Boolean(window.crossOriginIsolated),
+};
 let activeBundlePath = bundleUrl;
 
 // Read-only Inspector state
