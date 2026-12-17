@@ -7,13 +7,21 @@ import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 
+function describeError(err: unknown): string {
+  if (typeof err === "object" && err !== null && "message" in err) {
+    const message = (err as { message?: unknown }).message;
+    if (message) return String(message);
+  }
+  return String(err);
+}
+
 export type LeaseRole = "observer" | "controller" | "owner";
 
-export interface RuntimeResponse<T = any> {
+export interface RuntimeResponse<T = unknown> {
   ok: boolean;
   summary?: string;
   data?: T;
-  diagnostics?: any[];
+  diagnostics?: unknown[];
   error?: { code?: string; message?: string; retryable?: boolean };
 }
 
@@ -168,7 +176,7 @@ export class CavettoTestSdkClient {
     this.allowSelfSignedLoopback = allowSelfSignedLoopback;
   }
 
-  async call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<RuntimeResponse<T>> {
+  async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<RuntimeResponse<T>> {
     const payload = JSON.stringify({
       request_id: `ts-${crypto.randomUUID()}`,
       principal_id: this.principalId,
@@ -191,7 +199,7 @@ export class CavettoTestSdkClient {
     return JSON.parse(res.body) as RuntimeResponse<T>;
   }
 
-  async callTimed<T = any>(method: string, params: Record<string, unknown> = {}): Promise<{ response: RuntimeResponse<T>; rttUs: number }> {
+  async callTimed<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<{ response: RuntimeResponse<T>; rttUs: number }> {
     const t0 = process.hrtime.bigint();
     const response = await this.call<T>(method, params);
     const rttUs = Number((process.hrtime.bigint() - t0) / 1000n);
@@ -348,12 +356,12 @@ export class CavettoTestSdkClient {
       step: <T>(name: string, body: () => Promise<T>) => Promise<T>;
     }) => Promise<void>
   ) {
-    const startRes = await this.call("test.start", { suiteId: opts.suiteName, testName: opts.testName });
+    const startRes = await this.call<{ run?: { run_id?: string } }>("test.start", { suiteId: opts.suiteName, testName: opts.testName });
     if (!startRes.ok || !startRes.data?.run?.run_id) {
       throw new Error(`test.start failed: ${startRes.error?.message || JSON.stringify(startRes)}`);
     }
     const runId = startRes.data.run.run_id as string;
-    const attRes = await this.call("test.attempt", { runId });
+    const attRes = await this.call<{ attempt?: { attempt_id?: string } }>("test.attempt", { runId });
     if (!attRes.ok || !attRes.data?.attempt?.attempt_id) {
       throw new Error(`test.attempt failed: ${attRes.error?.message || JSON.stringify(attRes)}`);
     }
@@ -365,7 +373,7 @@ export class CavettoTestSdkClient {
         runId,
         attemptId,
         step: async (name, body) => {
-          const sb = await this.call("test.step_begin", { runId, attemptId, label: name });
+          const sb = await this.call<{ step?: { step_id?: string } }>("test.step_begin", { runId, attemptId, label: name });
           const stepId = sb.data?.step?.step_id as string | undefined;
           if (!sb.ok || !stepId) {
             failed = true;
@@ -384,17 +392,17 @@ export class CavettoTestSdkClient {
               throw new Error(`test.step_end('${name}') failed: ${se.error?.message || JSON.stringify(se)}`);
             }
             return out;
-          } catch (err: any) {
+          } catch (err: unknown) {
             failed = true;
             const se = await this.call("test.step_end", {
               runId,
               stepId,
               passed: false,
-              diagnostics: { message: String(err?.message || err) },
+              diagnostics: { message: describeError(err) },
             });
             if (!se.ok) {
               throw new Error(
-                `step '${name}' failed (${String(err?.message || err)}) and test.step_end failed: ${se.error?.message || JSON.stringify(se)}`
+                `step '${name}' failed (${describeError(err)}) and test.step_end failed: ${se.error?.message || JSON.stringify(se)}`
               );
             }
             throw err;
@@ -406,7 +414,7 @@ export class CavettoTestSdkClient {
       const finErr = await this.call("test.finish", { runId, passed: false });
       if (!finErr.ok) {
         throw new Error(
-          `test run failed (${String((err as any)?.message || err)}) and test.finish failed: ${finErr.error?.message || JSON.stringify(finErr)}`
+          `test run failed (${describeError(err)}) and test.finish failed: ${finErr.error?.message || JSON.stringify(finErr)}`
         );
       }
       throw err;

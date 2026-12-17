@@ -169,7 +169,7 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
       assert.equal((await client.invoke("save-btn", "click")).ok, true);
       const w = await client.waitForId("save-btn", 500);
       assert.equal(w.ok, true);
-      assert.equal(w.data.matches.length, 1);
+      assert.equal((w.data as { matches: unknown[] }).matches.length, 1);
       assert.deepEqual(
         s2Calls.map((c) => c.method),
         ["host.input", "host.input", "framework.invoke", "ui.wait"]

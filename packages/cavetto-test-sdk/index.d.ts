@@ -1,10 +1,10 @@
 export type LeaseRole = "observer" | "controller" | "owner";
 
-export interface RuntimeResponse<T = any> {
+export interface RuntimeResponse<T = unknown> {
   ok: boolean;
   summary?: string;
   data?: T;
-  diagnostics?: any[];
+  diagnostics?: unknown[];
   error?: { code?: string; message?: string; retryable?: boolean };
 }
 
@@ -79,8 +79,8 @@ export declare class CavettoTestSdkClient {
     allowSelfSignedLoopback?: boolean;
   });
 
-  call<T = any>(method: string, params?: Record<string, unknown>): Promise<RuntimeResponse<T>>;
-  callTimed<T = any>(method: string, params?: Record<string, unknown>): Promise<{ response: RuntimeResponse<T>; rttUs: number }>;
+  call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<RuntimeResponse<T>>;
+  callTimed<T = unknown>(method: string, params?: Record<string, unknown>): Promise<{ response: RuntimeResponse<T>; rttUs: number }>;
   acquireController(ttlSecs?: number, role?: LeaseRole): Promise<number>;
   status(): Promise<RuntimeResponse>;
   appStatus(): Promise<RuntimeResponse>;
