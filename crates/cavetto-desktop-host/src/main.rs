@@ -7,7 +7,6 @@ mod input;
 mod inspect;
 mod library;
 mod news;
-mod remote;
 mod video;
 mod widgets;
 

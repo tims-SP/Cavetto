@@ -978,11 +978,11 @@ dependencies = [
  "cavetto-host-books",
  "cavetto-host-files",
  "cavetto-host-images",
+ "cavetto-host-video",
  "gpui",
  "gpui_platform",
  "image",
  "kamadak-exif",
- "reqwest",
  "roxmltree 0.21.2",
  "rustix",
  "scraper",
@@ -1226,6 +1226,16 @@ dependencies = [
  "kamadak-exif",
  "serde",
  "sha2",
+]
+
+[[package]]
+name = "cavetto-host-video"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]

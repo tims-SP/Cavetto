@@ -539,6 +539,22 @@
       "summary": "Bounded image metadata (dimensions/EXIF), decoding limits, non-destructive edit recipes, thumbnails, revision-bound previews and PNG export."
     },
     {
+      "id": "CMP-HOST-VIDEO",
+      "name": "Host Video & Remote Media Provider",
+      "kind": "crate",
+      "status": "existing",
+      "owner_domain": "DOM-CAP",
+      "source_paths": [
+        "crates/cavetto-host-video/Cargo.toml",
+        "crates/cavetto-host-video/src/lib.rs",
+        "crates/cavetto-host-video/src/net.rs",
+        "crates/cavetto-host-video/src/player.rs",
+        "crates/cavetto-host-video/src/remote.rs",
+        "crates/cavetto-host-video/src/cast.py"
+      ],
+      "summary": "Bounded direct-HTTPS media fetch with public-address validation, UTF-8 subtitle validation, optional Cast receiver control and private-channel mpv playback status."
+    },
+    {
       "id": "CMP-MOTION-ENGINE",
       "name": "cavetto-motion Engine crate (M1)",
       "kind": "crate",
@@ -655,12 +671,8 @@
         "crates/cavetto-desktop-host/src/library.rs",
         "crates/cavetto-desktop-host/src/main.rs",
         "crates/cavetto-desktop-host/src/news.rs",
-        "crates/cavetto-desktop-host/src/remote.rs",
         "crates/cavetto-desktop-host/src/video.rs",
-        "crates/cavetto-desktop-host/src/video/player.rs",
-        "crates/cavetto-desktop-host/src/video/remote.rs",
-        "crates/cavetto-desktop-host/src/widgets.rs",
-        "crates/cavetto-desktop-host/src/video/cast.py"
+        "crates/cavetto-desktop-host/src/widgets.rs"
       ],
       "summary": "Linux GPUI shell, six trusted applications, shared library, private state and explicit transfers."
     },

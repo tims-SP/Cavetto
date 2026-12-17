@@ -1,12 +1,8 @@
 //! Video library, persistent playlist, and controls for a native mpv playback
 //! window. All externally supplied media must be selected by the user.
-mod player;
-mod remote;
-
 use crate::{input::Input, library::*, Share};
 use gpui::{div, prelude::*, px, rgb, Context, Entity, EventEmitter, Window};
-use player::{Player, Status};
-use remote::Reply;
+use cavetto_host_video::{CAPTION_LIMIT, Player, Reply, Status, captions, cast, fetch};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::Cell;
@@ -181,7 +177,7 @@ impl Video {
         if self.session() != Some(session) {
             return Err("Playback changed. Select the subtitles again.".into());
         }
-        self.subtitle(remote::captions(data)?)?;
+        self.subtitle(captions(data)?)?;
         self.message = "Captions sent to player".into();
         cx.notify();
         Ok(())
@@ -301,7 +297,7 @@ impl Video {
     }
 
     fn add_sub(&mut self, name: &str) -> Result<(), String> {
-        let body = remote::captions(self.library.read(name, remote::CAPTION_LIMIT)?)?;
+        let body = captions(self.library.read(name, CAPTION_LIMIT)?)?;
         self.subtitle(body)
     }
 
@@ -324,7 +320,7 @@ impl Video {
             return;
         }
         let url = self.address.read(cx).value();
-        self.request(false, move |cancel| remote::fetch(url, caption, cancel), cx)
+        self.request(false, move |cancel| fetch(url, caption, cancel), cx)
     }
 
     fn cast(&mut self, action: &'static str, device: String, cx: &mut Context<Self>) {
@@ -338,7 +334,7 @@ impl Video {
         };
         self.request(
             true,
-            move |cancel| remote::cast(action, device, url, cancel),
+            move |cancel| cast(action, device, url, cancel),
             cx,
         );
     }

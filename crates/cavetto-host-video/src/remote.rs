@@ -1,6 +1,6 @@
 //! Remote input is explicit. Never pass pasted URLs to a shell, mpv's
 //! automatic playlist/network handlers, or a redirect-selected origin.
-use super::err;
+use crate::err;
 use serde_json::json;
 use std::io::{Read, Seek, Write};
 use std::process::Stdio;
@@ -46,7 +46,7 @@ fn transfer(
 pub fn fetch(input: String, caption: bool, cancel: &AtomicBool) -> Result<Reply, String> {
     let url = Url::parse(&input).map_err(|_| "Enter a direct HTTPS URL")?;
     let host = url.host_str().ok_or("Missing hostname")?.to_owned();
-    let client = crate::remote::public_client(&url, Duration::from_secs(120))?;
+    let client = crate::net::public_client(&url, Duration::from_secs(120))?;
     if cancel.load(Ordering::Acquire) {
         return Err("Download cancelled".into());
     }
@@ -95,7 +95,7 @@ pub fn cast(
 ) -> Result<Reply, String> {
     if action != "scan" {
         let parsed = Url::parse(&url).map_err(|_| "Enter a direct HTTPS URL")?;
-        crate::remote::public_endpoint(&parsed)?;
+        crate::net::public_endpoint(&parsed)?;
         if parsed.query().is_some() || !parsed.path().to_ascii_lowercase().ends_with(".mp4") {
             return Err("Cast accepts public .mp4 URLs without query parameters".into());
         }

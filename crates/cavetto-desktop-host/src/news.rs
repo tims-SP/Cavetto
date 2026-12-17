@@ -306,7 +306,7 @@ fn fetch(lib: &Library, source: &str) -> Result<Channel, String> {
         include_bytes!("../../../apps/foundation/feed.xml").to_vec()
     } else if source.starts_with("https://") {
         let url = url::Url::parse(source).map_err(err)?;
-        let client = crate::remote::public_client(&url, Duration::from_secs(12))?;
+        let client = cavetto_host_video::public_client(&url, Duration::from_secs(12))?;
         let response = client.get(url).send().map_err(|e| err(e.without_url()))?;
         if !response.status().is_success() {
             return Err(format!("HTTP {}", response.status()));
