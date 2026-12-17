@@ -238,6 +238,17 @@ pub trait HostDriver: Send + Sync {
     fn debugger_eval_in_frame(&self, _frame_index: u32, _expression: &str) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: debugger_eval_in_frame requires scope-debug host".into())
     }
+    fn debugger_snapshot(&self) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: debugger_snapshot requires scope-debug host".into())
+    }
+    fn debugger_set_variable_in_frame(
+        &self,
+        _frame_index: u32,
+        _name: &str,
+        _value: &Value,
+    ) -> Result<Value, String> {
+        Err("UNSUPPORTED_CAPABILITY: debugger_set_variable_in_frame requires scope-debug host".into())
+    }
     fn poll_recording_events(&self) -> Vec<Value> {
         Vec::new()
     }

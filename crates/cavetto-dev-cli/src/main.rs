@@ -217,7 +217,7 @@ enum Cmd {
         target: Option<String>,
     },
     Debug {
-        sub: String, // targets | pause | stack | step-over | step-into | step-out | continue | breakpoint | eval-frame
+        sub: String, // targets | pause | stack | step-over | step-into | step-out | continue | breakpoint | snapshot | set-variable | eval-frame
         arg1: Option<String>,
         arg2: Option<String>,
         arg3: Option<String>,
@@ -1450,6 +1450,22 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     "line": arg2.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(1)
                 }),
             ),
+            "snapshot" => rpc(cli, "debug.snapshot", json!({})),
+            "set-variable" => {
+                let raw = arg3.clone().ok_or_else(|| "debug set-variable requires <pauseId> <name> <value>".to_string())?;
+                let value = serde_json::from_str::<Value>(&raw).unwrap_or(Value::String(raw));
+                rpc(
+                    cli,
+                    "debug.set_variable",
+                    json!({
+                        "pauseId": arg1,
+                        "frameIndex": 0,
+                        "name": arg2,
+                        "value": value,
+                        "expectedCodeRevision": revision,
+                    }),
+                )
+            }
             "eval-frame" => rpc(
                 cli,
                 "debug.eval_frame",
