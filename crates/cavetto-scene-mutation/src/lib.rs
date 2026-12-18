@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md, docs/specs/scene-and-host.md, docs/specs/gpui-backend.md (CON-PRESENTATION-MOUNT, CON-SCENE-MUTATION, CON-GCP-SEMANTICS, CTR-APP-ECOSYSTEM-ARCH, CTR-HOST-CONTRACT-0.1)
 //! Strongly-typed host scene mutation protocol shared across Hermes/JSI and Web bridges.
 //! Decodes both the compact positional JSON array wire format used by `shared/scene.js`
 //! (`["create", id, kind, name, data]`, ...) and strict tagged JSON objects

@@ -1,3 +1,4 @@
+//! Spec: docs/specs/dev-runtime-control-plane.md (CON-LIVE-INTERVENTION, CON-SOURCE-GENERATION, FTR-DEV-010)
 //! U0–U5: Immutable Build Artifact Identity, Reliable Full Reload, Framework Update
 //! Contracts, Full Hermes `eval_source` Module HMR, Update Receipts, and Recovery (`FTR-DEV-010`).
 

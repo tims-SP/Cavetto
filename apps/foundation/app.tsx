@@ -1,3 +1,4 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md, docs/specs/runtime-and-core.md (CON-FOUNDATION-SLICE, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal } from "solid-js";
 import { render, flush as solidFlush } from "../../renderers/solid.js";
 import { resetScene, flush } from "../../shared/scene.js";

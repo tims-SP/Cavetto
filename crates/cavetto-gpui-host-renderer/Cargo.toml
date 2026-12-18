@@ -10,6 +10,9 @@ owner_domain = "DOM-SCN"
 component = "CMP-HOST-RENDERER"
 role = "Scene 到 GPUI 的共享渲染器、HostStateTable、输入命中与无头截图"
 
+specs = ["docs/specs/scene-and-host.md", "docs/specs/gpui-backend.md", "docs/product/features/FTR-TST-009-visual-regression-testing.md"]
+contracts = ["CTR-HOST-CONTRACT-0.1", "CTR-GCP-EVENT-0.1", "CTR-UI-BACKEND-ARCH", "CTR-GPUI-UPSTREAM-PLAN", "CTR-VISUAL-TESTING-0.1"]
+concepts = ["CON-HOST-EVENT-BRIDGE", "CON-GPUI-HOST-RENDERER", "CON-GPUI-COMPOSITOR", "CON-VISUAL-TESTING"]
 [features]
 default = []
 headless-capture = ["gpui/test-support", "gpui_wgpu/test-support", "dep:gpui_wgpu", "dep:image"]

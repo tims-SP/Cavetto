@@ -1,3 +1,4 @@
+// Spec: docs/specs/evidence-replay-and-testing.md, docs/specs/dev-runtime-control-plane.md (CON-TEST-CONTROL, CON-TEST-HOOKS-AND-ROUTES, CTR-TEST-RUN-0.1, CTR-DEBUG-FIRST-TEST-0.1)
 /**
  * Unified TypeScript Test SDK client over the single Rust Development Runtime RPC protocol.
  * Supports both loopback HTTP and self-signed loopback HTTPS (`--tls`), layered latency

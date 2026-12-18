@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md (CON-SOURCE-GENERATION, CON-CORE-IDENTITY, CTR-APP-ECOSYSTEM-ARCH)
 //! One serial owner per live generation. Only trusted, cooperative Rust work
 //! runs here. A stalled callback cannot hold another application's queue.
 use crate::{Core, Subject};

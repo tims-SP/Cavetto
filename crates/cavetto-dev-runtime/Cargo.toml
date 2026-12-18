@@ -10,6 +10,9 @@ owner_domain = "DOM-DEV"
 component = "CMP-AGENT-RUNTIME"
 role = "DevRuntimeCore：会话、调试、检查、干预、录制回放与覆盖率"
 
+specs = ["docs/specs/dev-runtime-control-plane.md", "docs/specs/evidence-replay-and-testing.md"]
+contracts = ["CTR-DEV-RUNTIME-DESIGN", "CTR-AGENT-OP-0.2", "CTR-REMOTE-DEBUG", "CTR-LIVE-DEV-0.1", "CTR-INTERVENTION-0.1"]
+concepts = ["CON-DEV-RUNTIME", "CON-SESSION-LEASE", "CON-SCOPE-DEBUGGER", "CON-LIVE-INTERVENTION", "CON-REPLAY-COVERAGE"]
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }

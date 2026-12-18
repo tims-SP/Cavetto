@@ -1,3 +1,4 @@
+// Spec: docs/specs/scene-and-host.md (CON-SOLID-RENDERER, CTR-HOST-CONTRACT-0.1, CTR-SPIDERMONKEY-RUNTIME)
 import {createSignal,For,Repeat,Show} from "solid-js";
 
 type DriveOp = "counter"|"window"|"theme"|"reorder"|"collapse";

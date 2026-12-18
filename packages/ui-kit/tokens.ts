@@ -1,3 +1,4 @@
+// Spec: docs/ui-kit/README.md, docs/design-system/TOKENS.md (CON-UI-KIT, CON-DESIGN-SYSTEM, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
 /**
  * Cavetto Design System P1: Typed Architectural Geometric semantic tokens, scales, and StyleRecipe resolver.
  * Source of truth: docs/design-system/TOKENS.md (Warm White #F4F1EA, Graphite #272926, Soft Grey #B9BBB3, Sage Green #829D89, Warm Gold #D6A477, Grey Blue #869BB8).

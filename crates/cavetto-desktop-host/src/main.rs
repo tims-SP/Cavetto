@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-003-article-save.md, docs/ARCHITECTURE_MAP.zh-CN.md (CON-FOUNDATION-SLICE, CTR-APP-ECOSYSTEM-ARCH)
 mod board;
 mod books;
 mod files;

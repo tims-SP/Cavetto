@@ -1,3 +1,4 @@
+//! Spec: docs/specs/capability-and-platform.md (CON-PLATFORM-CORE, CTR-PLATFORM-INTEGRATION-ARCH, CTR-PLATFORM-NATIVE-API)
 pub mod environment;
 pub mod permission;
 pub mod provider;

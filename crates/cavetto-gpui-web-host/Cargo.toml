@@ -10,6 +10,9 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-WEB"
 role = "浏览器 WASM 宿主组装入口（gpui_web + Host Renderer）"
 
+specs = ["docs/specs/runtime-and-core.md"]
+contracts = ["CTR-SPIDERMONKEY-RUNTIME"]
+concepts = ["CON-WASI-WORKER"]
 [lib]
 crate-type = ["cdylib", "rlib"]
 

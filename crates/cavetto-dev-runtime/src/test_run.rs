@@ -1,3 +1,4 @@
+//! Spec: docs/specs/evidence-replay-and-testing.md (CON-TEST-CONTROL, FTR-TST-008)
 //! T0–T5: Debug-First Test Run, Attempt, and Step Execution Engine (`FTR-TST-008`).
 //!
 //! Enforces `DEBUG_FIRST_TESTING_STANDARD.md`:

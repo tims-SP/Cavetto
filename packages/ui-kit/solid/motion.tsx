@@ -1,3 +1,4 @@
+// Spec: docs/ui-kit/README.md, docs/design-system/TOKENS.md (CON-UI-KIT, CON-DESIGN-SYSTEM, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
 import { createContext, createEffect, onSettled, Show, useContext } from "solid-js";
 import { motion } from "../tokens.js";
 import {

@@ -1,3 +1,4 @@
+//! Spec: docs/specs/dev-runtime-control-plane.md (CON-SCOPE-DEBUGGER, CTR-REMOTE-DEBUG, CTR-DEV-RUNTIME-DESIGN)
 //! P7 (local stdio MCP) & RD3 (remote Streamable HTTP over HTTPS) adapter
 //! over the single Rust DevRuntimeCore. No separate debugger or control engine.
 

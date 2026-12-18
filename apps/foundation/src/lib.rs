@@ -1,3 +1,4 @@
+//! Spec: docs/product/features/FTR-ECO-003-article-save.md, docs/specs/runtime-and-core.md (CON-FOUNDATION-SLICE, CON-PROVIDER-TASK, CTR-APP-ECOSYSTEM-ARCH)
 //! A trusted composition of three small Rust applications and two Shell apps.
 //! Workspace is driven by user actions in the Host. It is not an app-callable
 //! RPC service. Only File Manager sees the destination directory.

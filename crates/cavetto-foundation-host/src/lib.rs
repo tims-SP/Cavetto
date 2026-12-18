@@ -1,3 +1,4 @@
+//! Spec: docs/specs/runtime-and-core.md, docs/product/features/FTR-ECO-003-article-save.md (CON-FOUNDATION-SLICE, CON-CORE-IDENTITY, CTR-APP-ECOSYSTEM-ARCH)
 //! Unified Foundation Host orchestrating multi-app isolation, inter-app Exchange,
 //! Replaceable Shell/Skin Presentation (multi-root surfaces), Package identity, and
 //! Export Tasks directly through `cavetto_core::Core`.

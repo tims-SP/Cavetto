@@ -1019,6 +1019,160 @@ def check_inline_concept_citations(repo_root: Path, catalog: dict, markdown_file
     return checked_docs
 
 
+CODE_SPEC_LINE_RE = re.compile(r"^\s*(?://!?|///?|/\*+|\*)\s*Spec:\s*(.+)$")
+CODE_DOC_PATH_RE = re.compile(r"\b(docs/(?:specs|product|design-system|ui-kit)/[A-Za-z0-9_./-]+\.md|docs/ARCHITECTURE_MAP\.zh-CN\.md)\b")
+CODE_SPEC_ID_RE = re.compile(r"\b(CON-[A-Z0-9-]+|CTR-[A-Z0-9.-]+|FTR-[A-Z]{3}-\d{3})\b")
+CODE_COMMENT_PREFIX_RE = re.compile(r"^\s*(?://!?|///?|/\*+|\*)")
+CODE_SOURCE_EXTS = {".rs", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+
+
+def _extract_spec_citations_from_code(text: str) -> tuple[list[str], list[str]]:
+    """Extract repo doc paths and catalog IDs from `Spec:` comments in source files."""
+    docs: list[str] = []
+    ids: list[str] = []
+    seen_docs: set[str] = set()
+    seen_ids: set[str] = set()
+    for line in text.splitlines():
+        m = CODE_SPEC_LINE_RE.match(line)
+        if not m:
+            continue
+        body = m.group(1)
+        for dm in CODE_DOC_PATH_RE.finditer(body):
+            doc = dm.group(1)
+            if doc not in seen_docs:
+                seen_docs.add(doc)
+                docs.append(doc)
+        for im in CODE_SPEC_ID_RE.finditer(body):
+            ref_id = im.group(1)
+            if ref_id not in seen_ids:
+                seen_ids.add(ref_id)
+                ids.append(ref_id)
+    return docs, ids
+
+
+def _prefer_ts_entry(unit_dir: Path, cand: Path) -> Path:
+    if cand.suffix in (".js", ".jsx", ".mjs"):
+        for ext in (".ts", ".tsx"):
+            ts_sibling = cand.with_suffix(ext)
+            if ts_sibling.is_file():
+                return ts_sibling
+            src_ts = unit_dir / "src" / (cand.stem + ext)
+            if src_ts.is_file():
+                return src_ts
+    return cand
+
+
+def _unit_entry_files(repo_root: Path, unit: dict, policy: dict) -> list[Path]:
+    unit_dir = repo_root / unit["dir"]
+    if unit["kind"] == "rust":
+        entries = [unit_dir / cand for cand in ("src/lib.rs", "src/main.rs") if (unit_dir / cand).is_file()]
+        if not entries:
+            raise ValueError(f"{unit['manifest']}: missing src/lib.rs or src/main.rs entry file")
+        return entries
+
+    pkg = json.loads((unit_dir / "package.json").read_text(encoding="utf-8"))
+    entries: list[Path] = []
+    main_rel = pkg.get("main")
+    if isinstance(main_rel, str) and main_rel.strip():
+        cand = unit_dir / main_rel.strip().lstrip("./")
+        if cand.is_file():
+            resolved = _prefer_ts_entry(unit_dir, cand)
+            if resolved not in entries:
+                entries.append(resolved)
+    public_entries = policy.get("js_public_entries", {}).get(unit["name"], [])
+    for rel in public_entries:
+        cand = unit_dir / rel.lstrip("./")
+        if cand.is_file():
+            resolved = _prefer_ts_entry(unit_dir, cand)
+            if resolved not in entries:
+                entries.append(resolved)
+    if not entries:
+        for fallback in ("app.tsx", "App.tsx", "App.jsx", "src/index.ts", "src/index.js", "index.ts", "index.js"):
+            cand = unit_dir / fallback
+            if cand.is_file():
+                entries.append(cand)
+                break
+    if not entries:
+        raise ValueError(f"{unit['manifest']}: could not locate primary JS/TS entry file for doc citation check")
+    return entries
+
+
+def check_code_doc_citations(repo_root: Path, catalog: dict, arch: dict) -> int:
+    """Verify every architecture unit links specs in its manifest & entry source, and all code Spec/doc comments resolve."""
+    policy = json.loads((repo_root / ARCH_POLICY_REL).read_text(encoding="utf-8"))
+    valid_ids = (
+        {c["id"] for c in catalog.get("concepts", [])}
+        | {c["id"] for c in catalog["contracts"]}
+        | {f["id"] for f in catalog["features"]}
+    )
+    errors: list[str] = []
+    cited_entries = 0
+
+    for unit in arch["units"]:
+        specs = unit.get("specs") or []
+        if not specs:
+            errors.append(f"{unit['manifest']}: missing non-empty cavetto 'specs' doc reference list")
+            continue
+        for sp in specs:
+            if not (repo_root / sp).is_file():
+                errors.append(f"{unit['manifest']}: declared spec does not exist: {sp!r}")
+
+        try:
+            entry_files = _unit_entry_files(repo_root, unit, policy)
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+
+        for entry in entry_files:
+            rel_entry = entry.relative_to(repo_root).as_posix()
+            docs, ids = _extract_spec_citations_from_code(entry.read_text(encoding="utf-8"))
+            if not docs:
+                errors.append(
+                    f"{rel_entry}: entry file missing `Spec: <docs/...md>` comment referencing unit specs {specs}"
+                )
+            elif not (set(docs) & set(specs)):
+                errors.append(
+                    f"{rel_entry}: entry Spec comment cites {docs}, none matching manifest specs {specs}"
+                )
+            else:
+                cited_entries += 1
+            for ref_id in ids:
+                if ref_id not in valid_ids:
+                    errors.append(f"{rel_entry}: unknown catalog ID {ref_id!r} in Spec comment")
+
+    scanned_dirs: set[Path] = set()
+    for unit in arch["units"]:
+        unit_dir = (repo_root / unit["dir"]).resolve()
+        if unit_dir in scanned_dirs or not unit_dir.is_dir():
+            continue
+        scanned_dirs.add(unit_dir)
+        for src_file in sorted(unit_dir.rglob("*")):
+            if not src_file.is_file() or src_file.suffix.lower() not in CODE_SOURCE_EXTS:
+                continue
+            rel_parts = src_file.relative_to(unit_dir).parts
+            if any(part in architecture_check.JS_SCAN_PRUNE or part == "vendor" for part in rel_parts):
+                continue
+            rel_src = src_file.relative_to(repo_root).as_posix()
+            text = src_file.read_text(encoding="utf-8")
+            docs, ids = _extract_spec_citations_from_code(text)
+            for doc in docs:
+                if not (repo_root / doc).is_file():
+                    errors.append(f"{rel_src}: Spec comment references missing doc {doc!r}")
+            for ref_id in ids:
+                if ref_id not in valid_ids:
+                    errors.append(f"{rel_src}: Spec comment references unknown catalog ID {ref_id!r}")
+            for line_no, line in enumerate(text.splitlines(), start=1):
+                if CODE_COMMENT_PREFIX_RE.match(line):
+                    for dm in CODE_DOC_PATH_RE.finditer(line):
+                        doc = dm.group(1)
+                        if not (repo_root / doc).is_file():
+                            errors.append(f"{rel_src}:{line_no}: code comment references missing doc {doc!r}")
+
+    if errors:
+        raise ValueError("code-to-doc citation errors:\n  " + "\n  ".join(errors))
+    return cited_entries
+
+
 def render_feature_catalog_markdown(catalog: dict) -> str:
     domains = catalog["domains"]
     components = {c["id"]: c for c in catalog["components"]}
@@ -1357,6 +1511,11 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
     needle = query.strip().lower()
     if not needle:
         raise ValueError("trace query must not be empty")
+    raw_path = query.strip().lstrip("./").rstrip("/")
+    norm_lower = raw_path.lower()
+    raw_query_path = (repo_root / raw_path) if (raw_path and not Path(raw_path).is_absolute()) else None
+    policy_path = repo_root / ARCH_POLICY_REL
+    arch = validate_architecture_policy(repo_root, catalog) if policy_path.is_file() else None
 
     domains = {d["id"]: d for d in catalog["domains"]}
     components = {c["id"]: c for c in catalog["components"]}
@@ -1467,6 +1626,132 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             matched_ftr_ids.add(ftr["id"])
             matched_entities.append({"id": ftr["id"], "kind": "feature", "label": ftr["title"], "matched_fields": hits})
 
+    # Reverse-lookup arbitrary source file / module paths by longest unit / source_paths prefix
+    # and declared unit specs/contracts/concepts + file Spec: citations.
+    matched_unit_specs: set[str] = set()
+    if arch is not None and norm_lower:
+        unit_hits = [
+            u for u in arch["units"]
+            if norm_lower == u["dir"].lower() or norm_lower.startswith(u["dir"].lower() + "/")
+        ]
+        if unit_hits:
+            max_len = max(len(u["dir"]) for u in unit_hits)
+            top_units = [u for u in unit_hits if len(u["dir"]) == max_len]
+            if norm_lower.endswith((".rs", "/cargo.toml")):
+                typed = [u for u in top_units if u["kind"] == "rust"]
+                if typed:
+                    top_units = typed
+            elif norm_lower.endswith((*architecture_check.JS_SUFFIXES, "/package.json")):
+                typed = [u for u in top_units if u["kind"] == "npm"]
+                if typed:
+                    top_units = typed
+            for u in top_units:
+                cmp_id = u["component"]
+                if cmp_id not in matched_cmp_ids:
+                    matched_cmp_ids.add(cmp_id)
+                    matched_entities.append({
+                        "id": cmp_id,
+                        "kind": "component",
+                        "label": components[cmp_id]["name"],
+                        "matched_fields": ["unit_path_prefix"],
+                    })
+                matched_unit_specs.update(u.get("specs", []))
+                for cid in u.get("contracts", []):
+                    if cid in contracts and cid not in matched_ctr_ids:
+                        matched_ctr_ids.add(cid)
+                        matched_entities.append({
+                            "id": cid,
+                            "kind": "contract",
+                            "label": contracts[cid]["name"],
+                            "matched_fields": ["unit_manifest"],
+                        })
+                for con_id in u.get("concepts", []):
+                    if con_id in concepts and con_id not in matched_con_ids:
+                        matched_con_ids.add(con_id)
+                        matched_entities.append({
+                            "id": con_id,
+                            "kind": "concept",
+                            "label": concepts[con_id]["name"],
+                            "matched_fields": ["unit_manifest"],
+                        })
+
+    if "/" in norm_lower:
+        sp_hits: list[tuple[int, str]] = []
+        for cmp_obj in components.values():
+            for sp in cmp_obj.get("source_paths", []):
+                sp_l = sp.rstrip("/").lower()
+                if norm_lower == sp_l or norm_lower.startswith(sp_l + "/"):
+                    sp_hits.append((len(sp_l), cmp_obj["id"]))
+        if sp_hits:
+            max_sp = max(length for length, _ in sp_hits)
+            for length, cmp_id in sp_hits:
+                if length == max_sp and cmp_id not in matched_cmp_ids:
+                    matched_cmp_ids.add(cmp_id)
+                    matched_entities.append({
+                        "id": cmp_id,
+                        "kind": "component",
+                        "label": components[cmp_id]["name"],
+                        "matched_fields": ["source_path_prefix"],
+                    })
+
+    if raw_query_path is not None and raw_query_path.is_file() and raw_query_path.suffix.lower() in CODE_SYMBOL_SUFFIXES:
+        cited_docs, cited_ids = _extract_spec_citations_from_code(raw_query_path.read_text(encoding="utf-8"))
+        matched_unit_specs.update(cited_docs)
+        for ref_id in cited_ids:
+            if ref_id in concepts and ref_id not in matched_con_ids:
+                matched_con_ids.add(ref_id)
+                matched_entities.append({
+                    "id": ref_id,
+                    "kind": "concept",
+                    "label": concepts[ref_id]["name"],
+                    "matched_fields": ["code_spec_comment"],
+                })
+            elif ref_id in contracts and ref_id not in matched_ctr_ids:
+                matched_ctr_ids.add(ref_id)
+                matched_entities.append({
+                    "id": ref_id,
+                    "kind": "contract",
+                    "label": contracts[ref_id]["name"],
+                    "matched_fields": ["code_spec_comment"],
+                })
+            elif ref_id in features and ref_id not in matched_ftr_ids:
+                matched_ftr_ids.add(ref_id)
+                matched_entities.append({
+                    "id": ref_id,
+                    "kind": "feature",
+                    "label": features[ref_id]["title"],
+                    "matched_fields": ["code_spec_comment"],
+                })
+
+    for spec_doc in sorted(matched_unit_specs):
+        for con in concepts.values():
+            if _strip_anchor(con["canonical_doc"]) == spec_doc and con["id"] not in matched_con_ids:
+                matched_con_ids.add(con["id"])
+                matched_entities.append({
+                    "id": con["id"],
+                    "kind": "concept",
+                    "label": con["name"],
+                    "matched_fields": ["unit_spec_doc"],
+                })
+        for ctr in contracts.values():
+            if ctr["path"] == spec_doc and ctr["id"] not in matched_ctr_ids:
+                matched_ctr_ids.add(ctr["id"])
+                matched_entities.append({
+                    "id": ctr["id"],
+                    "kind": "contract",
+                    "label": ctr["name"],
+                    "matched_fields": ["unit_spec_doc"],
+                })
+        for ftr in features.values():
+            if ftr.get("spec_path") == spec_doc and ftr["id"] not in matched_ftr_ids:
+                matched_ftr_ids.add(ftr["id"])
+                matched_entities.append({
+                    "id": ftr["id"],
+                    "kind": "feature",
+                    "label": ftr["title"],
+                    "matched_fields": ["unit_spec_doc"],
+                })
+
     if not matched_entities:
         raise ValueError(f"no catalog entity, concept, alias, path, code symbol, or PR/commit matches {query!r}")
 
@@ -1570,21 +1855,29 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
         _extend_unique(code_refs, c.get("code_refs", []))
 
     arch_units_out: list[dict] = []
-    policy_path = repo_root / ARCH_POLICY_REL
-    if policy_path.is_file():
-        arch = validate_architecture_policy(repo_root, catalog)
+    if arch is not None:
         rev_deps: dict[str, list[str]] = {u["name"]: [] for u in arch["units"]}
         for u in arch["units"]:
             for dep in u.get("internal_normal_deps", []):
                 if dep in rev_deps:
                     rev_deps[dep].append(u["name"])
         for u in arch["units"]:
-            if u.get("component") in expanded_cmp_ids or needle in u["dir"].lower() or needle in u["name"].lower():
+            if (
+                u.get("component") in expanded_cmp_ids
+                or needle in u["dir"].lower()
+                or needle in u["name"].lower()
+                or norm_lower == u["dir"].lower()
+                or norm_lower.startswith(u["dir"].lower() + "/")
+            ):
                 arch_units_out.append({
                     "name": u["name"],
+                    "kind": u["kind"],
                     "layer": u["layer"],
                     "dir": u["dir"],
                     "component": u.get("component"),
+                    "specs": u.get("specs", []),
+                    "contracts": u.get("contracts", []),
+                    "concepts": u.get("concepts", []),
                     "internal_normal_deps": sorted(u.get("internal_normal_deps", [])),
                     "reverse_dependents": sorted(rev_deps.get(u["name"], [])),
                 })
@@ -1789,11 +2082,13 @@ def main(argv: list[str] | None = None) -> int:
         markdown_files = collect_repo_markdown_files(repo_root)
         check_markdown_links(repo_root, markdown_files)
         cited_docs = check_inline_concept_citations(repo_root, catalog, markdown_files)
+        cited_code_entries = check_code_doc_citations(repo_root, catalog, arch)
         mermaid_blocks = check_mermaid_blocks(repo_root, markdown_files)
         print(
             f"OK: validated {len(catalog['domains'])} domains, {len(catalog['components'])} components, "
             f"{len(catalog['contracts'])} contracts, {len(catalog['features'])} features, "
-            f"{len(catalog.get('concepts', []))} concepts ({cited_docs} cited active docs), "
+            f"{len(catalog.get('concepts', []))} concepts ({cited_docs} cited active docs, "
+            f"{cited_code_entries} cited unit entries), "
             f"{len(arch['units'])} architecture units, {mermaid_blocks} Mermaid blocks, and markdown links."
         )
     return 0

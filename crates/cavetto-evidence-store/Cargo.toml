@@ -10,6 +10,9 @@ owner_domain = "DOM-OBS"
 component = "CMP-EVIDENCE-STORE"
 role = "本地 SQLite 证据库与内容寻址制品存储"
 
+specs = ["docs/specs/evidence-replay-and-testing.md", "docs/product/features/FTR-TST-009-visual-regression-testing.md"]
+contracts = ["CTR-EVIDENCE-STORE", "CTR-RUNTIME-EVENT-CATALOG", "CTR-AGENT-OP-0.2", "CTR-DEV-EVIDENCE-0.1", "CTR-EVIDENCE-EVENT-0.1"]
+concepts = ["CON-EVIDENCE-STORE", "CON-VISUAL-TESTING"]
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -18,6 +18,16 @@
     "layer": "L5-devtools",
     "owner_domain": "DOM-DEV",
     "component": "CMP-REDUX-DEVTOOLS-ADAPTER",
-    "role": "第一方 Redux Toolkit 开发调试适配器"
+    "role": "第一方 Redux Toolkit 开发调试适配器",
+    "specs": [
+      "docs/specs/evidence-replay-and-testing.md"
+    ],
+    "contracts": [
+      "CTR-REPLAY-0.1",
+      "CTR-COVERAGE-0.1"
+    ],
+    "concepts": [
+      "CON-REPLAY-COVERAGE"
+    ]
   }
 }

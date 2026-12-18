@@ -1,3 +1,4 @@
+//! Spec: docs/specs/capability-and-platform.md (CON-APP-GATEWAY, CON-NETWORK-GATEWAY, CON-PLATFORM-CORE, CTR-PLATFORM-NATIVE-API, CTR-NETWORK-GATEWAY)
 mod persistence;
 mod app_gateway;
 pub use app_gateway::{AppGateway, FileLock};

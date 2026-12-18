@@ -1,3 +1,4 @@
+//! Spec: docs/specs/motion.md (CON-MOTION-ENGINE, CON-MOTION-CLOCK, CTR-MOTION-ARCH, CTR-DS-MOTION-P3)
 //! Cavetto Motion Architecture core engine (`M1`):
 //! Platform-independent deterministic runtime compiled identically on Native GPUI and Chrome WASM.
 

@@ -1,3 +1,4 @@
+//! Spec: docs/specs/dev-runtime-control-plane.md (CON-DEV-RUNTIME, CTR-DEV-RUNTIME-DESIGN, CTR-AGENT-OP-0.2)
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
 mod release;

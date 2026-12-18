@@ -707,6 +707,43 @@ class TestDocsCatalog(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"unknown feature 'FTR-ZZZ-999'"):
             docs_catalog.validate_catalog(bad_feature, REPO_ROOT)
 
+    def test_query_trace_reverse_lookup_from_arbitrary_source_paths(self):
+        cat = self._load_repo_catalog()
+        res = docs_catalog.query_trace(cat, REPO_ROOT, "crates/cavetto-core/src/future_submodule.rs")
+        self.assertIn("CMP-CAVETTO-CORE", {e["id"] for e in res["matched_entities"]})
+        self.assertIn("CON-THREE-SPACE-STORAGE", {c["id"] for c in res["concepts"]})
+        self.assertIn("docs/specs/runtime-and-core.md", {d for u in res["architecture_units"] for d in u["specs"]})
+
+        js_res = docs_catalog.query_trace(cat, REPO_ROOT, "apps/foundation/feed-reader.tsx")
+        self.assertEqual([u["kind"] for u in js_res["architecture_units"] if u["dir"] == "apps/foundation" and u["component"] == "CMP-FOUNDATION-APPS"], ["npm"])
+
+    def test_code_doc_citations_rejects_missing_or_invalid_links(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            cat = self._copy_arch_fixture(tmp_root)
+            for rel_doc in ("docs/specs", "docs/product", "docs/design-system", "docs/ui-kit"):
+                src_dir = REPO_ROOT / rel_doc
+                if src_dir.is_dir():
+                    shutil.copytree(src_dir, tmp_root / rel_doc)
+            for u_dir_pat in ("crates/*/src", "apps/*/src"):
+                for src_dir in REPO_ROOT.glob(u_dir_pat):
+                    dst_dir = tmp_root / src_dir.relative_to(REPO_ROOT)
+                    shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
+            arch = docs_catalog.validate_architecture_policy(tmp_root, cat)
+            self.assertGreaterEqual(docs_catalog.check_code_doc_citations(tmp_root, cat, arch), 34)
+
+            # Removing Spec: comment from an entry file must fail
+            lib_rs = tmp_root / "crates" / "cavetto-install" / "src" / "lib.rs"
+            lib_rs.write_text("// no spec header\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"entry file missing `Spec:"):
+                docs_catalog.check_code_doc_citations(tmp_root, cat, arch)
+
+            # Broken doc path or unknown concept ID in a source comment must fail
+            lib_rs.write_text("//! Spec: docs/specs/missing-spec.md (CON-UNKNOWN)\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"(?s)missing doc 'docs/specs/missing-spec\.md'.*unknown catalog ID 'CON-UNKNOWN'"):
+                docs_catalog.check_code_doc_citations(tmp_root, cat, arch)
+
 
 if __name__ == "__main__":
     unittest.main()

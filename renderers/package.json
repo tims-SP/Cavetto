@@ -5,7 +5,17 @@
     "layer": "L3-core",
     "owner_domain": "DOM-FRM",
     "component": "CMP-SOLID-ADAPTER",
-    "role": "Solid 2 universal 渲染器（JS 侧）"
+    "role": "Solid 2 universal 渲染器（JS 侧）",
+    "specs": [
+      "docs/specs/scene-and-host.md"
+    ],
+    "contracts": [
+      "CTR-HOST-CONTRACT-0.1",
+      "CTR-SPIDERMONKEY-RUNTIME"
+    ],
+    "concepts": [
+      "CON-SOLID-RENDERER"
+    ]
   },
   "version": "0.1.0",
   "type": "module"

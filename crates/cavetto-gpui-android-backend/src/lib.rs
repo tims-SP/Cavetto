@@ -1,3 +1,4 @@
+//! Spec: docs/specs/gpui-backend.md (CON-ANDROID-GPUI, CTR-MATRIX-SPEC-V1, CTR-UI-BACKEND-ARCH)
 //! Official-shaped Android platform backend for Zed GPUI (`v1.30.2`).
 //!
 //! Uses `android-activity` (`NativeActivity`), `ndk::native_window::NativeWindow`,
